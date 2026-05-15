@@ -12,6 +12,7 @@ from __future__ import annotations
 import platform
 import subprocess
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -28,6 +29,7 @@ def check_cuml_available():
     """Check if cuML is available for GPU classification."""
     try:
         import cuml  # noqa: F401
+
         return True
     except ImportError:
         return False
@@ -37,6 +39,7 @@ def check_sklearn_available():
     """Check if sklearn is available."""
     try:
         import sklearn  # noqa: F401
+
         return True
     except ImportError:
         return False
@@ -47,8 +50,10 @@ def check_gpu_ridge_available():
     try:
         import sklearn
         from packaging import version
+
         if version.parse(sklearn.__version__) >= version.parse("1.8"):
             import cupy  # noqa: F401
+
             return True
         return False
     except ImportError:
@@ -59,23 +64,27 @@ def get_available_classifiers():
     """Get dict of available classifier types."""
     classifiers = {}
     if check_sklearn_available():
-        classifiers.update({
-            "random_forest": {"description": "Random Forest - ensemble of decision trees, robust and reliable"},
-            "extra_trees": {"description": "Extra Trees - faster variant of Random Forest"},
-            "gradient_boosting": {"description": "Gradient Boosting - sequential boosting, often best accuracy"},
-            "adaboost": {"description": "AdaBoost - adaptive boosting, good for imbalanced data"},
-            "svm": {"description": "Support Vector Machine - effective for high-dimensional data"},
-            "logistic_regression": {"description": "Logistic Regression - fast linear classifier"},
-            "knn": {"description": "K-Nearest Neighbors - instance-based learning"},
-        })
+        classifiers.update(
+            {
+                "random_forest": {"description": "Random Forest - ensemble of decision trees, robust and reliable"},
+                "extra_trees": {"description": "Extra Trees - faster variant of Random Forest"},
+                "gradient_boosting": {"description": "Gradient Boosting - sequential boosting, often best accuracy"},
+                "adaboost": {"description": "AdaBoost - adaptive boosting, good for imbalanced data"},
+                "svm": {"description": "Support Vector Machine - effective for high-dimensional data"},
+                "logistic_regression": {"description": "Logistic Regression - fast linear classifier"},
+                "knn": {"description": "K-Nearest Neighbors - instance-based learning"},
+            }
+        )
         # Check for optional packages
         try:
             import xgboost  # noqa: F401
+
             classifiers["xgboost"] = {"description": "XGBoost - high-performance gradient boosting"}
         except ImportError:
             pass
         try:
             import lightgbm  # noqa: F401
+
             classifiers["lightgbm"] = {"description": "LightGBM - fast gradient boosting"}
         except ImportError:
             pass
@@ -123,6 +132,7 @@ def load_classes_from_annotation_file(file_path):
     """Load class names from an existing annotation JSON file."""
     try:
         import json
+
         with open(file_path) as f:
             data = json.load(f)
         if "template" in data and "classes" in data["template"]:
@@ -186,6 +196,31 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
     return available
 
 
+def scan_prediction_files(project_root: Path) -> list[Path]:
+    """Scan project for all available prediction CSV files.
+
+    Searches recursively across the project folder for files matching
+    ``*predictions*.csv`` (e.g. ``predictions.csv``, ``all_predictions.csv``,
+    ``pos1_predictions.csv``).  Skips version-control and cache directories.
+
+    Returns a deduplicated list sorted by modification time (newest first).
+    """
+    skip_dirs = {".git", "__pycache__", ".mypy_cache", ".ruff_cache", "node_modules", ".tox", ".venv", "venv"}
+    seen: set[Path] = set()
+    prediction_files: list[Path] = []
+
+    for path in project_root.rglob("*predictions*.csv"):
+        if any(part in skip_dirs for part in path.parts):
+            continue
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            prediction_files.append(path)
+
+    prediction_files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return prediction_files
+
+
 def get_default_mitotic_classes():
     """Return default mitotic stage class names."""
     return [
@@ -216,9 +251,8 @@ def render_classification_page():
     features_dir = project_root / "features"
     features_legacy = project_root / "FEATURES"
     has_features = (
-        (features_dir.exists() and (any(features_dir.glob("*.parquet")) or any(features_dir.glob("*.csv")))) or
-        (features_legacy.exists() and any(features_legacy.glob("*.csv")))
-    )
+        features_dir.exists() and (any(features_dir.glob("*.parquet")) or any(features_dir.glob("*.csv")))
+    ) or (features_legacy.exists() and any(features_legacy.glob("*.csv")))
 
     if not is_stage_completed("features") and not has_features:
         st.warning("Please run feature extraction first (Features tab)")
@@ -257,7 +291,9 @@ def render_classification_page():
             st.warning("CPU classifiers unavailable")
 
     # Create tabs for workflow
-    tabs = st.tabs(["Annotation Template", "Launch Annotator", "Training Data", "Train Model", "Predict", "Model Management"])
+    tabs = st.tabs(
+        ["Annotation Template", "Launch Annotator", "Training Data", "Train Model", "Predict", "Model Management"]
+    )
 
     # ==================== ANNOTATION TEMPLATE ====================
     with tabs[0]:
@@ -310,7 +346,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
         index=template_options.index(current_template_source) if current_template_source in template_options else 0,
         key="cls_template_source",
         horizontal=True,
-        help="Choose where to get class definitions from"
+        help="Choose where to get class definitions from",
     )
     set_param("cls_template_source", template_source, save=True)
 
@@ -325,7 +361,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
             "Select Annotation File",
             options=ann_file_names,
             key="cls_load_ann_file",
-            help="Load class definitions from an existing annotation file"
+            help="Load class definitions from an existing annotation file",
         )
         loaded_classes = load_classes_from_annotation_file(annotations_dir / selected_ann_file)
         if loaded_classes:
@@ -368,7 +404,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
                 value="",
                 key="cls_new_class_input",
                 placeholder="Enter new class name...",
-                label_visibility="collapsed"
+                label_visibility="collapsed",
             )
         with col_add2:
             if st.button("Add", key="cls_add_class"):
@@ -386,9 +422,27 @@ def render_annotation_template_tab(params: dict, project_root: Path):
     set_state("cls_class_names", class_names)
     set_state("cls_shortcuts", shortcuts)
 
-    # Display all classes with shortcuts
+    # Display all classes with shortcuts and color pickers
     st.divider()
-    st.markdown("**Annotation Classes & Keyboard Shortcuts:**")
+    st.markdown("**Annotation Classes, Colors & Keyboard Shortcuts:**")
+
+    default_colors = [
+        "#FF0000",
+        "#00FF00",
+        "#0000FF",
+        "#FFFF00",
+        "#FF00FF",
+        "#00FFFF",
+        "#FFA500",
+        "#800080",
+        "#008000",
+        "#FFC0CB",
+    ]
+
+    # Initialize class colors from session state or defaults
+    class_colors = get_state("cls_class_colors", {})
+    if not isinstance(class_colors, dict):
+        class_colors = {}
 
     num_cols = min(3, len(class_names)) if class_names else 1
     cols = st.columns(num_cols)
@@ -396,11 +450,21 @@ def render_annotation_template_tab(params: dict, project_root: Path):
     for i, cls_name in enumerate(class_names):
         col_idx = i % num_cols
         shortcut = shortcuts.get(cls_name, "")
+        default_color = class_colors.get(cls_name, default_colors[i % len(default_colors)])
         with cols[col_idx]:
-            if shortcut:
-                st.markdown(f"**`[{shortcut}]`** {cls_name}")
-            else:
-                st.markdown(f"**`[ ]`** {cls_name}")
+            col_label, col_color = st.columns([3, 1])
+            with col_label:
+                if shortcut:
+                    st.markdown(f"**`[{shortcut}]`** {cls_name}")
+                else:
+                    st.markdown(f"**`[ ]`** {cls_name}")
+            with col_color:
+                color = st.color_picker(
+                    cls_name, value=default_color, key=f"cls_color_{cls_name}", label_visibility="collapsed"
+                )
+                class_colors[cls_name] = color
+
+    set_state("cls_class_colors", class_colors)
 
     st.caption(f"Total: {len(class_names)} classes. Press the shortcut key in Napari to quickly assign a class.")
 
@@ -420,43 +484,57 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
     col_src1, col_src2 = st.columns(2)
 
     with col_src1:
-        # Image/Raw source selector
+        # Image/Raw source selector - multiselect for multiple image layers
         available_image_dirs = scan_image_directories(project_root)
 
         if available_image_dirs:
             image_options = dict(available_image_dirs)
             image_option_keys = list(image_options.keys())
-            current_image_source = get_param(params, "cls_annotation_image_source", "")
-            selected_image = st.selectbox(
-                "Image Source (Raw/Preprocessed)",
-                options=image_option_keys,
-                index=image_option_keys.index(current_image_source) if current_image_source in image_option_keys else 0,
-                key="cls_annotation_image_source",
-                help="Select directory containing raw/preprocessed images for visualization"
+            current_image_sources = get_param(params, "cls_annotation_image_sources", "")
+            default_image_selections = (
+                [s for s in current_image_sources.split(",") if s in image_option_keys] if current_image_sources else []
             )
-            set_param("cls_annotation_image_source", selected_image, save=True)
+            if not default_image_selections and image_option_keys:
+                default_image_selections = [image_option_keys[0]]
+            selected_images = st.multiselect(
+                "Image Sources (Raw/Preprocessed)",
+                options=image_option_keys,
+                default=default_image_selections,
+                key="cls_annotation_image_sources",
+                help="Select one or more directories containing raw/preprocessed images",
+            )
+            set_param("cls_annotation_image_sources", ",".join(selected_images), save=True)
+            image_dirs = [project_root / image_options[img] for img in selected_images]
         else:
-            selected_image = None
+            selected_images = []
+            image_dirs = []
             st.warning("No image directories found.")
 
     with col_src2:
-        # Mask source selector
+        # Mask source selector - multiselect for multiple mask layers
         available_mask_dirs = scan_mask_directories(project_root)
 
         if available_mask_dirs:
             mask_options = dict(available_mask_dirs)
             mask_option_keys = list(mask_options.keys())
-            current_mask_source = get_param(params, "cls_annotation_mask_source", "")
-            selected_mask = st.selectbox(
-                "Mask Source for Annotation",
-                options=mask_option_keys,
-                index=mask_option_keys.index(current_mask_source) if current_mask_source in mask_option_keys else 0,
-                key="cls_annotation_mask_source",
-                help="Select mask directory for cell annotation."
+            current_mask_sources = get_param(params, "cls_annotation_mask_sources", "")
+            default_mask_selections = (
+                [s for s in current_mask_sources.split(",") if s in mask_option_keys] if current_mask_sources else []
             )
-            set_param("cls_annotation_mask_source", selected_mask, save=True)
+            if not default_mask_selections and mask_option_keys:
+                default_mask_selections = [mask_option_keys[0]]
+            selected_masks = st.multiselect(
+                "Mask Sources for Annotation",
+                options=mask_option_keys,
+                default=default_mask_selections,
+                key="cls_annotation_mask_sources",
+                help="Select one or more mask directories for cell annotation",
+            )
+            set_param("cls_annotation_mask_sources", ",".join(selected_masks), save=True)
+            mask_dirs = [project_root / mask_options[msk] for msk in selected_masks]
         else:
-            selected_mask = None
+            selected_masks = []
+            mask_dirs = []
             st.warning("No mask directories found. Run segmentation or tracking first.")
 
     # Annotation file settings
@@ -468,7 +546,7 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
             "Annotation File Name",
             value=get_param(params, "cls_annotation_save_name", "annotations"),
             key="cls_annotation_save_name",
-            help="Base name for saving annotations"
+            help="Base name for saving annotations",
         )
         set_param("cls_annotation_save_name", annotations_save_name, save=True)
 
@@ -477,7 +555,7 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
             "Add timestamp to filename",
             value=get_param(params, "cls_ann_add_timestamp", True),
             key="cls_ann_add_timestamp",
-            help="Append datetime to prevent overwriting existing files"
+            help="Append datetime to prevent overwriting existing files",
         )
         set_param("cls_ann_add_timestamp", str(add_timestamp_ann).lower(), save=True)
 
@@ -486,26 +564,20 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
     st.markdown("**View Predictions (Optional)**")
 
     predictions_file_path = None
-    predictions_dir = project_root / "classifier_predictions"
-
-    prediction_files = []
-    if predictions_dir.exists():
-        for subdir in predictions_dir.iterdir():
-            if subdir.is_dir():
-                pred_csv = subdir / "predictions.csv"
-                if pred_csv.exists():
-                    prediction_files.append(pred_csv)
+    prediction_files = scan_prediction_files(project_root)
 
     if prediction_files:
-        prediction_options = ["None"] + [f.parent.name for f in prediction_files]
+        # Show relative paths so the user can distinguish sources
+        prediction_labels = [str(f.relative_to(project_root)) for f in prediction_files]
+        prediction_options = ["None"] + prediction_labels
         selected_predictions = st.selectbox(
             "View Predictions",
             options=prediction_options,
             key="cls_view_predictions",
-            help="Optionally load classifier predictions to view in napari"
+            help="Optionally load classifier predictions to view in napari",
         )
         if selected_predictions != "None":
-            predictions_file_path = predictions_dir / selected_predictions / "predictions.csv"
+            predictions_file_path = project_root / selected_predictions
             st.caption(f"Selected: {predictions_file_path}")
     else:
         st.caption("No prediction files found")
@@ -513,18 +585,15 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
     st.divider()
 
     if st.button("Launch Napari Annotator", key="launch_napari_annotator", type="primary"):
-        if selected_mask is None:
+        if not mask_dirs:
             st.error("No mask directory available for annotation")
-        elif selected_image is None:
+        elif not image_dirs:
             st.error("No image directory selected for visualization")
         else:
             try:
-                mask_dir_name = mask_options[selected_mask]
-                mask_dir = project_root / mask_dir_name
-
-                # Use selected image directory
-                image_dir_name = image_options[selected_image]
-                raw_dir = project_root / image_dir_name
+                # First selected dir is primary, rest are additional
+                mask_dir = mask_dirs[0]
+                raw_dir = image_dirs[0]
 
                 if not raw_dir.exists():
                     st.error(f"Image directory not found: {raw_dir}")
@@ -546,37 +615,110 @@ def render_launch_annotator_tab(params: dict, project_root: Path):
                         st.error(f"Annotator script not found: {annotator_script}")
                     else:
                         # Read voxel sizes from params
-                        voxel_z = float(get_param(params, "voxel_z_um", 0.50))
-                        voxel_xy = float(get_param(params, "voxel_xy_um", 0.16))
+                        voxel_z_raw = get_param(params, "voxel_z_um", None)
+                        voxel_xy_raw = get_param(params, "voxel_xy_um", None)
+                        voxel_z = float(voxel_z_raw) if voxel_z_raw is not None else 1.0
+                        voxel_xy = float(voxel_xy_raw) if voxel_xy_raw is not None else 1.0
+
+                        # When predictions are selected, extract class names
+                        # from the predictions file so annotation classes stay
+                        # in sync with prediction colours.
+                        launch_class_names = class_names
+                        if predictions_file_path is not None and predictions_file_path.exists():
+                            try:
+                                pred_df = pd.read_csv(predictions_file_path, usecols=["predicted_class"])
+                                pred_classes = [
+                                    c for c in pred_df["predicted_class"].dropna().unique().tolist() if c != "uncertain"
+                                ]
+                                if pred_classes:
+                                    launch_class_names = pred_classes
+                            except Exception:
+                                pass  # fall back to template classes
 
                         cmd = [
                             sys.executable,
                             str(annotator_script),
-                            "--raw_dir", str(raw_dir),
-                            "--mask_dir", str(mask_dir),
-                            "--annotations_file", str(annotations_file),
-                            "--classes", ",".join(class_names),
-                            "--voxel_z", str(voxel_z),
-                            "--voxel_xy", str(voxel_xy),
+                            "--raw_dir",
+                            str(raw_dir),
+                            "--mask_dir",
+                            str(mask_dir),
+                            "--annotations_file",
+                            str(annotations_file),
+                            "--classes",
+                            ",".join(launch_class_names),
+                            "--voxel_z",
+                            str(voxel_z),
+                            "--voxel_xy",
+                            str(voxel_xy),
                         ]
+
+                        # Pass additional dirs for multi-source layers
+                        additional_mask = [str(d) for d in mask_dirs[1:]]
+                        additional_raw = [str(d) for d in image_dirs[1:]]
+                        if additional_mask:
+                            cmd.extend(["--additional_mask_dirs", ",".join(additional_mask)])
+                        if additional_raw:
+                            cmd.extend(["--additional_raw_dirs", ",".join(additional_raw)])
+
+                        # Pass user-defined class colors if available
+                        launch_class_colors = get_state("cls_class_colors", {})
+                        if isinstance(launch_class_colors, dict) and launch_class_colors:
+                            import json
+
+                            cmd.extend(["--class_colors", json.dumps(launch_class_colors)])
 
                         if predictions_file_path is not None and predictions_file_path.exists():
                             cmd.extend(["--predictions_file", str(predictions_file_path)])
 
-                        # Launch in background
-                        if platform.system() == "Windows":
-                            subprocess.Popen(cmd, creationflags=subprocess.CREATE_NEW_CONSOLE)
-                        else:
-                            subprocess.Popen(cmd)
+                        # Launch in background with output captured to log file
+                        log_file = annotations_dir / "napari_launch.log"
+                        log_fh = open(log_file, "w", encoding="utf-8")
 
-                        st.success(f"Launched Napari annotator with classes: {', '.join(class_names)}")
-                        st.info(f"Annotations will be saved to: {annotations_file}")
-                        if predictions_file_path is not None:
-                            st.info(f"Predictions loaded from: {predictions_file_path}")
+                        if platform.system() == "Windows":
+                            proc = subprocess.Popen(
+                                cmd,
+                                stdout=log_fh,
+                                stderr=subprocess.STDOUT,
+                                creationflags=subprocess.CREATE_NEW_CONSOLE,
+                            )
+                        else:
+                            proc = subprocess.Popen(
+                                cmd,
+                                stdout=log_fh,
+                                stderr=subprocess.STDOUT,
+                            )
+
+                        # Brief poll to detect immediate crashes
+                        time.sleep(1.5)
+                        exit_code = proc.poll()
+
+                        if exit_code is not None:
+                            # Process already exited - it crashed
+                            log_fh.close()
+                            log_contents = log_file.read_text(encoding="utf-8", errors="replace")
+                            st.error("Napari annotator exited immediately (likely a crash).")
+                            st.info(f"Exit code: {exit_code}")
+                            if log_contents.strip():
+                                st.markdown("**Error log:**")
+                                st.code(log_contents[-3000:])
+                            else:
+                                st.warning(
+                                    "No output was captured. The crash may have occurred "
+                                    "at the C level (e.g., Qt platform plugin failure). "
+                                    "Try running the command manually in a terminal to see the error."
+                                )
+                            st.code(" ".join(cmd), language="bash")
+                        else:
+                            st.success(f"Launched Napari annotator with classes: {', '.join(launch_class_names)}")
+                            st.info(f"Annotations will be saved to: {annotations_file}")
+                            st.info(f"Launch log: {log_file}")
+                            if predictions_file_path is not None:
+                                st.info(f"Predictions loaded from: {predictions_file_path}")
 
             except Exception as e:
                 st.error(f"Failed to launch Napari annotator: {e}")
                 import traceback
+
                 st.code(traceback.format_exc())
 
 
@@ -604,7 +746,7 @@ def render_training_data_tab(params: dict, project_root: Path):
                 "Features File",
                 options=feature_file_options,
                 key="cls_features_file",
-                help="Select the features file from feature extraction"
+                help="Select the features file from feature extraction",
             )
             # Determine the full path
             for f in feature_files:
@@ -612,6 +754,7 @@ def render_training_data_tab(params: dict, project_root: Path):
                     features_path = f
                     break
             set_state("cls_features_path", str(features_path))
+            set_param("cls_features_file", selected_feature_file, save=True)
         else:
             st.warning("No feature files found. Run feature extraction first.")
             set_state("cls_features_path", None)
@@ -622,27 +765,19 @@ def render_training_data_tab(params: dict, project_root: Path):
 
         annotation_files = list(annotations_dir.glob("*.json")) + list(annotations_dir.glob("*.csv"))
         if annotation_files:
-            annotation_file_options = ["Create New"] + [f.name for f in annotation_files]
-        else:
-            annotation_file_options = ["Create New"]
-
-        selected_annotation = st.selectbox(
-            "Annotations File",
-            options=annotation_file_options,
-            key="cls_annotations_file",
-            help="Select existing annotations or create new"
-        )
-
-        if selected_annotation == "Create New":
-            set_state("cls_annotations_path", None)
-            st.text_input(
-                "New Annotation File Name",
-                value="annotations",
-                key="cls_new_annotation_name"
+            annotation_file_options = [f.name for f in annotation_files]
+            selected_annotation = st.selectbox(
+                "Annotations File",
+                options=annotation_file_options,
+                key="cls_annotations_file",
+                help="Select annotations created via the Launch Annotator tab",
             )
-        else:
             annotations_path = annotations_dir / selected_annotation
             set_state("cls_annotations_path", str(annotations_path))
+            set_param("cls_annotations_file", selected_annotation, save=True)
+        else:
+            st.warning("No annotation files found. Use the Launch Annotator tab to annotate cells first.")
+            set_state("cls_annotations_path", None)
 
     # Show debug info
     features_path = get_state("cls_features_path")
@@ -680,11 +815,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
 
     with col1:
         model_type = st.selectbox(
-            "Model Type",
-            options=classifier_options,
-            index=0,
-            key="cls_model_type",
-            help="Select classifier algorithm"
+            "Model Type", options=classifier_options, index=0, key="cls_model_type", help="Select classifier algorithm"
         )
         set_param("cls_model_type", model_type, save=True)
 
@@ -695,7 +826,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             max_value=20,
             value=get_param(params, "cls_cv_folds", 5),
             key="cls_cv_folds",
-            help="Number of folds for cross-validation (used for realistic performance estimates)"
+            help="Number of folds for cross-validation (used for realistic performance estimates)",
         )
         set_param("cls_cv_folds", cv_folds, save=True)
 
@@ -705,7 +836,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             options=["none", "standard", "robust", "minmax"],
             index=1,
             key="cls_normalize",
-            help="Feature normalization method (standard recommended)"
+            help="Feature normalization method (standard recommended)",
         )
         set_param("cls_normalize", normalize_method, save=True)
 
@@ -721,7 +852,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             "Use Top Features Only",
             value=get_param(params, "cls_use_top_features", False),
             key="cls_use_top_features",
-            help="Train using only the most important features (reduces overfitting)"
+            help="Train using only the most important features (reduces overfitting)",
         )
         set_param("cls_use_top_features", use_top_features, save=True)
 
@@ -733,7 +864,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             value=get_param(params, "cls_n_top_features", 50),
             key="cls_n_top_features",
             disabled=not use_top_features,
-            help="Number of most important features to use for training"
+            help="Number of most important features to use for training",
         )
         set_param("cls_n_top_features", n_top_features, save=True)
 
@@ -741,7 +872,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
         compute_curve_button = st.button(
             "Compute Feature Curve",
             key="cls_compute_feature_curve",
-            help="Compute CV accuracy vs number of features to find optimal feature count"
+            help="Compute CV accuracy vs number of features to find optimal feature count",
         )
 
     # Show feature selection curve if requested
@@ -765,9 +896,7 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
 
     with col2:
         evaluate_button = st.button(
-            "Evaluate Model",
-            key="cls_evaluate_button",
-            help="Show ROC curves, confusion matrix, and detailed metrics"
+            "Evaluate Model", key="cls_evaluate_button", help="Show ROC curves, confusion matrix, and detailed metrics"
         )
 
     with col3:
@@ -775,21 +904,27 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             "Generate Report",
             value=True,
             key="cls_generate_report",
-            help="Generate HTML report with confusion matrix and feature importance"
+            help="Generate HTML report with confusion matrix and feature importance",
         )
 
     with col4:
         add_timestamp_model = st.checkbox(
-            "Add timestamp",
-            value=True,
-            key="cls_model_add_timestamp",
-            help="Append datetime to model filename"
+            "Add timestamp", value=True, key="cls_model_add_timestamp", help="Append datetime to model filename"
         )
 
     if train_button:
-        run_training(params, project_root, model_type, cv_folds, normalize_method,
-                     generate_report, add_timestamp_model, cuml_available,
-                     use_top_features, n_top_features)
+        run_training(
+            params,
+            project_root,
+            model_type,
+            cv_folds,
+            normalize_method,
+            generate_report,
+            add_timestamp_model,
+            cuml_available,
+            use_top_features,
+            n_top_features,
+        )
 
     if evaluate_button:
         show_evaluation_popup(project_root)
@@ -809,6 +944,7 @@ def show_evaluation_popup(project_root: Path):
             if model_files:
                 try:
                     from bfs2.classification import ClassifierTrainer
+
                     trainer = ClassifierTrainer.load(model_files[0])
                     model_name = model_files[0].stem
                     st.info(f"Loaded model: {model_files[0].name}")
@@ -828,6 +964,7 @@ def show_evaluation_popup(project_root: Path):
 
     try:
         from bfs2.classification import ReportGenerator
+
         generator = ReportGenerator()
         report = generator.generate(result)
         report.save(reports_dir, prefix="evaluation")
@@ -867,9 +1004,7 @@ def show_evaluation_popup(project_root: Path):
 
                 # Create confusion matrix as a DataFrame for display
                 cm_df = pd.DataFrame(
-                    cm,
-                    index=[f"True: {c}" for c in class_names],
-                    columns=[f"Pred: {c}" for c in class_names]
+                    cm, index=[f"True: {c}" for c in class_names], columns=[f"Pred: {c}" for c in class_names]
                 )
                 st.dataframe(cm_df, use_container_width=True)
 
@@ -880,13 +1015,11 @@ def show_evaluation_popup(project_root: Path):
 
                     fig, ax = plt.subplots(figsize=(8, 6))
                     sns.heatmap(
-                        cm, annot=True, fmt='d', cmap='Blues',
-                        xticklabels=class_names, yticklabels=class_names,
-                        ax=ax
+                        cm, annot=True, fmt="d", cmap="Blues", xticklabels=class_names, yticklabels=class_names, ax=ax
                     )
-                    ax.set_xlabel('Predicted')
-                    ax.set_ylabel('True')
-                    ax.set_title('Confusion Matrix')
+                    ax.set_xlabel("Predicted")
+                    ax.set_ylabel("True")
+                    ax.set_title("Confusion Matrix")
                     plt.tight_layout()
                     st.pyplot(fig)
                     plt.close()
@@ -909,19 +1042,20 @@ def show_evaluation_popup(project_root: Path):
                     colors = plt.cm.Set1(range(len(roc_data)))
                     for i, (cls_name, data) in enumerate(roc_data.items()):
                         ax.plot(
-                            data["fpr"], data["tpr"],
+                            data["fpr"],
+                            data["tpr"],
                             color=colors[i % len(colors)],
                             lw=2,
-                            label=f'{cls_name} (AUC = {data["auc"]:.3f})'
+                            label=f"{cls_name} (AUC = {data['auc']:.3f})",
                         )
 
                     # Diagonal line
-                    ax.plot([0, 1], [0, 1], 'k--', lw=1, label='Random (AUC = 0.5)')
+                    ax.plot([0, 1], [0, 1], "k--", lw=1, label="Random (AUC = 0.5)")
                     ax.set_xlim([0.0, 1.0])
                     ax.set_ylim([0.0, 1.05])
-                    ax.set_xlabel('False Positive Rate')
-                    ax.set_ylabel('True Positive Rate')
-                    ax.set_title('ROC Curves (One-vs-Rest)')
+                    ax.set_xlabel("False Positive Rate")
+                    ax.set_ylabel("True Positive Rate")
+                    ax.set_title("ROC Curves (One-vs-Rest)")
                     ax.legend(loc="lower right", fontsize=8)
                     ax.grid(True, alpha=0.3)
                     plt.tight_layout()
@@ -930,10 +1064,7 @@ def show_evaluation_popup(project_root: Path):
                 except ImportError:
                     st.caption("Install matplotlib for ROC curve visualization")
                     # Show AUC values as table instead
-                    auc_df = pd.DataFrame([
-                        {"Class": cls, "AUC": data["auc"]}
-                        for cls, data in roc_data.items()
-                    ])
+                    auc_df = pd.DataFrame([{"Class": cls, "AUC": data["auc"]} for cls, data in roc_data.items()])
                     st.dataframe(auc_df, hide_index=True)
             else:
                 st.info("ROC curves not available (requires cross-validated probabilities)")
@@ -972,10 +1103,7 @@ def show_evaluation_popup(project_root: Path):
 
             # Bar chart
             try:
-                st.bar_chart(
-                    data=top_features.set_index("feature")["importance"],
-                    use_container_width=True
-                )
+                st.bar_chart(data=top_features.set_index("feature")["importance"], use_container_width=True)
             except Exception:
                 pass
 
@@ -1000,9 +1128,10 @@ def render_predict_tab(params: dict, project_root: Path):
             "Trained Model",
             options=model_file_options,
             key="cls_model_file",
-            help="Select a trained model for prediction"
+            help="Select a trained model for prediction",
         )
         model_path = models_dir / selected_model
+        set_param("cls_model_file", selected_model, save=True)
     else:
         st.info("No trained models found. Train a classifier first or import an existing model.")
         model_path = None
@@ -1017,7 +1146,7 @@ def render_predict_tab(params: dict, project_root: Path):
             value=get_param(params, "cls_min_confidence", 0.5),
             step=0.05,
             key="cls_min_confidence",
-            help="Predictions below this threshold are marked as 'uncertain'"
+            help="Predictions below this threshold are marked as 'uncertain'",
         )
         set_param("cls_min_confidence", min_confidence, save=True)
 
@@ -1051,7 +1180,7 @@ def render_model_management_tab(params: dict, project_root: Path):
                 "Select Model to Export",
                 options=export_options,
                 key="cls_export_model_select",
-                help="Choose a trained model to export"
+                help="Choose a trained model to export",
             )
 
             export_path = models_dir / model_to_export
@@ -1063,7 +1192,7 @@ def render_model_management_tab(params: dict, project_root: Path):
                     data=model_bytes,
                     file_name=model_to_export,
                     mime="application/octet-stream",
-                    key="cls_download_model"
+                    key="cls_download_model",
                 )
         else:
             st.info("No trained models available to export.")
@@ -1074,7 +1203,7 @@ def render_model_management_tab(params: dict, project_root: Path):
             "Upload Model File (.pkl or .joblib)",
             type=["pkl", "joblib"],
             key="cls_import_model_upload",
-            help="Upload a previously exported classifier model"
+            help="Upload a previously exported classifier model",
         )
 
         if uploaded_model is not None:
@@ -1082,7 +1211,7 @@ def render_model_management_tab(params: dict, project_root: Path):
                 "Save As",
                 value=uploaded_model.name,
                 key="cls_import_model_name",
-                help="Name for the imported model file"
+                help="Name for the imported model file",
             )
 
             if st.button("Import Model", key="cls_import_model"):
@@ -1099,11 +1228,18 @@ def render_model_management_tab(params: dict, project_root: Path):
     st.divider()
     if st.button("Save Classification Settings", key="cls_save_settings"):
         cls_settings = {
+            # Training settings
             "cls_model_type": get_param(params, "cls_model_type", "random_forest"),
             "cls_cv_folds": str(get_param(params, "cls_cv_folds", 5)),
             "cls_normalize": get_param(params, "cls_normalize", "standard"),
             "cls_custom_classes": get_param(params, "cls_custom_classes", ""),
+            "cls_use_top_features": str(get_param(params, "cls_use_top_features", False)),
+            "cls_n_top_features": str(get_param(params, "cls_n_top_features", 50)),
+            # Prediction settings (needed for CLI/headless mode)
             "cls_min_confidence": str(get_param(params, "cls_min_confidence", 0.5)),
+            "cls_model_file": get_param(params, "cls_model_file", ""),
+            "cls_features_file": get_param(params, "cls_features_file", ""),
+            "cls_annotations_file": get_param(params, "cls_annotations_file", ""),
         }
         for key, value in cls_settings.items():
             set_param(key, value, save=True)
@@ -1138,7 +1274,8 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
             if features_path.endswith(".parquet"):
                 features_df = pd.read_parquet(features_path)
                 import tempfile
-                with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
+
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
                     features_df.to_csv(f.name, index=False)
                     loader = FeatureLoader.from_csv(f.name)
             else:
@@ -1163,7 +1300,9 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
 
             class_names_filtered = loader.get_training_class_names()
 
-            st.info(f"Computing CV accuracy for different feature counts ({len(loader.feature_columns)} total features)...")
+            st.info(
+                f"Computing CV accuracy for different feature counts ({len(loader.feature_columns)} total features)..."
+            )
 
             # Create trainer and compute feature selection curve
             trainer = ClassifierTrainer(model_type=model_type)
@@ -1178,9 +1317,7 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
                 status_text.text(message)
 
             curve_data = trainer.compute_feature_selection_curve(
-                X, y,
-                cv_folds=cv_folds,
-                progress_callback=progress_callback
+                X, y, cv_folds=cv_folds, progress_callback=progress_callback
             )
 
             progress_bar.empty()
@@ -1209,36 +1346,42 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
                 balanced_acc = curve_data["balanced_accuracy"]
 
                 # Plot CV accuracy with error band
-                ax.plot(n_features, cv_mean, 'b-o', label='CV Accuracy', linewidth=2, markersize=6)
+                ax.plot(n_features, cv_mean, "b-o", label="CV Accuracy", linewidth=2, markersize=6)
                 ax.fill_between(
                     n_features,
                     [m - s for m, s in zip(cv_mean, cv_std)],
                     [m + s for m, s in zip(cv_mean, cv_std)],
-                    alpha=0.2, color='blue'
+                    alpha=0.2,
+                    color="blue",
                 )
 
                 # Plot balanced accuracy
-                ax.plot(n_features, balanced_acc, 'g--s', label='Balanced Accuracy', linewidth=2, markersize=5)
+                ax.plot(n_features, balanced_acc, "g--s", label="Balanced Accuracy", linewidth=2, markersize=5)
 
                 # Find optimal point (elbow/saturation)
                 max_acc_idx = np.argmax(cv_mean)
                 optimal_n = n_features[max_acc_idx]
                 optimal_acc = cv_mean[max_acc_idx]
 
-                ax.axvline(x=optimal_n, color='red', linestyle=':', alpha=0.7,
-                           label=f'Best: {optimal_n} features ({optimal_acc:.1%})')
-                ax.scatter([optimal_n], [optimal_acc], color='red', s=100, zorder=5)
+                ax.axvline(
+                    x=optimal_n,
+                    color="red",
+                    linestyle=":",
+                    alpha=0.7,
+                    label=f"Best: {optimal_n} features ({optimal_acc:.1%})",
+                )
+                ax.scatter([optimal_n], [optimal_acc], color="red", s=100, zorder=5)
 
-                ax.set_xlabel('Number of Features (by importance ranking)', fontsize=11)
-                ax.set_ylabel('Accuracy', fontsize=11)
-                ax.set_title('Feature Selection Curve: CV Accuracy vs Number of Features', fontsize=12)
-                ax.legend(loc='lower right')
+                ax.set_xlabel("Number of Features (by importance ranking)", fontsize=11)
+                ax.set_ylabel("Accuracy", fontsize=11)
+                ax.set_title("Feature Selection Curve: CV Accuracy vs Number of Features", fontsize=12)
+                ax.legend(loc="lower right")
                 ax.grid(True, alpha=0.3)
                 ax.set_ylim([0, 1.05])
 
                 # Use log scale if range is large
                 if max(n_features) > 100:
-                    ax.set_xscale('log')
+                    ax.set_xscale("log")
 
                 plt.tight_layout()
                 st.pyplot(fig)
@@ -1246,17 +1389,21 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
 
                 # Show data table
                 with st.expander("Feature Curve Data"):
-                    curve_df = pd.DataFrame({
-                        "N Features": n_features,
-                        "CV Accuracy": [f"{v:.3f}" for v in cv_mean],
-                        "CV Std": [f"{v:.3f}" for v in cv_std],
-                        "Balanced Accuracy": [f"{v:.3f}" for v in balanced_acc],
-                    })
+                    curve_df = pd.DataFrame(
+                        {
+                            "N Features": n_features,
+                            "CV Accuracy": [f"{v:.3f}" for v in cv_mean],
+                            "CV Std": [f"{v:.3f}" for v in cv_std],
+                            "Balanced Accuracy": [f"{v:.3f}" for v in balanced_acc],
+                        }
+                    )
                     st.dataframe(curve_df, hide_index=True)
 
                 # Recommendation
-                st.info(f"**Recommendation**: Best CV accuracy ({optimal_acc:.1%}) achieved with **{optimal_n} features**. "
-                       f"Consider using this as your 'Number of Top Features' setting.")
+                st.info(
+                    f"**Recommendation**: Best CV accuracy ({optimal_acc:.1%}) achieved with **{optimal_n} features**. "
+                    f"Consider using this as your 'Number of Top Features' setting."
+                )
 
                 # Save curve to file
                 reports_dir = project_root / "reports"
@@ -1274,12 +1421,22 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
         except Exception as e:
             st.error(f"Failed to compute feature curve: {e}")
             import traceback
+
             st.code(traceback.format_exc())
 
 
-def run_training(params, project_root, model_type, cv_folds, normalize_method,
-                 generate_report, add_timestamp_model, cuml_available,
-                 use_top_features=False, n_top_features=50):
+def run_training(
+    params,
+    project_root,
+    model_type,
+    cv_folds,
+    normalize_method,
+    generate_report,
+    add_timestamp_model,
+    cuml_available,
+    use_top_features=False,
+    n_top_features=50,
+):
     """Execute model training with optional feature selection."""
     features_path = get_state("cls_features_path")
     annotations_path = get_state("cls_annotations_path")
@@ -1309,7 +1466,8 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
                 features_df = pd.read_parquet(features_path)
                 # Create a temporary CSV for FeatureLoader
                 import tempfile
-                with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as f:
+
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
                     features_df.to_csv(f.name, index=False)
                     loader = FeatureLoader.from_csv(f.name)
             else:
@@ -1360,7 +1518,9 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
                 precision = precision_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
                 recall = recall_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
                 f1 = f1_score(y, y_pred, labels=unique_labels, average=None, zero_division=0)
-                actual_class_names = [class_names_filtered[i] if i < len(class_names_filtered) else f"Class_{i}" for i in unique_labels]
+                actual_class_names = [
+                    class_names_filtered[i] if i < len(class_names_filtered) else f"Class_{i}" for i in unique_labels
+                ]
 
                 st.success("GPU Training complete!")
 
@@ -1371,13 +1531,20 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
                     st.metric("Balanced Accuracy", f"{balanced_acc:.1%}")
 
                 st.markdown("#### Per-Class Metrics")
-                metrics_df = pd.DataFrame({
-                    "Class": actual_class_names,
-                    "Precision": precision,
-                    "Recall": recall,
-                    "F1 Score": f1,
-                })
+                metrics_df = pd.DataFrame(
+                    {
+                        "Class": actual_class_names,
+                        "Precision": precision,
+                        "Recall": recall,
+                        "F1 Score": f1,
+                    }
+                )
                 st.dataframe(metrics_df, hide_index=True)
+
+                # Save scaler and feature columns so prediction works correctly
+                gpu_classifier.scaler = loader.scaler
+                gpu_classifier.normalize_method = normalize_method
+                gpu_classifier._feature_columns = loader.feature_columns
 
                 # Save model
                 models_dir = project_root / "models"
@@ -1393,6 +1560,7 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
             else:
                 # Use sklearn ClassifierTrainer
                 import numpy as np
+
                 feature_names_to_use = loader.feature_columns
                 X_train = X
 
@@ -1403,7 +1571,8 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
                     # Train preliminary model to get feature importances
                     preliminary_trainer = ClassifierTrainer(model_type=model_type)
                     preliminary_trainer.fit(
-                        X, y,
+                        X,
+                        y,
                         class_names=class_names_filtered,
                         feature_names=loader.feature_columns,
                         cv_folds=cv_folds,
@@ -1420,7 +1589,9 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
                             st.dataframe(importance_df.head(n_top_features), hide_index=True)
 
                     # Filter X to only use top features
-                    feature_indices = [loader.feature_columns.index(f) for f in top_features if f in loader.feature_columns]
+                    feature_indices = [
+                        loader.feature_columns.index(f) for f in top_features if f in loader.feature_columns
+                    ]
                     X_train = X[:, feature_indices]
                     feature_names_to_use = top_features
                     st.info(f"Retraining with {len(feature_names_to_use)} selected features...")
@@ -1428,7 +1599,8 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
                 # Train final model
                 trainer = ClassifierTrainer(model_type=model_type)
                 result = trainer.fit(
-                    X_train, y,
+                    X_train,
+                    y,
                     class_names=class_names_filtered,
                     feature_names=feature_names_to_use,
                     cv_folds=cv_folds,
@@ -1436,11 +1608,38 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
                 result.annotations_file = str(annotations_path)
                 result.features_file = str(features_path)
 
+                # Save scaler so prediction applies the same normalization.
+                # When using top features, subset the scaler to match the
+                # reduced feature set (the full scaler was fit on all features).
+                if use_top_features and loader.scaler is not None and feature_names_to_use != loader.feature_columns:
+                    from sklearn.base import clone
+
+                    feature_indices = [
+                        loader.feature_columns.index(f) for f in feature_names_to_use if f in loader.feature_columns
+                    ]
+                    subset_scaler = clone(loader.scaler)
+                    # Copy fitted state for the selected feature subset
+                    for attr in ("mean_", "scale_", "var_", "center_", "data_min_", "data_max_", "data_range_"):
+                        if hasattr(loader.scaler, attr):
+                            setattr(subset_scaler, attr, getattr(loader.scaler, attr)[feature_indices])
+                    if hasattr(loader.scaler, "n_features_in_"):
+                        subset_scaler.n_features_in_ = len(feature_indices)
+                    if hasattr(loader.scaler, "n_samples_seen_"):
+                        subset_scaler.n_samples_seen_ = loader.scaler.n_samples_seen_
+                    if hasattr(loader.scaler, "feature_names_in_"):
+                        subset_scaler.feature_names_in_ = np.array(feature_names_to_use)
+                    trainer.scaler = subset_scaler
+                else:
+                    trainer.scaler = loader.scaler
+                trainer.normalize_method = normalize_method
+
                 # Store trainer in session state for evaluate button
                 set_state("cls_trained_model", trainer)
 
                 st.success("Training complete!")
-                st.caption("Note: Metrics computed using cross-validated (out-of-fold) predictions for realistic estimates")
+                st.caption(
+                    "Note: Metrics computed using cross-validated (out-of-fold) predictions for realistic estimates"
+                )
 
                 col1, col2, col3, col4 = st.columns(4)
                 with col1:
@@ -1516,61 +1715,100 @@ def run_training(params, project_root, model_type, cv_folds, normalize_method,
         except Exception as e:
             st.error(f"Training failed: {e}")
             import traceback
+
             st.code(traceback.format_exc())
+
+
+def _predict_with_label_classifier(classifier, loader, min_confidence):
+    """Build predictions DataFrame from a LabelClassifier (GPU/cuML model).
+
+    Produces the same DataFrame format as BatchClassifier.predict() so the
+    display/save logic in run_prediction() works unchanged.
+    """
+    import numpy as np
+
+    features_df = loader.data
+    class_names = classifier.class_names
+    feature_names = classifier.feature_columns
+
+    # Fall back to loader's feature columns for models saved before
+    # the _feature_columns fix
+    if not feature_names:
+        feature_names = loader.feature_columns
+
+    # Check for missing feature columns and fill with zeros
+    missing = set(feature_names) - set(features_df.columns)
+    if missing:
+        for col in missing:
+            features_df[col] = 0.0
+
+    X = features_df[feature_names].values
+
+    # LabelClassifier handles NaN and scaler internally via _prepare_features
+    y_pred = classifier.predict(X)
+    probabilities = classifier.predict_proba(X)
+    confidence = np.max(probabilities, axis=1)
+
+    # Build result DataFrame (same format as BatchClassifier.predict)
+    result_df = pd.DataFrame()
+
+    if "scene_id" in features_df.columns:
+        result_df["scene_id"] = features_df["scene_id"].values
+    elif "position" in features_df.columns:
+        result_df["scene_id"] = features_df["position"].values
+
+    id_col = loader.get_primary_id_column()
+    if id_col in features_df.columns:
+        result_df["object_id"] = features_df[id_col].values
+
+    if "timepoint" in features_df.columns:
+        result_df["timepoint"] = features_df["timepoint"].values
+
+    # y_pred contains integer class indices (from LabelEncoder inverse_transform)
+    result_df["predicted_class_id"] = y_pred
+    result_df["predicted_class"] = [class_names[int(p)] if int(p) < len(class_names) else f"class_{p}" for p in y_pred]
+    result_df["confidence"] = confidence
+
+    for i, cls_name in enumerate(class_names):
+        if i < probabilities.shape[1]:
+            result_df[f"prob_{cls_name}"] = probabilities[:, i]
+
+    if min_confidence > 0:
+        low_conf = result_df["confidence"] < min_confidence
+        result_df.loc[low_conf, "predicted_class"] = "uncertain"
+        result_df.loc[low_conf, "predicted_class_id"] = -1
+
+    return result_df
 
 
 def run_prediction(params, project_root, model_path, min_confidence):
     """Execute batch prediction."""
-    # Find feature files
-    features_dir = project_root / "features"
-    features_legacy = project_root / "FEATURES"
-
-    all_feature_files = []
-    if features_dir.exists():
-        all_feature_files.extend(list(features_dir.glob("*.csv")))
-        all_feature_files.extend(list(features_dir.glob("*.parquet")))
-    if features_legacy.exists():
-        all_feature_files.extend(list(features_legacy.glob("*.csv")))
-
-    if not all_feature_files:
-        st.error("No feature files found")
+    # Use the same feature file selected in the Training Data tab
+    features_path_str = get_state("cls_features_path")
+    if not features_path_str or not Path(features_path_str).exists():
+        st.error("Please select a valid features file in the Training Data tab first.")
         return
+
+    features_path = Path(features_path_str)
 
     with st.spinner("Generating predictions for all scenes..."):
         try:
             from bfs2.classification import BatchClassifier, ClassifierTrainer, FeatureLoader
 
-            st.info(f"Found {len(all_feature_files)} feature file(s) to process")
+            st.info(f"Using features file: {features_path.name}")
 
-            # Load all feature files
-            if len(all_feature_files) == 1:
-                f = all_feature_files[0]
-                if str(f).endswith(".parquet"):
-                    # FeatureLoader doesn't have from_parquet, load manually
-                    features_df = pd.read_parquet(f)
-                    import tempfile
-                    with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as tmp:
-                        features_df.to_csv(tmp.name, index=False)
-                        loader = FeatureLoader.from_csv(tmp.name)
-                else:
-                    loader = FeatureLoader.from_csv(f)
+            # Load the selected feature file
+            if features_path.suffix == ".parquet":
+                features_df = pd.read_parquet(features_path)
+                import tempfile
+
+                with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as tmp:
+                    features_df.to_csv(tmp.name, index=False)
+                    loader = FeatureLoader.from_csv(tmp.name)
             else:
-                # Filter to CSV files only for from_multiple_csv
-                csv_files = [f for f in all_feature_files if str(f).endswith('.csv')]
-                if csv_files:
-                    loader = FeatureLoader.from_multiple_csv(
-                        csv_files,
-                        position_column="scene_id"
-                    )
-                else:
-                    # Load parquet files individually and combine
-                    combined_df = pd.concat([pd.read_parquet(f) for f in all_feature_files])
-                    import tempfile
-                    with tempfile.NamedTemporaryFile(mode='w', suffix='.csv', delete=False) as tmp:
-                        combined_df.to_csv(tmp.name, index=False)
-                        loader = FeatureLoader.from_csv(tmp.name)
+                loader = FeatureLoader.from_csv(features_path)
 
-            st.info(f"Loaded {len(loader.data)} total cells from {len(all_feature_files)} scene(s)")
+            st.info(f"Loaded {len(loader.data)} total cells")
 
             # Check for scene_id column and show details
             if "scene_id" in loader.data.columns:
@@ -1585,13 +1823,19 @@ def run_prediction(params, project_root, model_path, min_confidence):
                 unique_timepoints = loader.data["timepoint"].nunique()
                 st.info(f"Timepoints: {unique_timepoints}")
 
-            trainer = ClassifierTrainer.load(model_path)
-            batch = BatchClassifier(trainer)
+            # Load model - auto-detect format (ClassifierTrainer vs LabelClassifier)
+            try:
+                trainer = ClassifierTrainer.load(model_path)
+                batch = BatchClassifier(trainer)
+                class_names = trainer.class_names if hasattr(trainer, "class_names") else []
+                predictions = batch.predict(loader, min_confidence=min_confidence)
+            except KeyError:
+                # LabelClassifier pickle format (GPU/cuML models)
+                from bfs2.classification.classifier import LabelClassifier
 
-            # Get class names from trainer
-            class_names = trainer.class_names if hasattr(trainer, 'class_names') else []
-
-            predictions = batch.predict(loader, min_confidence=min_confidence)
+                classifier = LabelClassifier.load(model_path)
+                class_names = classifier.class_names
+                predictions = _predict_with_label_classifier(classifier, loader, min_confidence)
 
             # Display summary
             st.success(f"Generated {len(predictions)} predictions across all scenes and timepoints")
@@ -1652,4 +1896,5 @@ def run_prediction(params, project_root, model_path, min_confidence):
         except Exception as e:
             st.error(f"Prediction failed: {e}")
             import traceback
+
             st.code(traceback.format_exc())

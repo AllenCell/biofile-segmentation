@@ -1884,6 +1884,194 @@ class RemoteND2Reader:
                 return self._read_zstack_remote_mp(t, c, s, max_workers, crop=crop)
             return self._read_zstack_remote(t, c, s, max_workers, crop=crop)
 
+
+    def read_zstack_multichannel(
+        self, t: int, channels: list[int], s: int = 0, max_workers: int = 32,
+        crop: tuple[int, int, int, int, int, int] | None = None,
+    ) -> dict[int, np.ndarray]:
+        """Read a Z-stack and extract multiple channels in a single pass.
+
+        For interleaved ND2 data, each frame contains ALL channels. Reading
+        channels separately re-reads identical bytes for each channel. This
+        method reads each frame once and extracts all requested channels,
+        eliminating N-1 redundant reads (where N = number of channels).
+
+        For separate-frame ND2 data, falls back to individual reads.
+
+        Args:
+            t: Timepoint index (0-based)
+            channels: List of channel indices to extract (0-based)
+            s: Scene/position index (0-based)
+            max_workers: Maximum parallel threads
+            crop: Optional (z_min, z_max, y_min, y_max, x_min, x_max)
+
+        Returns:
+            Dict mapping channel index -> 3D numpy array of shape (Z, Y, X)
+        """
+        if not self._channels_interleaved or len(channels) <= 1:
+            # No benefit from batching: separate frames or single channel
+            result = {}
+            for c in channels:
+                result[c] = self.read_zstack(t, c, s, max_workers, crop=crop)
+            return result
+
+        if not self._is_local:
+            # TODO: implement for remote files. For now, fall back.
+            result = {}
+            for c in channels:
+                result[c] = self.read_zstack(t, c, s, max_workers, crop=crop)
+            return result
+
+        return self._read_zstack_local_multichannel(t, channels, s, max_workers, crop=crop)
+
+    def _read_zstack_local_multichannel(
+        self, t: int, channels: list[int], s: int, max_workers: int,
+        crop: tuple[int, int, int, int, int, int] | None = None,
+    ) -> dict[int, np.ndarray]:
+        """Read Z-stack from local file extracting multiple channels per frame read.
+
+        Since interleaved ND2 frames contain all channels, this reads each
+        frame ONCE and extracts all requested channels, avoiding redundant I/O.
+        """
+        import concurrent.futures
+        import threading
+        import time
+
+        start_time = time.time()
+
+        # Parse crop parameters
+        if crop is not None:
+            z_min, z_max, y_min, y_max, x_min, x_max = crop
+            z_min = max(0, z_min)
+            z_max = min(self.num_z, z_max)
+            y_min = max(0, y_min)
+            y_max = min(self.height, y_max)
+            x_min = max(0, x_min)
+            x_max = min(self.width, x_max)
+            z_range = range(z_min, z_max)
+            output_z_size = z_max - z_min
+            output_y_size = y_max - y_min
+            output_x_size = x_max - x_min
+            crop_info = f", CROP Z[{z_min}:{z_max}] Y[{y_min}:{y_max}] X[{x_min}:{x_max}]"
+        else:
+            z_range = range(self.num_z)
+            z_min, z_max = 0, self.num_z
+            y_min, y_max = 0, self.height
+            x_min, x_max = 0, self.width
+            output_z_size = self.num_z
+            output_y_size = self.height
+            output_x_size = self.width
+            crop_info = ""
+
+        # Resolve component indices for each channel
+        comp_indices = {}
+        ch_names = []
+        for c in channels:
+            if self._channel_to_component and c < len(self._channel_to_component):
+                comp_indices[c] = self._channel_to_component[c]
+            else:
+                comp_indices[c] = c
+            ch_name = self.channels[c] if c < len(self.channels) else f"Ch{c}"
+            ch_names.append(f"C{c}({ch_name})")
+
+        logger.info(
+            f"read_zstack_multichannel (local): T={t}, channels=[{','.join(ch_names)}], S={s} "
+            f"(file has {self.num_timepoints}T x {self.num_channels}C x {self.num_z}Z){crop_info}"
+        )
+
+        # Get chunk offsets - frames are the same for all channels (interleaved)
+        # Use c=0 for frame index since interleaved mode ignores channel
+        chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
+        for output_z_idx, file_z_idx in enumerate(z_range):
+            frame_idx = self._get_frame_index(t, 0, file_z_idx, s)
+            chunk_key = f'ImageDataSeq|{frame_idx}!'.encode()
+            if chunk_key not in self._chunkmap:
+                raise KeyError(f"Frame not found: t={t}, z={file_z_idx}, s={s}")
+            offset, _ = self._chunkmap[chunk_key]
+            chunk_info.append((output_z_idx, file_z_idx, offset))
+
+        single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
+        frame_bytes = single_channel_frame_bytes * self.component_count
+        data_size_mb = (len(chunk_info) * single_channel_frame_bytes * len(channels)) / (1024 * 1024)
+        chunk_size_estimate = 16 + 8192 + frame_bytes + 1024
+
+        logger.info(
+            f"Fetching T={t} [{','.join(ch_names)}] S={s}: {len(chunk_info)} Z-slices, "
+            f"{data_size_mb:.1f} MB across {len(channels)} channels with {max_workers} threads "
+            f"(single-pass interleaved read, {len(channels)}x I/O savings)"
+        )
+
+        # Thread-local file handles
+        thread_local = threading.local()
+        raw_bytes_total = [0]
+
+        def get_file_handle():
+            if not hasattr(thread_local, 'file'):
+                thread_local.file = open(self.url, 'rb')
+            return thread_local.file
+
+        def read_and_decode_chunk_multi(z_info: tuple[int, int, int]) -> tuple[int, dict[int, np.ndarray]]:
+            """Read single frame and extract all requested channels."""
+            output_z_idx, file_z_idx, offset = z_info
+            f = get_file_handle()
+
+            f.seek(offset)
+            chunk_bytes = f.read(chunk_size_estimate)
+            raw_bytes_total[0] += len(chunk_bytes)
+
+            if len(chunk_bytes) < 16:
+                raise ValueError(f"Chunk too small: {len(chunk_bytes)} bytes")
+
+            signature = struct.unpack('<I', chunk_bytes[0:4])[0]
+            if signature != 0x0ABECEDA:
+                raise ValueError(f"Invalid ND2 signature at Z={file_z_idx}: {hex(signature)}")
+
+            name_length = struct.unpack('<I', chunk_bytes[4:8])[0]
+            data_length = struct.unpack('<Q', chunk_bytes[8:16])[0]
+            data_start = 16 + name_length
+            raw_bytes = chunk_bytes[data_start:data_start + data_length]
+
+            frame = self._decode_frame(raw_bytes)
+
+            # Extract all requested channels from the interleaved frame
+            channel_frames = {}
+            for c in channels:
+                comp_idx = comp_indices[c]
+                ch_frame = frame[:, :, comp_idx].copy()
+                if crop is not None:
+                    ch_frame = ch_frame[y_min:y_max, x_min:x_max].copy()
+                channel_frames[c] = ch_frame
+
+            return (output_z_idx, channel_frames)
+
+        # Pre-allocate output arrays for each channel
+        outputs: dict[int, np.ndarray] = {}
+        for c in channels:
+            outputs[c] = np.empty((output_z_size, output_y_size, output_x_size), dtype=self.dtype)
+
+        # Parallel read all Z-slices
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+            futures = {executor.submit(read_and_decode_chunk_multi, zi): zi[0] for zi in chunk_info}
+
+            for future in concurrent.futures.as_completed(futures):
+                z_idx, channel_frames = future.result()
+                for c, frame in channel_frames.items():
+                    outputs[c][z_idx] = frame
+
+        elapsed = time.time() - start_time
+        raw_bytes_mb = raw_bytes_total[0] / (1024 * 1024)
+        throughput_mbps = (data_size_mb * 8) / elapsed if elapsed > 0 else 0
+        raw_throughput_mbps = (raw_bytes_mb * 8) / elapsed if elapsed > 0 else 0
+
+        logger.info(
+            f"Z-stack multichannel read complete (local): T={t} [{','.join(ch_names)}] S={s}, "
+            f"{data_size_mb:.1f} MB extracted ({raw_bytes_mb:.1f} MB raw) in {elapsed:.1f}s "
+            f"({throughput_mbps:.0f} Mbit/s effective, {raw_throughput_mbps:.0f} Mbit/s raw), "
+            f"{len(channels)}x I/O savings vs separate reads"
+        )
+
+        return outputs
+
     def _read_zstack_local(
         self, t: int, c: int, s: int, max_workers: int,
         crop: tuple[int, int, int, int, int, int] | None = None

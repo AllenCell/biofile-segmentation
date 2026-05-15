@@ -67,10 +67,7 @@ def _find_boundaries_gpu(labels: "cp.ndarray") -> "cp.ndarray":
 
 
 def _compute_quartiles_gpu(
-    values: "cp.ndarray",
-    labels: "cp.ndarray",
-    unique_labels: "cp.ndarray",
-    fractions: list
+    values: "cp.ndarray", labels: "cp.ndarray", unique_labels: "cp.ndarray", fractions: list
 ) -> dict:
     """
     Compute quartile values for each label on GPU.
@@ -110,19 +107,12 @@ def _compute_quartiles_gpu(
                 if lower_idx == upper_idx or upper_idx >= n:
                     results[f][i] = sorted_values[lower_idx]
                 else:
-                    results[f][i] = (
-                        sorted_values[lower_idx] * (1 - frac) +
-                        sorted_values[upper_idx] * frac
-                    )
+                    results[f][i] = sorted_values[lower_idx] * (1 - frac) + sorted_values[upper_idx] * frac
 
     return results
 
 
-def get_intensity_gpu(
-    masks: np.ndarray,
-    pixels: np.ndarray,
-    use_gpu: bool | None = None
-) -> dict:
+def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | None = None) -> dict:
     """
     GPU-accelerated intensity measurements using vectorized bincount operations.
 
@@ -152,6 +142,7 @@ def get_intensity_gpu(
     if not use_gpu:
         # Fall back to CPU implementation
         from cp_measure.core.measureobjectintensity import get_intensity
+
         return get_intensity(masks, pixels)
 
     # GPU implementation - VECTORIZED for all labels at once
@@ -276,16 +267,14 @@ def get_intensity_gpu(
     cm_x = safe_div(sum_x, counts)
 
     # Mass displacement = distance between intensity center and geometric center
-    mass_disp = cp.sqrt((cm_x - cmi_x)**2 + (cm_y - cmi_y)**2 + (cm_z - cmi_z)**2)
+    mass_disp = cp.sqrt((cm_x - cmi_x) ** 2 + (cm_y - cmi_y) ** 2 + (cm_z - cmi_z) ** 2)
 
     # =========================================================================
-    # QUARTILES AND MAX POSITION - requires per-label processing (unavoidable)
-    # But we batch the results into arrays first, single transfer at end
-    # Uses buffer pool to reduce allocation overhead
+    # QUARTILES, MAD, AND MAX POSITION - vectorized via sort-by-label
+    # Sort all foreground pixels by label, compute label boundaries,
+    # then extract quartiles/positions from sorted array using offsets.
+    # Eliminates per-label Python loops and per-label GPU sorts.
     # =========================================================================
-    unique_labels = cp.unique(masks_flat)
-    unique_labels = unique_labels[unique_labels > 0]
-    len(unique_labels)
 
     # Use buffer pool for temporary arrays (reduces allocation overhead)
     buffer_shape = (max_label + 1,)
@@ -306,39 +295,52 @@ def get_intensity_gpu(
     max_pos_y.fill(0)
     max_pos_z.fill(0)
 
-    # Process quartiles/max position per label (still on GPU, minimal sync)
-    for label in unique_labels:
-        label_int = int(label)
-        label_mask = masks_flat == label_int
-        if not cp.any(label_mask):
-            continue
+    # Get foreground pixel indices
+    fg_indices = cp.where(fg_mask)[0]
+    if len(fg_indices) > 0:
+        fg_labels_arr = masks_flat[fg_indices]
+        fg_pixels_arr = pixels_valid[fg_indices]
 
-        label_pixels = pixels_valid[label_mask]
-        n = len(label_pixels)
+        # Sort by (label, pixel_value) using lexsort: sorts by last key first
+        sort_order = cp.lexsort(cp.stack([fg_pixels_arr, fg_labels_arr]))
+        sorted_labels = fg_labels_arr[sort_order]
+        sorted_pixels = fg_pixels_arr[sort_order]
+        sorted_indices = fg_indices[sort_order]
 
-        if n > 0:
-            sorted_pixels = cp.sort(label_pixels)
+        # Compute label boundaries: where the label changes in sorted array
+        # counts[label] = number of pixels in that label
+        label_counts = cp.bincount(sorted_labels.astype(cp.int32), minlength=max_label + 1)
+        # Cumulative sum gives end offsets; start offsets are cumsum - count
+        cumsum = cp.cumsum(label_counts)
+        starts = cumsum - label_counts  # start index for each label in sorted array
 
-            # Quartiles using linear interpolation
+        # For each label 1..max_label, extract quartiles from sorted segment
+        for label_int in range(1, max_label + 1):
+            n = int(label_counts[label_int])
+            if n == 0:
+                continue
+            s = int(starts[label_int])
+
+            # Quartiles using linear interpolation (from already-sorted data)
             for frac, dest in [(0.25, lower_q), (0.50, median_arr), (0.75, upper_q)]:
                 idx = frac * (n - 1)
-                lower_idx = int(idx)
-                upper_idx = min(lower_idx + 1, n - 1)
-                weight = idx - lower_idx
-                dest[label_int] = sorted_pixels[lower_idx] * (1 - weight) + sorted_pixels[upper_idx] * weight
+                lo = int(idx)
+                hi = min(lo + 1, n - 1)
+                weight = idx - lo
+                dest[label_int] = sorted_pixels[s + lo] * (1 - weight) + sorted_pixels[s + hi] * weight
 
             # MAD (Median Absolute Deviation)
-            mad_values = cp.abs(label_pixels - median_arr[label_int])
-            mad_sorted = cp.sort(mad_values)
-            mad_arr[label_int] = mad_sorted[n // 2]
+            # Need to re-sort |pixel - median| for this label
+            label_slice = sorted_pixels[s : s + n]
+            mad_values = cp.abs(label_slice - median_arr[label_int])
+            # Partial sort to find median: use partition which is O(n) not O(n log n)
+            mad_arr[label_int] = cp.partition(mad_values, n // 2)[n // 2]
 
-            # Maximum intensity position
-            max_idx = cp.argmax(label_pixels)
-            label_indices = cp.where(label_mask)[0]
-            flat_idx = label_indices[max_idx]
-            max_pos_z[label_int] = z_flat[flat_idx]
-            max_pos_y[label_int] = y_flat[flat_idx]
-            max_pos_x[label_int] = x_flat[flat_idx]
+            # Maximum intensity position (last element in sorted segment = max)
+            max_flat_idx = sorted_indices[s + n - 1]
+            max_pos_z[label_int] = z_flat[max_flat_idx]
+            max_pos_y[label_int] = y_flat[max_flat_idx]
+            max_pos_x[label_int] = x_flat[max_flat_idx]
 
     # =========================================================================
     # EXTRACT RESULTS for labels 1..max_label (index 0 is background)

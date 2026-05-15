@@ -106,6 +106,7 @@ _LAZY_IMPORTS = {
     "VisualizationState": (".widgets", "VisualizationState"),
     "create_position_selector_widget": (".widgets", "create_position_selector_widget"),
     "create_track_filter_widget": (".widgets", "create_track_filter_widget"),
+    "load_additional_layers": (".widgets", "load_additional_layers"),
     "update_track_filter_choices": (".widgets", "update_track_filter_choices"),
     # Annotation widgets
     "AnnotationState": (".annotation_widget", "AnnotationState"),
@@ -128,6 +129,7 @@ def __getattr__(name: str):
     if name in _LAZY_IMPORTS:
         module_path, attr_name = _LAZY_IMPORTS[name]
         import importlib
+
         module = importlib.import_module(module_path, __package__)
         return getattr(module, attr_name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -180,5 +182,6 @@ if TYPE_CHECKING:
         VisualizationState,
         create_position_selector_widget,
         create_track_filter_widget,
+        load_additional_layers,
         update_track_filter_choices,
     )

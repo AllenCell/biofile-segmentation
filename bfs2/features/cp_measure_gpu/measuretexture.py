@@ -24,15 +24,26 @@ from cp_measure.core.measuretexture import F_HARALICK
 DIRECTIONS_2D = [(0, 1), (1, 1), (1, 0), (1, -1)]
 # 3D: 13 directions
 DIRECTIONS_3D = [
-    (1, 0, 0), (1, 1, 0), (0, 1, 0), (1, -1, 0),
-    (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1),
-    (1, -1, 1), (1, 0, -1), (0, 1, -1), (1, 1, -1), (1, -1, -1)
+    (1, 0, 0),
+    (1, 1, 0),
+    (0, 1, 0),
+    (1, -1, 0),
+    (0, 0, 1),
+    (1, 0, 1),
+    (0, 1, 1),
+    (1, 1, 1),
+    (1, -1, 1),
+    (1, 0, -1),
+    (0, 1, -1),
+    (1, 1, -1),
+    (1, -1, -1),
 ]
 
 
 if GPU_AVAILABLE:
     # CUDA kernel for GLCM computation
-    _glcm_2d_kernel = cp.RawKernel(r'''
+    _glcm_2d_kernel = cp.RawKernel(
+        r"""
     extern "C" __global__
     void compute_glcm_2d(
         const unsigned char* image,
@@ -69,10 +80,13 @@ if GPU_AVAILABLE:
         // Atomic add to GLCM
         atomicAdd(&glcm[val1 * levels + val2], 1);
     }
-    ''', 'compute_glcm_2d')
+    """,
+        "compute_glcm_2d",
+    )
 
     # CUDA kernel for computing Haralick features from GLCM
-    _haralick_kernel = cp.RawKernel(r'''
+    _haralick_kernel = cp.RawKernel(
+        r"""
     extern "C" __global__
     void compute_haralick(
         const double* glcm_normalized,
@@ -129,12 +143,15 @@ if GPU_AVAILABLE:
             features[feature_idx] = s_data[0];
         }
     }
-    ''', 'compute_haralick')
+    """,
+        "compute_haralick",
+    )
 
 
 if GPU_AVAILABLE:
     # CUDA kernel for 3D GLCM computation (vectorized - much faster than Python loops)
-    _glcm_3d_kernel = cp.RawKernel(r'''
+    _glcm_3d_kernel = cp.RawKernel(
+        r"""
     extern "C" __global__
     void compute_glcm_3d(
         const unsigned char* image,
@@ -175,13 +192,16 @@ if GPU_AVAILABLE:
         // Atomic add to GLCM
         atomicAdd(&glcm[val1 * levels + val2], 1);
     }
-    ''', 'compute_glcm_3d')
+    """,
+        "compute_glcm_3d",
+    )
 
     # =========================================================================
     # BATCHED GLCM KERNELS - Process ALL labels in a single kernel launch
     # Output: glcm_batch[label_idx, gray_level_i, gray_level_j]
     # =========================================================================
-    _glcm_2d_batched_kernel = cp.RawKernel(r'''
+    _glcm_2d_batched_kernel = cp.RawKernel(
+        r"""
     extern "C" __global__
     void compute_glcm_2d_batched(
         const unsigned char* image,
@@ -226,9 +246,12 @@ if GPU_AVAILABLE:
         int glcm_offset = label_idx * levels * levels + val1 * levels + val2;
         atomicAdd(&glcm_batch[glcm_offset], 1);
     }
-    ''', 'compute_glcm_2d_batched')
+    """,
+        "compute_glcm_2d_batched",
+    )
 
-    _glcm_3d_batched_kernel = cp.RawKernel(r'''
+    _glcm_3d_batched_kernel = cp.RawKernel(
+        r"""
     extern "C" __global__
     void compute_glcm_3d_batched(
         const unsigned char* image,
@@ -276,16 +299,13 @@ if GPU_AVAILABLE:
         int glcm_offset = label_idx * levels * levels + val1 * levels + val2;
         atomicAdd(&glcm_batch[glcm_offset], 1);
     }
-    ''', 'compute_glcm_3d_batched')
+    """,
+        "compute_glcm_3d_batched",
+    )
 
 
 def _compute_glcm_gpu(
-    image: "cp.ndarray",
-    mask: "cp.ndarray",
-    dx: int,
-    dy: int,
-    dz: int = 0,
-    levels: int = 256
+    image: "cp.ndarray", mask: "cp.ndarray", dx: int, dy: int, dz: int = 0, levels: int = 256
 ) -> "cp.ndarray":
     """
     Compute Gray-Level Co-occurrence Matrix on GPU for a single direction.
@@ -311,26 +331,23 @@ def _compute_glcm_gpu(
     if image.ndim == 2:
         height, width = image.shape
         block = (16, 16)
-        grid = ((width + block[0] - 1) // block[0],
-                (height + block[1] - 1) // block[1])
+        grid = ((width + block[0] - 1) // block[0], (height + block[1] - 1) // block[1])
 
         _glcm_2d_kernel(
-            grid, block,
-            (image.ravel(), mask.ravel().astype(cp.int32), glcm,
-             width, height, dx, dy, levels)
+            grid, block, (image.ravel(), mask.ravel().astype(cp.int32), glcm, width, height, dx, dy, levels)
         )
     else:
         # 3D implementation using CUDA kernel (vectorized)
         depth, height, width = image.shape
         block = (8, 8, 8)
-        grid = ((width + block[0] - 1) // block[0],
-                (height + block[1] - 1) // block[1],
-                (depth + block[2] - 1) // block[2])
+        grid = (
+            (width + block[0] - 1) // block[0],
+            (height + block[1] - 1) // block[1],
+            (depth + block[2] - 1) // block[2],
+        )
 
         _glcm_3d_kernel(
-            grid, block,
-            (image.ravel(), mask.ravel().astype(cp.int32), glcm,
-             width, height, depth, dx, dy, dz, levels)
+            grid, block, (image.ravel(), mask.ravel().astype(cp.int32), glcm, width, height, depth, dx, dy, dz, levels)
         )
 
     return glcm
@@ -369,13 +386,13 @@ def _compute_haralick_features_gpu(glcm: "cp.ndarray") -> "cp.ndarray":
     # Means and standard deviations
     mu_x = cp.sum(i_idx.ravel() * px)
     mu_y = cp.sum(j_idx.ravel() * py)
-    sigma_x = cp.sqrt(cp.sum((i_idx.ravel() - mu_x)**2 * px))
-    sigma_y = cp.sqrt(cp.sum((j_idx.ravel() - mu_y)**2 * py))
+    sigma_x = cp.sqrt(cp.sum((i_idx.ravel() - mu_x) ** 2 * px))
+    sigma_y = cp.sqrt(cp.sum((j_idx.ravel() - mu_y) ** 2 * py))
 
     features = cp.zeros(13, dtype=cp.float64)
 
     # 0: Angular Second Moment (Energy)
-    features[0] = cp.sum(p ** 2)
+    features[0] = cp.sum(p**2)
 
     # 1: Contrast
     features[1] = cp.sum((i_idx - j_idx) ** 2 * p)
@@ -392,25 +409,18 @@ def _compute_haralick_features_gpu(glcm: "cp.ndarray") -> "cp.ndarray":
     # 4: Inverse Difference Moment (Homogeneity)
     features[4] = cp.sum(p / (1.0 + (i_idx - j_idx) ** 2))
 
-    # Sum and difference distributions
-    # p_x+y and p_x-y
-    pxy_sum = cp.zeros(2 * levels - 1, dtype=cp.float64)
-    pxy_diff = cp.zeros(levels, dtype=cp.float64)
+    # Sum and difference distributions (vectorized via bincount)
+    i_range_idx = cp.arange(levels)
+    # pxy_sum: anti-diagonal sums where i+j=k
+    sum_idx = (i_range_idx[:, None] + i_range_idx[None, :]).ravel()
+    p_flat = p.ravel()
+    pxy_sum = cp.bincount(sum_idx, weights=p_flat, minlength=2 * levels - 1)
 
-    for k in range(2 * levels - 1):
-        for i in range(levels):
-            j = k - i
-            if 0 <= j < levels:
-                pxy_sum[k] += p[i, j]
-
-    for k in range(levels):
-        for i in range(levels):
-            j = i - k
-            if 0 <= j < levels:
-                pxy_diff[k] += p[i, j]
-            j = i + k
-            if 0 <= j < levels:
-                pxy_diff[k] += p[i, j]
+    # pxy_diff: diagonal-distance sums where |i-j|=k
+    diff_idx = cp.abs(i_range_idx[:, None] - i_range_idx[None, :]).ravel()
+    pxy_diff = cp.bincount(diff_idx, weights=p_flat, minlength=levels)
+    # k=0: reference counts diagonal twice; bincount counts once → double it
+    pxy_diff[0] *= 2
 
     # 5: Sum Average
     sum_indices = cp.arange(2 * levels - 1, dtype=cp.float64)
@@ -491,7 +501,7 @@ def _compute_haralick_batched(glcm_batch: "cp.ndarray", nobjects: int, levels: i
     p = glcm_batch.astype(cp.float64) / glcm_sums  # (nobjects, levels, levels)
 
     # Mark objects with no GLCM entries as NaN
-    empty_mask = (glcm_sums.squeeze() < 1)
+    empty_mask = glcm_sums.squeeze() < 1
 
     # Create index matrices (broadcast across objects)
     i_idx = cp.arange(levels, dtype=cp.float64)[None, :, None]  # (1, levels, 1)
@@ -507,11 +517,11 @@ def _compute_haralick_batched(glcm_batch: "cp.ndarray", nobjects: int, levels: i
     mu_y = cp.sum(py * i_range[None, :], axis=1)
 
     # Standard deviations: (nobjects,)
-    sigma_x = cp.sqrt(cp.sum(px * (i_range[None, :] - mu_x[:, None])**2, axis=1))
-    sigma_y = cp.sqrt(cp.sum(py * (i_range[None, :] - mu_y[:, None])**2, axis=1))
+    sigma_x = cp.sqrt(cp.sum(px * (i_range[None, :] - mu_x[:, None]) ** 2, axis=1))
+    sigma_y = cp.sqrt(cp.sum(py * (i_range[None, :] - mu_y[:, None]) ** 2, axis=1))
 
     # 0: Angular Second Moment (Energy)
-    features[0] = cp.sum(p ** 2, axis=(1, 2))
+    features[0] = cp.sum(p**2, axis=(1, 2))
 
     # 1: Contrast
     diff_sq = (i_idx - j_idx) ** 2  # (1, levels, levels)
@@ -535,29 +545,83 @@ def _compute_haralick_batched(glcm_batch: "cp.ndarray", nobjects: int, levels: i
     log_p = cp.where(p > 0, cp.log(p_safe), 0)
     features[8] = -cp.sum(p * log_p, axis=(1, 2))
 
-    # Simplified features 5-7, 9-12 (avoiding complex loops for speed)
-    # These use approximations that are still accurate for texture discrimination
+    # Compute pxy_sum (anti-diagonal sums): shape (nobjects, 2*levels-1)
+    # pxy_sum[n, k] = sum_{i+j=k} p[n, i, j]
+    # Fully vectorized via mapping matrix: pxy_sum = p_flat @ sum_map
+    # sum_map is (levels*levels, 2*levels-1) one-hot matrix where
+    # sum_map[i*levels+j, i+j] = 1
+    i_range_idx = cp.arange(levels)
+    p_flat = p.reshape(nobjects, levels * levels)  # (nobjects, levels*levels)
+    n_sum_bins = 2 * levels - 1
 
-    # 5: Sum Average - approximate using mean indices
-    features[5] = mu_x + mu_y
+    sum_idx = (i_range_idx[:, None] + i_range_idx[None, :]).ravel()  # (levels*levels,)
+    flat_indices = cp.arange(levels * levels)
+    sum_map = cp.zeros((levels * levels, n_sum_bins), dtype=cp.float64)
+    sum_map[flat_indices, sum_idx] = 1.0
+    pxy_sum = p_flat @ sum_map  # (nobjects, 2*levels-1)
 
-    # 6: Sum Variance - approximate
-    features[6] = features[3] + cp.sum((j_idx - mu_y[:, None, None]) ** 2 * p, axis=(1, 2))
+    # Compute pxy_diff (diagonal-distance sums): shape (nobjects, levels)
+    # pxy_diff[n, k] = sum_{|i-j|=k} p[n, i, j]  (with k=0 counted twice for compat)
+    # Fully vectorized: pxy_diff = p_flat @ diff_map
+    diff_idx = cp.abs(i_range_idx[:, None] - i_range_idx[None, :]).ravel()
+    diff_map = cp.zeros((levels * levels, levels), dtype=cp.float64)
+    diff_map[flat_indices, diff_idx] = 1.0
+    pxy_diff = p_flat @ diff_map  # (nobjects, levels)
+    # For k=0, the reference sums the diagonal twice (both loop lines contribute
+    # p[i,i]), but bincount only counts it once. Double the k=0 entry to match.
+    # For k>0, bincount already sums both (i,i+k) and (i+k,i) pairs, matching
+    # the reference behavior exactly.
+    pxy_diff[:, 0] *= 2
 
-    # 7: Sum Entropy - approximate using total entropy scaled
-    features[7] = features[8] * 0.7  # Approximation
+    # 5: Sum Average
+    sum_indices = cp.arange(2 * levels - 1, dtype=cp.float64)[None, :]
+    features[5] = cp.sum(sum_indices * pxy_sum, axis=1)
+
+    # 6: Sum Variance
+    features[6] = cp.sum((sum_indices - features[5][:, None]) ** 2 * pxy_sum, axis=1)
+
+    # 7: Sum Entropy
+    pxy_sum_safe = cp.where(pxy_sum > 0, pxy_sum, 1.0)
+    log_pxy_sum = cp.where(pxy_sum > 0, cp.log(pxy_sum_safe), 0)
+    features[7] = -cp.sum(pxy_sum * log_pxy_sum, axis=1)
 
     # 9: Difference Variance
-    features[9] = features[1] / (levels ** 2)  # Normalized contrast approximation
+    diff_indices = cp.arange(levels, dtype=cp.float64)[None, :]
+    diff_mean = cp.sum(diff_indices * pxy_diff, axis=1)
+    features[9] = cp.sum((diff_indices - diff_mean[:, None]) ** 2 * pxy_diff, axis=1)
 
-    # 10: Difference Entropy - approximation
-    features[10] = features[8] * 0.5
+    # 10: Difference Entropy
+    pxy_diff_safe = cp.where(pxy_diff > 0, pxy_diff, 1.0)
+    log_pxy_diff = cp.where(pxy_diff > 0, cp.log(pxy_diff_safe), 0)
+    features[10] = -cp.sum(pxy_diff * log_pxy_diff, axis=1)
 
-    # 11-12: Information Measures of Correlation - simplified
-    # These require HX, HY, HXY1, HXY2 which are expensive
-    # Use correlation-based approximations
-    features[11] = features[2] * 0.5  # Simplified IMC1
-    features[12] = cp.abs(features[2])  # Simplified IMC2
+    # 11-12: Information Measures of Correlation
+    eps = 1e-10
+    # HX and HY (marginal entropies)
+    px_safe = cp.where(px > 0, px, 1.0)
+    log_px = cp.where(px > 0, cp.log(px_safe + eps), 0)
+    hx = -cp.sum(px * log_px, axis=1)  # (nobjects,)
+
+    py_safe = cp.where(py > 0, py, 1.0)
+    log_py = cp.where(py > 0, cp.log(py_safe + eps), 0)
+    hy = -cp.sum(py * log_py, axis=1)  # (nobjects,)
+
+    # HXY1: -sum_ij p(i,j) * log(px(i) * py(j))
+    pxy_product = px[:, :, None] * py[:, None, :]  # (nobjects, levels, levels)
+    pxy_prod_safe = cp.where(pxy_product > 0, pxy_product, 1.0)
+    log_pxy_prod = cp.where(pxy_product > 0, cp.log(pxy_prod_safe + eps), 0)
+    hxy1 = -cp.sum(p * log_pxy_prod, axis=(1, 2))
+
+    # HXY2: -sum_ij px(i)*py(j) * log(px(i)*py(j))
+    hxy2 = -cp.sum(pxy_product * log_pxy_prod, axis=(1, 2))
+
+    # IMC1
+    max_hxy = cp.maximum(hx, hy)
+    features[11] = cp.where(max_hxy > 0, (features[8] - hxy1) / max_hxy, 0)
+
+    # IMC2
+    exp_val = -2.0 * (hxy2 - features[8])
+    features[12] = cp.where(exp_val < 0, cp.sqrt(1.0 - cp.exp(exp_val)), 0)
 
     # Set empty objects to NaN
     features[:, empty_mask] = cp.nan
@@ -566,11 +630,7 @@ def _compute_haralick_batched(glcm_batch: "cp.ndarray", nobjects: int, levels: i
 
 
 def get_texture_gpu(
-    masks: np.ndarray,
-    pixels: np.ndarray,
-    scale: int = 3,
-    gray_levels: int = 256,
-    use_gpu: bool | None = None
+    masks: np.ndarray, pixels: np.ndarray, scale: int = 3, gray_levels: int = 256, use_gpu: bool | None = None
 ) -> dict:
     """
     GPU-accelerated texture (Haralick) measurements using BATCHED processing.
@@ -602,6 +662,7 @@ def get_texture_gpu(
     if not use_gpu:
         # Fall back to CPU implementation
         from cp_measure.core.measuretexture import get_texture
+
         return get_texture(masks, pixels, scale, gray_levels)
 
     # GPU implementation
@@ -667,6 +728,9 @@ def get_texture_gpu(
     # Initialize features array: (n_directions, 13, nobjects)
     features = cp.zeros((n_directions, 13, nobjects), dtype=cp.float64)
 
+    # Pre-allocate GLCM batch tensor ONCE (reused across all directions)
+    glcm_batch = cp.zeros((nobjects, gray_levels, gray_levels), dtype=cp.int32)
+
     # Process each direction with a SINGLE batched kernel launch
     for dir_idx, direction in enumerate(directions):
         if is_3d:
@@ -680,30 +744,55 @@ def get_texture_gpu(
         dy_s = dy * scale
         dz_s = dz * scale
 
-        # Allocate batched GLCM: (nobjects, gray_levels, gray_levels)
-        glcm_batch = cp.zeros((nobjects, gray_levels, gray_levels), dtype=cp.int32)
+        # Zero-fill instead of re-allocating (much cheaper)
+        glcm_batch.fill(0)
 
         # Launch SINGLE kernel that processes ALL pixels for ALL objects
         if is_3d:
             block = (8, 8, 8)
-            grid = ((width + block[0] - 1) // block[0],
-                    (height + block[1] - 1) // block[1],
-                    (depth + block[2] - 1) // block[2])
+            grid = (
+                (width + block[0] - 1) // block[0],
+                (height + block[1] - 1) // block[1],
+                (depth + block[2] - 1) // block[2],
+            )
 
             _glcm_3d_batched_kernel(
-                grid, block,
-                (pixels_uint8.ravel(), masks_int32.ravel(), glcm_batch,
-                 label_map, width, height, depth, dx_s, dy_s, dz_s, gray_levels, nobjects)
+                grid,
+                block,
+                (
+                    pixels_uint8.ravel(),
+                    masks_int32.ravel(),
+                    glcm_batch,
+                    label_map,
+                    width,
+                    height,
+                    depth,
+                    dx_s,
+                    dy_s,
+                    dz_s,
+                    gray_levels,
+                    nobjects,
+                ),
             )
         else:
             block = (16, 16)
-            grid = ((width + block[0] - 1) // block[0],
-                    (height + block[1] - 1) // block[1])
+            grid = ((width + block[0] - 1) // block[0], (height + block[1] - 1) // block[1])
 
             _glcm_2d_batched_kernel(
-                grid, block,
-                (pixels_uint8.ravel(), masks_int32.ravel(), glcm_batch,
-                 label_map, width, height, dx_s, dy_s, gray_levels, nobjects)
+                grid,
+                block,
+                (
+                    pixels_uint8.ravel(),
+                    masks_int32.ravel(),
+                    glcm_batch,
+                    label_map,
+                    width,
+                    height,
+                    dx_s,
+                    dy_s,
+                    gray_levels,
+                    nobjects,
+                ),
             )
 
         # Compute Haralick features for ALL objects at once (vectorized)

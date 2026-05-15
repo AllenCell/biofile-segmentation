@@ -10,13 +10,14 @@ channels:
   - defaults
 
 dependencies:
-  # Python
+  # Python (CP3 requires older Python for compatibility)
   - python=3.10
 
   # Core scientific computing
   - numpy>=1.24.0
   - scipy>=1.10.0
   - scikit-image>=0.20.0
+  - scikit-learn>=1.3.0
 
   # PyTorch (required for Cellpose 3)
   - pytorch>=2.0.0
@@ -33,7 +34,7 @@ dependencies:
   - pip
   - pip:
       # Cellpose 3 (exact version to avoid conflicts with CP4)
-      - cellpose==3.0.11
+      - cellpose==3.1.1.2
 
       # Basic image I/O
       - bioio>=3.0.0
@@ -45,7 +46,7 @@ dependencies:
 # 1. Create environment: conda env create -f environment-cp3.yml
 # 2. Activate: conda activate bfs2-cp3
 # 3. Verify: python -c "import cellpose; print(cellpose.__version__)"
-#    Expected output: 3.0.11
+#    Expected output: 3.1.1.2
 
 # Usage:
 # This environment is ONLY for denoising operations via:

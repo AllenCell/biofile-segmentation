@@ -23,13 +23,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 # Skip all tests if legacy BFS functions not available
 try:
     from BFS import get_param, load_params_csv, save_params_csv
+
     LEGACY_BFS_AVAILABLE = True
 except ImportError:
     LEGACY_BFS_AVAILABLE = False
 
 pytestmark = pytest.mark.skipif(
-    not LEGACY_BFS_AVAILABLE,
-    reason="Legacy BFS Streamlit functions not available in refactored codebase"
+    not LEGACY_BFS_AVAILABLE, reason="Legacy BFS Streamlit functions not available in refactored codebase"
 )
 
 
@@ -53,11 +53,14 @@ def test_load_params_csv_valid_file(temp_output_dir):
     csv_path = temp_output_dir / "params.csv"
 
     # Create valid CSV
-    df = pd.DataFrame([
-        {"Parameter": "denoise_enabled", "Value": "True", "Stage": "denoise", "Description": "Enable denoise"},
-        {"Parameter": "seg_workers", "Value": "4", "Stage": "segment", "Description": "Worker count"},
-        {"Parameter": "track_method", "Value": "hybrid", "Stage": "track", "Description": "Track method"}
-    ], columns=PARAMS_COLUMNS)
+    df = pd.DataFrame(
+        [
+            {"Parameter": "denoise_enabled", "Value": "True", "Stage": "denoise", "Description": "Enable denoise"},
+            {"Parameter": "seg_workers", "Value": "4", "Stage": "segment", "Description": "Worker count"},
+            {"Parameter": "track_method", "Value": "hybrid", "Stage": "track", "Description": "Track method"},
+        ],
+        columns=PARAMS_COLUMNS,
+    )
     df.to_csv(csv_path, index=False)
 
     result = load_params_csv(csv_path)
@@ -77,9 +80,10 @@ def test_load_params_csv_whitespace_handling(temp_output_dir):
     csv_path = temp_output_dir / "params.csv"
 
     # Create CSV with whitespace
-    df = pd.DataFrame([
-        {"Parameter": " denoise_enabled ", "Value": " True ", "Stage": "denoise", "Description": "Enable"}
-    ], columns=PARAMS_COLUMNS)
+    df = pd.DataFrame(
+        [{"Parameter": " denoise_enabled ", "Value": " True ", "Stage": "denoise", "Description": "Enable"}],
+        columns=PARAMS_COLUMNS,
+    )
     df.to_csv(csv_path, index=False)
 
     result = load_params_csv(csv_path)
@@ -118,9 +122,7 @@ def test_save_params_csv_timestamped_backup(temp_output_dir):
 
     csv_path = temp_output_dir / "params.csv"
 
-    params_rows = [
-        {"Parameter": "test", "Value": "value", "Stage": "stage", "Description": "desc"}
-    ]
+    params_rows = [{"Parameter": "test", "Value": "value", "Stage": "stage", "Description": "desc"}]
 
     save_params_csv(csv_path, params_rows)
 
@@ -138,9 +140,7 @@ def test_save_params_csv_creates_parent_dir(temp_output_dir):
 
     csv_path = temp_output_dir / "subdir" / "params.csv"
 
-    params_rows = [
-        {"Parameter": "test", "Value": "value", "Stage": "stage", "Description": "desc"}
-    ]
+    params_rows = [{"Parameter": "test", "Value": "value", "Stage": "stage", "Description": "desc"}]
 
     save_params_csv(csv_path, params_rows)
 
@@ -276,7 +276,7 @@ def test_default_params_rows_parameter_names():
         "track_method",
         "blackref_enabled",
         "zatt_enabled",
-        "crop_enabled"
+        "crop_enabled",
     ]
 
     for param in critical_params:
@@ -297,10 +297,9 @@ def test_default_params_rows_denoise_params():
         "denoise_norm",
         "denoise_p_low",
         "denoise_p_high",
-        "denoise_max_workers",
         "denoise_channels",
         "denoise_black_offset",
-        "cp3_env_name"
+        "cp3_env_name",
     ]
 
     for param in denoise_params:
@@ -318,11 +317,10 @@ def test_default_params_rows_preprocessing_params():
     preprocessing_params = [
         "blackref_enabled",
         "blackref_auto_detect",
-        "blackref_workers",
         "zatt_enabled",
         "zatt_z_model",
         "zatt_time_model",
-        "zatt_use_gpu"
+        "zatt_use_gpu",
     ]
 
     for param in preprocessing_params:
@@ -345,7 +343,7 @@ def test_default_params_rows_segment_params():
         "seg_batch_size",
         "seg_flow_threshold",
         "seg_min_size",
-        "seg_roi_enable"
+        "seg_roi_enable",
     ]
 
     for param in seg_params:
@@ -366,7 +364,7 @@ def test_default_params_rows_track_params():
         "track_mitosis_detection",
         "track_gap_closing",
         "track_max_gap",
-        "track_save_visualization"
+        "track_save_visualization",
     ]
 
     for param in track_params:
@@ -491,9 +489,7 @@ def test_params_csv_columns():
     with tempfile.TemporaryDirectory() as tmpdir:
         csv_path = Path(tmpdir) / "params.csv"
 
-        params_rows = [
-            {"Parameter": "test", "Value": "val", "Stage": "stage", "Description": "desc"}
-        ]
+        params_rows = [{"Parameter": "test", "Value": "val", "Stage": "stage", "Description": "desc"}]
 
         save_params_csv(csv_path, params_rows)
 
@@ -534,8 +530,15 @@ def test_default_params_stage_values():
     rows = default_params_rows()
 
     valid_stages = {
-        "io", "load_data", "preprocessing", "denoise", "segment",
-        "track", "features", "general", "pipeline"
+        "io",
+        "load_data",
+        "preprocessing",
+        "denoise",
+        "segment",
+        "track",
+        "features",
+        "general",
+        "pipeline",
     }
 
     for row in rows:
@@ -555,13 +558,12 @@ def test_blackref_params_complete():
         "blackref_enabled",
         "blackref_auto_detect",
         "blackref_nd2_pattern",
-        "blackref_workers",
         "blackref_save_projections",
         "blackref_glob",
         "blackref_skip_if_exists",
         "blackref_bigtiff",
         "blackref_compression",
-        "blackref_compresslevel"
+        "blackref_compresslevel",
     ]
 
     for param in blackref_params:
@@ -582,9 +584,8 @@ def test_zatt_params_complete():
         "zatt_z_model",
         "zatt_time_model",
         "zatt_max_gain",
-        "zatt_workers",
         "zatt_save_plots",
-        "zatt_save_fits"
+        "zatt_save_fits",
     ]
 
     for param in zatt_params:

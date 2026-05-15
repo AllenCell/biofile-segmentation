@@ -41,17 +41,13 @@ _configured = False
 _log_file_path: Path | None = None
 
 
-def _add_timestamp(
-    logger: WrappedLogger, method_name: str, event_dict: EventDict
-) -> EventDict:
+def _add_timestamp(logger: WrappedLogger, method_name: str, event_dict: EventDict) -> EventDict:
     """Add ISO timestamp to log events."""
     event_dict["timestamp"] = datetime.now().isoformat()
     return event_dict
 
 
-def _add_logger_name(
-    logger: WrappedLogger, method_name: str, event_dict: EventDict
-) -> EventDict:
+def _add_logger_name(logger: WrappedLogger, method_name: str, event_dict: EventDict) -> EventDict:
     """Add logger name to log events."""
     event_dict["logger"] = logger
     return event_dict
@@ -129,7 +125,7 @@ def configure_logging(
     shared_processors = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
-        structlog.stdlib.add_logger_name,
+        _add_logger_name,
         structlog.stdlib.PositionalArgumentsFormatter(),
         _add_timestamp,
         structlog.processors.StackInfoRenderer(),
@@ -150,9 +146,7 @@ def configure_logging(
 
     structlog.configure(
         processors=shared_processors + [console_processor],
-        wrapper_class=structlog.make_filtering_bound_logger(
-            getattr(logging, level.upper())
-        ),
+        wrapper_class=structlog.make_filtering_bound_logger(getattr(logging, level.upper())),
         context_class=dict,
         logger_factory=structlog.PrintLoggerFactory(),
         cache_logger_on_first_use=True,

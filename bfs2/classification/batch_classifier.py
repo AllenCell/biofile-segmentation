@@ -157,6 +157,10 @@ class BatchClassifier:
             logger.warning("Found NaN values, filling with 0")
             X = np.nan_to_num(X, nan=0.0)
 
+        # Apply normalization if the model was trained with normalized features
+        if self.trainer.scaler is not None:
+            X = self.trainer.scaler.transform(X)
+
         # Get predictions
         predictions, confidences, probabilities = self.trainer.predict_with_confidence(X)
 
@@ -182,8 +186,7 @@ class BatchClassifier:
         # Map predictions to class names
         result_df["predicted_class_id"] = predictions
         result_df["predicted_class"] = [
-            self.trainer.class_names[p] if p < len(self.trainer.class_names) else f"class_{p}"
-            for p in predictions
+            self.trainer.class_names[p] if p < len(self.trainer.class_names) else f"class_{p}" for p in predictions
         ]
         result_df["confidence"] = confidences
 
@@ -202,10 +205,7 @@ class BatchClassifier:
             result_df.loc[low_conf_mask, "predicted_class"] = "uncertain"
             result_df.loc[low_conf_mask, "predicted_class_id"] = -1
 
-        logger.info(
-            f"Generated predictions for {len(result_df)} samples, "
-            f"mean confidence: {confidences.mean():.3f}"
-        )
+        logger.info(f"Generated predictions for {len(result_df)} samples, mean confidence: {confidences.mean():.3f}")
 
         return result_df
 
@@ -257,10 +257,7 @@ class BatchClassifier:
                     source="predicted",
                 )
 
-        logger.info(
-            f"Created {len(manager)} annotations from predictions "
-            f"(confidence >= {min_confidence})"
-        )
+        logger.info(f"Created {len(manager)} annotations from predictions (confidence >= {min_confidence})")
 
         return manager
 

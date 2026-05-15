@@ -282,11 +282,7 @@ def test_process_single_file_success(temp_output_dir):
     # Process - in_path is the input directory for preserving relative paths
     in_path = raw_file.parent
     status, message = process_single_file(
-        raw_file=raw_file,
-        output_dir=output_dir,
-        in_path=in_path,
-        br_channel_map=br_channel_map,
-        skip_if_exists=False
+        raw_file=raw_file, output_dir=output_dir, in_path=in_path, br_channel_map=br_channel_map, skip_if_exists=False
     )
 
     assert status == "success"
@@ -316,10 +312,7 @@ def test_process_single_file_no_channel_in_filename(temp_output_dir):
     # Should fail - cannot extract channel
     in_path = raw_file.parent
     status, message = process_single_file(
-        raw_file=raw_file,
-        output_dir=output_dir,
-        in_path=in_path,
-        br_channel_map=br_channel_map
+        raw_file=raw_file, output_dir=output_dir, in_path=in_path, br_channel_map=br_channel_map
     )
 
     # Function falls back to C0 when channel not in filename, so it may succeed or warn
@@ -344,17 +337,17 @@ def test_process_single_file_no_br_for_channel(temp_output_dir):
     # Only have BR for C0, not C1
     br_channel_map = {"C0": np.full((100, 100), 100, dtype=np.uint16)}
 
-    # Should fail - no BR for C1
+    # Should fail - no BR for C1 and no channel_name_map to resolve it
     in_path = raw_file.parent
     status, message = process_single_file(
         raw_file=raw_file,
         output_dir=output_dir,
         in_path=in_path,
-        br_channel_map=br_channel_map
+        br_channel_map=br_channel_map,
     )
 
     assert status == "failed"
-    assert "No BR" in message or "channel" in message.lower()
+    assert "No BR image" in message
 
 
 @pytest.mark.unit
@@ -380,11 +373,7 @@ def test_process_single_file_skip_existing(temp_output_dir):
     # Process with skip_if_exists=True (equivalent to overwrite=False)
     in_path = raw_file.parent
     status, message = process_single_file(
-        raw_file=raw_file,
-        output_dir=output_dir,
-        in_path=in_path,
-        br_channel_map=br_channel_map,
-        skip_if_exists=True
+        raw_file=raw_file, output_dir=output_dir, in_path=in_path, br_channel_map=br_channel_map, skip_if_exists=True
     )
 
     assert status == "skipped"
@@ -411,11 +400,7 @@ def test_process_single_file_2d_input(temp_output_dir):
     # Should handle 2D input
     in_path = raw_file.parent
     status, message = process_single_file(
-        raw_file=raw_file,
-        output_dir=output_dir,
-        in_path=in_path,
-        br_channel_map=br_channel_map,
-        skip_if_exists=False
+        raw_file=raw_file, output_dir=output_dir, in_path=in_path, br_channel_map=br_channel_map, skip_if_exists=False
     )
 
     assert status == "success"
@@ -453,15 +438,19 @@ def test_run_black_reference_subtraction_auto_detect(temp_output_dir):
         glob="*_T*.tif",
         workers=2,
         save_br_projections=True,
-        skip_if_exists=False
+        skip_if_exists=False,
     )
 
     assert Path(result_path).exists()
     # Check output files exist
     assert len(list(output_dir.glob("test_C0_T*.tif"))) == 3
-    # Check BR projection saved
-    assert (output_dir / "BR_projection_C0.tif").exists()
-    # Check info file saved
+    # Check BR projection saved (now in SensorQC subfolder with scene suffix)
+    qc_dir = temp_output_dir / "SensorQC"
+    assert qc_dir.exists(), f"SensorQC directory not created: {qc_dir}"
+    # Projection file has format: {br_filename}_BR_projection_{channel}_{scene}.tif
+    br_projections = list(qc_dir.glob("*_BR_projection_*_S*.tif"))
+    assert len(br_projections) > 0, f"No BR projection files found in {qc_dir}"
+    # Check info file saved (still in output dir)
     assert (output_dir / "BR_info.txt").exists()
 
 
@@ -496,7 +485,7 @@ def test_run_black_reference_subtraction_manual_mode(temp_output_dir):
         br_auto_detect=False,
         br_manual_paths={"C0": str(br_file)},
         glob="*.tif",
-        workers=1
+        workers=1,
     )
 
     assert Path(result_path).exists()
@@ -516,11 +505,7 @@ def test_run_black_reference_subtraction_no_br_files(temp_output_dir):
 
     # Should raise FileNotFoundError
     with pytest.raises(FileNotFoundError, match="No black reference files found"):
-        run_black_reference_subtraction(
-            in_path=str(input_dir),
-            out_path=str(output_dir),
-            br_auto_detect=True
-        )
+        run_black_reference_subtraction(in_path=str(input_dir), out_path=str(output_dir), br_auto_detect=True)
 
 
 @pytest.mark.unit
@@ -544,7 +529,7 @@ def test_run_black_reference_subtraction_no_raw_files(temp_output_dir):
             in_path=str(input_dir),
             out_path=str(output_dir),
             br_auto_detect=True,
-            glob="*_T*.tif"  # Pattern that won't match BR file
+            glob="*_T*.tif",  # Pattern that won't match BR file
         )
 
 
@@ -560,10 +545,7 @@ def test_run_black_reference_subtraction_manual_no_paths(temp_output_dir):
     # Manual mode without br_manual_paths should raise ValueError
     with pytest.raises(ValueError, match="Manual mode requires br_manual_paths"):
         run_black_reference_subtraction(
-            in_path=str(input_dir),
-            out_path=str(output_dir),
-            br_auto_detect=False,
-            br_manual_paths=None
+            in_path=str(input_dir), out_path=str(output_dir), br_auto_detect=False, br_manual_paths=None
         )
 
 
@@ -593,8 +575,8 @@ def test_run_black_reference_subtraction_compression_options(temp_output_dir):
         out_path=str(output_dir),
         br_auto_detect=True,
         glob="*_T*.tif",
-        compression='lzw',  # Different compression
-        bigtiff=False
+        compression="lzw",  # Different compression
+        bigtiff=False,
     )
 
     assert (output_dir / "test_C0_T0001.tif").exists()
@@ -612,34 +594,34 @@ def test_black_ref_batch_from_csv_mock(temp_output_dir):
     br_file.touch()
 
     # Create mock CSV data with required br_path column
-    csv_data = pd.DataFrame({
-        'path': [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
-        'valid': [True, True],
-        'br_path': [str(br_dir), str(br_dir)]
-    })
+    csv_data = pd.DataFrame(
+        {
+            "path": [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
+            "valid": [True, True],
+            "br_path": [str(br_dir), str(br_dir)],
+        }
+    )
 
     # Create fake files
     (temp_output_dir / "file1.tif").touch()
     (temp_output_dir / "file2.tif").touch()
 
     params = {
-        'blackref_auto_detect': True,
-        'blackref_workers': 2,
+        "blackref_auto_detect": True,
+        "cpu_workers": 2,
     }
 
     output_base_dir = temp_output_dir / "output"
 
     # Mock both find_black_reference_files and run_black_reference_subtraction
-    with patch('bfs2.preprocessing.black_reference.find_black_reference_files') as mock_find, \
-         patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+    with (
+        patch("bfs2.preprocessing.black_reference.find_black_reference_files") as mock_find,
+        patch("bfs2.preprocessing.black_reference.run_black_reference_subtraction") as mock_br,
+    ):
         mock_find.return_value = {"C0": br_file}
         mock_br.return_value = str(output_base_dir)
 
-        logger = black_ref_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=output_base_dir,
-            params=params
-        )
+        logger = black_ref_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params)
 
         # Should have processed 2 files
         assert mock_br.call_count == 2
@@ -661,33 +643,33 @@ def test_black_ref_batch_error_handling(temp_output_dir):
     br_file.touch()
 
     # Create mock CSV data with required br_path column
-    csv_data = pd.DataFrame({
-        'path': [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
-        'valid': [True, True],
-        'br_path': [str(br_dir), str(br_dir)]
-    })
+    csv_data = pd.DataFrame(
+        {
+            "path": [str(temp_output_dir / "file1.tif"), str(temp_output_dir / "file2.tif")],
+            "valid": [True, True],
+            "br_path": [str(br_dir), str(br_dir)],
+        }
+    )
 
     # Create only first file
     (temp_output_dir / "file1.tif").touch()
 
-    params = {'blackref_auto_detect': True}
+    params = {"blackref_auto_detect": True}
     output_base_dir = temp_output_dir / "output"
 
     # Mock both find_black_reference_files and run_black_reference_subtraction
-    with patch('bfs2.preprocessing.black_reference.find_black_reference_files') as mock_find, \
-         patch('bfs2.preprocessing.black_reference.run_black_reference_subtraction') as mock_br:
+    with (
+        patch("bfs2.preprocessing.black_reference.find_black_reference_files") as mock_find,
+        patch("bfs2.preprocessing.black_reference.run_black_reference_subtraction") as mock_br,
+    ):
         mock_find.return_value = {"C0": br_file}
         # First succeeds, second fails
         mock_br.side_effect = [
             str(output_base_dir),  # Success
-            FileNotFoundError("BR file not found")  # Failure
+            FileNotFoundError("BR file not found"),  # Failure
         ]
 
-        logger = black_ref_batch_from_csv(
-            dataset_paths=csv_data,
-            output_base_dir=output_base_dir,
-            params=params
-        )
+        logger = black_ref_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params)
 
         # Should have attempted 2 files
         assert mock_br.call_count == 2
@@ -719,8 +701,8 @@ def test_process_single_file_with_compression(temp_output_dir):
         output_dir=output_dir,
         in_path=in_path,
         br_channel_map=br_channel_map,
-        compression='none',
-        skip_if_exists=False
+        compression="none",
+        skip_if_exists=False,
     )
 
     assert status == "success"

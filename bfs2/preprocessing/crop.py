@@ -164,6 +164,7 @@ def calculate_test_crop_coords(
     crop_xy_only: bool = True,
     params: dict[str, Any] | None = None,
     min_roi_size: tuple[int, int, int] | None = None,
+    z_extra_volumes: list[np.ndarray] | None = None,
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
     """
     Calculate crop coordinates using GPU bounding box detection.
@@ -249,7 +250,7 @@ def calculate_test_crop_coords(
 
     # Build ROI detection parameters
     # Map parameters to detect_roi_gpu() actual signature
-    # Valid parameters: threshold, padding, min_size, method, keep_n_border, roi_skip_first_slice, roi_top_z_include_margin, roi_min_component_size
+    # Valid parameters: threshold, padding, min_size, method, keep_n_border, roi_top_z_include_margin, roi_min_component_size
 
     # Map threshold mode to roi method
     threshold_mode = roi_params.get("crop_threshold_mode", "Auto (robust)")
@@ -262,7 +263,7 @@ def calculate_test_crop_coords(
 
     roi_kwargs = {
         "min_size": int(roi_params.get("roi_min_size", 5000)),
-        "padding": tuple(map(int, roi_params.get("roi_padding", "5,20,20").split(","))),
+        "padding": tuple(map(int, roi_params.get("roi_padding", "5,8,8").split(","))),
         "method": roi_method,
         "roi_min_component_size": int(roi_params.get("roi_min_component_size", 5000)),
         "min_component_pct": float(roi_params.get("crop_min_component_pct", 0.5)),
@@ -300,9 +301,32 @@ def calculate_test_crop_coords(
         logger.info(f"Using manual threshold = {threshold:.1f} for ROI detection")
     # 'robust' and 'otsu' auto-calculate thresholds
 
+    # Pass BR-subtracted flag so GPU ROI skips dim-slice extension and uses adaptive threshold
+    br_subtracted = str(roi_params.get("crop_apply_br", "false")).lower() in ("true", "1", "yes")
+
+    # Rescale BR-subtracted values to full dynamic range for better ROI detection.
+    # After BR subtraction, signal range is very narrow (e.g., 0-37 in uint16),
+    # causing poor threshold discrimination and offset bounding boxes.
+    if br_subtracted:
+        xp = get_array_module_from_array(roi_volume)
+        p999 = float(xp_percentile(roi_volume, 99.9))
+        if p999 > 0:
+            scale = 65535.0 / p999
+            roi_volume = xp_clip(roi_volume.astype(np.float32) * scale, 0, 65535).astype(np.uint16)
+            logger.info(f"BR-subtracted volume rescaled for ROI: p99.9={p999:.1f} -> 65535")
+        # Also rescale extra Z-detection channels
+        if z_extra_volumes:
+            rescaled = []
+            for zv in z_extra_volumes:
+                zp = float(xp_percentile(zv, 99.9))
+                if zp > 0:
+                    zv = xp_clip(zv.astype(np.float32) * (65535.0 / zp), 0, 65535).astype(np.uint16)
+                rescaled.append(zv)
+            z_extra_volumes = rescaled
+
     try:
         if use_gpu:
-            roi = detect_roi_gpu(roi_volume, **roi_kwargs)
+            roi = detect_roi_gpu(roi_volume, z_extra_volumes=z_extra_volumes, br_subtracted=br_subtracted, **roi_kwargs)
         else:
             # CPU connected components (subset of roi_kwargs supported)
             cpu_kwargs = {
@@ -313,7 +337,12 @@ def calculate_test_crop_coords(
             }
             if "threshold" in roi_kwargs:
                 cpu_kwargs["threshold"] = roi_kwargs["threshold"]
-            roi = detect_roi_connected_components(roi_volume, **cpu_kwargs)
+            roi = detect_roi_connected_components(
+                roi_volume,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
+                **cpu_kwargs,
+            )
     except Exception as e:
         logger.error(f"ROI detection failed: {e}")
         raise RuntimeError(f"Failed to detect ROI for crop calculation: {e}") from e
@@ -378,17 +407,20 @@ def calculate_test_crop_coords(
 
     # 3. Calculate center crop within ROI
     if crop_xy_only:
-        # XY-only mode: crop XY to percentage, keep full Z-range
-        crop_z_size = roi_z  # Keep all Z planes
+        # XY-only mode: crop XY to percentage, keep FULL volume Z-range (not just ROI Z)
+        full_z_depth = roi_volume.shape[0]
+        crop_z_size = full_z_depth  # Keep ALL Z planes from volume
         crop_y_size = int(roi_y * crop_percentage / 100)
         crop_x_size = int(roi_x * crop_percentage / 100)
-        logger.info(f"XY-only crop mode: keeping full Z-range ({roi_z} planes), cropping XY to {crop_percentage}%")
+        logger.info(
+            f"XY-only crop mode: keeping full volume Z-range ({full_z_depth} planes), cropping XY to {crop_percentage}%"
+        )
     else:
-        # All-dims mode: crop Z, Y, X equally
-        crop_z_size = int(roi_z * crop_percentage / 100)
+        # Z+XY mode: Z = full detected ROI range, XY = percentage
+        crop_z_size = roi_z  # Full detected ROI Z range (NOT percentage)
         crop_y_size = int(roi_y * crop_percentage / 100)
         crop_x_size = int(roi_x * crop_percentage / 100)
-        logger.info(f"All-dims crop mode: cropping Z, Y, X to {crop_percentage}%")
+        logger.info(f"Z+XY crop mode: using full ROI Z-range ({roi_z} planes), cropping XY to {crop_percentage}%")
 
     # Ensure minimum sizes
     crop_z_size = max(1, crop_z_size)
@@ -397,12 +429,60 @@ def calculate_test_crop_coords(
 
     # 4. Determine crop bounds based on percentage
 
-    if crop_percentage >= 100:
+    if crop_percentage == 100:
         # 100%: Use exact ROI bounds - no padding, no recentering
-        z_min, z_max = roi[0], roi[1]
+        if crop_xy_only:
+            z_min, z_max = 0, roi_volume.shape[0]
+        else:
+            z_min, z_max = roi[0], roi[1]
         y_min, y_max = roi[2], roi[3]
         x_min, x_max = roi[4], roi[5]
-        logger.info("Crop 100%: using exact ROI bounds")
+        logger.info("Crop 100%: using exact ROI bounds" + (" (full Z for XY-only mode)" if crop_xy_only else ""))
+    elif crop_percentage > 100:
+        # >100%: Expand XY beyond ROI to add padding, clamp to volume bounds
+        if crop_xy_only:
+            z_min, z_max = 0, roi_volume.shape[0]
+        else:
+            z_min, z_max = roi[0], roi[1]
+
+        # Center expanded crop on ROI center
+        roi_center_y = (roi[2] + roi[3]) // 2
+        roi_center_x = (roi[4] + roi[5]) // 2
+        y_half = crop_y_size // 2
+        x_half = crop_x_size // 2
+
+        y_min = roi_center_y - y_half
+        y_max = roi_center_y + (crop_y_size - y_half)
+        x_min = roi_center_x - x_half
+        x_max = roi_center_x + (crop_x_size - x_half)
+
+        logger.info(
+            f"Crop {crop_percentage}%: expanding XY beyond ROI (before clipping): Y={y_min}:{y_max}, X={x_min}:{x_max}"
+        )
+
+        # Shift to stay within volume if one side overflows
+        if y_min < 0:
+            y_max += -y_min
+            y_min = 0
+        if y_max > y_dim:
+            y_min -= y_max - y_dim
+            y_max = y_dim
+        if x_min < 0:
+            x_max += -x_min
+            x_min = 0
+        if x_max > x_dim:
+            x_min -= x_max - x_dim
+            x_max = x_dim
+
+        # Final clamp to volume bounds
+        y_min = max(0, y_min)
+        y_max = min(y_dim, y_max)
+        x_min = max(0, x_min)
+        x_max = min(x_dim, x_max)
+
+        logger.info(
+            f"Crop {crop_percentage}%: final padded bounds: Z={z_min}:{z_max}, Y={y_min}:{y_max}, X={x_min}:{x_max}"
+        )
     else:
         # <100%: Center crop on signal centroid within ROI
 
@@ -446,13 +526,18 @@ def calculate_test_crop_coords(
             f"Centroid offset from ROI center: dZ={centroid_z - roi_center_z}, dY={centroid_y - roi_center_y}, dX={centroid_x - roi_center_x}"
         )
 
-        # Calculate symmetric bounds around centroid
-        z_half = crop_z_size // 2
+        # Calculate symmetric bounds around centroid (XY only, Z uses ROI bounds)
         y_half = crop_y_size // 2
         x_half = crop_x_size // 2
 
-        z_min = centroid_z - z_half
-        z_max = centroid_z + (crop_z_size - z_half)
+        if crop_xy_only:
+            # XY-only: use full volume Z range, skip centroid centering for Z
+            z_min = 0
+            z_max = roi_volume.shape[0]
+        else:
+            # Full detected ROI Z range (no percentage/centroid centering for Z)
+            z_min = roi[0]
+            z_max = roi[1]
         y_min = centroid_y - y_half
         y_max = centroid_y + (crop_y_size - y_half)
         x_min = centroid_x - x_half
@@ -460,15 +545,15 @@ def calculate_test_crop_coords(
 
         logger.info(f"Initial crop bounds (before clipping): Z={z_min}:{z_max}, Y={y_min}:{y_max}, X={x_min}:{x_max}")
 
-        # Clip to ROI bounds to avoid including black space outside detected region
-        if z_min < roi[0]:
-            z_max += roi[0] - z_min
-            z_min = roi[0]
-        if z_max > roi[1]:
-            z_min -= z_max - roi[1]
-            z_max = roi[1]
-        z_min = max(roi[0], z_min)
-        z_max = min(roi[1], z_max)
+        # Clip Z to appropriate bounds
+        if crop_xy_only:
+            # XY-only: clip to volume bounds (full Z)
+            z_min = max(0, z_min)
+            z_max = min(roi_volume.shape[0], z_max)
+        else:
+            # Z is already set to ROI bounds, just safety clip
+            z_min = max(0, z_min)
+            z_max = min(roi_volume.shape[0], z_max)
 
         if y_min < roi[2]:
             y_max += roi[2] - y_min

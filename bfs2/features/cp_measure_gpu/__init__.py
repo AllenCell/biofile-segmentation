@@ -14,8 +14,7 @@ Usage:
     results = get_intensity_gpu(masks, pixels, use_gpu=False)
 
 Installation:
-    pip install cupy-cuda12x>=13.0.0  # CuPy 13.x with CUDA 12.x (recommended)
-    pip install cupy-cuda11x>=13.0.0  # CuPy 13.x with CUDA 11.x (legacy)
+    pip install cupy-cuda13x  # CuPy 14.x with CUDA 13.1 (recommended)
 """
 
 from .backend import (

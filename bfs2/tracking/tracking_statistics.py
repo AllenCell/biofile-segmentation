@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 # GPU support
 try:
     import cupy as cp
+
     HAS_CUPY = True
 except ImportError:
     HAS_CUPY = False
@@ -33,7 +34,8 @@ except ImportError:
 
 def compute_trajectories_batch_gpu(
     tracks: dict[int, list[Nucleus]],
-    use_gpu: bool = True
+    use_gpu: bool = True,
+    spacing_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
 ) -> None:
     """Compute trajectory vectors for all nuclei in batch using GPU.
 
@@ -47,6 +49,9 @@ def compute_trajectories_batch_gpu(
         Dictionary mapping track_id to list of Nucleus objects.
     use_gpu : bool
         Use GPU acceleration if available.
+    spacing_zyx : tuple[float, float, float]
+        Voxel spacing in (z, y, x) order. Default (1,1,1) gives raw voxel
+        distances. Pass physical spacing (e.g. µm) for calibrated output.
     """
     xp = cp if (use_gpu and HAS_CUPY) else np
 
@@ -77,25 +82,30 @@ def compute_trajectories_batch_gpu(
     # GPU batch computation: trajectory = curr - prev
     trajectories = curr_centroids - prev_centroids  # (n_pairs, 3)
 
-    # GPU batch computation: distance = magnitude of trajectory
-    distances = xp.sqrt(xp.sum(trajectories ** 2, axis=1))  # (n_pairs,)
+    # Scale by voxel spacing for physical distance computation
+    spacing = xp.asarray(spacing_zyx, dtype=xp.float32)
+    scaled_trajectories = trajectories * spacing
+
+    # GPU batch computation: distance = magnitude of scaled trajectory
+    distances = xp.sqrt(xp.sum(scaled_trajectories**2, axis=1))  # (n_pairs,)
 
     # Transfer back to CPU and assign to nuclei
     if HAS_CUPY and use_gpu:
-        trajectories = cp.asnumpy(trajectories)
+        scaled_trajectories = cp.asnumpy(scaled_trajectories)
         distances = cp.asnumpy(distances)
 
     for i, (curr, _prev) in enumerate(nuclei_with_parents):
         # Centroid order is (z, y, x), so trajectory order matches
-        curr.trajectory_z = float(trajectories[i, 0])
-        curr.trajectory_y = float(trajectories[i, 1])
-        curr.trajectory_x = float(trajectories[i, 2])
+        curr.trajectory_z = float(scaled_trajectories[i, 0])
+        curr.trajectory_y = float(scaled_trajectories[i, 1])
+        curr.trajectory_x = float(scaled_trajectories[i, 2])
         curr.distance_traveled = float(distances[i])
 
 
 def compute_track_statistics_gpu(
     tracks: dict[int, list[Nucleus]],
-    use_gpu: bool = True
+    use_gpu: bool = True,
+    spacing_zyx: tuple[float, float, float] = (1.0, 1.0, 1.0),
 ) -> dict[int, dict]:
     """Compute ALL CellProfiler statistics using fully GPU-optimized batch operations.
 
@@ -111,6 +121,9 @@ def compute_track_statistics_gpu(
         Dictionary mapping track_id to list of Nucleus objects.
     use_gpu : bool
         Use GPU acceleration if available.
+    spacing_zyx : tuple[float, float, float]
+        Voxel spacing in (z, y, x) order. Default (1,1,1) gives raw voxel
+        distances. Pass physical spacing (e.g. µm) for calibrated output.
 
     Returns
     -------
@@ -125,7 +138,7 @@ def compute_track_statistics_gpu(
         return {}
 
     # First, ensure trajectories are computed
-    compute_trajectories_batch_gpu(tracks, use_gpu)
+    compute_trajectories_batch_gpu(tracks, use_gpu, spacing_zyx=spacing_zyx)
 
     # Prepare batch data structures
     # We'll process all tracks, but need to handle variable lengths
@@ -157,6 +170,10 @@ def compute_track_statistics_gpu(
             idx += 1
         track_boundaries.append((track_id, start_idx, idx))
 
+    # Scale centroids by voxel spacing for physical distance computation
+    spacing = xp.asarray(spacing_zyx, dtype=xp.float32)
+    all_centroids = all_centroids * spacing
+
     # Now compute statistics per track using GPU-optimized operations
     results = {}
 
@@ -165,7 +182,7 @@ def compute_track_statistics_gpu(
         if n_frames == 0:
             continue
 
-        # Extract this track's centroids (still on GPU)
+        # Extract this track's centroids (still on GPU, already scaled)
         track_centroids = all_centroids[start_idx:end_idx]  # (n_frames, 3)
 
         # GPU: Compute displacement from start position for all frames at once
@@ -175,7 +192,7 @@ def compute_track_statistics_gpu(
         # GPU: Compute frame-to-frame distances
         if n_frames > 1:
             frame_diffs = xp.diff(track_centroids, axis=0)  # (n_frames-1, 3)
-            frame_dists = xp.sqrt(xp.sum(frame_diffs ** 2, axis=1))  # (n_frames-1,)
+            frame_dists = xp.sqrt(xp.sum(frame_diffs**2, axis=1))  # (n_frames-1,)
             # Integrated distance: cumulative sum with 0 prepended
             integrated_dists = xp.concatenate([xp.array([0.0], dtype=xp.float32), xp.cumsum(frame_dists)])
         else:
@@ -184,9 +201,7 @@ def compute_track_statistics_gpu(
         # GPU: Compute linearity = displacement / integrated_distance
         # Handle division by zero
         linearity = xp.where(
-            integrated_dists > 1e-10,
-            displacements / integrated_dists,
-            xp.where(displacements < 1e-10, 1.0, 0.0)
+            integrated_dists > 1e-10, displacements / integrated_dists, xp.where(displacements < 1e-10, 1.0, 0.0)
         )
         linearity = xp.clip(linearity, 0.0, 1.0)
 
@@ -203,50 +218,48 @@ def compute_track_statistics_gpu(
         per_frame = []
         for i, nucleus in enumerate(sorted_nuclei):
             frame_stats = {
-                'timepoint': nucleus.timepoint,
-                'object_id': nucleus.label_id,
-                'track_id': track_id,
+                "timepoint": nucleus.timepoint,
+                "object_id": nucleus.label_id,
+                "track_id": track_id,
                 # CellProfiler metrics
-                'lifetime': i + 1,
-                'integrated_distance': float(integrated_dists[i]),
-                'displacement': float(displacements[i]),
-                'linearity': float(linearity[i]),
+                "lifetime": i + 1,
+                "integrated_distance": float(integrated_dists[i]),
+                "displacement": float(displacements[i]),
+                "linearity": float(linearity[i]),
                 # Trajectory (already computed)
-                'trajectory_x': nucleus.trajectory_x,
-                'trajectory_y': nucleus.trajectory_y,
-                'trajectory_z': nucleus.trajectory_z,
-                'distance_traveled': nucleus.distance_traveled,
+                "trajectory_x": nucleus.trajectory_x,
+                "trajectory_y": nucleus.trajectory_y,
+                "trajectory_z": nucleus.trajectory_z,
+                "distance_traveled": nucleus.distance_traveled,
                 # Parent linkage
-                'parent_object_number': nucleus.parent_object_number,
-                'parent_image_number': nucleus.parent_image_number,
+                "parent_object_number": nucleus.parent_object_number,
+                "parent_image_number": nucleus.parent_image_number,
                 # Final age (only on last frame)
-                'final_age': None,
+                "final_age": None,
             }
             per_frame.append(frame_stats)
 
         # Set final_age on last frame
         if per_frame:
-            per_frame[-1]['final_age'] = per_frame[-1]['lifetime']
+            per_frame[-1]["final_age"] = per_frame[-1]["lifetime"]
 
         results[track_id] = {
-            'per_frame': per_frame,
-            'track_summary': {
-                'total_lifetime': n_frames,
-                'total_distance': float(integrated_dists[-1]),
-                'final_displacement': float(displacements[-1]),
-                'final_linearity': float(linearity[-1]),
-                'start_timepoint': sorted_nuclei[0].timepoint if sorted_nuclei else None,
-                'end_timepoint': sorted_nuclei[-1].timepoint if sorted_nuclei else None,
-            }
+            "per_frame": per_frame,
+            "track_summary": {
+                "total_lifetime": n_frames,
+                "total_distance": float(integrated_dists[-1]),
+                "final_displacement": float(displacements[-1]),
+                "final_linearity": float(linearity[-1]),
+                "start_timepoint": sorted_nuclei[0].timepoint if sorted_nuclei else None,
+                "end_timepoint": sorted_nuclei[-1].timepoint if sorted_nuclei else None,
+            },
         }
 
     return results
 
 
 def compute_frame_statistics_gpu(
-    tracks: dict[int, list[Nucleus]],
-    timepoint_nuclei: dict[int, list[Nucleus]],
-    use_gpu: bool = True
+    tracks: dict[int, list[Nucleus]], timepoint_nuclei: dict[int, list[Nucleus]], use_gpu: bool = True
 ) -> dict[int, dict]:
     """Compute per-frame summary statistics (CellProfiler-compatible).
 
@@ -291,9 +304,7 @@ def compute_frame_statistics_gpu(
 
             # Build set of (image_number, object_number) references
             current_parent_refs = {
-                (n.parent_image_number, n.parent_object_number)
-                for n in nuclei
-                if n.parent_object_number is not None
+                (n.parent_image_number, n.parent_object_number) for n in nuclei if n.parent_object_number is not None
             }
 
             for prev_n in prev_nuclei:
@@ -302,12 +313,12 @@ def compute_frame_statistics_gpu(
                     lost_count += 1
 
         results[timepoint] = {
-            'timepoint': timepoint,
-            'new_object_count': new_count,
-            'lost_object_count': lost_count,
-            'split_object_count': split_count,
-            'merged_object_count': 0,  # Not supported
-            'total_objects': len(nuclei),
+            "timepoint": timepoint,
+            "new_object_count": new_count,
+            "lost_object_count": lost_count,
+            "split_object_count": split_count,
+            "merged_object_count": 0,  # Not supported
+            "total_objects": len(nuclei),
         }
 
     return results
@@ -315,7 +326,8 @@ def compute_frame_statistics_gpu(
 
 def generate_statistics_dataframe(
     track_stats: dict[int, dict],
-    position_id: str = ""
+    position_id: str = "",
+    units: str = "voxel",
 ):
     """Generate per-object tracking statistics as a DataFrame.
 
@@ -325,6 +337,8 @@ def generate_statistics_dataframe(
         Output from compute_track_statistics_gpu().
     position_id : str
         Position identifier.
+    units : str
+        Unit label for distance columns (e.g. "voxel" or "um").
 
     Returns
     -------
@@ -335,21 +349,34 @@ def generate_statistics_dataframe(
 
     rows = []
     for _track_id, stats in track_stats.items():
-        for frame in stats.get('per_frame', []):
-            frame['position'] = position_id
+        for frame in stats.get("per_frame", []):
+            frame["position"] = position_id
             rows.append(frame)
 
     if not rows:
         return pd.DataFrame()
 
     df = pd.DataFrame(rows)
+    df["units"] = units
 
     # Ensure column order matches CellProfiler convention
     column_order = [
-        'position', 'timepoint', 'object_id', 'track_id',
-        'lifetime', 'final_age', 'integrated_distance', 'displacement', 'linearity',
-        'trajectory_x', 'trajectory_y', 'trajectory_z', 'distance_traveled',
-        'parent_object_number', 'parent_image_number',
+        "position",
+        "timepoint",
+        "object_id",
+        "track_id",
+        "lifetime",
+        "final_age",
+        "integrated_distance",
+        "displacement",
+        "linearity",
+        "trajectory_x",
+        "trajectory_y",
+        "trajectory_z",
+        "distance_traveled",
+        "parent_object_number",
+        "parent_image_number",
+        "units",
     ]
 
     # Only include columns that exist
@@ -357,10 +384,7 @@ def generate_statistics_dataframe(
     return df[columns]
 
 
-def generate_track_summary_dataframe(
-    track_stats: dict[int, dict],
-    position_id: str = ""
-):
+def generate_track_summary_dataframe(track_stats: dict[int, dict], position_id: str = ""):
     """Generate per-track summary statistics as a DataFrame.
 
     Parameters
@@ -379,12 +403,8 @@ def generate_track_summary_dataframe(
 
     rows = []
     for track_id, stats in track_stats.items():
-        summary = stats.get('track_summary', {})
-        row = {
-            'position': position_id,
-            'track_id': track_id,
-            **summary
-        }
+        summary = stats.get("track_summary", {})
+        row = {"position": position_id, "track_id": track_id, **summary}
         rows.append(row)
 
     if not rows:
@@ -394,8 +414,14 @@ def generate_track_summary_dataframe(
 
     # Ensure column order
     column_order = [
-        'position', 'track_id', 'total_lifetime', 'start_timepoint', 'end_timepoint',
-        'total_distance', 'final_displacement', 'final_linearity',
+        "position",
+        "track_id",
+        "total_lifetime",
+        "start_timepoint",
+        "end_timepoint",
+        "total_distance",
+        "final_displacement",
+        "final_linearity",
     ]
 
     # Only include columns that exist

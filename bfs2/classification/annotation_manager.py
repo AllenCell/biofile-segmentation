@@ -103,6 +103,8 @@ class Annotation:
 
         # Support both 'object_id' (new) and 'track_id' (old) for backwards compatibility
         object_id = data.get("object_id") or data.get("track_id")
+        if object_id is None:
+            raise KeyError("Annotation data must contain 'object_id' or 'track_id'")
 
         return cls(
             object_id=object_id,

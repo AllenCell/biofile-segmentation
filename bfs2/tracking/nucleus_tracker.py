@@ -24,21 +24,40 @@ try:
     from ..utils.debug_utils import BatchProgressLogger, PerformanceTimer, log_array_operation, log_file_io, log_step
 except ImportError:
     # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True): pass
-    def log_file_io(*args, **kwargs): pass
-    def log_array_operation(*args, **kwargs): pass
+    def log_step(msg, debug_mode=True):
+        pass
+
+    def log_file_io(*args, **kwargs):
+        pass
+
+    def log_array_operation(*args, **kwargs):
+        pass
+
     class PerformanceTimer:
-        def __init__(self, *args, **kwargs): pass
-        def __enter__(self): return self
-        def __exit__(self, *args): return False
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
     class BatchProgressLogger:
-        def __init__(self, *args, **kwargs): pass
-        def update(self, *args): pass
-        def finish(self): pass
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def update(self, *args):
+            pass
+
+        def finish(self):
+            pass
+
 
 # Import GPU libraries
 try:
     import cupy as cp
+
     USE_GPU = True
 except ImportError:
     USE_GPU = False
@@ -90,7 +109,7 @@ class Nucleus:
         timepoint: int,
         centroid: tuple[float, float, float] | None = None,
         area: int | None = None,
-        bbox=None
+        bbox=None,
     ):
         """Initialize a Nucleus object.
 
@@ -135,7 +154,7 @@ class Nucleus:
 
         # Frame-to-frame parent linkage (CellProfiler compatible)
         self.parent_object_number: int | None = None  # label_id in previous frame
-        self.parent_image_number: int | None = None   # timepoint of parent
+        self.parent_image_number: int | None = None  # timepoint of parent
 
         # Per-frame trajectory (3D) - computed by GPU batch after tracking
         self.trajectory_x: float | None = None
@@ -213,7 +232,10 @@ class NucleusTracker:
         max_jump_factor: float | None = None,
         max_z_step: float | None = None,
         z_scale: float | None = None,
-        dist_weight_in_cost: float | None = None
+        dist_weight_in_cost: float | None = None,
+        min_overlap_fraction: float = 0.05,
+        size_weight: float = 0.0,
+        motion_weight: float = 0.0,
     ):
         """Initialize NucleusTracker.
 
@@ -240,9 +262,9 @@ class NucleusTracker:
         max_z_step : Optional[float], optional
             Maximum z-index change per frame, by default None (disabled).
         z_scale : Optional[float], optional
-            Z-distance weight for anisotropy, by default 1.0.
+            Z-distance weight for anisotropy, by default 3.125.
         dist_weight_in_cost : Optional[float], optional
-            Distance weight in cost function, by default 0.02.
+            Distance weight in cost function, by default 0.03.
         """
         if cost_weights is None:
             cost_weights = [0.7, 0.2, 0.1]
@@ -271,8 +293,11 @@ class NucleusTracker:
         # Plausibility / distance gating
         self.max_jump_factor = float(max_jump_factor if max_jump_factor is not None else 1.8)
         self.max_z_step = float(max_z_step) if (max_z_step is not None) else None
-        self.z_scale = float(z_scale if z_scale is not None else 1.0)
-        self.dist_weight_in_cost = float(dist_weight_in_cost if dist_weight_in_cost is not None else 0.02)
+        self.z_scale = float(z_scale if z_scale is not None else 3.125)
+        self.dist_weight_in_cost = float(dist_weight_in_cost if dist_weight_in_cost is not None else 0.03)
+        self.min_overlap_fraction = float(min_overlap_fraction)
+        self.size_weight = float(size_weight)
+        self.motion_weight = float(motion_weight)
 
         logger.info(
             f"Initialized NucleusTracker with search_radius={self.search_radius}, "
@@ -281,12 +306,7 @@ class NucleusTracker:
             f"dist_weight={self.dist_weight_in_cost}"
         )
 
-    def add_timepoint(
-        self,
-        timepoint: int,
-        nuclei_list: list[Nucleus],
-        mask_np: np.ndarray
-    ) -> None:
+    def add_timepoint(self, timepoint: int, nuclei_list: list[Nucleus], mask_np: np.ndarray) -> None:
         """Store nuclei and mask for a timepoint.
 
         Original lines: 980-996
@@ -369,11 +389,7 @@ class NucleusTracker:
             logger.warning("Legacy matcher not fully supported in refactored version")
             return [timepoint]
 
-    def _track_first_timepoint(
-        self,
-        timepoint: int,
-        current_nuclei: list[Nucleus]
-    ) -> list[int]:
+    def _track_first_timepoint(self, timepoint: int, current_nuclei: list[Nucleus]) -> list[int]:
         """Initialize tracks for the first timepoint.
 
         Original lines: 1031-1047
@@ -431,11 +447,7 @@ class NucleusTracker:
         # First timepoint is just 1:1 mapping of labels to track IDs
         return [timepoint]
 
-    def _track_global_window(
-        self,
-        timepoint: int,
-        current_nuclei: list[Nucleus]
-    ) -> list[int]:
+    def _track_global_window(self, timepoint: int, current_nuclei: list[Nucleus]) -> list[int]:
         """Track using sliding window optimization.
 
         Original lines: 1010-1029
@@ -497,11 +509,7 @@ class NucleusTracker:
             self._track_overlap(t0, t1, prev, curr)
 
             # Gap closing across t0 -> t2
-            if (
-                len(self.window_timepoints) >= 3
-                and self.enable_gap_closing
-                and self.max_gap_length >= 2
-            ):
+            if len(self.window_timepoints) >= 3 and self.enable_gap_closing and self.max_gap_length >= 2:
                 t2 = t_list[2]
                 self._gap_close_across_skip(t0, t2)
 
@@ -516,11 +524,7 @@ class NucleusTracker:
         curr = self.timepoint_nuclei[t1]
         self._track_overlap(t0, t1, prev, curr)
 
-        if (
-            len(self.window_timepoints) >= 3
-            and self.enable_gap_closing
-            and self.max_gap_length >= 2
-        ):
+        if len(self.window_timepoints) >= 3 and self.enable_gap_closing and self.max_gap_length >= 2:
             t2 = t_list[2]
             self._gap_close_across_skip(t0, t2)
 
@@ -539,34 +543,25 @@ class NucleusTracker:
         t_next : int
             Next timepoint (after gap).
         """
+
         def plausibility_fn(prev_n, next_n, frames):
             return plausibility_gates.check_plausible_link_gap(
-                    prev_n,
-                    next_n,
-                    self.avg_diameter,
-                    self.search_radius,
-                    self.max_jump_factor,
-                    self.max_z_step,
-                    self.z_scale,
-                    frames
-                )
+                prev_n,
+                next_n,
+                self.avg_diameter,
+                self.search_radius,
+                self.max_jump_factor,
+                self.max_z_step,
+                self.z_scale,
+                frames,
+            )
 
         gap_closing.close_gaps_across_skip(
-            t_prev,
-            t_next,
-            self.timepoint_nuclei,
-            self.tracks,
-            plausibility_fn,
-            self.avg_diameter,
-            self.search_radius
+            t_prev, t_next, self.timepoint_nuclei, self.tracks, plausibility_fn, self.avg_diameter, self.search_radius
         )
 
     def _track_overlap(
-        self,
-        prev_timepoint: int,
-        curr_timepoint: int,
-        prev_nuclei: list[Nucleus],
-        curr_nuclei: list[Nucleus]
+        self, prev_timepoint: int, curr_timepoint: int, prev_nuclei: list[Nucleus], curr_nuclei: list[Nucleus]
     ) -> None:
         """Overlap-first Hungarian matching.
 
@@ -593,17 +588,30 @@ class NucleusTracker:
         # Plausibility check function
         def plausibility_fn(prev_n, curr_n):
             return plausibility_gates.check_plausible_link(
-                    prev_n,
-                    curr_n,
-                    self.avg_diameter,
-                    self.search_radius,
-                    self.max_jump_factor,
-                    self.max_z_step,
-                    self.z_scale
-                )
+                prev_n,
+                curr_n,
+                self.avg_diameter,
+                self.search_radius,
+                self.max_jump_factor,
+                self.max_z_step,
+                self.z_scale,
+            )
+
+        # Compute predicted positions from velocity (linear extrapolation)
+        predicted_positions: dict[int, tuple] | None = None
+        if self.motion_weight > 0:
+            predicted_positions = {}
+            for n in prev_nuclei:
+                if n.track_id is not None and n.track_id in self.tracks:
+                    track = self.tracks[n.track_id]
+                    if len(track) >= 2:
+                        prev_pos = np.array(track[-2].centroid)
+                        curr_pos = np.array(track[-1].centroid)
+                        velocity = curr_pos - prev_pos
+                        predicted_positions[n.label_id] = tuple(curr_pos + velocity)
 
         # Try GPU fast path for large problems
-        if USE_GPU and hasattr(iou_matching, 'GPU_HUNGARIAN_AVAILABLE') and iou_matching.GPU_HUNGARIAN_AVAILABLE:
+        if USE_GPU and hasattr(iou_matching, "GPU_HUNGARIAN_AVAILABLE") and iou_matching.GPU_HUNGARIAN_AVAILABLE:
             if (n_prev * n_curr) >= 4096:
                 try:
                     next_id_container = [self.next_track_id]
@@ -618,12 +626,17 @@ class NucleusTracker:
                         self.tracks,
                         self.track_history,
                         next_id_container,
-                        DUMMY_COST
+                        DUMMY_COST,
+                        min_overlap_fraction=self.min_overlap_fraction,
+                        size_weight=self.size_weight,
+                        motion_weight=self.motion_weight,
+                        predicted_positions=predicted_positions,
+                        z_scale=self.z_scale,
                     )
                     self.next_track_id = next_id_container[0]
 
                     # Assign new tracks for unmatched
-                    for curr_idx in (set(range(n_curr)) - matched_curr):
+                    for curr_idx in set(range(n_curr)) - matched_curr:
                         curr_n = curr_nuclei[curr_idx]
                         curr_n.track_id = self.next_track_id
                         self.tracks[self.next_track_id] = [curr_n]
@@ -636,7 +649,12 @@ class NucleusTracker:
                     )
                     return
                 except Exception as e:
-                    logger.debug(f"GPU overlap/Hungarian failed, falling back to CPU: {e}")
+                    import traceback
+
+                    logger.warning(
+                        f"GPU overlap/Hungarian failed, falling back to CPU: "
+                        f"{type(e).__name__}: {e}\n{traceback.format_exc()}"
+                    )
 
         # CPU path: build cost matrix and solve
         areas_prev = iou_matching.compute_areas_gpu(prev_mask)
@@ -665,7 +683,12 @@ class NucleusTracker:
             self.search_radius,
             self.dist_weight_in_cost,
             intersection_counts,
-            DUMMY_COST
+            DUMMY_COST,
+            min_overlap_fraction=self.min_overlap_fraction,
+            size_weight=self.size_weight,
+            motion_weight=self.motion_weight,
+            predicted_positions=predicted_positions,
+            z_scale=self.z_scale,
         )
 
         # Solve assignment
@@ -678,7 +701,7 @@ class NucleusTracker:
             self.tracks,
             self.track_history,
             next_id_container,
-            cost_threshold=1.0
+            cost_threshold=1.0,
         )
         self.next_track_id = next_id_container[0]
 
@@ -694,7 +717,7 @@ class NucleusTracker:
             self.tracks,
             self.track_history,
             next_id_container,
-            mitosis_cost_threshold=0.7
+            mitosis_cost_threshold=0.7,
         )
         self.next_track_id = next_id_container[0]
 
@@ -704,9 +727,7 @@ class NucleusTracker:
         else:
             proximity_gate = 0.6 * self.search_radius
 
-        min_volume_threshold = plausibility_gates.estimate_volume_threshold(
-            prev_nuclei + curr_nuclei
-        )
+        min_volume_threshold = plausibility_gates.estimate_volume_threshold(prev_nuclei + curr_nuclei)
 
         cost_functions.distance_rescue(
             prev_nuclei,
@@ -719,12 +740,13 @@ class NucleusTracker:
             self.tracks,
             self.track_history,
             next_id_container,
-            max_volume_ratio=5.0
+            max_volume_ratio=5.0,
+            z_scale=self.z_scale,
         )
         self.next_track_id = next_id_container[0]
 
         # Assign new tracks for any remaining unmatched current nuclei
-        for curr_idx in (set(range(n_curr)) - matched_curr):
+        for curr_idx in set(range(n_curr)) - matched_curr:
             curr_n = curr_nuclei[curr_idx]
             curr_n.track_id = self.next_track_id
             self.tracks[self.next_track_id] = [curr_n]
@@ -751,20 +773,20 @@ class NucleusTracker:
 
             # Get info about unmatched nuclei
             unmatched_curr_info = []
-            for curr_idx in (set(range(n_curr)) - matched_curr):
+            for curr_idx in set(range(n_curr)) - matched_curr:
                 curr_n = curr_nuclei[curr_idx]
                 # Find closest previous nucleus
-                min_dist = float('inf')
+                min_dist = float("inf")
                 for prev_n in prev_nuclei:
                     dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
                     min_dist = min(min_dist, dist)
                 unmatched_curr_info.append((curr_n.label_id, min_dist, curr_n.area))
 
             unmatched_prev_info = []
-            for prev_idx in (set(range(n_prev)) - matched_prev):
+            for prev_idx in set(range(n_prev)) - matched_prev:
                 prev_n = prev_nuclei[prev_idx]
                 # Find closest current nucleus
-                min_dist = float('inf')
+                min_dist = float("inf")
                 for curr_n in curr_nuclei:
                     dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
                     min_dist = min(min_dist, dist)
@@ -776,7 +798,9 @@ class NucleusTracker:
             )
 
             if matched_costs:
-                logger.info(f"  Matched costs: min={min(matched_costs):.3f}, max={max(matched_costs):.3f}, mean={np.mean(matched_costs):.3f}")
+                logger.info(
+                    f"  Matched costs: min={min(matched_costs):.3f}, max={max(matched_costs):.3f}, mean={np.mean(matched_costs):.3f}"
+                )
 
             if unmatched_curr_info:
                 logger.info(f"  New tracks (no match found): {len(unmatched_curr_info)}")
@@ -788,16 +812,9 @@ class NucleusTracker:
                 for label_id, min_dist, area in sorted(unmatched_prev_info, key=lambda x: x[1])[:3]:
                     logger.info(f"    label={label_id}, closest_curr_dist={min_dist:.1f}px, area={area}")
         else:
-            logger.info(
-                f"Timepoint {curr_timepoint}: {n_matched} matched, "
-                f"{n_new} new tracks, {n_lost} lost"
-            )
+            logger.info(f"Timepoint {curr_timepoint}: {n_matched} matched, {n_new} new tracks, {n_lost} lost")
 
-    def build_tracked_mask(
-        self,
-        timepoint: int,
-        original_mask: np.ndarray
-    ) -> np.ndarray | None:
+    def build_tracked_mask(self, timepoint: int, original_mask: np.ndarray) -> np.ndarray | None:
         """Build tracked mask with track IDs.
 
         Original lines: 1550-1583
@@ -829,9 +846,7 @@ class NucleusTracker:
                 lbls = [n.label_id for n in nuclei if n.track_id is not None]
                 tids = [n.track_id for n in nuclei if n.track_id is not None]
                 if lbls:
-                    lut_gpu[cp.asarray(lbls, dtype=cp.int32)] = cp.asarray(
-                        tids, dtype=cp.uint32
-                    )
+                    lut_gpu[cp.asarray(lbls, dtype=cp.int32)] = cp.asarray(tids, dtype=cp.uint32)
                 tracked_gpu = lut_gpu[cp.asarray(original_mask)]
                 return cp.asnumpy(tracked_gpu)
             except Exception:
@@ -861,17 +876,13 @@ class NucleusTracker:
         avg_track_length = total_nuclei / total_tracks if total_tracks > 0 else 0
 
         return {
-            'total_tracks': total_tracks,
-            'total_nuclei': total_nuclei,
-            'avg_track_length': avg_track_length,
-            'timepoints_processed': len(self.timepoint_nuclei)
+            "total_tracks": total_tracks,
+            "total_nuclei": total_nuclei,
+            "avg_track_length": avg_track_length,
+            "timepoints_processed": len(self.timepoint_nuclei),
         }
 
-    def save_tracking_data(
-        self,
-        output_path: str,
-        position_key: str
-    ) -> None:
+    def save_tracking_data(self, output_path: str, position_key: str) -> None:
         """Save tracking data to JSON and pickle files.
 
         Original lines: 1585-1646
@@ -887,43 +898,40 @@ class NucleusTracker:
         position_output_dir.mkdir(parents=True, exist_ok=True)
 
         # Build track data dictionary
-        track_data = {
-            'tracks': {},
-            'next_track_id': self.next_track_id
-        }
+        track_data = {"tracks": {}, "next_track_id": self.next_track_id}
 
         for track_id, nuclei_list in self.tracks.items():
-            track_data['tracks'][str(track_id)] = [
+            track_data["tracks"][str(track_id)] = [
                 {
-                    'timepoint': n.timepoint,
-                    'object_id': n.label_id,  # Renamed from label_id for consistency with features
-                    'label_id': n.label_id,   # Keep for backwards compatibility
-                    'centroid': n.centroid,
-                    'area': n.area,
-                    'track_id': n.track_id,
-                    'parent_id': n.parent_id,
-                    'children_ids': n.children_ids,
+                    "timepoint": n.timepoint,
+                    "object_id": n.label_id,  # Renamed from label_id for consistency with features
+                    "label_id": n.label_id,  # Keep for backwards compatibility
+                    "centroid": n.centroid,
+                    "area": n.area,
+                    "track_id": n.track_id,
+                    "parent_id": n.parent_id,
+                    "children_ids": n.children_ids,
                     # Frame-to-frame parent linkage (CellProfiler compatible)
-                    'parent_object_number': n.parent_object_number,
-                    'parent_image_number': n.parent_image_number,
+                    "parent_object_number": n.parent_object_number,
+                    "parent_image_number": n.parent_image_number,
                     # Trajectory (computed by GPU batch)
-                    'trajectory_x': n.trajectory_x,
-                    'trajectory_y': n.trajectory_y,
-                    'trajectory_z': n.trajectory_z,
-                    'distance_traveled': n.distance_traveled,
+                    "trajectory_x": n.trajectory_x,
+                    "trajectory_y": n.trajectory_y,
+                    "trajectory_z": n.trajectory_z,
+                    "distance_traveled": n.distance_traveled,
                 }
                 for n in nuclei_list
             ]
 
         # Save JSON
-        json_path = position_output_dir / 'tracking_data.json'
-        with open(json_path, 'w') as f:
+        json_path = position_output_dir / "tracking_data.json"
+        with open(json_path, "w") as f:
             json.dump(track_data, f, indent=2)
         logger.info(f"Saved tracking data to {json_path}")
 
         # Save pickle
-        pkl_path = position_output_dir / 'tracking_data.pkl'
-        with open(pkl_path, 'wb') as f:
+        pkl_path = position_output_dir / "tracking_data.pkl"
+        with open(pkl_path, "wb") as f:
             pickle.dump(track_data, f)
         logger.info(f"Saved tracking data (pickle) to {pkl_path}")
 
@@ -931,11 +939,7 @@ class NucleusTracker:
         # This allows features (indexed by object_id) to be mapped to tracks
         self._save_object_id_lut(position_output_dir, position_key)
 
-    def _save_object_id_lut(
-        self,
-        output_dir: Path,
-        position_key: str
-    ) -> None:
+    def _save_object_id_lut(self, output_dir: Path, position_key: str) -> None:
         """Save object_id to track_id lookup table.
 
         Creates a CSV file mapping (scene_id, timepoint, object_id) → track_id.
@@ -955,21 +959,23 @@ class NucleusTracker:
         rows = []
         for track_id, nuclei_list in self.tracks.items():
             for nucleus in nuclei_list:
-                rows.append({
-                    'scene_id': position_key,
-                    'timepoint': nucleus.timepoint,
-                    'object_id': nucleus.label_id,  # label_id from mask = object_id
-                    'track_id': int(track_id),
-                    'parent_id': nucleus.parent_id,
-                })
+                rows.append(
+                    {
+                        "scene_id": position_key,
+                        "timepoint": nucleus.timepoint,
+                        "object_id": nucleus.label_id,  # label_id from mask = object_id
+                        "track_id": int(track_id),
+                        "parent_id": nucleus.parent_id,
+                    }
+                )
 
         if rows:
             df = pd.DataFrame(rows)
             # Sort for consistent output
-            df.sort_values(['timepoint', 'object_id'], inplace=True)
-            lut_path = output_dir / 'object_id_to_track_id.csv'
+            df.sort_values(["timepoint", "object_id"], inplace=True)
+            lut_path = output_dir / "object_id_to_track_id.csv"
             df.to_csv(lut_path, index=False)
-            logger.info(f"Saved object_id→track_id LUT ({len(df)} rows) to {lut_path}")
+            logger.info(f"Saved object_id->track_id LUT ({len(df)} rows) to {lut_path}")
 
     def split_on_outlier_step(self, k_sigma: float = 4.0) -> int:
         """Split tracks at single-step outlier displacements.
@@ -1013,8 +1019,53 @@ class NucleusTracker:
             tracks=self.tracks,
             next_track_id=self.next_track_id,
             k_sigma=k_sigma,
-            avg_diameter=getattr(self, 'avg_diameter', None),
-            search_radius=self.search_radius
+            avg_diameter=getattr(self, "avg_diameter", None),
+            search_radius=self.search_radius,
+        )
+
+        tracks_after = len(self.tracks)
+        num_splits = tracks_after - tracks_before
+
+        return num_splits
+
+    def split_on_phenotype(
+        self,
+        predictions_df,
+        split_transitions: list[tuple[str, str]] | None = None,
+        min_confidence: float = 0.5,
+    ) -> int:
+        """Split tracks at phenotype transition points using classifier predictions.
+
+        Thin wrapper around :func:`phenotype_splitter.split_tracks_on_phenotype_transition`
+        that updates ``self.tracks`` and ``self.next_track_id`` in-place.
+
+        Parameters
+        ----------
+        predictions_df : pd.DataFrame
+            Classification predictions with columns:
+            ``object_id``, ``timepoint``, ``predicted_class``, and optionally
+            ``confidence``.
+        split_transitions : list[tuple[str, str]], optional
+            List of (from_phenotype, to_phenotype) tuples that should trigger splits.
+            If None, splits on any phenotype change.
+        min_confidence : float
+            Minimum confidence threshold for predictions to be considered.
+
+        Returns
+        -------
+        int
+            Number of new track segments created by splitting.
+        """
+        from .phenotype_splitter import split_tracks_on_phenotype_transition
+
+        tracks_before = len(self.tracks)
+
+        self.tracks, self.next_track_id = split_tracks_on_phenotype_transition(
+            tracks=self.tracks,
+            predictions_df=predictions_df,
+            next_track_id=self.next_track_id,
+            split_transitions=split_transitions,
+            min_confidence=min_confidence,
         )
 
         tracks_after = len(self.tracks)
@@ -1023,10 +1074,7 @@ class NucleusTracker:
         return num_splits
 
 
-def extract_nuclei_from_mask(
-    mask: np.ndarray,
-    timepoint: int
-) -> list[Nucleus]:
+def extract_nuclei_from_mask(mask: np.ndarray, timepoint: int) -> list[Nucleus]:
     """Extract nuclei from labeled mask using GPU/CPU bincount.
 
     Single-pass extraction that computes area and centroid without creating
@@ -1054,16 +1102,14 @@ def extract_nuclei_from_mask(
 
         max_label = int(cp.max(labels_gpu).get()) if labels_gpu.size else 0
 
+        if not labels_gpu.size:
+            logger.debug(f"No nuclei found in timepoint {timepoint} (GPU, empty mask)")
+            return []
+
         areas_gpu = cp.bincount(labels_gpu, minlength=max_label + 1)
-        sum_z_gpu = cp.bincount(
-            labels_gpu, weights=z_idx.astype(cp.float32), minlength=max_label + 1
-        )
-        sum_y_gpu = cp.bincount(
-            labels_gpu, weights=y_idx.astype(cp.float32), minlength=max_label + 1
-        )
-        sum_x_gpu = cp.bincount(
-            labels_gpu, weights=x_idx.astype(cp.float32), minlength=max_label + 1
-        )
+        sum_z_gpu = cp.bincount(labels_gpu, weights=z_idx.astype(cp.float32), minlength=max_label + 1)
+        sum_y_gpu = cp.bincount(labels_gpu, weights=y_idx.astype(cp.float32), minlength=max_label + 1)
+        sum_x_gpu = cp.bincount(labels_gpu, weights=x_idx.astype(cp.float32), minlength=max_label + 1)
 
         nuclei = []
         for lbl in range(1, max_label + 1):

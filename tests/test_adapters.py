@@ -22,6 +22,9 @@ class TestParamsAdapter:
             "cellpose_min_size": "100",
             "cellpose_use_gpu": "True",
             "cellpose_3d": "True",
+            "seg_gpu_devices": "0,1",
+            "seg_gpu_slots_per_device": "2",
+            "seg_gpu_auto_tune": "True",
         }
 
         request = params_to_segmentation_request(
@@ -35,8 +38,11 @@ class TestParamsAdapter:
         assert request.diameter == 30.0
         assert request.flow_threshold == 0.4
         assert request.use_gpu is True
-        assert request.use_3d is True
+        assert request.seg_method == "3d_flows"
         assert request.channel == "DAPI"
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 2
+        assert request.gpu_auto_tune is True
 
     def test_params_to_tracking_request(self):
         """Test converting legacy params to TrackingRequest."""
@@ -48,6 +54,9 @@ class TestParamsAdapter:
             "track_min_length": "3",
             "track_use_gpu": "True",
             "track_allow_division": "True",
+            "track_gpu_devices": "0,1",
+            "track_gpu_slots_per_device": "3",
+            "track_gpu_auto_tune": "False",
         }
 
         request = params_to_tracking_request(
@@ -61,6 +70,9 @@ class TestParamsAdapter:
         assert request.min_track_length == 3
         assert request.use_gpu is True
         assert request.allow_division is True
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 3
+        assert request.gpu_auto_tune is False
 
     def test_params_to_feature_request(self):
         """Test converting legacy params to FeatureRequest."""
@@ -70,6 +82,9 @@ class TestParamsAdapter:
             "feature_measurements": "intensity,shape,texture",
             "feature_use_gpu": "True",
             "feature_output_format": "parquet",
+            "feat_gpu_device": "0,1",
+            "feat_gpu_slots": "3",
+            "feat_gpu_auto_tune": "False",
         }
 
         request = params_to_feature_request(
@@ -84,6 +99,9 @@ class TestParamsAdapter:
         assert request.output_format == "parquet"
         assert "intensity" in request.measurements
         assert request.channels == ["DAPI", "GFP"]
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 3
+        assert request.gpu_auto_tune is False
 
     def test_params_to_pipeline_request(self):
         """Test converting legacy params to PipelineRequest."""
@@ -177,6 +195,9 @@ class TestParamsToPreprocessRequest:
             "zatt_enabled": "True",
             "denoise_enabled": "True",
             "crop_enabled": "False",
+            "gpu_devices": "0,1",
+            "gpu_slots_per_device": "2",
+            "gpu_auto_tune": "False",
         }
 
         request = params_to_preprocess_request(
@@ -190,6 +211,9 @@ class TestParamsToPreprocessRequest:
         assert request.z_attenuation is True
         assert request.denoise is True
         assert request.crop_enabled is False
+        assert request.gpu_devices == [0, 1]
+        assert request.gpu_slots_per_device == 2
+        assert request.gpu_auto_tune is False
 
     def test_channel_parsing(self):
         """Test channel string parsing."""

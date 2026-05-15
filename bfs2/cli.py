@@ -90,6 +90,25 @@ def _progress_callback(stage: str, current: int, total: int, message: str = ""):
             print()  # Newline when done
 
 
+def _parse_gpu_devices(gpu_devices: str, fallback: int = 0) -> list[int]:
+    """Parse comma-separated GPU IDs with fallback."""
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in str(gpu_devices).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            gpu_id = int(part)
+        except ValueError:
+            continue
+        if gpu_id < 0 or gpu_id in seen:
+            continue
+        seen.add(gpu_id)
+        out.append(gpu_id)
+    return out or [int(fallback)]
+
+
 class BFS2CLI:
     """
     BFS2 Analysis Pipeline CLI.
@@ -105,6 +124,10 @@ class BFS2CLI:
         denoise: bool = True,
         black_reference: bool = True,
         z_attenuation: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
         verbose: bool = False,
     ) -> int:
         """
@@ -129,6 +152,10 @@ class BFS2CLI:
             denoise=denoise,
             black_reference=black_reference,
             z_attenuation=z_attenuation,
+            gpu_device=gpu_device,
+            gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
         )
 
         print(f"Preprocessing: {input_path}")
@@ -148,6 +175,10 @@ class BFS2CLI:
         cellprob_threshold: float = 0.0,
         min_size: int = 100,
         gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
         use_3d: bool = True,
         verbose: bool = False,
     ) -> int:
@@ -188,6 +219,10 @@ class BFS2CLI:
             cellprob_threshold=cellprob_threshold,
             min_size=min_size,
             use_gpu=gpu,
+            gpu_device=gpu_device,
+            gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
             seg_method="3d_flows" if use_3d else "2d_stitched",
         )
 
@@ -206,6 +241,10 @@ class BFS2CLI:
         gap_frames: int = 2,
         min_track_length: int = 3,
         gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        gpu_slots_per_device: int = 1,
+        gpu_auto_tune: bool = True,
         verbose: bool = False,
     ) -> int:
         """
@@ -237,6 +276,10 @@ class BFS2CLI:
             gap_frames=gap_frames,
             min_track_length=min_track_length,
             use_gpu=gpu,
+            gpu_device=gpu_device,
+            gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
+            gpu_slots_per_device=gpu_slots_per_device,
+            gpu_auto_tune=gpu_auto_tune,
         )
 
         print(f"Tracking: {masks_dir}")

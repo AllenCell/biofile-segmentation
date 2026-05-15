@@ -52,6 +52,45 @@ __all__ = [
 ]
 
 
+def _parse_gpu_ids(value: str | int | list[int] | None) -> list[int]:
+    """Parse comma-separated GPU IDs into a unique ordered list."""
+    if value is None:
+        return []
+    if isinstance(value, int):
+        return [int(value)]
+    if isinstance(value, str):
+        items = [x.strip() for x in value.split(",") if x.strip()]
+    else:
+        items = [str(x).strip() for x in value if str(x).strip()]
+
+    out: list[int] = []
+    seen: set[int] = set()
+    for item in items:
+        try:
+            gpu_id = int(item)
+        except Exception:
+            continue
+        if gpu_id < 0 or gpu_id in seen:
+            continue
+        seen.add(gpu_id)
+        out.append(gpu_id)
+    return out
+
+
+def _primary_gpu(value: str | int | list[int] | None) -> int:
+    ids = _parse_gpu_ids(value)
+    return ids[0] if ids else 0
+
+
+def _as_bool(value: str | bool | None, default: bool = True) -> bool:
+    """Parse truthy strings/bools safely."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
 def _create_progress_callback():
     """Create a progress callback that updates Streamlit state."""
     def callback(stage: str, current: int, total: int, message: str = ""):
@@ -82,6 +121,10 @@ def run_preprocessing_stage() -> PreprocessResult:
             black_reference=get_state("black_reference_enabled", True),
             black_reference_path=get_state("black_reference_path"),
             z_attenuation=get_state("z_attenuation_enabled", True),
+            gpu_device=_primary_gpu(get_state("gpu_devices", get_state("gpu_device", 0))),
+            gpu_devices=_parse_gpu_ids(get_state("gpu_devices", get_state("gpu_device", "0"))),
+            gpu_slots_per_device=int(get_state("gpu_slots_per_device", 1)),
+            gpu_auto_tune=_as_bool(get_state("gpu_auto_tune", True), default=True),
         )
 
         result = run_preprocessing(
@@ -124,6 +167,15 @@ def run_segmentation_stage() -> SegmentationResult:
             min_size=get_state("seg_min_size", 100),
             use_gpu=get_state("seg_use_gpu", True),
             use_3d=get_state("seg_use_3d", True),
+            gpu_device=_primary_gpu(get_state("seg_gpu_devices", get_state("seg_gpu_device", 0))),
+            gpu_devices=_parse_gpu_ids(get_state("seg_gpu_devices", get_state("seg_gpu_device", "0"))),
+            gpu_slots_per_device=int(get_state("seg_gpu_slots_per_device", 1)),
+            gpu_auto_tune=_as_bool(get_state("seg_gpu_auto_tune", True), default=True),
+            use_tensorrt=_as_bool(get_state("seg_use_tensorrt", False), default=False),
+            compile_model=_as_bool(get_state("seg_compile_model", False), default=False),
+            generate_performance_report=_as_bool(
+                get_state("seg_generate_performance_report", False), default=False
+            ),
         )
 
         result = run_segmentation(
@@ -175,6 +227,10 @@ def run_tracking_stage() -> TrackingResult:
             gap_frames=get_state("track_gap_frames", 2),
             min_track_length=get_state("track_min_length", 3),
             use_gpu=get_state("track_use_gpu", True),
+            gpu_device=_primary_gpu(get_state("track_gpu_devices", get_state("track_gpu_device", 0))),
+            gpu_devices=_parse_gpu_ids(get_state("track_gpu_devices", get_state("track_gpu_device", "0"))),
+            gpu_slots_per_device=int(get_state("track_gpu_slots_per_device", 1)),
+            gpu_auto_tune=_as_bool(get_state("track_gpu_auto_tune", True), default=True),
         )
 
         result = run_tracking(
@@ -217,6 +273,10 @@ def run_features_stage() -> FeatureResult:
             channels=get_state("feat_channels", []) or get_state("selected_channels", []),
             measurements=get_state("feat_measurements", ["intensity", "shape", "texture"]),
             use_gpu=get_state("feat_use_gpu", True),
+            gpu_device=_primary_gpu(get_state("feat_gpu_device", 0)),
+            gpu_devices=_parse_gpu_ids(get_state("feat_gpu_device", "0")),
+            gpu_slots_per_device=int(get_state("feat_gpu_slots", 1)),
+            gpu_auto_tune=_as_bool(get_state("feat_gpu_auto_tune", True), default=True),
             output_format=get_state("feat_output_format", "parquet"),
         )
 

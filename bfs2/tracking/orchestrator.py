@@ -18,6 +18,14 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.utils.gpu_scheduler import (
+    GPUDeviceScheduler,
+    autotune_gpu_slots_per_device,
+    bind_gpu_device,
+    format_gpu_runtime_summary,
+    resolve_gpu_devices,
+)
+
 from .file_utils import estimate_search_radius, find_mask_files, group_files_by_position_and_channel, load_single_mask
 from .nucleus_tracker import NucleusTracker, extract_nuclei_from_mask
 from .track_postprocessing import run_post_filter
@@ -27,23 +35,19 @@ logger = logging.getLogger(__name__)
 # Check GPU availability
 try:
     import cupy as cp
+
     GPU_AVAILABLE = True
-    GPU_INFO = {
-        'available': True,
-        'version': cp.__version__,
-        'device_name': None,
-        'memory_total': None
-    }
+    GPU_INFO = {"available": True, "version": cp.__version__, "device_name": None, "memory_total": None}
     try:
         device = cp.cuda.Device()
-        GPU_INFO['device_name'] = device.name.decode('utf-8') if isinstance(device.name, bytes) else str(device.name)
+        GPU_INFO["device_name"] = device.name.decode("utf-8") if isinstance(device.name, bytes) else str(device.name)
         mem_info = device.mem_info
-        GPU_INFO['memory_total'] = mem_info[1] / 1e9  # Convert to GB
+        GPU_INFO["memory_total"] = mem_info[1] / 1e9  # Convert to GB
     except Exception:
         pass
 except ImportError:
     GPU_AVAILABLE = False
-    GPU_INFO = {'available': False}
+    GPU_INFO = {"available": False}
     cp = None
 
 # Try to import tifffile
@@ -68,7 +72,8 @@ def process_position_group(
     output_dir: Path,
     params: dict[str, Any],
     progress_callback: Callable | None = None,
-    output_callback: Callable | None = None
+    output_callback: Callable | None = None,
+    gpu_device: int | None = None,
 ) -> dict[str, Any]:
     """Process tracking for a single position/channel group.
 
@@ -109,57 +114,75 @@ def process_position_group(
             pass
 
     # Extract parameters
-    search_radius = params.get('search_radius', 20.0)
-    tracking_method = params.get('tracking_method', 'overlap')
-    gap_closing = params.get('gap_closing', True)
-    max_gap_length = int(params.get('max_gap_length', 3))
-    global_window = int(params.get('global_window', 0))
-    max_jump_factor = params.get('max_jump_factor', 1.9)
-    max_z_step = params.get('max_z_step', None)
-    z_scale = params.get('z_scale', 3.125)
-    dist_weight_in_cost = params.get('dist_weight_in_cost', 0.5)
-    params.get('min_overlap_fraction', 0.2)
-    enable_mitosis = params.get('enable_mitosis', True)
+    search_radius = params.get("search_radius", 20.0)
+    tracking_method = params.get("tracking_method", "overlap")
+    gap_closing = params.get("gap_closing", True)
+    max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", 3)))
+    global_window = int(params.get("global_window", 0))
+    max_jump_factor = params.get("max_jump_factor", 1.8)
+    max_z_step = params.get("max_z_step", None)
+    z_scale = params.get("z_scale", 3.125)
+    dist_weight_in_cost = params.get("dist_weight_in_cost", 0.03)
+    min_overlap_fraction = params.get("min_overlap_fraction", 0.05)
+    size_weight = float(params.get("size_weight", 0.0))
+    motion_weight = float(params.get("motion_weight", 0.0))
+    enable_mitosis = params.get("enable_mitosis", True)
 
     # Post-processing options
-    split_on_outlier = params.get('split_on_outlier_step', False)
-    outlier_k_sigma = params.get('outlier_k_sigma', 4.0)
-    post_filter = params.get('post_filter', False)
+    split_on_outlier = params.get("split_on_outlier_step", False)
+    outlier_k_sigma = params.get("outlier_k_sigma", 4.0)
+    post_filter = params.get("post_filter", False)
     post_filter_params = {
-        'batch_size': int(params.get('post_filter_batch_size', 1000)),
-        'min_track_length_later': int(params.get('post_filter_min_track_len', 10)),
-        'early_timepoint_threshold': int(params.get('post_filter_early_tp', 10)),
-        'max_displacement_per_frame': float(params.get('post_filter_max_dpf', 50.0)),
-        'max_total_displacement': float(params.get('post_filter_max_total', 300.0)),
-        'max_area_cv': float(params.get('post_filter_max_area_cv', 0.5)),
-        'max_displacement_cv': float(params.get('post_filter_max_disp_cv', 1.0)),
+        "batch_size": int(params.get("post_filter_batch_size", 1000)),
+        "min_track_length_later": int(params.get("post_filter_min_track_len", 10)),
+        "early_timepoint_threshold": int(params.get("post_filter_early_tp", 10)),
+        "max_displacement_per_frame": float(params.get("post_filter_max_dpf", 50.0)),
+        "max_total_displacement": float(params.get("post_filter_max_total", 300.0)),
+        "max_area_cv": float(params.get("post_filter_max_area_cv", 0.5)),
+        "max_displacement_cv": float(params.get("post_filter_max_disp_cv", 1.0)),
     }
 
-    write_outputs = params.get('write_outputs', True)
-    debug_mode = params.get('debug_mode', False)
+    write_outputs = params.get("write_outputs", True)
+    debug_mode = params.get("debug_mode", False)
+
+    if gpu_device is None:
+        use_gpu = bool(params.get("use_gpu", True))
+        resolved = resolve_gpu_devices(
+            params.get("gpu_devices", params.get("gpu_device", "0")),
+            fallback=int(params.get("gpu_device", 0)),
+            use_gpu=use_gpu,
+        )
+        gpu_device = resolved[0] if use_gpu and resolved else None
+
+    logger.info(f"Tracking group {position}_{channel} assigned gpu_device={gpu_device}")
 
     # Initialize tracker
-    tracker = NucleusTracker(
-        search_radius=float(search_radius),
-        cost_weights=[0.7, 0.2, 0.1],  # Default weights
-        enable_mitosis=enable_mitosis,
-        enable_gap_closing=gap_closing,
-        max_gap_length=max_gap_length,
-        matcher=tracking_method if tracking_method != 'hybrid' else 'overlap',
-        global_window=global_window,
-        max_jump_factor=max_jump_factor,
-        max_z_step=max_z_step,
-        z_scale=z_scale,
-        dist_weight_in_cost=dist_weight_in_cost
-    )
+    with bind_gpu_device(gpu_device):
+        tracker = NucleusTracker(
+            search_radius=float(search_radius),
+            cost_weights=[0.7, 0.2, 0.1],  # Default weights
+            enable_mitosis=enable_mitosis,
+            enable_gap_closing=gap_closing,
+            max_gap_length=max_gap_length,
+            matcher=tracking_method if tracking_method != "hybrid" else "overlap",
+            global_window=global_window,
+            max_jump_factor=max_jump_factor,
+            max_z_step=max_z_step,
+            z_scale=z_scale,
+            dist_weight_in_cost=dist_weight_in_cost,
+            min_overlap_fraction=min_overlap_fraction,
+            size_weight=size_weight,
+            motion_weight=motion_weight,
+        )
 
     # Determine output directory structure
     # Check if we should use single-channel mode (omit _C# suffix)
-    single_channel = params.get('single_channel', False)
+    single_channel = params.get("single_channel", False)
 
     import re
+
     # Check if output_dir already contains scene identifier (_S#)
-    has_scene_id = re.search(r'_S\d+', output_dir.name) is not None
+    has_scene_id = re.search(r"_S\d+", output_dir.name) is not None
 
     if has_scene_id:
         # output_dir already has scene info (e.g., .../3500006256_S0_tracked)
@@ -193,12 +216,11 @@ def process_position_group(
                 logger.warning(f"Skipping timepoint {timepoint}: failed to load mask")
                 continue
 
-            # Extract nuclei
+            # Extract nuclei, then run tracker operations on the assigned GPU.
             nuclei = extract_nuclei_from_mask(mask, timepoint)
-
-            # Add to tracker and track
-            tracker.add_timepoint(timepoint, nuclei, mask)
-            committed_tps = tracker.track_timepoint(timepoint)
+            with bind_gpu_device(gpu_device):
+                tracker.add_timepoint(timepoint, nuclei, mask)
+                committed_tps = tracker.track_timepoint(timepoint)
 
             # Save committed frames
             for tp_commit in committed_tps:
@@ -216,7 +238,8 @@ def process_position_group(
 
                 # Build tracked mask with track IDs
                 if commit_mask is not None:
-                    tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
+                    with bind_gpu_device(gpu_device):
+                        tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
 
                     if write_outputs and tracked_mask is not None and tifffile is not None:
                         # Generate output filename
@@ -227,20 +250,16 @@ def process_position_group(
 
                         base_name = Path(commit_path).stem
                         # Remove _cp_masks suffix and add _tracked
-                        if base_name.endswith('_cp_masks'):
-                            tracked_base_name = base_name[:-9] + '_tracked'
+                        if base_name.endswith("_cp_masks"):
+                            tracked_base_name = base_name[:-9] + "_tracked"
                         else:
-                            tracked_base_name = base_name + '_tracked'
+                            tracked_base_name = base_name + "_tracked"
 
                         tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
 
                         # Save tracked mask
                         try:
-                            tifffile.imwrite(
-                                str(tracked_mask_path),
-                                tracked_mask.astype(np.uint16),
-                                compression='lzw'
-                            )
+                            tifffile.imwrite(str(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw")
                             saved_timepoints.add(tp_commit)  # Track that this timepoint was saved
                             if debug_mode:
                                 logger.debug(f"Saved tracked mask: {tracked_mask_path}")
@@ -251,16 +270,18 @@ def process_position_group(
             del mask
 
         except Exception as exc:
-            logger.error(f"Exception while processing timepoint {timepoint} for {position}_{channel}: {exc}")
-            if debug_mode:
-                logger.debug(traceback.format_exc())
+            logger.error(
+                f"Exception while processing timepoint {timepoint} for {position}_{channel}: "
+                f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
+            )
 
     # Flush any remaining uncommitted frames (global window mode only)
-    if global_window > 0 and hasattr(tracker, 'window_timepoints'):
+    if global_window > 0 and hasattr(tracker, "window_timepoints"):
         try:
             while len(tracker.window_timepoints) > 0:
                 if len(tracker.window_timepoints) >= 2:
-                    committed_tps = tracker._optimize_window_and_commit_first()
+                    with bind_gpu_device(gpu_device):
+                        committed_tps = tracker._optimize_window_and_commit_first()
                 else:
                     # Final frame: just commit it
                     last_tp = tracker.window_timepoints.popleft()
@@ -275,22 +296,21 @@ def process_position_group(
                         commit_mask = load_single_mask(commit_path)
 
                     if commit_mask is not None:
-                        tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
+                        with bind_gpu_device(gpu_device):
+                            tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
 
                         if write_outputs and tracked_mask is not None and tifffile is not None:
                             base_name = Path(commit_path).stem
-                            if base_name.endswith('_cp_masks'):
-                                tracked_base_name = base_name[:-9] + '_tracked'
+                            if base_name.endswith("_cp_masks"):
+                                tracked_base_name = base_name[:-9] + "_tracked"
                             else:
-                                tracked_base_name = base_name + '_tracked'
+                                tracked_base_name = base_name + "_tracked"
 
                             tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
 
                             try:
                                 tifffile.imwrite(
-                                    str(tracked_mask_path),
-                                    tracked_mask.astype(np.uint16),
-                                    compression='lzw'
+                                    str(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw"
                                 )
                                 saved_timepoints.add(tp_commit)
                                 if debug_mode:
@@ -331,18 +351,49 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
+    # Optional post-processing: split on phenotype transitions
+    phenotype_split = params.get("phenotype_split", False)
+    if write_outputs and phenotype_split:
+        try:
+            import pandas as pd
+
+            from .phenotype_splitter import load_predictions
+
+            pred_path = params.get("phenotype_split_predictions", None)
+            if pred_path:
+                predictions_df = load_predictions(pred_path)
+                transitions_str = params.get("phenotype_split_transitions", "")
+                split_transitions = _parse_transition_string(transitions_str) if transitions_str else None
+                min_conf = float(params.get("phenotype_split_confidence", 0.5))
+
+                num_splits = tracker.split_on_phenotype(
+                    predictions_df=predictions_df,
+                    split_transitions=split_transitions,
+                    min_confidence=min_conf,
+                )
+                if num_splits > 0:
+                    logger.info(f"Phenotype split {num_splits} tracks")
+                    if position_output_dir == output_dir:
+                        tracker.save_tracking_data(str(output_dir.parent), output_dir.name)
+                    else:
+                        tracker.save_tracking_data(str(output_dir), position_output_dir.name)
+            else:
+                logger.warning("phenotype_split enabled but no predictions path provided")
+        except Exception as e:
+            logger.warning(f"Phenotype splitting failed: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
     # Optional post-filtering
     if write_outputs and post_filter:
         try:
-            json_path = position_output_dir / 'tracking_data.json'
+            json_path = position_output_dir / "tracking_data.json"
             if json_path.exists():
-                filtered_path = position_output_dir / 'tracking_data_filtered.json'
-                run_post_filter(
-                    input_path=str(json_path),
-                    output_path=str(filtered_path),
-                    use_gpu=True,
-                    **post_filter_params
-                )
+                filtered_path = position_output_dir / "tracking_data_filtered.json"
+                with bind_gpu_device(gpu_device):
+                    run_post_filter(
+                        input_path=str(json_path), output_path=str(filtered_path), use_gpu=True, **post_filter_params
+                    )
                 logger.info(f"Post-filtered tracking JSON written to {filtered_path}")
         except Exception as e:
             logger.warning(f"Post-filter step failed: {e}")
@@ -363,29 +414,45 @@ def process_position_group(
                 generate_statistics_dataframe,
             )
 
+            # Determine voxel spacing for statistics
+            physical_units = params.get("physical_units", False)
+            if isinstance(physical_units, str):
+                physical_units = physical_units.lower() in ("true", "1", "yes")
+            if physical_units:
+                voxel_xy_raw = params.get("voxel_xy_um", None)
+                voxel_z_raw = params.get("voxel_z_um", None)
+                if voxel_xy_raw is not None and voxel_z_raw is not None:
+                    voxel_xy = float(voxel_xy_raw)
+                    voxel_z = float(voxel_z_raw)
+                    spacing_zyx = (voxel_z, voxel_xy, voxel_xy)
+                    stats_units = "um"
+                else:
+                    logger.warning("physical_units=True but voxel spacing not set — falling back to voxel units")
+                    spacing_zyx = (1.0, 1.0, 1.0)
+                    stats_units = "voxel"
+            else:
+                spacing_zyx = (1.0, 1.0, 1.0)
+                stats_units = "voxel"
+
             # GPU-optimized batch computation
-            track_stats = compute_track_statistics_gpu(tracker.tracks, use_gpu=True)
-            frame_stats = compute_frame_statistics_gpu(
-                tracker.tracks, tracker.timepoint_nuclei, use_gpu=True
-            )
+            with bind_gpu_device(gpu_device):
+                track_stats = compute_track_statistics_gpu(tracker.tracks, use_gpu=True, spacing_zyx=spacing_zyx)
+                frame_stats = compute_frame_statistics_gpu(tracker.tracks, tracker.timepoint_nuclei, use_gpu=True)
 
             # Generate DataFrames
             position_key_str = f"{position}_{channel}"
-            tracking_df = generate_statistics_dataframe(track_stats, position_id=position_key_str)
+            tracking_df = generate_statistics_dataframe(track_stats, position_id=position_key_str, units=stats_units)
 
             if not tracking_df.empty:
-                stats_path = position_output_dir / 'tracking_statistics.csv'
+                stats_path = position_output_dir / "tracking_statistics.csv"
                 tracking_df.to_csv(stats_path, index=False)
                 logger.info(f"Saved tracking statistics ({len(tracking_df)} rows): {stats_path}")
 
             # Frame statistics
             if frame_stats:
-                frame_rows = [
-                    {**v, 'position': position_key_str}
-                    for v in frame_stats.values()
-                ]
+                frame_rows = [{**v, "position": position_key_str} for v in frame_stats.values()]
                 frame_df = pd.DataFrame(frame_rows)
-                frame_path = position_output_dir / 'frame_statistics.csv'
+                frame_path = position_output_dir / "frame_statistics.csv"
                 frame_df.to_csv(frame_path, index=False)
                 logger.info(f"Saved frame statistics: {frame_path}")
 
@@ -394,8 +461,10 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
-    logger.info(f"Position {position}_{channel} completed: {stats.get('total_tracks', 0)} tracks, "
-                f"{stats.get('total_nuclei', 0)} nuclei")
+    logger.info(
+        f"Position {position}_{channel} completed: {stats.get('total_tracks', 0)} tracks, "
+        f"{stats.get('total_nuclei', 0)} nuclei"
+    )
 
     if output_callback:
         try:
@@ -404,11 +473,11 @@ def process_position_group(
             pass
 
     return {
-        'position': position,
-        'channel': channel,
-        'stats': stats,
-        'files_processed': len(file_list),
-        'tracker': tracker
+        "position": position,
+        "channel": channel,
+        "stats": stats,
+        "files_processed": len(file_list),
+        "tracker": tracker,
     }
 
 
@@ -417,7 +486,7 @@ def run_tracking(
     output_dir: Path,
     params: dict[str, Any],
     progress_callback: Callable | None = None,
-    output_callback: Callable | None = None
+    output_callback: Callable | None = None,
 ) -> dict[str, Any]:
     """Main tracking orchestration function.
 
@@ -481,9 +550,9 @@ def run_tracking(
     # Log GPU status
     if GPU_AVAILABLE:
         gpu_msg = f"GPU Status: ENABLED (CuPy {GPU_INFO['version']})"
-        if GPU_INFO['device_name']:
+        if GPU_INFO["device_name"]:
             gpu_msg += f" - {GPU_INFO['device_name']}"
-        if GPU_INFO['memory_total']:
+        if GPU_INFO["memory_total"]:
             gpu_msg += f" [{GPU_INFO['memory_total']:.1f} GB]"
         logger.info(gpu_msg)
     else:
@@ -497,7 +566,7 @@ def run_tracking(
             output_callback(f"Starting tracking: {input_dir} -> {output_dir}")
             if GPU_AVAILABLE:
                 gpu_status = "GPU ENABLED"
-                if GPU_INFO['device_name']:
+                if GPU_INFO["device_name"]:
                     gpu_status += f" ({GPU_INFO['device_name']})"
             else:
                 gpu_status = "GPU DISABLED (using CPU)"
@@ -537,8 +606,8 @@ def run_tracking(
             pass
 
     # Estimate search radius if set to 'auto'
-    search_radius = params.get('search_radius', 'auto')
-    if search_radius is None or (isinstance(search_radius, str) and search_radius.lower() == 'auto'):
+    search_radius = params.get("search_radius", "auto")
+    if search_radius is None or (isinstance(search_radius, str) and search_radius.lower() == "auto"):
         logger.info("Estimating search radius from data...")
         if output_callback:
             try:
@@ -546,10 +615,10 @@ def run_tracking(
             except Exception:
                 pass
         search_radius = estimate_search_radius([str(f) for f in mask_files], sample_size=5)
-        params['search_radius'] = search_radius
+        params["search_radius"] = search_radius
     else:
         search_radius = float(search_radius)
-        params['search_radius'] = search_radius
+        params["search_radius"] = search_radius
 
     logger.info(f"Search radius: {search_radius:.2f} pixels")
 
@@ -568,20 +637,17 @@ def run_tracking(
         logger.info(f"  {position}_{channel}: {len(file_list)} files")
 
     # Apply timepoint range filtering if specified
-    start_timepoint = params.get('start_timepoint', None)
-    end_timepoint = params.get('end_timepoint', None)
+    start_timepoint = params.get("start_timepoint", None)
+    end_timepoint = params.get("end_timepoint", None)
 
     if start_timepoint is not None or end_timepoint is not None:
         logger.info("Applying timepoint range filtering...")
         start_tp = start_timepoint if start_timepoint is not None else 1
-        end_tp = end_timepoint if end_timepoint is not None else float('inf')
+        end_tp = end_timepoint if end_timepoint is not None else float("inf")
 
         filtered_grouped_files = {}
         for (position, channel), file_list in grouped_files.items():
-            filtered_file_list = [
-                (fp, tp) for fp, tp in file_list
-                if start_tp <= tp <= end_tp
-            ]
+            filtered_file_list = [(fp, tp) for fp, tp in file_list if start_tp <= tp <= end_tp]
             if filtered_file_list:
                 filtered_grouped_files[(position, channel)] = filtered_file_list
 
@@ -590,7 +656,7 @@ def run_tracking(
 
     # Skip-if-exists pre-filtering: remove position groups that already have tracking output
     skip_if_exists = str(params.get("track_skip_if_exists", "False")).lower() in ("true", "1", "yes")
-    single_channel = params.get('single_channel', False)
+    single_channel = params.get("single_channel", False)
     if skip_if_exists:
         original_count = len(grouped_files)
         filtered_grouped_files = {}
@@ -614,24 +680,72 @@ def run_tracking(
 
         grouped_files = filtered_grouped_files
         if skipped_groups:
-            logger.info(f"[SKIP] Pre-filtered {len(skipped_groups)}/{original_count} position groups (tracking output exists)")
+            logger.info(
+                f"[SKIP] Pre-filtered {len(skipped_groups)}/{original_count} position groups (tracking output exists)"
+            )
 
         if not grouped_files:
             logger.info(f"[COMPLETE] All {original_count} tracking outputs already exist - nothing to track")
             return {
-                'total_positions': 0,
-                'total_files': 0,
-                'total_tracks': 0,
-                'total_nuclei': 0,
-                'processing_time': 0,
-                'position_results': [],
-                'params': params,
-                'skipped': original_count
+                "total_positions": 0,
+                "total_files": 0,
+                "total_tracks": 0,
+                "total_nuclei": 0,
+                "processing_time": 0,
+                "position_results": [],
+                "params": params,
+                "skipped": original_count,
             }
 
     # Process each position group
-    max_workers = int(params.get('max_workers', 1))
-    logger.info(f"Starting position processing (max_workers={max_workers})...")
+    max_workers = int(params.get("max_workers", 1))
+    use_gpu_raw = params.get("use_gpu", True)
+    if isinstance(use_gpu_raw, str):
+        use_gpu = use_gpu_raw.lower() in ("true", "1", "yes")
+    else:
+        use_gpu = bool(use_gpu_raw)
+
+    gpu_devices = resolve_gpu_devices(
+        params.get("gpu_devices", params.get("gpu_device", "0")),
+        fallback=int(params.get("gpu_device", 0)),
+        use_gpu=use_gpu,
+    )
+    auto_tune = str(params.get("gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
+    slots_raw = params.get("gpu_slots_per_device", 1)
+    try:
+        requested_slots = max(1, int(slots_raw))
+    except Exception:
+        requested_slots = 1
+
+    if use_gpu and auto_tune and gpu_devices:
+        tuned = [
+            autotune_gpu_slots_per_device(
+                requested_slots=requested_slots,
+                n_workers=max_workers,
+                device=dev,
+            )
+            for dev in gpu_devices
+        ]
+        slots_per_device = max(1, min(tuned)) if tuned else requested_slots
+    else:
+        slots_per_device = requested_slots
+
+    scheduler = GPUDeviceScheduler(
+        devices=gpu_devices,
+        slots_per_device=slots_per_device,
+        use_gpu=use_gpu,
+        label="tracking",
+    )
+
+    logger.info(
+        f"Starting position processing (max_workers={max_workers}) | "
+        + format_gpu_runtime_summary(
+            use_gpu=use_gpu,
+            devices=scheduler.devices,
+            slots_per_device=scheduler.slots_per_device if scheduler.enabled else None,
+            auto_tune=auto_tune,
+        )
+    )
 
     if output_callback:
         try:
@@ -642,20 +756,30 @@ def run_tracking(
     start_time = time.time()
     all_results = []
 
+    def _run_group(position_key: tuple[str, str], file_list: list[tuple[str, int]], assigned_device: int | None):
+        with scheduler.acquire(assigned_device) as active_device:
+            return process_position_group(
+                position_key,
+                file_list,
+                output_dir,
+                params,
+                progress_callback,
+                output_callback,
+                gpu_device=active_device,
+            )
+
     if max_workers > 1:
         # Parallel processing
         logger.info(f"Using {max_workers} parallel workers for position processing")
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
             futures = {}
             for position_key, file_list in grouped_files.items():
+                assigned_device = scheduler.next_device() if scheduler.enabled else None
                 future = executor.submit(
-                    process_position_group,
+                    _run_group,
                     position_key,
                     file_list,
-                    output_dir,
-                    params,
-                    progress_callback,
-                    output_callback
+                    assigned_device,
                 )
                 futures[future] = position_key
 
@@ -671,14 +795,8 @@ def run_tracking(
         # Sequential processing
         for position_key, file_list in grouped_files.items():
             try:
-                result = process_position_group(
-                    position_key,
-                    file_list,
-                    output_dir,
-                    params,
-                    progress_callback,
-                    output_callback
-                )
+                assigned_device = scheduler.next_device() if scheduler.enabled else None
+                result = _run_group(position_key, file_list, assigned_device)
                 all_results.append(result)
             except Exception as e:
                 logger.error(f"Failed to process {position_key}: {e}")
@@ -688,9 +806,9 @@ def run_tracking(
     processing_time = end_time - start_time
 
     # Aggregate statistics
-    total_tracks = sum(r['stats'].get('total_tracks', 0) for r in all_results)
-    total_nuclei = sum(r['stats'].get('total_nuclei', 0) for r in all_results)
-    total_files = sum(r['files_processed'] for r in all_results)
+    total_tracks = sum(r["stats"].get("total_tracks", 0) for r in all_results)
+    total_nuclei = sum(r["stats"].get("total_nuclei", 0) for r in all_results)
+    total_files = sum(r["files_processed"] for r in all_results)
 
     logger.info("=" * 80)
     logger.info("TRACKING COMPLETE")
@@ -710,27 +828,27 @@ def run_tracking(
 
     # Save summary
     summary = {
-        'total_positions': len(all_results),
-        'total_files': total_files,
-        'total_tracks': total_tracks,
-        'total_nuclei': total_nuclei,
-        'processing_time': processing_time,
-        'position_results': all_results,
-        'params': params
+        "total_positions": len(all_results),
+        "total_files": total_files,
+        "total_tracks": total_tracks,
+        "total_nuclei": total_nuclei,
+        "processing_time": processing_time,
+        "position_results": all_results,
+        "params": params,
     }
 
     # Write summary to file
-    summary_path = output_dir / 'tracking_summary.json'
+    summary_path = output_dir / "tracking_summary.json"
     try:
-        with open(summary_path, 'w') as f:
+        with open(summary_path, "w") as f:
             # Convert non-serializable objects
             serializable_summary = {
-                k: v for k, v in summary.items()
-                if k != 'position_results'  # Exclude tracker objects
+                k: v
+                for k, v in summary.items()
+                if k != "position_results"  # Exclude tracker objects
             }
-            serializable_summary['position_results'] = [
-                {k: v for k, v in r.items() if k != 'tracker'}
-                for r in all_results
+            serializable_summary["position_results"] = [
+                {k: v for k, v in r.items() if k != "tracker"} for r in all_results
             ]
             json.dump(serializable_summary, f, indent=2)
         logger.info(f"Summary saved to: {summary_path}")
@@ -739,3 +857,29 @@ def run_tracking(
 
     return summary
 
+
+def _parse_transition_string(transitions_str: str) -> list[tuple[str, str]]:
+    """Parse a transition specification string into a list of (from, to) tuples.
+
+    Format: ``"from1:to1,from2:to2"`` e.g. ``"mitotic:interphase,telophase:interphase"``
+
+    Parameters
+    ----------
+    transitions_str : str
+        Comma-separated ``from:to`` pairs.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        Parsed transition pairs.
+    """
+    transitions = []
+    for pair in transitions_str.split(","):
+        pair = pair.strip()
+        if ":" in pair:
+            parts = pair.split(":", maxsplit=1)
+            from_label = parts[0].strip()
+            to_label = parts[1].strip()
+            if from_label and to_label:
+                transitions.append((from_label, to_label))
+    return transitions

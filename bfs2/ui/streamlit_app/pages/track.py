@@ -15,6 +15,35 @@ from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, set_state
 
 
+def _parse_gpu_ids(value: str | int | None) -> list[int]:
+    """Parse comma-separated GPU IDs into unique non-negative integers."""
+    if value is None:
+        return []
+    if isinstance(value, int):
+        return [int(value)]
+    out: list[int] = []
+    seen: set[int] = set()
+    for part in str(value).split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            gpu_id = int(part)
+        except ValueError:
+            continue
+        if gpu_id < 0 or gpu_id in seen:
+            continue
+        seen.add(gpu_id)
+        out.append(gpu_id)
+    return out
+
+
+def _primary_gpu(value: str | int | None) -> int:
+    """Return first GPU ID from list/int config."""
+    ids = _parse_gpu_ids(value)
+    return ids[0] if ids else 0
+
+
 def render_parameter_guide():
     """Render comprehensive tracking parameter tuning guide."""
     st.markdown("""
@@ -134,69 +163,61 @@ The tracker computes a **cost** for each potential link. Lower cost = better mat
 
 **Cost Formula:**
 ```
-Total Cost = distance_weight × distance_cost
-           + size_weight × size_difference_cost
-           + intensity_weight × intensity_difference_cost
-           + shape_weight × shape_difference_cost
-           + overlap_weight × (1 - IoU)
-           + motion_weight × motion_prediction_error
+cost = d/R + dist_weight × (1 - IoU) + size_weight × |a1-a2|/max(a1,a2)
+       + motion_weight × ||candidate - predicted|| / R
 ```
 
-#### Distance Weight (default: 1.0)
-**What it does:** How much spatial distance matters in matching.
+- **d / R** = centroid distance normalized by search radius (primary signal)
+- **IoU** (Intersection over Union) modulates cost via dist_weight (overlap bonus)
+- **Size term** = area difference, normalized
+- **Motion term** = distance from velocity-predicted position (linear extrapolation from last 2 frames)
+
+#### Distance Weight in Cost (default: 0.03)
+**What it does:** Controls how much centroid distance matters relative to IoU.
 
 **Tuning:**
-- Higher (1.5-2.0) → Strongly prefer nearby matches
-- Lower (0.5) → Allow more distant matches if other features match
-- For dense populations, increase to prevent cross-linking
+- 0.01-0.05 → IoU-dominated (good for dense, slow-moving nuclei)
+- 0.1-0.3 → Distance matters more (useful when IoU is noisy)
 
-#### Size Weight (default: 0.5)
-**What it does:** How much nucleus volume/area similarity matters.
-
-**Tuning:**
-- Higher (0.8-1.0) → Nuclei must be similar size to link
-- Lower (0.2-0.3) → Allow size changes (growth, cell cycle)
-- For dividing cells, keep moderate (daughters are smaller)
-
-#### Intensity Weight (default: 0.2)
-**What it does:** How much mean intensity similarity matters.
+#### Size Weight (default: 0.0)
+**What it does:** Penalizes linking nuclei of different sizes.
 
 **Tuning:**
-- Higher (0.5-0.8) → Nuclei must have similar brightness
-- Lower (0.1) → Ignore intensity variations
-- Useful when intensity is stable (constitutive marker)
-- Reduce if photobleaching or expression changes expected
-
-#### Shape Weight (default: 0.0)
-**What it does:** How much shape similarity matters (requires features).
-
-**When to enable:**
-- Nuclei have distinctive shapes
-- Shape is consistent across frames
-- Usually leave at 0 unless shapes are highly informative
-
-#### Overlap Weight (default: 0.0)
-**What it does:** Direct IoU (Intersection over Union) contribution.
-
-**Note:** IoU is already the primary matching criterion internally.
-This weight adds explicit IoU to the cost function for fine-tuning.
-
-**Tuning:**
-- 0.0 (default) = IoU used internally but not in explicit cost
-- 0.3-0.5 = Add explicit IoU preference to cost
+- 0.0 (default) → Ignore size differences
+- 0.1-0.3 → Moderate size consistency required
+- For dividing cells, keep low (daughters are smaller)
 
 #### Motion Prediction Weight (default: 0.0)
-**What it does:** Uses velocity history to predict next position.
+**What it does:** Uses velocity from last 2 positions to predict next position.
 
-**When to enable:**
-- Cells move in consistent directions (migration assays)
+**When to enable (set > 0):**
+- Cells move in consistent directions (migration assays, wound healing)
 - Reduces errors when cells cross paths
-- Requires track history (not useful for first few frames)
+- Nuclei without 2+ history frames get motion_cost = 0 (graceful fallback)
 
-#### Normalize Costs
-**What it does:** Scales each cost component to [0,1] before weighting.
+**Scenarios:**
 
-**Keep enabled (default)** to ensure weights are comparable across components.
+| Scenario | Recommended | Why |
+|----------|-------------|-----|
+| Slow/adherent cells | 0.0 (disabled) | IoU sufficient; small displacements make prediction noisy |
+| Directional migration | 0.1-0.2 | Breaks ties when crossing tracks |
+| Very fast, sparse | 0.2-0.5 | Compensates for poor IoU between frames |
+| Erratic/Brownian | 0.0 (disabled) | Linear prediction is wrong for random walks |
+
+- Uses Z-Scale for anisotropy-corrected distances
+
+#### Max Jump Factor (default: 1.8)
+**What it does:** Maximum displacement as multiple of avg nucleus diameter.
+
+**Tuning:**
+- 1.5-2.0 → Standard (rejects teleports)
+- 3.0+ → Allow larger jumps (fast-moving cells)
+
+#### Max Z Step (default: 5)
+**What it does:** Maximum Z-slice change per frame.
+
+**Note:** Z-Scale (anisotropy) is derived automatically from pixel metadata (Z-spacing / XY pixel size)
+and is not user-configurable.
 
 ---
 
@@ -205,81 +226,13 @@ This weight adds explicit IoU to the cost function for fine-tuning.
 #### Allow Cell Division
 **What it does:** Enables detection of mother→daughter cell divisions.
 
-**Enable for:**
-- Proliferating cell populations
-- Cell cycle studies
-- Lineage tracing
+**How it works:** During tracking, when an unmatched current nucleus overlaps a
+previously-matched parent nucleus with cost < 0.7, both are assigned as daughter
+tracks with lineage linkage to the parent. This is a hardcoded threshold in the
+swap-if-better step.
 
-**Disable for:**
-- Non-dividing cells (neurons, etc.)
-- Short timelapses where division is rare
-
-#### Division Penalty
-**What it does:** Cost added for division events (higher = fewer divisions detected).
-
-**Tuning:**
-- Lower (5-10) → More sensitive, detects more divisions (may include false positives)
-- Higher (15-25) → More conservative, only obvious divisions
-- Default 10.0 works for most cases
-
-#### Min Division Interval (frames)
-**What it does:** Minimum frames between successive divisions of same cell.
-
-**Biology:**
-- Most cells need 12-24 hours to divide again
-- At 5-min intervals: 144-288 frames
-- At 15-min intervals: 48-96 frames
-
-**Tuning:**
-- Set based on your imaging interval and expected cell cycle
-- Too low → false division chains
-- Too high → misses rapid dividers
-
-#### Max Daughter Cells
-**What it does:** Maximum daughters per division event.
-
-**Values:**
-- 2 (default) = Normal binary division
-- 3-4 = For multi-polar divisions (rare, usually errors)
-
-#### Division Size Ratio (min)
-**What it does:** Minimum daughter/mother size ratio to accept division.
-
-**Biology:**
-- Symmetric division → daughters ~50% of mother each (ratio ~0.4-0.5)
-- Asymmetric division → one daughter larger (ratio ~0.3)
-
-**Tuning:**
-- 0.3 (default) = Allow asymmetric divisions
-- 0.4-0.5 = Require more symmetric divisions
-
-#### Division Distance Factor
-**What it does:** Max daughter distance as multiple of mother radius.
-
-**Tuning:**
-- 1.5 (default) = Daughters must be close to mother position
-- 2.0-2.5 = Allow daughters to move further apart
-- For fast-moving cells, increase this value
-
-#### Detect Intensity Drop
-**What it does:** Use intensity decrease as division signal.
-
-**When to enable:**
-- Histone markers (H2B-GFP) where daughters are dimmer
-- DNA content markers that halve at division
-
-**When to disable:**
-- Membrane markers
-- Photobleaching present
-
-#### Allow Cell Merge
-**What it does:** Enables detection of two cells merging into one.
-
-**Rarely needed:**
-- Cell fusion events
-- Segmentation error correction
-
-**Usually disable** - true cell merges are rare in most assays.
+**Enable for:** Proliferating cells, lineage tracing, cell cycle studies.
+**Disable for:** Non-dividing cells, short timelapses.
 
 ---
 
@@ -404,11 +357,11 @@ These filters run **after** tracking to remove poor-quality tracks.
 | Problem | Likely Cause | Solution |
 |---------|--------------|----------|
 | Tracks break frequently | Search radius too small | Increase search radius |
-| Wrong nuclei linked | Search radius too large | Decrease search radius, increase distance weight |
-| Missing divisions | Division penalty too high | Lower division penalty |
-| False divisions | Division penalty too low | Increase division penalty, increase size ratio |
-| Tracks jump between cells | Dense population | Decrease search radius, increase distance weight |
+| Wrong nuclei linked | Search radius too large | Decrease search radius, increase dist_weight_in_cost |
+| Missing divisions | Division detection not finding events | Ensure Allow Division is enabled |
+| Tracks jump between cells | Dense population | Decrease search radius, increase dist_weight_in_cost |
 | Many short tracks | Noisy segmentation | Increase gap frames, lower min track length |
+| Crossing tracks swap IDs | No motion prediction | Enable motion_weight (0.1-0.2) |
 | Slow processing | Too many nuclei for CPU | Enable GPU, use gpu_lap solver |
 
 ---
@@ -427,9 +380,8 @@ These filters run **after** tracking to remove poor-quality tracks.
    - If wrong re-linking → decrease gap frames
 
 4. **Tune division detection (if needed):**
-   - Run, count detected divisions
-   - Too few → lower division penalty
-   - Too many → increase penalty, check size ratio
+   - Ensure Allow Division is enabled
+   - Check detected divisions in output
 
 5. **Apply post-filters:**
    - Start permissive (low min length)
@@ -471,13 +423,16 @@ def render_track_page():
     st.divider()
 
     # Create tabs for organized settings
-    tabs = st.tabs([
-        "Linking",
-        "Cost Weights",
-        "Division & Merge",
-        "Post-Filtering",
-        "Performance"
-    ])
+    tabs = st.tabs(
+        [
+            "Linking",
+            "Cost Weights",
+            "Division & Merge",
+            "Post-Filtering",
+            "Phenotype Splitting",
+            "Performance",
+        ]
+    )
 
     # ==================== LINKING ====================
     with tabs[0]:
@@ -495,8 +450,12 @@ def render_track_page():
     with tabs[3]:
         render_postfilter_tab(params)
 
-    # ==================== PERFORMANCE ====================
+    # ==================== PHENOTYPE SPLITTING ====================
     with tabs[4]:
+        render_phenotype_splitting_tab(params)
+
+    # ==================== PERFORMANCE ====================
+    with tabs[5]:
         render_performance_tab(params)
 
     # ==================== RUN BUTTON ====================
@@ -509,6 +468,7 @@ def render_track_page():
     with col1:
         if st.button("Save Parameters", key="save_params_track", use_container_width=True):
             from ..params import save_params_csv_simple
+
             save_params_csv_simple()
             st.success("Parameters saved")
 
@@ -517,6 +477,7 @@ def render_track_page():
             from bfs2.utils.stop_flag import clear_stop
 
             from ..params import save_params_csv_simple
+
             save_params_csv_simple()
             clear_stop(project_root)  # Clear any stale stop flag
             run_tracking_action(params)
@@ -524,6 +485,7 @@ def render_track_page():
     with col3:
         if st.button("Stop Processing", key="stop_track", use_container_width=True):
             from bfs2.utils.stop_flag import request_stop
+
             request_stop(project_root)
             st.warning("Stop requested - processing will stop after current task completes")
 
@@ -532,7 +494,7 @@ def render_track_page():
             "Skip if exists",
             value=get_param(params, "track_skip_existing", False),
             key="track_skip_existing",
-            help="Skip if tracking output already exists"
+            help="Skip if tracking output already exists",
         )
         if skip_existing != get_param(params, "track_skip_existing", False):
             set_param("track_skip_existing", str(skip_existing).lower(), save=True)
@@ -542,7 +504,7 @@ def render_track_page():
             "Debug Mode",
             value=get_param(params, "track_debug", False),
             key="track_debug",
-            help="Save intermediate outputs for debugging"
+            help="Save intermediate outputs for debugging",
         )
         if debug_mode != get_param(params, "track_debug", False):
             set_param("track_debug", str(debug_mode).lower(), save=True)
@@ -585,7 +547,7 @@ def render_mask_folder_selection(params: dict, project_root: Path):
         options=display_names,
         index=current_index,
         key="track_masks_folder_select",
-        help="Select the segmentation output folder containing masks to track"
+        help="Select the segmentation output folder containing masks to track",
     )
 
     # Map display name back to folder path
@@ -611,6 +573,7 @@ def render_mask_folder_selection(params: dict, project_root: Path):
     masks_dir = project_root / selected_path
     if masks_dir.exists():
         from bfs2.tracking.file_utils import find_mask_files
+
         mask_files = find_mask_files(masks_dir, channel_filter=nuclei_ch_idx)
         mask_count = len(mask_files)
 
@@ -619,7 +582,9 @@ def render_mask_folder_selection(params: dict, project_root: Path):
             st.info(f"Found {mask_count} nuclei mask files{channel_info}")
         else:
             if nuclei_ch_idx is not None:
-                st.warning(f"No mask files found for channel C{nuclei_ch_idx}. Check nuclei_channel_index in Load Data.")
+                st.warning(
+                    f"No mask files found for channel C{nuclei_ch_idx}. Check nuclei_channel_index in Load Data."
+                )
             else:
                 st.warning("No mask files found in selected folder")
 
@@ -627,6 +592,7 @@ def render_mask_folder_selection(params: dict, project_root: Path):
 def render_auto_tune_section(params: dict, project_root: Path):
     """Render the auto-tuning parameter estimation UI section."""
     with st.expander("Auto-Tune Tracking Parameters", expanded=False):
+        st.caption("Estimates initial parameters from segmentation masks before tracking.")
         st.markdown("""
         **Automatically estimate optimal tracking parameters** from your data.
 
@@ -653,7 +619,7 @@ def render_auto_tune_section(params: dict, project_root: Path):
                 options=profile_options,
                 index=0,
                 key="autotune_profile_select",
-                help="Select a profile that matches your data type, or 'auto' to detect automatically"
+                help="Select a profile that matches your data type, or 'auto' to detect automatically",
             )
             # Extract profile name from display string
             selected_profile = selected_profile_display.split(" - ")[0]
@@ -663,7 +629,7 @@ def render_auto_tune_section(params: dict, project_root: Path):
                 "Run Dynamic Tuning",
                 value=True,
                 key="autotune_run_dynamic",
-                help="Run first-pass tracking for motion statistics (more accurate but slower)"
+                help="Run first-pass tracking for motion statistics (more accurate but slower)",
             )
 
         # Get mask folder and channel info
@@ -758,6 +724,7 @@ def _run_auto_tuning(
     except Exception as e:
         st.error(f"Auto-tuning failed: {e}")
         import traceback
+
         with st.expander("Error details"):
             st.code(traceback.format_exc())
 
@@ -784,7 +751,6 @@ def _render_autotune_results(params: dict):
     static_params = []
     dynamic_params = []
     profile_params = []
-    default_params = []
 
     for name, est in result.parameters.items():
         if name.startswith("_"):
@@ -795,8 +761,6 @@ def _render_autotune_results(params: dict):
             dynamic_params.append((name, est))
         elif est.source == "profile":
             profile_params.append((name, est))
-        else:
-            default_params.append((name, est))
 
     # Display parameters in columns
     col1, col2 = st.columns(2)
@@ -817,26 +781,6 @@ def _render_autotune_results(params: dict):
             st.markdown(f"**From Profile: {result.detected_profile}**")
             for name, est in profile_params:
                 _render_parameter_estimate(name, est, voxel_xy_um)
-
-        if default_params:
-            with st.expander(f"**Defaults** ({len(default_params)} parameters)", expanded=False):
-                for name, est in default_params:
-                    _render_parameter_estimate(name, est, voxel_xy_um)
-
-    # Quality metrics
-    if result.quality_metrics:
-        with st.expander("Quality Metrics"):
-            metrics = result.quality_metrics
-            mcol1, mcol2, mcol3 = st.columns(3)
-            with mcol1:
-                st.metric("Track Continuity", f"{metrics.track_continuity:.2f}")
-                st.metric("Linked Fraction", f"{metrics.linked_fraction:.2f}")
-            with mcol2:
-                st.metric("Long Track Frac", f"{metrics.long_track_fraction:.2f}")
-                st.metric("Area Stability", f"{metrics.area_stability:.2f}")
-            with mcol3:
-                st.metric("Match Rate", f"{metrics.match_rate:.2f}")
-                st.metric("Quality Score", f"{result.quality_score:.2f}")
 
     # Mask statistics
     if result.mask_stats and result.mask_stats.total_objects > 0:
@@ -886,7 +830,9 @@ def _render_autotune_results(params: dict):
         except (ValueError, TypeError):
             st.warning("Pixel size not set - values will be in pixels only")
     else:
-        st.warning("Pixel size not set - values will be in pixels only. Load an image with metadata to get µm conversion.")
+        st.warning(
+            "Pixel size not set - values will be in pixels only. Load an image with metadata to get µm conversion."
+        )
 
     col_apply1, col_apply2, col_apply3 = st.columns([1, 1, 2])
 
@@ -911,7 +857,8 @@ def _render_autotune_results(params: dict):
 
 def _render_refine_from_results_section(params: dict, project_root: Path):
     """Render the section to refine parameters from completed tracking results."""
-    st.markdown("### 🔄 Refine from Tracking Results")
+    st.markdown("### Refine from Tracking Results")
+    st.caption("Analyzes completed tracking results to suggest targeted fixes.")
     st.markdown("""
     After tracking completes, analyze the results to find parameter improvements.
     This identifies patterns like:
@@ -973,7 +920,7 @@ def _render_refine_from_results_section(params: dict, project_root: Path):
         "Select Tracking Results",
         options=json_options,
         key="refine_tracking_json",
-        help="Choose which tracking output to analyze for refinement suggestions"
+        help="Choose which tracking output to analyze for refinement suggestions",
     )
 
     if st.button("Analyze and Suggest Refinements", type="secondary", use_container_width=True):
@@ -995,10 +942,10 @@ def _run_refinement_analysis(json_path: Path, params: dict):
             # Build current params dict for comparison
             current_params = {
                 "track_search_radius": get_param(params, "track_search_radius", 50.0),
-                "track_distance_weight": get_param(params, "track_distance_weight", 1.0),
-                "track_size_weight": get_param(params, "track_size_weight", 0.5),
-                "track_max_jump_factor": get_param(params, "track_max_jump_factor", 2.0),
-                "track_iou_threshold": get_param(params, "track_iou_threshold", 0.3),
+                "track_dist_weight_in_cost": get_param(params, "track_dist_weight_in_cost", 0.03),
+                "track_size_weight": get_param(params, "track_size_weight", 0.0),
+                "track_max_jump_factor": get_param(params, "track_max_jump_factor", 1.8),
+                "track_min_overlap_fraction": get_param(params, "track_min_overlap_fraction", 0.05),
             }
 
             result = refine_from_tracking_results(json_path, current_params)
@@ -1012,6 +959,7 @@ def _run_refinement_analysis(json_path: Path, params: dict):
         except Exception as e:
             st.error(f"Analysis failed: {e}")
             import traceback
+
             with st.expander("Error details"):
                 st.code(traceback.format_exc())
 
@@ -1029,8 +977,10 @@ def _render_refinement_results(result, params: dict):
             voxel_xy_um = None
 
     # Quality assessment
-    assessment_color = "green" if "Good" in result.quality_assessment else (
-        "orange" if "Moderate" in result.quality_assessment else "red"
+    assessment_color = (
+        "green"
+        if "Good" in result.quality_assessment
+        else ("orange" if "Moderate" in result.quality_assessment else "red")
     )
     st.markdown(f"**Quality Assessment:** :{assessment_color}[{result.quality_assessment}]")
 
@@ -1040,14 +990,17 @@ def _render_refinement_results(result, params: dict):
             cols = st.columns(3)
             diag = result.diagnostics
             with cols[0]:
-                st.metric("Total Tracks", diag.get('total_tracks', 'N/A'))
+                st.metric("Total Tracks", diag.get("total_tracks", "N/A"))
                 st.metric("Avg Track Length", f"{diag.get('avg_track_length', 0):.1f}")
             with cols[1]:
-                st.metric("Track Coverage", f"{diag.get('coverage', 0):.1%}" if 'coverage' in diag else "N/A")
-                st.metric("Fragmentation", f"{diag.get('track_fragmentation', 0):.1f}x" if 'track_fragmentation' in diag else "N/A")
+                st.metric("Track Coverage", f"{diag.get('coverage', 0):.1%}" if "coverage" in diag else "N/A")
+                st.metric(
+                    "Fragmentation",
+                    f"{diag.get('track_fragmentation', 0):.1f}x" if "track_fragmentation" in diag else "N/A",
+                )
             with cols[2]:
                 # Show displacement in both px and µm
-                median_disp_px = diag.get('median_displacement', 0)
+                median_disp_px = diag.get("median_displacement", 0)
                 if voxel_xy_um:
                     st.metric("Median Displacement", f"{median_disp_px * voxel_xy_um:.1f} µm ({median_disp_px:.1f} px)")
                 else:
@@ -1059,8 +1012,8 @@ def _render_refinement_results(result, params: dict):
         st.markdown("**Suggested Parameter Changes:**")
 
         for suggestion in result.suggestions:
-            priority_icon = "[HIGH]" if suggestion.priority == "high" else (
-                "[MED]" if suggestion.priority == "medium" else "[LOW]"
+            priority_icon = (
+                "[HIGH]" if suggestion.priority == "high" else ("[MED]" if suggestion.priority == "medium" else "[LOW]")
             )
 
             # Clean parameter name
@@ -1086,8 +1039,7 @@ def _render_refinement_results(result, params: dict):
                 suggested_str = f"{suggested_val}{unit}"
 
             with st.container():
-                st.markdown(f"{priority_icon} **{display_name}**: "
-                           f"`{current_str}` → `{suggested_str}`")
+                st.markdown(f"{priority_icon} **{display_name}**: `{current_str}` → `{suggested_str}`")
                 st.caption(f"_{suggestion.reason}_")
                 if suggestion.expected_impact:
                     st.caption(f"Expected: _{suggestion.expected_impact}_")
@@ -1144,9 +1096,9 @@ def _apply_refinement_suggestions(suggestions: list, params: dict, voxel_xy_um: 
             st.session_state["track_search_radius"] = float(value)
             continue
 
-        if param_name == "track_distance_weight":
-            set_param("track_distance_weight", float(value), save=True)
-            st.session_state["track_distance_weight"] = float(value)
+        if param_name == "track_dist_weight_in_cost":
+            set_param("track_dist_weight_in_cost", float(value), save=True)
+            st.session_state["track_dist_weight_in_cost"] = float(value)
             continue
 
         if param_name == "track_size_weight":
@@ -1159,9 +1111,9 @@ def _apply_refinement_suggestions(suggestions: list, params: dict, voxel_xy_um: 
             st.session_state["track_max_jump_factor"] = float(value)
             continue
 
-        if param_name == "track_iou_threshold":
-            set_param("track_iou_threshold", float(value), save=True)
-            st.session_state["track_iou_threshold"] = float(value)
+        if param_name == "track_min_overlap_fraction":
+            set_param("track_min_overlap_fraction", float(value), save=True)
+            st.session_state["track_min_overlap_fraction"] = float(value)
             continue
 
         # Generic case for other parameters
@@ -1184,7 +1136,12 @@ def _render_parameter_estimate(name: str, est, voxel_xy_um: float | None = None)
     # Format value - show both px and µm for distance parameters
     if isinstance(est.value, float):
         # Check if this is a distance parameter that should show µm
-        is_distance_param = name in ("track_search_radius", "track_max_gap_dist", "track_min_displacement", "track_max_displacement")
+        is_distance_param = name in (
+            "track_search_radius",
+            "track_max_gap_dist",
+            "track_min_displacement",
+            "track_max_displacement",
+        )
         if is_distance_param and voxel_xy_um and voxel_xy_um > 0:
             um_value = est.value * voxel_xy_um
             value_str = f"{est.value:.1f} px ({um_value:.1f} µm)"
@@ -1296,19 +1253,23 @@ def render_linking_tab(params: dict):
         except (ValueError, TypeError):
             anisotropy_ratio = None
 
-    if st.button("Auto-estimate Search Radius", help="Estimate optimal search radius from nucleus sizes in masks (accounts for 3D anisotropy)"):
+    if st.button(
+        "Auto-estimate Search Radius",
+        help="Estimate optimal search radius from nucleus sizes in masks (accounts for 3D anisotropy)",
+    ):
         if track_masks_folder:
             masks_dir = project_root / track_masks_folder
             if masks_dir.exists():
                 with st.spinner("Analyzing nucleus sizes (3D with anisotropy correction)..."):
                     try:
                         from bfs2.tracking.file_utils import estimate_search_radius, find_mask_files
+
                         mask_files = find_mask_files(masks_dir, channel_filter=nuclei_ch_idx)
                         if mask_files:
                             # Pass anisotropy_ratio for proper 3D estimation
                             estimated_px = estimate_search_radius(
                                 [str(f) for f in mask_files[:3]],  # Use first 3 files
-                                anisotropy_ratio=anisotropy_ratio
+                                anisotropy_ratio=anisotropy_ratio,
                             )
                             if estimated_px:
                                 # Estimate avg_diameter from search_radius (search_radius = 2.5 * avg_diameter)
@@ -1328,10 +1289,20 @@ def render_linking_tab(params: dict):
                                     estimated_um = estimated_px * voxel_xy_um
                                     max_gap_um = estimated_um * 2
 
-                                    aniso_info = f" (anisotropy={anisotropy_ratio:.2f})" if anisotropy_ratio else " (no anisotropy)"
-                                    st.success(f"Estimated effective 3D diameter: {avg_diameter_px:.1f} px ({avg_diameter_um:.1f} µm){aniso_info}")
-                                    st.info(f"Recommended search_radius: {estimated_px:.0f} px / {estimated_um:.1f} µm (2.5× diameter)")
-                                    st.info(f"Recommended max_gap_distance: {estimated_px * 2:.0f} px / {max_gap_um:.1f} µm")
+                                    aniso_info = (
+                                        f" (anisotropy={anisotropy_ratio:.2f})"
+                                        if anisotropy_ratio
+                                        else " (no anisotropy)"
+                                    )
+                                    st.success(
+                                        f"Estimated effective 3D diameter: {avg_diameter_px:.1f} px ({avg_diameter_um:.1f} µm){aniso_info}"
+                                    )
+                                    st.info(
+                                        f"Recommended search_radius: {estimated_px:.0f} px / {estimated_um:.1f} µm (2.5× diameter)"
+                                    )
+                                    st.info(
+                                        f"Recommended max_gap_distance: {estimated_px * 2:.0f} px / {max_gap_um:.1f} µm"
+                                    )
 
                                     # Update physical units params
                                     set_param("track_search_radius_um", float(estimated_um), save=True)
@@ -1340,11 +1311,17 @@ def render_linking_tab(params: dict):
                                     st.session_state["track_search_radius_um"] = float(estimated_um)
                                     st.session_state["track_max_gap_dist_um"] = float(max_gap_um)
                                 else:
-                                    aniso_info = f" (anisotropy={anisotropy_ratio:.2f})" if anisotropy_ratio else " (no anisotropy)"
+                                    aniso_info = (
+                                        f" (anisotropy={anisotropy_ratio:.2f})"
+                                        if anisotropy_ratio
+                                        else " (no anisotropy)"
+                                    )
                                     st.success(f"Estimated effective 3D diameter: {avg_diameter_px:.1f} px{aniso_info}")
                                     st.info(f"Recommended search_radius: {estimated_px:.0f} px (2.5× diameter)")
                                     st.info(f"Recommended max_gap_distance: {estimated_px * 2:.0f} px")
-                                    st.warning("Pixel size not set - cannot calculate µm values. Load an image with metadata to auto-populate voxel_xy_um.")
+                                    st.warning(
+                                        "Pixel size not set - cannot calculate µm values. Load an image with metadata to auto-populate voxel_xy_um."
+                                    )
 
                                 # Update pixel params
                                 set_param("track_search_radius", float(estimated_px), save=True)
@@ -1377,7 +1354,7 @@ def render_linking_tab(params: dict):
         "Use Physical Units (µm)",
         value=get_param(params, "track_physical_units", False),
         key="track_physical_units",
-        help="Use micrometers instead of pixels - scales with objective magnification"
+        help="Use micrometers instead of pixels - scales with objective magnification",
     )
     if use_physical != get_param(params, "track_physical_units", False):
         set_param("track_physical_units", str(use_physical).lower(), save=True)
@@ -1397,7 +1374,7 @@ def render_linking_tab(params: dict):
                 value=get_param(params, "track_search_radius_um", 25.0),
                 step=1.0,
                 key="track_search_radius_um",
-                help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter"
+                help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter",
             )
             if search_radius_um != get_param(params, "track_search_radius_um", 25.0):
                 set_param("track_search_radius_um", search_radius_um, save=True)
@@ -1415,7 +1392,7 @@ def render_linking_tab(params: dict):
                 value=get_param(params, "track_search_radius", 50.0),
                 step=5.0,
                 key="track_search_radius",
-                help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter"
+                help="Maximum distance to search for matching objects. Recommended: 1.5-2.5× nucleus diameter",
             )
             if search_radius != get_param(params, "track_search_radius", 50.0):
                 set_param("track_search_radius", search_radius, save=True)
@@ -1427,7 +1404,7 @@ def render_linking_tab(params: dict):
             max_value=20,
             value=get_param(params, "track_gap_frames", 2),
             key="track_gap_frames",
-            help="Maximum frames to skip when linking"
+            help="Maximum frames to skip when linking",
         )
         if gap_frames != get_param(params, "track_gap_frames", 2):
             set_param("track_gap_frames", gap_frames, save=True)
@@ -1442,7 +1419,7 @@ def render_linking_tab(params: dict):
                 value=get_param(params, "track_max_gap_dist_um", 50.0),
                 step=5.0,
                 key="track_max_gap_dist_um",
-                help="Maximum distance for gap closing. Recommended: 2-4× search radius"
+                help="Maximum distance for gap closing. Recommended: 2-4× search radius",
             )
             if max_gap_dist_um != get_param(params, "track_max_gap_dist_um", 50.0):
                 set_param("track_max_gap_dist_um", max_gap_dist_um, save=True)
@@ -1460,7 +1437,7 @@ def render_linking_tab(params: dict):
                 value=get_param(params, "track_max_gap_dist", 100.0),
                 step=10.0,
                 key="track_max_gap_dist",
-                help="Maximum distance for gap closing. Recommended: 2-4× search radius"
+                help="Maximum distance for gap closing. Recommended: 2-4× search radius",
             )
             if max_gap_distance != get_param(params, "track_max_gap_dist", 100.0):
                 set_param("track_max_gap_dist", max_gap_distance, save=True)
@@ -1472,179 +1449,111 @@ def render_linking_tab(params: dict):
         "Enable Anisotropy Correction",
         value=get_param(params, "track_anisotropy", True),
         key="track_anisotropy",
-        help="Account for different XY vs Z resolution"
+        help="Account for different XY vs Z resolution",
     )
     if anisotropy_enabled != get_param(params, "track_anisotropy", True):
         set_param("track_anisotropy", str(anisotropy_enabled).lower(), save=True)
 
     if anisotropy_enabled:
         # Use anisotropy from load data metadata
-        aniso_ratio = float(get_param(params, "anisotropy_ratio", 3.077))
-        st.number_input(
-            "Anisotropy Ratio (Z/XY)",
-            value=aniso_ratio,
-            format="%.3f",
-            key="track_aniso_display",
-            disabled=True,
-            help="From Load Data metadata"
-        )
-        st.caption(f"Auto-populated from metadata: {aniso_ratio:.3f}")
-
-    st.divider()
-    st.markdown("### LAP Solver Configuration")
-
-    solver_type = st.selectbox(
-        "Solver Type",
-        options=["lap", "scipy", "gpu_lap"],
-        index=["lap", "scipy", "gpu_lap"].index(
-            get_param(params, "track_solver", "lap")
-        ),
-        key="track_solver",
-        help="lap: CPU Hungarian (lapjv), scipy: CPU fallback, gpu_lap: GPU-accelerated (faster for >64 nuclei)"
-    )
-    if solver_type != get_param(params, "track_solver", "lap"):
-        set_param("track_solver", solver_type, save=True)
-
-    col5, col6 = st.columns(2)
-
-    with col5:
-        block_size = st.number_input(
-            "Block Size",
-            min_value=100,
-            max_value=10000,
-            value=get_param(params, "track_block_size", 1000),
-            step=100,
-            key="track_block_size",
-            help="Objects per LAP solve block"
-        )
-        if block_size != get_param(params, "track_block_size", 1000):
-            set_param("track_block_size", block_size, save=True)
-
-    with col6:
-        alternative_cost = st.number_input(
-            "Alternative Cost Factor",
-            min_value=1.0,
-            max_value=10.0,
-            value=get_param(params, "track_alt_cost", 1.05),
-            step=0.05,
-            format="%.2f",
-            key="track_alt_cost",
-            help="Penalty for starting/ending tracks"
-        )
-        if alternative_cost != get_param(params, "track_alt_cost", 1.05):
-            set_param("track_alt_cost", alternative_cost, save=True)
+        aniso_val = get_param(params, "anisotropy_ratio", None)
+        if aniso_val is not None:
+            aniso_ratio = float(aniso_val)
+            st.number_input(
+                "Anisotropy Ratio (Z/XY)",
+                value=aniso_ratio,
+                format="%.3f",
+                key="track_aniso_display",
+                disabled=True,
+                help="From Load Data metadata",
+            )
+            st.caption(f"Auto-populated from metadata: {aniso_ratio:.3f}")
+        else:
+            st.warning("Anisotropy ratio not set — load an image to populate from metadata.")
 
 
 def render_cost_weights_tab(params: dict):
     """Render cost weight configuration tab."""
-    st.markdown("### Linking Cost Weights")
-    st.caption("Adjust weights to prioritize different matching criteria")
+    st.markdown("### Cost Function")
+    st.code(
+        "cost = d/R + dist_weight × (1 - IoU) + size_weight × |a1-a2|/max(a1,a2)"
+        " + motion_weight × ||candidate - predicted|| / R",
+        language=None,
+    )
+    st.caption(
+        "d/R = centroid distance (primary signal). "
+        "IoU = mask overlap bonus, scaled by dist_weight. "
+        "Motion prediction uses velocity from last 2 frames."
+    )
+
+    st.divider()
+    st.markdown("### Plausibility Gates")
+    st.caption("Weights and constraints for the cost function")
 
     col1, col2 = st.columns(2)
 
     with col1:
-        distance_weight = st.slider(
-            "Distance Weight",
+        dist_weight = st.slider(
+            "Distance Weight in Cost",
             min_value=0.0,
-            max_value=5.0,
-            value=get_param(params, "track_distance_weight", 1.0),
-            step=0.1,
-            key="track_distance_weight",
-            help="Weight for spatial distance"
+            max_value=1.0,
+            value=float(get_param(params, "track_dist_weight_in_cost", 0.03)),
+            step=0.01,
+            key="track_dist_weight_in_cost",
+            help="Weight for distance term: cost = (1-IoU) + w*(d/R). Lower values favor IoU matching.",
         )
-        if distance_weight != get_param(params, "track_distance_weight", 1.0):
-            set_param("track_distance_weight", distance_weight, save=True)
+        if dist_weight != float(get_param(params, "track_dist_weight_in_cost", 0.03)):
+            set_param("track_dist_weight_in_cost", dist_weight, save=True)
 
         size_weight = st.slider(
             "Size Weight",
             min_value=0.0,
-            max_value=5.0,
-            value=get_param(params, "track_size_weight", 0.5),
-            step=0.1,
+            max_value=1.0,
+            value=float(get_param(params, "track_size_weight", 0.0)),
+            step=0.01,
             key="track_size_weight",
-            help="Weight for size similarity"
+            help="Penalizes linking nuclei of different sizes. 0 = ignore size.",
         )
-        if size_weight != get_param(params, "track_size_weight", 0.5):
+        if size_weight != float(get_param(params, "track_size_weight", 0.0)):
             set_param("track_size_weight", size_weight, save=True)
-
-        intensity_weight = st.slider(
-            "Intensity Weight",
-            min_value=0.0,
-            max_value=5.0,
-            value=get_param(params, "track_intensity_weight", 0.2),
-            step=0.1,
-            key="track_intensity_weight",
-            help="Weight for intensity similarity"
-        )
-        if intensity_weight != get_param(params, "track_intensity_weight", 0.2):
-            set_param("track_intensity_weight", intensity_weight, save=True)
-
-    with col2:
-        shape_weight = st.slider(
-            "Shape Weight",
-            min_value=0.0,
-            max_value=5.0,
-            value=get_param(params, "track_shape_weight", 0.0),
-            step=0.1,
-            key="track_shape_weight",
-            help="Weight for shape similarity (requires features)"
-        )
-        if shape_weight != get_param(params, "track_shape_weight", 0.0):
-            set_param("track_shape_weight", shape_weight, save=True)
-
-        overlap_weight = st.slider(
-            "Overlap Weight",
-            min_value=0.0,
-            max_value=5.0,
-            value=get_param(params, "track_overlap_weight", 0.0),
-            step=0.1,
-            key="track_overlap_weight",
-            help="Weight for mask overlap (IoU)"
-        )
-        if overlap_weight != get_param(params, "track_overlap_weight", 0.0):
-            set_param("track_overlap_weight", overlap_weight, save=True)
 
         motion_weight = st.slider(
             "Motion Prediction Weight",
             min_value=0.0,
-            max_value=5.0,
-            value=get_param(params, "track_motion_weight", 0.0),
-            step=0.1,
+            max_value=1.0,
+            value=float(get_param(params, "track_motion_weight", 0.0)),
+            step=0.01,
             key="track_motion_weight",
-            help="Weight for predicted motion (requires history)"
+            help="Weight for motion prediction term. Predicts next position from velocity of last 2 frames.",
         )
-        if motion_weight != get_param(params, "track_motion_weight", 0.0):
+        if motion_weight != float(get_param(params, "track_motion_weight", 0.0)):
             set_param("track_motion_weight", motion_weight, save=True)
+        if motion_weight > 0:
+            st.caption("Useful for fast-moving cells with consistent direction.")
 
-    st.divider()
-    st.markdown("### Cost Normalization")
+    with col2:
+        min_overlap = st.slider(
+            "Min Overlap Fraction",
+            min_value=0.01,
+            max_value=0.5,
+            value=float(get_param(params, "track_min_overlap_fraction", 0.05)),
+            step=0.01,
+            key="track_min_overlap_fraction",
+            help="Minimum overlap (fraction of either mask) to consider a link. Lower catches small shifts.",
+        )
+        if min_overlap != float(get_param(params, "track_min_overlap_fraction", 0.05)):
+            set_param("track_min_overlap_fraction", min_overlap, save=True)
 
-    normalize_costs = st.checkbox(
-        "Normalize Costs Per Feature",
-        value=get_param(params, "track_normalize_costs", True),
-        key="track_normalize_costs",
-        help="Normalize each cost component to [0,1] before weighting"
-    )
-    if normalize_costs != get_param(params, "track_normalize_costs", True):
-        set_param("track_normalize_costs", str(normalize_costs).lower(), save=True)
-
-    st.divider()
-    st.markdown("### Plausibility Gates")
-    st.caption("Constraints to reject implausible matches")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
         max_jump_factor = st.slider(
             "Max Jump Factor",
             min_value=1.0,
             max_value=5.0,
-            value=float(get_param(params, "track_max_jump_factor", 2.0)),
+            value=float(get_param(params, "track_max_jump_factor", 1.8)),
             step=0.1,
             key="track_max_jump_factor",
-            help="Maximum displacement as multiple of search radius. Higher values allow larger jumps."
+            help="Maximum displacement as multiple of avg diameter. Rejects implausible jumps.",
         )
-        if max_jump_factor != float(get_param(params, "track_max_jump_factor", 2.0)):
+        if max_jump_factor != float(get_param(params, "track_max_jump_factor", 1.8)):
             set_param("track_max_jump_factor", max_jump_factor, save=True)
 
         max_z_step_val = get_param(params, "track_max_z_step", None)
@@ -1655,159 +1564,40 @@ def render_cost_weights_tab(params: dict):
             max_value=50,
             value=max_z_step_int,
             key="track_max_z_step",
-            help="Maximum Z-slice change per frame. Prevents matching across large Z jumps."
+            help="Maximum Z-slice change per frame. Prevents matching across large Z jumps.",
         )
         if max_z_step != max_z_step_int:
             set_param("track_max_z_step", int(max_z_step), save=True)
 
-    with col2:
-        dist_weight = st.slider(
-            "Overlap Cost Distance Weight",
-            min_value=0.0,
-            max_value=1.0,
-            value=float(get_param(params, "track_dist_weight_in_cost", 0.5)),
-            step=0.05,
-            key="track_dist_weight_in_cost",
-            help="Weight for distance term in overlap cost: cost = (1-IoU) + w*(d/R). Lower values favor IoU."
-        )
-        if dist_weight != float(get_param(params, "track_dist_weight_in_cost", 0.5)):
-            set_param("track_dist_weight_in_cost", dist_weight, save=True)
-
-        z_scale = st.slider(
-            "Z-Scale (Anisotropy)",
-            min_value=1.0,
-            max_value=10.0,
-            value=float(get_param(params, "track_z_scale", 1.0)),
-            step=0.1,
-            key="track_z_scale",
-            help="Weight for Z-distance (anisotropy correction). Higher = Z movements cost more."
-        )
-        if z_scale != float(get_param(params, "track_z_scale", 1.0)):
-            set_param("track_z_scale", z_scale, save=True)
+        # Z-Scale is derived from anisotropy ratio (metadata), not user-configurable
+        aniso_val = get_param(params, "anisotropy_ratio", None)
+        if aniso_val is not None:
+            st.caption(f"Z-Scale (from metadata): **{float(aniso_val):.3f}** (= Z-spacing / XY pixel size)")
+        else:
+            st.warning("Z-Scale not set — load an image to populate from metadata.")
 
 
 def render_division_merge_tab(params: dict):
-    """Render division and merge handling tab."""
+    """Render division (mitosis) handling tab."""
     st.markdown("### Cell Division (Mitosis)")
 
     allow_division = st.checkbox(
         "Allow Cell Division",
         value=get_param(params, "track_allow_division", True),
         key="track_allow_division",
-        help="Enable tracking of dividing cells"
+        help="Enable detection of mother-daughter cell divisions",
     )
     if allow_division != get_param(params, "track_allow_division", True):
         set_param("track_allow_division", str(allow_division).lower(), save=True)
 
     if allow_division:
-        col1, col2 = st.columns(2)
-
-        with col1:
-            division_penalty = st.number_input(
-                "Division Penalty",
-                min_value=0.0,
-                max_value=100.0,
-                value=get_param(params, "track_division_penalty", 10.0),
-                step=1.0,
-                key="track_division_penalty",
-                help="Cost penalty for division events"
-            )
-            if division_penalty != get_param(params, "track_division_penalty", 10.0):
-                set_param("track_division_penalty", division_penalty, save=True)
-
-            min_division_interval = st.number_input(
-                "Min Division Interval (frames)",
-                min_value=1,
-                max_value=100,
-                value=get_param(params, "track_min_div_interval", 5),
-                key="track_min_div_interval",
-                help="Minimum frames between divisions"
-            )
-            if min_division_interval != get_param(params, "track_min_div_interval", 5):
-                set_param("track_min_div_interval", min_division_interval, save=True)
-
-            max_daughters = st.number_input(
-                "Max Daughter Cells",
-                min_value=2,
-                max_value=4,
-                value=get_param(params, "track_max_daughters", 2),
-                key="track_max_daughters",
-                help="Maximum number of daughter cells per division"
-            )
-            if max_daughters != get_param(params, "track_max_daughters", 2):
-                set_param("track_max_daughters", max_daughters, save=True)
-
-        with col2:
-            division_size_ratio = st.slider(
-                "Division Size Ratio (min)",
-                min_value=0.1,
-                max_value=0.9,
-                value=get_param(params, "track_div_size_ratio", 0.3),
-                step=0.05,
-                key="track_div_size_ratio",
-                help="Min daughter/parent size ratio"
-            )
-            if division_size_ratio != get_param(params, "track_div_size_ratio", 0.3):
-                set_param("track_div_size_ratio", division_size_ratio, save=True)
-
-            division_distance_factor = st.slider(
-                "Division Distance Factor",
-                min_value=0.5,
-                max_value=3.0,
-                value=get_param(params, "track_div_dist_factor", 1.5),
-                step=0.1,
-                key="track_div_dist_factor",
-                help="Max daughter distance as factor of parent radius"
-            )
-            if division_distance_factor != get_param(params, "track_div_dist_factor", 1.5):
-                set_param("track_div_dist_factor", division_distance_factor, save=True)
-
-            use_intensity_drop = st.checkbox(
-                "Detect Intensity Drop",
-                value=get_param(params, "track_div_intensity_drop", False),
-                key="track_div_intensity_drop",
-                help="Use intensity decrease as division signal"
-            )
-            if use_intensity_drop != get_param(params, "track_div_intensity_drop", False):
-                set_param("track_div_intensity_drop", str(use_intensity_drop).lower(), save=True)
-
-    st.divider()
-    st.markdown("### Cell Merge")
-
-    allow_merge = st.checkbox(
-        "Allow Cell Merge",
-        value=get_param(params, "track_allow_merge", False),
-        key="track_allow_merge",
-        help="Enable tracking of merging cells"
-    )
-    if allow_merge != get_param(params, "track_allow_merge", False):
-        set_param("track_allow_merge", str(allow_merge).lower(), save=True)
-
-    if allow_merge:
-        col3, col4 = st.columns(2)
-
-        with col3:
-            merge_penalty = st.number_input(
-                "Merge Penalty",
-                min_value=0.0,
-                max_value=100.0,
-                value=get_param(params, "track_merge_penalty", 20.0),
-                step=1.0,
-                key="track_merge_penalty",
-            )
-            if merge_penalty != get_param(params, "track_merge_penalty", 20.0):
-                set_param("track_merge_penalty", merge_penalty, save=True)
-
-        with col4:
-            max_merge_parents = st.number_input(
-                "Max Merge Parents",
-                min_value=2,
-                max_value=4,
-                value=get_param(params, "track_max_merge_parents", 2),
-                key="track_max_merge_parents",
-            )
-            if max_merge_parents != get_param(params, "track_max_merge_parents", 2):
-                set_param("track_max_merge_parents", max_merge_parents, save=True)
+        st.caption(
+            "Mitosis is detected automatically during tracking: when an unmatched "
+            "current nucleus overlaps a previously-matched parent with cost < 0.7, "
+            "both are assigned as daughter tracks with lineage linkage to the parent."
+        )
+    else:
+        st.caption("Division detection disabled. All new nuclei start independent tracks.")
 
 
 def render_postfilter_tab(params: dict):
@@ -1823,7 +1613,7 @@ def render_postfilter_tab(params: dict):
             max_value=100,
             value=get_param(params, "track_min_length", 3),
             key="track_min_length",
-            help="Remove tracks shorter than this"
+            help="Remove tracks shorter than this",
         )
         if min_length != get_param(params, "track_min_length", 3):
             set_param("track_min_length", min_length, save=True)
@@ -1834,7 +1624,7 @@ def render_postfilter_tab(params: dict):
             max_value=10000,
             value=get_param(params, "track_max_length", 0),
             key="track_max_length",
-            help="Remove tracks longer than this (0 = no limit)"
+            help="Remove tracks longer than this (0 = no limit)",
         )
         if max_length != get_param(params, "track_max_length", 0):
             set_param("track_max_length", max_length, save=True)
@@ -1847,7 +1637,7 @@ def render_postfilter_tab(params: dict):
             value=get_param(params, "track_min_displacement", 0.0),
             step=5.0,
             key="track_min_displacement",
-            help="Remove stationary tracks"
+            help="Remove stationary tracks",
         )
         if min_displacement != get_param(params, "track_min_displacement", 0.0):
             set_param("track_min_displacement", min_displacement, save=True)
@@ -1859,7 +1649,7 @@ def render_postfilter_tab(params: dict):
             value=get_param(params, "track_max_displacement", 0.0),
             step=50.0,
             key="track_max_displacement",
-            help="Remove fast-moving tracks (0 = no limit)"
+            help="Remove fast-moving tracks (0 = no limit)",
         )
         if max_displacement != get_param(params, "track_max_displacement", 0.0):
             set_param("track_max_displacement", max_displacement, save=True)
@@ -1876,7 +1666,7 @@ def render_postfilter_tab(params: dict):
             max_value=1000,
             value=get_param(params, "track_start_before", 0),
             key="track_start_before",
-            help="Only keep tracks starting before this frame (0 = disabled)"
+            help="Only keep tracks starting before this frame (0 = disabled)",
         )
         if must_start_before != get_param(params, "track_start_before", 0):
             set_param("track_start_before", must_start_before, save=True)
@@ -1887,7 +1677,7 @@ def render_postfilter_tab(params: dict):
             max_value=1000,
             value=get_param(params, "track_end_after", 0),
             key="track_end_after",
-            help="Only keep tracks ending after this frame (0 = disabled)"
+            help="Only keep tracks ending after this frame (0 = disabled)",
         )
         if must_end_after != get_param(params, "track_end_after", 0):
             set_param("track_end_after", must_end_after, save=True)
@@ -1900,7 +1690,7 @@ def render_postfilter_tab(params: dict):
             value=get_param(params, "track_max_gap_frac", 0.2),
             step=0.05,
             key="track_max_gap_frac",
-            help="Max fraction of track that can be gaps"
+            help="Max fraction of track that can be gaps",
         )
         if max_gap_fraction != get_param(params, "track_max_gap_frac", 0.2):
             set_param("track_max_gap_frac", max_gap_fraction, save=True)
@@ -1915,7 +1705,7 @@ def render_postfilter_tab(params: dict):
             "Remove Edge Tracks",
             value=get_param(params, "track_remove_edge", True),
             key="track_remove_edge",
-            help="Remove tracks touching image edges"
+            help="Remove tracks touching image edges",
         )
         if remove_edge_tracks != get_param(params, "track_remove_edge", True):
             set_param("track_remove_edge", str(remove_edge_tracks).lower(), save=True)
@@ -1924,7 +1714,7 @@ def render_postfilter_tab(params: dict):
             "Remove Incomplete Tracks",
             value=get_param(params, "track_remove_incomplete", False),
             key="track_remove_incomplete",
-            help="Remove tracks not spanning full time series"
+            help="Remove tracks not spanning full time series",
         )
         if remove_incomplete != get_param(params, "track_remove_incomplete", False):
             set_param("track_remove_incomplete", str(remove_incomplete).lower(), save=True)
@@ -1934,7 +1724,7 @@ def render_postfilter_tab(params: dict):
             "Remove Division Artifacts",
             value=get_param(params, "track_remove_div_artifacts", True),
             key="track_remove_div_artifacts",
-            help="Remove very short daughter tracks"
+            help="Remove very short daughter tracks",
         )
         if remove_division_artifacts != get_param(params, "track_remove_div_artifacts", True):
             set_param("track_remove_div_artifacts", str(remove_division_artifacts).lower(), save=True)
@@ -1951,28 +1741,69 @@ def render_performance_tab(params: dict):
             "Use GPU",
             value=get_param(params, "track_use_gpu", True),
             key="track_use_gpu",
-            help="GPU acceleration for tracking"
+            help="GPU acceleration for tracking",
         )
         if use_gpu != get_param(params, "track_use_gpu", True):
             set_param("track_use_gpu", str(use_gpu).lower(), save=True)
 
         if use_gpu:
+            gpu_devices_default = str(
+                get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))
+            )
+            gpu_devices_str = st.text_input(
+                "GPU Devices (comma-separated)",
+                value=gpu_devices_default,
+                key="track_gpu_devices",
+                help="Example: 0 or 0,1 for multi-GPU tracking group scheduling.",
+            )
+            if gpu_devices_str != gpu_devices_default:
+                set_param("track_gpu_devices", gpu_devices_str, save=True)
+
+            parsed_ids = _parse_gpu_ids(gpu_devices_str)
+            parsed_primary = parsed_ids[0] if parsed_ids else 0
+
             gpu_device = st.number_input(
-                "GPU Device ID",
+                "Primary GPU Device ID",
                 min_value=0,
                 max_value=7,
-                value=get_param(params, "track_gpu_device", 0),
+                value=int(get_param(params, "track_gpu_device", parsed_primary)),
                 key="track_gpu_device",
             )
-            if gpu_device != get_param(params, "track_gpu_device", 0):
+            if gpu_device != int(get_param(params, "track_gpu_device", parsed_primary)):
                 set_param("track_gpu_device", gpu_device, save=True)
+                ids = _parse_gpu_ids(gpu_devices_str)
+                if ids:
+                    ids[0] = int(gpu_device)
+                else:
+                    ids = [int(gpu_device)]
+                set_param("track_gpu_devices", ",".join(str(i) for i in ids), save=True)
+
+            gpu_slots = st.number_input(
+                "GPU Slots Per Device",
+                min_value=1,
+                max_value=16,
+                value=int(get_param(params, "track_gpu_slots_per_device", 1)),
+                key="track_gpu_slots_per_device",
+                help="Maximum tracking groups in-flight per GPU.",
+            )
+            if gpu_slots != int(get_param(params, "track_gpu_slots_per_device", 1)):
+                set_param("track_gpu_slots_per_device", gpu_slots, save=True)
+
+            gpu_auto_tune = st.checkbox(
+                "Auto-Tune GPU Slots",
+                value=get_param(params, "track_gpu_auto_tune", True),
+                key="track_gpu_auto_tune",
+                help="Automatically cap slots per GPU using available VRAM.",
+            )
+            if gpu_auto_tune != get_param(params, "track_gpu_auto_tune", True):
+                set_param("track_gpu_auto_tune", str(gpu_auto_tune).lower(), save=True)
 
     with col2:
         use_features = st.checkbox(
             "Use Pre-computed Features",
             value=get_param(params, "track_use_features", False),
             key="track_use_features",
-            help="Use features from feature extraction stage"
+            help="Use features from feature extraction stage",
         )
         if use_features != get_param(params, "track_use_features", False):
             set_param("track_use_features", str(use_features).lower(), save=True)
@@ -2000,7 +1831,7 @@ def render_performance_tab(params: dict):
             value=get_param(params, "track_chunk_frames", 100),
             step=10,
             key="track_chunk_frames",
-            help="Frames to process together for efficiency"
+            help="Frames to process together for efficiency",
         )
         if chunk_frames != get_param(params, "track_chunk_frames", 100):
             set_param("track_chunk_frames", chunk_frames, save=True)
@@ -2025,9 +1856,7 @@ def render_performance_tab(params: dict):
         output_format = st.selectbox(
             "Output Format",
             options=["parquet", "csv", "hdf5"],
-            index=["parquet", "csv", "hdf5"].index(
-                get_param(params, "track_output_format", "parquet")
-            ),
+            index=["parquet", "csv", "hdf5"].index(get_param(params, "track_output_format", "parquet")),
             key="track_output_format",
         )
         if output_format != get_param(params, "track_output_format", "parquet"):
@@ -2037,7 +1866,7 @@ def render_performance_tab(params: dict):
             "Save Lineage Tree",
             value=get_param(params, "track_save_lineage", True),
             key="track_save_lineage",
-            help="Save parent-daughter relationships"
+            help="Save parent-daughter relationships",
         )
         if save_lineage != get_param(params, "track_save_lineage", True):
             set_param("track_save_lineage", str(save_lineage).lower(), save=True)
@@ -2047,10 +1876,213 @@ def render_performance_tab(params: dict):
             "Save Cost Matrices (Debug)",
             value=get_param(params, "track_save_costs", False),
             key="track_save_costs",
-            help="Save LAP cost matrices for debugging"
+            help="Save LAP cost matrices for debugging",
         )
         if save_cost_matrix != get_param(params, "track_save_costs", False):
             set_param("track_save_costs", str(save_cost_matrix).lower(), save=True)
+
+
+def render_phenotype_splitting_tab(params: dict):
+    """Render the Phenotype Splitting tab for post-processing existing tracking output."""
+    project_root = Path(get_state("project_root", "project"))
+
+    st.markdown(
+        "**Post-processing**: Split existing tracks at phenotype transition points "
+        "using classifier predictions. This operates on saved tracking output without "
+        "re-running the tracker."
+    )
+
+    # --- Tracking output selector ---
+    tracked_dir = project_root / "tracked"
+    tracking_folders = []
+    if tracked_dir.exists():
+        for subdir in sorted(tracked_dir.iterdir()):
+            if subdir.is_dir():
+                # Look for tracking_data.json in subdir or nested position dirs
+                if (subdir / "tracking_data.json").exists():
+                    tracking_folders.append(subdir)
+                else:
+                    for nested in subdir.iterdir():
+                        if nested.is_dir() and (nested / "tracking_data.json").exists():
+                            tracking_folders.append(nested)
+
+    if not tracking_folders:
+        st.info("No tracking output found. Run tracking first, then use this tab to post-process.")
+        return
+
+    tracking_options = [str(f.relative_to(project_root)) for f in tracking_folders]
+    selected_tracking = st.selectbox(
+        "Tracking Output",
+        options=tracking_options,
+        key="pheno_split_tracking_folder",
+        help="Select a tracking output directory containing tracking_data.json",
+    )
+
+    # --- Predictions file selector ---
+    from .classification import scan_prediction_files
+
+    prediction_files = scan_prediction_files(project_root)
+
+    if not prediction_files:
+        st.info("No classifier predictions found. Run classification first.")
+        return
+
+    prediction_labels = [str(f.relative_to(project_root)) for f in prediction_files]
+    selected_pred_idx = st.selectbox(
+        "Predictions File",
+        options=range(len(prediction_labels)),
+        format_func=lambda i: prediction_labels[i],
+        key="pheno_split_predictions_model",
+        help="Select classifier predictions to use for phenotype splitting",
+    )
+    predictions_path = prediction_files[selected_pred_idx]
+    st.caption(f"Selected: {predictions_path}")
+
+    # --- Transition config ---
+    from bfs2.tracking.phenotype_splitter import (
+        ERROR_DETECTION_TRANSITIONS,
+        MITOTIC_SPLIT_TRANSITIONS,
+    )
+
+    preset = st.selectbox(
+        "Transition Preset",
+        options=["Mitotic -> Interphase", "Error Detection", "Custom"],
+        key="pheno_split_preset",
+        help="Which phenotype transitions should trigger track splits",
+    )
+
+    split_transitions: list[tuple[str, str]] | None = None
+    if preset == "Mitotic -> Interphase":
+        split_transitions = MITOTIC_SPLIT_TRANSITIONS
+        st.caption(f"Transitions: {', '.join(f'{a}->{b}' for a, b in split_transitions)}")
+    elif preset == "Error Detection":
+        split_transitions = ERROR_DETECTION_TRANSITIONS
+        st.caption(f"Transitions: {', '.join(f'{a}->{b}' for a, b in split_transitions)}")
+    else:
+        # Custom: let user pick from/to labels from predictions
+        try:
+            import pandas as pd
+
+            pred_df = pd.read_csv(predictions_path)
+            unique_classes = sorted(pred_df["predicted_class"].dropna().unique().tolist())
+        except Exception:
+            unique_classes = []
+
+        if unique_classes:
+            col1, col2 = st.columns(2)
+            with col1:
+                from_labels = st.multiselect(
+                    "From Labels",
+                    options=unique_classes,
+                    key="pheno_split_from_labels",
+                    help="Source phenotype(s) before the transition",
+                )
+            with col2:
+                to_labels = st.multiselect(
+                    "To Labels",
+                    options=unique_classes,
+                    key="pheno_split_to_labels",
+                    help="Target phenotype(s) after the transition",
+                )
+            if from_labels and to_labels:
+                split_transitions = [(f, t) for f in from_labels for t in to_labels if f != t]
+                st.caption(f"Custom transitions: {', '.join(f'{a}->{b}' for a, b in split_transitions)}")
+            else:
+                st.warning("Select at least one 'From' and one 'To' label")
+        else:
+            st.warning("Could not read class labels from predictions file")
+
+    # --- Confidence threshold ---
+    min_confidence = st.slider(
+        "Confidence Threshold",
+        min_value=0.0,
+        max_value=1.0,
+        value=0.5,
+        step=0.05,
+        key="pheno_split_confidence",
+        help="Minimum prediction confidence to consider",
+    )
+
+    # --- Run button ---
+    if st.button(
+        "Run Phenotype Splitting",
+        key="run_pheno_split",
+        type="primary",
+        disabled=split_transitions is None,
+    ):
+        if selected_tracking is None:
+            st.error("No tracking output selected")
+            return
+        tracking_dir = project_root / selected_tracking
+        run_phenotype_split_action(tracking_dir, predictions_path, split_transitions, min_confidence)
+
+
+def run_phenotype_split_action(
+    tracking_dir: Path,
+    predictions_path: Path,
+    split_transitions: list[tuple[str, str]] | None,
+    min_confidence: float,
+):
+    """Execute phenotype splitting on saved tracking data."""
+    import json
+
+    import pandas as pd
+
+    from bfs2.tracking.phenotype_splitter import (
+        _regenerate_lut_from_json,
+        save_tracking_data_json,
+        split_tracks_on_phenotype_transition_json,
+    )
+
+    with st.spinner("Running phenotype splitting..."):
+        try:
+            # Load tracking data
+            json_path = tracking_dir / "tracking_data.json"
+            with open(json_path) as f:
+                tracking_data = json.load(f)
+
+            tracks_before = len(tracking_data.get("tracks", {}))
+
+            # Load LUT if available
+            lut_path = tracking_dir / "object_id_to_track_id.csv"
+            lut_df = None
+            if lut_path.exists():
+                lut_df = pd.read_csv(lut_path)
+
+            # Load predictions
+            predictions_df = pd.read_csv(predictions_path)
+
+            # Run splitting
+            tracking_data, split_count = split_tracks_on_phenotype_transition_json(
+                tracking_data=tracking_data,
+                predictions_df=predictions_df,
+                split_transitions=split_transitions,
+                min_confidence=min_confidence,
+                lut_df=lut_df,
+            )
+
+            if split_count > 0:
+                tracks_after = len(tracking_data.get("tracks", {}))
+
+                # Save updated files
+                save_tracking_data_json(tracking_data, tracking_dir)
+
+                # Regenerate LUT
+                lut_output = tracking_dir / "object_id_to_track_id.csv"
+                _regenerate_lut_from_json(tracking_data, lut_output)
+
+                st.success(
+                    f"Phenotype splitting complete: {split_count} splits created. "
+                    f"Tracks: {tracks_before} -> {tracks_after}"
+                )
+            else:
+                st.info("No phenotype transitions found matching the configured criteria.")
+
+        except Exception as e:
+            st.error(f"Phenotype splitting failed: {e}")
+            import traceback
+
+            st.code(traceback.format_exc())
 
 
 def run_tracking_action(params: dict):
@@ -2059,6 +2091,16 @@ def run_tracking_action(params: dict):
 
     from bfs2.api import run_tracking
     from bfs2.types import TrackingRequest
+
+    from ..params import batch_update_params, reload_params_from_csv
+    from ..widget_collectors import collect_track_widgets
+
+    # Step 1: Collect all widget values from session_state and save to CSV atomically
+    widget_values = collect_track_widgets()
+    batch_update_params(widget_values, save=True)
+
+    # Step 2: Reload params from CSV to get the freshly saved values
+    params = reload_params_from_csv()
 
     project_root = Path(get_state("project_root", "project"))
 
@@ -2071,12 +2113,17 @@ def run_tracking_action(params: dict):
     else:
         # Backwards compatibility: use seg_output_folder
         seg_output_folder = get_param(params, "seg_output_folder", None) or get_state("seg_output_folder", "masks")
-        masks_folder = f"segmented/{seg_output_folder}" if not seg_output_folder.startswith("segmented/") else seg_output_folder
+        masks_folder = (
+            f"segmented/{seg_output_folder}" if not seg_output_folder.startswith("segmented/") else seg_output_folder
+        )
 
     # Build tracking output folder name from masks folder (needed for skip-existing check)
     from bfs2.utils.folder_naming import get_track_folder_name
+
     # Extract the folder name (without segmented/ prefix) for output folder naming
-    masks_folder_name = masks_folder.replace("segmented/", "") if masks_folder.startswith("segmented/") else masks_folder
+    masks_folder_name = (
+        masks_folder.replace("segmented/", "") if masks_folder.startswith("segmented/") else masks_folder
+    )
     track_output_folder = get_track_folder_name(masks_folder_name)
     # Tracking output goes to tracked/ subfolder (like preprocessed/ and segmented/)
     track_output_dir = project_root / "tracked" / track_output_folder
@@ -2115,7 +2162,9 @@ def run_tracking_action(params: dict):
                 max_gap_dist_um = get_param(params, "track_max_gap_dist_um", 50.0)
                 search_radius_px = float(search_radius_um) / voxel_xy_um
                 max_gap_dist_px = float(max_gap_dist_um) / voxel_xy_um
-                st.info(f"Using physical units: search_radius={search_radius_um}µm ({search_radius_px:.1f}px), max_gap_dist={max_gap_dist_um}µm ({max_gap_dist_px:.1f}px)")
+                st.info(
+                    f"Using physical units: search_radius={search_radius_um}µm ({search_radius_px:.1f}px), max_gap_dist={max_gap_dist_um}µm ({max_gap_dist_px:.1f}px)"
+                )
             else:
                 # Use pixel values directly
                 search_radius_px = get_param(params, "track_search_radius", 50.0)
@@ -2133,39 +2182,24 @@ def run_tracking_action(params: dict):
                 max_gap_distance=float(max_gap_dist_px),
                 physical_units=use_physical_units,
                 search_radius_um=get_param(params, "track_search_radius_um", 25.0),
+                # Physical calibration (for anisotropy-corrected statistics)
+                voxel_xy_um=get_param(params, "voxel_xy_um", None),
+                voxel_z_um=get_param(params, "voxel_z_um", None),
                 # Anisotropy (from load data metadata)
                 anisotropy_enabled=get_param(params, "track_anisotropy", True),
-                anisotropy_ratio=float(get_param(params, "anisotropy_ratio", 3.077)),
+                anisotropy_ratio=float(get_param(params, "anisotropy_ratio", 1.0)),
                 auto_anisotropy=True,  # Always use metadata value
                 # Plausibility gates (used by overlap matcher)
-                max_jump_factor=float(get_param(params, "track_max_jump_factor", 2.0)),
+                max_jump_factor=float(get_param(params, "track_max_jump_factor", 1.8)),
                 max_z_step=get_param(params, "track_max_z_step", None),
-                z_scale=float(get_param(params, "track_z_scale", 1.0)),
-                dist_weight_in_cost=float(get_param(params, "track_dist_weight_in_cost", 0.5)),
-                # LAP Solver
-                solver_type=get_param(params, "track_solver", "lap"),
-                block_size=get_param(params, "track_block_size", 1000),
-                alternative_cost=get_param(params, "track_alt_cost", 1.05),
+                z_scale=float(get_param(params, "anisotropy_ratio", 1.0)),
+                dist_weight_in_cost=float(get_param(params, "track_dist_weight_in_cost", 0.03)),
+                min_overlap_fraction=float(get_param(params, "track_min_overlap_fraction", 0.05)),
                 # Cost weights
-                distance_weight=get_param(params, "track_distance_weight", 1.0),
-                size_weight=get_param(params, "track_size_weight", 0.5),
-                intensity_weight=get_param(params, "track_intensity_weight", 0.2),
-                shape_weight=get_param(params, "track_shape_weight", 0.0),
-                overlap_weight=get_param(params, "track_overlap_weight", 0.0),
+                size_weight=get_param(params, "track_size_weight", 0.0),
                 motion_weight=get_param(params, "track_motion_weight", 0.0),
-                normalize_costs=get_param(params, "track_normalize_costs", True),
                 # Division handling
                 allow_division=get_param(params, "track_allow_division", True),
-                division_penalty=get_param(params, "track_division_penalty", 10.0),
-                min_division_interval=get_param(params, "track_min_div_interval", 5),
-                max_daughters=get_param(params, "track_max_daughters", 2),
-                division_size_ratio=get_param(params, "track_div_size_ratio", 0.3),
-                division_distance_factor=get_param(params, "track_div_dist_factor", 1.5),
-                use_intensity_drop=get_param(params, "track_div_intensity_drop", False),
-                # Merge handling
-                allow_merge=get_param(params, "track_allow_merge", False),
-                merge_penalty=get_param(params, "track_merge_penalty", 20.0),
-                max_merge_parents=get_param(params, "track_max_merge_parents", 2),
                 # Post-filtering
                 max_track_length=get_param(params, "track_max_length", 0),
                 min_displacement=get_param(params, "track_min_displacement", 0.0),
@@ -2179,6 +2213,11 @@ def run_tracking_action(params: dict):
                 # Processing options
                 use_gpu=get_param(params, "track_use_gpu", True),
                 gpu_device=get_param(params, "track_gpu_device", 0),
+                gpu_devices=_parse_gpu_ids(
+                    get_param(params, "track_gpu_devices", get_param(params, "track_gpu_device", "0"))
+                ),
+                gpu_slots_per_device=int(get_param(params, "track_gpu_slots_per_device", 1)),
+                gpu_auto_tune=get_param(params, "track_gpu_auto_tune", True),
                 use_features=get_param(params, "track_use_features", False),
                 num_workers=get_param(params, "track_workers", 8),
                 chunk_frames=get_param(params, "track_chunk_frames", 100),

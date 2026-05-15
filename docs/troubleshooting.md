@@ -237,9 +237,12 @@ print(torch.cuda.is_available())
 **Solution 1: Check NVIDIA Drivers**
 ```bash
 nvidia-smi
-# Should show GPU information
+# Should show GPU information and "CUDA Version: 13.1"
 # If not, install/update NVIDIA drivers
 ```
+
+For CUDA 13.1 (Blackwell/Ada/Hopper GPUs), driver **595.71+** is required:
+- Windows: [Download NVIDIA driver 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
 
 **Solution 2: Check CUDA Installation**
 ```bash
@@ -277,18 +280,21 @@ Check CUDA compatibility:
 ```bash
 # Check driver CUDA version
 nvidia-smi
-# Look for "CUDA Version: 13.x"
+# Look for "CUDA Version: 13.1"
 
 # Install matching PyTorch
 pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 ```
 
 **CUDA Compatibility Matrix:**
+
 | GPU Driver | CUDA Toolkit | PyTorch Install |
 |------------|--------------|-----------------|
-| ≥555.42.02 | 13.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130 |
+| ≥595.71 | 13.1 (recommended) | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu130 |
 | ≥520.61.05 | 12.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu121 |
 | ≥450.80.02 | 11.x | pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu118 |
+
+Download latest NVIDIA drivers: [Windows 595.71+](https://www.nvidia.com/en-us/drivers/details/265219/)
 
 ### CuPy Installation Issues
 
@@ -300,8 +306,8 @@ import cupy
 
 **Solution:**
 ```bash
-# Install CuPy for CUDA 12.x
-pip install cupy-cuda12x
+# Install CuPy for CUDA 13.1
+pip install cupy-cuda13x
 
 # Verify
 python -c "import cupy as cp; print(cp.cuda.runtime.getDeviceCount())"

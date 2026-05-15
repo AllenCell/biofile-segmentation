@@ -1,8 +1,11 @@
 """Tests for bfs2.features.batch_processor module."""
 
+import pandas as pd
 import pytest
 
 from bfs2.features.batch_processor import (
+    _coalesce_duplicate_rows_by_keys,
+    _normalize_gpu_devices,
     _sanitize_metric_list,
     parse_channels,
     parse_gpu_metrics,
@@ -24,56 +27,32 @@ class TestSanitizeMetricList:
 
     def test_valid_comma_separated(self):
         """Test valid comma-separated metrics."""
-        result = _sanitize_metric_list(
-            "voxels,int_mean,centroid",
-            {"voxels", "int_mean", "centroid", "bbox"},
-            "voxels"
-        )
+        result = _sanitize_metric_list("voxels,int_mean,centroid", {"voxels", "int_mean", "centroid", "bbox"}, "voxels")
         assert result == "voxels,int_mean,centroid"
 
     def test_filters_invalid_metrics(self):
         """Test that invalid metrics are filtered out."""
-        result = _sanitize_metric_list(
-            "voxels,invalid,int_mean",
-            {"voxels", "int_mean", "centroid"},
-            "voxels"
-        )
+        result = _sanitize_metric_list("voxels,invalid,int_mean", {"voxels", "int_mean", "centroid"}, "voxels")
         assert result == "voxels,int_mean"
 
     def test_stringified_list_format(self):
         """Test handling of stringified list format."""
-        result = _sanitize_metric_list(
-            "['voxels', 'int_mean']",
-            {"voxels", "int_mean", "centroid"},
-            "voxels"
-        )
+        result = _sanitize_metric_list("['voxels', 'int_mean']", {"voxels", "int_mean", "centroid"}, "voxels")
         assert result == "voxels,int_mean"
 
     def test_extra_whitespace(self):
         """Test handling of extra whitespace."""
-        result = _sanitize_metric_list(
-            " voxels , int_mean , centroid ",
-            {"voxels", "int_mean", "centroid"},
-            "voxels"
-        )
+        result = _sanitize_metric_list(" voxels , int_mean , centroid ", {"voxels", "int_mean", "centroid"}, "voxels")
         assert result == "voxels,int_mean,centroid"
 
     def test_extra_quotes_and_brackets(self):
         """Test removal of extra quotes and brackets."""
-        result = _sanitize_metric_list(
-            "'voxels','int_mean'",
-            {"voxels", "int_mean", "centroid"},
-            "voxels"
-        )
+        result = _sanitize_metric_list("'voxels','int_mean'", {"voxels", "int_mean", "centroid"}, "voxels")
         assert result == "voxels,int_mean"
 
     def test_all_invalid_returns_fallback(self):
         """Test that all invalid metrics returns fallback."""
-        result = _sanitize_metric_list(
-            "invalid1,invalid2",
-            {"voxels", "int_mean"},
-            "voxels,int_mean"
-        )
+        result = _sanitize_metric_list("invalid1,invalid2", {"voxels", "int_mean"}, "voxels,int_mean")
         assert result == "voxels,int_mean"
 
     def test_malformed_list_returns_fallback(self):
@@ -81,9 +60,119 @@ class TestSanitizeMetricList:
         result = _sanitize_metric_list(
             "['voxels', 'int_mean'",  # Missing closing bracket
             {"voxels", "int_mean"},
-            "voxels"
+            "voxels",
         )
         assert result == "voxels"
+
+
+class TestCoalesceDuplicateRowsByKeys:
+    """Tests for duplicate key row coalescing helper."""
+
+    def test_coalesces_sparse_duplicate_rows(self):
+        """Rows with same key should collapse using first non-null per column."""
+        df = pd.DataFrame(
+            [
+                {
+                    "scene_id": "S1",
+                    "timepoint": "1",
+                    "object_id": "10",
+                    "cp_NumberOfNeighbors_C0_cell": 3.0,
+                    "cp_PercentTouching_C0_cell": 0.25,
+                    "cp_Intensity_MeanIntensity_C0_cell": None,
+                },
+                {
+                    "scene_id": "S1",
+                    "timepoint": "1",
+                    "object_id": "10",
+                    "cp_NumberOfNeighbors_C0_cell": None,
+                    "cp_PercentTouching_C0_cell": None,
+                    "cp_Intensity_MeanIntensity_C0_cell": 123.4,
+                },
+            ]
+        )
+
+        out = _coalesce_duplicate_rows_by_keys(df, ["scene_id", "timepoint", "object_id"])
+        assert len(out) == 1
+        row = out.iloc[0]
+        assert row["cp_NumberOfNeighbors_C0_cell"] == 3.0
+        assert row["cp_PercentTouching_C0_cell"] == 0.25
+        assert row["cp_Intensity_MeanIntensity_C0_cell"] == 123.4
+
+    def test_no_duplicates_keeps_shape(self):
+        """Unique keys should be returned unchanged in row count."""
+        df = pd.DataFrame(
+            [
+                {"scene_id": "S1", "timepoint": "1", "object_id": "1", "v": 1.0},
+                {"scene_id": "S1", "timepoint": "1", "object_id": "2", "v": 2.0},
+            ]
+        )
+        out = _coalesce_duplicate_rows_by_keys(df, ["scene_id", "timepoint", "object_id"])
+        assert len(out) == 2
+
+    def test_coalesces_four_way_cp_split_rows(self):
+        """Four partial CP rows for one key should collapse to one complete row."""
+        df = pd.DataFrame(
+            [
+                {
+                    "scene_id": "S1",
+                    "timepoint": "1",
+                    "object_id": "1",
+                    "gpu_int_mean_C0_nuclei": 10.0,
+                    "cp_Intensity_MeanIntensity_C0_nuclei": 1.1,
+                    "cp_NumberOfNeighbors_C0_nuclei": 2.0,
+                },
+                {
+                    "scene_id": "S1",
+                    "timepoint": "1",
+                    "object_id": "1",
+                    "gpu_int_mean_C0_nuclei": 10.0,
+                    "cp_Intensity_MeanIntensity_C1_nuclei": 1.2,
+                    "cp_NumberOfNeighbors_C1_nuclei": 3.0,
+                },
+                {
+                    "scene_id": "S1",
+                    "timepoint": "1",
+                    "object_id": "1",
+                    "gpu_int_mean_C0_nuclei": 10.0,
+                    "cp_Intensity_MeanIntensity_C0_cell": 2.1,
+                    "cp_NumberOfNeighbors_C0_cell": 4.0,
+                },
+                {
+                    "scene_id": "S1",
+                    "timepoint": "1",
+                    "object_id": "1",
+                    "gpu_int_mean_C0_nuclei": 10.0,
+                    "cp_Intensity_MeanIntensity_C1_cell": 2.2,
+                    "cp_NumberOfNeighbors_C1_cell": 5.0,
+                    "cp_PercentTouching_C1_cell": 0.25,
+                },
+            ]
+        )
+
+        out = _coalesce_duplicate_rows_by_keys(df, ["scene_id", "timepoint", "object_id"])
+        assert len(out) == 1
+        row = out.iloc[0]
+        assert row["cp_Intensity_MeanIntensity_C0_nuclei"] == 1.1
+        assert row["cp_Intensity_MeanIntensity_C1_nuclei"] == 1.2
+        assert row["cp_Intensity_MeanIntensity_C0_cell"] == 2.1
+        assert row["cp_Intensity_MeanIntensity_C1_cell"] == 2.2
+        assert row["cp_NumberOfNeighbors_C0_nuclei"] == 2.0
+        assert row["cp_NumberOfNeighbors_C1_nuclei"] == 3.0
+        assert row["cp_NumberOfNeighbors_C0_cell"] == 4.0
+        assert row["cp_NumberOfNeighbors_C1_cell"] == 5.0
+        assert row["cp_PercentTouching_C1_cell"] == 0.25
+
+
+class TestNormalizeGpuDevices:
+    """Tests for GPU device normalization helper."""
+
+    def test_none_uses_fallback(self):
+        """None input should return single fallback device."""
+        assert _normalize_gpu_devices(None, fallback=2) == [2]
+
+    def test_deduplicates_and_filters_invalid_values(self):
+        """Negative/invalid IDs are dropped; order-preserving dedupe is applied."""
+        assert _normalize_gpu_devices([0, 1, 1, -1, "2", "x"], fallback=0) == [0, 1, 2]
 
 
 @pytest.mark.unit

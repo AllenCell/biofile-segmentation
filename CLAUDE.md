@@ -182,6 +182,19 @@ LSP hover → type info + full docstring
 - **Update `BFS2Configuration`** - when adding CSV parameters
 - **Don't create new entry points** - only CLI/API/UI
 
+### Branch Naming
+- **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`)
+- Always use descriptive branch names following the PR title format: `<type>/<short-description>`
+- Examples: `fix/dual-gpu-longpath`, `feat/model-caching`, `refactor/scene-loop`
+- Worktrees are no exception — rename immediately if the tool generates a random name
+
+### Detection/Compatibility Checks
+When implementing detection logic (e.g., checking if a library supports a feature):
+- Test against known positive AND negative cases before proceeding
+- Verify actual function signatures from source, not assumptions
+- Check library version and API docs before implementing version-dependent features
+- Example: Cellpose tuple support detection needed multiple iterations because initial logic didn't properly detect tuple parameter acceptance
+
 ### Line Endings (CRITICAL - Windows Development)
 - **ALWAYS use LF (Linux) line endings** - never CRLF (Windows)
 - This repo uses LF even though developed on Windows

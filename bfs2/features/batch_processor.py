@@ -37,11 +37,13 @@ Key Features:
 from __future__ import annotations
 
 import glob
+import math
 import multiprocessing as mp
 import os
 import sys
 import threading
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
+import time
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
 
 import numpy as np
@@ -53,10 +55,65 @@ from .image_readers import MaskReader, RawReader
 from .image_utils import _extract_timepoint_from_filename
 from .measurement_pipeline import process_timepoint
 
-# GPU semaphore to control concurrent GPU access from multiple threads
-# Using a Semaphore(2) allows 2 concurrent GPU users while preventing OOM
-# This provides better parallelism than a single Lock while still controlling memory
-_gpu_semaphore = threading.BoundedSemaphore(2)
+# Default CP GPU slot count when caller does not provide cp_gpu_slots.
+_DEFAULT_CP_GPU_SLOTS = 1
+
+# Thread-safe image cache for sharing loaded images between CP jobs.
+# When multiple CP jobs need the same raw image (e.g., nuclei-C0 and cell-C0
+# both need the C0 raw file), the second caller gets the cached array instead
+# of re-reading from disk.
+_image_cache: dict[str, np.ndarray] = {}
+_image_cache_lock = threading.Lock()
+
+
+def _cached_imread(path: str) -> np.ndarray:
+    """Thread-safe cached image loading."""
+    import tifffile
+
+    with _image_cache_lock:
+        if path in _image_cache:
+            return _image_cache[path]
+
+    # Load outside the lock to avoid blocking other threads
+    data = tifffile.imread(path)
+
+    # tifffile.imread can return a list/tuple for multi-series TIFFs
+    if isinstance(data, (list, tuple)):
+        data = data[0] if len(data) == 1 else np.asarray(data)
+
+    # np.asarray on heterogeneous data can produce dtype=object arrays
+    if hasattr(data, "dtype") and data.dtype == object:
+        data = np.asarray(data, dtype=np.float32)
+
+    with _image_cache_lock:
+        # Another thread may have loaded it while we were reading
+        if path in _image_cache:
+            return _image_cache[path]
+        _image_cache[path] = data
+        return data
+
+
+def _clear_image_cache() -> None:
+    """Clear the image cache. Call after all CP jobs for a scene complete."""
+    with _image_cache_lock:
+        _image_cache.clear()
+
+
+def _cleanup_cp_gpu_resources() -> None:
+    """Best-effort cleanup of CP GPU memory pools and buffers."""
+    try:
+        from .cp_measure_gpu.backend import cleanup_gpu_resources
+
+        cleanup_gpu_resources()
+    except (ImportError, Exception):
+        try:
+            import cupy as cp_module
+
+            cp_module.get_default_memory_pool().free_all_blocks()
+            cp_module.get_default_pinned_memory_pool().free_all_blocks()
+        except (ImportError, Exception):
+            pass
+
 
 # CellProfiler measurement integration
 try:
@@ -84,6 +141,31 @@ except ImportError:
 _GPU_METRIC_KEYS = {"voxels", "int_mean", "int_std", "min", "max", "centroid", "bbox"}
 
 
+def _derive_compartment_label(compartment_path: str) -> str:
+    """Convert directory path to clean compartment label for column naming.
+
+    Checks the full path for known compartment keywords.  Cell-expansion
+    directories (e.g. ``_mergenucleiexpandcells``) contain *both* "nuclei"
+    and "cell", so cell-specific patterns are checked first.
+    Falls back to "nuclei" for unrecognizable segmentation output directories,
+    since single-compartment pipelines are almost always nuclei.
+    """
+    normalized = compartment_path.replace("\\", "/")
+    full_lower = normalized.lower()
+    # Cell-expansion patterns must be checked BEFORE nuclei because
+    # names like "mergenucleiexpandcells" contain both keywords.
+    if "expandcell" in full_lower or "bycell" in full_lower:
+        return "cell"
+    if "cyto" in full_lower:
+        return "cyto"
+    if "cell" in full_lower:
+        return "cell"
+    if "nuclei" in full_lower or "nuc" in full_lower:
+        return "nuclei"
+    # Unrecognizable path — default to "nuclei" (the most common compartment)
+    return "nuclei"
+
+
 def _sanitize_metric_list(stored_value: str, valid_options: set[str], fallback: str) -> str:
     """
     Sanitize a comma-separated metric list, filtering to valid options only.
@@ -108,16 +190,22 @@ def _sanitize_metric_list(stored_value: str, valid_options: set[str], fallback: 
     if not stored_value:
         return fallback
 
-    # Handle stringified list format like "['voxels', 'int_mean']"
-    if stored_value.startswith("[") and stored_value.endswith("]"):
+    # Handle bracketed list-like values (including malformed variants)
+    starts_bracket = stored_value.startswith("[")
+    ends_bracket = stored_value.endswith("]")
+    if starts_bracket != ends_bracket:
+        return fallback
+    if starts_bracket and ends_bracket:
         import ast
 
         try:
             parsed = ast.literal_eval(stored_value)
             if isinstance(parsed, list):
                 stored_value = ",".join(str(v) for v in parsed)
+            else:
+                return fallback
         except (ValueError, SyntaxError):
-            stored_value = fallback
+            return fallback
 
     # Split by comma and clean up each value (remove quotes, brackets, whitespace)
     values = []
@@ -135,6 +223,126 @@ def _sanitize_metric_list(stored_value: str, valid_options: set[str], fallback: 
         valid_values = [v.strip() for v in fallback.split(",") if v.strip() in valid_options]
 
     return ",".join(valid_values)
+
+
+def _coalesce_duplicate_rows_by_keys(df: pd.DataFrame, key_cols: list[str]) -> pd.DataFrame:
+    """Collapse duplicate key rows by taking first non-null value per column.
+
+    This is used when per-channel/per-compartment partial rows were appended
+    and later need to be merged into one wide row per object key.
+    """
+    if df.empty:
+        return df
+    if not key_cols or any(k not in df.columns for k in key_cols):
+        return df
+    if not df.duplicated(subset=key_cols, keep=False).any():
+        return df
+
+    # Vectorized fast-path: DataFrameGroupBy.first picks first non-null value
+    # per column within each key group and is substantially faster than a
+    # Python-level custom aggregation on very wide CP tables.
+    grouped = df.groupby(key_cols, as_index=False, sort=False, dropna=False).first()
+    return grouped.reindex(columns=df.columns)
+
+
+def _assert_no_duplicate_rows_by_keys(df: pd.DataFrame, key_cols: list[str], context: str) -> None:
+    """Raise immediately if duplicate key rows remain in a merged DataFrame."""
+    if df.empty:
+        return
+    missing = [k for k in key_cols if k not in df.columns]
+    if missing:
+        raise RuntimeError(f"{context}: missing key columns: {missing}")
+
+    dup_mask = df.duplicated(subset=key_cols, keep=False)
+    dup_count = int(dup_mask.sum())
+    if dup_count <= 0:
+        return
+
+    sample = df.loc[dup_mask, key_cols].drop_duplicates().head(5).to_dict("records")
+    msg = f"{context}: duplicate key rows detected after merge (rows={dup_count}, keys={key_cols}, sample={sample})"
+    sys.stderr.write(f"[error] {msg}\n")
+    raise RuntimeError(msg)
+
+
+def _estimate_cp_job_bytes_from_mask(mask_path: Path) -> int:
+    """Estimate per-job CP GPU memory from a representative mask shape."""
+    try:
+        import tifffile
+
+        with tifffile.TiffFile(str(mask_path)) as tif:
+            series = tif.series[0]
+            shape = tuple(series.shape)
+    except Exception:
+        return 0
+
+    if not shape:
+        return 0
+
+    voxels = int(np.prod(shape))
+    bytes_per_voxel = 32 if len(shape) >= 3 else 16
+    base_overhead = 384 * 1024 * 1024
+    return int(base_overhead + (voxels * bytes_per_voxel))
+
+
+def _autotune_cp_gpu_slots(requested_slots: int, n_workers: int, sample_mask_path: Path | None) -> int:
+    """Tune CP GPU slots downward using current free GPU memory and mask volume."""
+    slots = max(0, int(requested_slots))
+    if slots <= 1:
+        return slots
+    if sample_mask_path is None:
+        return max(1, min(slots, n_workers))
+
+    est_job_bytes = _estimate_cp_job_bytes_from_mask(sample_mask_path)
+    if est_job_bytes <= 0:
+        return max(1, min(slots, n_workers))
+
+    try:
+        import cupy as cp_module
+
+        free_bytes, total_bytes = cp_module.cuda.runtime.memGetInfo()
+        free_bytes = int(free_bytes)
+        total_bytes = int(total_bytes)
+    except Exception:
+        return max(1, min(slots, n_workers))
+
+    reserve_bytes = max(int(total_bytes * 0.25), 512 * 1024 * 1024)
+    usable_bytes = max(0, free_bytes - reserve_bytes)
+    mem_limited = max(1, usable_bytes // est_job_bytes) if usable_bytes > 0 else 1
+    tuned_slots = max(1, min(slots, n_workers, int(mem_limited)))
+
+    if tuned_slots < slots:
+        sys.stderr.write(
+            "[info] CP gpu_slots auto-tuned: "
+            f"requested={slots}, tuned={tuned_slots}, "
+            f"free={free_bytes / (1024**2):.0f}MB, "
+            f"reserve={reserve_bytes / (1024**2):.0f}MB, "
+            f"est_job={est_job_bytes / (1024**2):.0f}MB, "
+            f"sample_mask={sample_mask_path.name}\n"
+        )
+
+    return tuned_slots
+
+
+def _normalize_gpu_devices(devices: list[int] | tuple[int, ...] | None, fallback: int = 0) -> list[int]:
+    """Normalize GPU device IDs to a unique, stable, non-empty list."""
+    if devices is None:
+        return [int(fallback)]
+
+    normalized: list[int] = []
+    seen: set[int] = set()
+    for dev in devices:
+        try:
+            d = int(dev)
+        except (TypeError, ValueError):
+            continue
+        if d < 0 or d in seen:
+            continue
+        normalized.append(d)
+        seen.add(d)
+
+    if not normalized:
+        return [int(fallback)]
+    return normalized
 
 
 def estimate_tp_bytes(raw_args: tuple, mask_args: tuple, t_probe: int, probe_channel: int) -> int:
@@ -523,9 +731,24 @@ def run_feature_extraction(args) -> None:
         f"[info] metrics: {', '.join(['gpu_' + m if not m.startswith('gpu_') else m for m in gpu_metrics])}\n"
     )
 
-    # Create GPU concurrency semaphore
+    # Create per-device GPU concurrency semaphores.
+    # `gpu_slots` is interpreted as slots-per-device, so total capacity scales
+    # automatically with the number of selected GPUs.
     manager = mp.Manager()
-    gpu_sema = manager.BoundedSemaphore(args.gpu_slots) if gpu and args.gpu_slots > 0 else None
+    gpu_devices = _normalize_gpu_devices(
+        getattr(args, "gpu_devices", None),
+        fallback=getattr(args, "gpu_device", 0),
+    )
+    slots_per_device = max(0, int(getattr(args, "gpu_slots", 0))) if gpu else 0
+    gpu_semas_by_device = (
+        {dev: manager.BoundedSemaphore(slots_per_device) for dev in gpu_devices} if gpu and slots_per_device > 0 else {}
+    )
+    if gpu:
+        sys.stderr.write(
+            f"[info] GPU scheduling: devices={gpu_devices}, "
+            f"slots_per_device={slots_per_device}, "
+            f"total_slots={slots_per_device * len(gpu_devices)}\n"
+        )
 
     # Build list of timepoints to process
     if explicit_timepoints is not None:
@@ -567,9 +790,13 @@ def run_feature_extraction(args) -> None:
 
         # Get mask_type for column naming (before submit function is defined)
         mask_type_param = getattr(args, "mask_type", "nuclei")
+        submit_counter = 0
 
         def submit(tp: int):
             """Submit a timepoint for processing."""
+            nonlocal submit_counter
+            assigned_device = gpu_devices[submit_counter % len(gpu_devices)] if gpu else None
+            submit_counter += 1
             return pool.submit(
                 process_timepoint,
                 tp,
@@ -579,9 +806,10 @@ def run_feature_extraction(args) -> None:
                 gpu_metrics,
                 gpu,
                 args.channels_threads,
-                gpu_sema,
+                gpu_semas_by_device.get(assigned_device),
                 args.free_gpu_between_tp,
                 mask_type_param,  # Compartment type for column naming
+                assigned_device,
             )
 
         def get_next_timepoint():
@@ -615,7 +843,9 @@ def run_feature_extraction(args) -> None:
         next_write_tp = timepoints_to_process[0] if timepoints_to_process else args.t_start
 
         # Physical voxel volume conversion factor
-        voxel_um3 = float(args.voxel_xy_um) * float(args.voxel_xy_um) * float(args.voxel_z_um)
+        xy = float(args.voxel_xy_um) if args.voxel_xy_um is not None else 1.0
+        z = float(args.voxel_z_um) if args.voxel_z_um is not None else 1.0
+        voxel_um3 = xy * xy * z
 
         # Get optional scene_id, input_source, and mask_type for column naming
         scene_id = getattr(args, "scene_id", None)
@@ -778,7 +1008,7 @@ def _detect_scenes(masks_dir: Path, raw_dir: Path) -> list[str]:
     # Return scenes that exist in both (sorted for consistent ordering)
     common_scenes = sorted(mask_scenes & raw_scenes)
 
-    # If no common scenes found, check if files are directly in root (no scene subdirs)
+    # If no common scenes found, check fallback cases
     if not common_scenes:
         sys.stderr.write("[debug] No common scenes, checking root directories for files...\n")
         # Check for files directly in the directories
@@ -793,324 +1023,718 @@ def _detect_scenes(masks_dir: Path, raw_dir: Path) -> list[str]:
         if mask_root_files and raw_root_files:
             return [""]  # Empty string means no scene subdirectory
 
+        # Masks in scene subdirs but raw files flat in root — use mask scenes
+        if mask_scenes and raw_root_files:
+            sys.stderr.write(
+                f"[debug] Masks in scene subdirs, raw files flat in root. Using mask scenes: {sorted(mask_scenes)}\n"
+            )
+            return sorted(mask_scenes)
+
     return common_scenes
 
 
-def _process_single_timepoint_cp(args_tuple):
-    """Process a single timepoint for CP measurements (for parallel execution)."""
-    import re
+def _find_mask_for_timepoint(masks_dir: Path, pattern: str, timepoint: int) -> Path | None:
+    """Find the mask file for a given timepoint in a directory."""
+    # Try compartment's own pattern first, then fall back to generic patterns
+    mask_files = sorted(
+        list(masks_dir.glob(pattern))
+        or list(masks_dir.glob("*_cp_masks*.tif"))
+        or list(masks_dir.glob("*_masks*.tif"))
+        or list(masks_dir.glob("*.tif"))
+    )
+    for mf in mask_files:
+        tp = _extract_timepoint_from_filename(mf.name)
+        if tp == timepoint:
+            return mf
+    return None
 
+
+def _find_raw_for_timepoint(
+    raw_dir: Path, channel_idx: int, channel_name: str | None, timepoint: int
+) -> tuple[Path | None, bool]:
+    """Find the raw image file for a given channel and timepoint.
+
+    Returns (path, is_channel_specific) or (None, False) if not found.
+    """
+    t = timepoint
+    raw_patterns: list[str] = []
+
+    # Channel INDEX patterns (C before T, T before C)
+    raw_patterns.extend(
+        [
+            f"*C{channel_idx}_T{t:04d}*.tif",
+            f"*C{channel_idx}_T{t:03d}*.tif",
+            f"*C{channel_idx}_T{t:02d}*.tif",
+            f"*C{channel_idx}*T{t:04d}*.tif",
+            f"*C{channel_idx}*T{t:03d}*.tif",
+            f"*T{t:04d}*C{channel_idx}*.tif",
+            f"*T{t:03d}*C{channel_idx}*.tif",
+            f"*T{t:02d}*C{channel_idx}*.tif",
+        ]
+    )
+
+    # Channel NAME patterns
+    if channel_name:
+        raw_patterns.extend(
+            [
+                f"*{channel_name}*T{t:04d}*.tif",
+                f"*{channel_name}*T{t:03d}*.tif",
+                f"*T{t:04d}*{channel_name}*.tif",
+                f"*T{t:03d}*{channel_name}*.tif",
+            ]
+        )
+
+    n_channel_patterns = 8 + (4 if channel_name else 0)
+
+    # General fallback patterns
+    raw_patterns.extend(
+        [
+            f"*T{t:04d}*.tif",
+            f"*T{t:03d}*.tif",
+            f"*T{t:02d}*.tif",
+        ]
+    )
+
+    for i, pattern in enumerate(raw_patterns):
+        matches = list(raw_dir.glob(pattern))
+        if matches:
+            return matches[0], i < n_channel_patterns
+    return None, False
+
+
+def _load_direct(path: str) -> np.ndarray:
+    """Load an image directly without caching, squeeze to 3D.
+
+    Used by the timepoint-centric CP pipeline where each timepoint loads
+    unique files. Using the global cache would accumulate all images in
+    memory across timepoints, causing OOM on long runs.
+    """
     import tifffile
 
-    mask_file, scene_raw_dir, channel_idx, channel_name, cp_config, scene_id = args_tuple
+    data = tifffile.imread(path)
+
+    if isinstance(data, (list, tuple)):
+        data = data[0] if len(data) == 1 else np.asarray(data)
+
+    if hasattr(data, "dtype") and data.dtype == object:
+        data = np.asarray(data, dtype=np.float32)
+
+    while data.ndim > 3 and data.shape[0] == 1:
+        data = data[0]
+    if data.ndim == 2:
+        data = data[np.newaxis, :, :]
+    return data
+
+
+def _process_timepoint_cp_unified(
+    timepoint: int,
+    compartment_specs: list[dict],
+    channel_specs: list[dict],
+    raw_dir: Path,
+    cp_config: CPMeasureConfig,
+    cp_config_image_only: CPMeasureConfig,
+    scene_id: str,
+    neighbor_mask_by_tp: dict[int, dict[str, Path]],
+    cp_gpu_semaphore: threading.BoundedSemaphore | None = None,
+    gpu_device: int | None = None,
+    clear_gpu_after_timepoint: bool = False,
+) -> list[pd.DataFrame]:
+    """Process ALL channel+compartment combos for a single timepoint.
+
+    Mask-only features (sizeshape, neighbors, etc.) are computed only for
+    the first channel and copied to subsequent channels' DataFrames.
+
+    Parameters
+    ----------
+    compartment_specs : list[dict]
+        Each dict has keys: masks_dir (Path), pattern (str), label (str).
+    channel_specs : list[dict]
+        Each dict has keys: idx (int), name (str | None).
+    neighbor_mask_by_tp : dict[int, dict[str, Path]]
+        Maps timepoint -> {compartment_label: neighbor_mask_path}.
+    """
+
+    results: list[pd.DataFrame] = []
 
     try:
-        # Extract timepoint from filename
-        t = _extract_timepoint_from_filename(mask_file.name)
-        if t is None:
-            match = re.search(r"T(\d+)", mask_file.stem)
-            t = int(match.group(1)) if match else 0
+        # --- I/O phase: load all images (outside semaphore) ---
+        masks: dict[str, np.ndarray] = {}
+        neighbor_masks: dict[str, np.ndarray | None] = {}
+        for comp in compartment_specs:
+            mask_file = _find_mask_for_timepoint(comp["masks_dir"], comp["pattern"], timepoint)
+            if mask_file is None:
+                continue
+            masks[comp["label"]] = _load_direct(str(mask_file))
+            # Neighbor mask
+            tp_neighbors = neighbor_mask_by_tp.get(timepoint, {})
+            nf = tp_neighbors.get(comp["label"])
+            neighbor_masks[comp["label"]] = _load_direct(str(nf)) if nf else None
 
-        # Load mask
-        mask = tifffile.imread(str(mask_file))
-        while mask.ndim > 3 and mask.shape[0] == 1:
-            mask = mask[0]
-        if mask.ndim == 2:
-            mask = mask[np.newaxis, :, :]
+        if not masks:
+            return results
 
-        # Find and load corresponding raw image for the correct channel
-        # Try patterns in order of specificity:
-        # 1. Channel INDEX patterns with both orderings (C before T, T before C)
-        # 2. Channel NAME patterns
-        # 3. General patterns (fallback - NOT recommended as may get wrong channel)
-        raw_patterns = []
-
-        # Add channel INDEX patterns - try both orderings (C_T and T_C)
-        # Format: *_C1_T0001* (channel before timepoint - most common)
-        raw_patterns.extend(
-            [
-                f"*C{channel_idx}_T{t:04d}*.tif",
-                f"*C{channel_idx}_T{t:03d}*.tif",
-                f"*C{channel_idx}_T{t:02d}*.tif",
-                f"*C{channel_idx}*T{t:04d}*.tif",
-                f"*C{channel_idx}*T{t:03d}*.tif",
-            ]
-        )
-        # Format: *_T0001_C1* (timepoint before channel)
-        raw_patterns.extend(
-            [
-                f"*T{t:04d}*C{channel_idx}*.tif",
-                f"*T{t:03d}*C{channel_idx}*.tif",
-                f"*T{t:02d}*C{channel_idx}*.tif",
-            ]
-        )
-
-        # Add channel NAME patterns (e.g., *mEGFP*T001*)
-        if channel_name:
-            raw_patterns.extend(
-                [
-                    f"*{channel_name}*T{t:04d}*.tif",
-                    f"*{channel_name}*T{t:03d}*.tif",
-                    f"*T{t:04d}*{channel_name}*.tif",
-                    f"*T{t:03d}*{channel_name}*.tif",
-                ]
-            )
-
-        # General patterns as LAST resort (may get wrong channel!)
-        # Only use if no channel-specific files found
-        raw_patterns.extend(
-            [
-                f"*T{t:04d}*.tif",
-                f"*T{t:03d}*.tif",
-                f"*T{t:02d}*.tif",
-            ]
-        )
-
-        raw_file = None
-        is_channel_specific = False
-        # Count: 5 (C_T patterns) + 3 (T_C patterns) + 4 (name patterns if provided) = 8 or 12
-        n_channel_patterns = 8 + (4 if channel_name else 0)
-
-        for i, pattern in enumerate(raw_patterns):
-            matches = list(scene_raw_dir.glob(pattern))
-            if matches:
-                raw_file = matches[0]
-                is_channel_specific = i < n_channel_patterns
-                break
-
-        if raw_file is None:
-            return None
-
-        # Debug: show which file was matched
-        import sys
-
-        sys.stderr.write(f"[debug] CP loading raw: {raw_file.name} (channel_specific={is_channel_specific})\n")
-
-        image = tifffile.imread(str(raw_file))
-        while image.ndim > 3 and image.shape[0] == 1:
-            image = image[0]
-
-        # Select correct channel from multi-channel TIFF
-        if not is_channel_specific and image.ndim == 4:
-            if image.shape[0] > channel_idx:
-                image = image[channel_idx]
-            elif image.shape[1] > channel_idx:
-                image = image[:, channel_idx, :, :]
-            else:
-                return None
-        elif not is_channel_specific and image.ndim == 3:
-            if image.shape[0] <= 10 and image.shape[0] > channel_idx:
-                image = image[channel_idx]
+        primary_channel_idx = channel_specs[0]["idx"] if channel_specs else 0
+        raw_images: dict[int, tuple[np.ndarray, bool]] = {}
+        for ch in channel_specs:
+            raw_file, is_ch_specific = _find_raw_for_timepoint(raw_dir, ch["idx"], ch["name"], timepoint)
+            if raw_file is None:
+                continue
+            image = _load_direct(str(raw_file))
+            # Select correct channel from multi-channel TIFF
+            if not is_ch_specific and image.ndim == 4:
+                if image.shape[0] > ch["idx"]:
+                    image = image[ch["idx"]]
+                elif image.shape[1] > ch["idx"]:
+                    image = image[:, ch["idx"], :, :]
+                else:
+                    continue
+            elif not is_ch_specific and image.ndim == 3:
+                if image.shape[0] <= 10 and image.shape[0] > ch["idx"]:
+                    image = image[ch["idx"]]
+                    image = image[np.newaxis, :, :]
+            if image.ndim == 2:
                 image = image[np.newaxis, :, :]
 
-        if image.ndim == 2:
-            image = image[np.newaxis, :, :]
+            # If channel-specific file matching failed and we landed on a single
+            # shared volume for this timepoint, process only the first requested
+            # channel and skip synthetic extras (e.g., requested C=1 on a
+            # single-channel TIFF set).
+            if (
+                not is_ch_specific
+                and image.ndim == 3
+                and (image.shape[0] == 1 or image.shape[0] > 10)
+                and ch["idx"] != primary_channel_idx
+            ):
+                sys.stderr.write(
+                    f"[info] single-channel TIFF set detected; ignoring requested C={ch['idx']} at t={timepoint}\n"
+                )
+                continue
+            raw_images[ch["idx"]] = (image, is_ch_specific)
 
-        # Run CP measurements (GPU-accelerated internally)
-        # Use GPU semaphore to control concurrent GPU access from multiple threads
-        # Semaphore(2) allows 2 concurrent GPU users for better parallelism
-        with _gpu_semaphore:
-            cp_results = run_cp_measurements(
-                mask=mask,
-                image=image,
-                config=cp_config,
-                second_image=None,
-                second_mask=None,
-            )
+        if not raw_images:
+            return results
 
-            # Free GPU memory after measurement completes
+        # --- Compute phase ---
+        t0 = time.perf_counter()
+        from dataclasses import replace
+
+        def _select_cp_gpu_device() -> None:
+            """Bind current thread to assigned CUDA device for CP workloads."""
+            if gpu_device is None:
+                return
             try:
                 import cupy as cp_module
 
-                mempool = cp_module.get_default_memory_pool()
-                pinned_mempool = cp_module.get_default_pinned_memory_pool()
-                mempool.free_all_blocks()
-                pinned_mempool.free_all_blocks()
-            except (ImportError, Exception):
+                cp_module.cuda.Device(int(gpu_device)).use()
+            except Exception:
+                # Fallback to current/default device if explicit binding fails.
                 pass
 
-        # Convert to dataframe (CPU operation, no lock needed)
-        cp_df = convert_cp_results_to_dataframe(
-            cp_results,
-            mask,
-            timepoint=t,
-            channel=channel_idx,
-            mask_type="nuclei",
-            scene_id=scene_id,
-        )
+        def _run_cp_with_optional_gpu_slot(
+            *,
+            run_config: CPMeasureConfig,
+            run_mask: np.ndarray,
+            run_image: np.ndarray,
+            run_second_mask: np.ndarray | None,
+            run_timing_context: str,
+            lock_gpu: bool = True,
+        ) -> dict[str, object]:
+            if not run_config.any_enabled():
+                return {}
 
-        return cp_df if len(cp_df) > 0 else None
+            if run_config.use_gpu:
+                _select_cp_gpu_device()
+
+            if lock_gpu and cp_gpu_semaphore is not None and run_config.use_gpu:
+                t_wait = time.perf_counter()
+                with cp_gpu_semaphore:
+                    wait_s = time.perf_counter() - t_wait
+                    if run_config.timing_logs and wait_s > 1e-3:
+                        sys.stderr.write(f"[timing] CP [{run_timing_context}] wait_gpu_slot: {wait_s:.4f}s\n")
+                    return run_cp_measurements(
+                        mask=run_mask,
+                        image=run_image,
+                        config=run_config,
+                        second_image=None,
+                        second_mask=run_second_mask,
+                        timing_context=run_timing_context,
+                    )
+
+            return run_cp_measurements(
+                mask=run_mask,
+                image=run_image,
+                config=run_config,
+                second_image=None,
+                second_mask=run_second_mask,
+                timing_context=run_timing_context,
+            )
+
+        for comp in compartment_specs:
+            label = comp["label"]
+            if label not in masks:
+                continue
+            mask = masks[label]
+            neighbor_mask = neighbor_masks.get(label)
+
+            # Track the first successfully processed channel DataFrame for this
+            # compartment so mask-only columns can be copied to subsequent channels.
+            first_channel_df: pd.DataFrame | None = None
+            first_channel_idx: int | None = None
+            mask_only_cols: list[str] = []
+
+            for ch_i, ch in enumerate(channel_specs):
+                if ch["idx"] not in raw_images:
+                    continue
+                image = raw_images[ch["idx"]][0]
+
+                # First requested channel: full config; subsequent channels: image-only
+                base_config = cp_config if ch_i == 0 else cp_config_image_only
+                base_context = f"T{timepoint:04d}|{label}|C{ch['idx']}"
+
+                # Split sizeshape into its own run to avoid holding a GPU slot
+                # through long CPU-heavy regionprops work in 3D. This remains
+                # GPU-first because sizeshape itself still receives use_gpu=True
+                # and can use GPU paths where available.
+                if base_config.enable_sizeshape:
+                    main_config = replace(base_config, enable_sizeshape=False)
+                    sizeshape_only_config = replace(
+                        base_config,
+                        enable_intensity=False,
+                        enable_texture=False,
+                        enable_granularity=False,
+                        enable_radial_distribution=False,
+                        enable_radial_zernikes=False,
+                        enable_zernike=False,
+                        enable_ferret=False,
+                        enable_pearson=False,
+                        enable_manders=False,
+                        enable_costes=False,
+                        enable_rwc=False,
+                        enable_overlap=False,
+                        enable_neighbors=False,
+                        enable_sizeshape=True,
+                    )
+                else:
+                    main_config = base_config
+                    sizeshape_only_config = None
+
+                cp_results: dict[str, object] = {}
+
+                if main_config.any_enabled():
+                    needs_second_mask = main_config.enable_neighbors or main_config.enable_overlap
+                    second_mask = (neighbor_mask if neighbor_mask is not None else mask) if needs_second_mask else None
+                    main_context = f"{base_context}|main" if sizeshape_only_config is not None else base_context
+                    main_results = _run_cp_with_optional_gpu_slot(
+                        run_config=main_config,
+                        run_mask=mask,
+                        run_image=image,
+                        run_second_mask=second_mask,
+                        run_timing_context=main_context,
+                    )
+                    cp_results.update(main_results)
+
+                if sizeshape_only_config is not None and sizeshape_only_config.any_enabled():
+                    sizeshape_context = f"{base_context}|sizeshape"
+                    sizeshape_results = _run_cp_with_optional_gpu_slot(
+                        run_config=sizeshape_only_config,
+                        run_mask=mask,
+                        run_image=image,
+                        run_second_mask=None,
+                        run_timing_context=sizeshape_context,
+                        lock_gpu=False,
+                    )
+                    for k, v in sizeshape_results.items():
+                        if k.startswith("__"):
+                            cp_results.setdefault(k, v)
+                        else:
+                            cp_results[k] = v
+
+                if not cp_results:
+                    continue
+
+                cp_df = convert_cp_results_to_dataframe(
+                    cp_results,
+                    mask,
+                    timepoint=timepoint,
+                    channel=ch["idx"],
+                    mask_type=label,
+                    scene_id=scene_id,
+                )
+
+                if cp_df.empty:
+                    continue
+
+                if first_channel_df is None:
+                    first_channel_df = cp_df
+                    first_channel_idx = ch["idx"]
+                    # Identify mask-only columns: sizeshape, neighbors, overlap, zernike, ferret.
+                    # These have the first channel suffix but are mask-only.
+                    first_suffix = f"_C{first_channel_idx}_{label}"
+                    mask_only_prefixes = (
+                        "cp_Area",
+                        "cp_Compactness",
+                        "cp_Eccentricity",
+                        "cp_Equivalent",
+                        "cp_Euler",
+                        "cp_Extent",
+                        "cp_FormFactor",
+                        "cp_MajorAxisLength",
+                        "cp_MaxFeret",
+                        "cp_MaximumRadius",
+                        "cp_MeanRadius",
+                        "cp_MedianRadius",
+                        "cp_MinFeret",
+                        "cp_MinorAxisLength",
+                        "cp_Neighbors",
+                        "cp_NumberOf",
+                        "cp_Orientation",
+                        "cp_Overlap",
+                        "cp_Perimeter",
+                        "cp_Solidity",
+                        "cp_Zernike",
+                        "cp_SurfaceArea",
+                        "cp_Volume",
+                        "cp_Sphericity",
+                        "cp_Center",
+                        "cp_BoundingBox",
+                        "cp_Spatial",
+                        "cp_Convex",
+                        "cp_Inertia",
+                        "cp_InertiaTensor",
+                        "cp_NeighborLabelIDs",
+                        "cp_FirstClosest",
+                        "cp_SecondClosest",
+                        "cp_AngleBetweenNeighbors",
+                        "cp_PercentTouching",
+                    )
+                    mask_only_cols = [
+                        c
+                        for c in cp_df.columns
+                        if c.endswith(first_suffix) and any(c.startswith(p) for p in mask_only_prefixes)
+                    ]
+                elif first_channel_df is not None and mask_only_cols and first_channel_idx is not None:
+                    # Copy mask-only columns from the first channel, renaming
+                    # the suffix to match this channel.
+                    first_suffix = f"_C{first_channel_idx}_{label}"
+                    this_suffix = f"_C{ch['idx']}_{label}"
+                    for col in mask_only_cols:
+                        new_col = col.replace(first_suffix, this_suffix)
+                        if new_col not in cp_df.columns:
+                            cp_df[new_col] = first_channel_df[col].values
+
+                results.append(cp_df)
+
+        # Free host memory: discard the large image arrays now that
+        # measurements are done.  These are local to this call so they'd
+        # be GC'd on return, but deleting early keeps peak RSS lower when
+        # multiple worker threads overlap.
+        del masks, neighbor_masks, raw_images
+        import gc
+
+        gc.collect()
+
+        # Optional per-timepoint GPU cleanup (honors clear_cache behavior for CP path).
+        if clear_gpu_after_timepoint:
+            if gpu_device is not None:
+                try:
+                    import cupy as cp_module
+
+                    cp_module.cuda.Device(int(gpu_device)).use()
+                except Exception:
+                    pass
+            _cleanup_cp_gpu_resources()
+
+        sys.stderr.write(f"[timing] CP unified T{timepoint}: {time.perf_counter() - t0:.2f}s\n")
 
     except Exception as e:
         import logging
 
-        logging.getLogger(__name__).warning(f"CellProfiler measurement failed: {e}")
-        return None
+        logging.getLogger(__name__).warning(f"CellProfiler measurement failed for T{timepoint}: {e}")
+
+    return results
 
 
-def _run_cp_for_scene(
-    scene_masks_dir: Path,
-    scene_raw_dir: Path,
+def _run_cp_parallel(
+    compartment_specs: list[dict],
+    channel_specs: list[dict],
+    raw_dir: Path,
     output_file: Path,
     cp_config: CPMeasureConfig,
     scene_id: str,
-    channel_idx: int = 0,
-    channel_name: str | None = None,
     t_start: int | None = None,
     t_stop: int | None = None,
+    neighbor_masks_dirs: dict[str, Path | None] | None = None,
+    neighbor_mask_pattern: str = "",
+    cp_gpu_slots: int | None = None,
+    gpu_devices: list[int] | None = None,
+    clear_gpu_between_timepoints: bool = False,
 ) -> None:
-    """
-    Run CellProfiler measurements for a single scene and merge with GPU features.
+    """Run CP measurements for all timepoints in parallel (timepoint-centric).
 
-    Uses parallel processing for faster execution.
+    Each timepoint processes all channel+compartment combos, with optional
+    GPU slot limiting applied around GPU-using CP calls.
 
     Parameters
     ----------
-    t_start : int, optional
-        First timepoint to process (inclusive). If None, process from first available.
-    t_stop : int, optional
-        Last timepoint to process (inclusive). If None, process to last available.
+    compartment_specs : list[dict]
+        Each dict: {masks_dir, pattern, label}.
+    channel_specs : list[dict]
+        Each dict: {idx, name}.
+    neighbor_masks_dirs : dict[str, Path | None]
+        Maps compartment label -> neighbor masks directory.
+    cp_gpu_slots : int | None
+        Max concurrent CP GPU users per device. If None, uses module default.
+    gpu_devices : list[int] | None
+        CUDA device IDs to schedule CP jobs across.
+    clear_gpu_between_timepoints : bool
+        If True, free CuPy pools after each completed CP timepoint job.
     """
     if not _HAS_CP_WRAPPER:
         sys.stderr.write("[warn] CP wrapper not available, skipping CP measurements\n")
         return
 
-    # Find mask files - filter by channel to avoid double-counting
-    # Try channel-specific patterns first, then fall back to generic
+    # Discover all timepoints from mask files of the first compartment
+    first_comp = compartment_specs[0]
     mask_files = sorted(
-        list(scene_masks_dir.glob(f"*_C{channel_idx}_*_cp_masks*.tif"))
-        or list(scene_masks_dir.glob(f"*_C{channel_idx}_*_masks*.tif"))
-        or list(scene_masks_dir.glob(f"*C{channel_idx}*_cp_masks*.tif"))
-        or list(scene_masks_dir.glob(f"*C{channel_idx}*_masks*.tif"))
-        or
-        # Fallback: if no channel-specific masks, use all (single-channel data)
-        list(scene_masks_dir.glob("*_cp_masks*.tif"))
-        or list(scene_masks_dir.glob("*_masks*.tif"))
-        or list(scene_masks_dir.glob("*.tif"))
+        list(first_comp["masks_dir"].glob(first_comp["pattern"]))
+        or list(first_comp["masks_dir"].glob("*_cp_masks*.tif"))
+        or list(first_comp["masks_dir"].glob("*_masks*.tif"))
+        or list(first_comp["masks_dir"].glob("*.tif"))
     )
+    timepoints = []
+    for mf in mask_files:
+        tp = _extract_timepoint_from_filename(mf.name)
+        if tp is not None:
+            if t_start is not None and tp < t_start:
+                continue
+            if t_stop is not None and tp > t_stop:
+                continue
+            timepoints.append(tp)
+    timepoints = sorted(set(timepoints))
 
-    if not mask_files:
-        sys.stderr.write(f"[warn] No mask files found in {scene_masks_dir}\n")
+    if not timepoints:
+        sys.stderr.write(f"[warn] No mask timepoints found in {first_comp['masks_dir']}\n")
         return
 
-    # Filter by timepoint range if specified
-    if t_start is not None or t_stop is not None:
-        filtered_files = []
-        for mask_file in mask_files:
-            tp = _extract_timepoint_from_filename(mask_file.name)
-            if tp is not None:
-                if t_start is not None and tp < t_start:
-                    continue
-                if t_stop is not None and tp > t_stop:
-                    continue
-            filtered_files.append(mask_file)
-        mask_files = filtered_files
+    # Build neighbor mask lookup: timepoint -> {compartment_label: Path}
+    neighbor_mask_by_tp: dict[int, dict[str, Path]] = {}
+    if neighbor_masks_dirs and neighbor_mask_pattern:
+        for comp_label, ndir in (neighbor_masks_dirs or {}).items():
+            if ndir and ndir.exists():
+                for nf in sorted(ndir.glob(neighbor_mask_pattern)):
+                    tp = _extract_timepoint_from_filename(nf.name)
+                    if tp is not None:
+                        neighbor_mask_by_tp.setdefault(tp, {})[comp_label] = nf
 
-    if not mask_files:
-        sys.stderr.write(f"[warn] No mask files in timepoint range [{t_start}, {t_stop}]\n")
-        return
+    # Create image-only config variant (mask-only measurements skipped for 2nd+ channel)
+    cp_config_image_only = cp_config.make_image_only_variant()
 
-    channel_info = f"C{channel_idx}" + (f" ({channel_name})" if channel_name else "")
-    time_info = f" (t={t_start}-{t_stop})" if t_start is not None or t_stop is not None else ""
+    n_combos = len(compartment_specs) * len(channel_specs)
     sys.stderr.write(
-        f"[info] Running CellProfiler measurements for {len(mask_files)} timepoints{time_info}, channel {channel_info} (parallel)...\n"
+        f"[info] Running CP measurements: {len(timepoints)} timepoints × "
+        f"{n_combos} channel+compartment combos (timepoint-centric)\n"
     )
 
-    # Prepare arguments for parallel processing
-    args_list = [(mask_file, scene_raw_dir, channel_idx, channel_name, cp_config, scene_id) for mask_file in mask_files]
-
-    # Process in parallel using ThreadPoolExecutor
-    # Use threads (not processes) since GPU work is the bottleneck
-    # Use 4 workers: 2 can do GPU work (controlled by semaphore), 2 can do I/O prefetching
-    n_workers = min(4, len(mask_files))
-    all_cp_results = []
+    # Process timepoints in parallel with ThreadPoolExecutor
+    # Threads share GPU context; GIL released during CuPy kernels
+    n_workers = min(4, len(timepoints))
+    cp_gpu_devices = _normalize_gpu_devices(gpu_devices, fallback=0)
+    requested_slots = _DEFAULT_CP_GPU_SLOTS if cp_gpu_slots is None else max(0, int(cp_gpu_slots))
+    slots_per_device = requested_slots if cp_config.use_gpu else 0
+    if cp_config.use_gpu and slots_per_device > 0:
+        sample_mask_path = mask_files[0] if mask_files else None
+        workers_per_device = max(1, math.ceil(n_workers / max(1, len(cp_gpu_devices))))
+        slots_per_device = _autotune_cp_gpu_slots(
+            requested_slots=slots_per_device,
+            n_workers=workers_per_device,
+            sample_mask_path=sample_mask_path,
+        )
+    cp_gpu_semaphores = (
+        {dev: threading.BoundedSemaphore(slots_per_device) for dev in cp_gpu_devices} if slots_per_device > 0 else {}
+    )
+    sys.stderr.write(
+        f"[info] CP runtime config: devices={cp_gpu_devices}, "
+        f"gpu_slots_per_device={slots_per_device}, "
+        f"total_gpu_slots={slots_per_device * len(cp_gpu_devices)}, workers={n_workers}, "
+        f"clear_cache={bool(clear_gpu_between_timepoints)}\n"
+    )
+    all_dfs: list[pd.DataFrame] = []
 
     with ThreadPoolExecutor(max_workers=n_workers) as executor:
-        futures = list(
-            tqdm(
-                executor.map(_process_single_timepoint_cp, args_list),
-                total=len(args_list),
-                desc="CP measurements",
-                file=sys.stderr,
+        futures = {}
+        for submit_idx, tp in enumerate(timepoints):
+            assigned_device = cp_gpu_devices[submit_idx % len(cp_gpu_devices)] if cp_config.use_gpu else None
+            fut = executor.submit(
+                _process_timepoint_cp_unified,
+                tp,
+                compartment_specs,
+                channel_specs,
+                raw_dir,
+                cp_config,
+                cp_config_image_only,
+                scene_id,
+                neighbor_mask_by_tp,
+                cp_gpu_semaphores.get(assigned_device),
+                assigned_device,
+                clear_gpu_between_timepoints,
             )
-        )
-        all_cp_results = [f for f in futures if f is not None]
+            futures[fut] = tp
 
-    if not all_cp_results:
+        for future in tqdm(
+            as_completed(futures),
+            total=len(futures),
+            desc="CP measurements",
+            file=sys.stderr,
+        ):
+            tp = futures[future]
+            try:
+                tp_dfs = future.result()
+                all_dfs.extend(tp_dfs)
+            except Exception as e:
+                sys.stderr.write(f"[warn] CP failed for T{tp}: {e}\n")
+
+    # Final CP GPU cleanup once per scene across all scheduled devices.
+    if cp_config.use_gpu:
+        for dev in cp_gpu_devices:
+            try:
+                import cupy as cp_module
+
+                cp_module.cuda.Device(int(dev)).use()
+            except Exception:
+                pass
+            _cleanup_cp_gpu_resources()
+    else:
+        _cleanup_cp_gpu_resources()
+
+    if not all_dfs:
         sys.stderr.write("[warn] No CP measurements computed\n")
         return
 
-    # Concatenate all CP results
-    cp_df = pd.concat(all_cp_results, ignore_index=True)
-    sys.stderr.write(f"[info] Computed {len(cp_df)} CP measurements\n")
+    # Single bulk concatenate
+    cp_df = pd.concat(all_dfs, ignore_index=True)
+    cp_df = cp_df.drop(columns=["cp_channel", "cp_mask_type"], errors="ignore")
+    cp_key_cols = ["scene_id", "timepoint", "object_id"] if "scene_id" in cp_df.columns else ["timepoint", "object_id"]
+    cp_rows_before = len(cp_df)
+    cp_df = _coalesce_duplicate_rows_by_keys(cp_df, cp_key_cols)
+    if len(cp_df) != cp_rows_before:
+        sys.stderr.write(
+            f"[info] Coalesced CP duplicate rows: {cp_rows_before} -> {len(cp_df)} on keys {cp_key_cols}\n"
+        )
+    sys.stderr.write(f"[info] Computed {len(cp_df)} CP measurement rows\n")
+    _assert_no_duplicate_rows_by_keys(cp_df, cp_key_cols, "CP results aggregate")
 
-    # Merge with GPU features
+    # Merge with existing GPU features CSV
     if output_file.exists():
         try:
             full_df = pd.read_csv(output_file)
-
-            # Determine merge keys
             merge_keys = ["timepoint", "object_id"]
             has_scene_id = "scene_id" in full_df.columns and "scene_id" in cp_df.columns
             if has_scene_id:
                 merge_keys = ["scene_id", "timepoint", "object_id"]
 
-            # Ensure consistent dtypes
             for key in merge_keys:
                 if key in full_df.columns:
                     full_df[key] = full_df[key].astype(str)
                 if key in cp_df.columns:
                     cp_df[key] = cp_df[key].astype(str)
 
-            # CRITICAL: Only update CP columns for THIS scene, preserve other scenes' CP data
+            # Defensively collapse any existing duplicate keys in both frames
+            # to prevent left-merge row multiplication.
+            full_rows_before = len(full_df)
+            cp_rows_before = len(cp_df)
+            full_df = _coalesce_duplicate_rows_by_keys(full_df, merge_keys)
+            cp_df = _coalesce_duplicate_rows_by_keys(cp_df, merge_keys)
+            if len(full_df) != full_rows_before:
+                sys.stderr.write(
+                    f"[warn] Coalesced existing feature duplicates: {full_rows_before} -> {len(full_df)} "
+                    f"on keys {merge_keys}\n"
+                )
+            if len(cp_df) != cp_rows_before:
+                sys.stderr.write(
+                    f"[info] Coalesced CP duplicates before merge: {cp_rows_before} -> {len(cp_df)} "
+                    f"on keys {merge_keys}\n"
+                )
+
             if has_scene_id:
-                # Split: current scene vs other scenes
                 current_scene_mask = full_df["scene_id"] == scene_id
                 current_scene_df = full_df[current_scene_mask].copy()
                 other_scenes_df = full_df[~current_scene_mask].copy()
 
-                # Drop cp_ columns only from current scene (allow re-run)
-                existing_cp_cols = [c for c in current_scene_df.columns if c.startswith("cp_")]
-                if existing_cp_cols:
-                    current_scene_df = current_scene_df.drop(columns=existing_cp_cols)
+                # Drop ALL cp_ columns for this scene (we're replacing them all at once)
+                cp_cols = [c for c in current_scene_df.columns if c.startswith("cp_")]
+                if cp_cols:
+                    current_scene_df = current_scene_df.drop(columns=cp_cols)
 
-                # Merge CP features into current scene only
                 current_scene_df = current_scene_df.merge(cp_df, on=merge_keys, how="left")
+                # Safety net: if any duplicate keys slipped through, coalesce now.
+                current_rows_before = len(current_scene_df)
+                current_scene_df = _coalesce_duplicate_rows_by_keys(current_scene_df, merge_keys)
+                if len(current_scene_df) != current_rows_before:
+                    sys.stderr.write(
+                        f"[warn] Coalesced post-merge current-scene duplicates: {current_rows_before} -> {len(current_scene_df)} "
+                        f"on keys {merge_keys}\n"
+                    )
+                _assert_no_duplicate_rows_by_keys(current_scene_df, merge_keys, "CP merge current scene")
 
-                # Recombine with other scenes
-                # Ensure both have same columns (add missing cp_ columns as NaN)
-                all_cp_cols = {c for c in current_scene_df.columns if c.startswith("cp_")}
-                all_cp_cols.update(c for c in other_scenes_df.columns if c.startswith("cp_"))
-                for col in all_cp_cols:
-                    if col not in current_scene_df.columns:
-                        current_scene_df[col] = np.nan
-                    if col not in other_scenes_df.columns:
-                        other_scenes_df[col] = np.nan
+                # Align columns between scenes
+                all_cp_cols = sorted(
+                    {c for c in current_scene_df.columns if c.startswith("cp_")}
+                    | {c for c in other_scenes_df.columns if c.startswith("cp_")}
+                )
 
-                merged_df = pd.concat([current_scene_df, other_scenes_df], ignore_index=True)
+                def _append_missing_cp_columns(df: pd.DataFrame) -> pd.DataFrame:
+                    missing = [c for c in all_cp_cols if c not in df.columns]
+                    if not missing:
+                        return df
+                    missing_df = pd.DataFrame(np.nan, index=df.index, columns=missing)
+                    return pd.concat([df, missing_df], axis=1)
+
+                current_scene_df = _append_missing_cp_columns(current_scene_df)
+                other_scenes_df = _append_missing_cp_columns(other_scenes_df)
+
+                if current_scene_df.empty:
+                    merged_df = other_scenes_df
+                elif other_scenes_df.empty:
+                    merged_df = current_scene_df
+                else:
+                    merged_df = pd.concat([current_scene_df, other_scenes_df], ignore_index=True)
+                _assert_no_duplicate_rows_by_keys(merged_df, merge_keys, "CP merge combined scenes")
             else:
-                # No scene_id - simple merge
-                existing_cp_cols = [c for c in full_df.columns if c.startswith("cp_")]
-                if existing_cp_cols:
-                    full_df = full_df.drop(columns=existing_cp_cols)
+                cp_cols = [c for c in full_df.columns if c.startswith("cp_")]
+                if cp_cols:
+                    full_df = full_df.drop(columns=cp_cols)
                 merged_df = full_df.merge(cp_df, on=merge_keys, how="left")
+                merged_rows_before = len(merged_df)
+                merged_df = _coalesce_duplicate_rows_by_keys(merged_df, merge_keys)
+                if len(merged_df) != merged_rows_before:
+                    sys.stderr.write(
+                        f"[warn] Coalesced post-merge duplicates: {merged_rows_before} -> {len(merged_df)} "
+                        f"on keys {merge_keys}\n"
+                    )
+                _assert_no_duplicate_rows_by_keys(merged_df, merge_keys, "CP merge output")
 
-            merged_df = merged_df.sort_values(merge_keys).reset_index(drop=True)
-
-            # Save back
+            merged_df = merged_df.sort_values(by=merge_keys).reset_index(drop=True)
             merged_df.to_csv(output_file, index=False)
             sys.stderr.write(f"[info] Merged CP measurements for {scene_id} into {output_file}\n")
 
         except Exception as e:
-            # Save CP results separately on merge failure
             cp_output = output_file.parent / f"cp_features_{scene_id}.csv"
             cp_df.to_csv(cp_output, index=False)
             sys.stderr.write(f"[warn] Merge failed ({e}), saved CP results to {cp_output}\n")
     else:
-        # No GPU features file, save CP results separately
         cp_output = output_file.parent / f"cp_features_{scene_id}.csv"
         cp_df.to_csv(cp_output, index=False)
         sys.stderr.write(f"[info] Saved CP measurements to {cp_output}\n")
+
+
+def _map_neighbor_method(display_value: str) -> str:
+    """Map UI display value to cp_measure neighbor distance_method parameter."""
+    mapping = {
+        "Adjacent (touching)": "adjacent",
+        "Expand by pixels": "expand",
+        "Within distance": "within",
+    }
+    return mapping.get(str(display_value), "adjacent")
 
 
 def run_feature_extraction_pipeline(
@@ -1273,6 +1897,11 @@ def run_feature_extraction_pipeline(
                 radial_bin_count=params.get("cp_radial_bin_count", 4),
                 radial_max_radius=params.get("cp_radial_max_radius", 100),
                 coloc_threshold=params.get("cp_coloc_threshold", 15),
+                neighbor_distance_method=_map_neighbor_method(
+                    params.get("cp_neighbor_distance_method", "Adjacent (touching)")
+                ),
+                neighbor_expand_distance=int(params.get("cp_neighbor_expand_distance", 5)),
+                timing_logs=is_enabled(params.get("cp_timing_logs", True)),
             )
             sys.stderr.write(f"[info] CellProfiler measurements enabled: {cp_config.get_enabled_measurements()}\n")
             sys.stderr.write(
@@ -1301,11 +1930,39 @@ def run_feature_extraction_pipeline(
         channel_str = ",".join(str(i) for i in range(len(channels)))
         sys.stderr.write(f"[info] Using channel indices from names: {channel_str}\n")
     else:
-        channel_str = "0"
-        sys.stderr.write(f"[info] Using default channel index: {channel_str}\n")
+        # Auto-detect channels from raw image filenames
+        import re
 
-    # Output file path
-    output_file = output_dir / "features.csv"
+        detected_channels = set()
+        raw_dir_path = Path(raw_dir)
+        if raw_dir_path.exists():
+            for tif_file in raw_dir_path.rglob("*.tif"):
+                match = re.search(r"_C(\d+)_", tif_file.name)
+                if match:
+                    detected_channels.add(int(match.group(1)))
+
+        if detected_channels:
+            channel_str = ",".join(str(c) for c in sorted(detected_channels))
+            sys.stderr.write(f"[info] Auto-detected channel indices from filenames: {channel_str}\n")
+        else:
+            # Fallback: use compartment count or default to C0
+            n_compartments = len(params.get("compartments", ["nuclei"]))
+            channel_str = ",".join(str(i) for i in range(max(1, n_compartments)))
+            sys.stderr.write(f"[info] Using fallback channel indices: {channel_str}\n")
+
+    # Output file path — include input source prefix and optional timestamp
+    input_source = str(params.get("input_source", ""))
+    # Extract basename only — input_source may contain slashes (e.g. "preprocessed/Name")
+    source_name = Path(input_source).name if input_source else ""
+    timestamp_tag = ""
+    if str(params.get("add_timestamp", "false")).lower() in ("true", "1", "yes"):
+        from datetime import datetime
+
+        timestamp_tag = f"_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    if source_name:
+        output_file = output_dir / f"{source_name}_features{timestamp_tag}.csv"
+    else:
+        output_file = output_dir / f"features{timestamp_tag}.csv"
     first_scene = True
     total_objects = 0
     feature_names = []
@@ -1333,7 +1990,7 @@ def run_feature_extraction_pipeline(
     for scene_idx, scene in enumerate(scenes):
         if scene:
             scene_masks_dir = masks_dir / scene
-            scene_raw_dir = raw_dir / scene
+            scene_raw_dir = raw_dir / scene if (raw_dir / scene).exists() else raw_dir
             sys.stderr.write(f"\n[info] Processing scene {scene_idx + 1}/{len(scenes)}: {scene}\n")
         else:
             # No scene subdirectories - use root directories
@@ -1369,13 +2026,22 @@ def run_feature_extraction_pipeline(
         args.channels = channel_str
 
         # Timepoint range (from params or defaults)
-        # Check both feat_t_start/feat_t_stop (UI params) and start_timepoint/end_timepoint (legacy)
-        args.t_start = int(params.get("feat_t_start", params.get("start_timepoint", 0)))
-        t_stop_raw = params.get("feat_t_stop", params.get("end_timepoint", -1))
-        if str(t_stop_raw).lower() in ("auto", "-1", "", "none"):
-            args.t_stop = None  # Auto-detect
+        # When all_timepoints is True, ignore any saved start/end range
+        all_tp = params.get("all_timepoints", True)
+        if isinstance(all_tp, str):
+            all_tp = all_tp.lower() in ("true", "1", "yes")
+
+        if all_tp:
+            args.t_start = 0
+            args.t_stop = None  # Auto-detect all timepoints
         else:
-            args.t_stop = int(t_stop_raw)
+            # Check both feat_t_start/feat_t_stop (UI params) and start_timepoint/end_timepoint (legacy)
+            args.t_start = int(params.get("feat_t_start", params.get("start_timepoint", 0)))
+            t_stop_raw = params.get("feat_t_stop", params.get("end_timepoint", -1))
+            if str(t_stop_raw).lower() in ("auto", "-1", "", "none"):
+                args.t_stop = None  # Auto-detect
+            else:
+                args.t_stop = int(t_stop_raw)
 
         # Normalization - default to "none" to preserve raw intensity values
         args.norm = params.get("norm", "none")
@@ -1411,24 +2077,90 @@ def run_feature_extraction_pipeline(
             args.gpu_metrics = ""
             sys.stderr.write("[info] GPU basic metrics disabled\n")
 
-        # GPU settings - auto-detect sensible defaults
-        args.gpu_slots = 2 if use_gpu else 0
-        args.free_gpu_between_tp = True  # Always clear GPU cache between timepoints
-        args.gpu_device = 0  # Always use first GPU (multi-GPU is rare)
-        args.gpu_batch_size = 10000  # Fixed optimal batch size
+        # GPU settings - honor explicit params when provided
+        def _as_bool(v, default=False):
+            if v is None:
+                return default
+            if isinstance(v, bool):
+                return v
+            return str(v).strip().lower() in ("true", "1", "yes", "on")
 
-        # Parallelism - auto-detect optimal based on CPU cores
+        def _as_int(v, default):
+            try:
+                return int(v)
+            except (TypeError, ValueError):
+                return default
+
+        gpu_slots_param = params.get("feat_gpu_slots", params.get("gpu_slots", 2))
+        args.gpu_slots = max(0, _as_int(gpu_slots_param, 2)) if use_gpu else 0
+
+        # Clear cache can be configured from either legacy or new params.
+        clear_cache_param = params.get("feat_clear_cache", params.get("clear_cache", False))
+        args.free_gpu_between_tp = _as_bool(clear_cache_param, default=False)
+
+        gpu_device_str = str(params.get("feat_gpu_device", params.get("gpu_device", "0")))
+        parsed_gpu_devices: list[int] = []
+        for token in gpu_device_str.split(","):
+            token = token.strip()
+            if not token:
+                continue
+            try:
+                parsed_gpu_devices.append(int(token))
+            except ValueError:
+                continue
+        args.gpu_devices = _normalize_gpu_devices(parsed_gpu_devices, fallback=0)
+        args.gpu_device = args.gpu_devices[0]
+        args.gpu_batch_size = max(
+            1,
+            _as_int(params.get("feat_gpu_batch", params.get("gpu_batch_size", 10000)), 10000),
+        )
+
+        # Select primary GPU device
+        if use_gpu and args.gpu_devices:
+            try:
+                import cupy as _cp
+
+                _cp.cuda.Device(args.gpu_device).use()
+                sys.stderr.write(f"[info] Using GPU device(s): {args.gpu_devices}\n")
+            except Exception:
+                pass
+
+        # Parallelism - honor explicit params; otherwise auto-detect
         cpu_count = os.cpu_count() or 4
-        args.workers = min(cpu_count, 8)  # I/O workers: up to 8
-        args.channels_threads = min(cpu_count // 2, 4)  # Compute threads: half of cores, max 4
-        args.prefetch = args.workers * 2  # Prefetch: 2x workers
+
+        io_workers_param = params.get("feat_io_workers", params.get("io_workers", None))
+        compute_workers_param = params.get("feat_compute_workers", params.get("compute_workers", None))
+        prefetch_param = params.get("feat_prefetch", params.get("prefetch", None))
+
+        if io_workers_param is None:
+            args.workers = min(cpu_count, 8)
+        else:
+            args.workers = max(1, min(_as_int(io_workers_param, min(cpu_count, 8)), 32))
+
+        if compute_workers_param is None:
+            args.channels_threads = min(max(1, cpu_count // 2), 4)
+        else:
+            args.channels_threads = max(
+                1,
+                min(_as_int(compute_workers_param, min(max(1, cpu_count // 2), 4)), 16),
+            )
+
+        if prefetch_param is None:
+            args.prefetch = args.workers * 2
+        else:
+            args.prefetch = max(1, _as_int(prefetch_param, args.workers * 2))
 
         # Memory - auto-detect from system (None = auto)
         args.mem_budget_gb = None  # Let the system auto-detect available RAM
 
+        sys.stderr.write(
+            f"[info] Runtime config: gpu_slots={args.gpu_slots}, clear_cache={args.free_gpu_between_tp}, "
+            f"io_workers={args.workers}, compute_workers={args.channels_threads}, prefetch={args.prefetch}\n"
+        )
+
         # Physical calibration (from params or defaults)
-        args.voxel_xy_um = params.get("voxel_xy_um", 0.65)
-        args.voxel_z_um = params.get("voxel_z_um", 2.0)
+        args.voxel_xy_um = params.get("voxel_xy_um", None)
+        args.voxel_z_um = params.get("voxel_z_um", None)
 
         # Skip-if-exists: pass existing timepoints for this scene to filter
         if skip_if_exists and existing_scene_timepoints:
@@ -1443,60 +2175,222 @@ def run_feature_extraction_pipeline(
             args.skip_timepoints = set()
 
         try:
-            # Run feature extraction for this scene
-            run_feature_extraction(args)
+            # Get compartments (mask directories) to process
+            compartments_raw = params.get("compartments", ["nuclei"])
+            if isinstance(compartments_raw, str):
+                compartments_raw = [c.strip() for c in compartments_raw.split(",") if c.strip()]
+
+            compartments = []
+            for comp in compartments_raw:
+                if isinstance(comp, dict):
+                    compartments.append(comp)
+                else:
+                    compartments.append(
+                        {
+                            "dir": comp,
+                            "pattern": params.get(f"feat_mask_pattern_{comp}", "*_cp_masks*.tif"),
+                            "label": _derive_compartment_label(comp),
+                        }
+                    )
+            # NO dedup — same dir with different patterns = distinct compartments
+
+            # Run GPU feature extraction for EACH compartment
+            # Each compartment is wrapped in its own try/except so a failure
+            # in one compartment doesn't prevent CP measurements from running.
+            for comp_idx, compartment in enumerate(compartments):
+                comp_dir = compartment["dir"]
+                comp_mask_pattern = compartment["pattern"]
+                comp_label = compartment["label"]
+
+                # Resolve mask directory for this compartment.
+                # Compartment dirs from the UI are relative to the project
+                # root (output_dir), e.g. "segmented/X".  The primary
+                # compartment (comp_idx==0) already has its dir set.
+                if comp_idx == 0:
+                    comp_masks_dir = scene_masks_dir
+                else:
+                    # Resolve relative to project root (output_dir)
+                    comp_masks_dir = output_dir / comp_dir
+                    if not comp_masks_dir.exists():
+                        # Also try as sibling of the primary masks dir
+                        comp_masks_dir = masks_dir.parent / Path(comp_dir).name
+                    # Add scene subdirectory if applicable
+                    if scene and scene != "default" and (comp_masks_dir / scene).exists():
+                        comp_masks_dir = comp_masks_dir / scene
+
+                if not comp_masks_dir.exists():
+                    sys.stderr.write(f"[warn] GPU compartment mask directory not found: {comp_masks_dir}\n")
+                    continue
+
+                sys.stderr.write(
+                    f"[info] GPU features: compartment '{comp_label}' "
+                    f"(masks: {comp_masks_dir}, pattern: {comp_mask_pattern})\n"
+                )
+
+                # Update args for this compartment
+                args.masks = str(comp_masks_dir)
+                args.mask_pattern = comp_mask_pattern
+                args.mask_type = comp_label
+
+                t0_gpu = time.perf_counter()
+
+                try:
+                    if comp_idx == 0:
+                        # First compartment: write (or append) normally
+                        args.append = not first_scene
+                        args.out = str(output_file)
+                        run_feature_extraction(args)
+                        # Save debug CSV for first compartment
+                        debug_dir = output_file.parent / "debug"
+                        debug_dir.mkdir(exist_ok=True)
+                        debug_csv = debug_dir / f"features_debug_{comp_label}.csv"
+                        if output_file.exists():
+                            try:
+                                import shutil
+
+                                shutil.copy2(output_file, debug_csv)
+                            except Exception:
+                                pass
+                    else:
+                        # Subsequent compartments: write to a temp file,
+                        # then merge as NEW COLUMNS on (scene_id, timepoint,
+                        # object_id) so nuclei and cell features share rows.
+                        import tempfile
+
+                        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".csv")
+                        os.close(tmp_fd)
+                        try:
+                            args.append = False
+                            args.out = tmp_path
+                            run_feature_extraction(args)
+
+                            # Save debug CSV for this compartment before merge
+                            debug_dir = output_file.parent / "debug"
+                            debug_dir.mkdir(exist_ok=True)
+                            debug_csv = debug_dir / f"features_debug_{comp_label}.csv"
+                            if Path(tmp_path).exists():
+                                try:
+                                    import shutil
+
+                                    shutil.copy2(tmp_path, debug_csv)
+                                except Exception:
+                                    pass
+
+                            # Merge temp results into main CSV as columns
+                            if Path(tmp_path).exists() and output_file.exists() and os.path.getsize(tmp_path) > 0:
+                                comp_df = pd.read_csv(tmp_path)
+                                if not comp_df.empty:
+                                    main_df = pd.read_csv(output_file)
+                                    merge_keys = ["timepoint", "object_id"]
+                                    if "scene_id" in main_df.columns and "scene_id" in comp_df.columns:
+                                        merge_keys = ["scene_id", "timepoint", "object_id"]
+                                    # Keep only new columns (+ keys) from compartment
+                                    new_cols = [c for c in comp_df.columns if c not in main_df.columns]
+                                    if new_cols:
+                                        comp_subset = comp_df[merge_keys + new_cols].copy()
+                                        for k in merge_keys:
+                                            main_df[k] = main_df[k].astype(str)
+                                            comp_subset[k] = comp_subset[k].astype(str)
+                                        main_df = _coalesce_duplicate_rows_by_keys(main_df, merge_keys)
+                                        comp_subset = _coalesce_duplicate_rows_by_keys(comp_subset, merge_keys)
+                                        main_df = main_df.merge(comp_subset, on=merge_keys, how="left")
+                                        merged_rows_before = len(main_df)
+                                        main_df = _coalesce_duplicate_rows_by_keys(main_df, merge_keys)
+                                        if len(main_df) != merged_rows_before:
+                                            sys.stderr.write(
+                                                f"[warn] Coalesced post-merge duplicates for '{comp_label}': "
+                                                f"{merged_rows_before} -> {len(main_df)} on keys {merge_keys}\n"
+                                            )
+                                        _assert_no_duplicate_rows_by_keys(
+                                            main_df,
+                                            merge_keys,
+                                            f"GPU compartment merge ({comp_label})",
+                                        )
+                                        main_df.to_csv(output_file, index=False)
+                                        sys.stderr.write(
+                                            f"[info] Merged {len(new_cols)} '{comp_label}' columns into features CSV\n"
+                                        )
+                        finally:
+                            if Path(tmp_path).exists():
+                                os.unlink(tmp_path)
+                except Exception as comp_err:
+                    sys.stderr.write(f"[warn] GPU features failed for compartment '{comp_label}': {comp_err}\n")
+
+                sys.stderr.write(
+                    f"[timing] GPU features ({comp_label}, scene {scene}): {time.perf_counter() - t0_gpu:.2f}s\n"
+                )
+
             first_scene = False  # After first scene, append to output file
 
             # Run CellProfiler measurements if enabled
             if cp_enabled and cp_config is not None and cp_config.any_enabled():
-                # Get all channel indices to process
                 channel_indices = [int(c.strip()) for c in channel_str.split(",") if c.strip()]
 
-                # Get compartments (mask directories) to process
-                compartments = params.get("compartments", ["nuclei"])
-                if isinstance(compartments, str):
-                    compartments = [c.strip() for c in compartments.split(",") if c.strip()]
+                # Build compartment specs for _run_cp_parallel
+                cp_compartment_specs = []
+                for comp_i, compartment in enumerate(compartments):
+                    if comp_i == 0:
+                        cp_masks_dir = scene_masks_dir
+                    else:
+                        cp_masks_dir = output_dir / compartment["dir"]
+                        if not cp_masks_dir.exists():
+                            cp_masks_dir = masks_dir.parent / Path(compartment["dir"]).name
+                        if scene and scene != "default" and (cp_masks_dir / scene).exists():
+                            cp_masks_dir = cp_masks_dir / scene
+                    if not cp_masks_dir.exists():
+                        sys.stderr.write(f"[warn] CP compartment mask dir not found: {cp_masks_dir}\n")
+                        continue
+                    cp_compartment_specs.append(
+                        {"masks_dir": cp_masks_dir, "pattern": compartment["pattern"], "label": compartment["label"]}
+                    )
 
-                # Process ALL channels
-                for channel_idx in channel_indices:
-                    channel_name = channels[channel_idx] if channels and channel_idx < len(channels) else None
+                # Build channel specs
+                cp_channel_specs = [
+                    {"idx": ch_idx, "name": channels[ch_idx] if channels and ch_idx < len(channels) else None}
+                    for ch_idx in channel_indices
+                ]
 
-                    # Process ALL compartments/mask sources
-                    for compartment in compartments:
-                        # Determine mask directory for this compartment
-                        # Compartment names like "_2d_stitched", "_tracked", "_cyto" are subdirs
-                        if compartment.startswith("_"):
-                            compartment_masks_dir = masks_dir.parent / compartment
-                        else:
-                            # Try common patterns
-                            compartment_masks_dir = masks_dir.parent / f"_{compartment}"
-                            if not compartment_masks_dir.exists():
-                                compartment_masks_dir = masks_dir.parent / compartment
-                            if not compartment_masks_dir.exists():
-                                # Fall back to scene_masks_dir
-                                compartment_masks_dir = scene_masks_dir
-
-                        # Add scene subdirectory if applicable
-                        if scene and scene != "default" and (compartment_masks_dir / scene).exists():
-                            compartment_masks_dir = compartment_masks_dir / scene
-
-                        if not compartment_masks_dir.exists():
-                            sys.stderr.write(f"[warn] Compartment mask directory not found: {compartment_masks_dir}\n")
-                            continue
-
-                        sys.stderr.write(f"[info] Processing compartment '{compartment}' for channel C{channel_idx}\n")
-
-                        _run_cp_for_scene(
-                            scene_masks_dir=compartment_masks_dir,
-                            scene_raw_dir=scene_raw_dir,
-                            output_file=output_file,
-                            cp_config=cp_config,
-                            scene_id=scene,
-                            channel_idx=channel_idx,
-                            channel_name=channel_name,
-                            t_start=args.t_start,
-                            t_stop=args.t_stop,
+                # Resolve neighbor mask directories
+                neighbor_mask_path_str = str(params.get("cp_neighbor_mask_path", ""))
+                neighbor_mask_pattern_str = str(params.get("cp_neighbor_mask_pattern", ""))
+                neighbor_masks_dirs: dict[str, Path | None] = {}
+                if neighbor_mask_path_str:
+                    candidate = output_dir / neighbor_mask_path_str
+                    if not candidate.exists():
+                        candidate = masks_dir.parent / Path(neighbor_mask_path_str).name
+                    if candidate.exists():
+                        scene_ndir = (
+                            (candidate / scene)
+                            if (scene and scene != "default" and (candidate / scene).exists())
+                            else candidate
                         )
+                        for cs in cp_compartment_specs:
+                            neighbor_masks_dirs[cs["label"]] = scene_ndir
+
+                cp_gpu_slots_param = params.get(
+                    "cp_gpu_slots",
+                    params.get("feat_cp_gpu_slots", params.get("feat_gpu_slots", params.get("gpu_slots", 2))),
+                )
+                cp_gpu_slots = max(0, _as_int(cp_gpu_slots_param, max(1, args.gpu_slots or 1))) if use_gpu else 0
+
+                t0_cp = time.perf_counter()
+                _run_cp_parallel(
+                    compartment_specs=cp_compartment_specs,
+                    channel_specs=cp_channel_specs,
+                    raw_dir=scene_raw_dir,
+                    output_file=output_file,
+                    cp_config=cp_config,
+                    scene_id=scene,
+                    t_start=args.t_start,
+                    t_stop=args.t_stop,
+                    neighbor_masks_dirs=neighbor_masks_dirs,
+                    neighbor_mask_pattern=neighbor_mask_pattern_str,
+                    cp_gpu_slots=cp_gpu_slots,
+                    gpu_devices=getattr(args, "gpu_devices", [getattr(args, "gpu_device", 0)]),
+                    clear_gpu_between_timepoints=bool(args.free_gpu_between_tp),
+                )
+                sys.stderr.write(f"[timing] CP measurements (scene {scene}): {time.perf_counter() - t0_cp:.2f}s\n")
+                _clear_image_cache()
 
         except Exception as e:
             import logging

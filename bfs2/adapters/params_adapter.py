@@ -40,6 +40,34 @@ def _get_param(params: dict[str, str], name: str, default: Any) -> Any:
         return default
 
 
+def _parse_int_list(value: Any) -> list[int]:
+    """Parse comma-separated integer list (or iterable) into unique ordered ints."""
+    if value is None:
+        return []
+    if isinstance(value, int):
+        return [int(value)]
+    if isinstance(value, str):
+        items = [x.strip() for x in value.split(",") if x.strip()]
+    else:
+        try:
+            items = [str(x).strip() for x in value if str(x).strip()]
+        except Exception:
+            items = []
+
+    out: list[int] = []
+    seen: set[int] = set()
+    for item in items:
+        try:
+            val = int(item)
+        except Exception:
+            continue
+        if val < 0 or val in seen:
+            continue
+        seen.add(val)
+        out.append(val)
+    return out
+
+
 def params_to_preprocess_request(
     params: dict[str, str],
     input_path: Path,
@@ -72,6 +100,11 @@ def params_to_preprocess_request(
     else:
         scenes = None
 
+    gpu_device = int(_get_param(params, "gpu_device", 0))
+    gpu_devices = _parse_int_list(_get_param(params, "gpu_devices", ""))
+    if not gpu_devices:
+        gpu_devices = [gpu_device]
+
     return PreprocessRequest(
         input_path=input_path,
         output_dir=output_dir,
@@ -92,6 +125,11 @@ def params_to_preprocess_request(
         crop_percentage=int(_get_param(params, "crop_percentage", 100)),
         crop_roi_channel=int(_get_param(params, "crop_roi_channel", 0)),
         crop_use_gpu=_get_param(params, "crop_use_gpu", True),
+        # Multi-GPU scheduling
+        gpu_device=gpu_device,
+        gpu_devices=gpu_devices,
+        gpu_slots_per_device=int(_get_param(params, "gpu_slots_per_device", 1)),
+        gpu_auto_tune=_get_param(params, "gpu_auto_tune", True),
     )
 
 
@@ -126,6 +164,11 @@ def params_to_segmentation_request(
     use_3d = _get_param(params, "cellpose_3d", False)
     seg_method = "3d_flows" if use_3d else "2d_stitched"
 
+    seg_gpu_device = int(_get_param(params, "seg_gpu_device", 0))
+    seg_gpu_devices = _parse_int_list(_get_param(params, "seg_gpu_devices", ""))
+    if not seg_gpu_devices:
+        seg_gpu_devices = [seg_gpu_device]
+
     return SegmentationRequest(
         input_path=input_path,
         channel=channel,
@@ -136,10 +179,22 @@ def params_to_segmentation_request(
         cellprob_threshold=_get_param(params, "cellpose_cellprob_threshold", 0.0),
         min_size=_get_param(params, "cellpose_min_size", 100),
         use_gpu=_get_param(params, "cellpose_use_gpu", True),
+        nuclei_method=seg_method,
+        cell_method=seg_method,
         seg_method=seg_method,
         stitch_threshold=_get_param(params, "cellpose_stitch_threshold", 0.5),
         anisotropy=_get_param(params, "cellpose_anisotropy", 3.077),
         tile_overlap=_get_param(params, "cellpose_tile_overlap", 0.1),
+        # Multi-GPU scheduling
+        gpu_device=seg_gpu_device,
+        gpu_devices=seg_gpu_devices,
+        gpu_slots_per_device=int(_get_param(params, "seg_gpu_slots_per_device", 1)),
+        gpu_auto_tune=_get_param(params, "seg_gpu_auto_tune", True),
+        # Model compilation / TRT
+        use_tensorrt=_get_param(params, "seg_use_tensorrt", False),
+        compile_model=_get_param(params, "seg_compile_model", False),
+        use_bfloat16=_get_param(params, "seg_use_bfloat16", False),
+        generate_performance_report=_get_param(params, "seg_generate_performance_report", False),
     )
 
 
@@ -167,6 +222,11 @@ def params_to_tracking_request(
     TrackingRequest
         Typed tracking request
     """
+    track_gpu_device = int(_get_param(params, "track_gpu_device", 0))
+    track_gpu_devices = _parse_int_list(_get_param(params, "track_gpu_devices", ""))
+    if not track_gpu_devices:
+        track_gpu_devices = [track_gpu_device]
+
     return TrackingRequest(
         masks_dir=masks_dir,
         output_dir=output_dir,
@@ -188,6 +248,10 @@ def params_to_tracking_request(
         merge_penalty=_get_param(params, "track_merge_penalty", 20.0),
         # GPU
         use_gpu=_get_param(params, "track_use_gpu", True),
+        gpu_device=track_gpu_device,
+        gpu_devices=track_gpu_devices,
+        gpu_slots_per_device=int(_get_param(params, "track_gpu_slots_per_device", 1)),
+        gpu_auto_tune=_get_param(params, "track_gpu_auto_tune", True),
     )
 
 
@@ -222,6 +286,9 @@ def params_to_feature_request(
     measurements_str = _get_param(params, "feature_measurements", "intensity,shape,texture")
     measurements = [m.strip() for m in measurements_str.split(",") if m.strip()]
 
+    feat_gpu_devices = _parse_int_list(_get_param(params, "feat_gpu_device", "0"))
+    feat_gpu_device = feat_gpu_devices[0] if feat_gpu_devices else 0
+
     return FeatureRequest(
         masks_dir=masks_dir,
         raw_dir=raw_dir,
@@ -229,6 +296,10 @@ def params_to_feature_request(
         output_dir=output_dir,
         measurements=measurements,
         use_gpu=_get_param(params, "feature_use_gpu", True),
+        gpu_device=feat_gpu_device,
+        gpu_devices=feat_gpu_devices,
+        gpu_slots_per_device=int(_get_param(params, "feat_gpu_slots", 1)),
+        gpu_auto_tune=_get_param(params, "feat_gpu_auto_tune", True),
         output_format=_get_param(params, "feature_output_format", "parquet"),
         # Percentile settings
         percentiles=_get_param(params, "feature_percentiles", "p25,p50,p75"),
@@ -265,12 +336,28 @@ def params_to_classification_request(
     ClassificationRequest
         Typed classification request
     """
+    # Read model path from params if not provided
+    if model_path is None:
+        cls_model_file = _get_param(params, "cls_model_file", "")
+        if cls_model_file:
+            model_path = output_dir / "models" / cls_model_file
+
+    # Read annotations path from params if not provided
+    if annotations_path is None:
+        cls_annotations_file = _get_param(params, "cls_annotations_file", "")
+        if cls_annotations_file:
+            annotations_path = output_dir / "annotations" / cls_annotations_file
+
+    # cls_model_type is the new param name from the classification page;
+    # classify_type is the legacy name
+    classifier_type = _get_param(params, "cls_model_type", _get_param(params, "classify_type", "random_forest"))
+
     return ClassificationRequest(
         features_path=features_path,
         output_dir=output_dir,
         model_path=model_path,
         annotations_path=annotations_path,
-        classifier_type=_get_param(params, "classify_type", "random_forest"),
+        classifier_type=classifier_type,
         use_gpu=_get_param(params, "classify_use_gpu", True),
     )
 

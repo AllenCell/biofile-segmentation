@@ -1,11 +1,14 @@
 # uv / pip requirements for BFS2 Cellpose 3 denoising env
 # Install into current uv-managed venv with:
 #   uv pip install -r requirements-cp3.txt
+#
+# NOTE: This environment uses Python 3.10 and older package versions
+# because Cellpose 3 is not compatible with the latest dependencies.
 
 --index-url https://download.pytorch.org/whl/cu130
 --extra-index-url https://pypi.org/simple
 
-# Core scientific stack
+# Core scientific stack (compatible with CP3)
 numpy>=1.24.0
 scipy>=1.10.0
 scikit-image>=0.20.0

@@ -26,7 +26,7 @@ import asyncio
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +43,7 @@ __all__ = ["app", "create_app"]
 
 
 # Job status tracking
-class JobStatus(str, Enum):
+class JobStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     COMPLETED = "completed"
@@ -77,6 +77,10 @@ class SegmentationRequestModel(BaseModel):
     cellprob_threshold: float = 0.0
     min_size: int = 100
     use_gpu: bool = True
+    gpu_device: int = 0
+    gpu_devices: list[int] | None = None
+    gpu_slots_per_device: int = 1
+    gpu_auto_tune: bool = True
     use_3d: bool = True
 
 
@@ -89,6 +93,10 @@ class TrackingRequestModel(BaseModel):
     gap_frames: int = 2
     min_track_length: int = 3
     use_gpu: bool = True
+    gpu_device: int = 0
+    gpu_devices: list[int] | None = None
+    gpu_slots_per_device: int = 1
+    gpu_auto_tune: bool = True
 
 
 class FeatureRequestModel(BaseModel):
@@ -101,6 +109,10 @@ class FeatureRequestModel(BaseModel):
         default_factory=lambda: ["intensity", "shape", "texture"]
     )
     use_gpu: bool = True
+    gpu_device: int = 0
+    gpu_devices: list[int] | None = None
+    gpu_slots_per_device: int = 1
+    gpu_auto_tune: bool = True
     output_format: str = "parquet"
 
 
@@ -172,6 +184,10 @@ async def _run_segmentation_job(job_id: str, request: SegmentationRequestModel):
             cellprob_threshold=request.cellprob_threshold,
             min_size=request.min_size,
             use_gpu=request.use_gpu,
+            gpu_device=request.gpu_device,
+            gpu_devices=request.gpu_devices,
+            gpu_slots_per_device=request.gpu_slots_per_device,
+            gpu_auto_tune=request.gpu_auto_tune,
             use_3d=request.use_3d,
         )
 
@@ -217,6 +233,10 @@ async def _run_tracking_job(job_id: str, request: TrackingRequestModel):
             gap_frames=request.gap_frames,
             min_track_length=request.min_track_length,
             use_gpu=request.use_gpu,
+            gpu_device=request.gpu_device,
+            gpu_devices=request.gpu_devices,
+            gpu_slots_per_device=request.gpu_slots_per_device,
+            gpu_auto_tune=request.gpu_auto_tune,
         )
 
         def on_progress(stage: str, current: int, total: int, message: str = ""):
@@ -258,6 +278,10 @@ async def _run_features_job(job_id: str, request: FeatureRequestModel):
             channels=request.channels,
             measurements=request.measurements,
             use_gpu=request.use_gpu,
+            gpu_device=request.gpu_device,
+            gpu_devices=request.gpu_devices,
+            gpu_slots_per_device=request.gpu_slots_per_device,
+            gpu_auto_tune=request.gpu_auto_tune,
             output_format=request.output_format,
         )
 

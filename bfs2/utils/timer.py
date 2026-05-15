@@ -127,6 +127,10 @@ def performance_timer(
 
         log = logging.getLogger(__name__)
 
+    # Extract scene and timepoint from metadata as first-class fields
+    scene = str(metadata.pop("scene", ""))
+    timepoint = str(metadata.pop("timepoint", ""))
+
     # Record start state
     start_time = datetime.now()
     start_time_str = start_time.isoformat()
@@ -179,6 +183,10 @@ def performance_timer(
             log_parts.append(f"mem_delta={memory_mb:.2f}MB")
         if gpu_memory_mb is not None:
             log_parts.append(f"gpu_mem_delta={gpu_memory_mb:.2f}MB")
+        if scene:
+            log_parts.append(f"scene={scene}")
+        if timepoint:
+            log_parts.append(f"timepoint={timepoint}")
         if metadata:
             meta_str = ", ".join(f"{k}={v}" for k, v in metadata.items())
             log_parts.append(meta_str)
@@ -192,6 +200,8 @@ def performance_timer(
             duration_s=duration,
             start_time=start_time_str,
             end_time=end_time_str,
+            scene=scene,
+            timepoint=timepoint,
             memory_mb=memory_mb,
             gpu_memory_mb=gpu_memory_mb,
             metadata=metadata,

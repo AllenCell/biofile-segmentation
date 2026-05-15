@@ -36,8 +36,8 @@ call bfs2\Scripts\activate.bat
 
 REM Install PyTorch with CUDA first (from PyTorch index)
 echo.
-echo Installing PyTorch with CUDA 12.4...
-uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+echo Installing PyTorch with CUDA 13.x...
+uv pip install torch torchvision --index-url https://download.pytorch.org/whl/cu130
 
 REM Install CuPy for CUDA 13.x
 echo.

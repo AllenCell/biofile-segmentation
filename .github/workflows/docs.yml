@@ -64,11 +64,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build PDF (optional)
+        id: build_pdf
         continue-on-error: true
         run: python build_docs.py --pdf
 
       - name: Upload PDF artifact
-        if: success()
+        if: steps.build_pdf.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: parameter-guide-pdf

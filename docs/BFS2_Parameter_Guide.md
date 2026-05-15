@@ -1,8 +1,8 @@
 # BFS2 Parameter Guide
 ## Comprehensive Reference for Image Processing Parameters
 
-**Version:** 2.0.0
-**Last Updated:** 2025-11-01
+**Version:** 2.1.0
+**Last Updated:** 2026-03-08
 **Author:** Derek Thirstrup
 
 ---
@@ -18,9 +18,10 @@
 7. [Segmentation Parameters](#7-segmentation-parameters)
 8. [Tracking Parameters](#8-tracking-parameters)
 9. [Feature Extraction Parameters](#9-feature-extraction-parameters)
-10. [Parameter Tuning Guide](#10-parameter-tuning-guide)
-11. [Common Issues & Solutions](#11-common-issues-solutions)
-12. [Appendices](#12-appendices)
+10. [Postprocessing Parameters](#10-postprocessing-parameters)
+11. [Parameter Tuning Guide](#11-parameter-tuning-guide)
+12. [Common Issues & Solutions](#12-common-issues-solutions)
+13. [Appendices](#13-appendices)
 
 ---
 
@@ -62,16 +63,16 @@ Parameters are organized by processing stage and saved to `processing_parameters
 
 | Parameter | Stage | Importance | Typical Range |
 |-----------|-------|------------|---------------|
-| `crop_enabled` & `crop_percentage` | Load Data |  | 20-50% for testing |
-| `nuclei_channel_index` & `cyto_channel_index` | Load Data |  | Match your channels |
-| `anisotropy_ratio` | Segment |  | 1.5-5.0 (measure this!) |
-| `voxel_size_xy_um` & `voxel_size_z_um` | Load Data |  | Critical for features |
-| `seg_flow_threshold` | Segment |  | 0.2-0.6 (tune for quality) |
-| `seg_cellprob_threshold` | Segment |  | -4 to 2 (tune for quality) |
-| `blackref_enabled` | Preprocessing |  | True if camera noise visible |
-| `zatt_enabled` & `zatt_time_model` | Preprocessing |  | True for deep/long imaging |
-| `track_max_distance` | Track |  | Scale with cell speed |
-| `seg_roi_enable` | Segment |  | True for embryos/organoids |
+| `crop_enabled` & `crop_percentage` | Load Data | High | 20-50% for testing |
+| `nuclei_channel_index` & `cyto_channel_index` | Load Data | High | Match your channels |
+| `anisotropy_ratio` | Segment | Critical | 1.5-5.0 (measure this!) |
+| `voxel_size_xy_um` & `voxel_size_z_um` | Load Data | Critical | Critical for features |
+| `seg_nuclei_flow_threshold` | Segment | High | 0.2-0.6 (tune for quality) |
+| `seg_nuclei_cellprob_threshold` | Segment | High | -4 to 2 (tune for quality) |
+| `blackref_enabled` | Preprocessing | Medium | True if camera noise visible |
+| `zatt_enabled` & `zatt_time_model` | Preprocessing | Medium | True for deep/long imaging |
+| `track_search_radius` | Track | High | auto or scale with cell speed |
+| `seg_roi_enable` | Segment | High | True for embryos/organoids |
 
 ### 1.4 How to Read This Guide
 
@@ -88,6 +89,8 @@ Parameters are organized by processing stage and saved to `processing_parameters
 - Integer = Whole numbers (workers, sizes)
 - Float = Decimal numbers (thresholds, percentiles)
 - String = Text values (paths, modes)
+
+> **Note:** Parameter names in this guide match the CSV keys used in `processing_parameters.csv` and the Streamlit UI. The Python API uses slightly different names via typed dataclasses in `bfs2/config/parameter_schema.py`.
 
 ---
 
@@ -195,6 +198,29 @@ Parameters are organized by processing stage and saved to `processing_parameters
 - **Example:** 0.5 µm XY, 2.0 µm Z → anisotropy = 4.0
 - **Impact:** Incorrect anisotropy → distorted segmentation!
 
+### 2.5 Worker Configuration
+
+#### `io_workers` (int)
+- **Default:** `8`
+- **Range:** 1-32
+- **Purpose:** I/O workers for downloads/file operations
+
+#### `cpu_workers` (int)
+- **Default:** `4`
+- **Range:** 1-16
+- **Purpose:** CPU workers for black reference/z-attenuation processing
+
+#### `gpu_workers` (int)
+- **Default:** `2`
+- **Range:** 1-8
+- **Purpose:** GPU workers for denoising
+- **Note:** Each GPU worker uses significant VRAM
+
+#### `denoise_save_raw` (bool)
+- **Default:** `True`
+- **Purpose:** Save raw image data to `project/Raw` before preprocessing
+- **When to disable:** Storage-limited, re-processing previously saved data
+
 ---
 
 ## 3. Test Cropping Parameters
@@ -249,6 +275,53 @@ Test cropping uses GPU-accelerated bounding box detection to find cell-containin
 - **When to use `False`:**
   - Flat monolayers (<30 planes)
   - Don't need full Z-range for testing
+
+#### `crop_use_gpu` (bool)
+- **Default:** `True`
+- **Purpose:** Use GPU acceleration for ROI detection during crop calculation
+- **Keep `True`:** Much faster for large volumes
+
+#### `crop_roi_channel` (int)
+- **Default:** `0`
+- **Purpose:** Which channel to use for ROI detection
+- **Set to:** Channel with strongest signal (usually nuclear)
+
+#### `crop_min_component_pct` (float)
+- **Default:** `5.0`
+- **Range:** 1.0-20.0
+- **Purpose:** Minimum component size as percentage of image to consider as ROI
+- **Lower:** Detect smaller tissue regions
+- **Higher:** Ignore small debris
+
+#### `crop_remove_zero_padding` (bool)
+- **Default:** `False`
+- **Purpose:** Remove zero-padded borders from the image
+- **Set to `True`:** Images with artificial zero-padding (e.g., tiled acquisitions)
+
+#### `crop_use_specific_timepoint` (bool)
+- **Default:** `False`
+- **Purpose:** Use a specific timepoint for ROI detection instead of first frame
+
+#### `crop_timepoint` (int)
+- **Default:** `0`
+- **Purpose:** Which timepoint to use for ROI detection (if `crop_use_specific_timepoint=True`)
+
+#### `crop_threshold_mode` (str)
+- **Default:** `"Auto (robust)"`
+- **Options:** `"Auto (robust)"` | `"Percentile"` | `"Manual"`
+- **Purpose:** Method for thresholding during ROI detection
+- **Auto (robust):** Automatic Otsu-like thresholding (recommended)
+- **Percentile:** Use a percentile value (tune with `crop_threshold_percentile`)
+- **Manual:** Fixed threshold value (tune with `crop_threshold_manual`)
+
+#### `crop_threshold_percentile` (float)
+- **Default:** `97.0`
+- **Range:** 90.0-99.9
+- **Purpose:** Percentile threshold (only when `crop_threshold_mode="Percentile"`)
+
+#### `crop_threshold_manual` (float)
+- **Default:** `150.0`
+- **Purpose:** Manual intensity threshold (only when `crop_threshold_mode="Manual"`)
 
 ### 3.3 Crop Coordinates (calculated automatically)
 
@@ -798,15 +871,28 @@ Only used when `denoise_method="Constant Rescaling"`:
 
 ### 6.7 CP3 Environment Setup
 
-#### `cp3_python` (str)
-- **Default:** `""` (auto-detect)
-- **Purpose:** Path to CP3 Python executable
-- **Example:** `C:/Anaconda3/envs/cellpose3/python.exe`
+#### `cp3_env_type` (str)
+- **Default:** `"uv"`
+- **Options:** `"conda"` | `"uv"` | `"venv"` | `"direct"`
+- **Purpose:** Type of Python environment hosting Cellpose 3
+- **Options explained:**
+  - **`"uv"`**: UV-managed virtual environment (recommended, fastest)
+  - **`"conda"`**: Conda environment (use `cp3_env_name`)
+  - **`"venv"`**: Standard Python venv (use `cp3_env_path`)
+  - **`"direct"`**: Direct Python executable path (use `cp3_python`)
 
 #### `cp3_env_name` (str)
-- **Default:** `"cellpose3"`
-- **Purpose:** Conda environment name for CP3
-- **Use when:** CP3 in conda environment (recommended)
+- **Default:** `"bfs2-cp3"`
+- **Purpose:** Conda environment name for CP3 (if `cp3_env_type=conda`)
+
+#### `cp3_env_path` (str)
+- **Default:** `".venv-cp3"`
+- **Purpose:** Path to venv/uv environment (if `cp3_env_type=uv` or `venv`)
+
+#### `cp3_python` (str)
+- **Default:** `""` (auto-detect)
+- **Purpose:** Path to CP3 Python executable (if `cp3_env_type=direct`)
+- **Example:** `C:/Anaconda3/envs/cellpose3/python.exe`
 
 ---
 
@@ -882,22 +968,34 @@ Only used when `denoise_method="Constant Rescaling"`:
 | Organoid (50-150 µm) | `both` | Complex shapes |
 | Embryo (200+ µm) | `3d_flows` or `both` | Thick, continuous |
 
+#### `seg_nuclei_method` (str)
+- **Default:** `"3d_flows"`
+- **Options:** `"2d_stitched"` | `"3d_flows"`
+- **Purpose:** Segmentation method specifically for nuclei channel
+- **Note:** Allows choosing different methods per object type (nuclei vs cytoplasm)
+
+#### `seg_cell_method` (str)
+- **Default:** `"2d_stitched"`
+- **Options:** `"2d_stitched"` | `"3d_flows"`
+- **Purpose:** Segmentation method specifically for cytoplasm/cell channel
+
 #### `seg_workers` (int)
-- **Default:** `6`
+- **Default:** `4`
 - **Range:** 1-32
 - **Purpose:** Max parallel workers for segmentation
-- **Recommendations:**
-  - GPU (single): 1-2 (GPU saturates)
-  - GPU (multi): Match GPU count
-  - CPU: Match cores (4-16)
 
 #### `seg_batch_size` (int)
-- **Default:** `8`
-- **Range:** 1-32
+- **Default:** `32`
+- **Range:** 1-64
 - **Purpose:** Number of slices/crops processed together on GPU
 - **Larger batch:** Faster, more memory
 - **Smaller batch:** Slower, less memory
 - **OOM errors:** Reduce batch_size
+
+#### `seg_batch_workers` (int)
+- **Default:** `2`
+- **Range:** 1-8
+- **Purpose:** Number of worker threads for batch data loading
 
 #### `seg_downsample` (int)
 - **Default:** `2`
@@ -910,12 +1008,14 @@ Only used when `denoise_method="Constant Rescaling"`:
 - **When to use 1×:** High magnification, small cells
 - **When to use 4×:** Large cells, fast testing
 
-### 7.3 Cellpose Parameters
+### 7.3 Cellpose Parameters (Nuclei)
 
-#### `seg_flow_threshold` (float)
+These parameters control Cellpose behavior for the nuclei channel. Equivalent parameters exist for cell/cytoplasm segmentation (prefix `seg_cell_` instead of `seg_nuclei_`).
+
+#### `seg_nuclei_flow_threshold` (float)
 - **Default:** `0.4`
 - **Range:** 0.0-1.0
-- **Purpose:** Flow error threshold for cell boundary detection
+- **Purpose:** Flow error threshold for nuclei boundary detection
 - **Effect:**
   - **Lower (0.2-0.3):** More permissive, more cells merged
   - **Higher (0.5-0.6):** Stricter, more cells split
@@ -923,7 +1023,7 @@ Only used when `denoise_method="Constant Rescaling"`:
   - Over-segmentation → Increase flow_threshold
   - Under-segmentation → Decrease flow_threshold
 
-#### `seg_cellprob_threshold` (float)
+#### `seg_nuclei_cellprob_threshold` (float)
 - **Default:** `0.0`
 - **Range:** -6.0 to 6.0
 - **Purpose:** Cell probability threshold (what's considered "cell")
@@ -944,20 +1044,57 @@ Missing dim cells     → Keep same       Decrease
 False positives       → Keep same       Increase
 ```
 
-#### `seg_flow3d_smooth` (float)
+#### `seg_nuclei_flow3d_smooth_z` (float)
+- **Default:** `2.0`
+- **Range:** 0.0-5.0
+- **Purpose:** Smoothing of 3D flow fields along Z axis
+- **When to increase:** Noisy flows, Z-discontinuities
+
+#### `seg_nuclei_flow3d_smooth_xy` (float)
 - **Default:** `0.0`
 - **Range:** 0.0-5.0
-- **Purpose:** Smoothing of 3D flow fields
-- **When to increase:** Noisy flows, Z-discontinuities
-- **Typical:** 0.0-2.0
+- **Purpose:** Smoothing of 3D flow fields in XY plane
 
-#### `seg_min_size` (int)
+#### `seg_nuclei_min_size` (int)
 - **Default:** `200`
 - **Range:** 50-5000
 - **Purpose:** Minimum object size (pixels) to keep
 - **Small cells:** 100-500
 - **Large cells:** 1000-5000
 - **Removes:** Small debris, noise
+
+#### `seg_nuclei_stitch_threshold` (float)
+- **Default:** `0.3`
+- **Range:** 0.0-1.0
+- **Purpose:** IoU threshold for stitching 2D slices to 3D (only for `2d_stitched` method)
+- **Higher:** More conservative stitching (fewer false merges)
+- **Lower:** More aggressive stitching (fewer false splits)
+
+#### `seg_nuclei_normalize` (bool)
+- **Default:** `True`
+- **Purpose:** Enable Cellpose internal normalization for nuclei
+
+#### `seg_nuclei_niter` (int)
+- **Default:** `0` (auto)
+- **Range:** 0-400
+- **Purpose:** Number of flow integration iterations (0 = auto-detect based on image size)
+
+### 7.3b Cellpose Parameters (Cell/Cytoplasm)
+
+Equivalent parameters for cytoplasm segmentation:
+
+#### `seg_cell_flow_threshold` (float) — Default: `0.4`
+#### `seg_cell_cellprob_threshold` (float) — Default: `0.0`
+#### `seg_cell_flow3d_smooth_z` (float) — Default: `2.0`
+#### `seg_cell_flow3d_smooth_xy` (float) — Default: `0.0`
+#### `seg_cell_min_size` (int) — Default: `200`
+#### `seg_cell_stitch_threshold` (float) — Default: `0.3`
+#### `seg_cell_normalize` (bool) — Default: `True`
+#### `seg_cell_niter` (int) — Default: `0`
+
+Same purpose as nuclei equivalents but independently tunable for the cell channel.
+
+### 7.3c Anisotropy
 
 #### `anisotropy_ratio` (float)
 - **Default:** Auto-calculated from voxel sizes
@@ -966,6 +1103,15 @@ False positives       → Keep same       Increase
 - **Formula:** `anisotropy = voxel_size_z / voxel_size_xy`
 - **Example:** 0.5 µm XY, 2.0 µm Z → anisotropy = 4.0
 - **Impact:** Wrong anisotropy → squashed/stretched cells!
+
+#### `seg_anisotropy_override` (bool)
+- **Default:** `False`
+- **Purpose:** Override auto-calculated anisotropy ratio
+- **Set to `True`:** When metadata is incorrect or missing
+
+#### `seg_anisotropy_override_value` (float)
+- **Default:** `3.125`
+- **Purpose:** Explicit anisotropy ratio value when override enabled
 
 ### 7.4 Segmentation Modes
 
@@ -988,6 +1134,63 @@ False positives       → Keep same       Increase
 - **Why:** Cytoplasm segmentation can produce artifacts without nuclei
 - **Keep `True`:** Standard workflow
 
+### 7.4b GPU & Model Configuration
+
+#### `seg_use_gpu` (bool)
+- **Default:** `True`
+- **Purpose:** Use GPU for Cellpose segmentation
+- **Keep `True`:** 10-50× faster than CPU
+
+#### `seg_gpu_device` (int)
+- **Default:** `0`
+- **Purpose:** Primary GPU device ID
+- **Multi-GPU:** Set to specific GPU index
+
+#### `seg_gpu_devices` (str)
+- **Default:** `"0"`
+- **Purpose:** Comma-separated GPU device IDs for multi-GPU processing
+- **Example:** `"0,1"` for two GPUs, `"0,1,2,3"` for four
+
+#### `seg_gpu_slots_per_device` (int)
+- **Default:** `2`
+- **Range:** 1-4
+- **Purpose:** Number of concurrent jobs per GPU device
+- **Higher:** Better GPU utilization, more memory needed
+
+#### `seg_gpu_auto_tune` (bool)
+- **Default:** `True`
+- **Purpose:** Automatically tune GPU slots based on available VRAM
+
+#### `seg_use_tensorrt` (bool)
+- **Default:** `False`
+- **Purpose:** Enable TensorRT optimization for Cellpose inference
+- **Speedup:** ~1.5-2× faster inference
+- **Requirements:** `tensorrt` package installed (`pip install "bfs2[tensorrt]"`)
+- **Note:** First run compiles the model (slow), subsequent runs are fast
+
+#### `seg_compile_model` (bool)
+- **Default:** `False`
+- **Purpose:** Use `torch.compile` with max-autotune mode
+- **Speedup:** ~1.5× faster, no extra dependencies
+- **Note:** Compilation overhead on first run
+
+#### `seg_use_bfloat16` (bool)
+- **Default:** `True`
+- **Purpose:** Use bfloat16 model weights (matches Cellpose 4 default)
+- **Benefit:** ~5× TFLOPS vs fp32 on modern GPUs (Ampere+)
+- **Keep `True`:** Unless seeing numerical issues
+
+#### `seg_generate_performance_report` (bool)
+- **Default:** `False`
+- **Purpose:** Generate a timing report CSV after segmentation
+- **Output:** Detailed per-timepoint timing breakdown
+- **Use for:** Benchmarking, identifying bottlenecks
+
+#### `seg_skip_existing` (bool)
+- **Default:** `False`
+- **Purpose:** Skip segmentation if output masks already exist
+- **Set to `True`:** Resume interrupted runs
+
 ### 7.5 ROI Detection
 
 ROI (Region of Interest) detection automatically finds tissue/cell regions, ignoring background. Useful for:
@@ -995,8 +1198,19 @@ ROI (Region of Interest) detection automatically finds tissue/cell regions, igno
 - Organoids in media
 - Samples with large empty regions
 
+#### `seg_roi_source` (str)
+- **Default:** `"channel"`
+- **Options:** `"channel"` | `"composite"` | `"mip"`
+- **Purpose:** What image data to use for ROI detection
+- **channel:** Use a specific channel (set by `seg_roi_source_channel_index`)
+- **composite:** Use a composite of multiple channels
+
+#### `seg_roi_source_channel_index` (int)
+- **Default:** `0`
+- **Purpose:** Which channel to use for ROI detection (when `seg_roi_source="channel"`)
+
 #### `seg_roi_enable` (bool)
-- **Default:** `False`
+- **Default:** `True`
 - **Purpose:** Enable automatic ROI detection
 - **When to enable:**
   - Embryo imaging (dark exterior)
@@ -1152,6 +1366,11 @@ These parameters control image preprocessing for the 2D stitched segmentation me
 - **Purpose:** Unsharp mask radius (enhance edges)
 - **Rarely needed:** CP3 already enhances edges
 
+#### `seg_stitch_stretch_method` (str)
+- **Default:** `"percentile"`
+- **Options:** `"percentile"` | `"minmax"` | `"none"`
+- **Purpose:** Contrast stretch method for 2D stitched preprocessing
+
 #### `seg_stitch_tile_norm_blocksize` (int)
 - **Default:** `0`
 - **Range:** 0, 64, 128, 256
@@ -1163,34 +1382,95 @@ These parameters control image preprocessing for the 2D stitched segmentation me
 - **Default:** `0`
 - **Purpose:** Smoothing for tile normalization boundaries
 
+#### `seg_stitch_noise_floor_enable` (bool)
+- **Default:** `False`
+- **Purpose:** Enable noise floor subtraction for 2D stitched mode
+- **When to use:** Camera with significant dark current
+
+#### `seg_stitch_noise_floor_value` (float)
+- **Default:** `100.0`
+- **Purpose:** Noise floor intensity value to subtract
+
 ### 7.9 Preprocessing - 3D Flows Mode
 
 Similar parameters for 3D flows method (separate tuning):
 
-#### `seg_flow_enable_percentile_stretch` (bool)
-#### `seg_flow_percentile_low` (float)
-#### `seg_flow_percentile_high` (float)
-#### `seg_flow_norm3d` (bool)
-#### `seg_flow_invert` (bool)
-#### `seg_flow_smooth_radius` (int)
-#### `seg_flow_sharpen_radius` (int)
-#### `seg_flow_tile_norm_blocksize` (int)
-#### `seg_flow_tile_norm_smooth3d` (int)
+#### `seg_flow_enable_percentile_stretch` (bool) — Default: `True`
+#### `seg_flow_percentile_low` (float) — Default: `1.0`
+#### `seg_flow_percentile_high` (float) — Default: `90.0`
+#### `seg_flow_norm3d` (bool) — Default: `True`
+#### `seg_flow_invert` (bool) — Default: `False`
+#### `seg_flow_smooth_radius` (int) — Default: `0`
+#### `seg_flow_sharpen_radius` (int) — Default: `0`
+#### `seg_flow_stretch_method` (str) — Default: `"percentile"`
+#### `seg_flow_tile_norm_blocksize` (int) — Default: `0`
+#### `seg_flow_tile_norm_smooth3d` (int) — Default: `0`
+#### `seg_flow_noise_floor_enable` (bool) — Default: `False`
+#### `seg_flow_noise_floor_value` (float) — Default: `100.0`
 
 **Same purposes as 2D stitched equivalents.** Tune independently for each method.
+
+#### `seg_flow3d_smooth` (float)
+- **Default:** `2.0`
+- **Range:** 0.0-5.0
+- **Purpose:** Global 3D flow smoothing factor (applied during flow integration)
+- **When to increase:** Noisy flows, Z-discontinuities
+
+### 7.9b Per-Model Preprocessing
+
+When running both nuclei and cell segmentation, each can have independent preprocessing. The parameters follow the pattern `seg_{nuclei|cell}_{2d|3d}_{param}`:
+
+**Nuclei 2D preprocessing:**
+- `seg_nuclei_2d_stretch_method` (str) — Default: `"percentile"`
+- `seg_nuclei_2d_enable_percentile_stretch` (bool) — Default: `True`
+- `seg_nuclei_2d_percentile_low` (float) — Default: `1.0`
+- `seg_nuclei_2d_percentile_high` (float) — Default: `90.0`
+- `seg_nuclei_2d_norm3d` (bool) — Default: `True`
+- `seg_nuclei_2d_invert` (bool) — Default: `False`
+
+**Nuclei 3D preprocessing:**
+- `seg_nuclei_3d_stretch_method` (str) — Default: `"percentile"`
+- `seg_nuclei_3d_enable_percentile_stretch` (bool) — Default: `True`
+- `seg_nuclei_3d_percentile_low` (float) — Default: `1.0`
+- `seg_nuclei_3d_percentile_high` (float) — Default: `90.0`
+- `seg_nuclei_3d_norm3d` (bool) — Default: `True`
+- `seg_nuclei_3d_invert` (bool) — Default: `False`
+
+**Cell/Cytoplasm 2D preprocessing:** Same parameters with `seg_cell_2d_` prefix.
+**Cell/Cytoplasm 3D preprocessing:** Same parameters with `seg_cell_3d_` prefix.
+
+These override the global `seg_stitch_*` and `seg_flow_*` parameters when per-model settings are configured.
 
 ### 7.10 Merged Nuclei Detection
 
 Detects and re-segments cells that were incorrectly merged by initial segmentation (dividing cells, touching nuclei).
 
 #### `seg_enable_merged` (bool)
-- **Default:** `False`
+- **Default:** `True`
 - **Purpose:** Enable merged nuclei detection and re-segmentation
 - **When to enable:**
   - Dividing cells visible
   - High cell density
   - Frequent touching nuclei
 - **Trade-off:** Slower, but more accurate cell counts
+
+#### `seg_merged_threshold` (float)
+- **Default:** `0.5`
+- **Range:** 0.1-1.0
+- **Purpose:** Overall merge detection score threshold
+
+#### `seg_merged_min_volume` (int)
+- **Default:** `500`
+- **Purpose:** Minimum volume (voxels) to consider for merge detection
+
+#### `seg_merged_max_volume` (int)
+- **Default:** `100000`
+- **Purpose:** Maximum volume (voxels) for merge detection (skip very large objects)
+
+#### `seg_merged_reseg_method` (str)
+- **Default:** `"3d_flows"`
+- **Options:** `"3d_flows"` | `"2d_stitched"`
+- **Purpose:** Segmentation method to use for re-segmenting merged nuclei
 
 #### `seg_merged_volume_threshold` (float)
 - **Default:** `2.0`
@@ -1312,6 +1592,28 @@ Post-segmentation filters to remove artifacts:
 - **Default:** `True`
 - **Purpose:** Use GPU for object filtering (faster)
 
+#### `seg_relabel_mode` (str)
+- **Default:** `"sequential"`
+- **Options:** `"sequential"` | `"none"`
+- **Purpose:** How to relabel objects after filtering
+- **sequential:** Renumber labels 1, 2, 3, ... (clean output)
+- **none:** Keep original label IDs
+
+#### `seg_boundary_mode` (str)
+- **Default:** `"none"`
+- **Options:** `"none"` | `"erode"` | `"dilate"`
+- **Purpose:** Post-processing of object boundaries
+- **erode:** Shrink objects slightly (separate touching)
+- **dilate:** Expand objects slightly (fill holes)
+
+#### `seg_keep_unmatched` (bool)
+- **Default:** `True`
+- **Purpose:** Keep objects that don't match between methods (when using `both` seg method)
+
+#### `seg_ensure_sequential` (bool)
+- **Default:** `True`
+- **Purpose:** Ensure all label IDs are sequential with no gaps
+
 ### 7.13 I/O Settings
 
 #### `seg_resize_method` (str)
@@ -1339,7 +1641,51 @@ Post-segmentation filters to remove artifacts:
 - **Range:** 1-4
 - **Purpose:** Workers for async I/O
 
-### 7.14 Debug & Logging
+#### `seg_save_preprocess_crops` (bool)
+- **Default:** `False`
+- **Purpose:** Save preprocessed crop images for debugging
+- **Use for:** Verifying preprocessing is working correctly
+
+#### `seg_save_preprocess_seg_crops` (bool)
+- **Default:** `False`
+- **Purpose:** Save segmentation results on crops for debugging
+
+#### `seg_output_folder` (str)
+- **Default:** `""` (auto-generated)
+- **Purpose:** Custom output folder name for segmentation results
+
+### 7.14 Multi-Channel Input
+
+#### `seg_multichannel_input` (bool)
+- **Default:** `False`
+- **Purpose:** Enable multi-channel input for segmentation
+
+#### `seg_input_channel_handling` (str)
+- **Default:** `"select"`
+- **Options:** `"select"` | `"composite"`
+- **Purpose:** How to handle multiple channels for segmentation input
+
+#### `seg_input_channel_axis` (int)
+- **Default:** `1`
+- **Purpose:** Axis index for channel dimension in input array
+
+#### `seg_input_channel_index` (int)
+- **Default:** `1`
+- **Purpose:** Which channel index to use for segmentation (when `handling=select`)
+
+#### `seg_composite_channel_axis` (int)
+- **Default:** `1`
+- **Purpose:** Channel axis for composite mode
+
+#### `seg_nuclei_channel_index` (int)
+- **Default:** `1`
+- **Purpose:** Channel index for nuclei in the segmentation input
+
+#### `seg_cyto_channel_index` (int)
+- **Default:** `0`
+- **Purpose:** Channel index for cytoplasm in the segmentation input
+
+### 7.15 Debug & Logging
 
 #### `seg_verbose_logging` (bool)
 - **Default:** `True`
@@ -1357,50 +1703,102 @@ Post-segmentation filters to remove artifacts:
 
 ### 8.1 Overview
 
-Tracking links segmented cells across timepoints using distance-based assignment with optional gap closing and division detection.
+Tracking links segmented cells across timepoints using IoU-based bipartite matching with optional global optimization, gap closing, and cell division detection.
+
+**Algorithm:** BFS2 uses overlap-based tracking with CP-SAT global optimization, which considers multiple frames simultaneously for more robust assignments than simple frame-to-frame matching.
 
 ### 8.2 Core Parameters
 
-#### `track_max_distance` (float)
-- **Default:** `30.0`
-- **Range:** 10.0-100.0 (µm or pixels, depending on calibration)
-- **Purpose:** Maximum distance a cell can move between frames
-- **Critical:** Depends on frame rate and cell speed
-- **Formula:** `max_distance = max_cell_speed × time_interval × safety_factor`
-- **Example:**
-  - Cell speed: 0.5 µm/min
-  - Frame interval: 10 min
-  - Movement: 5 µm
-  - Recommend: 10 µm (2× safety)
+#### `track_method` (str)
+- **Default:** `"hybrid"`
+- **Options:** `"overlap"` | `"hungarian"` | `"hybrid"`
+- **Purpose:** Tracking algorithm
+- **overlap:** IoU-based overlap matching (fast, good for high frame rate)
+- **hungarian:** Hungarian algorithm with cost matrix (classic)
+- **hybrid:** Combine overlap with global optimization (recommended)
 
-#### `track_z_scale` (float)
-- **Default:** Auto from anisotropy
-- **Purpose:** Z-scaling for distance calculations
-- **Must match:** `anisotropy_ratio` from segmentation
-- **Critical:** Wrong Z-scale → incorrect distances!
+#### `track_search_radius` (str or float)
+- **Default:** `"auto"`
+- **Options:** `"auto"` or numeric value (pixels)
+- **Purpose:** Maximum search distance for linking cells between frames
+- **auto:** Automatically calculated from average cell diameter
+- **Manual:** Set in pixels (e.g., `30.0`)
 
-#### `track_min_track_length` (int)
-- **Default:** `3`
-- **Range:** 2-20
-- **Purpose:** Minimum frames a track must span to keep
-- **Larger value:** Remove transient false detections
-- **Smaller value:** Keep short-lived cells
+#### `track_physical_units` (bool)
+- **Default:** `False`
+- **Purpose:** Use physical units (µm) instead of pixels for distance parameters
 
-### 8.3 Gap Closing
+#### `track_search_radius_um` (float)
+- **Default:** `10.0`
+- **Purpose:** Search radius in µm (when `track_physical_units=True`)
+
+### 8.3 Cost Function
+
+#### `track_dist_weight_in_cost` (float)
+- **Default:** `0.03`
+- **Range:** 0.0-1.0
+- **Purpose:** Weight of distance term in the IoU cost function
+- **Higher:** Penalize distant matches more
+
+#### `track_size_weight` (float)
+- **Default:** `0.2`
+- **Range:** 0.0-1.0
+- **Purpose:** Weight of size similarity in cost function
+
+#### `track_motion_weight` (float)
+- **Default:** `0.0`
+- **Range:** 0.0-1.0
+- **Purpose:** Weight of motion prediction in cost function
+- **Higher:** Favor matches consistent with predicted motion
+
+#### `track_min_overlap_fraction` (float)
+- **Default:** `0.1`
+- **Range:** 0.0-1.0
+- **Purpose:** Minimum IoU overlap fraction to consider a match
+
+#### `track_max_jump_factor` (float)
+- **Default:** `1.8`
+- **Range:** 1.0-5.0
+- **Purpose:** Maximum displacement per frame as multiple of average cell diameter
+- **Higher:** Allow larger jumps (fast-moving cells)
+
+#### `track_max_z_step` (float)
+- **Default:** `6.0`
+- **Purpose:** Maximum Z-index change per frame (in slices)
+- **Set higher:** Fast Z-movement
+- **Set to `0`:** Disable Z constraint
+
+### 8.4 Anisotropy
+
+#### `track_anisotropy` (bool)
+- **Default:** `True`
+- **Purpose:** Enable anisotropy correction for 3D distance calculations
+- **Uses:** Z-scale derived from `voxel_z_um / voxel_xy_um`
+
+### 8.5 Gap Closing
+
+#### `track_gap_closing` (bool)
+- **Default:** `True`
+- **Purpose:** Enable gap closing (bridge temporary disappearances)
 
 #### `track_gap_frames` (int)
 - **Default:** `2`
 - **Range:** 0-10
-- **Purpose:** Max frames allowed to skip for gap closing
+- **Purpose:** Max frames a cell can disappear and still be re-linked
 - **Example:** `2` = cell can disappear for 2 frames, still linked
 
-#### `track_gap_distance` (float)
+#### `track_max_gap_distance` (float)
 - **Default:** `50.0`
-- **Purpose:** Max distance for gap closing (typically > max_distance)
+- **Purpose:** Max distance for gap closing (pixels)
+- **Typically:** 1.5-2× the search radius
 
-### 8.4 Division Detection
+#### `track_max_gap_dist_um` (float)
+- **Default:** `15.0`
+- **Purpose:** Max gap closing distance in µm (when `track_physical_units=True`)
 
-#### `track_enable_division` (bool)
+### 8.6 Cell Division (Mitosis)
+
+#### `track_allow_division` (bool)
 - **Default:** `False`
 - **Purpose:** Enable cell division detection
 - **Set to `True` when:**
@@ -1408,16 +1806,118 @@ Tracking links segmented cells across timepoints using distance-based assignment
   - Need lineage information
   - Cell proliferation analysis
 
-#### `track_division_distance` (float)
-- **Default:** `40.0`
-- **Purpose:** Max distance for mother-daughter assignment
-
-### 8.5 Post-Filtering
-
-#### `track_outlier_filter` (bool)
+#### `track_save_lineage` (bool)
 - **Default:** `False`
-- **Purpose:** Remove tracks with outlier movements
-- **Set to `True`:** Noisy tracking, jumpy trajectories
+- **Purpose:** Save lineage tree data (parent-child relationships)
+
+### 8.7 Track Filtering
+
+#### `track_min_length` (int)
+- **Default:** `3`
+- **Range:** 2-20
+- **Purpose:** Minimum frames a track must span to keep
+- **Larger value:** Remove transient false detections
+
+#### `track_max_length` (int)
+- **Default:** `0` (unlimited)
+- **Purpose:** Maximum track length (0 = no limit)
+
+#### `track_min_displacement` (float)
+- **Default:** `0.0`
+- **Purpose:** Minimum total displacement (pixels) to keep a track
+- **Set higher:** Remove stationary objects (debris)
+
+#### `track_max_displacement` (float)
+- **Default:** `0.0` (unlimited)
+- **Purpose:** Maximum total displacement (0 = no limit)
+- **Set:** To remove erroneously large jumps
+
+#### `track_start_before` (int)
+- **Default:** `0`
+- **Purpose:** Track must start before this frame to be kept (0 = no constraint)
+
+#### `track_end_after` (int)
+- **Default:** `0`
+- **Purpose:** Track must end after this frame to be kept (0 = no constraint)
+
+#### `track_max_gap_frac` (float)
+- **Default:** `0.5`
+- **Range:** 0.0-1.0
+- **Purpose:** Maximum fraction of track that can be gaps
+- **Lower:** Require more continuous tracks
+
+#### `track_remove_edge` (bool)
+- **Default:** `False`
+- **Purpose:** Remove tracks that touch the image edge
+
+#### `track_remove_incomplete` (bool)
+- **Default:** `False`
+- **Purpose:** Remove tracks that don't span the full timeseries
+
+#### `track_remove_div_artifacts` (bool)
+- **Default:** `False`
+- **Purpose:** Remove division artifacts (tracks that appear to divide incorrectly)
+
+### 8.8 GPU Configuration
+
+#### `track_use_gpu` (bool)
+- **Default:** `True`
+- **Purpose:** Use GPU for tracking computations
+
+#### `track_gpu_devices` (str)
+- **Default:** `"0"`
+- **Purpose:** Comma-separated GPU device IDs
+
+#### `track_gpu_device` (int)
+- **Default:** `0`
+- **Purpose:** Primary GPU device ID
+
+#### `track_gpu_slots_per_device` (int)
+- **Default:** `2`
+- **Purpose:** Number of concurrent GPU slots per device
+
+#### `track_gpu_auto_tune` (bool)
+- **Default:** `True`
+- **Purpose:** Automatically tune GPU slots based on available VRAM
+
+### 8.9 Parallel Processing
+
+#### `track_use_features` (bool)
+- **Default:** `False`
+- **Purpose:** Use pre-computed features for tracking cost calculation
+
+#### `track_workers` (int)
+- **Default:** `4`
+- **Range:** 1-16
+- **Purpose:** Worker threads for parallel position processing
+
+#### `track_chunk_frames` (int)
+- **Default:** `10`
+- **Purpose:** Number of frames per processing chunk
+
+#### `track_prefetch` (int)
+- **Default:** `2`
+- **Purpose:** Prefetch factor for data loading
+
+### 8.10 Output
+
+#### `track_output_format` (str)
+- **Default:** `"csv"`
+- **Options:** `"csv"` | `"parquet"`
+- **Purpose:** Output file format for tracking results
+
+#### `track_save_costs` (bool)
+- **Default:** `False`
+- **Purpose:** Save cost matrices for debugging
+- **Warning:** Can produce large files
+
+#### `track_skip_existing` (bool)
+- **Default:** `False`
+- **Purpose:** Skip tracking if output already exists
+
+#### `track_debug` (bool)
+- **Default:** `False`
+- **Purpose:** Enable debug mode with extra logging and diagnostics
 
 ---
 
@@ -1431,25 +1931,415 @@ Tracking links segmented cells across timepoints using distance-based assignment
 - **Purpose:** Convert voxel counts to physical units
 - **Impact:** All volume, area, distance features!
 
-### 9.2 Feature Categories
-
-#### `feat_morphology` (bool)
-- **Default:** `True`
-- **Features:** Volume, surface area, sphericity, etc.
-
-#### `feat_intensity` (bool)
-- **Default:** `True`
-- **Features:** Mean, median, std intensity per channel
-
-#### `feat_texture` (bool)
+#### `feat_physical_units` (bool)
 - **Default:** `False`
-- **Features:** Haralick textures (slower, advanced)
+- **Purpose:** Convert measurements to physical units (µm, µm², µm³)
+- **When `True`:** Uses voxel sizes to convert voxel counts to real dimensions
+- **When `False`:** Report in voxel/pixel units
+
+### 9.2 Input & Mask Selection
+
+#### `feat_input_source` (str)
+- **Default:** Based on preprocessing pipeline
+- **Purpose:** Select which preprocessed images to measure features from
+- **Options vary** based on which preprocessing steps were run
+
+#### `feat_masks_selected` (list)
+- **Purpose:** Which mask sets to measure (e.g., nuclei, cytoplasm, tracked)
+- **Default:** All available masks
+- **Widget:** Multi-select in UI
+
+### 9.3 GPU Basic Measurements
+
+#### `feat_gpu_basic_enabled` (bool)
+- **Default:** `True`
+- **Purpose:** Enable fast GPU-accelerated basic measurements
+
+#### `feat_basic_metrics` (list)
+- **Default:** `["voxels", "int_mean"]`
+- **Options:** `"voxels"`, `"int_mean"`, `"int_std"`, `"min"`, `"max"`, `"centroid"`, `"bbox"`
+- **Purpose:** Which basic intensity statistics to compute
+- **Widget:** Multi-select in UI
+
+#### `feat_position_metrics` (list)
+- **Default:** `["centroid"]`
+- **Options:** `"centroid"`, `"bbox"`
+- **Purpose:** Which position metrics to compute
+
+### 9.4 CellProfiler Measurements
+
+BFS2 integrates CellProfiler-compatible measurements via `cp_measure`. These provide publication-standard morphological and texture features.
+
+#### `feat_cp_enabled` (bool)
+- **Default:** `False`
+- **Purpose:** Enable CellProfiler-compatible measurements
+- **Note:** Slower than GPU basic measurements, but provides standardized features
+
+#### `cp_use_gpu` (bool)
+- **Default:** `True`
+- **Purpose:** Use GPU acceleration (CuPy) for CellProfiler measurements
+
+### 9.4a Core CellProfiler Measurements
+
+#### `cp_enable_intensity` (bool)
+- **Default:** `False`
+- **Features:** Mean, median, std, min, max, integrated intensity per object
+
+#### `cp_enable_sizeshape` (bool)
+- **Default:** `False`
+- **Features:** Area, volume, perimeter, eccentricity, solidity, extent, Euler number
+
+#### `cp_enable_texture` (bool)
+- **Default:** `False`
+- **Features:** Haralick GLCM texture features (contrast, correlation, energy, homogeneity, etc.)
+- **Note:** Computationally expensive
+
+#### `cp_enable_granularity` (bool)
+- **Default:** `False`
+- **Features:** Granular spectrum (size distribution of bright structures)
+
+#### `cp_enable_radial_distribution` (bool)
+- **Default:** `False`
+- **Features:** Radial intensity distribution from center to edge
+
+#### `cp_enable_radial_zernikes` (bool)
+- **Default:** `False`
+- **Features:** Zernike polynomial-based radial intensity distribution
+
+#### `cp_enable_zernike` (bool)
+- **Default:** `False`
+- **Features:** Zernike shape descriptors (rotation-invariant shape representation)
+
+#### `cp_enable_ferret` (bool)
+- **Default:** `False`
+- **Features:** Feret diameter (caliper diameter in all orientations)
+
+### 9.4b Colocalization Measurements
+
+Require two channels. Set `cp_intensity_channel` and `cp_second_channel`.
+
+#### `cp_enable_pearson` (bool) — Pearson correlation coefficient
+#### `cp_enable_manders` (bool) — Manders M1/M2 colocalization coefficients
+#### `cp_enable_costes` (bool) — Costes automatic threshold colocalization
+#### `cp_enable_rwc` (bool) — Rank-weighted colocalization
+
+### 9.4c Multi-Mask Measurements
+
+#### `cp_enable_overlap` (bool)
+- **Default:** `False`
+- **Features:** Object overlap metrics between mask sets
+
+#### `cp_enable_neighbors` (bool)
+- **Default:** `False`
+- **Features:** Neighbor relationships (touching objects, distances)
+
+#### `cp_neighbor_mask` (str)
+- **Default:** `"tracked"`
+- **Purpose:** Which mask to use for neighbor detection
+
+#### `cp_neighbor_distance_method` (str)
+- **Default:** `"centroid"`
+- **Options:** `"centroid"` | `"border"`
+- **Purpose:** How to measure distance between neighbors
+
+#### `cp_neighbor_distance` (float)
+- **Default:** `50.0`
+- **Purpose:** Maximum distance (pixels) to consider as neighbor
+
+### 9.5 CellProfiler Channel Configuration
+
+#### `cp_intensity_channel` (int)
+- **Default:** `0`
+- **Purpose:** Primary channel for intensity measurements
+
+#### `cp_second_channel` (int)
+- **Default:** `1`
+- **Purpose:** Second channel for colocalization measurements
+
+### 9.6 CellProfiler Advanced Parameters
+
+#### `cp_texture_scales` (str)
+- **Default:** `"3"`
+- **Purpose:** Distance scales for texture computation (comma-separated)
+- **Example:** `"3,5,10"` for multi-scale texture
+
+#### `cp_texture_gray_levels` (int)
+- **Default:** `256`
+- **Purpose:** Gray level quantization for GLCM
+
+#### `cp_granularity_subsample` (float)
+- **Default:** `0.25`
+- **Range:** 0.1-1.0
+- **Purpose:** Subsampling factor for granularity computation (faster at lower values)
+
+#### `cp_granularity_element_size` (int)
+- **Default:** `10`
+- **Purpose:** Structuring element radius for granularity
+
+#### `cp_granularity_spectrum_length` (int)
+- **Default:** `16`
+- **Purpose:** Number of bins in granularity spectrum
+
+#### `cp_zernike_degree` (int)
+- **Default:** `9`
+- **Range:** 1-20
+- **Purpose:** Maximum Zernike polynomial degree
+
+#### `cp_radial_bin_count` (int)
+- **Default:** `4`
+- **Range:** 2-10
+- **Purpose:** Number of radial bins for distribution
+
+#### `cp_radial_scaled` (bool)
+- **Default:** `True`
+- **Purpose:** Scale bins to object size (True) or use fixed pixel radius (False)
+
+#### `cp_sizeshape_advanced` (bool)
+- **Default:** `True`
+- **Purpose:** Calculate advanced moment-based shape features
+
+#### `cp_sizeshape_new_features` (bool)
+- **Default:** `True`
+- **Purpose:** Include non-standard features from cp_measure
+
+#### `cp_coloc_threshold` (int)
+- **Default:** `15`
+- **Purpose:** Threshold percentile for colocalization analysis
+
+### 9.7 Channel Configuration
+
+#### `feat_channels` (str)
+- **Default:** `"0"`
+- **Purpose:** Channels to measure features from
+- **Example:** `"0"` for single channel, `"0,1"` for two channels
+
+#### `feat_all_channels` (bool)
+- **Default:** `False`
+- **Purpose:** Extract features from all available channels
+
+#### `feat_normalize_channel` (bool)
+- **Default:** `False`
+- **Purpose:** Normalize intensity per channel before measurement
+
+#### `feat_channel_prefix` (bool)
+- **Default:** `True`
+- **Purpose:** Include channel name prefix in feature column names
+
+### 9.8 Timepoint Configuration
+
+#### `feat_all_timepoints` (bool)
+- **Default:** `True`
+- **Purpose:** Process all timepoints
+
+#### `feat_start_tp` (int)
+- **Default:** `1`
+- **Purpose:** Start timepoint (when `feat_all_timepoints=False`)
+
+#### `feat_end_tp` (int)
+- **Default:** `1`
+- **Purpose:** End timepoint (when `feat_all_timepoints=False`)
+
+#### `feat_tp_step` (int)
+- **Default:** `1`
+- **Purpose:** Timepoint step size (e.g., `2` = every other frame)
+
+### 9.9 Output Configuration
+
+#### `feat_output_format` (str)
+- **Default:** `"csv"`
+- **Options:** `"csv"` | `"parquet"`
+- **Purpose:** Output file format
+
+#### `feat_output_csv_compression` (str)
+- **Default:** `"none"`
+- **Options:** `"none"` | `"gzip"` | `"bz2"`
+- **Purpose:** Compression for CSV output
+
+#### `feat_split_tp` (bool)
+- **Default:** `False`
+- **Purpose:** Write separate output file per timepoint
+
+#### `feat_include_meta` (bool)
+- **Default:** `True`
+- **Purpose:** Include metadata columns (timepoint, scene, etc.)
+
+#### `feat_output_add_timestamp` (bool)
+- **Default:** `False`
+- **Purpose:** Add timestamp to output filename (prevents overwriting)
+
+### 9.10 GPU Configuration
+
+#### `feature_use_gpu` (bool)
+- **Default:** `True`
+- **Purpose:** Use GPU for feature computation
+
+#### `feat_gpu_device` (list)
+- **Default:** `[0]`
+- **Purpose:** GPU device IDs to use (multi-select in UI)
+
+#### `feat_gpu_batch_size` (int)
+- **Default:** `1000`
+- **Purpose:** Number of objects per GPU batch
+
+#### `feat_clear_cache` (bool)
+- **Default:** `False`
+- **Purpose:** Clear GPU cache between timepoints (reduces OOM risk)
+
+#### `feat_gpu_slots` (int)
+- **Default:** `4`
+- **Purpose:** Max concurrent GPU operations per device
+
+#### `feat_gpu_auto_tune` (bool)
+- **Default:** `True`
+- **Purpose:** Automatically tune GPU slots based on available VRAM
+
+### 9.11 Parallel Processing & Memory
+
+#### `feat_io_workers` (int)
+- **Default:** `4`
+- **Range:** 1-16
+- **Purpose:** I/O worker threads for loading images and masks
+
+#### `feat_compute_workers` (int)
+- **Default:** `4`
+- **Range:** 1-16
+- **Purpose:** Compute worker threads
+
+#### `feat_chunk_size` (int)
+- **Default:** `500`
+- **Purpose:** Number of objects to process per chunk
+
+#### `feat_prefetch` (int)
+- **Default:** `2`
+- **Purpose:** Prefetch queue size for data loading
+
+#### `feat_memory_limit` (float)
+- **Default:** `0.0` (auto-detect)
+- **Range:** 0-256 GB
+- **Purpose:** Maximum memory usage in GB (0 = auto-detect based on system)
+
+### 9.12 Compartment Encoding
+
+#### `feat_compartment_encoding` (str)
+- **Default:** `"label"`
+- **Options:** `"label"` | `"binary"`
+- **Purpose:** How to encode compartment (mask) information in features
+
+### 9.13 Control Flags
+
+#### `feat_skip_existing` (bool)
+- **Default:** `False`
+- **Purpose:** Skip feature extraction if output already exists
+
+#### `feat_debug` (bool)
+- **Default:** `False`
+- **Purpose:** Enable debug mode with extra logging
 
 ---
 
-## 10. Parameter Tuning Guide
+## 10. Postprocessing Parameters
 
-### 10.1 By Sample Type
+### 10.1 Overview
+
+Postprocessing converts TIFF outputs to OME-Zarr format and optionally copies results to network storage with manifest files. This stage is useful for:
+- Converting to cloud-friendly chunked format (OME-Zarr)
+- Copying results to shared network drives
+- Generating manifest files for downstream analysis tools
+
+### 10.2 OME-Zarr Conversion
+
+#### `pp_enabled` (bool)
+- **Default:** `False`
+- **Purpose:** Enable postprocessing stage
+
+#### `post_xy_chunk` (int)
+- **Default:** `1024`
+- **Range:** 256-2048
+- **Purpose:** XY chunk size for Zarr output
+- **Larger:** Better for sequential reads, fewer chunks
+- **Smaller:** Better for random access
+
+#### `post_z_chunk` (int)
+- **Default:** `64`
+- **Range:** 16-128
+- **Purpose:** Z chunk size for Zarr output
+
+#### `post_clevel` (int)
+- **Default:** `1`
+- **Range:** 1-9
+- **Purpose:** Compression level (higher = smaller files, slower writes)
+
+#### `post_threads` (int)
+- **Default:** `8`
+- **Range:** 1-16
+- **Purpose:** Threads per worker for compression
+
+#### `post_workers` (int)
+- **Default:** `8`
+- **Range:** 1-16
+- **Purpose:** Parallel workers for conversion
+
+#### `post_zarr_format` (str)
+- **Default:** `"ome-zarr"`
+- **Options:** `"ome-zarr"` | `"zarr"`
+- **Purpose:** Output Zarr format variant
+
+#### `post_output_dir_name` (str)
+- **Default:** `"ZarrOut"`
+- **Purpose:** Output directory name within project
+
+#### `post_overwrite` (bool)
+- **Default:** `False`
+- **Purpose:** Overwrite existing Zarr outputs
+
+### 10.3 Folder Selection
+
+#### `pp_include_images` (bool)
+- **Default:** `True`
+- **Purpose:** Include image TIFF folders in conversion
+
+#### `pp_include_masks` (bool)
+- **Default:** `True`
+- **Purpose:** Include mask TIFF folders in conversion
+
+#### `pp_channel_pattern` (str)
+- **Default:** `"_C(\\d+)_"`
+- **Purpose:** Regex pattern to extract channel index from TIFF filenames
+
+#### `pp_time_pattern` (str)
+- **Default:** `"_T(\\d+)"`
+- **Purpose:** Regex pattern to extract timepoint from TIFF filenames
+
+### 10.4 Network Destination
+
+#### `post_network_base` (str)
+- **Default:** `""` (disabled)
+- **Purpose:** Network base path for copying Zarr files (UNC path)
+- **Example:** `\\\\server\\share\\microscopy\\`
+
+#### `post_manifest_output` (str)
+- **Default:** `""`
+- **Purpose:** Path for manifest file output
+
+#### `post_copy_workers` (int)
+- **Default:** `8`
+- **Range:** 1-16
+- **Purpose:** Parallel workers for network copy
+
+#### `post_manifest_format` (str)
+- **Default:** `"yaml"`
+- **Options:** `"yaml"` | `"csv"`
+- **Purpose:** Manifest file format
+
+#### `post_manifest_name` (str)
+- **Default:** `""`
+- **Purpose:** Short descriptor for the manifest (included in filename)
+
+---
+
+## 11. Parameter Tuning Guide
+
+### 11.1 By Sample Type
 
 #### Tall Spheroids (300+ Z-planes)
 
@@ -1505,7 +2395,7 @@ seg_roi_percentile_value: 97    # High - only tissue
 seg_cellprob_threshold: -2.0    # Lower - detect dim cells
 ```
 
-### 10.2 By Imaging Quality
+### 11.2 By Imaging Quality
 
 #### Low SNR
 
@@ -1536,7 +2426,7 @@ seg_flow_threshold: 0.5         # Higher - less merging
 seg_cellprob_threshold: 0.0     # Standard
 ```
 
-### 10.3 By Performance Needs
+### 11.3 By Performance Needs
 
 #### Fast Testing
 
@@ -1579,7 +2469,7 @@ seg_verbose_logging: True
 
 ---
 
-## 11. Common Issues & Solutions
+## 12. Common Issues & Solutions
 
 ### Over-segmentation (too many cells)
 
@@ -1657,11 +2547,11 @@ seg_verbose_logging: True
 
 ---
 
-## 12. Appendices
+## 13. Appendices
 
-### 12.A Parameter Quick Reference
+### 13.A Parameter Quick Reference
 
-**Load Data (7 parameters)**
+**Load Data (11 parameters)**
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
 | `raw` | `""` | File path |
@@ -1671,13 +2561,21 @@ seg_verbose_logging: True
 | `nuclei_channel_index` | `0` | 0-10 |
 | `cyto_channel_index` | `1` | 0-10 |
 | `voxel_size_xy_um`, `voxel_size_z_um` | Auto | 0.1-10.0 µm |
+| `io_workers` | `8` | 1-32 |
+| `cpu_workers` | `4` | 1-16 |
+| `gpu_workers` | `2` | 1-8 |
+| `denoise_save_raw` | `True` | Boolean |
 
-**Crop (9 parameters)**
+**Crop (14 parameters)**
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
 | `crop_enabled` | `False` | Boolean |
 | `crop_percentage` | `20` | 10-50% |
 | `crop_xy_only` | `True` | Boolean |
+| `crop_use_gpu` | `True` | Boolean |
+| `crop_roi_channel` | `0` | 0-10 |
+| `crop_min_component_pct` | `5.0` | 1.0-20.0 |
+| `crop_threshold_mode` | `"Auto (robust)"` | `Auto`, `Percentile`, `Manual` |
 | `crop_[z/y/x]_min/max` | Auto | Calculated |
 
 **Black Reference (13 parameters)**
@@ -1703,7 +2601,7 @@ seg_verbose_logging: True
 | `zatt_boost_only_t` | `True` | Boolean |
 | `zatt_target_percentile` | `60.0` | 50.0-90.0 |
 
-**Denoise (16 parameters)**
+**Denoise (19 parameters)**
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
 | `denoise_enabled` | `True` | Boolean |
@@ -1714,19 +2612,50 @@ seg_verbose_logging: True
 | `denoise_black_offset` | `100` | 0-500 (auto 0 if BR) |
 | `denoise_max_workers` | `4` | 1-16 |
 | `denoise_channels` | `"0"` | `"0"`, `"0,1"`, `"all"` |
+| `cp3_env_type` | `"uv"` | `conda`, `uv`, `venv`, `direct` |
+| `cp3_env_name` | `"bfs2-cp3"` | Conda env name |
+| `cp3_env_path` | `".venv-cp3"` | venv/uv path |
 
-**Segmentation (60+ parameters - see Section 7)**
+**Segmentation (100+ parameters - see Section 7)**
 
-**Tracking (10 parameters)**
+**Tracking (35+ parameters)**
 | Parameter | Default | Range/Options |
 |-----------|---------|---------------|
-| `track_max_distance` | `30.0` | 10.0-100.0 |
-| `track_z_scale` | Auto | Match anisotropy |
-| `track_min_track_length` | `3` | 2-20 |
+| `track_method` | `"hybrid"` | `overlap`, `hungarian`, `hybrid` |
+| `track_search_radius` | `"auto"` | `auto` or numeric |
+| `track_dist_weight_in_cost` | `0.03` | 0.0-1.0 |
+| `track_max_jump_factor` | `1.8` | 1.0-5.0 |
 | `track_gap_frames` | `2` | 0-10 |
-| `track_enable_division` | `False` | Boolean |
+| `track_allow_division` | `False` | Boolean |
+| `track_min_length` | `3` | 2-20 |
+| `track_workers` | `4` | 1-16 |
+| `track_output_format` | `"csv"` | `csv`, `parquet` |
 
-### 12.B File Format Specifications
+**Feature Extraction (45+ parameters)**
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| `feat_gpu_basic_enabled` | `True` | Boolean |
+| `feat_cp_enabled` | `False` | Boolean |
+| `cp_enable_intensity` | `False` | Boolean |
+| `cp_enable_sizeshape` | `False` | Boolean |
+| `cp_enable_texture` | `False` | Boolean |
+| `feat_output_format` | `"csv"` | `csv`, `parquet` |
+| `feat_io_workers` | `4` | 1-16 |
+| `feat_compute_workers` | `4` | 1-16 |
+
+**Postprocessing (17 parameters)**
+| Parameter | Default | Range/Options |
+|-----------|---------|---------------|
+| `pp_enabled` | `False` | Boolean |
+| `post_xy_chunk` | `1024` | 256-2048 |
+| `post_z_chunk` | `64` | 16-128 |
+| `post_clevel` | `1` | 1-9 |
+| `post_workers` | `8` | 1-16 |
+| `post_zarr_format` | `"ome-zarr"` | `ome-zarr`, `zarr` |
+| `post_network_base` | `""` | UNC path |
+| `post_manifest_format` | `"yaml"` | `yaml`, `csv` |
+
+### 13.B File Format Specifications
 
 **Supported input formats:**
 - **ND2** (Nikon): Multi-scene, multi-channel, timeseries
@@ -1736,11 +2665,13 @@ seg_verbose_logging: True
 
 **Output formats:**
 - Segmentation masks: 16-bit TIFF (labels as integers)
-- Features: CSV tables
-- Tracking: CSV with track IDs
+- Features: CSV or Parquet tables
+- Tracking: CSV or Parquet with track IDs
 - QC plots: PDF
+- Postprocessing: OME-Zarr (chunked, compressed)
+- Manifests: YAML or CSV
 
-### 12.C Computational Requirements
+### 13.C Computational Requirements
 
 **Minimum:**
 - CPU: 4 cores, 16 GB RAM
@@ -1760,13 +2691,15 @@ seg_verbose_logging: True
 | Track | 10 min | 10 min |
 | Features | 20 min | 20 min |
 
-### 12.D Glossary
+### 13.D Glossary
 
 - **Anisotropy:** Ratio of Z-step to XY pixel size
 - **Black Reference (BR):** Camera fixed pattern noise image
 - **Cellpose:** Deep learning segmentation algorithm (BFS2 uses Cellpose 4)
 - **CP-SAM (cpsam):** Cellpose 4 generalist model based on Segment Anything Model - works for both nuclei and cytoplasm
 - **Flow threshold:** Cellpose parameter controlling cell boundaries
+- **IoU:** Intersection over Union - overlap metric for tracking
+- **OME-Zarr:** Open Microscopy Environment chunked array format for cloud-friendly storage
 - **Photobleaching:** Fluorophore degradation over time
 - **ROI:** Region of Interest (tissue-containing region)
 - **Z-attenuation:** Depth-dependent signal loss
@@ -1776,8 +2709,8 @@ seg_verbose_logging: True
 
 ## Document Information
 
-**Version:** 2.0.0
-**Document Date:** 2025-11-01
+**Version:** 2.1.0
+**Document Date:** 2026-03-08
 **Software:** BFS2 (Bioimage Feature Suite 2)
 **Contact:** See repository documentation for support
 

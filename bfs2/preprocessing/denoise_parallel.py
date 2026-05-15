@@ -1,15 +1,13 @@
 """
-Parallel denoising wrapper for CP3.
+CP3 denoising wrapper with multi-GPU support.
 
-The original CP3 runner processes sequentially (for ch, for t_idx).
-This module parallelizes processing of (channel, timepoint) combinations
-using concurrent.futures.ThreadPoolExecutor.
+Spawns a single subprocess that loads one model per GPU and round-robins
+timepoints across them. Threaded I/O workers keep all GPUs fed.
 """
 
 import logging
 import re
 import subprocess
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +37,7 @@ def get_available_channels_from_tiff_dir(tiff_dir: Path) -> set[int]:
         return set()
 
     channels_found = set()
-    pattern = re.compile(r'_C(\d+)_T\d+\.tif', re.IGNORECASE)
+    pattern = re.compile(r"_C(\d+)_T\d+\.tif", re.IGNORECASE)
 
     for tiff_file in tiff_dir.glob("*.tif"):
         match = pattern.search(tiff_file.name)
@@ -48,9 +46,11 @@ def get_available_channels_from_tiff_dir(tiff_dir: Path) -> set[int]:
 
     return channels_found
 
+
 # Try to import bioio for metadata extraction
 try:
     from bioio import BioImage
+
     BIOIO_AVAILABLE = True
 except ImportError:
     BIOIO_AVAILABLE = False
@@ -79,15 +79,15 @@ def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, sc
 
         # Check if scene is already in the directory name (e.g., "filename_S0")
         # If so, don't add scene suffix again
-        if re.search(r'_S\d+$', raw_stem):
+        if re.search(r"_S\d+$", raw_stem):
             scene_suffix = ""
         else:
             scene_suffix = f"_S{scene_idx}" if scene_idx is not None else ""
     else:
         # For raw files, use file stem and strip extension suffixes like .ome
         raw_stem = path.stem
-        while '.' in raw_stem:
-            raw_stem, _ = raw_stem.rsplit('.', 1)
+        while "." in raw_stem:
+            raw_stem, _ = raw_stem.rsplit(".", 1)
         scene_suffix = f"_S{scene_idx}" if scene_idx is not None else ""
 
     return f"{raw_stem}{scene_suffix}_C{channel}_T{timepoint:04d}.tif"
@@ -111,12 +111,22 @@ def denoise_all_channels_task(
     cp3_python: str | None = None,
     cp3_env_name: str = "bfs2-cp3",
     threaded_workers: int = 4,
+    file_workers: int = 4,
+    gpu_device: str | None = None,
+    gpu_slots: int = 1,
+    compression: str = "zstd",
+    max_inflight: int = 0,
+    tp_stride: int = 1,
+    tp_offset: int = 0,
+    task_id: str = "all_channels",
+    output_callback=None,
 ) -> tuple[int, str, int]:
     """
     Denoise ALL channels and ALL timepoints in a SINGLE subprocess.
 
-    This is the most memory-efficient mode: loads the DenoiseModel once
-    and reuses it for all channels and timepoints.
+    Loads the DenoiseModel once per GPU and reuses for all channels/timepoints.
+    When gpu_device specifies multiple GPUs (e.g. "0,1"), the runner loads one
+    model per GPU and round-robins timepoints for parallel inference.
 
     Parameters
     ----------
@@ -150,50 +160,90 @@ def denoise_all_channels_task(
         Path to CP3 Python executable
     cp3_env_name : str
         CP3 conda environment name
+    gpu_device : str, optional
+        Comma-separated GPU device IDs (e.g. "0,1"). Loads one model per GPU.
 
     Returns
     -------
     tuple[int, str, int]
         (exit_code, message, num_timepoints_processed)
     """
-    task_id = "all_channels"
-    num_timepoints = (tp_end - tp_start + 1) * len(channels)
+    if tp_stride < 1:
+        tp_stride = 1
+    tp_offset = int(tp_offset)
+    timepoints_for_task = [tp for tp in range(tp_start, tp_end + 1) if ((tp - 1 - tp_offset) % tp_stride == 0)]
+    num_timepoints = len(timepoints_for_task) * len(channels)
     channels_str = ",".join(str(ch) for ch in channels)
 
     runner_script = Path(__file__).parent / "denoise_cp3_runner.py"
 
     base_args = [
-        "--raw", str(raw_path),
-        "--out", str(output_dir),
-        "--channels", channels_str,  # ALL channels in one call
-        "--max_workers", str(threaded_workers),  # Enable threaded workers inside subprocess
-        "--file_workers", "2",
-        "--black_offset", str(black_offset),
-        "--eval_mode", eval_mode,
-        "--tp_start", str(tp_start),
-        "--tp_end", str(tp_end),
+        "--raw",
+        str(raw_path),
+        "--out",
+        str(output_dir),
+        "--channels",
+        channels_str,  # ALL channels in one call
+        "--max_workers",
+        str(threaded_workers),  # Enable threaded workers inside subprocess
+        "--file_workers",
+        str(file_workers),
+        "--black_offset",
+        str(black_offset),
+        "--eval_mode",
+        eval_mode,
+        "--tp_start",
+        str(tp_start),
+        "--tp_end",
+        str(tp_end),
+        "--tp_stride",
+        str(tp_stride),
+        "--tp_offset",
+        str(tp_offset),
         "--threaded",  # Enable multithreaded mode with shared model
+        "--compression",
+        str(compression),
     ]
+
+    # Pass GPU device IDs to the runner for multi-GPU model loading.
+    # Each GPU gets gpu_slots model instances for concurrent inference.
+    if gpu_device is not None:
+        base_args.extend(["--device", str(gpu_device)])
+    if gpu_slots > 1:
+        base_args.extend(["--gpu_slots", str(gpu_slots)])
 
     if save_raw:
         base_args.append("--save_raw")
+    if max_inflight and int(max_inflight) > 0:
+        base_args.extend(["--max_inflight", str(int(max_inflight))])
 
     if mode == "constant":
         base_args.extend(["--mode", "constant"])
         # Add per-channel parameters
         for ch, (raw_max, out_min, out_max) in channel_params.items():
-            base_args.extend([
-                f"--ch{ch}_raw_max", str(raw_max or 2000),
-                f"--ch{ch}_out_min", str(out_min or 0),
-                f"--ch{ch}_out_max", str(out_max or 65535),
-            ])
+            base_args.extend(
+                [
+                    f"--ch{ch}_raw_max",
+                    str(raw_max or 2000),
+                    f"--ch{ch}_out_min",
+                    str(out_min or 0),
+                    f"--ch{ch}_out_max",
+                    str(out_max or 65535),
+                ]
+            )
     else:
-        base_args.extend([
-            "--mode", "dynamic",
-            "--norm", norm,
-            "--p_low", str(p_low),
-            "--p_high", str(p_high),
-        ])
+        base_args.extend(
+            [
+                "--mode",
+                "dynamic",
+                "--norm",
+                norm,
+                "--p_low",
+                str(p_low),
+                "--p_high",
+                str(p_high),
+            ]
+        )
 
     if scene_idx is not None:
         base_args.extend(["--scene", str(scene_idx)])
@@ -204,299 +254,191 @@ def denoise_all_channels_task(
     else:
         cmd = ["conda", "run", "-n", cp3_env_name, "python", str(runner_script)] + base_args
 
-    logger.info(f"[{task_id}] Running SINGLE subprocess with {threaded_workers} threaded workers for {len(channels)} channels, {tp_end - tp_start + 1} timepoints")
-    logger.info(f"[{task_id}] Channels: {channels_str}, Timepoints: T{tp_start:04d}-T{tp_end:04d}")
-    logger.info(f"[{task_id}] This loads the model ONCE and uses {threaded_workers} threads for parallel I/O with GPU inference")
-    print(f"[{task_id}] Processing {len(channels)} channels x {tp_end - tp_start + 1} timepoints with {threaded_workers} threaded workers", flush=True)
+    logger.info(
+        f"[{task_id}] Running SINGLE subprocess with {threaded_workers} threaded workers for {len(channels)} channels, {len(timepoints_for_task)} sharded timepoints"
+    )
+    logger.info(
+        f"[{task_id}] Channels: {channels_str}, Timepoints: T{tp_start:04d}-T{tp_end:04d}, "
+        f"shard stride={tp_stride} offset={tp_offset}"
+    )
+    logger.info(
+        f"[{task_id}] This loads the model ONCE and uses {threaded_workers} threads for parallel I/O with GPU inference"
+    )
+    print(
+        f"[{task_id}] Processing {len(channels)} channels x {len(timepoints_for_task)} sharded timepoints with {threaded_workers} threaded workers",
+        flush=True,
+    )
 
     try:
         if not runner_script.exists():
             logger.error(f"[{task_id}] Runner script not found: {runner_script}")
             return 1, f"[X] Runner script not found: {runner_script}", 0
 
+        import os
         import platform
+
         use_shell = platform.system() == "Windows" and cmd[0] == "conda"
 
         # Generous timeout: 30 seconds per timepoint per channel
         timeout_seconds = max(600, num_timepoints * 30)
 
+        # Build a CLEAN environment for the CP3 subprocess.
+        # CRITICAL: The parent process (bfs2 env) has PATH entries with its
+        # own CUDA/PyTorch DLLs. On Windows, even with cp3 paths first,
+        # DLL loading can pick up conflicting libraries from bfs2 entries
+        # deeper in PATH, causing ACCESS_VIOLATION (0xC0000005) segfaults
+        # on the very first CUDA operation.
+        # Fix: REMOVE all other conda env paths from PATH, keeping only
+        # cp3 env paths and essential system paths.
+        env = os.environ.copy()
+        if cp3_python and platform.system() == "Windows":
+            cp3_env_dir = str(Path(cp3_python).parent)
+            cp3_env_dir_lower = cp3_env_dir.lower()
+
+            # Build cp3 env paths
+            cp3_paths = [
+                cp3_env_dir,
+                str(Path(cp3_env_dir) / "Library" / "bin"),
+                str(Path(cp3_env_dir) / "Scripts"),
+                str(Path(cp3_env_dir) / "Library" / "mingw-w64" / "bin"),
+            ]
+
+            # Filter PATH: keep cp3 paths + system paths, REMOVE other conda envs
+            existing_parts = env.get("PATH", "").split(";")
+            filtered_parts = []
+            for p in existing_parts:
+                p_lower = p.lower().strip()
+                if not p_lower:
+                    continue
+                # Keep if it's a cp3 env path
+                if cp3_env_dir_lower in p_lower:
+                    filtered_parts.append(p)
+                # Remove if it's ANY other conda env path (bfs2, base, etc.)
+                elif ".conda" in p_lower and "envs" in p_lower:
+                    continue
+                elif "miniconda3" in p_lower or "anaconda3" in p_lower:
+                    continue
+                else:
+                    # Keep system paths (Windows, NVIDIA, etc.)
+                    filtered_parts.append(p)
+
+            # Prepend cp3 paths (deduplicating)
+            clean_path_parts = cp3_paths.copy()
+            for p in filtered_parts:
+                if p not in clean_path_parts:
+                    clean_path_parts.append(p)
+
+            env["PATH"] = ";".join(clean_path_parts)
+            env["CONDA_PREFIX"] = cp3_env_dir
+            # Clean up stale conda stack vars that point to bfs2 env
+            env["CONDA_DEFAULT_ENV"] = "cp3_3.13"
+            for key in list(env.keys()):
+                if key.startswith("CONDA_PREFIX_"):
+                    del env[key]
+            env["CONDA_SHLVL"] = "1"
+        if "CUDA_VISIBLE_DEVICES" in env:
+            del env["CUDA_VISIBLE_DEVICES"]
+
+        # Workaround for Blackwell GPU + CUDA 13.0: force eager module loading.
+        # Lazy loading (default on CUDA 13.1+) can segfault on new architectures.
+        env["CUDA_MODULE_LOADING"] = "EAGER"
+        # Disable CUDA cache to avoid stale PTX compilations for new SM
+        env["CUDA_CACHE_DISABLE"] = "1"
+        # Remove system CUDA_PATH to prevent runtime from loading mismatched toolkit
+        for key in list(env.keys()):
+            if key.startswith("CUDA_PATH"):
+                del env[key]
+
+        # Use Popen for real-time progress streaming to the UI callback.
         if use_shell:
-            cmd_str = subprocess.list2cmdline(cmd)
-            result = subprocess.run(
-                cmd_str,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-                shell=True
-            )
+            popen_kwargs = {"args": subprocess.list2cmdline(cmd), "shell": True}
         else:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds
-            )
+            popen_kwargs = {"args": cmd, "shell": False}
 
-        if result.stdout:
-            logger.debug(f"[{task_id}] STDOUT:\n{result.stdout[-2000:]}")
-        if result.stderr:
-            logger.debug(f"[{task_id}] STDERR:\n{result.stderr[-500:]}")
+        import time as _time
 
-        if result.returncode != 0:
-            error_msg = result.stderr if result.stderr else result.stdout
-            logger.error(f"[{task_id}] Subprocess failed with code {result.returncode}")
-            return 1, f"[X] Subprocess failed (exit code {result.returncode}): {error_msg[:200]}", 0
+        stdout_lines = []
+        proc = subprocess.Popen(
+            **popen_kwargs,
+            stdout=subprocess.PIPE,
+            # Merge stderr into stdout so the child can never block on a full
+            # stderr pipe while parent is reading only stdout.
+            stderr=subprocess.STDOUT,
+            text=True,
+            env=env,
+            bufsize=1,  # Line-buffered
+        )
+
+        try:
+            # Stream stdout line by line for real-time progress
+            start_time = _time.time()
+            while True:
+                line = proc.stdout.readline()
+                if not line and proc.poll() is not None:
+                    break
+                if line:
+                    line = line.rstrip("\n")
+                    stdout_lines.append(line)
+                    logger.info(f"[{task_id}] {line}")
+                    # Forward progress lines to UI callback
+                    if output_callback and "[Progress]" in line:
+                        output_callback(line)
+                    elif output_callback and "[CP3 Runner]" in line and "Model" not in line:
+                        output_callback(line)
+
+                # Check timeout
+                if _time.time() - start_time > timeout_seconds:
+                    proc.kill()
+                    return 1, f"[X] Timeout after {timeout_seconds}s", 0
+
+            returncode = proc.returncode
+        finally:
+            proc.stdout.close()
+
+        if returncode != 0:
+            all_output = "\n".join(stdout_lines[-40:])
+            logger.error(f"[{task_id}] Subprocess failed with code {returncode}")
+            logger.error(f"[{task_id}] Last output: {all_output[-2000:]}")
+            return 1, f"[X] Subprocess failed (exit code {returncode}): {all_output[-500:]}", 0
 
         # Verify output files
         output_dir_path = Path(output_dir)
         files_found = 0
         for ch in channels:
-            for tp in range(tp_start, tp_end + 1):
+            for tp in timepoints_for_task:
                 expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
                 if (output_dir_path / expected_filename).exists():
                     files_found += 1
 
-        expected_total = len(channels) * (tp_end - tp_start + 1)
+        expected_total = len(channels) * len(timepoints_for_task)
         if files_found == expected_total:
             logger.info(f"[{task_id}] [OK] All {files_found} output files verified")
             print(f"[{task_id}] [OK] All {files_found} files completed", flush=True)
-            return 0, f"[OK] Completed {files_found} files ({len(channels)} channels x {tp_end - tp_start + 1} timepoints)", files_found
+            return (
+                0,
+                f"[OK] Completed {files_found} files ({len(channels)} channels x {len(timepoints_for_task)} sharded timepoints)",
+                files_found,
+            )
         elif files_found > 0:
             logger.warning(f"[{task_id}] Partial: {files_found}/{expected_total} files created")
             return 0, f"[PARTIAL] {files_found}/{expected_total} files created", files_found
         else:
             logger.error(f"[{task_id}] No output files created")
-            if result.stdout:
-                print(f"[{task_id}] Subprocess output:\n{result.stdout[-1500:]}", flush=True)
+            last_output = "\n".join(stdout_lines[-30:])
+            if last_output:
+                print(f"[{task_id}] Subprocess output:\n{last_output}", flush=True)
             return 1, "[X] No output files created", 0
 
     except subprocess.TimeoutExpired:
         logger.error(f"[{task_id}] Subprocess timed out after {timeout_seconds}s")
         return 1, f"[X] Timeout after {timeout_seconds}s", 0
     except FileNotFoundError:
-        cmd_preview = ' '.join(cmd[:3]) if len(cmd) > 3 else ' '.join(cmd)
+        cmd_preview = " ".join(cmd[:3]) if len(cmd) > 3 else " ".join(cmd)
         logger.error(f"[{task_id}] Command not found: {cmd_preview}...")
         return 1, f"[X] Command not found: {cmd_preview}... (set cp3_python in params)", 0
     except Exception as e:
         logger.error(f"[{task_id}] Exception: {str(e)}")
         return 1, f"[X] Error: {str(e)[:200]}", 0
-
-
-def denoise_channel_task(
-    raw_path: str,
-    output_dir: str,
-    channel: int,
-    tp_start: int,
-    tp_end: int,
-    mode: str,
-    norm: str,
-    p_low: float,
-    p_high: float,
-    raw_max: int | None = None,
-    p99: int | None = None,
-    out_min: float | None = None,
-    out_max: float | None = None,
-    black_offset: int = 100,
-    eval_mode: str = "slice",
-    save_raw: bool = False,
-    scene_idx: int | None = None,
-    cp3_python: str | None = None,
-    cp3_env_name: str = "bfs2-cp3",
-    threaded_workers: int = 4,
-) -> tuple[int, str, int]:
-    """
-    Denoise ALL timepoints for a single channel in one subprocess.
-
-    This loads the DenoiseModel once and reuses it for all timepoints,
-    which is much more memory efficient than spawning separate subprocesses.
-
-    Parameters
-    ----------
-    raw_path : str
-        Path to raw image file or TIFF directory
-    output_dir : str
-        Output directory
-    channel : int
-        Channel index
-    tp_start : int
-        First timepoint to process (1-based)
-    tp_end : int
-        Last timepoint to process (1-based)
-    mode : str
-        "dynamic" or "constant"
-    norm : str
-        Normalization: "none", "minmax", "percentile"
-    p_low : float
-        Lower percentile (dynamic mode)
-    p_high : float
-        Upper percentile (dynamic mode)
-    raw_max : int, optional
-        Raw max (constant mode)
-    p99 : int, optional
-        99th percentile (constant mode)
-    out_min : float, optional
-        Output min for rescaling (constant mode)
-    out_max : float, optional
-        Output max for rescaling (constant mode)
-    black_offset : int
-        Black offset
-    eval_mode : str
-        "slice" or "3d"
-    save_raw : bool
-        Save raw data
-    scene_idx : int, optional
-        Scene index
-    cp3_python : str, optional
-        CP3 python executable
-    cp3_env_name : str
-        CP3 conda environment
-
-    Returns
-    -------
-    Tuple[int, str, int]
-        (exit_code, output_message, num_timepoints_processed)
-    """
-    task_id = f"C{channel}"
-    num_timepoints = tp_end - tp_start + 1
-
-    # Build command for channel with timepoint range
-    runner_script = Path(__file__).parent / "denoise_cp3_runner.py"
-
-    base_args = [
-        "--raw", str(raw_path),
-        "--out", str(output_dir),
-        "--channels", str(channel),
-        "--max_workers", str(threaded_workers),  # Enable threaded workers inside subprocess
-        "--file_workers", "2",
-        "--black_offset", str(black_offset),
-        "--eval_mode", eval_mode,
-        "--tp_start", str(tp_start),
-        "--tp_end", str(tp_end),  # Process ALL timepoints in range
-        "--threaded",  # Enable multithreaded mode with shared model
-    ]
-
-    if save_raw:
-        base_args.append("--save_raw")
-
-    # Add mode-specific parameters
-    if mode == "constant":
-        base_args.extend([
-            "--mode", "constant",
-            f"--ch{channel}_raw_max", str(raw_max or 2000),
-            f"--ch{channel}_out_min", str(out_min or 0),
-            f"--ch{channel}_out_max", str(out_max or 65535),
-        ])
-    else:
-        base_args.extend([
-            "--mode", "dynamic",
-            "--norm", norm,
-            "--p_low", str(p_low),
-            "--p_high", str(p_high),
-        ])
-
-    if scene_idx is not None:
-        base_args.extend(["--scene", str(scene_idx)])
-
-    # Build command
-    if cp3_python and Path(cp3_python).exists():
-        cmd = [cp3_python, str(runner_script)] + base_args
-    else:
-        cmd = ["conda", "run", "-n", cp3_env_name, "python", str(runner_script)] + base_args
-
-    # Log the command
-    logger.info(f"[{task_id}] Running denoise subprocess with {threaded_workers} threaded workers for {num_timepoints} timepoints (T{tp_start:04d}-T{tp_end:04d})")
-    logger.info(f"[{task_id}] Output dir: {output_dir}")
-    logger.info(f"[{task_id}] Command: {' '.join(cmd[:5])}...")
-    logger.debug(f"[{task_id}] Full command: {' '.join(cmd)}")
-    print(f"[{task_id}] Processing {num_timepoints} timepoints (T{tp_start:04d}-T{tp_end:04d}) with {threaded_workers} threads", flush=True)
-
-    try:
-        # Check if runner script exists
-        if not runner_script.exists():
-            logger.error(f"[{task_id}] Runner script not found: {runner_script}")
-            return 1, f"[X] {task_id} runner script not found: {runner_script}", 0
-
-        # Run subprocess
-        # On Windows, shell=True may be needed for conda commands
-        import platform
-        use_shell = platform.system() == "Windows" and cmd[0] == "conda"
-
-        # Timeout scales with number of timepoints (30 seconds per timepoint, minimum 5 minutes)
-        timeout_seconds = max(300, num_timepoints * 30)
-
-        # When using shell=True on Windows, convert command list to string
-        if use_shell:
-            cmd_str = subprocess.list2cmdline(cmd)
-            result = subprocess.run(
-                cmd_str,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds,
-                shell=True
-            )
-        else:
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=timeout_seconds
-            )
-
-        # Log subprocess output for debugging
-        if result.stdout:
-            logger.debug(f"[{task_id}] STDOUT:\n{result.stdout[-1000:]}")
-        if result.stderr:
-            logger.debug(f"[{task_id}] STDERR:\n{result.stderr[-500:]}")
-
-        if result.returncode != 0:
-            error_msg = result.stderr if result.stderr else result.stdout
-            logger.error(f"[{task_id}] Subprocess failed with code {result.returncode}")
-            logger.error(f"[{task_id}] Error output: {error_msg[:500]}")
-            return 1, f"[X] {task_id} failed (exit code {result.returncode}): {error_msg[:200]}", 0
-
-        # Verify output files exist for all timepoints
-        output_dir_path = Path(output_dir)
-        files_found = 0
-        files_missing = []
-
-        for tp in range(tp_start, tp_end + 1):
-            expected_filename = get_expected_output_filename(raw_path, channel, tp, scene_idx)
-            expected_path = output_dir_path / expected_filename
-            if expected_path.exists():
-                files_found += 1
-            else:
-                files_missing.append(tp)
-
-        if files_found == num_timepoints:
-            logger.info(f"[{task_id}] [OK] All {num_timepoints} output files verified")
-            print(f"[{task_id}] [OK] All {num_timepoints} timepoints completed", flush=True)
-            return 0, f"[OK] {task_id} completed {num_timepoints} timepoints", num_timepoints
-        elif files_found > 0:
-            # Partial success
-            logger.warning(f"[{task_id}] Partial: {files_found}/{num_timepoints} files created, missing T{files_missing[:5]}")
-            print(f"[{task_id}] [PARTIAL] {files_found}/{num_timepoints} files created", flush=True)
-            return 0, f"[PARTIAL] {task_id}: {files_found}/{num_timepoints} files", files_found
-        else:
-            # No files created
-            logger.error(f"[{task_id}] [X] No output files created")
-            if result.stdout:
-                logger.error(f"[{task_id}] Subprocess STDOUT:\n{result.stdout}")
-                print(f"[{task_id}] Subprocess output:\n{result.stdout[-1000:]}", flush=True)
-            return 1, f"[X] {task_id} no output files created", 0
-
-    except subprocess.TimeoutExpired:
-        logger.error(f"[{task_id}] Subprocess timed out after {timeout_seconds}s")
-        return 1, f"[X] {task_id} timeout after {timeout_seconds}s", 0
-    except FileNotFoundError as e:
-        cmd_preview = ' '.join(cmd[:3]) if len(cmd) > 3 else ' '.join(cmd)
-        logger.error(f"[{task_id}] Command not found: {cmd_preview}...")
-        logger.error(f"[{task_id}] FileNotFoundError: {str(e)}")
-        logger.error(f"[{task_id}] Tip: Set 'cp3_python' parameter to direct path to Python in your bfs2-cp3 environment")
-        return 1, f"[X] {task_id} command not found: {cmd_preview}... (set cp3_python in params)", 0
-    except Exception as e:
-        logger.error(f"[{task_id}] Exception: {str(e)}")
-        logger.error(f"[{task_id}] Command was: {' '.join(cmd[:5])}...")
-        return 1, f"[X] {task_id} error: {str(e)[:200]}", 0
 
 
 def denoise_cp3_parallel(
@@ -508,15 +450,14 @@ def denoise_cp3_parallel(
     cp3_env_name: str = "bfs2-cp3",
     max_workers: int = 4,
     output_callback=None,
+    gpu_devices: list[int] | None = None,
 ) -> tuple[int, Path]:
     """
-    Run CP3 denoising with parallelization.
+    Run CP3 denoising in a single subprocess with multi-GPU support.
 
-    By default (max_workers=4), parallelizes by channel with each worker
-    loading its own model. This maximizes GPU utilization but uses more memory.
-
-    Set max_workers=1 for memory-constrained systems - this spawns a SINGLE
-    subprocess that loads the model once and processes sequentially.
+    Spawns ONE subprocess that loads a model on each available GPU and
+    round-robins timepoints across them for parallel inference. Threaded
+    I/O workers keep all GPUs fed.
 
     Parameters
     ----------
@@ -525,7 +466,10 @@ def denoise_cp3_parallel(
     output_dir : str
         Output directory
     params : Dict[str, Any]
-        Denoising parameters
+        Denoising parameters. Key params:
+        - gpu_workers: number of I/O threads (default: 4)
+        - denoise_channels: "0", "0,1", or "all"
+        - tp_range: "1-100" (1-based inclusive)
     scene_idx : int, optional
         Scene index
     cp3_python : str, optional
@@ -533,9 +477,11 @@ def denoise_cp3_parallel(
     cp3_env_name : str
         CP3 conda environment
     max_workers : int
-        Number of parallel workers (default: 4)
+        Ignored (kept for API compatibility). Thread count comes from gpu_workers param.
     output_callback : callable, optional
         Callback for progress updates
+    gpu_devices : list[int], optional
+        GPU device IDs (e.g. [0, 1]). One model loaded per GPU.
 
     Returns
     -------
@@ -566,12 +512,15 @@ def denoise_cp3_parallel(
             cp3_env_type = str(params.get("cp3_env_type", "conda")).lower()
             if cp3_env_type == "direct":
                 # Direct mode but no valid path - error
-                logger.error(f"[Parallel Denoise] cp3_env_type is 'direct' but cp3_python not set or invalid: {params_cp3_python}")
+                logger.error(
+                    f"[Parallel Denoise] cp3_env_type is 'direct' but cp3_python not set or invalid: {params_cp3_python}"
+                )
             elif cp3_env_type in ("uv", "venv"):
                 # Try to construct Python path from env_path
                 env_path = params.get("cp3_env_path", "")
                 if env_path:
                     import platform
+
                     if platform.system() == "Windows":
                         candidate = Path(env_path) / "Scripts" / "python.exe"
                     else:
@@ -588,6 +537,7 @@ def denoise_cp3_parallel(
         logger.info(f"[Parallel Denoise] Resolved cp3_python: {cp3_python}")
     else:
         logger.info(f"[Parallel Denoise] Will use conda run with env: {cp3_env_name}")
+    logger.info(f"[Parallel Denoise] Module path: {__file__}")
 
     # Parse parameters (case-insensitive check)
     mode = str(params.get("denoise_method", "dynamic")).strip().lower()
@@ -598,13 +548,13 @@ def denoise_cp3_parallel(
     p_low = float(params.get("denoise_p_low", 1.0))
     p_high = float(params.get("denoise_p_high", 99.0))
 
-    # Allow max_workers override from params (denoise_max_workers)
+    # Allow max_workers override from params (gpu_workers)
     # Default is 4 for good GPU utilization; set to 1 for memory-constrained systems
-    params_max_workers = params.get("denoise_max_workers", None)
+    params_max_workers = params.get("gpu_workers", None)
     if params_max_workers is not None:
         try:
             max_workers = int(params_max_workers)
-            logger.info(f"[Parallel Denoise] Using denoise_max_workers from params: {max_workers}")
+            logger.info(f"[Parallel Denoise] Using gpu_workers from params: {max_workers}")
         except (ValueError, TypeError):
             pass  # Keep the default/passed value
 
@@ -742,131 +692,126 @@ def denoise_cp3_parallel(
             channel_params[ch] = (ch_raw_max, ch_out_min, ch_out_max)
             logger.info(f"[Parallel Denoise] Ch{ch}: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}")
 
-    # Determine execution mode
-    if max_workers == 1 or len(channel_tasks) == 1:
-        # SINGLE SUBPROCESS MODE: Most memory efficient
-        # Loads model ONCE and processes all channels/timepoints with threaded I/O
-        # Use denoise_max_workers param for threaded workers (default: 4)
-        threaded_workers = int(params.get("denoise_max_workers", 4))
+    # gpu_workers controls thread pool size inside the subprocess
+    threaded_workers = int(params.get("gpu_workers", 2))
+    file_workers = int(params.get("io_workers", max(8, threaded_workers)))
+    # gpu_slots_per_device controls model instances per GPU (concurrent inference)
+    gpu_slots = int(params.get("gpu_slots_per_device", 1))
+    eval_mode = str(params.get("denoise_eval_mode", "3d")).lower()
+    compression = str(params.get("denoise_compression", "zstd"))
+    max_inflight = int(params.get("denoise_max_inflight", 0) or 0)
+    logger.info(
+        f"[Parallel Denoise] Runtime config pass-through: eval_mode={eval_mode}, "
+        f"gpu_workers={threaded_workers}, file_workers={file_workers}, "
+        f"gpu_slots_per_device={gpu_slots}, compression={compression}, max_inflight={max_inflight or 'auto'}"
+    )
 
-        efficiency_msg = f"[Parallel Denoise] Using SINGLE subprocess mode with {threaded_workers} threaded workers (shared model)"
-        logger.info(efficiency_msg)
+    # Get global timepoint range across all channels
+    all_tps = [tp for tps in channel_tasks.values() for tp in tps]
+    global_tp_start = min(all_tps)
+    global_tp_end = max(all_tps)
+    channels_to_process = list(channel_tasks.keys())
+
+    common_kwargs = {
+        "raw_path": raw_path,
+        "output_dir": str(output_dir),
+        "tp_start": global_tp_start,
+        "tp_end": global_tp_end,
+        "mode": mode_str,
+        "norm": norm,
+        "p_low": p_low,
+        "p_high": p_high,
+        "channel_params": channel_params,
+        "black_offset": int(params.get("denoise_black_offset", 100)),
+        "eval_mode": eval_mode,
+        "save_raw": False,
+        "scene_idx": scene_idx,
+        "cp3_python": cp3_python,
+        "cp3_env_name": cp3_env_name,
+        "threaded_workers": threaded_workers,
+        "file_workers": file_workers,
+        "gpu_slots": gpu_slots,
+        "compression": compression,
+        "max_inflight": max_inflight,
+    }
+
+    n_gpus = len(gpu_devices) if gpu_devices else 1
+    force_device_sharding = str(params.get("denoise_force_device_sharding", "true")).lower() in ("true", "1", "yes")
+    efficiency_msg = (
+        f"[Denoise] {n_gpus} GPU(s) x {gpu_slots} slot(s), "
+        f"{threaded_workers} workers, "
+        f"{len(channel_tasks)} channel(s), {to_process_count} timepoints"
+    )
+    logger.info(efficiency_msg)
+    if output_callback:
+        output_callback(efficiency_msg)
+
+    if n_gpus > 1 and force_device_sharding:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        shard_msg = (
+            f"[Denoise] Per-GPU sharding enabled: {n_gpus} subprocess(es), one per GPU, "
+            f"stride={n_gpus} across timepoints"
+        )
+        logger.info(shard_msg)
         if output_callback:
-            output_callback(efficiency_msg)
-            output_callback("[Parallel Denoise] Model loaded ONCE - threads parallelize I/O while GPU inference runs")
+            output_callback(shard_msg)
 
-        # Get global timepoint range across all channels
-        all_tps = [tp for tps in channel_tasks.values() for tp in tps]
-        global_tp_start = min(all_tps)
-        global_tp_end = max(all_tps)
-        channels_to_process = list(channel_tasks.keys())
+        workers_per_proc = max(4, (threaded_workers + n_gpus - 1) // n_gpus)
+        file_workers_per_proc = max(4, (file_workers + n_gpus - 1) // n_gpus)
+        max_inflight_per_proc = 0
+        if max_inflight and max_inflight > 0:
+            max_inflight_per_proc = max(1, (max_inflight + n_gpus - 1) // n_gpus)
+
+        results: list[tuple[int, str, int]] = []
+        with ThreadPoolExecutor(max_workers=n_gpus) as ex:
+            futs = []
+            for shard_offset, dev_id in enumerate(gpu_devices):
+                shard_kwargs = dict(common_kwargs)
+                shard_kwargs.update(
+                    {
+                        "channels": channels_to_process,
+                        "gpu_device": str(dev_id),
+                        "threaded_workers": workers_per_proc,
+                        "file_workers": file_workers_per_proc,
+                        "max_inflight": max_inflight_per_proc,
+                        "tp_stride": n_gpus,
+                        "tp_offset": shard_offset,
+                        "task_id": f"gpu{dev_id}",
+                        "output_callback": output_callback,
+                    }
+                )
+                futs.append(ex.submit(denoise_all_channels_task, **shard_kwargs))
+            for fut in as_completed(futs):
+                results.append(fut.result())
+
+        exit_code = 0 if all(r[0] == 0 for r in results) else 1
+        completed_timepoints = sum(r[2] for r in results)
+        message = " | ".join(r[1] for r in results if r[1])
+    else:
+        # Build GPU device string for the subprocess (e.g. "0,1")
+        gpu_device_str = None
+        if gpu_devices:
+            gpu_device_str = ",".join(str(d) for d in gpu_devices)
 
         exit_code, message, completed_timepoints = denoise_all_channels_task(
-            raw_path=raw_path,
-            output_dir=str(output_dir),
             channels=channels_to_process,
-            tp_start=global_tp_start,
-            tp_end=global_tp_end,
-            mode=mode_str,
-            norm=norm,
-            p_low=p_low,
-            p_high=p_high,
-            channel_params=channel_params,
-            black_offset=int(params.get("denoise_black_offset", 100)),
-            eval_mode=params.get("denoise_eval_mode", "slice"),
-            save_raw=False,
-            scene_idx=scene_idx,
-            cp3_python=cp3_python,
-            cp3_env_name=cp3_env_name,
-            threaded_workers=threaded_workers,
+            gpu_device=gpu_device_str,
+            output_callback=output_callback,
+            **common_kwargs,
         )
 
-        if exit_code == 0:
-            if output_callback:
-                output_callback(f"[Progress] {message}")
-        else:
-            if output_callback:
-                output_callback(f"[Error] {message}")
-
-        # Summary
-        summary = f"[Parallel Denoise] Complete: {skipped_count} skipped, {completed_timepoints} processed"
-        logger.info(summary)
+    if exit_code == 0:
         if output_callback:
-            output_callback(summary)
-
-        return exit_code, output_dir
-
+            output_callback(f"[Progress] {message}")
     else:
-        # PARALLEL MODE: One subprocess per channel (trades memory for speed)
-        # Each subprocess still uses threaded workers internally for parallel I/O
-        workers_to_use = min(max_workers, len(channel_tasks))
-        threaded_workers = int(params.get("denoise_max_workers", 4))
-        efficiency_msg = f"[Parallel Denoise] Using {workers_to_use} parallel subprocesses for {len(channel_tasks)} channel(s), each with {threaded_workers} threaded workers"
-        logger.info(efficiency_msg)
         if output_callback:
-            output_callback(efficiency_msg)
+            output_callback(f"[Error] {message}")
 
-        completed_timepoints = 0
-        failed_channels = 0
+    # Summary
+    summary = f"[Denoise] Complete: {skipped_count} skipped, {completed_timepoints} processed"
+    logger.info(summary)
+    if output_callback:
+        output_callback(summary)
 
-        with ThreadPoolExecutor(max_workers=workers_to_use) as executor:
-            futures = {}
-            for ch, tps in channel_tasks.items():
-                tp_start = min(tps)
-                tp_end = max(tps)
-                ch_params = channel_params.get(ch, (None, None, None))
-
-                future = executor.submit(
-                    denoise_channel_task,
-                    raw_path=raw_path,
-                    output_dir=str(output_dir),
-                    channel=ch,
-                    tp_start=tp_start,
-                    tp_end=tp_end,
-                    mode=mode_str,
-                    norm=norm,
-                    p_low=p_low,
-                    p_high=p_high,
-                    raw_max=ch_params[0],
-                    p99=None,
-                    out_min=ch_params[1],
-                    out_max=ch_params[2],
-                    black_offset=int(params.get("denoise_black_offset", 100)),
-                    eval_mode=params.get("denoise_eval_mode", "slice"),
-                    save_raw=False,
-                    scene_idx=scene_idx,
-                    cp3_python=cp3_python,
-                    cp3_env_name=cp3_env_name,
-                    threaded_workers=threaded_workers,
-                )
-                futures[future] = (ch, len(tps))
-
-            for future in as_completed(futures):
-                ch, expected_count = futures[future]
-                try:
-                    exit_code, message, actual_count = future.result()
-                    if exit_code == 0:
-                        completed_timepoints += actual_count
-                        progress_msg = f"[Progress] C{ch}: {message}"
-                        logger.info(progress_msg)
-                        if output_callback:
-                            output_callback(progress_msg)
-                    else:
-                        failed_channels += 1
-                        logger.error(message)
-                        if output_callback:
-                            output_callback(f"[Error] {message}")
-                except Exception as e:
-                    failed_channels += 1
-                    logger.error(f"Channel C{ch} exception: {e}")
-                    if output_callback:
-                        output_callback(f"[Error] C{ch} exception: {e}")
-
-        # Summary
-        summary = f"[Parallel Denoise] Complete: {skipped_count} skipped, {completed_timepoints} processed, {failed_channels} channel(s) failed"
-        logger.info(summary)
-        if output_callback:
-            output_callback(summary)
-
-    exit_code = 0 if failed_channels == 0 else 1
     return exit_code, output_dir

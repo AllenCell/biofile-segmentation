@@ -20,6 +20,7 @@ import pytest
 # Helper Function Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_parse_index_list_single():
     """Test parsing single index."""
@@ -81,12 +82,12 @@ def test_parse_ome_sizes():
     """Test parsing OME-XML metadata."""
     from bfs2.postprocessing.omezarr_converter import parse_ome_sizes
 
-    ome_xml = '''<OME>
+    ome_xml = """<OME>
         <Image>
             <Pixels SizeX="1024" SizeY="1024" SizeZ="50" SizeC="2" SizeT="10"
                     DimensionOrder="XYZCT"/>
         </Image>
-    </OME>'''
+    </OME>"""
 
     sx, sy, sz, sc, st, order = parse_ome_sizes(ome_xml)
     assert sx == 1024
@@ -125,6 +126,7 @@ def test_parse_ome_sizes_empty():
 # =============================================================================
 # Dask Array Tests
 # =============================================================================
+
 
 @pytest.mark.unit
 def test_ensure_axes_order_3d_to_5d():
@@ -223,6 +225,7 @@ def test_subset_axes_both():
 # Zarr Creation Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_open_zarr_group_new(temp_output_dir):
     """Test creating new zarr group."""
@@ -247,10 +250,11 @@ def test_open_zarr_group_overwrite(temp_output_dir):
 
     # Create array in first group
     import zarr
-    if hasattr(grp1, 'create_dataset'):
-        grp1.create_dataset("test", shape=(10,), dtype='i4')
+
+    if hasattr(grp1, "create_dataset"):
+        grp1.create_dataset("test", shape=(10,), dtype="i4")
     else:
-        grp1.create_array("test", shape=(10,), dtype='i4')
+        grp1.create_array("test", shape=(10,), dtype="i4")
 
     # Overwrite
     grp2 = open_zarr_group(str(zarr_path), overwrite=True, zarr_format=2)
@@ -270,7 +274,8 @@ def test_create_zarr_array(temp_output_dir):
     grp = open_zarr_group(str(zarr_path), overwrite=False, zarr_format=2)
 
     arr = create_zarr_array(
-        grp, "0",
+        grp,
+        "0",
         shape=(1, 1, 10, 100, 100),
         chunks=(1, 1, 10, 100, 100),
         dtype=np.uint16,
@@ -284,6 +289,7 @@ def test_create_zarr_array(temp_output_dir):
 # =============================================================================
 # TIFF Loading Tests
 # =============================================================================
+
 
 @pytest.mark.unit
 def test_tiff_to_dask_3d(temp_output_dir, synthetic_3d_volume):
@@ -327,6 +333,7 @@ def test_tiff_to_dask_2d(temp_output_dir):
 # Full Conversion Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_convert_single_file_basic(temp_output_dir, synthetic_3d_volume):
     """Test basic single file conversion."""
@@ -352,7 +359,8 @@ def test_convert_single_file_basic(temp_output_dir, synthetic_3d_volume):
 
     # Verify zarr structure
     import zarr
-    z = zarr.open(str(output_path), mode='r')
+
+    z = zarr.open(str(output_path), mode="r")
     assert "0" in z
     assert z["0"].shape[0] >= 1  # Has time dimension
 
@@ -468,11 +476,9 @@ def test_convert_folder_with_callbacks(temp_output_dir, synthetic_3d_volume):
 def test_convert_folder_parallel(temp_output_dir, synthetic_3d_volume):
     """Test folder conversion with workers parameter.
 
-    Note: Uses workers=1 in CI to avoid multiprocessing + coverage hangs on Linux.
+    Note: Uses workers=1 to avoid multiprocessing + coverage hangs on Linux/WSL.
     The parallel code path (ProcessPoolExecutor) is tested in integration tests.
     """
-    import os
-
     import tifffile
 
     input_dir = temp_output_dir / "input"
@@ -486,14 +492,10 @@ def test_convert_folder_parallel(temp_output_dir, synthetic_3d_volume):
 
     from bfs2.postprocessing.omezarr_converter import convert_folder
 
-    # Use workers=1 in CI (coverage + multiprocessing fork causes hangs on Linux)
-    # True parallel execution is tested locally and in integration tests
-    workers = 1 if os.environ.get("CI") else 2
-
     result = convert_folder(
         input_dir=str(input_dir),
         output_dir=str(output_dir),
-        workers=workers,
+        workers=1,
         overwrite=True,
     )
 
@@ -504,6 +506,7 @@ def test_convert_folder_parallel(temp_output_dir, synthetic_3d_volume):
 # =============================================================================
 # File Collection Tests
 # =============================================================================
+
 
 @pytest.mark.unit
 def test_collect_files_patterns(temp_output_dir):
@@ -551,6 +554,7 @@ def test_collect_files_recursive(temp_output_dir):
 # Timepoint Grouping Tests
 # =============================================================================
 
+
 @pytest.mark.unit
 def test_group_files_by_timepoint():
     """Test grouping files by timepoint pattern."""
@@ -591,6 +595,7 @@ def test_extract_channel_token():
 # =============================================================================
 # Error Handling Tests
 # =============================================================================
+
 
 @pytest.mark.unit
 def test_convert_single_file_missing_file(temp_output_dir):

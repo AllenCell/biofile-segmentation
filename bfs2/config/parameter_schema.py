@@ -279,7 +279,6 @@ class SegmentationParameters:
     seg_roi_min_size: int = 100  # Min voxels for ROI
     seg_roi_threshold_method: str = "otsu"  # 'otsu', 'triangle', 'manual'
     seg_roi_manual_threshold: float | None = None
-    seg_roi_skip_first_slice: bool = True  # Skip first Z slice
     seg_roi_top_include: int = 0  # Include top N slices unconditionally
     seg_roi_temporal: bool = False  # Use temporal ROI (multi-timepoint)
     seg_roi_window: int = 5  # Temporal window size
@@ -322,6 +321,12 @@ class SegmentationParameters:
     # ===== Output Options =====
     seg_save_merged_nuclei: bool = True  # Save images of merged nuclei
     seg_async_io: bool = True  # Async I/O for faster throughput
+    seg_use_bfloat16: bool = True  # bf16 model weights; matches Cellpose 4 default (~5x TFLOPS vs fp32 on Blackwell)
+
+    # ===== Model Compilation (Performance) =====
+    seg_use_tensorrt: bool = False  # TensorRT optimization (~1.5-2x speedup, requires torch-tensorrt)
+    seg_compile_model: bool = False  # torch.compile with max-autotune (no extra deps, ~1.5x speedup)
+    seg_generate_performance_report: bool = False  # Generate timing report CSV after segmentation
 
     # ===== Cytoplasm Segmentation (Optional) =====
     cyto_seg_enable: bool = False

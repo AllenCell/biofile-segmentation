@@ -1,2 +1,0 @@
-path,scene,valid,selected,scenes,tp_start,tp_end,channels,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max
-https://allencell.s3.amazonaws.com/aics/emt_timelapse_dataset/data/3500005824_35_raw_converted.ome.zarr,0,True,True,/,1,20,"0,1",1,30,420,929,702,1260

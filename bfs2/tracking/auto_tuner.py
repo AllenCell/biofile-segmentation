@@ -44,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 class Confidence(Enum):
     """Confidence level for parameter estimates."""
+
     HIGH = "HIGH"
     MEDIUM = "MEDIUM"
     LOW = "LOW"
@@ -66,6 +67,7 @@ class ParameterEstimate:
     source : str
         Source of estimate: "static" (from masks) or "dynamic" (from tracking).
     """
+
     name: str
     value: Any
     confidence: Confidence = Confidence.MEDIUM
@@ -99,6 +101,7 @@ class TrackQualityMetrics:
     lost_track_rate : float
         Lost tracks per frame / objects per frame (lower = better).
     """
+
     track_continuity: float = 0.0
     linked_fraction: float = 0.0
     long_track_fraction: float = 0.0
@@ -136,6 +139,7 @@ class MotionStatistics:
     mean_velocity_magnitude : float
         Mean velocity magnitude.
     """
+
     median_displacement: float = 0.0
     mean_displacement: float = 0.0
     std_displacement: float = 0.0
@@ -173,6 +177,7 @@ class TuningResult:
     warnings : list[str]
         Any warnings encountered during tuning.
     """
+
     parameters: dict[str, ParameterEstimate] = field(default_factory=dict)
     mask_stats: MaskStatistics = field(default_factory=MaskStatistics)
     motion_stats: MotionStatistics | None = None
@@ -189,11 +194,7 @@ class TuningResult:
 
     def get_high_confidence_params(self) -> dict[str, Any]:
         """Get only high-confidence parameters."""
-        return {
-            name: est.value
-            for name, est in self.parameters.items()
-            if est.confidence == Confidence.HIGH
-        }
+        return {name: est.value for name, est in self.parameters.items() if est.confidence == Confidence.HIGH}
 
 
 # =============================================================================
@@ -209,25 +210,22 @@ TRACKING_PROFILES: dict[str, dict[str, Any]] = {
         "description": "Adherent cells, organoids, slow-migrating cells",
         "settings": {
             "track_max_jump_factor": 1.5,
-            "track_distance_weight": 0.5,
+            "track_dist_weight_in_cost": 0.03,
             "track_size_weight": 0.8,
-            "track_motion_weight": 0.0,
         },
     },
     "fast_moving": {
         "description": "Suspension cells, rapidly migrating cells",
         "settings": {
             "track_max_jump_factor": 2.5,
-            "track_distance_weight": 1.5,
+            "track_dist_weight_in_cost": 0.10,
             "track_size_weight": 0.3,
-            "track_motion_weight": 0.3,
         },
     },
     "dividing": {
         "description": "Proliferating cell populations",
         "settings": {
             "track_allow_division": True,
-            "track_division_penalty": 8.0,  # Lower to detect more divisions
             "track_max_jump_factor": 2.0,
         },
     },
@@ -243,14 +241,14 @@ TRACKING_PROFILES: dict[str, dict[str, Any]] = {
         "description": "High cell density, crowded fields",
         "settings": {
             "track_max_jump_factor": 1.2,
-            "track_distance_weight": 1.5,  # Prefer nearby matches
+            "track_dist_weight_in_cost": 0.05,  # Prefer nearby matches
         },
     },
     "sparse": {
         "description": "Low cell density, isolated cells",
         "settings": {
             "track_max_jump_factor": 2.5,
-            "track_distance_weight": 0.5,
+            "track_dist_weight_in_cost": 0.03,
         },
     },
 }
@@ -259,6 +257,7 @@ TRACKING_PROFILES: dict[str, dict[str, Any]] = {
 # =============================================================================
 # MaskAnalyzer
 # =============================================================================
+
 
 class MaskAnalyzer:
     """Analyzes segmentation masks to extract statistics for parameter estimation.
@@ -310,68 +309,53 @@ class MaskAnalyzer:
 
         # Search radius: 2.5 × effective diameter
         search_radius = stats.recommended_search_radius
-        estimates.append(ParameterEstimate(
-            name="track_search_radius",
-            value=round(search_radius, 1),
-            confidence=Confidence.HIGH,
-            rationale=f"2.5 × effective diameter ({stats.effective_3d_diameter:.1f}px)",
-            source="static",
-        ))
+        estimates.append(
+            ParameterEstimate(
+                name="track_search_radius",
+                value=round(search_radius, 1),
+                confidence=Confidence.HIGH,
+                rationale=f"2.5 × effective diameter ({stats.effective_3d_diameter:.1f}px)",
+                source="static",
+            )
+        )
 
         # Max gap distance: 2 × search radius
         max_gap_dist = stats.recommended_max_gap_distance
-        estimates.append(ParameterEstimate(
-            name="track_max_gap_dist",
-            value=round(max_gap_dist, 1),
-            confidence=Confidence.HIGH,
-            rationale=f"2.0 × search radius ({search_radius:.1f}px)",
-            source="static",
-        ))
-
-        # Z scale (anisotropy): use estimated or provided value
-        if stats.estimated_anisotropy_ratio is not None:
-            z_scale = stats.estimated_anisotropy_ratio
-            estimates.append(ParameterEstimate(
-                name="track_z_scale",
-                value=round(z_scale, 2),
-                confidence=Confidence.MEDIUM if self.anisotropy_ratio is None else Confidence.HIGH,
-                rationale="Estimated from object shapes" if self.anisotropy_ratio is None
-                          else "From metadata",
+        estimates.append(
+            ParameterEstimate(
+                name="track_max_gap_dist",
+                value=round(max_gap_dist, 1),
+                confidence=Confidence.HIGH,
+                rationale=f"2.0 × search radius ({search_radius:.1f}px)",
                 source="static",
-            ))
-
-        # Division size ratio: based on volume CV
-        # Higher CV suggests more asymmetric divisions
-        div_size_ratio = 0.3 if stats.volume_cv > 0.4 else 0.35
-        estimates.append(ParameterEstimate(
-            name="track_div_size_ratio",
-            value=div_size_ratio,
-            confidence=Confidence.MEDIUM,
-            rationale=f"Based on volume CV ({stats.volume_cv:.2f})",
-            source="static",
-        ))
+            )
+        )
 
         # Density-based adjustments
         if stats.median_spacing > 0 and stats.effective_3d_diameter > 0:
             spacing_to_diameter = stats.median_spacing / stats.effective_3d_diameter
             if spacing_to_diameter < 2.0:
                 # Dense: reduce search radius factor
-                estimates.append(ParameterEstimate(
-                    name="_density_profile",
-                    value="dense",
-                    confidence=Confidence.MEDIUM,
-                    rationale=f"Spacing/diameter ratio = {spacing_to_diameter:.2f} < 2.0",
-                    source="static",
-                ))
+                estimates.append(
+                    ParameterEstimate(
+                        name="_density_profile",
+                        value="dense",
+                        confidence=Confidence.MEDIUM,
+                        rationale=f"Spacing/diameter ratio = {spacing_to_diameter:.2f} < 2.0",
+                        source="static",
+                    )
+                )
             elif spacing_to_diameter > 5.0:
                 # Sparse
-                estimates.append(ParameterEstimate(
-                    name="_density_profile",
-                    value="sparse",
-                    confidence=Confidence.MEDIUM,
-                    rationale=f"Spacing/diameter ratio = {spacing_to_diameter:.2f} > 5.0",
-                    source="static",
-                ))
+                estimates.append(
+                    ParameterEstimate(
+                        name="_density_profile",
+                        value="sparse",
+                        confidence=Confidence.MEDIUM,
+                        rationale=f"Spacing/diameter ratio = {spacing_to_diameter:.2f} > 5.0",
+                        source="static",
+                    )
+                )
 
         return estimates
 
@@ -379,6 +363,7 @@ class MaskAnalyzer:
 # =============================================================================
 # FirstPassTracker
 # =============================================================================
+
 
 class FirstPassTracker:
     """Runs fast preliminary tracking to gather motion statistics.
@@ -512,12 +497,14 @@ class FirstPassTracker:
                 # Calculate total displacement
                 first = track_nuclei[0].centroid
                 last = track_nuclei[-1].centroid
-                total_disp = np.sqrt(sum((a - b)**2 for a, b in zip(first, last)))
+                total_disp = np.sqrt(sum((a - b) ** 2 for a, b in zip(first, last)))
                 self._total_displacements.append(total_disp)
 
-        logger.info(f"Track statistics: {len(self._track_lengths)} tracks, "
-                    f"{len(self._area_cvs)} with area CV, "
-                    f"{len(self._total_displacements)} with displacement")
+        logger.info(
+            f"Track statistics: {len(self._track_lengths)} tracks, "
+            f"{len(self._area_cvs)} with area CV, "
+            f"{len(self._total_displacements)} with displacement"
+        )
 
         # Compute motion statistics
         if not displacements:
@@ -552,8 +539,10 @@ class FirstPassTracker:
             mean_velocity_magnitude=mean_disp,
         )
 
-        logger.info(f"First-pass motion stats: median_disp={median_disp:.2f}px, CV={cv_disp:.2f}, "
-                    f"{len(displacements)} displacement measurements")
+        logger.info(
+            f"First-pass motion stats: median_disp={median_disp:.2f}px, CV={cv_disp:.2f}, "
+            f"{len(displacements)} displacement measurements"
+        )
         return self._motion_stats
 
     def estimate_motion_parameters(self, mask_stats: MaskStatistics) -> list[ParameterEstimate]:
@@ -580,110 +569,123 @@ class FirstPassTracker:
         if avg_diameter > 0 and motion.percentile_95_displacement > 0:
             jump_factor = motion.percentile_95_displacement / avg_diameter
             jump_factor = max(1.2, min(3.0, jump_factor))
-            estimates.append(ParameterEstimate(
-                name="track_max_jump_factor",
-                value=round(jump_factor, 2),
-                confidence=Confidence.HIGH,
-                rationale=f"95th percentile displacement / diameter = {jump_factor:.2f}",
-                source="dynamic",
-            ))
+            estimates.append(
+                ParameterEstimate(
+                    name="track_max_jump_factor",
+                    value=round(jump_factor, 2),
+                    confidence=Confidence.HIGH,
+                    rationale=f"95th percentile displacement / diameter = {jump_factor:.2f}",
+                    source="dynamic",
+                )
+            )
 
         # max_z_step: 99th percentile Z displacement + 1
         if motion.percentile_99_z_displacement > 0:
             max_z = int(motion.percentile_99_z_displacement + 1)
             max_z = max(2, min(20, max_z))
-            estimates.append(ParameterEstimate(
-                name="track_max_z_step",
-                value=max_z,
-                confidence=Confidence.HIGH,
-                rationale=f"99th percentile Z displacement ({motion.percentile_99_z_displacement:.1f}) + 1",
-                source="dynamic",
-            ))
+            estimates.append(
+                ParameterEstimate(
+                    name="track_max_z_step",
+                    value=max_z,
+                    confidence=Confidence.HIGH,
+                    rationale=f"99th percentile Z displacement ({motion.percentile_99_z_displacement:.1f}) + 1",
+                    source="dynamic",
+                )
+            )
 
-        # Distance weights based on displacement CV
-        # Low CV (consistent motion) -> cells move predictably, distance matters less
-        # High CV (variable motion) -> distance is key discriminator
+        # Distance weight in overlap cost: (1 - IoU) + dist_weight * (d / R)
+        # The IoU term produces values ~0.2-0.5, so dist_weight should be small
+        # to keep distance as a tiebreaker rather than the dominant cost.
         if motion.displacement_cv < 0.3:
-            # Consistent motion: lower distance weight, rely more on size/overlap
-            main_dist_weight = 0.5
-            overlap_dist_weight = 0.3
+            overlap_dist_weight = 0.03
             confidence = Confidence.HIGH
-            rationale = "Low displacement CV - consistent motion, rely more on size/overlap"
+            rationale = "Low displacement CV - consistent motion, distance as tiebreaker"
         elif motion.displacement_cv < 0.6:
-            main_dist_weight = 1.0
-            overlap_dist_weight = 0.5
+            overlap_dist_weight = 0.05
             confidence = Confidence.MEDIUM
-            rationale = "Moderate displacement CV - balanced weighting"
+            rationale = "Moderate displacement CV - balanced distance weighting"
         else:
-            # Variable motion: higher distance weight to prioritize nearby matches
-            main_dist_weight = 1.5
-            overlap_dist_weight = 0.7
+            overlap_dist_weight = 0.10
             confidence = Confidence.MEDIUM
-            rationale = "High displacement CV - prioritize nearby matches"
+            rationale = "High displacement CV - distance matters more"
 
-        # Main LAP cost matrix distance weight
-        estimates.append(ParameterEstimate(
-            name="track_distance_weight",
-            value=main_dist_weight,
-            confidence=confidence,
-            rationale=rationale,
-            source="dynamic",
-        ))
-
-        # Overlap matcher distance weight (lower-level parameter)
-        estimates.append(ParameterEstimate(
-            name="track_dist_weight_in_cost",
-            value=overlap_dist_weight,
-            confidence=confidence,
-            rationale=f"Overlap cost distance term (CV={motion.displacement_cv:.2f})",
-            source="dynamic",
-        ))
-
-        # motion_weight: enable if directional motion detected
-        if motion.has_directional_motion:
-            estimates.append(ParameterEstimate(
-                name="track_motion_weight",
-                value=0.3,
-                confidence=Confidence.MEDIUM,
-                rationale="Directional motion detected (low displacement CV)",
+        estimates.append(
+            ParameterEstimate(
+                name="track_dist_weight_in_cost",
+                value=overlap_dist_weight,
+                confidence=confidence,
+                rationale=f"Overlap cost distance term (CV={motion.displacement_cv:.2f}). {rationale}",
                 source="dynamic",
-            ))
+            )
+        )
+
+        # Motion prediction weight: enabled for directional, persistent motion
+        if motion.has_directional_motion and motion.displacement_cv < 0.5:
+            mw = 0.15
+            mw_confidence = Confidence.MEDIUM
+            mw_rationale = (
+                "Directional motion detected with low variability — motion prediction helps distinguish crossing tracks"
+            )
+        elif motion.has_directional_motion:
+            mw = 0.10
+            mw_confidence = Confidence.LOW
+            mw_rationale = "Directional motion detected but variable — light motion prediction as tiebreaker"
+        else:
+            mw = 0.0
+            mw_confidence = Confidence.HIGH
+            mw_rationale = "No directional motion — prediction disabled (harmful for Brownian motion)"
+
+        estimates.append(
+            ParameterEstimate(
+                name="track_motion_weight",
+                value=mw,
+                confidence=mw_confidence,
+                rationale=mw_rationale,
+                source="dynamic",
+            )
+        )
 
         # Track quality thresholds from collected statistics
         if self._track_lengths:
             # min_track_length: 10th percentile of track lengths, minimum 2
             min_len = max(2, int(np.percentile(self._track_lengths, 10)))
-            estimates.append(ParameterEstimate(
-                name="track_min_length",
-                value=min_len,
-                confidence=Confidence.MEDIUM,
-                rationale=f"10th percentile of track lengths = {min_len}",
-                source="dynamic",
-            ))
+            estimates.append(
+                ParameterEstimate(
+                    name="track_min_length",
+                    value=min_len,
+                    confidence=Confidence.MEDIUM,
+                    rationale=f"10th percentile of track lengths = {min_len}",
+                    source="dynamic",
+                )
+            )
 
         if self._area_cvs:
             # Estimate max_gap_frac from area CV (higher area variability suggests more gaps)
             max_area_cv = float(np.percentile(self._area_cvs, 90))
             max_gap_frac = min(0.4, max(0.1, max_area_cv * 0.5))
-            estimates.append(ParameterEstimate(
-                name="track_max_gap_frac",
-                value=round(max_gap_frac, 2),
-                confidence=Confidence.LOW,
-                rationale=f"Based on area CV (90th percentile = {max_area_cv:.2f})",
-                source="dynamic",
-            ))
+            estimates.append(
+                ParameterEstimate(
+                    name="track_max_gap_frac",
+                    value=round(max_gap_frac, 2),
+                    confidence=Confidence.LOW,
+                    rationale=f"Based on area CV (90th percentile = {max_area_cv:.2f})",
+                    source="dynamic",
+                )
+            )
 
         if self._total_displacements:
             # min_displacement: 5th percentile total displacement (for filtering stationary debris)
             min_disp = float(np.percentile(self._total_displacements, 5))
             if min_disp > 5.0:  # Only set if meaningful
-                estimates.append(ParameterEstimate(
-                    name="track_min_displacement",
-                    value=round(min_disp, 1),
-                    confidence=Confidence.LOW,
-                    rationale=f"5th percentile total displacement = {min_disp:.1f}px",
-                    source="dynamic",
-                ))
+                estimates.append(
+                    ParameterEstimate(
+                        name="track_min_displacement",
+                        value=round(min_disp, 1),
+                        confidence=Confidence.LOW,
+                        rationale=f"5th percentile total displacement = {min_disp:.1f}px",
+                        source="dynamic",
+                    )
+                )
 
         return estimates
 
@@ -691,6 +693,7 @@ class FirstPassTracker:
 # =============================================================================
 # TrackQualityAnalyzer
 # =============================================================================
+
 
 class TrackQualityAnalyzer:
     """Computes tracking quality metrics without ground truth.
@@ -729,13 +732,15 @@ class TrackQualityAnalyzer:
         float
             Composite quality score (0-1, higher = better).
         """
-        total_tracks = tracker_stats.get('total_tracks', 0)
-        total_nuclei = tracker_stats.get('total_nuclei', 0)
-        avg_track_length = tracker_stats.get('avg_track_length', 0)
-        timepoints = tracker_stats.get('timepoints_processed', 1)
+        total_tracks = tracker_stats.get("total_tracks", 0)
+        total_nuclei = tracker_stats.get("total_nuclei", 0)
+        avg_track_length = tracker_stats.get("avg_track_length", 0)
+        timepoints = tracker_stats.get("timepoints_processed", 1)
 
-        logger.debug(f"Quality calc: tracks={total_tracks}, nuclei={total_nuclei}, "
-                     f"avg_len={avg_track_length:.1f}, timepoints={timepoints}")
+        logger.debug(
+            f"Quality calc: tracks={total_tracks}, nuclei={total_nuclei}, "
+            f"avg_len={avg_track_length:.1f}, timepoints={timepoints}"
+        )
 
         # Handle edge case: no tracking data
         if total_tracks == 0:
@@ -801,19 +806,21 @@ class TrackQualityAnalyzer:
         self.metrics.new_track_rate = new_track_rate
         self.metrics.lost_track_rate = lost_track_rate
 
-        logger.debug(f"Quality components: cont={continuity:.2f}, linked={linked_frac:.2f}, "
-                     f"long={long_frac:.2f}, area_stab={area_stability:.2f}, "
-                     f"disp_cons={disp_consistency:.2f}")
+        logger.debug(
+            f"Quality components: cont={continuity:.2f}, linked={linked_frac:.2f}, "
+            f"long={long_frac:.2f}, area_stab={area_stability:.2f}, "
+            f"disp_cons={disp_consistency:.2f}"
+        )
 
         # Composite score with weights from plan
         score = (
-            0.30 * continuity +
-            0.25 * linked_frac +
-            0.20 * long_frac +
-            0.10 * area_stability +
-            0.05 * disp_consistency +
-            0.10 * match_rate -
-            0.5 * (new_track_rate + lost_track_rate)
+            0.30 * continuity
+            + 0.25 * linked_frac
+            + 0.20 * long_frac
+            + 0.10 * area_stability
+            + 0.05 * disp_consistency
+            + 0.10 * match_rate
+            - 0.5 * (new_track_rate + lost_track_rate)
         )
 
         return max(0.0, min(1.0, score))
@@ -822,6 +829,7 @@ class TrackQualityAnalyzer:
 # =============================================================================
 # AutoTrackingTuner
 # =============================================================================
+
 
 class AutoTrackingTuner:
     """Main orchestrator for automatic tracking parameter estimation.
@@ -891,6 +899,7 @@ class AutoTrackingTuner:
             Complete tuning results with parameters and quality metrics.
         """
         import time
+
         start_time = time.time()
 
         result = TuningResult()
@@ -944,10 +953,10 @@ class AutoTrackingTuner:
             quality_analyzer = TrackQualityAnalyzer()
             # Use first-pass tracker stats as proxy
             tracker_stats = {
-                'total_tracks': len(first_pass._track_lengths),
-                'total_nuclei': sum(first_pass._track_lengths),
-                'avg_track_length': np.mean(first_pass._track_lengths) if first_pass._track_lengths else 0,
-                'timepoints_processed': int(len(mask_files) * first_pass.sample_fraction),
+                "total_tracks": len(first_pass._track_lengths),
+                "total_nuclei": sum(first_pass._track_lengths),
+                "avg_track_length": np.mean(first_pass._track_lengths) if first_pass._track_lengths else 0,
+                "timepoints_processed": int(len(mask_files) * first_pass.sample_fraction),
             }
             result.quality_score = quality_analyzer.compute_quality_score(
                 tracker_stats,
@@ -980,9 +989,6 @@ class AutoTrackingTuner:
                         rationale=f"From '{detected_profile}' profile",
                         source="profile",
                     )
-
-        # Add default parameters not yet set
-        self._add_default_parameters(result, mask_stats)
 
         result.processing_time_seconds = time.time() - start_time
         logger.info(f"Auto-tuning complete in {result.processing_time_seconds:.1f}s")
@@ -1021,37 +1027,6 @@ class AutoTrackingTuner:
 
         # Default to slow_moving for most microscopy data
         return "slow_moving"
-
-    def _add_default_parameters(
-        self,
-        result: TuningResult,
-        mask_stats: MaskStatistics,
-    ) -> None:
-        """Add default parameters that weren't estimated."""
-        defaults = {
-            "track_gap_frames": (2, "Standard gap closing (2 frames)"),
-            "track_gap_closing": (True, "Enable gap closing"),
-            "track_allow_division": (True, "Enable for most live-cell data"),
-            "track_division_penalty": (10.0, "Default division cost"),
-            "track_min_div_interval": (5, "Minimum frames between divisions"),
-            "track_intensity_weight": (0.2, "Standard intensity weight"),
-            "track_normalize_costs": (True, "Normalize cost components"),
-            "track_remove_edge": (True, "Remove tracks touching edges"),
-            "track_remove_div_artifacts": (True, "Remove short daughter tracks"),
-            "track_mitosis_detection": (True, "Enable mitosis detection"),
-            "track_split_on_outlier_step": (True, "Split tracks at outlier jumps"),
-            "track_outlier_k_sigma": (3.0, "Outlier threshold (3σ)"),
-        }
-
-        for param_name, (value, rationale) in defaults.items():
-            if param_name not in result.parameters:
-                result.parameters[param_name] = ParameterEstimate(
-                    name=param_name,
-                    value=value,
-                    confidence=Confidence.LOW,
-                    rationale=f"Default: {rationale}",
-                    source="default",
-                )
 
 
 def run_auto_tuning(
@@ -1101,6 +1076,7 @@ def run_auto_tuning(
 # Tracking Results Analyzer - Refine parameters from completed tracking
 # =============================================================================
 
+
 @dataclass
 class RefinementSuggestion:
     """A single parameter refinement suggestion.
@@ -1120,6 +1096,7 @@ class RefinementSuggestion:
     expected_impact : str
         Expected impact on tracking quality.
     """
+
     parameter: str
     current_value: Any
     suggested_value: Any
@@ -1143,6 +1120,7 @@ class RefinementResult:
     estimated_improvement : float
         Estimated improvement in quality score (0-1 scale).
     """
+
     suggestions: list[RefinementSuggestion] = field(default_factory=list)
     diagnostics: dict[str, Any] = field(default_factory=dict)
     quality_assessment: str = ""
@@ -1241,10 +1219,10 @@ class TrackingResultsAnalyzer:
         result = RefinementResult()
         suggestions = []
 
-        total_tracks = tracker_stats.get('total_tracks', 0)
-        total_nuclei = tracker_stats.get('total_nuclei', 0)
-        timepoints = tracker_stats.get('timepoints_processed', 1)
-        avg_track_length = tracker_stats.get('avg_track_length', 0)
+        total_tracks = tracker_stats.get("total_tracks", 0)
+        total_nuclei = tracker_stats.get("total_nuclei", 0)
+        timepoints = tracker_stats.get("timepoints_processed", 1)
+        avg_track_length = tracker_stats.get("avg_track_length", 0)
 
         if total_tracks == 0:
             result.quality_assessment = "No tracks found - tracking may have failed"
@@ -1256,13 +1234,13 @@ class TrackingResultsAnalyzer:
         coverage = avg_track_length / max(1, timepoints)
 
         result.diagnostics = {
-            'total_tracks': total_tracks,
-            'total_nuclei': total_nuclei,
-            'timepoints': timepoints,
-            'avg_track_length': avg_track_length,
-            'avg_objects_per_frame': avg_objects_per_frame,
-            'track_fragmentation': track_fragmentation,
-            'coverage': coverage,
+            "total_tracks": total_tracks,
+            "total_nuclei": total_nuclei,
+            "timepoints": timepoints,
+            "avg_track_length": avg_track_length,
+            "avg_objects_per_frame": avg_objects_per_frame,
+            "track_fragmentation": track_fragmentation,
+            "coverage": coverage,
         }
 
         # Analyze frame statistics if available
@@ -1271,27 +1249,31 @@ class TrackingResultsAnalyzer:
 
         # Check for high fragmentation
         if track_fragmentation > 3.0:
-            suggestions.append(RefinementSuggestion(
-                parameter="track_distance_weight",
-                current_value=current_params.get('track_distance_weight', 1.0) if current_params else 1.0,
-                suggested_value=1.5,
-                reason=f"High track fragmentation ({track_fragmentation:.1f}x objects). "
-                       "Increase distance weight to prefer nearby matches.",
-                priority="high",
-                expected_impact="Reduce track breaks by prioritizing spatial proximity",
-            ))
+            suggestions.append(
+                RefinementSuggestion(
+                    parameter="track_dist_weight_in_cost",
+                    current_value=current_params.get("track_dist_weight_in_cost", 0.03) if current_params else 0.03,
+                    suggested_value=0.08,
+                    reason=f"High track fragmentation ({track_fragmentation:.1f}x objects). "
+                    "Increase distance weight to prefer nearby matches.",
+                    priority="high",
+                    expected_impact="Reduce track breaks by prioritizing spatial proximity",
+                )
+            )
 
         # Check for low coverage
         if coverage < 0.5:
-            suggestions.append(RefinementSuggestion(
-                parameter="track_size_weight",
-                current_value=current_params.get('track_size_weight', 0.5) if current_params else 0.5,
-                suggested_value=0.3,
-                reason=f"Low track coverage ({coverage:.1%}). Reduce size weight to be "
-                       "more tolerant of size changes between frames.",
-                priority="high",
-                expected_impact="Allow matches despite size variations",
-            ))
+            suggestions.append(
+                RefinementSuggestion(
+                    parameter="track_size_weight",
+                    current_value=current_params.get("track_size_weight", 0.5) if current_params else 0.5,
+                    suggested_value=0.3,
+                    reason=f"Low track coverage ({coverage:.1%}). Reduce size weight to be "
+                    "more tolerant of size changes between frames.",
+                    priority="high",
+                    expected_impact="Allow matches despite size variations",
+                )
+            )
 
         # Assess overall quality
         if track_fragmentation < 1.5 and coverage > 0.8:
@@ -1328,8 +1310,8 @@ class TrackingResultsAnalyzer:
         result = RefinementResult()
         suggestions = []
 
-        tracks = tracking_data.get('tracks', {})
-        tracking_data.get('metadata', {})
+        tracks = tracking_data.get("tracks", {})
+        tracking_data.get("metadata", {})
 
         if not tracks:
             result.quality_assessment = "No tracks in data"
@@ -1351,14 +1333,14 @@ class TrackingResultsAnalyzer:
             # Compute frame-to-frame displacements
             if len(nuclei_list) >= 2:
                 for i in range(1, len(nuclei_list)):
-                    n1, n2 = nuclei_list[i-1], nuclei_list[i]
-                    if 'centroid' in n1 and 'centroid' in n2:
-                        c1, c2 = n1['centroid'], n2['centroid']
-                        disp = np.sqrt(sum((c2[j] - c1[j])**2 for j in range(len(c1))))
+                    n1, n2 = nuclei_list[i - 1], nuclei_list[i]
+                    if "centroid" in n1 and "centroid" in n2:
+                        c1, c2 = n1["centroid"], n2["centroid"]
+                        disp = np.sqrt(sum((c2[j] - c1[j]) ** 2 for j in range(len(c1))))
                         displacements.append(disp)
 
             # Compute area CV for track
-            areas = [n.get('area', 0) for n in nuclei_list if 'area' in n]
+            areas = [n.get("area", 0) for n in nuclei_list if "area" in n]
             if len(areas) >= 2:
                 area_cv = np.std(areas) / max(1, np.mean(areas))
                 area_cvs.append(area_cv)
@@ -1372,18 +1354,18 @@ class TrackingResultsAnalyzer:
         for nuclei_list in tracks.values():
             if isinstance(nuclei_list, list):
                 for n in nuclei_list:
-                    if 'timepoint' in n:
-                        all_timepoints.add(n['timepoint'])
+                    if "timepoint" in n:
+                        all_timepoints.add(n["timepoint"])
         total_timepoints = max(all_timepoints) if all_timepoints else max(track_lengths) if track_lengths else 1
 
         result.diagnostics = {
-            'total_tracks': total_tracks,
-            'avg_track_length': avg_track_length,
-            'median_track_length': np.median(track_lengths) if track_lengths else 0,
-            'median_displacement': np.median(displacements) if displacements else 0,
-            'displacement_p95': np.percentile(displacements, 95) if displacements else 0,
-            'median_area_cv': np.median(area_cvs) if area_cvs else 0,
-            'timepoints': total_timepoints,
+            "total_tracks": total_tracks,
+            "avg_track_length": avg_track_length,
+            "median_track_length": np.median(track_lengths) if track_lengths else 0,
+            "median_displacement": np.median(displacements) if displacements else 0,
+            "displacement_p95": np.percentile(displacements, 95) if displacements else 0,
+            "median_area_cv": np.median(area_cvs) if area_cvs else 0,
+            "timepoints": total_timepoints,
         }
 
         # Analyze patterns and suggest refinements
@@ -1392,61 +1374,69 @@ class TrackingResultsAnalyzer:
         if displacements:
             disp_cv = np.std(displacements) / max(1, np.mean(displacements))
             if disp_cv > 1.5:
-                suggestions.append(RefinementSuggestion(
-                    parameter="track_max_jump_factor",
-                    current_value=current_params.get('track_max_jump_factor', 2.0) if current_params else 2.0,
-                    suggested_value=min(3.0, 1.5 + disp_cv),
-                    reason=f"High displacement variability (CV={disp_cv:.2f}). "
-                           "Increase max jump factor to accommodate occasional large moves.",
-                    priority="medium",
-                    expected_impact="Allow occasional large displacements without breaking tracks",
-                ))
+                suggestions.append(
+                    RefinementSuggestion(
+                        parameter="track_max_jump_factor",
+                        current_value=current_params.get("track_max_jump_factor", 2.0) if current_params else 2.0,
+                        suggested_value=min(3.0, 1.5 + disp_cv),
+                        reason=f"High displacement variability (CV={disp_cv:.2f}). "
+                        "Increase max jump factor to accommodate occasional large moves.",
+                        priority="medium",
+                        expected_impact="Allow occasional large displacements without breaking tracks",
+                    )
+                )
 
         # 2. High area variability → reduce size weight
         if area_cvs:
             median_area_cv = np.median(area_cvs)
             if median_area_cv > 0.3:
-                suggestions.append(RefinementSuggestion(
-                    parameter="track_size_weight",
-                    current_value=current_params.get('track_size_weight', 0.5) if current_params else 0.5,
-                    suggested_value=max(0.1, 0.5 - median_area_cv),
-                    reason=f"High area variability in tracks (median CV={median_area_cv:.2f}). "
-                           "Reduce size weight to tolerate size changes.",
-                    priority="high",
-                    expected_impact="Better matching despite cell size changes (division, growth)",
-                ))
+                suggestions.append(
+                    RefinementSuggestion(
+                        parameter="track_size_weight",
+                        current_value=current_params.get("track_size_weight", 0.5) if current_params else 0.5,
+                        suggested_value=max(0.1, 0.5 - median_area_cv),
+                        reason=f"High area variability in tracks (median CV={median_area_cv:.2f}). "
+                        "Reduce size weight to tolerate size changes.",
+                        priority="high",
+                        expected_impact="Better matching despite cell size changes (division, growth)",
+                    )
+                )
 
         # 3. Short tracks → increase distance weight or adjust threshold
         if track_lengths:
             short_track_frac = sum(1 for track_len in track_lengths if track_len < 5) / len(track_lengths)
             if short_track_frac > 0.3:
-                current_dist_weight = current_params.get('track_distance_weight', 1.0) if current_params else 1.0
-                suggestions.append(RefinementSuggestion(
-                    parameter="track_distance_weight",
-                    current_value=current_dist_weight,
-                    suggested_value=min(2.0, current_dist_weight + 0.5),
-                    reason=f"Many short tracks ({short_track_frac:.0%} < 5 frames). "
-                           "Increase distance weight to prioritize nearby matches.",
-                    priority="high",
-                    expected_impact="Reduce track fragmentation by favoring spatial proximity",
-                ))
+                current_dist_weight = current_params.get("track_dist_weight_in_cost", 0.03) if current_params else 0.03
+                suggestions.append(
+                    RefinementSuggestion(
+                        parameter="track_dist_weight_in_cost",
+                        current_value=current_dist_weight,
+                        suggested_value=min(0.15, current_dist_weight + 0.03),
+                        reason=f"Many short tracks ({short_track_frac:.0%} < 5 frames). "
+                        "Increase distance weight to prioritize nearby matches.",
+                        priority="high",
+                        expected_impact="Reduce track fragmentation by favoring spatial proximity",
+                    )
+                )
 
         # 4. Check search radius recommendation
         if displacements:
             p99_disp = np.percentile(displacements, 99)
-            current_radius = current_params.get('track_search_radius', 0) if current_params else 0
+            current_radius = current_params.get("track_search_radius", 0) if current_params else 0
             if current_radius > 0 and current_radius > 5 * p99_disp:
                 suggested_radius = 2.5 * p99_disp
-                suggestions.append(RefinementSuggestion(
-                    parameter="track_search_radius",
-                    current_value=current_radius,
-                    suggested_value=round(suggested_radius, 1),
-                    reason=f"Search radius ({current_radius:.1f}px) is much larger than "
-                           f"99th percentile displacement ({p99_disp:.1f}px). "
-                           "Reduce to avoid spurious distant matches.",
-                    priority="medium",
-                    expected_impact="Reduce incorrect matches between distant objects",
-                ))
+                suggestions.append(
+                    RefinementSuggestion(
+                        parameter="track_search_radius",
+                        current_value=current_radius,
+                        suggested_value=round(suggested_radius, 1),
+                        reason=f"Search radius ({current_radius:.1f}px) is much larger than "
+                        f"99th percentile displacement ({p99_disp:.1f}px). "
+                        "Reduce to avoid spurious distant matches.",
+                        priority="medium",
+                        expected_impact="Reduce incorrect matches between distant objects",
+                    )
+                )
 
         # Assess overall quality
         coverage = avg_track_length / max(1, total_timepoints)
@@ -1492,12 +1482,12 @@ class TrackingResultsAnalyzer:
         total_matched = 0
 
         for frame in frame_stats:
-            total_new += frame.get('new_tracks', 0)
-            total_lost += frame.get('lost_tracks', 0)
-            total_matched += frame.get('matched', 0)
+            total_new += frame.get("new_tracks", 0)
+            total_lost += frame.get("lost_tracks", 0)
+            total_matched += frame.get("matched", 0)
 
-            new_dists = frame.get('new_track_distances', [])
-            lost_dists = frame.get('lost_track_distances', [])
+            new_dists = frame.get("new_track_distances", [])
+            lost_dists = frame.get("lost_track_distances", [])
             all_new_distances.extend(new_dists)
             all_lost_distances.extend(lost_dists)
 
@@ -1505,31 +1495,35 @@ class TrackingResultsAnalyzer:
         if all_new_distances:
             close_new = sum(1 for d in all_new_distances if d < 20)
             if close_new > 0.3 * len(all_new_distances):
-                current_size_weight = current_params.get('track_size_weight', 0.5) if current_params else 0.5
-                suggestions.append(RefinementSuggestion(
-                    parameter="track_size_weight",
-                    current_value=current_size_weight,
-                    suggested_value=max(0.1, current_size_weight - 0.2),
-                    reason=f"{close_new} new tracks had nearby neighbors (<20px). "
-                           "Size/shape differences may be causing rejections. "
-                           "Reduce size weight.",
-                    priority="high",
-                    expected_impact="Match objects that are close but differ in size",
-                ))
+                current_size_weight = current_params.get("track_size_weight", 0.5) if current_params else 0.5
+                suggestions.append(
+                    RefinementSuggestion(
+                        parameter="track_size_weight",
+                        current_value=current_size_weight,
+                        suggested_value=max(0.1, current_size_weight - 0.2),
+                        reason=f"{close_new} new tracks had nearby neighbors (<20px). "
+                        "Size/shape differences may be causing rejections. "
+                        "Reduce size weight.",
+                        priority="high",
+                        expected_impact="Match objects that are close but differ in size",
+                    )
+                )
 
         if all_lost_distances:
             close_lost = sum(1 for d in all_lost_distances if d < 20)
             if close_lost > 0.3 * len(all_lost_distances):
-                current_dist_weight = current_params.get('track_distance_weight', 1.0) if current_params else 1.0
-                suggestions.append(RefinementSuggestion(
-                    parameter="track_distance_weight",
-                    current_value=current_dist_weight,
-                    suggested_value=min(2.0, current_dist_weight + 0.5),
-                    reason=f"{close_lost} lost tracks had nearby candidates (<20px). "
-                           "Increase distance weight to prioritize spatial proximity.",
-                    priority="high",
-                    expected_impact="Prefer nearby matches over size/shape similarity",
-                ))
+                current_dist_weight = current_params.get("track_dist_weight_in_cost", 0.03) if current_params else 0.03
+                suggestions.append(
+                    RefinementSuggestion(
+                        parameter="track_dist_weight_in_cost",
+                        current_value=current_dist_weight,
+                        suggested_value=min(0.15, current_dist_weight + 0.03),
+                        reason=f"{close_lost} lost tracks had nearby candidates (<20px). "
+                        "Increase distance weight to prioritize spatial proximity.",
+                        priority="high",
+                        expected_impact="Prefer nearby matches over size/shape similarity",
+                    )
+                )
 
         # High new+lost rate overall
         total_frames = len(frame_stats)
@@ -1538,15 +1532,19 @@ class TrackingResultsAnalyzer:
             lost_rate = total_lost / total_frames
 
             if new_rate > 5 or lost_rate > 5:
-                suggestions.append(RefinementSuggestion(
-                    parameter="track_iou_threshold",
-                    current_value=current_params.get('track_iou_threshold', 0.3) if current_params else 0.3,
-                    suggested_value=0.1,
-                    reason=f"High new ({new_rate:.1f}/frame) and lost ({lost_rate:.1f}/frame) rates. "
-                           "Lower IOU threshold to accept more matches.",
-                    priority="medium",
-                    expected_impact="Accept matches with lower overlap",
-                ))
+                suggestions.append(
+                    RefinementSuggestion(
+                        parameter="track_min_overlap_fraction",
+                        current_value=(
+                            current_params.get("track_min_overlap_fraction", 0.05) if current_params else 0.05
+                        ),
+                        suggested_value=0.10,
+                        reason=f"High new ({new_rate:.1f}/frame) and lost ({lost_rate:.1f}/frame) rates. "
+                        "Lower minimum overlap fraction to accept more matches.",
+                        priority="medium",
+                        expected_impact="Accept matches with lower overlap",
+                    )
+                )
 
         return suggestions
 

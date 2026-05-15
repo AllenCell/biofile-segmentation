@@ -25,6 +25,7 @@ try:
     import cupy as cp
     from cuml.ensemble import RandomForestClassifier as cuMLRandomForest
     from cuml.preprocessing import LabelEncoder as cuMLLabelEncoder
+
     HAS_CUML = True
 except ImportError:
     HAS_CUML = False
@@ -36,6 +37,7 @@ except ImportError:
 try:
     from sklearn.ensemble import RandomForestClassifier as sklearnRandomForest
     from sklearn.preprocessing import LabelEncoder as sklearnLabelEncoder
+
     HAS_SKLEARN = True
 except ImportError:
     HAS_SKLEARN = False
@@ -75,10 +77,18 @@ class ClassifierConfig:
 
     # Feature selection
     feature_columns: list[str] = field(default_factory=list)
-    exclude_columns: list[str] = field(default_factory=lambda: [
-        "object_id", "track_id", "timepoint", "label", "annotation", "class",
-        "predicted_class", "prediction_confidence"
-    ])
+    exclude_columns: list[str] = field(
+        default_factory=lambda: [
+            "object_id",
+            "track_id",
+            "timepoint",
+            "label",
+            "annotation",
+            "class",
+            "predicted_class",
+            "prediction_confidence",
+        ]
+    )
 
 
 class LabelClassifier:
@@ -125,6 +135,8 @@ class LabelClassifier:
         self._feature_columns = []
         self._is_fitted = False
         self._feature_importances = None
+        self.scaler: Any = None
+        self.normalize_method: str = "none"
 
         # Initialize backend
         if self._use_gpu:
@@ -136,7 +148,8 @@ class LabelClassifier:
         else:
             raise ImportError(
                 "No classification backend available. "
-                "Install cuml-cu12 (GPU) or scikit-learn (CPU)."
+                "Install cuml-cu13 (GPU): pip install cuml-cu13 --extra-index-url https://pypi.nvidia.com, "
+                "or scikit-learn (CPU): pip install scikit-learn"
             )
 
     def _init_cuml(self):
@@ -206,7 +219,7 @@ class LabelClassifier:
     def _prepare_features(
         self,
         X: np.ndarray | Any,  # Any for cupy array or DataFrame
-        fit_columns: bool = False
+        fit_columns: bool = False,
     ) -> np.ndarray:
         """
         Prepare features for training/prediction.
@@ -220,13 +233,11 @@ class LabelClassifier:
             if fit_columns or not self._feature_columns:
                 # Determine feature columns
                 if self.config.feature_columns:
-                    self._feature_columns = [
-                        c for c in self.config.feature_columns
-                        if c in X.columns
-                    ]
+                    self._feature_columns = [c for c in self.config.feature_columns if c in X.columns]
                 else:
                     self._feature_columns = [
-                        c for c in X.columns
+                        c
+                        for c in X.columns
                         if c not in self.config.exclude_columns
                         and X[c].dtype in [np.float32, np.float64, np.int32, np.int64]
                     ]
@@ -234,7 +245,7 @@ class LabelClassifier:
             X = X[self._feature_columns].values.astype(np.float32)
 
         # Handle cupy array
-        if HAS_CUML and hasattr(X, '__cuda_array_interface__'):
+        if HAS_CUML and hasattr(X, "__cuda_array_interface__"):
             if not self._use_gpu:
                 X = cp.asnumpy(X)
         elif self._use_gpu:
@@ -248,13 +259,16 @@ class LabelClassifier:
         else:
             X = np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
 
+        # Apply normalization if model was trained with normalized features
+        if not fit_columns and self.scaler is not None:
+            if self._use_gpu:
+                X = cp.asarray(self.scaler.transform(cp.asnumpy(X)))
+            else:
+                X = self.scaler.transform(X)
+
         return X
 
-    def _prepare_labels(
-        self,
-        y: np.ndarray | list,
-        fit: bool = False
-    ) -> np.ndarray:
+    def _prepare_labels(self, y: np.ndarray | list, fit: bool = False) -> np.ndarray:
         """Prepare labels for training."""
         assert self._label_encoder is not None, "Classifier not initialized"
         y = np.asarray(y)
@@ -269,10 +283,7 @@ class LabelClassifier:
         return y_encoded
 
     def fit(
-        self,
-        X: np.ndarray | Any,
-        y: np.ndarray | list,
-        sample_weight: np.ndarray | None = None
+        self, X: np.ndarray | Any, y: np.ndarray | list, sample_weight: np.ndarray | None = None
     ) -> LabelClassifier:
         """
         Train the classifier.
@@ -377,10 +388,7 @@ class LabelClassifier:
 
         return proba
 
-    def predict_with_confidence(
-        self,
-        X: np.ndarray | Any
-    ) -> tuple[np.ndarray, np.ndarray]:
+    def predict_with_confidence(self, X: np.ndarray | Any) -> tuple[np.ndarray, np.ndarray]:
         """
         Predict class labels with confidence scores.
 
@@ -415,46 +423,46 @@ class LabelClassifier:
         path.parent.mkdir(parents=True, exist_ok=True)
 
         # Save model
-        model_path = path.with_suffix('.pkl')
-        with open(model_path, 'wb') as f:
+        model_path = path.with_suffix(".pkl")
+        with open(model_path, "wb") as f:
             if self._use_gpu:
                 import warnings
-                warnings.warn(
-                    "Saving cuML model - will load as sklearn for compatibility", stacklevel=2
-                )
-            pickle.dump({
-                'model': self._model,
-                'label_encoder': self._label_encoder,
-                'feature_columns': self._feature_columns,
-                'feature_importances': self._feature_importances,
-                'is_fitted': self._is_fitted,
-                'use_gpu': self._use_gpu,
-                'class_names': self._class_names,
-            }, f)
+
+                warnings.warn("Saving cuML model - will load as sklearn for compatibility", stacklevel=2)
+            pickle.dump(
+                {
+                    "model": self._model,
+                    "label_encoder": self._label_encoder,
+                    "feature_columns": self._feature_columns,
+                    "feature_importances": self._feature_importances,
+                    "is_fitted": self._is_fitted,
+                    "use_gpu": self._use_gpu,
+                    "class_names": self._class_names,
+                    "scaler": self.scaler,
+                    "normalize_method": self.normalize_method,
+                },
+                f,
+            )
 
         # Save config as JSON
-        config_path = path.with_suffix('.json')
+        config_path = path.with_suffix(".json")
         config_dict = {
-            'n_estimators': self.config.n_estimators,
-            'max_depth': self.config.max_depth,
-            'min_samples_split': self.config.min_samples_split,
-            'min_samples_leaf': self.config.min_samples_leaf,
-            'max_features': self.config.max_features,
-            'random_state': self.config.random_state,
-            'feature_columns': self._feature_columns,
-            'class_names': self._class_names,
+            "n_estimators": self.config.n_estimators,
+            "max_depth": self.config.max_depth,
+            "min_samples_split": self.config.min_samples_split,
+            "min_samples_leaf": self.config.min_samples_leaf,
+            "max_features": self.config.max_features,
+            "random_state": self.config.random_state,
+            "feature_columns": self._feature_columns,
+            "class_names": self._class_names,
         }
-        with open(config_path, 'w') as f:
+        with open(config_path, "w") as f:
             json.dump(config_dict, f, indent=2)
 
         logger.info(f"Saved classifier to {model_path}")
 
     @classmethod
-    def load(
-        cls,
-        path: str | Path,
-        use_gpu: bool | None = None
-    ) -> LabelClassifier:
+    def load(cls, path: str | Path, use_gpu: bool | None = None) -> LabelClassifier:
         """
         Load a classifier from disk.
 
@@ -471,18 +479,15 @@ class LabelClassifier:
             Loaded classifier
         """
         path = Path(path)
-        model_path = path.with_suffix('.pkl')
-        config_path = path.with_suffix('.json')
+        model_path = path.with_suffix(".pkl")
+        config_path = path.with_suffix(".json")
 
         # Load config
         if config_path.exists():
             with open(config_path) as f:
                 config_dict = json.load(f)
-            config = ClassifierConfig(**{
-                k: v for k, v in config_dict.items()
-                if hasattr(ClassifierConfig, k)
-            })
-            class_names = config_dict.get('class_names', [])
+            config = ClassifierConfig(**{k: v for k, v in config_dict.items() if hasattr(ClassifierConfig, k)})
+            class_names = config_dict.get("class_names", [])
         else:
             config = ClassifierConfig()
             class_names = []
@@ -491,15 +496,17 @@ class LabelClassifier:
         classifier = cls(config=config, use_gpu=use_gpu, class_names=class_names)
 
         # Load model
-        with open(model_path, 'rb') as f:
+        with open(model_path, "rb") as f:
             saved = pickle.load(f)
 
-        classifier._model = saved['model']
-        classifier._label_encoder = saved['label_encoder']
-        classifier._feature_columns = saved['feature_columns']
-        classifier._feature_importances = saved['feature_importances']
-        classifier._is_fitted = saved['is_fitted']
-        classifier._class_names = saved.get('class_names', [])
+        classifier._model = saved["model"]
+        classifier._label_encoder = saved["label_encoder"]
+        classifier._feature_columns = saved["feature_columns"]
+        classifier._feature_importances = saved["feature_importances"]
+        classifier._is_fitted = saved["is_fitted"]
+        classifier._class_names = saved.get("class_names", [])
+        classifier.scaler = saved.get("scaler")
+        classifier.normalize_method = saved.get("normalize_method", "none")
 
         logger.info(f"Loaded classifier from {model_path}")
 
@@ -546,17 +553,15 @@ def train_classifier(
     annotated = features_df[features_df[label_column].notna()].copy()
 
     if len(annotated) < 10:
-        raise ValueError(
-            f"Not enough annotated samples ({len(annotated)}). "
-            "Need at least 10 samples."
-        )
+        raise ValueError(f"Not enough annotated samples ({len(annotated)}). Need at least 10 samples.")
 
     # Split data
     X = annotated.drop(columns=[label_column])
     y = annotated[label_column].values
 
     X_train, X_val, y_train, y_val = train_test_split(
-        X, y,
+        X,
+        y,
         test_size=validation_split,
         stratify=y if (config and config.stratify) else None,
         random_state=config.random_state if config else 42,
@@ -570,13 +575,13 @@ def train_classifier(
     y_pred = classifier.predict(X_val)
 
     metrics = {
-        'accuracy': accuracy_score(y_val, y_pred),
-        'f1_macro': f1_score(y_val, y_pred, average='macro'),
-        'f1_weighted': f1_score(y_val, y_pred, average='weighted'),
-        'n_train': len(X_train),
-        'n_val': len(X_val),
-        'n_classes': len(np.unique(y)),
-        'classification_report': classification_report(y_val, y_pred),
+        "accuracy": accuracy_score(y_val, y_pred),
+        "f1_macro": f1_score(y_val, y_pred, average="macro"),
+        "f1_weighted": f1_score(y_val, y_pred, average="weighted"),
+        "n_train": len(X_train),
+        "n_val": len(X_val),
+        "n_classes": len(np.unique(y)),
+        "classification_report": classification_report(y_val, y_pred),
     }
 
     logger.info(f"Training complete. Validation accuracy: {metrics['accuracy']:.3f}")

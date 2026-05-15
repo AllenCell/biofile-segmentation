@@ -25,6 +25,7 @@ Usage:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +34,69 @@ __all__ = [
     "FeatureQuery",
     "QueryResult",
 ]
+
+# SQL injection detection patterns
+_SQL_INJECTION_PATTERNS = re.compile(
+    r"""
+    (--)|                           # SQL comment
+    (;)|                            # Statement terminator
+    (\b(DROP|DELETE|TRUNCATE|ALTER|CREATE|INSERT|UPDATE)\b)|  # DDL/DML keywords
+    (\bUNION\s+(ALL\s+)?SELECT\b)|  # UNION injection
+    (\bEXEC(UTE)?\b)|               # Execute
+    (\bxp_)|                        # Extended stored procedures
+    (\/\*.*\*\/)                    # Block comments
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
+# Valid SQL identifier pattern (column/table names)
+_VALID_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+
+
+def _validate_sql_fragment(fragment: str, context: str) -> None:
+    """
+    Validate a SQL fragment for potential injection attacks.
+
+    Parameters
+    ----------
+    fragment : str
+        The SQL fragment to validate
+    context : str
+        Description of what is being validated (for error messages)
+
+    Raises
+    ------
+    ValueError
+        If potential SQL injection is detected
+    """
+    if _SQL_INJECTION_PATTERNS.search(fragment):
+        raise ValueError(
+            f"Potential SQL injection detected in {context}: '{fragment}'. "
+            f"Only safe SQL expressions are allowed."
+        )
+
+
+def _validate_column_names(columns: list[str]) -> None:
+    """
+    Validate column names are safe SQL identifiers.
+
+    Parameters
+    ----------
+    columns : list[str]
+        Column names to validate
+
+    Raises
+    ------
+    ValueError
+        If any column name is not a valid SQL identifier
+    """
+    for col in columns:
+        if not _VALID_IDENTIFIER.match(col):
+            raise ValueError(
+                f"Invalid column name: '{col}'. "
+                f"Column names must start with a letter or underscore "
+                f"and contain only alphanumeric characters and underscores."
+            )
 
 # Check for dependencies
 try:
@@ -58,6 +122,9 @@ class QueryResult:
         """Convert to pandas DataFrame."""
         if hasattr(self.data, "df"):
             return self.data.df()
+        # Handle raw tuples from fetchall()
+        if isinstance(self.data, list) and self.columns:
+            return pd.DataFrame(self.data, columns=self.columns)
         return self.data
 
     def to_dict(self) -> dict[str, Any]:
@@ -155,7 +222,22 @@ class FeatureQuery:
 
         Returns:
             QueryResult with filtered features
+
+        Raises:
+            ValueError: If potential SQL injection is detected in inputs
+
+        Security:
+            All string inputs are validated against SQL injection patterns.
+            Column names must be valid SQL identifiers.
         """
+        # Validate inputs for SQL injection
+        if columns:
+            _validate_column_names(columns)
+        if where:
+            _validate_sql_fragment(where, "WHERE clause")
+        if order_by:
+            _validate_sql_fragment(order_by, "ORDER BY clause")
+
         col_str = ", ".join(columns) if columns else "*"
         sql = f'SELECT {col_str} FROM "{run_id}"'
 
@@ -192,6 +274,7 @@ class FeatureQuery:
                 "eccentricity",
                 "sphericity",
             ]
+        _validate_column_names(features)
 
         # Build aggregation expressions
         agg_exprs = []
@@ -243,6 +326,7 @@ class FeatureQuery:
         """
         if features is None:
             features = ["area", "intensity_mean"]
+        _validate_column_names(features)
 
         agg_exprs = []
         for feat in features:
@@ -287,7 +371,14 @@ class FeatureQuery:
         Returns:
             DataFrame with histogram data
         """
-        where_clause = f"WHERE channel = '{channel}'" if channel else ""
+        if channel:
+            import re
+
+            if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", channel):
+                raise ValueError(f"Invalid channel name: {channel}")
+            where_clause = f"WHERE channel = '{channel}'"
+        else:
+            where_clause = ""
 
         # Use NULLIF to prevent division by zero when all values are identical
         sql = f"""
@@ -442,6 +533,8 @@ class FeatureQuery:
         Returns:
             Correlation matrix as DataFrame
         """
+        _validate_column_names(features)
+
         # Build correlation query
         corr_exprs = []
         for i, f1 in enumerate(features):
@@ -531,6 +624,7 @@ class FeatureQuery:
         """
         if features is None:
             features = ["area", "intensity_mean"]
+        _validate_column_names(features)
 
         # Build aggregation for each run
         agg_exprs = [
