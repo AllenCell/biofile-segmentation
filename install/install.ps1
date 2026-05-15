@@ -789,6 +789,73 @@ if ($Dev) {
 $oldErrorAction = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 
+# Python 3.14: pre-install pylibCZIrw 6.0.1 from a fork release because
+# Zeiss/pylibCZIrw has no cp314 wheels on PyPI yet. bioio-czi will then
+# resolve its transitive dep as already satisfied. Remove once upstream
+# ships cp314 wheels.
+#
+# Gate on the venv's *actual* interpreter, not $PythonVersion. The earlier
+# bootstrap may fall back to a system Python (3.13/3.12) when 3.14 isn't
+# available, so the requested string can diverge from the truth.
+#
+# Append "t" for free-threaded builds so we don't try to install a cp314
+# wheel on a cp314t interpreter — `sys.version_info` reports `(3, 14)` for
+# both, but their ABIs are not compatible.
+$venvPython = Join-Path (Get-Location) ".venv\Scripts\python.exe"
+$actualPyMinor = ""
+if (Test-Path $venvPython) {
+    $pyProbe = 'import sys, sysconfig; t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""; print(f"{sys.version_info.major}.{sys.version_info.minor}{t}")'
+    # Capture before .Trim() — invoking .Trim() on $null throws
+    # InvalidOperationException and pollutes the log even though the
+    # error-action policy lets execution continue.
+    $probeOut = & $venvPython -c $pyProbe 2>$null
+    if ($LASTEXITCODE -eq 0 -and $probeOut) {
+        $actualPyMinor = ($probeOut | Select-Object -First 1).Trim()
+    }
+}
+# Architecture must match: win_amd64 is the only Windows wheel built.
+# PROCESSOR_ARCHITECTURE returns "x86" when running 32-bit PowerShell under
+# WOW64 on a 64-bit OS, so prefer PROCESSOR_ARCHITEW6432 when present.
+$is64BitOS = [Environment]::Is64BitOperatingSystem
+$procArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+$archAMD64 = ($procArch -eq "AMD64") -or ($procArch -eq "x86_64")
+if ($actualPyMinor -eq "3.14" -and $is64BitOS -and $archAMD64) {
+    $pylibczirwWheel = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1-cp314/pylibczirw-6.0.1-cp314-cp314-win_amd64.whl"
+    $expectedSha = "d5e6a3d3a52b48c82e391c2e75f4c7ec441fb25a4d406d0494d97bcb936380d4"
+    Write-Host "  Pre-installing pylibCZIrw 6.0.1 (cp314 wheel from fork)..." -ForegroundColor Cyan
+    $tmpWheel = Join-Path $env:TEMP "pylibczirw-6.0.1-cp314-cp314-win_amd64.whl"
+    try {
+        Invoke-WebRequest -Uri $pylibczirwWheel -OutFile $tmpWheel -UseBasicParsing
+    } catch {
+        Write-Host "  ERROR: pylibCZIrw cp314 wheel download failed: $_" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "pylibCZIrw cp314 download failed (url: $pylibczirwWheel)"
+    }
+    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+    if ($actualSha -ne $expectedSha) {
+        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        Write-Host "  ERROR: pylibCZIrw cp314 wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+        Write-Host "    Expected: $expectedSha" -ForegroundColor Red
+        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "pylibCZIrw cp314 SHA256 mismatch"
+    }
+    Write-Host "  SHA256 verified" -ForegroundColor Green
+    & uv pip install $tmpWheel 2>&1 | Write-Host
+    $installRC = $LASTEXITCODE
+    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+    if ($installRC -ne 0) {
+        Write-Host "  ERROR: pylibCZIrw cp314 pre-install failed" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "pylibCZIrw cp314 pre-install failed"
+    }
+} elseif ($PythonVersion -eq "3.14") {
+    # User asked for 3.14 but either the venv interpreter didn't match or the
+    # architecture isn't covered. Continue without pre-install — pip will try
+    # a source build (likely to fail without MSVC).
+    Write-Host "  Skipping pylibCZIrw cp314 pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
+}
+
 if ($extras.Count -gt 0) {
     $extrasStr = $extras -join ","
     Write-Host "  Installing with extras: [$extrasStr]" -ForegroundColor Cyan

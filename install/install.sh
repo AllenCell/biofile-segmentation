@@ -504,6 +504,71 @@ if [ "$INSTALL_DEV" = true ]; then
     EXTRAS="${EXTRAS},dev"
 fi
 
+# Python 3.14: pre-install pylibCZIrw 6.0.1 from a fork release because
+# Zeiss/pylibCZIrw has no cp314 wheels on PyPI yet. bioio-czi will then
+# resolve its transitive dep as already satisfied. Remove once upstream
+# ships cp314 wheels.
+#
+# Gate on the venv's *actual* interpreter, not $PYTHON_VERSIONS. uv may
+# have fallen back to a system Python when 3.14 isn't available, so the
+# requested string can diverge from the truth.
+# Append "t" for free-threaded builds so we don't try to install a cp314
+# wheel on a cp314t interpreter — sys.version_info reports (3, 14) for
+# both, but their ABIs are not compatible.
+ACTUAL_PY_MINOR=""
+if [ -x ".venv/bin/python" ]; then
+    ACTUAL_PY_MINOR=$(.venv/bin/python -c 'import sys, sysconfig; t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""; print(f"{sys.version_info.major}.{sys.version_info.minor}{t}")' 2>/dev/null || echo "")
+fi
+if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
+    case "$(uname -s)-$(uname -m)" in
+        Linux-x86_64)
+            pylibczirw_plat="linux_x86_64"
+            expected_sha="e2cb092fe40ede879d2040fa3dd0d21460e8852e31a5e13a8377db1b6058c89e"
+            ;;
+        Darwin-arm64)
+            pylibczirw_plat="macosx_11_0_arm64"
+            expected_sha="52e3d6c6292b8f6f65eae0ae39b2ba00b94dc3474c0b9d7e60308451d43fc001"
+            ;;
+        *)
+            echo -e "${YELLOW}  Skipping pylibCZIrw cp314 pre-install: no cp314 wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
+            pylibczirw_plat=""
+            ;;
+    esac
+    if [ -n "$pylibczirw_plat" ]; then
+        pylibczirw_url="https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1-cp314/pylibczirw-6.0.1-cp314-cp314-${pylibczirw_plat}.whl"
+        # Portable mktemp: GNU and BSD/macOS both accept an explicit path
+        # template with trailing X's. `-t` is deprecated on GNU and treats
+        # the arg as a prefix on BSD (dropping the .whl extension).
+        tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/pylibczirw_cp314.XXXXXX.whl")
+        echo -e "${BLUE}  Pre-installing pylibCZIrw 6.0.1 (cp314 wheel from fork)...${NC}"
+        if ! curl -sSfL "$pylibczirw_url" -o "$tmp_wheel"; then
+            rm -f "$tmp_wheel"
+            echo -e "${RED}  ERROR: pylibCZIrw cp314 wheel download failed (url: $pylibczirw_url)${NC}"
+            exit 1
+        fi
+        # SHA256 verification — shasum on macOS, sha256sum on Linux.
+        if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha=$(sha256sum "$tmp_wheel" | awk '{print $1}')
+        else
+            actual_sha=$(shasum -a 256 "$tmp_wheel" | awk '{print $1}')
+        fi
+        if [ "$actual_sha" != "$expected_sha" ]; then
+            rm -f "$tmp_wheel"
+            echo -e "${RED}  ERROR: pylibCZIrw cp314 SHA256 mismatch — refusing to install.${NC}"
+            echo -e "${RED}    Expected: $expected_sha${NC}"
+            echo -e "${RED}    Actual:   $actual_sha${NC}"
+            exit 1
+        fi
+        echo -e "${GREEN}  SHA256 verified${NC}"
+        if ! uv pip install "$tmp_wheel"; then
+            rm -f "$tmp_wheel"
+            echo -e "${RED}  ERROR: pylibCZIrw cp314 pre-install failed${NC}"
+            exit 1
+        fi
+        rm -f "$tmp_wheel"
+    fi
+fi
+
 if [ -n "$EXTRAS" ]; then
     echo -e "${BLUE}  Installing with extras: [${EXTRAS}]${NC}"
     uv pip install -e ".[$EXTRAS]"
