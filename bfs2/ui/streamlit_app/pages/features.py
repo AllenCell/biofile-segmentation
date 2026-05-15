@@ -7,7 +7,6 @@ parallelism controls, and comprehensive measurement options.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import streamlit as st
@@ -122,110 +121,6 @@ def _get_expected_input_sources(params: dict) -> list[tuple[str, str]]:
         sources.extend(crop_sources)
 
     return sources
-
-
-_CHANNEL_FILENAME_RE = re.compile(r"_C(\d+)_")
-
-
-def _resolve_lf_channel_indices(params: dict) -> tuple[int | None, int | None]:
-    """Return the virtual channel indices for label-free (nuclei, cell).
-
-    Each element is ``None`` when the corresponding LF model is not configured.
-    Explicit ``lf_nuclei_channel_index`` / ``lf_cell_channel_index`` params take
-    priority; otherwise the canonical defaults
-    (``channel_count`` for nuclei, ``channel_count + 1`` for cell) are used,
-    gated on the model name appearing in ``label_free_models``.
-
-    Each model is resolved independently so a partial config (e.g. nuclei
-    explicit, cell from default) still surfaces both channels.
-    """
-    channel_count = int(get_param(params, "channel_count", 0) or 0)
-    # Default to empty (not "nuclei") so projects without LF configured don't get
-    # phantom LF channel assignments. _detect_channel_indices already gates the
-    # LF branch on the source path containing "LabelFree", so an empty default
-    # here is correct.
-    models = str(get_param(params, "label_free_models", "") or "").lower()
-    lf_nuclei_raw = str(get_param(params, "lf_nuclei_channel_index", "") or "").strip()
-    lf_cell_raw = str(get_param(params, "lf_cell_channel_index", "") or "").strip()
-
-    if lf_nuclei_raw.isdigit():
-        nuclei_idx: int | None = int(lf_nuclei_raw)
-    elif "nuclei" in models:
-        nuclei_idx = channel_count
-    else:
-        nuclei_idx = None
-
-    if lf_cell_raw.isdigit():
-        cell_idx: int | None = int(lf_cell_raw)
-    elif "cell" in models:
-        cell_idx = channel_count + 1
-    else:
-        cell_idx = None
-
-    return nuclei_idx, cell_idx
-
-
-def _detect_channel_indices(
-    project_root: Path,
-    sources: list[str],
-    params: dict,
-) -> set[int]:
-    """Return the union of channel indices across the given source dirs.
-
-    For each source in ``sources`` (project-relative paths like
-    ``"preprocessed/LabelFree_Crop"``), scans the directory for ``.tif`` /
-    ``.tiff`` files matching ``_C<digits>_`` and adds the captured indices.
-
-    When a source directory does not yet exist (pipeline configured but not run),
-    falls back to the expected indices implied by params:
-
-    * Real-channel sources contribute ``range(channel_count)``.
-    * LabelFree sources contribute the LF virtual indices resolved by
-      :func:`_resolve_lf_channel_indices`.
-    """
-    indices: set[int] = set()
-    channel_count = int(get_param(params, "channel_count", 0) or 0)
-
-    for source in sources:
-        if not source:
-            continue
-        source_dir = project_root / source
-        if source_dir.exists():
-            found: set[int] = set()
-            for pattern in ("*.tif", "*.tiff"):
-                for tif_file in source_dir.rglob(pattern):
-                    match = _CHANNEL_FILENAME_RE.search(tif_file.name)
-                    if match:
-                        found.add(int(match.group(1)))
-            if found:
-                indices.update(found)
-                continue
-        # Pending or empty source: fall back to expected indices.
-        if "LabelFree" in source:
-            nuclei_idx, cell_idx = _resolve_lf_channel_indices(params)
-            if nuclei_idx is not None:
-                indices.add(nuclei_idx)
-            if cell_idx is not None:
-                indices.add(cell_idx)
-        elif channel_count > 0:
-            indices.update(range(channel_count))
-
-    return indices
-
-
-def _resolve_channel_display_name(idx: int, params: dict) -> str:
-    """Map a channel index to a human-readable label, handling LF virtual indices.
-
-    Resolves LF indices via :func:`_resolve_lf_channel_indices` so that channels
-    inferred from ``label_free_models`` defaults still get their friendly name
-    (not just channels backed by explicit ``lf_*_channel_index`` params).
-    """
-    nuclei_idx, cell_idx = _resolve_lf_channel_indices(params)
-    if nuclei_idx is not None and idx == nuclei_idx:
-        return f"Label-Free Nuclei (C{idx})"
-    if cell_idx is not None and idx == cell_idx:
-        return f"Label-Free Cell (C{idx})"
-    return str(get_param(params, f"ch{idx}_name", f"Channel {idx}"))
 
 
 def _get_expected_mask_types(params: dict) -> list[tuple[str, str, str]]:
@@ -1249,12 +1144,29 @@ def render_channels_tab(params: dict):
     st.divider()
     st.markdown("### Channel Selection")
 
-    # Detect the union of channel indices across all selected sources. This
-    # handles label-free virtual indices (e.g., C3, C4 when n_real=3), which
-    # the previous range(channel_count) iteration silently dropped.
-    detected_indices = sorted(_detect_channel_indices(project_root, feat_input_source_list, params))
+    channel_count = get_param(params, "channel_count", 0)
 
-    if detected_indices:
+    # If we have a selected input source, detect channels from files
+    # Use the first selected source for channel detection (all sources should share channels)
+    _primary_feat_input = feat_input_source_list[0] if feat_input_source_list else ""
+    if _primary_feat_input and channel_count == 0:
+        input_dir = project_root / _primary_feat_input
+        if input_dir.exists():
+            import re
+
+            channels = set()
+            for tif_file in input_dir.rglob("*.tif"):
+                # Look for patterns like _C0_, _C1_, etc.
+                match = re.search(r"_C(\d+)_", tif_file.name)
+                if match:
+                    channels.add(int(match.group(1)))
+
+            if channels:
+                channel_count = len(channels)
+                set_param("channel_count", channel_count, save=True)
+                st.info(f"Detected {channel_count} channels from input files")
+
+    if channel_count > 0:
         st.markdown("Select channels for feature extraction:")
 
         # All channels toggle
@@ -1265,23 +1177,27 @@ def render_channels_tab(params: dict):
         )
 
         if not sm.get("feat_all_channels"):
-            selected_channels: list[str] = []
-            selected_channel_indices: list[str] = []
+            selected_channels = []
+            selected_channel_indices = []
 
+            # Get current selection from params
             current_feat_channels = get_param(params, "feat_selected_channel_indices", "")
+            current_feat_indices = []
             if current_feat_channels:
                 try:
-                    current_feat_indices = {int(x.strip()) for x in current_feat_channels.split(",") if x.strip()}
+                    current_feat_indices = [int(x.strip()) for x in current_feat_channels.split(",") if x.strip()]
                 except ValueError:
-                    current_feat_indices = set(detected_indices)
+                    current_feat_indices = list(range(channel_count))  # Default to all
             else:
-                current_feat_indices = set(detected_indices)
+                # No saved selection - default to all channels
+                current_feat_indices = list(range(channel_count))
 
-            cols = st.columns(min(len(detected_indices), 4))
+            cols = st.columns(min(channel_count, 4))
 
-            for col_pos, i in enumerate(detected_indices):
-                ch_name = _resolve_channel_display_name(i, params)
-                with cols[col_pos % len(cols)]:
+            for i in range(channel_count):
+                ch_name = get_param(params, f"ch{i}_name", f"Channel {i}")
+                with cols[i % len(cols)]:
+                    # Use params as initial default; session state takes over after first render
                     default_checked = i in current_feat_indices
                     sm.checkbox(ch_name, f"feat_ch_{i}", default=default_checked)
                     if sm.get(f"feat_ch_{i}"):
@@ -1292,12 +1208,10 @@ def render_channels_tab(params: dict):
                 st.warning("Select at least one channel")
             else:
                 set_param("feat_selected_channels", ",".join(selected_channels), save=True)
+                # Also store the actual channel indices for feature extraction
                 set_param("feat_selected_channel_indices", ",".join(selected_channel_indices), save=True)
     else:
-        st.info(
-            "No channels detected. Select at least one input source that contains "
-            "TIFF files matching the `_C<index>_` naming pattern."
-        )
+        st.info("Channel information not available - will use all channels")
 
     st.divider()
     st.markdown("### Channel-Specific Settings")

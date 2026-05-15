@@ -72,7 +72,7 @@ jobs:
           fi
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.meta.outputs.artifact }}
           path: dist/${{ steps.meta.outputs.artifact }}
@@ -95,13 +95,13 @@ jobs:
           echo "linux=BFS2-v${VERSION}-Installer" >> "$GITHUB_OUTPUT"
 
       - name: Download Windows installer
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v4
         with:
           name: ${{ steps.meta.outputs.win }}
           path: dist/
 
       - name: Download Linux installer
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v4
         with:
           name: ${{ steps.meta.outputs.linux }}
           path: dist/
