@@ -248,9 +248,9 @@ def calculate_test_crop_coords(
     else:
         logger.info("Detecting ROI using CPU connected components method...")
 
-    # Build ROI detection parameters. Forwarded via **roi_kwargs to detect_roi_gpu():
-    # threshold (added below), padding, min_size, method, roi_min_component_size,
-    # min_component_pct. z_extra_volumes and br_subtracted are passed explicitly.
+    # Build ROI detection parameters
+    # Map parameters to detect_roi_gpu() actual signature
+    # Valid parameters: threshold, padding, min_size, method, keep_n_border, roi_top_z_include_margin, roi_min_component_size
 
     # Map threshold mode to roi method
     threshold_mode = roi_params.get("crop_threshold_mode", "Auto (robust)")

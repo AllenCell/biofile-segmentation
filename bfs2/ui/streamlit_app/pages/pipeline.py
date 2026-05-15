@@ -350,19 +350,14 @@ def render_steps_tab(params: dict):
         ("pipeline_run_classify", "Classification", "ML-based cell state classification"),
         ("pipeline_run_track", "Tracking", "Cell linking across timepoints"),
         ("pipeline_run_visualize", "Visualization", "Generate visualization outputs"),
-        ("pipeline_run_plugins", "Plugins", "Run selected plugins (custom analyses)"),
         ("pipeline_run_postprocess", "Postprocessing", "OME-Zarr export, manifests"),
     ]
 
     for param_name, step_name, description in steps:
         col1, col2 = st.columns([0.15, 0.85])
 
-        # Default disabled for classify, visualize, plugins; enabled for others
-        default_disabled = param_name in (
-            "pipeline_run_classify",
-            "pipeline_run_visualize",
-            "pipeline_run_plugins",
-        )
+        # Default disabled for classify, visualize; enabled for others
+        default_disabled = param_name in ("pipeline_run_classify", "pipeline_run_visualize")
 
         with col1:
             sm.checkbox(
@@ -553,7 +548,6 @@ def render_run_tab(params: dict, project_root: Path):
             ("pipeline_run_features", "Features"),
             ("pipeline_run_classify", "Classify"),
             ("pipeline_run_track", "Track"),
-            ("pipeline_run_plugins", "Plugins"),
             ("pipeline_run_postprocess", "Postprocess"),
         ]
         enabled_steps = [name for param, name in steps if get_param(params, param, True)]
@@ -750,16 +744,13 @@ def validate_pipeline(params: dict, project_root: Path):
 
 
 # (UI stage key, default enabled, CLI stage name) — pipeline execution order
-# matches bfs2.cli.BFS2CLI.batch default: preprocess → segment → features → classify → track → plugins → postprocess.
-# Plugins run before postprocess so plugin outputs land on disk in time for postprocess to package them
-# into OME-Zarr and the project manifest.
+# matches bfs2.cli.BFS2CLI.batch default: preprocess → segment → features → classify → track → postprocess.
 PIPELINE_STAGE_MAPPING: list[tuple[str, bool, str]] = [
     ("pipeline_run_preprocess", True, "preprocess"),
     ("pipeline_run_segment", True, "segment"),
     ("pipeline_run_features", True, "features"),
     ("pipeline_run_classify", False, "classify"),
     ("pipeline_run_track", True, "track"),
-    ("pipeline_run_plugins", False, "plugins"),
     ("pipeline_run_postprocess", False, "postprocess"),
 ]
 
@@ -893,12 +884,11 @@ _STAGE_STATE_NAMES = {
     "features": "features",
     "classify": "classification",
     "track": "tracking",
-    "plugins": "plugins",
     "postprocess": "postprocessing",
 }
 
 
-_FALLBACK_ONLY_STAGES = {"classify", "plugins", "postprocess"}
+_FALLBACK_ONLY_STAGES = {"classify", "postprocess"}
 
 
 def _filter_stages_from_continue(stages: list[str], continue_from: str) -> list[str]:

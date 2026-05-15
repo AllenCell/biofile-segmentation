@@ -8,6 +8,7 @@ This module provides CuPy-based GPU acceleration for colocalization analysis:
 - Rank-weighted colocalization
 """
 
+
 import numpy as np
 
 from .backend import (
@@ -29,7 +30,11 @@ from cp_measure.core.measurecolocalization import (
 )
 
 
-def _extract_pixels_gpu(pixels_1: "cp.ndarray", pixels_2: "cp.ndarray", mask: "cp.ndarray"):
+def _extract_pixels_gpu(
+    pixels_1: "cp.ndarray",
+    pixels_2: "cp.ndarray",
+    mask: "cp.ndarray"
+):
     """Extract pixels within mask on GPU."""
     fi = pixels_1[mask]
     si = pixels_2[mask]
@@ -39,7 +44,10 @@ def _extract_pixels_gpu(pixels_1: "cp.ndarray", pixels_2: "cp.ndarray", mask: "c
 
 
 def get_correlation_pearson_gpu(
-    pixels_1: np.ndarray, pixels_2: np.ndarray, masks: np.ndarray, use_gpu: bool | None = None
+    pixels_1: np.ndarray,
+    pixels_2: np.ndarray,
+    masks: np.ndarray,
+    use_gpu: bool | None = None
 ) -> dict[str, list]:
     """
     GPU-accelerated Pearson correlation and slope.
@@ -65,7 +73,6 @@ def get_correlation_pearson_gpu(
 
     if not use_gpu:
         from cp_measure.core.measurecolocalization import get_correlation_pearson
-
         return get_correlation_pearson(pixels_1, pixels_2, masks)
 
     pixels_1_gpu = to_gpu(pixels_1)
@@ -85,8 +92,8 @@ def get_correlation_pearson_gpu(
         si = pixels_2_gpu[mask]
 
         if len(fi) < 2:
-            correlations.append(float("nan"))
-            slopes.append(float("nan"))
+            correlations.append(float('nan'))
+            slopes.append(float('nan'))
             continue
 
         # Pearson correlation
@@ -101,7 +108,7 @@ def get_correlation_pearson_gpu(
         if denominator > 0:
             corr = float(numerator / denominator)
         else:
-            corr = float("nan")
+            corr = float('nan')
 
         correlations.append(corr)
 
@@ -119,7 +126,11 @@ def get_correlation_pearson_gpu(
 
 
 def get_correlation_manders_fold_gpu(
-    pixels_1: np.ndarray, pixels_2: np.ndarray, masks: np.ndarray, thr: int = 15, use_gpu: bool | None = None
+    pixels_1: np.ndarray,
+    pixels_2: np.ndarray,
+    masks: np.ndarray,
+    thr: int = 15,
+    use_gpu: bool | None = None
 ) -> dict[str, list]:
     """
     GPU-accelerated Manders coefficients.
@@ -147,7 +158,6 @@ def get_correlation_manders_fold_gpu(
 
     if not use_gpu:
         from cp_measure.core.measurecolocalization import get_correlation_manders_fold
-
         return get_correlation_manders_fold(pixels_1, pixels_2, masks, thr)
 
     pixels_1_gpu = to_gpu(pixels_1)
@@ -198,7 +208,11 @@ def get_correlation_manders_fold_gpu(
 
 
 def get_correlation_rwc_gpu(
-    pixels_1: np.ndarray, pixels_2: np.ndarray, masks: np.ndarray, thr: int = 15, use_gpu: bool | None = None
+    pixels_1: np.ndarray,
+    pixels_2: np.ndarray,
+    masks: np.ndarray,
+    thr: int = 15,
+    use_gpu: bool | None = None
 ) -> dict[str, list]:
     """
     GPU-accelerated Rank Weighted Colocalization.
@@ -226,7 +240,6 @@ def get_correlation_rwc_gpu(
 
     if not use_gpu:
         from cp_measure.core.measurecolocalization import get_correlation_rwc
-
         return get_correlation_rwc(pixels_1, pixels_2, masks, thr)
 
     pixels_1_gpu = to_gpu(pixels_1)
@@ -293,7 +306,7 @@ def get_correlation_costes_gpu(
     masks: np.ndarray,
     fast_costes: str = M_FASTER,
     thr: int = 15,
-    use_gpu: bool | None = None,
+    use_gpu: bool | None = None
 ) -> dict[str, list]:
     """
     GPU-accelerated Costes automated threshold correlation.
@@ -323,7 +336,6 @@ def get_correlation_costes_gpu(
 
     if not use_gpu:
         from cp_measure.core.measurecolocalization import get_correlation_costes
-
         return get_correlation_costes(pixels_1, pixels_2, masks, fast_costes, thr)
 
     pixels_1_gpu = to_gpu(pixels_1)
@@ -385,7 +397,11 @@ def get_correlation_costes_gpu(
     }
 
 
-def _bisection_costes_gpu(fi: "cp.ndarray", si: "cp.ndarray", scale_max: int = 255):
+def _bisection_costes_gpu(
+    fi: "cp.ndarray",
+    si: "cp.ndarray",
+    scale_max: int = 255
+):
     """GPU-accelerated bisection method for Costes threshold."""
     non_zero = (fi > 0) | (si > 0)
 
@@ -405,7 +421,7 @@ def _bisection_costes_gpu(fi: "cp.ndarray", si: "cp.ndarray", scale_max: int = 2
     if abs(float(denom)) < 1e-10:
         return 0.0, 0.0
 
-    num = (yvar - xvar) + cp.sqrt((yvar - xvar) ** 2 + 4 * covar**2)
+    num = (yvar - xvar) + cp.sqrt((yvar - xvar)**2 + 4 * covar**2)
     a = num / denom
     b = ymean - a * xmean
 
@@ -457,3 +473,10 @@ def _bisection_costes_gpu(fi: "cp.ndarray", si: "cp.ndarray", scale_max: int = 2
     thr_si_c = float(a * thr_fi_c + b)
 
     return thr_fi_c, thr_si_c
+
+
+# Aliases for backward compatibility
+get_correlation_pearson = get_correlation_pearson_gpu
+get_correlation_manders_fold = get_correlation_manders_fold_gpu
+get_correlation_rwc = get_correlation_rwc_gpu
+get_correlation_costes = get_correlation_costes_gpu

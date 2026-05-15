@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from bfs2.classification.annotation_manager import CellAnnotationManager as AnnotationManager
+from bfs2.classification.annotation_manager import AnnotationManager
 from bfs2.classification.feature_loader import FeatureLoader
 
 
@@ -18,18 +18,16 @@ class TestFeatureLoader:
     def sample_features_df(self):
         """Create sample feature DataFrame."""
         np.random.seed(42)
-        return pd.DataFrame(
-            {
-                "track_id": [1, 1, 2, 2, 3, 3],
-                "timepoint": [1, 2, 1, 2, 1, 2],
-                "int_mean": np.random.randn(6),
-                "int_std": np.random.randn(6) + 1,
-                "voxels": np.random.randint(100, 1000, 6),
-                "centroid_x": np.random.randn(6) * 100,
-                "centroid_y": np.random.randn(6) * 100,
-                "centroid_z": np.random.randn(6) * 10,
-            }
-        )
+        return pd.DataFrame({
+            "track_id": [1, 1, 2, 2, 3, 3],
+            "timepoint": [1, 2, 1, 2, 1, 2],
+            "int_mean": np.random.randn(6),
+            "int_std": np.random.randn(6) + 1,
+            "voxels": np.random.randint(100, 1000, 6),
+            "centroid_x": np.random.randn(6) * 100,
+            "centroid_y": np.random.randn(6) * 100,
+            "centroid_z": np.random.randn(6) * 10,
+        })
 
     @pytest.fixture
     def sample_annotations(self):

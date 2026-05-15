@@ -162,7 +162,7 @@ def main(  # pragma: no cover
     """
     import napari
 
-    from bfs2.classification.annotation_manager import CellAnnotationManager
+    from bfs2.classification.annotation_manager import AnnotationManager
     from bfs2.classification.annotations import AnnotationTemplate
     from bfs2.visualization import (
         VisualizationState,
@@ -181,7 +181,7 @@ def main(  # pragma: no cover
     annotations_path = Path(annotations_file)
     if annotations_path.exists():
         try:
-            existing_manager = CellAnnotationManager.load(annotations_path)
+            existing_manager = AnnotationManager.load(annotations_path)
             # Filter out 'unlabeled' from class names
             existing_class_names = [c for c in existing_manager.class_names if c != "unlabeled"]
             if existing_class_names:
@@ -195,7 +195,7 @@ def main(  # pragma: no cover
 
         # Also parse the raw JSON for the ``template`` section so we can
         # preserve the class -> shortcut mapping that was persisted at save
-        # time. annotation_manager.CellAnnotationManager.load drops shortcut
+        # time. annotation_manager.AnnotationManager.load drops shortcut
         # info, so without this second pass we would regenerate shortcuts
         # from scratch and they would drift whenever the class order in
         # the file happens to differ from launch-time regeneration.

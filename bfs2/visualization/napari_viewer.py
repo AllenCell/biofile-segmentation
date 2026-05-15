@@ -1169,9 +1169,12 @@ def add_tracks_layer(
         print(f"[DEBUG] Could not set pandas-backed features: {e}")
 
     # Lineage diagnostics (line 1351)
-    num_nodes = len(graph) if graph else 0
-    num_branch = sum(1 for v in (graph or {}).values() if len(v) > 1)
-    print(f"[INFO] Tracks points={tr_data_int.shape[0]}, graph nodes={num_nodes}, branching nodes={num_branch}")
+    try:
+        num_nodes = len(graph) if graph else 0
+        num_branch = sum(1 for v in (graph or {}).values() if len(v) > 1)
+        print(f"[INFO] Tracks points={tr_data_int.shape[0]}, graph nodes={num_nodes}, branching nodes={num_branch}")
+    except Exception:
+        pass
 
     return tracks_layer
 

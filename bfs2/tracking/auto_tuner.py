@@ -30,11 +30,10 @@ Example
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any
 
 import numpy as np
 
@@ -51,35 +50,6 @@ class Confidence(Enum):
     LOW = "LOW"
 
 
-# Tracking parameter values are restricted to JSON-friendly scalars
-# (numeric, boolean, or string profile keys). Keeping this narrow makes the
-# downstream ``get_params_dict`` -> CSV pipeline statically checked.
-ParameterValue = bool | int | float | str
-
-
-class TrackerStats(TypedDict):
-    """Output of ``NucleusTracker.get_tracking_statistics()``."""
-
-    total_tracks: int
-    total_nuclei: int
-    avg_track_length: float
-    timepoints_processed: int
-
-
-class FrameStats(TypedDict, total=False):
-    """Per-frame tracking statistics consumed by ``_analyze_frame_stats``.
-
-    All keys are optional because the producer may omit fields when no
-    new/lost events occurred on a frame.
-    """
-
-    new_tracks: int
-    lost_tracks: int
-    matched: int
-    new_track_distances: list[float]
-    lost_track_distances: list[float]
-
-
 @dataclass
 class ParameterEstimate:
     """Single parameter estimate with confidence and rationale.
@@ -88,7 +58,7 @@ class ParameterEstimate:
     ----------
     name : str
         Parameter name matching tracking parameter names.
-    value : ParameterValue
+    value : Any
         Estimated value for the parameter.
     confidence : Confidence
         Confidence level (HIGH, MEDIUM, LOW).
@@ -99,7 +69,7 @@ class ParameterEstimate:
     """
 
     name: str
-    value: ParameterValue
+    value: Any
     confidence: Confidence = Confidence.MEDIUM
     rationale: str = ""
     source: str = "static"
@@ -218,11 +188,11 @@ class TuningResult:
     processing_time_seconds: float = 0.0
     warnings: list[str] = field(default_factory=list)
 
-    def get_params_dict(self) -> dict[str, ParameterValue]:
+    def get_params_dict(self) -> dict[str, Any]:
         """Get parameters as a simple dict for applying to tracking."""
         return {name: est.value for name, est in self.parameters.items()}
 
-    def get_high_confidence_params(self) -> dict[str, ParameterValue]:
+    def get_high_confidence_params(self) -> dict[str, Any]:
         """Get only high-confidence parameters."""
         return {name: est.value for name, est in self.parameters.items() if est.confidence == Confidence.HIGH}
 
@@ -231,10 +201,7 @@ class TuningResult:
 # Profile Definitions
 # =============================================================================
 
-# Each profile contains a "description" str and a "settings" dict of
-# parameter overrides. Settings values are tracking parameter scalars.
-_ProfileEntry = dict[str, str | dict[str, ParameterValue]]
-TRACKING_PROFILES: dict[str, _ProfileEntry] = {
+TRACKING_PROFILES: dict[str, dict[str, Any]] = {
     "auto": {
         "description": "Auto-detect from data characteristics",
         "settings": {},  # Filled by auto-detection
@@ -554,8 +521,10 @@ class FirstPassTracker:
         std_disp = float(np.std(displacements))
         cv_disp = std_disp / mean_disp if mean_disp > 0 else 0.0
 
-        # Heuristic: low CV of displacement implies consistent (directional) motion.
-        has_directional = cv_disp < 0.5
+        # Check for directional motion
+        # If motion is random, velocity vectors should average near zero
+        # This is a simplified check
+        has_directional = cv_disp < 0.5  # Low CV suggests consistent motion
 
         self._motion_stats = MotionStatistics(
             median_displacement=median_disp,
@@ -740,7 +709,7 @@ class TrackQualityAnalyzer:
 
     def compute_quality_score(
         self,
-        tracker_stats: TrackerStats,
+        tracker_stats: dict[str, Any],
         motion_stats: MotionStatistics | None = None,
         track_lengths: list[int] | None = None,
         area_cvs: list[float] | None = None,
@@ -910,7 +879,7 @@ class AutoTrackingTuner:
         self,
         profile: str = "auto",
         run_dynamic: bool = True,
-        progress_callback: Callable[[int, int, str], None] | None = None,
+        progress_callback: Any = None,
     ) -> TuningResult:
         """Run auto-tuning to estimate tracking parameters.
 
@@ -1066,7 +1035,7 @@ def run_auto_tuning(
     run_dynamic: bool = True,
     anisotropy_ratio: float | None = None,
     channel_filter: int | None = None,
-    progress_callback: Callable[[int, int, str], None] | None = None,
+    progress_callback: Any = None,
 ) -> TuningResult:
     """Convenience function to run auto-tuning.
 
@@ -1116,9 +1085,9 @@ class RefinementSuggestion:
     ----------
     parameter : str
         Parameter name to adjust.
-    current_value : ParameterValue | None
+    current_value : Any
         Current value (if known).
-    suggested_value : ParameterValue
+    suggested_value : Any
         Suggested new value.
     reason : str
         Human-readable explanation of why this change is suggested.
@@ -1129,8 +1098,8 @@ class RefinementSuggestion:
     """
 
     parameter: str
-    current_value: ParameterValue | None
-    suggested_value: ParameterValue
+    current_value: Any
+    suggested_value: Any
     reason: str
     priority: str = "medium"
     expected_impact: str = ""
@@ -1157,7 +1126,7 @@ class RefinementResult:
     quality_assessment: str = ""
     estimated_improvement: float = 0.0
 
-    def get_refined_params(self, current_params: dict[str, ParameterValue] | None = None) -> dict[str, ParameterValue]:
+    def get_refined_params(self, current_params: dict[str, Any] | None = None) -> dict[str, Any]:
         """Get a dict of refined parameters.
 
         Parameters
@@ -1197,7 +1166,7 @@ class TrackingResultsAnalyzer:
     def analyze_from_json(
         self,
         tracking_json_path: Path | str,
-        current_params: dict[str, ParameterValue] | None = None,
+        current_params: dict[str, Any] | None = None,
     ) -> RefinementResult:
         """Analyze tracking results from JSON file.
 
@@ -1227,9 +1196,9 @@ class TrackingResultsAnalyzer:
 
     def analyze_from_tracker_stats(
         self,
-        tracker_stats: TrackerStats,
-        frame_stats: list[FrameStats] | None = None,
-        current_params: dict[str, ParameterValue] | None = None,
+        tracker_stats: dict[str, Any],
+        frame_stats: list[dict[str, Any]] | None = None,
+        current_params: dict[str, Any] | None = None,
     ) -> RefinementResult:
         """Analyze tracking from NucleusTracker statistics.
 
@@ -1322,7 +1291,7 @@ class TrackingResultsAnalyzer:
     def _analyze_tracking_data(
         self,
         tracking_data: dict[str, Any],
-        current_params: dict[str, ParameterValue] | None,
+        current_params: dict[str, Any] | None,
     ) -> RefinementResult:
         """Analyze tracking data dictionary.
 
@@ -1485,8 +1454,8 @@ class TrackingResultsAnalyzer:
 
     def _analyze_frame_stats(
         self,
-        frame_stats: list[FrameStats],
-        current_params: dict[str, ParameterValue] | None,
+        frame_stats: list[dict[str, Any]],
+        current_params: dict[str, Any] | None,
     ) -> list[RefinementSuggestion]:
         """Analyze per-frame statistics for new/lost track patterns.
 
@@ -1582,7 +1551,7 @@ class TrackingResultsAnalyzer:
 
 def refine_from_tracking_results(
     tracking_json_path: Path | str,
-    current_params: dict[str, ParameterValue] | None = None,
+    current_params: dict[str, Any] | None = None,
 ) -> RefinementResult:
     """Convenience function to refine parameters from tracking results.
 

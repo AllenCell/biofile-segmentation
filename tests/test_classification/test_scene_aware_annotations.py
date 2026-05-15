@@ -14,7 +14,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from bfs2.classification.annotation_manager import CellAnnotationManager
+from bfs2.classification.annotation_manager import AnnotationManager as CellAnnotationManager
 from bfs2.classification.annotations import (
     AnnotationClass,
     AnnotationManager,

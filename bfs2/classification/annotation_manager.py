@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
-class CellAnnotation:
+class Annotation:
     """Single cell/nucleus annotation.
 
     Attributes
@@ -80,7 +80,7 @@ class CellAnnotation:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> CellAnnotation:
+    def from_dict(cls, data: dict[str, Any]) -> Annotation:
         """Create from dictionary.
 
         Handles both 'class_label' and 'label' keys for backwards compatibility
@@ -121,7 +121,7 @@ class CellAnnotation:
         )
 
 
-class CellAnnotationManager:
+class AnnotationManager:
     """
     Manager for cell/nucleus classification annotations.
 
@@ -130,8 +130,8 @@ class CellAnnotationManager:
 
     Attributes
     ----------
-    annotations : dict[tuple[int, int], CellAnnotation]
-        Mapping of (object_id, timepoint) -> CellAnnotation
+    annotations : dict[tuple[int, int], Annotation]
+        Mapping of (object_id, timepoint) -> Annotation
     class_names : list[str]
         Ordered list of class names (index = class_id)
     metadata : dict[str, Any]
@@ -139,7 +139,7 @@ class CellAnnotationManager:
 
     Examples
     --------
-    >>> manager = CellAnnotationManager()
+    >>> manager = AnnotationManager()
     >>> manager.add_class("healthy")
     >>> manager.add_class("apoptotic")
     >>> manager.annotate(object_id=1, timepoint=5, class_label="healthy")
@@ -160,7 +160,7 @@ class CellAnnotationManager:
         """
         # Keyed by (scene_id, object_id, timepoint) so identical
         # (object_id, timepoint) pairs across different scenes do not collide.
-        self.annotations: dict[tuple[str, int, int], CellAnnotation] = {}
+        self.annotations: dict[tuple[str, int, int], Annotation] = {}
         self.class_names: list[str] = class_names if class_names else ["unlabeled"]
         self.class_colors: dict[str, str] = class_colors if class_colors else {}
         self.metadata: dict[str, Any] = {
@@ -233,7 +233,7 @@ class CellAnnotationManager:
         source: str = "manual",
         # Backwards compatibility alias
         track_id: int = None,
-    ) -> CellAnnotation:
+    ) -> Annotation:
         """
         Add or update an annotation.
 
@@ -260,7 +260,7 @@ class CellAnnotationManager:
 
         Returns
         -------
-        CellAnnotation
+        Annotation
             The created or updated annotation
         """
         # Backwards compatibility
@@ -269,7 +269,7 @@ class CellAnnotationManager:
 
         class_id = self.get_class_id(class_label)
 
-        annotation = CellAnnotation(
+        annotation = Annotation(
             object_id=object_id,
             timepoint=timepoint,
             class_label=class_label,
@@ -328,7 +328,7 @@ class CellAnnotationManager:
         object_id: int,
         class_label: str,
         source: str = "manual",
-    ) -> CellAnnotation:
+    ) -> Annotation:
         """
         Annotate an entire object (all timepoints).
 
@@ -345,7 +345,7 @@ class CellAnnotationManager:
 
         Returns
         -------
-        CellAnnotation
+        Annotation
             The object-level annotation
         """
         return self.annotate(
@@ -355,7 +355,7 @@ class CellAnnotationManager:
             source=source,
         )
 
-    def annotate_track(self, track_id: int, class_label: str, source: str = "manual") -> CellAnnotation:
+    def annotate_track(self, track_id: int, class_label: str, source: str = "manual") -> Annotation:
         """Deprecated: Use annotate_object instead."""
         return self.annotate_object(track_id, class_label, source)
 
@@ -403,7 +403,7 @@ class CellAnnotationManager:
         timepoint: int = None,
         track_id: int = None,
         scene_id: str | None = None,
-    ) -> CellAnnotation | None:
+    ) -> Annotation | None:
         """
         Get annotation for a specific cell at a specific timepoint.
 
@@ -423,7 +423,7 @@ class CellAnnotationManager:
 
         Returns
         -------
-        CellAnnotation or None
+        Annotation or None
             The annotation if found
         """
         # Backwards compatibility
@@ -454,7 +454,7 @@ class CellAnnotationManager:
         annotation = self.get_annotation(object_id, timepoint, scene_id=scene_id)
         return annotation.class_label if annotation else None
 
-    def get_annotations_by_class(self, class_label: str) -> list[CellAnnotation]:
+    def get_annotations_by_class(self, class_label: str) -> list[Annotation]:
         """Get all annotations for a specific class."""
         return [a for a in self.annotations.values() if a.class_label == class_label]
 
@@ -659,7 +659,7 @@ class CellAnnotationManager:
         logger.info(f"Saved {len(df)} annotations to {path}")
 
     @classmethod
-    def load(cls, path: str | Path) -> CellAnnotationManager:
+    def load(cls, path: str | Path) -> AnnotationManager:
         """
         Load annotations from JSON file.
 
@@ -673,7 +673,7 @@ class CellAnnotationManager:
 
         Returns
         -------
-        CellAnnotationManager
+        AnnotationManager
             Loaded annotation manager
         """
         path = Path(path)
@@ -706,7 +706,7 @@ class CellAnnotationManager:
         manager.metadata = data.get("metadata", {})
 
         for ann_data in data.get("annotations", []):
-            annotation = CellAnnotation.from_dict(ann_data)
+            annotation = Annotation.from_dict(ann_data)
             # Ensure class_label is in class_names, add if not
             if annotation.class_label not in manager.class_names:
                 manager.add_class(annotation.class_label)
@@ -728,7 +728,7 @@ class CellAnnotationManager:
         scene_id_col: str | None = "scene_id",
         # Backwards compatibility
         track_id_col: str = None,
-    ) -> CellAnnotationManager:
+    ) -> AnnotationManager:
         """
         Load annotations from CSV file.
 
@@ -751,7 +751,7 @@ class CellAnnotationManager:
 
         Returns
         -------
-        CellAnnotationManager
+        AnnotationManager
             Loaded annotation manager
         """
         df = pd.read_csv(path)
@@ -768,13 +768,13 @@ class CellAnnotationManager:
 
         return manager
 
-    def merge(self, other: CellAnnotationManager, overwrite: bool = False) -> int:
+    def merge(self, other: AnnotationManager, overwrite: bool = False) -> int:
         """
         Merge annotations from another manager.
 
         Parameters
         ----------
-        other : CellAnnotationManager
+        other : AnnotationManager
             Manager to merge from
         overwrite : bool
             If True, overwrite existing annotations
@@ -819,6 +819,6 @@ class CellAnnotationManager:
     def __repr__(self) -> str:
         """String representation."""
         return (
-            f"CellAnnotationManager({len(self.annotations)} annotations, "
+            f"AnnotationManager({len(self.annotations)} annotations, "
             f"{len(self.class_names)} classes: {self.class_names})"
         )

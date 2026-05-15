@@ -172,9 +172,21 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
     def safe_div(a, b, default=0.0):
         return cp.where(b > 0, a / b, default)
 
-    # Stream stats in ~256 MB chunks to bound transient memory; relies on the
-    # CP wrapper's float32/65535 normalization to keep pixels_gpu finite (NaN
-    # features are preferred over a ~10 GB full-volume pixels_valid copy).
+    # =========================================================================
+    # VECTORIZED STATISTICS — Z/flat-chunked to bound transient memory.
+    #
+    # Input contract: `pixels_gpu` is finite. The CP wrapper normalizes uint16
+    # images via `astype(float32) / 65535`, which cannot produce NaN/Inf. If
+    # that invariant ever breaks we'd rather see NaN features for the affected
+    # label than allocate a ~10 GB full-volume `pixels_valid` copy here.
+    #
+    # Previously the body/edge stats materialized ~4× full-volume float32
+    # intermediates (pixels_valid, pixels_valid**2, edge_masks_flat, boundaries),
+    # which cost ~40 GB at ~2 G-voxel scenes and OOMed on multi-worker GPUs.
+    # We now accumulate counts/sums/sums2/mins/maxs by streaming ~256 MB chunks
+    # of masks_flat/pixels_flat; the edge pass reuses the same chunk window
+    # against a boundaries view.
+    # =========================================================================
     n_bins = max_label + 1
     target_chunk_voxels = 64_000_000  # ≈ 256 MB of float32 per chunk
     total_voxels = pixels_flat.size

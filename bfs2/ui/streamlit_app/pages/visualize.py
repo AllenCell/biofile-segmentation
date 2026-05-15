@@ -2154,7 +2154,7 @@ if state.available_positions:
 # Add annotation widget if enabled (line 275-317 of launch_annotator.py)
 if enable_annotations:
     from bfs2.classification.annotations import AnnotationTemplate, AnnotationClass
-    from bfs2.classification.annotation_manager import CellAnnotationManager
+    from bfs2.classification.annotation_manager import AnnotationManager
     from bfs2.visualization import create_full_annotation_interface
 
     # Function to create template from custom classes (copied from launch_annotator.py)
@@ -2197,7 +2197,7 @@ if enable_annotations:
     annotations_path = Path(annotations_file)
     if annotations_path.exists():
         try:
-            existing_manager = CellAnnotationManager.load(annotations_path)
+            existing_manager = AnnotationManager.load(annotations_path)
             existing_class_names = [c for c in existing_manager.class_names if c != "unlabeled"]
             if existing_class_names:
                 print(f"[INFO] Found existing annotations with classes: {{existing_class_names}}")

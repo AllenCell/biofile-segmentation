@@ -44,7 +44,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict
+from typing import TYPE_CHECKING, Any
 
 import dask
 import dask.array as da
@@ -65,29 +65,6 @@ if TYPE_CHECKING:
     pass
 
 logger = logging.getLogger(__name__)
-
-
-class ConvertFolderSummary(TypedDict, total=False):
-    """Result dict returned by ``convert_folder`` and its sub-paths.
-
-    All keys are optional because the early-exit ``no_files`` branch sets
-    only ``status`` + ``total``, the standard path adds per-file failures,
-    the position-folder path uses ``failed_positions``, and the time-combine
-    path adds ``time_series`` and concat counters.
-    """
-
-    status: str
-    total: int
-    success: int
-    failed: int
-    failed_files: list[tuple[str, str]]
-    failed_positions: list[tuple[str, str]]
-    output_dir: str
-    total_files: int
-    time_series: int
-    concat_success: int
-    concat_failed: int
-
 
 # Optional: BioIO for ND2/CZI
 HAVE_BIOIO = True
@@ -1559,11 +1536,11 @@ def _get_bfs_version() -> str:
         from bfs2 import __version__  # noqa: PLC0415 — avoid bootstrap cycles
 
         return str(__version__)
-    except ImportError:
+    except Exception:
         return "unknown"
 
 
-def build_pyramid_metadata(is_mask: bool) -> tuple[str, dict[str, str | dict[str, str | int]]]:
+def build_pyramid_metadata(is_mask: bool) -> tuple[str, dict[str, Any]]:
     """Return the ``(type, metadata)`` pair for the multiscales entry.
 
     The ``type`` is the downsampling method name; ``metadata`` describes
@@ -1941,7 +1918,7 @@ def validate_ome_zarr_metadata(zarr_path: str) -> list[str]:
                 continue
             try:
                 arr = group[path]
-            except KeyError:
+            except Exception:
                 warnings.append(f"MUST: level '{path}' is not a zarr array")
                 continue
             dim_names = getattr(arr.metadata, "dimension_names", None)
@@ -2161,7 +2138,7 @@ def create_zarr_array(
                     if dimension_names:
                         kwargs["dimension_names"] = dimension_names
                     return root.create_array(name, **kwargs)
-                except Exception as e:
+                except (ImportError, Exception) as e:
                     logger.warning("ShardingCodec unavailable (%s), falling back to plain chunking", e)
 
             kwargs = {"shape": shape, "chunks": chunks, "dtype": dtype, "compressors": compressors, "overwrite": True}
@@ -2484,7 +2461,7 @@ def convert_folder(
     shard_z_blocks: int | None = None,
     source_image_path: str | None = None,
     pipeline_steps: list[str] | None = None,
-) -> ConvertFolderSummary:
+) -> dict[str, Any]:
     """
     Convert all matching files in a folder to OME-Zarr.
 
@@ -2861,7 +2838,7 @@ def _convert_position_folders(
     pipeline_steps: list[str] | None = None,
     channel_metadata: list[dict[str, Any]] | None = None,
     acquisition_metadata: dict[str, Any] | None = None,
-) -> ConvertFolderSummary:
+) -> dict[str, Any]:
     """
     Convert position subfolders to individual OME-Zarr files.
 
@@ -3671,7 +3648,7 @@ def _convert_with_time_combine(
     is_mask: bool = False,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
-) -> ConvertFolderSummary:
+) -> dict[str, Any]:
     """
     Convert files with timepoint combination.
 

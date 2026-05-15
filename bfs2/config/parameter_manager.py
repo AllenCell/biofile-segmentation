@@ -77,7 +77,10 @@ def _convert_value(field_type, value_str: str) -> Any:
             return True
         if normalized in {"false", "0", "no"}:
             return False
-        raise ValueError(f"Invalid boolean value '{value_str}'. Use one of: true/false, 1/0, yes/no.")
+        raise ValueError(
+            f"Invalid boolean value '{value_str}'. "
+            "Use one of: true/false, 1/0, yes/no."
+        )
     elif field_type is int or field_type == "int":
         return int(value_str)
     elif field_type is float or field_type == "float":
@@ -131,6 +134,7 @@ class ParameterManager:
         # Add header
         rows.append(["Parameter", "Value", "Stage", "Description"])
 
+        # Helper to add rows from a dataclass
         def add_stage(stage_name: str, obj: Any, descriptions: dict[str, str] = None):
             if not is_dataclass(obj):
                 return
@@ -192,7 +196,6 @@ class ParameterManager:
             ("features", self.config.features),
             ("visualization", self.config.visualization),
             ("classification", self.config.classification),
-            ("plugins", self.config.plugins),
             ("postprocess", self.config.postprocess),
         ]:
             add_stage(stage_name, stage_obj, stage_descriptions.get(stage_name, {}))
@@ -242,6 +245,7 @@ class ParameterManager:
         # Reconstruct config
         config = BFS2Configuration()
 
+        # Helper to set fields with type conversion
         def set_fields(obj: Any, param_dict: dict[str, str]):
             if not is_dataclass(obj):
                 return
@@ -284,7 +288,6 @@ class ParameterManager:
             ("features", config.features),
             ("visualization", config.visualization),
             ("classification", config.classification),
-            ("plugins", config.plugins),
             ("postprocess", config.postprocess),
         ]:
             if stage_name in params_by_stage:
