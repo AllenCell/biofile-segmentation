@@ -15,6 +15,17 @@ import pandas as pd
 _TRUTHY_STRINGS = frozenset(("true", "1", "yes", "t", "y"))
 
 
+def _path_stem(path_str: Any) -> str:
+    """Cross-platform file stem extraction.
+
+    The filelist may come from Windows (UNC paths like
+    ``\\\\allen\\programs\\...\\file.czi``) but be loaded on Linux/WSL,
+    where ``pathlib.Path`` treats backslashes as part of the filename.
+    Normalize both separators before stripping directories + extension.
+    """
+    return Path(str(path_str).replace("\\", "/")).stem
+
+
 def coerce_bool_series(series: pd.Series) -> pd.Series:
     """Return ``series`` as bool dtype, parsing string values like
     ``"True"`` / ``"FALSE"`` / ``"yes"`` / ``"1"``.
@@ -82,6 +93,6 @@ def get_selected_scene_keys(dataset_df: pd.DataFrame | None) -> set[str] | None:
             scene_index = int(si)
         except (TypeError, ValueError):
             continue
-        stem = Path(str(path)).stem
+        stem = _path_stem(path)
         keys.add(f"{stem}_S{scene_index}")
     return keys
