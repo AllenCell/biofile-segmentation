@@ -423,6 +423,9 @@ class CPMeasureConfig:
     # Physical calibration (for 3D surface area)
     spacing: tuple[float, float, float] | None = None
 
+    # GPU acceleration
+    use_gpu: bool = False  # Use GPU-accelerated cp_measure (requires CuPy)
+
     def get_enabled_measurements(self) -> list[str]:
         """Return list of enabled measurement names."""
         enabled = []
@@ -536,6 +539,10 @@ class CPMeasureConfig:
             primary_mask = "tracked"  # nuclei uses tracked masks
         secondary_mask = compartments[1] if len(compartments) > 1 else "cytoplasm"
 
+        # Check if GPU should be used for cp_measure (separate from feat_require_gpu)
+        # Default to True - GPU acceleration is enabled by default
+        use_gpu = str(get_param_func(params, "cp_use_gpu", "True")) == "True"
+
         return cls(
             enable_intensity=str(get_param_func(params, "cp_enable_intensity", "False")) == "True",
             enable_sizeshape=str(get_param_func(params, "cp_enable_sizeshape", "False")) == "True",
@@ -573,6 +580,7 @@ class CPMeasureConfig:
                 float(get_param_func(params, "voxel_xy_um", 0.16)),
                 float(get_param_func(params, "voxel_xy_um", 0.16)),
             ),
+            use_gpu=use_gpu,
         )
 
 
@@ -595,6 +603,15 @@ def get_available_measurements() -> dict[str, dict[str, Any]]:
 def check_cp_measure_available() -> bool:
     """Check if cp_measure package is installed."""
     return HAS_CP_MEASURE
+
+
+def check_cp_measure_gpu_available() -> bool:
+    """Check if GPU-accelerated cp_measure is available."""
+    try:
+        from .cp_measure_gpu import GPU_AVAILABLE
+        return GPU_AVAILABLE
+    except ImportError:
+        return False
 
 
 def run_cp_measurements(
@@ -642,28 +659,25 @@ def run_cp_measurements(
     results = {}
 
     # Normalize image to 0-1 range as required by cp_measure
-    # Keep original dimensionality (2D or 3D) - our patched get_intensity handles 3D
-    image_norm = image.astype(np.float32)
-    img_min, img_max = image_norm.min(), image_norm.max()
-    if img_max > img_min:
-        image_norm = (image_norm - img_min) / (img_max - img_min)
-    else:
-        image_norm = np.zeros_like(image_norm)
+    # Always use 65535 (uint16 max) as divisor for absolute 0-1 scale
+    # This ensures: normalized_value * 65535 = original pixel intensity
+    NORM_SCALE = 65535.0
+    image_norm = image.astype(np.float32) / NORM_SCALE
 
-    # Normalize second image if provided
+    # Normalize second image if provided (same absolute normalization)
     if second_image is not None:
-        second_image_norm = second_image.astype(np.float32)
-        img_min, img_max = second_image_norm.min(), second_image_norm.max()
-        if img_max > img_min:
-            second_image_norm = (second_image_norm - img_min) / (img_max - img_min)
-        else:
-            second_image_norm = np.zeros_like(second_image_norm)
+        second_image_norm = second_image.astype(np.float32) / NORM_SCALE
     else:
         second_image_norm = None
 
     # Relabel mask to have sequential labels (required by cp_measure)
+    # Keep forward_map to map results back to original labels
     mask_relabeled = mask.astype(np.int32)
-    mask_relabeled, _, _ = relabel_sequential(mask_relabeled)
+    mask_relabeled, forward_map, inverse_map = relabel_sequential(mask_relabeled)
+    # forward_map: original_label -> new_sequential_label
+    # inverse_map: new_sequential_label -> original_label
+    # Store inverse_map in results so convert_cp_results_to_dataframe can use it
+    results["__inverse_label_map__"] = inverse_map
 
     # Relabel second mask if provided
     if second_mask is not None:
@@ -672,18 +686,36 @@ def run_cp_measurements(
     else:
         second_mask_relabeled = None
 
-    # Get measurement functions
-    core_funcs = get_core_measurements()
-    coloc_funcs = get_correlation_measurements()
-    multi_funcs = get_multimask_measurements()
+    # Get measurement functions (GPU or CPU based on config)
+    using_gpu = False
+    if config.use_gpu:
+        try:
+            from .cp_measure_gpu.bulk import (
+                get_core_measurements_gpu,
+                get_correlation_measurements_gpu,
+                get_multimask_measurements_gpu,
+            )
+            core_funcs = get_core_measurements_gpu(use_gpu=True)
+            coloc_funcs = get_correlation_measurements_gpu(use_gpu=True)
+            multi_funcs = get_multimask_measurements_gpu(use_gpu=True)
+            using_gpu = True
+        except ImportError:
+            # Fall back to CPU if GPU module not available
+            core_funcs = get_core_measurements()
+            coloc_funcs = get_correlation_measurements()
+            multi_funcs = get_multimask_measurements()
+    else:
+        core_funcs = get_core_measurements()
+        coloc_funcs = get_correlation_measurements()
+        multi_funcs = get_multimask_measurements()
 
     # Run core measurements (3D supported via our patched get_intensity)
     if config.enable_intensity and "intensity" in core_funcs:
         try:
             intensity_results = core_funcs["intensity"](mask_relabeled, image_norm)
             results.update(intensity_results)
-        except Exception as e:
-            print(f"Warning: Intensity measurement failed: {e}")
+        except Exception:
+            pass
 
     if config.enable_sizeshape and "sizeshape" in core_funcs:
         try:
@@ -694,8 +726,8 @@ def run_cp_measurements(
                 spacing=config.spacing,
             )
             results.update(sizeshape_results)
-        except Exception as e:
-            print(f"Warning: Size/shape measurement failed: {e}")
+        except Exception:
+            pass
 
     if config.enable_texture and "texture" in core_funcs:
         try:
@@ -705,8 +737,8 @@ def run_cp_measurements(
                 gray_levels=config.texture_gray_levels,
             )
             results.update(texture_results)
-        except Exception as e:
-            print(f"Warning: Texture measurement failed: {e}")
+        except Exception:
+            pass
 
     if config.enable_granularity and "granularity" in core_funcs:
         try:
@@ -718,8 +750,8 @@ def run_cp_measurements(
                 granular_spectrum_length=config.granularity_spectrum_length,
             )
             results.update(granularity_results)
-        except Exception as e:
-            print(f"Warning: Granularity measurement failed: {e}")
+        except Exception:
+            pass
 
     if config.enable_radial_distribution and "radial_distribution" in core_funcs:
         try:
@@ -730,8 +762,8 @@ def run_cp_measurements(
                 maximum_radius=config.radial_max_radius,
             )
             results.update(radial_results)
-        except Exception as e:
-            print(f"Warning: Radial distribution measurement failed: {e}")
+        except Exception:
+            pass
 
     if config.enable_radial_zernikes and "radial_zernikes" in core_funcs:
         try:
@@ -740,8 +772,8 @@ def run_cp_measurements(
                 zernike_degree=config.zernike_degree,
             )
             results.update(radial_zern_results)
-        except Exception as e:
-            print(f"Warning: Radial Zernike measurement failed: {e}")
+        except Exception:
+            pass
 
     if config.enable_zernike and "zernike" in core_funcs:
         try:
@@ -750,15 +782,15 @@ def run_cp_measurements(
                 zernike_numbers=config.zernike_degree,
             )
             results.update(zernike_results)
-        except Exception as e:
-            print(f"Warning: Zernike measurement failed: {e}")
+        except Exception:
+            pass
 
     if config.enable_ferret and "ferret" in core_funcs:
         try:
             ferret_results = core_funcs["ferret"](mask_relabeled, image_norm)
             results.update(ferret_results)
-        except Exception as e:
-            print(f"Warning: Feret measurement failed: {e}")
+        except Exception:
+            pass
 
     # Run colocalization measurements (require second image)
     if second_image_norm is not None:
@@ -766,8 +798,8 @@ def run_cp_measurements(
             try:
                 pearson_results = coloc_funcs["pearson"](image_norm, second_image_norm, mask_relabeled)
                 results.update(pearson_results)
-            except Exception as e:
-                print(f"Warning: Pearson measurement failed: {e}")
+            except Exception:
+                pass
 
         if config.enable_manders and "manders_fold" in coloc_funcs:
             try:
@@ -776,8 +808,8 @@ def run_cp_measurements(
                     thr=config.coloc_threshold,
                 )
                 results.update(manders_results)
-            except Exception as e:
-                print(f"Warning: Manders measurement failed: {e}")
+            except Exception:
+                pass
 
         if config.enable_costes and "costes" in coloc_funcs:
             try:
@@ -786,8 +818,8 @@ def run_cp_measurements(
                     thr=config.coloc_threshold,
                 )
                 results.update(costes_results)
-            except Exception as e:
-                print(f"Warning: Costes measurement failed: {e}")
+            except Exception:
+                pass
 
         if config.enable_rwc and "rwc" in coloc_funcs:
             try:
@@ -796,8 +828,8 @@ def run_cp_measurements(
                     thr=config.coloc_threshold,
                 )
                 results.update(rwc_results)
-            except Exception as e:
-                print(f"Warning: RWC measurement failed: {e}")
+            except Exception:
+                pass
 
     # Run multi-mask measurements (require second mask)
     if second_mask_relabeled is not None:
@@ -805,15 +837,15 @@ def run_cp_measurements(
             try:
                 overlap_results = multi_funcs["overlap"](mask_relabeled, second_mask_relabeled)
                 results.update(overlap_results)
-            except Exception as e:
-                print(f"Warning: Overlap measurement failed: {e}")
+            except Exception:
+                pass
 
         if config.enable_neighbors and "neighbors" in multi_funcs:
             try:
                 neighbors_results = multi_funcs["neighbors"](mask_relabeled, second_mask_relabeled)
                 results.update(neighbors_results)
-            except Exception as e:
-                print(f"Warning: Neighbors measurement failed: {e}")
+            except Exception:
+                pass
 
     return results
 
@@ -822,6 +854,9 @@ def convert_cp_results_to_dataframe(
     results: dict[str, Any],
     labels: np.ndarray,
     timepoint: int = 0,
+    channel: int | None = None,
+    mask_type: str | None = None,
+    scene_id: str | None = None,
 ):
     """
     Convert cp_measure results to a pandas DataFrame.
@@ -829,11 +864,17 @@ def convert_cp_results_to_dataframe(
     Parameters
     ----------
     results : dict[str, Any]
-        Results from run_cp_measurements
+        Results from run_cp_measurements (includes __inverse_label_map__)
     labels : np.ndarray
-        Array of object labels
+        Array of object labels (original, not relabeled)
     timepoint : int
         Timepoint index
+    channel : int, optional
+        Channel index used for intensity measurements
+    mask_type : str, optional
+        Mask type used (e.g., 'nuclei', 'cytoplasm') - added as metadata column
+    scene_id : str, optional
+        Scene identifier for merging with GPU features
 
     Returns
     -------
@@ -841,14 +882,54 @@ def convert_cp_results_to_dataframe(
         DataFrame with one row per object
     """
     import pandas as pd
+    import logging
+    logger = logging.getLogger(__name__)
 
-    # Get unique labels
-    unique_labels = np.unique(labels)
-    unique_labels = unique_labels[unique_labels > 0]
+    # Extract inverse label map if present (maps sequential index -> original label)
+    inverse_map = results.pop("__inverse_label_map__", None)
+
+    if inverse_map is not None:
+        # Use inverse map to get original labels
+        # inverse_map[0] = 0 (background), inverse_map[1] = first original label, etc.
+        # Number of objects is len(inverse_map) - 1 (excluding background)
+        n_objects = len(inverse_map) - 1
+        original_labels = inverse_map[1:]  # Skip background (index 0)
+        logger.info(f"[CP] Using inverse_map: n_objects={n_objects}, first 5 original_labels={list(original_labels[:5])}")
+    else:
+        # Fallback: get unique labels from mask
+        unique_labels = np.unique(labels)
+        original_labels = unique_labels[unique_labels > 0]
+        n_objects = len(original_labels)
+        logger.warning(f"[CP] No inverse_map found, using mask labels: n_objects={n_objects}, first 5={list(original_labels[:5])}")
+
+    # Log the results we got from cp_measure
+    result_keys = [k for k in results.keys() if not k.startswith('__')]
+    logger.info(f"[CP] Results contain {len(result_keys)} feature keys: {result_keys[:5]}...")
+
+    # Validate that all result arrays have expected length
+    # cp_measure should return one value per object
+    mismatched_keys = []
+    for key, values in results.items():
+        if isinstance(values, (list, np.ndarray)) and len(values) != n_objects:
+            mismatched_keys.append((key, len(values)))
+
+    if mismatched_keys:
+        logger.warning(f"[CP] Mismatched result lengths: {mismatched_keys[:5]}...")
 
     rows = []
-    for i, label in enumerate(unique_labels):
-        row = {"track_id": int(label), "timepoint": timepoint}
+    for i in range(n_objects):
+        original_label = int(original_labels[i])
+        row = {"track_id": original_label, "timepoint": timepoint}
+
+        # Add scene_id first (required for merge with GPU features)
+        if scene_id is not None:
+            row["scene_id"] = scene_id
+
+        # Add channel and mask type as separate metadata columns
+        if channel is not None:
+            row["cp_channel"] = channel
+        if mask_type is not None:
+            row["cp_mask_type"] = mask_type
 
         for feature_name, values in results.items():
             if isinstance(values, (list, np.ndarray)):

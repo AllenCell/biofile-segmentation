@@ -8,13 +8,13 @@ Tests the OME-Zarr conversion functionality including:
 - Folder conversion with progress callbacks
 """
 
-import pytest
-import numpy as np
-from pathlib import Path
-from unittest.mock import Mock, patch, MagicMock
-import tempfile
 import shutil
+import tempfile
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
 
+import numpy as np
+import pytest
 
 # =============================================================================
 # Helper Function Tests
@@ -129,8 +129,9 @@ def test_parse_ome_sizes_empty():
 @pytest.mark.unit
 def test_ensure_axes_order_3d_to_5d():
     """Test expanding 3D array to 5D."""
-    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
     import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
 
     arr = da.zeros((10, 100, 100))  # z, y, x
     dims = ("z", "y", "x")
@@ -144,8 +145,9 @@ def test_ensure_axes_order_3d_to_5d():
 @pytest.mark.unit
 def test_ensure_axes_order_4d_to_5d():
     """Test expanding 4D array to 5D."""
-    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
     import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
 
     arr = da.zeros((2, 10, 100, 100))  # c, z, y, x
     dims = ("c", "z", "y", "x")
@@ -159,8 +161,9 @@ def test_ensure_axes_order_4d_to_5d():
 @pytest.mark.unit
 def test_ensure_axes_order_already_5d():
     """Test 5D array remains unchanged."""
-    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
     import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import ensure_axes_order
 
     arr = da.zeros((5, 2, 10, 100, 100))  # t, c, z, y, x
     dims = ("t", "c", "z", "y", "x")
@@ -174,8 +177,9 @@ def test_ensure_axes_order_already_5d():
 @pytest.mark.unit
 def test_subset_axes_channels():
     """Test channel subsetting."""
-    from bfs2.postprocessing.omezarr_converter import subset_axes
     import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import subset_axes
 
     arr = da.zeros((5, 3, 10, 100, 100))  # t, c, z, y, x
     dims = ("t", "c", "z", "y", "x")
@@ -188,8 +192,9 @@ def test_subset_axes_channels():
 @pytest.mark.unit
 def test_subset_axes_times():
     """Test time subsetting."""
-    from bfs2.postprocessing.omezarr_converter import subset_axes
     import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import subset_axes
 
     arr = da.zeros((10, 2, 10, 100, 100))  # t, c, z, y, x
     dims = ("t", "c", "z", "y", "x")
@@ -202,8 +207,9 @@ def test_subset_axes_times():
 @pytest.mark.unit
 def test_subset_axes_both():
     """Test channel and time subsetting together."""
-    from bfs2.postprocessing.omezarr_converter import subset_axes
     import dask.array as da
+
+    from bfs2.postprocessing.omezarr_converter import subset_axes
 
     arr = da.zeros((10, 3, 10, 100, 100))
     dims = ("t", "c", "z", "y", "x")
@@ -256,8 +262,9 @@ def test_open_zarr_group_overwrite(temp_output_dir):
 @pytest.mark.unit
 def test_create_zarr_array(temp_output_dir):
     """Test creating compressed zarr array."""
-    from bfs2.postprocessing.omezarr_converter import open_zarr_group, create_zarr_array
     import numpy as np
+
+    from bfs2.postprocessing.omezarr_converter import create_zarr_array, open_zarr_group
 
     zarr_path = temp_output_dir / "test.zarr"
     grp = open_zarr_group(str(zarr_path), overwrite=False, zarr_format=2)
@@ -299,8 +306,8 @@ def test_tiff_to_dask_3d(temp_output_dir, synthetic_3d_volume):
 @pytest.mark.unit
 def test_tiff_to_dask_2d(temp_output_dir):
     """Test loading 2D TIFF expands to 3D."""
-    import tifffile
     import numpy as np
+    import tifffile
 
     # Write 2D test TIFF
     data_2d = np.random.randint(0, 1000, (100, 100), dtype=np.uint16)
@@ -444,7 +451,7 @@ def test_convert_folder_with_callbacks(temp_output_dir, synthetic_3d_volume):
 
     from bfs2.postprocessing.omezarr_converter import convert_folder
 
-    result = convert_folder(
+    convert_folder(
         input_dir=str(input_dir),
         output_dir=str(output_dir),
         progress_callback=progress_cb,
@@ -564,8 +571,9 @@ def test_group_files_by_timepoint():
 @pytest.mark.unit
 def test_extract_channel_token():
     """Test channel token extraction from filename."""
-    from bfs2.postprocessing.omezarr_converter import _extract_channel_token
     import re
+
+    from bfs2.postprocessing.omezarr_converter import _extract_channel_token
 
     regex = re.compile(r"_C(\d+)_")
 
@@ -588,7 +596,7 @@ def test_convert_single_file_missing_file(temp_output_dir):
     """Test conversion with missing input file."""
     from bfs2.postprocessing.omezarr_converter import convert_single_file
 
-    with pytest.raises(Exception):  # FileNotFoundError or similar
+    with pytest.raises((FileNotFoundError, OSError, ValueError)):
         convert_single_file(
             in_path="/nonexistent/file.tif",
             out_dir=str(temp_output_dir),

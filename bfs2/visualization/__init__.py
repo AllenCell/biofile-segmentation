@@ -107,6 +107,14 @@ _LAZY_IMPORTS = {
     "create_position_selector_widget": (".widgets", "create_position_selector_widget"),
     "create_track_filter_widget": (".widgets", "create_track_filter_widget"),
     "update_track_filter_choices": (".widgets", "update_track_filter_choices"),
+    # Annotation widgets
+    "AnnotationState": (".annotation_widget", "AnnotationState"),
+    "create_annotation_widgets": (".annotation_widget", "create_annotation_widgets"),
+    "create_annotation_summary_widget": (".annotation_widget", "create_annotation_summary_widget"),
+    "create_full_annotation_interface": (".annotation_widget", "create_full_annotation_interface"),
+    "create_predictions_viewer_widget": (".annotation_widget", "create_predictions_viewer_widget"),
+    "setup_keyboard_shortcuts": (".annotation_widget", "setup_keyboard_shortcuts"),
+    "export_annotated_features": (".annotation_widget", "export_annotated_features"),
 }
 
 __all__ = list(_LAZY_IMPORTS.keys())
@@ -129,6 +137,15 @@ def __dir__():
 
 # Type checking imports for IDE support
 if TYPE_CHECKING:
+    from .annotation_widget import (
+        AnnotationState,
+        create_annotation_summary_widget,
+        create_annotation_widgets,
+        create_full_annotation_interface,
+        create_predictions_viewer_widget,
+        export_annotated_features,
+        setup_keyboard_shortcuts,
+    )
     from .dask_loaders import (
         create_lazy_stack,
         extract_timepoint,

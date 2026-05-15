@@ -1,0 +1,439 @@
+"""
+Batch classifier for applying trained models to full datasets.
+
+This module provides functionality to:
+- Apply trained classifiers to full feature datasets
+- Generate predictions with confidence scores
+- Export predictions to CSV for downstream analysis
+- Update tracking data with predicted phenotypes
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from .annotation_manager import AnnotationManager
+from .classifier_trainer import ClassifierTrainer
+from .feature_loader import FeatureLoader
+
+logger = logging.getLogger(__name__)
+
+
+class BatchClassifier:
+    """
+    Batch classifier for applying trained models to full datasets.
+
+    Applies a trained classifier to all cells in a feature dataset,
+    generating predictions with confidence scores.
+
+    Attributes
+    ----------
+    trainer : ClassifierTrainer
+        Trained classifier
+    feature_loader : FeatureLoader
+        Feature loader for preprocessing
+
+    Examples
+    --------
+    >>> trainer = ClassifierTrainer.load("model.pkl")
+    >>> batch = BatchClassifier(trainer)
+    >>> predictions = batch.predict("features.csv")
+    >>> predictions.to_csv("predictions.csv")
+    """
+
+    def __init__(
+        self,
+        trainer: ClassifierTrainer,
+        feature_loader: FeatureLoader | None = None,
+    ):
+        """
+        Initialize batch classifier.
+
+        Parameters
+        ----------
+        trainer : ClassifierTrainer
+            Trained classifier
+        feature_loader : FeatureLoader, optional
+            Feature loader with preprocessing settings
+        """
+        self.trainer = trainer
+        self.feature_loader = feature_loader
+
+    @classmethod
+    def from_model_file(
+        cls,
+        model_path: str | Path,
+    ) -> BatchClassifier:
+        """
+        Create batch classifier from saved model file.
+
+        Parameters
+        ----------
+        model_path : str or Path
+            Path to saved model file
+
+        Returns
+        -------
+        BatchClassifier
+            Initialized batch classifier
+        """
+        trainer = ClassifierTrainer.load(model_path)
+        return cls(trainer)
+
+    def predict(
+        self,
+        features: FeatureLoader | pd.DataFrame | str | Path,
+        track_id_col: str = "track_id",
+        timepoint_col: str = "timepoint",
+        scene_id_col: str = "scene_id",
+        min_confidence: float = 0.0,
+    ) -> pd.DataFrame:
+        """
+        Predict phenotypes for all cells in dataset.
+
+        Parameters
+        ----------
+        features : FeatureLoader, DataFrame, or path
+            Feature data to classify
+        track_id_col : str
+            Column name for track ID
+        timepoint_col : str
+            Column name for timepoint
+        scene_id_col : str
+            Column name for scene/position identifier
+        min_confidence : float
+            Minimum confidence threshold (predictions below are marked as "uncertain")
+
+        Returns
+        -------
+        pd.DataFrame
+            Predictions with columns: scene_id, track_id, timepoint, predicted_class,
+            predicted_class_id, confidence, and probabilities for each class
+        """
+        # Load features if needed
+        if isinstance(features, (str, Path)):
+            loader = FeatureLoader.from_csv(features)
+            features_df = loader.data
+            feature_cols = loader.feature_columns
+        elif isinstance(features, FeatureLoader):
+            features_df = features.data
+            feature_cols = features.feature_columns
+        else:
+            features_df = features
+            # Detect feature columns
+            temp_loader = FeatureLoader(features_df)
+            feature_cols = temp_loader.feature_columns
+
+        # Ensure feature columns match training
+        missing_cols = set(self.trainer.feature_names) - set(feature_cols)
+        if missing_cols:
+            logger.warning(f"Missing features: {missing_cols}")
+            # Add missing columns with zeros
+            for col in missing_cols:
+                if col not in features_df.columns:
+                    features_df[col] = 0.0
+
+        # Extract features in correct order
+        X = features_df[self.trainer.feature_names].values
+
+        # Handle missing values
+        if np.isnan(X).any():
+            logger.warning("Found NaN values, filling with 0")
+            X = np.nan_to_num(X, nan=0.0)
+
+        # Get predictions
+        predictions, confidences, probabilities = self.trainer.predict_with_confidence(X)
+
+        # Build results DataFrame
+        result_df = pd.DataFrame()
+
+        # Include scene_id first (check both scene_id and position columns)
+        if scene_id_col in features_df.columns:
+            result_df["scene_id"] = features_df[scene_id_col].values
+        elif "position" in features_df.columns:
+            result_df["scene_id"] = features_df["position"].values
+
+        if track_id_col in features_df.columns:
+            result_df["track_id"] = features_df[track_id_col].values
+        if timepoint_col in features_df.columns:
+            result_df["timepoint"] = features_df[timepoint_col].values
+
+        # Map predictions to class names
+        result_df["predicted_class_id"] = predictions
+        result_df["predicted_class"] = [
+            self.trainer.class_names[p] if p < len(self.trainer.class_names) else f"class_{p}"
+            for p in predictions
+        ]
+        result_df["confidence"] = confidences
+
+        # Add probability columns (only for classes that exist in the model)
+        n_prob_classes = probabilities.shape[1] if len(probabilities.shape) > 1 else 1
+        for i, class_name in enumerate(self.trainer.class_names):
+            if i < n_prob_classes:
+                result_df[f"prob_{class_name}"] = probabilities[:, i]
+            else:
+                # Class exists in class_names but not in model (had 0 training samples)
+                result_df[f"prob_{class_name}"] = 0.0
+
+        # Mark low-confidence predictions
+        if min_confidence > 0:
+            result_df.loc[result_df["confidence"] < min_confidence, "predicted_class"] = "uncertain"
+
+        logger.info(
+            f"Generated predictions for {len(result_df)} samples, "
+            f"mean confidence: {confidences.mean():.3f}"
+        )
+
+        return result_df
+
+    def predict_to_annotations(
+        self,
+        features: FeatureLoader | pd.DataFrame | str | Path,
+        track_id_col: str = "track_id",
+        timepoint_col: str = "timepoint",
+        min_confidence: float = 0.5,
+    ) -> AnnotationManager:
+        """
+        Predict and convert to AnnotationManager format.
+
+        Parameters
+        ----------
+        features : FeatureLoader, DataFrame, or path
+            Feature data to classify
+        track_id_col : str
+            Column name for track ID
+        timepoint_col : str
+            Column name for timepoint
+        min_confidence : float
+            Minimum confidence to include prediction
+
+        Returns
+        -------
+        AnnotationManager
+            Annotations from predictions
+        """
+        predictions_df = self.predict(
+            features,
+            track_id_col=track_id_col,
+            timepoint_col=timepoint_col,
+            min_confidence=0.0,  # We'll filter later
+        )
+
+        # Create annotation manager
+        manager = AnnotationManager(class_names=["unlabeled"] + self.trainer.class_names)
+
+        # Filter by confidence and add annotations
+        for _, row in predictions_df.iterrows():
+            if row["confidence"] >= min_confidence and row["predicted_class"] != "uncertain":
+                manager.annotate(
+                    track_id=int(row.get("track_id", 0)),
+                    timepoint=int(row.get("timepoint", -1)),
+                    class_label=row["predicted_class"],
+                    confidence=float(row["confidence"]),
+                    source="predicted",
+                )
+
+        logger.info(
+            f"Created {len(manager)} annotations from predictions "
+            f"(confidence >= {min_confidence})"
+        )
+
+        return manager
+
+    def update_tracking_data(
+        self,
+        tracking_json_path: str | Path,
+        features: FeatureLoader | pd.DataFrame | str | Path,
+        output_path: str | Path | None = None,
+        phenotype_field: str = "phenotype",
+        confidence_field: str = "phenotype_confidence",
+    ) -> dict[str, Any]:
+        """
+        Update tracking data JSON with phenotype predictions.
+
+        Parameters
+        ----------
+        tracking_json_path : str or Path
+            Path to tracking_data.json
+        features : FeatureLoader, DataFrame, or path
+            Feature data to classify
+        output_path : str or Path, optional
+            Output path (defaults to input path with _classified suffix)
+        phenotype_field : str
+            Field name for phenotype in tracking data
+        confidence_field : str
+            Field name for confidence in tracking data
+
+        Returns
+        -------
+        dict
+            Updated tracking data
+        """
+        tracking_path = Path(tracking_json_path)
+
+        # Load tracking data
+        with open(tracking_path) as f:
+            tracking_data = json.load(f)
+
+        # Get predictions
+        predictions_df = self.predict(features)
+
+        # Create lookup for predictions
+        pred_lookup = {}
+        for _, row in predictions_df.iterrows():
+            key = (int(row.get("track_id", 0)), int(row.get("timepoint", 0)))
+            pred_lookup[key] = {
+                "class": row["predicted_class"],
+                "class_id": int(row["predicted_class_id"]),
+                "confidence": float(row["confidence"]),
+            }
+
+        # Update tracking data
+        updated_count = 0
+        for track_id_str, nuclei in tracking_data.get("tracks", {}).items():
+            track_id = int(track_id_str)
+            for nucleus in nuclei:
+                timepoint = nucleus.get("timepoint", 0)
+                key = (track_id, timepoint)
+
+                if key in pred_lookup:
+                    pred = pred_lookup[key]
+                    nucleus[phenotype_field] = pred["class"]
+                    nucleus[f"{phenotype_field}_id"] = pred["class_id"]
+                    nucleus[confidence_field] = pred["confidence"]
+                    updated_count += 1
+
+        # Add classification metadata
+        tracking_data["classification_metadata"] = {
+            "model_type": self.trainer.model_type,
+            "class_names": self.trainer.class_names,
+            "classified_at": datetime.now().isoformat(),
+            "n_predictions": updated_count,
+        }
+
+        # Save updated tracking data
+        if output_path is None:
+            output_path = tracking_path.parent / f"{tracking_path.stem}_classified.json"
+        else:
+            output_path = Path(output_path)
+
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(output_path, "w") as f:
+            json.dump(tracking_data, f, indent=2)
+
+        logger.info(f"Updated {updated_count} nuclei in tracking data, saved to {output_path}")
+
+        return tracking_data
+
+    def predict_batch(
+        self,
+        feature_paths: list[str | Path],
+        output_dir: str | Path,
+        track_id_col: str = "track_id",
+        timepoint_col: str = "timepoint",
+        position_col: str = "position",
+    ) -> pd.DataFrame:
+        """
+        Process multiple feature files and combine predictions.
+
+        Parameters
+        ----------
+        feature_paths : list
+            Paths to feature CSV files
+        output_dir : str or Path
+            Output directory
+        track_id_col : str
+            Column name for track ID
+        timepoint_col : str
+            Column name for timepoint
+        position_col : str
+            Column name for position identifier
+
+        Returns
+        -------
+        pd.DataFrame
+            Combined predictions from all files
+        """
+        output_dir = Path(output_dir)
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        all_predictions = []
+
+        for path in feature_paths:
+            path = Path(path)
+            logger.info(f"Processing {path.name}...")
+
+            try:
+                predictions_df = self.predict(
+                    path,
+                    track_id_col=track_id_col,
+                    timepoint_col=timepoint_col,
+                )
+
+                # Add position identifier
+                if position_col not in predictions_df.columns:
+                    predictions_df[position_col] = path.stem
+
+                all_predictions.append(predictions_df)
+
+                # Save individual predictions
+                output_path = output_dir / f"{path.stem}_predictions.csv"
+                predictions_df.to_csv(output_path, index=False)
+                logger.info(f"Saved {len(predictions_df)} predictions to {output_path}")
+
+            except Exception as e:
+                logger.error(f"Failed to process {path}: {e}")
+                continue
+
+        # Combine all predictions
+        if all_predictions:
+            combined = pd.concat(all_predictions, ignore_index=True)
+            combined_path = output_dir / "all_predictions.csv"
+            combined.to_csv(combined_path, index=False)
+            logger.info(f"Saved {len(combined)} combined predictions to {combined_path}")
+            return combined
+
+        return pd.DataFrame()
+
+    def get_class_distribution(
+        self,
+        predictions: pd.DataFrame,
+        group_by: str | None = None,
+    ) -> pd.DataFrame:
+        """
+        Get distribution of predicted classes.
+
+        Parameters
+        ----------
+        predictions : pd.DataFrame
+            Predictions from predict()
+        group_by : str, optional
+            Column to group by (e.g., "position", "timepoint")
+
+        Returns
+        -------
+        pd.DataFrame
+            Class distribution table
+        """
+        if group_by is not None and group_by in predictions.columns:
+            dist = predictions.groupby([group_by, "predicted_class"]).size().unstack(fill_value=0)
+            # Add percentage columns
+            totals = dist.sum(axis=1)
+            for col in dist.columns:
+                dist[f"{col}_pct"] = dist[col] / totals * 100
+        else:
+            dist = predictions["predicted_class"].value_counts().to_frame("count")
+            dist["percentage"] = dist["count"] / dist["count"].sum() * 100
+
+        return dist
+
+    def __repr__(self) -> str:
+        """String representation."""
+        return f"BatchClassifier(model_type='{self.trainer.model_type}')"
