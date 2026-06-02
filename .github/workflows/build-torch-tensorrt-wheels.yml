@@ -208,6 +208,17 @@ jobs:
           sed -i -e 's#strip_prefix = "TensorRT-.*"#strip_prefix = "TensorRT-'"$TRT_GA_VER"'"#g' MODULE.bazel
           TRT_GA_DIR="${TRT_GA_VER%.*}"   # 10.16.1.11 -> 10.16.1 (GA download path segment)
           sed -i -e 's#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/[^"]*"#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/'"$TRT_GA_DIR"'/tars/TensorRT-'"$TRT_GA_VER"'.Linux.x86_64-gnu.cuda-13.2.tar.gz"#g' MODULE.bazel
+          # MODULE.bazel pins the CUDA toolkit via new_local_repository(path=...)
+          # at the upstream default /usr/local/cuda-13.0, but this image ships
+          # 13.2 (CUDA_HOME=/usr/local/cuda-13.2). Bazel failed analysis with
+          # "repository's path is /usr/local/cuda-13.0 ... does not exist".
+          # Rewrite every hardcoded cuda-13.x path to our actual CUDA_HOME.
+          sed -i -E "s#/usr/local/cuda-13\.[0-9]+#${CUDA_HOME}#g" MODULE.bazel
+          grep -n "cuda-13" MODULE.bazel || true
+          # Belt-and-suspenders: if any CUDA path reference escaped the sed
+          # (indirect ref, template, etc.), point the old default at our toolkit.
+          ln -sfn "$CUDA_HOME" /usr/local/cuda-13.0
+          ln -sfn "$CUDA_HOME" /usr/local/cuda
 
       - name: Build wheel (setup.py -> bazel //:libtorchtrt)
         run: |
