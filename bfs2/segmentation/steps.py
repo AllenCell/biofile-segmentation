@@ -169,8 +169,9 @@ class SegmentationConfig:
     min_z_slices: int = 4
     min_volume: int = 5000
 
-    # Anisotropy
-    anisotropy: float = 3.125
+    # Anisotropy — must be supplied explicitly (= voxel_z_um / voxel_xy_um).
+    # Silent default removed; resolve via bfs2.config.voxel_sampling.
+    anisotropy: float | None = None
 
 
 def load_volume(
@@ -411,7 +412,7 @@ def run_cellpose_step(
     cellprob_threshold: float = 0.0,
     min_size: int = 100,
     batch_size: int = 32,
-    anisotropy: float = 3.125,
+    anisotropy: float | None = None,
     use_gpu: bool = True,
     model: Any | None = None,
 ) -> CellposeResult:
@@ -434,6 +435,11 @@ def run_cellpose_step(
     Returns:
         CellposeResult with masks and metadata
     """
+    if anisotropy is None:
+        raise ValueError(
+            "run_cellpose_step requires an explicit `anisotropy` value (= voxel_z_um / voxel_xy_um). "
+            "Silent defaults were removed — see bfs2.config.voxel_sampling for the resolver."
+        )
     from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 
     if isinstance(volume, PreprocessResult):

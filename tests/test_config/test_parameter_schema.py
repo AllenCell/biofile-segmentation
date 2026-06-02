@@ -44,8 +44,10 @@ class TestInputParameters:
         assert params.scene is None
         assert params.timepoint_range == "all"
         assert params.channels == [0]
-        assert params.voxel_size_xy_um == 0.16
-        assert params.voxel_size_z_um == 0.5
+        # Voxel sampling defaults removed — must be supplied via params CSV,
+        # GUI widget, CLI flag, or image metadata. See bfs2.config.voxel_sampling.
+        assert params.voxel_size_xy_um is None
+        assert params.voxel_size_z_um is None
         assert params.output_base_dir == "output"
 
     @pytest.mark.unit
@@ -220,7 +222,8 @@ class TestTrackingParameters:
         assert params.global_window == 6
         assert params.max_jump_factor == 1.8
         assert params.max_z_step == 6.0
-        assert params.z_scale == 3.125
+        # z_scale default removed — must be supplied (= voxel_z_um / voxel_xy_um).
+        assert params.z_scale is None
 
     @pytest.mark.unit
     def test_gap_closing_parameters(self):
@@ -563,4 +566,5 @@ class TestParameterSchemaEdgeCases:
         config2 = BFS2Configuration()
 
         config1.tracking.z_scale = 5.0
-        assert config2.tracking.z_scale == 3.125  # Default unchanged
+        # Default removed: TrackingParameters.z_scale starts as None.
+        assert config2.tracking.z_scale is None  # Default unchanged

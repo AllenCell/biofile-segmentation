@@ -53,7 +53,7 @@ def detect_mitosis_by_volume(
     track_history_dict: dict[int, list[int]],
     next_track_id_container: list[int],
     avg_diameter: float,
-    z_scale: float = 3.125,
+    z_scale: float | None = None,
     volume_percentile: float = 25.0,
     daughter_max_distance_factor: float = 2.0,
     daughter_volume_ratio_max: float = 2.5,
@@ -106,6 +106,13 @@ def detect_mitosis_by_volume(
     """
     if len(prev_nuclei) < 3 or len(curr_nuclei) < 2:
         return 0
+
+    if z_scale is None:
+        raise ValueError(
+            "detect_mitosis requires an explicit `z_scale` value (= voxel_z_um / voxel_xy_um). "
+            "Silent defaults were removed — wrong sampling silently corrupts tracking. "
+            "Resolve via bfs2.config.voxel_sampling.resolve_anisotropy_ratio()."
+        )
 
     # Compute volume statistics from previous-frame population
     prev_volumes = np.array([n.area for n in prev_nuclei if n.area and n.area > 0], dtype=float)

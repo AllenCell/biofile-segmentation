@@ -2005,6 +2005,8 @@ class BFS2CLI:
                 _source_to_folder = {
                     "Raw (no preprocessing)": "Raw",
                     "Raw Denoised": "Raw_Denoised",
+                    "Raw + Attenuation Corrected": "Raw_AttenuationCorrected",
+                    "Raw + Attenuation + Denoised": "Raw_AttenuationCorrected_Denoised",
                     "Fixed Offset Corrected": "FixedOffsetCorrected",
                     "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
                     "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
@@ -2018,6 +2020,12 @@ class BFS2CLI:
                 }
                 input_source = require_param("seg_nuclei_input_source")
                 target_folder = _source_to_folder.get(input_source, "")
+                if not target_folder:
+                    # Literal folder name fallback: accept input_source values that match an
+                    # actual subdirectory under preprocessed/ (e.g. "AttenuationCorrected"
+                    # from a user-edited CSV) instead of failing with an empty-match error.
+                    if (preproc_dir / input_source).is_dir() or (preproc_dir / f"{input_source}_Crop").is_dir():
+                        target_folder = input_source
 
                 # Also check crop suffix
                 crop_enabled = require_param_bool("crop_enabled")

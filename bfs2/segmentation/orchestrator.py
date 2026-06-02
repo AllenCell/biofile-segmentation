@@ -1827,7 +1827,12 @@ def run_segmentation(
         anisotropy = float(params.get("seg_anisotropy_override_value", "1.0"))
         logger.info(f"Using explicit anisotropy override: {anisotropy}")
     else:
-        anisotropy = float(params.get("anisotropy_ratio", "3.125"))
+        # Hard-require anisotropy_ratio — wrong values silently corrupt Cellpose
+        # 3D segmentation. Centralized resolver raises ValueError with an
+        # actionable error message when the pipeline can't determine sampling.
+        from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+        anisotropy = resolve_anisotropy_ratio(params)
         logger.info(f"Using metadata anisotropy ratio: {anisotropy}")
 
     # Preprocessing parameters - 3D Flows
@@ -2567,12 +2572,16 @@ def run_segmentation(
 
                         # Get parameters for ROI visualization
                         save_binary = params.get("seg_save_roi_binary_mask", "True").lower() == "true"
-                        # Check for anisotropy override (for ROI visualization)
+                        # Check for anisotropy override (for ROI visualization).
+                        # No silent default for the non-override branch — see
+                        # bfs2.config.voxel_sampling for the rationale.
                         anisotropy_override = params.get("seg_anisotropy_override", "false").lower() == "true"
                         if anisotropy_override:
                             anisotropy = float(params.get("seg_anisotropy_override_value", "1.0"))
                         else:
-                            anisotropy = float(params.get("anisotropy_ratio", "3.125"))
+                            from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+                            anisotropy = resolve_anisotropy_ratio(params)
 
                         # Get percentile parameters based on segmentation method for consistent visualization
                         # Use the same percentile range as the preprocessing step

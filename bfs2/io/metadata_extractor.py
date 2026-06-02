@@ -227,7 +227,12 @@ class ImageMetadata:
         return "\n".join(lines)
 
 
-def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
+def extract_metadata(
+    path: str,
+    scene: int | None = None,
+    *,
+    tiff_layout: Any = None,
+) -> ImageMetadata:
     """
     Extract metadata from microscopy file.
 
@@ -237,6 +242,10 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
         Path to ND2, CZI, OME-TIFF, or TIFF file/directory
     scene : int, optional
         Scene index to query (for multi-scene files)
+    tiff_layout : TiffFolderLayout, optional
+        Override for folder-of-TIFs inputs (see ``bfs2.io.tiff_folder``).
+        When ``None`` and the input is a TIFF folder, the default
+        ``TiffFolderLayout(kind="auto")`` is used.
 
     Returns
     -------
@@ -268,6 +277,14 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
     # Use RemoteND2Reader for ALL ND2 files (local and remote) - much faster than BioImage
     if get_file_extension(path) == "nd2":
         return _extract_metadata_remote_nd2(path)
+
+    # TIFF-folder fast path — no bioio required. Check before requiring bioio
+    # so TIFF-only deployments work without installing the bioio stack.
+    if not is_url and safe_is_dir(path) and not is_zarr_directory(path):
+        nd2_files = safe_glob("*.nd2", path)
+        czi_files = safe_glob("*.czi", path)
+        if not nd2_files and not czi_files:
+            return _metadata_from_tiff_folder(path, tiff_layout)
 
     # For all other files, BioImage is required
     BioImage, bioio_error = _get_bioimage_class()
@@ -306,9 +323,7 @@ def extract_metadata(path: str, scene: int | None = None) -> ImageMetadata:
                         f"Directory contains CZI files. Using first file for metadata: {os.path.basename(czi_files[0])}"
                     )
                     path = czi_files[0]  # Use first CZI file
-                else:
-                    # No ND2/CZI/Zarr - treat as TIFF folder
-                    return _metadata_from_tiff_folder(path)
+                # TIFF-folder branch handled above before bioio check.
 
     # Detect file type
     file_type = _detect_file_type(path)
@@ -464,43 +479,57 @@ def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:
     Returns
     -------
     dict
-        {'x': float, 'y': float, 'z': float} in micrometers
+        {'x': float, 'y': float, 'z': float} in micrometers.
+
+    Raises
+    ------
+    ValueError
+        When the file does not embed physical pixel sizes, or when any axis
+        reports an out-of-range value. Silent defaults were removed
+        deliberately: incorrect sampling corrupts Cellpose anisotropy and
+        tracking z_scale while making the pipeline appear to succeed.
     """
-    # Default fallback (40x widefield typical)
-    defaults = {"x": 0.16, "y": 0.16, "z": 0.5}
-
     try:
-        # BioImage provides physical_pixel_sizes (NamedTuple with X, Y, Z)
-        # These are in micrometers
+        # BioImage provides physical_pixel_sizes (NamedTuple with X, Y, Z) in micrometers
         pps = bio.physical_pixel_sizes
+    except Exception as exc:
+        raise ValueError(
+            f"Could not read physical pixel sizes from the {file_type} file: {exc}\n"
+            "Pixel size is required for downstream segmentation and tracking. "
+            "Set voxel_xy_um and voxel_z_um in processing_parameters.csv (or on "
+            "the GUI Load Data page) to proceed."
+        ) from exc
 
-        if pps is None:
-            print(f"Warning: No physical pixel sizes found in {file_type} file. Using defaults: {defaults}")
-            return defaults
+    if pps is None:
+        raise ValueError(
+            f"The {file_type} file does not embed physical pixel sizes. "
+            "Set voxel_xy_um and voxel_z_um in processing_parameters.csv "
+            "(or on the GUI Load Data page) to proceed."
+        )
 
-        # Extract sizes (in micrometers)
-        x = float(pps.X) if pps.X is not None else defaults["x"]
-        y = float(pps.Y) if pps.Y is not None else defaults["y"]
-        z = float(pps.Z) if pps.Z is not None else defaults["z"]
+    if pps.X is None or pps.Y is None or pps.Z is None:
+        missing = [axis for axis, val in (("X", pps.X), ("Y", pps.Y), ("Z", pps.Z)) if val is None]
+        raise ValueError(
+            f"The {file_type} file is missing physical pixel size for axes: {', '.join(missing)}. "
+            "Provide voxel_xy_um and voxel_z_um in processing_parameters.csv "
+            "to override the missing values."
+        )
 
-        # Sanity check (should be in reasonable range for microscopy)
-        if not (0.01 < x < 100):  # 0.01 to 100 µm is reasonable
-            print(f"Warning: X pixel size {x} µm seems unreasonable. Using default {defaults['x']}")
-            x = defaults["x"]
+    x = float(pps.X)
+    y = float(pps.Y)
+    z = float(pps.Z)
 
-        if not (0.01 < y < 100):
-            print(f"Warning: Y pixel size {y} µm seems unreasonable. Using default {defaults['y']}")
-            y = defaults["y"]
+    # Sanity check (0.01 to 100 µm is reasonable for microscopy)
+    for axis, value in (("X", x), ("Y", y), ("Z", z)):
+        if not (0.01 < value < 100):
+            raise ValueError(
+                f"The {file_type} file reports an out-of-range {axis} pixel size: "
+                f"{value} µm. Expected 0.01 < value < 100. Override with explicit "
+                f"voxel_xy_um / voxel_z_um in processing_parameters.csv if this is "
+                "a calibration error in the source file."
+            )
 
-        if not (0.01 < z < 100):
-            print(f"Warning: Z step size {z} µm seems unreasonable. Using default {defaults['z']}")
-            z = defaults["z"]
-
-        return {"x": x, "y": y, "z": z}
-
-    except Exception as e:
-        print(f"Warning: Could not extract voxel sizes: {e}. Using defaults: {defaults}")
-        return defaults
+    return {"x": x, "y": y, "z": z}
 
 
 def _extract_dimensions(bio: BioImage, scene: int | None) -> dict[str, Any]:
@@ -742,32 +771,35 @@ def _extract_microscope_info(bio: BioImage, file_type: str) -> dict[str, float |
     return info
 
 
-def _metadata_from_tiff_folder(path: str) -> ImageMetadata:
-    """
-    For TIFF folders, we can't extract metadata from individual files.
-    Return sensible defaults and warn the user.
-    """
-    print(f"Warning: {path} is a directory. Cannot auto-extract metadata from TIFF folders.")
-    print("Using default voxel sizes for 40x widefield (0.16 µm XY, 0.5 µm Z).")
-    print("Set custom values with: config.input.voxel_size_xy_um = ... and voxel_size_z_um = ...")
+def _metadata_from_tiff_folder(path: str, tiff_layout: Any = None) -> ImageMetadata:
+    """Extract metadata for a folder of TIFFs.
 
-    # Count files to estimate dimensions
-    tiff_files = safe_glob(path, "*.tif") + safe_glob(path, "*.tiff")
-    n_files = len(tiff_files)
+    Delegates to :func:`bfs2.io.tiff_folder.tiff_folder_to_image_metadata`,
+    which parses filenames into S/T/C/Z indices, reads OME-XML / ImageJ /
+    baseline TIFF resolution tags for voxel sizes, and handles both
+    ``subdir_per_scene`` and ``flat_multi_scene`` acquisition layouts.
 
-    return ImageMetadata(
-        voxel_size_x_um=0.16,
-        voxel_size_y_um=0.16,
-        voxel_size_z_um=0.5,
-        shape=(n_files, 1, 50, 1024, 1024),  # Estimate
-        dims="TCZYX",
-        n_timepoints=n_files,
-        n_channels=1,
-        n_scenes=1,
-        channel_names=["Channel_0"],
-        scene_names=["Scene_0"],
-        file_type="tiff_folder",
-    )
+    Raises a :class:`ValueError` when voxel sampling cannot be determined.
+    Silent default voxel sizes were removed deliberately: they corrupted
+    Cellpose anisotropy and tracking z_scale while making the pipeline
+    appear to succeed.
+    """
+    from bfs2.io.tiff_folder import TiffFolderLayout, tiff_folder_to_image_metadata
+
+    if tiff_layout is None:
+        tiff_layout = TiffFolderLayout()  # kind="auto", default regex, no voxel overrides
+
+    try:
+        return tiff_folder_to_image_metadata(Path(path), tiff_layout)
+    except Exception as exc:
+        raise ValueError(
+            f"Could not determine voxel sampling for TIFF folder {path}: {exc}\n"
+            "Pixel size is required for downstream segmentation and tracking. Provide one of:\n"
+            "  - Embed PhysicalSizeX/Y/Z in OME-XML in the source TIFFs\n"
+            "  - Set voxel_xy_um and voxel_z_um in processing_parameters.csv\n"
+            "  - Use the GUI Load Data page to enter values explicitly\n"
+            "  - Pass --voxel-xy-um and --voxel-z-um on the CLI"
+        ) from exc
 
 
 def auto_populate_config_from_file(config, file_path: str, scene: int | None = None):

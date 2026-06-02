@@ -75,6 +75,33 @@ _EMPTY_CLEAR_KEYS: set[str] = {
 _BOOL_STRINGS = {"true", "false", "yes", "no", "on", "off"}
 
 
+_VOXEL_SAMPLING_KEYS: tuple[str, ...] = (
+    "voxel_xy_um",
+    "voxel_z_um",
+    "voxel_size_xy_um",
+    "voxel_size_z_um",
+    "anisotropy_ratio",
+)
+
+
+def _has_voxel_sampling(params: dict[str, Any]) -> bool:
+    """Return True when params already define at least one positive voxel value.
+
+    Used to skip metadata auto-population in :meth:`_build_params_from_cli`
+    when the user has explicitly set sampling via CSV / kwargs / overrides.
+    """
+    for key in _VOXEL_SAMPLING_KEYS:
+        raw = params.get(key)
+        if raw in (None, "", "None"):
+            continue
+        try:
+            if float(str(raw).strip()) > 0:
+                return True
+        except (TypeError, ValueError):
+            continue
+    return False
+
+
 def _normalize_key(key: str) -> str:
     """Normalize CLI/CSV key spelling to underscore form."""
     return str(key).strip().replace("-", "_")
@@ -329,6 +356,34 @@ class CSVParityBFS2CLI:
             allow_empty = canonical in _EMPTY_CLEAR_KEYS or _normalize_key(key) in _EMPTY_CLEAR_KEYS
             self._apply_override(params, key, value, allow_empty=allow_empty)
 
+        # Auto-populate voxel sampling from input metadata when the user
+        # didn't pass it explicitly. Cellpose anisotropy and tracking z_scale
+        # depend on accurate sampling; without this, pure-CLI users hitting
+        # a TIFF folder either fail loudly (if defaults are removed) or
+        # silently miscalibrate.
+        if input_path and not _has_voxel_sampling(params):
+            try:
+                from bfs2.io.metadata_extractor import extract_metadata
+
+                meta = extract_metadata(input_path)
+                if meta.voxel_size_x_um and meta.voxel_size_x_um > 0:
+                    params["voxel_xy_um"] = str(meta.voxel_size_x_um)
+                if meta.voxel_size_z_um and meta.voxel_size_z_um > 0:
+                    params["voxel_z_um"] = str(meta.voxel_size_z_um)
+                if (
+                    meta.voxel_size_x_um
+                    and meta.voxel_size_z_um
+                    and meta.voxel_size_x_um > 0
+                ):
+                    params["anisotropy_ratio"] = str(meta.voxel_size_z_um / meta.voxel_size_x_um)
+            except Exception:
+                # Surface the underlying problem via the orchestrator-level
+                # resolver (which raises a richer error). Don't swallow silently
+                # here — but don't fail the params build either, because some
+                # CLI calls (e.g. preprocessing-only on an already-canonical
+                # folder) may not need anisotropy at all.
+                pass
+
         return params
 
     def _run_direct_cli(
@@ -508,14 +563,37 @@ class CSVParityBFS2CLI:
     ) -> int:
         """Run segmentation from either a params CSV or direct CLI arguments."""
         input_path = input_path or self._kwargs_get(kwargs, "raw", "input_path", "seg_input_path")
-        channel = channel or self._kwargs_get(
-            kwargs,
-            "seg_channel_name",
-            "seg_channel",
-            "seg_nuclei_channel_index",
-            "seg_input_channel_index",
-            "nuclei_channel_index",
-        )
+        # Preserve `channel == 0` (a valid Fire-coerced channel index) by checking
+        # for explicit empty-string / None instead of falsy. The bare `or` would
+        # replace int 0 with the kwargs fallback because `0 or x` evaluates to x.
+        if channel is None or (isinstance(channel, str) and channel == ""):
+            channel = self._kwargs_get(
+                kwargs,
+                "seg_channel_name",
+                "seg_channel",
+                "seg_nuclei_channel_index",
+                "seg_input_channel_index",
+                "nuclei_channel_index",
+            )
+        # Escape hatch (#8b): when both --input_path and --params_csv are supplied AND
+        # the input path is already a canonical-layout TIFF directory (either a single
+        # scene dir or a parent containing scene subdirs), skip the rigid
+        # _run_from_params_csv input-source resolver and use the path as-is.
+        if (
+            params_csv
+            and input_path
+            and Path(input_path).is_dir()
+            and any(Path(input_path).rglob("*_C*_T*.tif"))
+        ):
+            params = load_params_csv(str(Path(params_csv).expanduser()))
+            return self._run_direct_cli(
+                input_path=input_path,
+                output_dir=output_dir,
+                stages="segment",
+                params=params,
+                gpu=gpu,
+                verbose=verbose,
+            )
         if params_csv:
             return self._run_from_params_csv(
                 params_csv=params_csv,
@@ -529,7 +607,9 @@ class CSVParityBFS2CLI:
         if not input_path:
             print("Error: input_path or --raw is required unless --params-csv is supplied")
             return 1
-        if not channel:
+        # Guard (#8c): Fire coerces digit-only strings (--channel "0") to int 0;
+        # `if not channel:` would then mistake a valid channel-0 selection for an empty value.
+        if channel is None or str(channel).strip() == "":
             print("Error: channel or a canonical channel-index flag is required unless --params-csv is supplied")
             return 1
         overrides = {
@@ -562,6 +642,14 @@ class CSVParityBFS2CLI:
             params["seg_diameter"] = _to_csv_value(diameter)
             params["diameter"] = _to_csv_value(diameter)
         params["seg_min_object_volume"] = _to_csv_value(min_size)
+        # Direct-mode param injection (#8d): cli.py reads seg_nuclei_* names; cli_parity
+        # was only setting the unprefixed variants, so direct mode tripped cli.py:1866
+        # ("Headless mode now requires explicit CSV values") despite defaults being set
+        # on the function signature.
+        params["seg_nuclei_flow_threshold"] = _to_csv_value(flow_threshold)
+        params["seg_nuclei_cellprob_threshold"] = _to_csv_value(cellprob_threshold)
+        params["seg_nuclei_min_size"] = _to_csv_value(min_size)
+        params["seg_nuclei_stitch_threshold"] = _to_csv_value(0.0)
         return self._run_direct_cli(
             input_path=input_path,
             output_dir=output_dir,

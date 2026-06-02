@@ -303,6 +303,8 @@ class ParameterManager:
                 "input_type": "File type (nd2, czi, ome_tiff, tiff_folder, auto)",
                 "nd2_reader_mode": "ND2 reader mode (nd2_direct or auto)",
                 "raw_pattern": "Filename pattern for TIFF directories",
+                "tiff_scene_layout": "TIFF-folder scene layout (auto, single_scene, flat_multi_scene, subdir_per_scene)",
+                "tiff_filename_regex": "Custom regex for TIFF filename parsing (empty = default preset)",
                 "scene": "Scene/position name or index",
                 "channels": "List of channel indices to process",
                 "voxel_size_xy_um": "XY pixel size in micrometers",

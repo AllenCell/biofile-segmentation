@@ -554,7 +554,7 @@ class TestGenerateFilelistFromPathsCsv:
         meta_a = _fake_metadata(2, ["wanted_scene", "other"])
         meta_b = _fake_metadata(2, ["completely_different", "scene"])
 
-        def _meta_for(path):
+        def _meta_for(path, *args, **kwargs):
             return meta_a if str(a) in str(path) else meta_b
 
         with patch("bfs2.io.filelist_generator.extract_metadata", side_effect=_meta_for):
@@ -575,3 +575,89 @@ class TestGenerateFilelistFromPathsCsv:
         assert row.br_path == "/bg.czi"
         assert row.tp_start == 1
         assert row.crop_coords is None
+        assert row.tiff_layout_json is None
+
+
+def _write_tif_folder(root: Path, scenes: list[str], n_t: int, n_c: int) -> None:
+    """Synthesize a subdir-per-scene TIFF acquisition layout for tests."""
+    import tifffile
+
+    for scene in scenes:
+        for t in range(1, n_t + 1):
+            for c in range(n_c):
+                p = root / scene / f"T{t:03d}_C{c}.tif"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                vol = np.zeros((3, 8, 8), dtype=np.uint16)
+                tifffile.imwrite(
+                    str(p),
+                    vol,
+                    ome=True,
+                    metadata={
+                        "axes": "ZYX",
+                        "PhysicalSizeX": 0.108,
+                        "PhysicalSizeY": 0.108,
+                        "PhysicalSizeZ": 0.29,
+                    },
+                )
+
+
+@pytest.mark.unit
+class TestTiffFolderInputs:
+    def test_generate_filelist_for_tiff_folder_subdir_per_scene(self, tmp_path: Path):
+        from bfs2.io.tiff_folder import TiffFolderLayout
+
+        acq = tmp_path / "acq"
+        _write_tif_folder(acq, ["D9_1", "E10_1"], n_t=2, n_c=2)
+
+        layout = TiffFolderLayout(kind="subdir_per_scene")
+        result = generate_filelist_from_single_path(
+            path=acq,
+            output_dir=tmp_path / "out",
+            tiff_layout=layout,
+        )
+        df = result.dataframe
+        # Two scenes from subdir layout.
+        assert len(df) == 2
+        assert sorted(df["scenes"].tolist()) == ["D9_1", "E10_1"]
+        assert all(df["selected"])
+        # Layout JSON round-trips through the CSV column.
+        assert df["tiff_layout_json"].notna().all()
+
+    def test_layout_from_json_invalid_raises(self):
+        """Malformed tiff_layout_json must surface as ValueError naming the column."""
+        from bfs2.io.filelist_generator import _layout_from_json
+
+        with pytest.raises(ValueError, match="tiff_layout_json"):
+            _layout_from_json("not json {{")
+
+    def test_layout_from_json_blank_returns_none(self):
+        """Blank cells are valid: no override → None."""
+        from bfs2.io.filelist_generator import _layout_from_json
+
+        assert _layout_from_json("") is None
+        assert _layout_from_json(None) is None
+
+    def test_tiff_layout_json_round_trips_via_skeleton(self, tmp_path: Path):
+        from bfs2.io.filelist_generator import _layout_from_json, _layout_to_json
+        from bfs2.io.tiff_folder import TiffFolderLayout
+
+        acq = tmp_path / "acq"
+        _write_tif_folder(acq, ["s1", "s2"], n_t=1, n_c=1)
+
+        layout = TiffFolderLayout(kind="subdir_per_scene", voxel_xy_um=0.5, voxel_z_um=2.0)
+        layout_json = _layout_to_json(layout)
+        skel = tmp_path / "skel.csv"
+        # Use pandas to handle CSV quoting of the JSON column properly.
+        pd.DataFrame([{"path": str(acq), "tiff_layout_json": layout_json}]).to_csv(skel, index=False)
+
+        result = generate_filelist_from_paths_csv(
+            paths_csv=skel,
+            output_dir=tmp_path / "out",
+        )
+        df = result.dataframe
+        # Each row carries the same layout JSON we put in the skeleton.
+        roundtripped = _layout_from_json(df["tiff_layout_json"].iloc[0])
+        assert roundtripped is not None
+        assert roundtripped.kind == "subdir_per_scene"
+        assert roundtripped.voxel_xy_um == pytest.approx(0.5)
+        assert roundtripped.voxel_z_um == pytest.approx(2.0)

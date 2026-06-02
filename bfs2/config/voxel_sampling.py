@@ -1,0 +1,132 @@
+"""Centralized voxel-sampling resolution for BFS2.
+
+Pixel sampling (XY / Z µm per pixel) and the derived ``anisotropy_ratio``
+(= ``voxel_z_um / voxel_xy_um``) drive Cellpose anisotropy and tracking
+z_scale. Silent defaults like ``0.16`` / ``0.5`` / ``3.125`` produce
+scientifically wrong segmentations and tracks while making the pipeline
+appear to succeed.
+
+This module is the single source of truth: every consumer of voxel sizes
+or anisotropy_ratio must route through :func:`resolve_voxel_sampling`,
+which raises :class:`ValueError` with an actionable message when neither
+the params CSV nor the optional image metadata supplies values.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from bfs2.io.metadata_extractor import ImageMetadata
+
+
+_PARAM_VOXEL_XY_KEYS: tuple[str, ...] = (
+    "voxel_xy_um",
+    "voxel_size_xy_um",
+    "voxel_size_x_um",
+    "pixel_size_xy",
+    "pixel_xy",
+)
+_PARAM_VOXEL_Z_KEYS: tuple[str, ...] = (
+    "voxel_z_um",
+    "voxel_size_z_um",
+    "voxel_size_z",
+    "pixel_size_z",
+    "pixel_z",
+)
+_PARAM_ANISOTROPY_KEYS: tuple[str, ...] = ("anisotropy_ratio",)
+
+
+def _coerce_positive_float(value: Any) -> float | None:
+    """Return ``value`` parsed as a strictly positive float, or ``None``.
+
+    Handles the BFS2 params CSV convention where missing values are ``""``,
+    ``"None"``, or absent keys.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.lower() == "none":
+        return None
+    try:
+        parsed = float(text)
+    except (TypeError, ValueError):
+        return None
+    if parsed <= 0.0:
+        return None
+    return parsed
+
+
+def _first_positive(mapping: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    """Return the first positive-float value found among ``keys`` in ``mapping``."""
+    for k in keys:
+        if k in mapping:
+            v = _coerce_positive_float(mapping[k])
+            if v is not None:
+                return v
+    return None
+
+
+_MISSING_VOXEL_HELP = (
+    "Pixel sampling is undefined. Voxel size (XY and Z, in µm) and the derived "
+    "anisotropy_ratio (= voxel_z_um / voxel_xy_um) are required for accurate "
+    "segmentation and tracking — silent defaults would produce scientifically "
+    "wrong results.\n\n"
+    "Provide voxel sampling via one of:\n"
+    "  - processing_parameters.csv: set voxel_xy_um and voxel_z_um (or "
+    "anisotropy_ratio directly)\n"
+    "  - GUI Load Data page: enter values explicitly when not auto-detected\n"
+    "  - CLI flags: --voxel-xy-um and --voxel-z-um\n"
+    "  - OME-XML metadata embedded in the source TIFFs "
+    "(PhysicalSizeX/Y/Z tags)"
+)
+
+
+def resolve_voxel_sampling(
+    params: dict[str, Any],
+    image_metadata: ImageMetadata | None = None,
+) -> tuple[float, float, float]:
+    """Return ``(voxel_xy_um, voxel_z_um, anisotropy_ratio)`` or raise.
+
+    Priority order:
+
+    1. Explicit ``params`` values (CSV / GUI / CLI overrides). Both voxel
+       and anisotropy_ratio are honored independently: if only voxel sizes
+       are present, anisotropy_ratio is derived; if only anisotropy_ratio
+       is present alongside ``voxel_xy_um``, ``voxel_z_um`` is derived.
+    2. ``image_metadata`` voxel sizes when supplied (e.g. from an ND2/CZI
+       extraction or an OME-XML-tagged TIFF folder).
+    3. :class:`ValueError` — no silent defaults.
+
+    The returned ``anisotropy_ratio`` is always equal to ``z/xy`` (consistent
+    with the GUI Load Data page at
+    ``bfs2/ui/streamlit_app/pages/load_data.py``).
+    """
+    voxel_xy = _first_positive(params, _PARAM_VOXEL_XY_KEYS)
+    voxel_z = _first_positive(params, _PARAM_VOXEL_Z_KEYS)
+    aniso = _first_positive(params, _PARAM_ANISOTROPY_KEYS)
+
+    if (voxel_xy is None or voxel_z is None) and image_metadata is not None:
+        meta_xy = _coerce_positive_float(getattr(image_metadata, "voxel_size_x_um", None))
+        meta_z = _coerce_positive_float(getattr(image_metadata, "voxel_size_z_um", None))
+        if voxel_xy is None:
+            voxel_xy = meta_xy
+        if voxel_z is None:
+            voxel_z = meta_z
+
+    if voxel_xy is not None and voxel_z is not None:
+        return voxel_xy, voxel_z, voxel_z / voxel_xy
+
+    if aniso is not None and voxel_xy is not None:
+        return voxel_xy, voxel_xy * aniso, aniso
+
+    raise ValueError(_MISSING_VOXEL_HELP)
+
+
+def resolve_anisotropy_ratio(
+    params: dict[str, Any],
+    image_metadata: ImageMetadata | None = None,
+) -> float:
+    """Return ``anisotropy_ratio`` only, raising on missing sampling."""
+    _, _, ratio = resolve_voxel_sampling(params, image_metadata)
+    return ratio
