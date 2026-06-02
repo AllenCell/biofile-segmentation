@@ -178,13 +178,28 @@ label-free = [
     "monai>=1.3",
 ]
 
-# TensorRT optimization for Cellpose inference (~1.5-2x speedup)
-# Uses ONNX export → TRT Builder API and Torch-TensorRT Dynamo IR.
-# Install: uv pip install tensorrt --prerelease=allow
+# TensorRT optimization stack (~1.5-2x faster Cellpose inference; also powers
+# the label-free TRT backend). NOT optional in practice — the installer ALWAYS
+# installs this stack on GPU installs via a dedicated post-resolve step
+# (install/bfs2_installer.py:_install_tensorrt_stack), the same way torch is
+# installed (its own indices: pypi.nvidia.com + the pytorch cu132 wheel index).
+#
+# It is kept as an extra (not in core `dependencies`) ON PURPOSE: NVIDIA ships
+# `tensorrt-cu13` / `tensorrt-cu13-libs` as sdist download-stubs that fail to
+# build under `uv pip compile`, so the stack must stay OUT of the locked resolve
+# (see scripts/sync_deps.py LOCK_EXTRAS). This group is the single source of
+# version pins consumed by that installer step; it is also directly installable
+# via `uv pip install bfs2[tensorrt] --extra-index-url https://pypi.nvidia.com`.
+#
+# Wheel availability (checked PyPI): `onnx` ships cp313/cp314/cp314t wheels, but
+# `tensorrt-cu13-bindings` and `torch-tensorrt` top out at cp313 upstream. So on
+# py3.14 / 3.14t the installer pulls fork-built wheels (install/tensorrt_fork/
+# and install/torch_tensorrt_fork/) instead. Pins match torch-tensorrt 2.12.0's
+# own constraints (tensorrt>=10.16.1,<10.17; torch>=2.12,<2.13).
 tensorrt = [
     "onnx>=1.17",
-    "tensorrt>=10",
-    "torch-tensorrt>=2.10",
+    "tensorrt>=10.16.1,<10.17",
+    "torch-tensorrt>=2.12,<2.13",
 ]
 
 # Analytics (DuckDB + Arrow)

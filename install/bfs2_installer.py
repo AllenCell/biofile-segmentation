@@ -233,9 +233,62 @@ PYQT6_CP314T_SHA256: dict[str, str] = {
 MAHOTAS_VERSION = "1.4.18"
 MAHOTAS_WHEEL_RELEASE = f"https://github.com/AllenCell/biofile-segmentation/releases/download/mahotas-wheels-v{MAHOTAS_VERSION}"
 MAHOTAS_SHA256: dict[str, dict[str, str]] = {
-    "cp313": {"win_amd64": ""},
-    "cp314": {"win_amd64": ""},
-    "cp314t": {"win_amd64": ""},  # free-threaded (no-GIL) build
+    "cp313": {"win_amd64": "dabc71f56b618f2c5e7e8cbfa4c3a170d321a87e54cc3eb464ec1d9029576066"},
+    "cp314": {"win_amd64": "b20b0e634dd39b8f1125546e1044f64694dac5241c5a443fa30724a3f27355be"},
+    # free-threaded (no-GIL) build
+    "cp314t": {"win_amd64": "d0f5747eea68fbcf5029afe0d5eefff90950a6f85e1c114cecfbc9f7ba10906d"},
+}
+
+# TensorRT optimization stack — onnx + tensorrt + torch-tensorrt. Always
+# installed on GPU installs by _install_tensorrt_stack (see pyproject [tensorrt]
+# for the version pins and rationale). NVIDIA's pip packages live on this index;
+# torch-tensorrt and onnx are on PyPI proper.
+NVIDIA_PYPI_INDEX = "https://pypi.nvidia.com"
+
+# `onnx` ships cp313/cp314/cp314t wheels on PyPI — no fork needed. But the
+# `tensorrt` binding wheel and `torch-tensorrt` top out at cp313 upstream, so
+# py3.14 / 3.14t installs need prebuilt wheels from outside PyPI.
+#
+# tensorrt cp314 (GIL): a real cp314 `tensorrt` binding wheel (TensorRT
+# 10.16.1.11, CUDA 13, bindings-only — declares Requires-Dist:
+# tensorrt-cu13-libs==10.16.1.11, which resolves from pypi.nvidia.com). Version
+# + CUDA match BFS's pins exactly. These wheels originate from the community
+# fork NevermindNilas/tensorrt-py3.14 and are MIRRORED into derekthirstrup/
+# tensorrt (identical bytes) so BFS depends only on a repo we control. The
+# wheels are SHA256-pinned below: the installer refuses any whose hash does not
+# match the one reviewed here, so a later change to either release cannot
+# silently alter what we install. Filenames use bare `linux_x86_64`/`win_amd64`
+# platform tags (re-host them under the same names to keep these SHAs valid).
+TENSORRT_CP314_RELEASE = "https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
+TENSORRT_CP314_VERSION = "10.16.1.11"
+TENSORRT_CP314_SHA256: dict[str, str] = {
+    "linux_x86_64": "949b7d70bc3bcf606668d14299640c0a7ae133249994575b03c55f1ceefe4615",
+    "win_amd64": "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d",
+}
+# tensorrt cp314t (free-threaded): no prebuilt wheel exists anywhere. Built in
+# CI by .github/workflows/build-tensorrt-wheels.yml and published to a BFS
+# release (same pattern as mahotas). Fill this dict from the workflow's printed
+# SHA256s (skip-with-warning while empty — TensorRT degrades gracefully to plain
+# torch, so a missing wheel never aborts the base install).
+TENSORRT_CP314T_RELEASE = (
+    f"https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
+)
+TENSORRT_CP314T_SHA256: dict[str, str] = {}  # keys: linux_x86_64, win_amd64
+
+# torch-tensorrt cp314/cp314t: no upstream wheels (cp313 max; pytorch/TensorRT
+# disables 3.14 in its release matrix). Built in CI by
+# .github/workflows/build-torch-tensorrt-wheels.yml and published to a BFS
+# release (same pattern as mahotas). Keyed abi_tag -> platform_tag -> sha256.
+# Empty SHA => skip-with-warning (the label-free TRT backend falls back to plain
+# torch). cp314t additionally needs a torch cp314t+cu132 wheel to exist upstream
+# — see the workflow header.
+TORCH_TENSORRT_VERSION = "2.12.0"
+TORCH_TENSORRT_WHEEL_RELEASE = (
+    f"https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
+)
+TORCH_TENSORRT_SHA256: dict[str, dict[str, str]] = {
+    "cp314": {"manylinux_2_28_x86_64": "", "win_amd64": ""},
+    "cp314t": {"manylinux_2_28_x86_64": "", "win_amd64": ""},
 }
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -1074,6 +1127,7 @@ class BFS2Installer:
                     )
                     if result.returncode != 0:
                         raise RuntimeError(f"pip install failed: {result.stderr}")
+            self._install_tensorrt_stack(venv_dir, bfs_dir)
             return
         if self._using_bundled_source:
             self.log("  Installing bundled source into the target environment...")
@@ -1088,6 +1142,7 @@ class BFS2Installer:
         )
         if result.returncode != 0:
             raise RuntimeError(f"pip install failed: {result.stderr}")
+        self._install_tensorrt_stack(venv_dir, bfs_dir)
 
     def _resolve_uv_python_path(self, requested: str) -> str | None:
         """Find a uv-managed Python whose version + ABI match ``requested``.
@@ -1897,6 +1952,231 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"mahotas {abi_tag} pip install failed: {result.stderr}")
+
+    def _install_tensorrt_stack(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Always-install the TensorRT optimization stack (onnx, tensorrt, torch-tensorrt).
+
+        TensorRT gives ~1.5-2x faster Cellpose inference and powers the
+        label-free TRT backend. It is installed as a dedicated post-resolve step
+        — not via the locked core deps — because NVIDIA ships `tensorrt-cu13` /
+        `tensorrt-cu13-libs` as sdist download-stubs that break `uv pip compile`.
+        This mirrors how torch is handled: its own indices, run after the main
+        resolve, with the CUDA torch already present (torch-tensorrt depends on
+        the installed ``torch>=2.12,<2.13``).
+
+        GPU installs only — TRT is a CUDA optimization with no CPU value.
+        Failures are NON-FATAL: TRT degrades gracefully to plain torch at
+        runtime, so a TRT install hiccup must never abort the BFS install.
+
+        - py3.13 (and any version with upstream wheels): resolve from PyPI
+          (bindings + torch-tensorrt) and pypi.nvidia.com (tensorrt libs).
+        - py3.14 / 3.14t: `onnx` resolves from PyPI; `tensorrt-cu13-bindings`
+          and `torch-tensorrt` come from fork wheels (skipped-with-warning until
+          those wheels are published — see the *_CP314_* constants block).
+        """
+        if not self.gpu:
+            return
+
+        specs = self._resolve_extra_requirements(["tensorrt"]) or [
+            "onnx>=1.17",
+            "tensorrt>=10.16.1,<10.17",
+            "torch-tensorrt>=2.12,<2.13",
+        ]
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+
+        if venv_py_minor in ("3.14", "3.14t"):
+            # onnx HAS cp314/cp314t wheels on PyPI; bindings + torch-tensorrt do
+            # not, so they route through fork wheels.
+            onnx_specs = [s for s in specs if s.strip().lower().startswith("onnx")]
+            if onnx_specs:
+                self.log("  Installing onnx (TensorRT stack) from PyPI...")
+                result = _run(
+                    [self._uv, "pip", "install", "--python", self._venv_python(venv_dir)] + onnx_specs,
+                    cwd=bfs_dir,
+                    log_fn=self.log,
+                )
+                if result.returncode != 0:
+                    self.log(f"  WARNING: onnx install failed (non-fatal): {result.stderr.strip()[:300]}")
+            self._preinstall_tensorrt_py314(venv_dir, bfs_dir, venv_py_minor)
+            self._preinstall_torchtensorrt_py314(venv_dir, bfs_dir, venv_py_minor)
+            return
+
+        # py3.13 path: upstream wheels exist for everything.
+        torch_index = self._select_torch_index() if self.gpu else PYTORCH_CU132_INDEX
+        self.log("  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)...")
+        cmd = [
+            self._uv,
+            "pip",
+            "install",
+            "--python",
+            self._venv_python(venv_dir),
+            # NVIDIA index serves tensorrt-cu13[-bindings/-libs]; the torch index
+            # keeps any torch resolution on the +cuXXX build. unsafe-best-match
+            # lets uv pick the best wheel across all three indices.
+            "--extra-index-url",
+            NVIDIA_PYPI_INDEX,
+            "--extra-index-url",
+            torch_index,
+            "--index-strategy",
+            "unsafe-best-match",
+        ] + specs
+        result = _run(cmd, cwd=bfs_dir, log_fn=self.log)
+        if result.returncode != 0:
+            self.log(
+                "  WARNING: TensorRT stack install failed — continuing without it. "
+                "Segmentation and label-free will fall back to plain PyTorch "
+                f"(slower, still correct). Details: {result.stderr.strip()[:500]}"
+            )
+
+    def _install_fork_wheel(
+        self,
+        venv_dir: Path,
+        bfs_dir: Path,
+        *,
+        label: str,
+        wheel_url: str,
+        expected_sha: str,
+        pip_extra_args: list[str] | None = None,
+    ) -> None:
+        """Download, SHA256-verify, and install a single prebuilt wheel.
+
+        Shared by the TensorRT py3.14 pre-install steps. ``pip_extra_args`` is
+        appended to the install command (e.g. ``--extra-index-url`` so a wheel's
+        runtime Requires-Dist resolves). Raises RuntimeError on download failure
+        or SHA mismatch; callers decide whether that is fatal (it is not, for the
+        optional TRT stack — they wrap accordingly).
+        """
+        wheel_filename = wheel_url.rsplit("/", 1)[-1]
+        with tempfile.TemporaryDirectory(prefix="trt_fork_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                with urllib.request.urlopen(wheel_url, timeout=60) as resp, local_path.open("wb") as out:
+                    shutil.copyfileobj(resp, out)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(f"{label} wheel download failed: {e}\n  URL: {wheel_url}") from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"{label} wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}"
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            cmd = [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)]
+            cmd += pip_extra_args or []
+            result = _run(cmd, cwd=bfs_dir, log_fn=self.log)
+            if result.returncode != 0:
+                raise RuntimeError(f"{label} pip install failed: {result.stderr}")
+
+    def _preinstall_tensorrt_py314(self, venv_dir: Path, bfs_dir: Path, venv_py_minor: str) -> None:
+        """Install the cp314/cp314t `tensorrt` binding wheel from a prebuilt release.
+
+        Upstream NVIDIA tops out at cp313. For cp314 (GIL) we use the SHA-pinned
+        community wheel from NevermindNilas/tensorrt-py3.14 (TensorRT 10.16.1.11,
+        CUDA 13, bindings-only). For cp314t (free-threaded) no prebuilt wheel
+        exists — build via .github/workflows/build-tensorrt-wheels.yml and fill
+        TENSORRT_CP314T_SHA256.
+
+        The wheel declares Requires-Dist: tensorrt-cu13-libs==10.16.1.11, so the
+        install adds the NVIDIA index to resolve the runtime libs. SKIPS-with-
+        warning when no SHA is pinned: TensorRT is a non-fatal perf optimization,
+        so a missing wheel must never abort the base install.
+        """
+        # The prebuilt wheels use bare linux_x86_64 / win_amd64 platform tags.
+        if IS_WINDOWS and IS_X86_64:
+            platform_tag = "win_amd64"
+        elif IS_LINUX and IS_X86_64:
+            platform_tag = "linux_x86_64"
+        else:
+            self.log("  Skipping tensorrt cp314 wheel (no CUDA/wheel for this platform).")
+            return
+
+        is_freethreaded = venv_py_minor == "3.14t"
+        abi_tag = "cp314t" if is_freethreaded else "cp314"
+        release = TENSORRT_CP314T_RELEASE if is_freethreaded else TENSORRT_CP314_RELEASE
+        sha_map = TENSORRT_CP314T_SHA256 if is_freethreaded else TENSORRT_CP314_SHA256
+        expected_sha = sha_map.get(platform_tag)
+        if not expected_sha:
+            self.log(
+                f"  NOTE: no prebuilt tensorrt wheel for {abi_tag}/{platform_tag}. "
+                f"TensorRT acceleration is unavailable on Python {venv_py_minor} until one is "
+                "built (.github/workflows/build-tensorrt-wheels.yml) and its SHA256 added to bfs2_installer.py. "
+                "Segmentation falls back to plain PyTorch."
+            )
+            return
+
+        # Wheel filename: tensorrt-<ver>-cp314-<abi>-<platform>.whl
+        wheel_filename = f"tensorrt-{TENSORRT_CP314_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{release}/{wheel_filename}"
+        self.log(f"  Pre-installing tensorrt {TENSORRT_CP314_VERSION} ({abi_tag}/{platform_tag})...")
+        try:
+            self._install_fork_wheel(
+                venv_dir,
+                bfs_dir,
+                label="tensorrt",
+                wheel_url=wheel_url,
+                expected_sha=expected_sha,
+                # tensorrt-cu13-libs (the runtime .so/.dll) lives on the NVIDIA index.
+                pip_extra_args=["--extra-index-url", NVIDIA_PYPI_INDEX],
+            )
+        except RuntimeError as e:
+            self.log(f"  WARNING: tensorrt cp314 wheel install failed (non-fatal): {e}")
+
+    def _preinstall_torchtensorrt_py314(self, venv_dir: Path, bfs_dir: Path, venv_py_minor: str) -> None:
+        """Install torch-tensorrt cp314/cp314t from the BFS-hosted wheel release.
+
+        Upstream tops out at cp313 (3.14 disabled in its matrix), so BFS builds
+        the wheels in .github/workflows/build-torch-tensorrt-wheels.yml and
+        publishes them to a release. SKIPS-with-warning when no SHA is pinned:
+        the label-free TRT backend degrades gracefully to plain torch, so a
+        missing wheel must never abort the base install.
+
+        Installed with --no-deps: torch and `tensorrt` are already present (from
+        the prior install steps), and torch-tensorrt's declared `tensorrt-cu13`
+        deps would otherwise drag in the cp314-less `tensorrt-cu13-bindings`.
+        """
+        # Published wheels carry the real manylinux_2_28 / win_amd64 tags.
+        if IS_WINDOWS and IS_X86_64:
+            platform_tag = "win_amd64"
+        elif IS_LINUX and IS_X86_64:
+            platform_tag = "manylinux_2_28_x86_64"
+        else:
+            self.log("  Skipping torch-tensorrt wheel (no CUDA/wheel for this platform).")
+            return
+
+        abi_tag = "cp314t" if venv_py_minor == "3.14t" else "cp314"
+        expected_sha = TORCH_TENSORRT_SHA256.get(abi_tag, {}).get(platform_tag)
+        if not expected_sha:
+            self.log(
+                f"  NOTE: no torch-tensorrt wheel for {abi_tag}/{platform_tag}. The label-free "
+                f"TensorRT backend is unavailable on Python {venv_py_minor} until one is built "
+                "(.github/workflows/build-torch-tensorrt-wheels.yml) and its SHA256 added to "
+                "TORCH_TENSORRT_SHA256 in bfs2_installer.py."
+            )
+            return
+
+        wheel_filename = f"torch_tensorrt-{TORCH_TENSORRT_VERSION}-{abi_tag}-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{TORCH_TENSORRT_WHEEL_RELEASE}/{wheel_filename}"
+        self.log(f"  Pre-installing torch-tensorrt {TORCH_TENSORRT_VERSION} ({abi_tag}/{platform_tag})...")
+        try:
+            self._install_fork_wheel(
+                venv_dir,
+                bfs_dir,
+                label="torch-tensorrt",
+                wheel_url=wheel_url,
+                expected_sha=expected_sha,
+                pip_extra_args=["--no-deps", "--extra-index-url", NVIDIA_PYPI_INDEX],
+            )
+        except RuntimeError as e:
+            self.log(f"  WARNING: torch-tensorrt wheel install failed (non-fatal): {e}")
 
     def _resolve_dependency_requirements(self, extras: list[str]) -> list[str]:
         """Expand bundled base and extra dependencies into concrete requirement strings."""
