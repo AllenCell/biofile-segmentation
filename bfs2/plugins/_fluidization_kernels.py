@@ -25,6 +25,22 @@ import numpy as np
 
 from bfs2.utils.xp import asnumpy, get_array_module_from_array
 
+# Peak-memory budget for the (chunk, N, N, 3) pairwise-difference tensors built
+# by the batched kernels below. At large N (thousands of cells) the full
+# (T, N, N, 3) tensor is tens of GB and overflows GPU memory; chunking the time
+# axis to this budget bounds peak usage while preserving results exactly.
+_PAIRWISE_TENSOR_BUDGET_BYTES = 1_000_000_000
+
+
+def _t_chunk_size(n_cells: int, budget_bytes: int = _PAIRWISE_TENSOR_BUDGET_BYTES) -> int:
+    """Number of timepoints to process at once so a (chunk, N, N, 3) float64
+    difference tensor stays under ``budget_bytes``. Always at least 1."""
+    if n_cells < 1:
+        return 1
+    per_frame = n_cells * n_cells * 3 * 8  # one frame's (N, N, 3) float64 tensor
+    return max(1, int(budget_bytes // max(per_frame, 1)))
+
+
 # ---------------------------------------------------------------------------
 # Self-intermediate scattering function and tau_alpha
 # ---------------------------------------------------------------------------
@@ -301,9 +317,9 @@ def pair_correlation_per_time(
 ) -> np.ndarray:
     """Radial distribution function g(r) averaged over timepoints.
 
-    Fully batched: builds the ``(T, N, N)`` pairwise-distance tensor in a
-    single ``xp.einsum`` then computes per-frame histograms via a single
-    ``xp.bincount`` on encoded ``(frame, bin)`` keys. Volume normalisation
+    Builds the pairwise-distance tensor in time-axis chunks (bounded by
+    :data:`_PAIRWISE_TENSOR_BUDGET_BYTES`) and accumulates per-frame histograms
+    via ``xp.bincount`` on encoded ``(frame, bin)`` keys. Volume normalisation
     uses each frame's bounding box. Returns shape ``(nb,)`` numpy array.
     """
     T, N, _ = pos_xp.shape
@@ -313,26 +329,30 @@ def pair_correlation_per_time(
     bins_xp = xp.asarray(bins)
     bin_widths = np.diff(bins)
     bin_centres = 0.5 * (bins[:-1] + bins[1:])
-
-    # Pairwise distance tensor (T, N, N). For typical spheroid sizes
-    # (T ~ 100, N ~ 1000) this is ~800 MB in float64 — well within GPU
-    # memory. CPU paths handle it equivalently.
-    diff = pos_xp[:, :, None, :] - pos_xp[:, None, :, :]
-    D = xp.sqrt((diff * diff).sum(axis=-1))  # (T, N, N)
     upper = xp.triu(xp.ones((N, N), dtype=bool), k=1)[None, ...]  # (1, N, N)
-    pair_mask = mask_xp[:, :, None] & mask_xp[:, None, :] & upper
 
-    binned = xp.digitize(D, bins_xp) - 1
-    in_range = (binned >= 0) & (binned < nb) & pair_mask
-    if not bool(in_range.any()):
+    # Per-frame (frame, bin) counts, accumulated over time-axis chunks so the
+    # (chunk, N, N, 3) difference tensor never exceeds the memory budget.
+    cnts = np.zeros((T, nb), dtype=float)
+    chunk = _t_chunk_size(N)
+    for t0 in range(0, T, chunk):
+        t1 = min(t0 + chunk, T)
+        tc = t1 - t0
+        pc = pos_xp[t0:t1]
+        mc = mask_xp[t0:t1]
+        diff = pc[:, :, None, :] - pc[:, None, :, :]
+        D = xp.sqrt((diff * diff).sum(axis=-1))  # (tc, N, N)
+        pair_mask = mc[:, :, None] & mc[:, None, :] & upper
+        binned = xp.digitize(D, bins_xp) - 1
+        in_range = (binned >= 0) & (binned < nb) & pair_mask
+        t_idx = xp.arange(tc)[:, None, None]
+        encoded = xp.where(in_range, t_idx * nb + binned, tc * nb)  # sentinel slot
+        counts_flat = xp.bincount(encoded.reshape(-1).astype(xp.int64), minlength=tc * nb + 1)
+        cnts[t0:t1] = asnumpy(counts_flat[: tc * nb]).reshape(tc, nb).astype(float)
+        del diff, D, pair_mask, binned, in_range, encoded, counts_flat
+
+    if cnts.sum() == 0:
         return np.full(nb, np.nan, dtype=float)
-
-    # Encode (frame, bin) into a single key for one batched bincount.
-    t_idx = xp.arange(T)[:, None, None]
-    encoded = t_idx * nb + binned
-    encoded = xp.where(in_range, encoded, T * nb)  # sentinel slot
-    counts_flat = xp.bincount(encoded.reshape(-1).astype(xp.int64), minlength=T * nb + 1)
-    cnts = asnumpy(counts_flat[: T * nb]).reshape(T, nb).astype(float)
 
     # Per-frame counts of present cells and bounding-box volumes.
     n_per_t = asnumpy(mask_xp.sum(axis=-1)).astype(float)
@@ -413,18 +433,14 @@ def steinhardt_ql_per_cell(
     # Real spherical harmonic moments via associated Legendre polynomials:
     # Y_l^m(theta, phi) = N_lm * P_l^m(cos theta) * exp(i m phi).
     ms = xp.arange(-ell, ell + 1)  # (2l+1,)
-    # Try GPU lpmv; fall back to CPU scipy.special.lpmv (still fully
-    # vectorized over (T, N, K)).
-    try:
-        if hasattr(xp, "__name__") and xp.__name__.startswith("cupy"):
-            from cupyx.scipy import special as _sp  # type: ignore[attr-defined]
-        else:
-            from scipy import special as _sp
-        lpmv = _sp.lpmv
-    except ImportError:
-        from scipy import special as _sp
+    # The Legendre / harmonic moments are evaluated on the host: the inputs are
+    # moved to host (``asnumpy``) below and the factors are built with numpy, so
+    # we use scipy's CPU ``lpmv``. (cupyx's ``lpmv`` is a CUDA ufunc that rejects
+    # the host numpy arrays we pass here -- mixing the two raised
+    # ``TypeError: Unsupported type <class 'numpy.ndarray'>`` on GPU runs.)
+    from scipy import special as _sp
 
-        lpmv = _sp.lpmv
+    lpmv = _sp.lpmv
 
     flat_cos = asnumpy(cos_theta).reshape(-1)
     flat_phi = asnumpy(phi).reshape(-1)
@@ -528,29 +544,36 @@ def local_density_per_time(
 ) -> np.ndarray:
     """Per-cell local density ``rho = k / (4*pi/3 * r_k^3)`` averaged over time.
 
-    Fully batched: builds the ``(T, N, N)`` pair-distance tensor once,
-    masks out absent cells with +inf, then takes the (k+1)-th smallest
-    distance (1st is the self-distance 0). Returns shape ``(N,)`` numpy
-    array with NaN for cells that never have ``k`` valid neighbours.
+    Builds the pair-distance tensor in time-axis chunks (bounded by
+    :data:`_PAIRWISE_TENSOR_BUDGET_BYTES`), masks out absent cells with +inf,
+    then takes the (k+1)-th smallest distance (1st is the self-distance 0) and
+    accumulates the per-cell mean over time. Returns shape ``(N,)`` numpy array
+    with NaN for cells that never have ``k`` valid neighbours.
     """
     T, N, _ = pos_xp.shape
     if T == 0 or N <= k:
         return np.full(N, np.nan, dtype=float)
-    diff = pos_xp[:, :, None, :] - pos_xp[:, None, :, :]
-    D = xp.sqrt((diff * diff).sum(axis=-1))  # (T, N, N)
-    # Cells absent at this frame can't be valid neighbours: send their
-    # column distances to +inf so they're never picked.
-    inf_mask = (~mask_xp)[:, None, :]  # (T, 1, N)
-    D = xp.where(inf_mask, xp.asarray(np.inf, dtype=D.dtype), D)
-    # Self-distance is 0 (smallest); pick element k after sort to skip it.
-    D_sorted = xp.sort(D, axis=-1)
-    r_k = D_sorted[:, :, k]  # (T, N)
-    valid = mask_xp & xp.isfinite(r_k) & (r_k > 0)
-    rho = xp.where(valid, k / ((4.0 / 3.0) * np.pi * r_k**3), 0.0)
-    rho_sum = rho.sum(axis=0)  # (N,)
-    cnt = valid.astype(rho.dtype).sum(axis=0)  # (N,)
-    rho_sum_np = asnumpy(rho_sum).astype(float)
-    cnt_np = asnumpy(cnt).astype(float)
+    rho_sum_np = np.zeros(N, dtype=float)
+    cnt_np = np.zeros(N, dtype=float)
+    chunk = _t_chunk_size(N)
+    for t0 in range(0, T, chunk):
+        t1 = min(t0 + chunk, T)
+        pc = pos_xp[t0:t1]
+        mc = mask_xp[t0:t1]
+        diff = pc[:, :, None, :] - pc[:, None, :, :]
+        D = xp.sqrt((diff * diff).sum(axis=-1))  # (tc, N, N)
+        # Cells absent at this frame can't be valid neighbours: send their
+        # column distances to +inf so they're never picked.
+        inf_mask = (~mc)[:, None, :]  # (tc, 1, N)
+        D = xp.where(inf_mask, xp.asarray(np.inf, dtype=D.dtype), D)
+        # Self-distance is 0 (smallest); pick element k after sort to skip it.
+        D_sorted = xp.sort(D, axis=-1)
+        r_k = D_sorted[:, :, k]  # (tc, N)
+        valid = mc & xp.isfinite(r_k) & (r_k > 0)
+        rho = xp.where(valid, k / ((4.0 / 3.0) * np.pi * r_k**3), 0.0)
+        rho_sum_np += asnumpy(rho.sum(axis=0)).astype(float)
+        cnt_np += asnumpy(valid.astype(rho.dtype).sum(axis=0)).astype(float)
+        del diff, D, inf_mask, D_sorted, r_k, valid, rho
     out = np.full(N, np.nan, dtype=float)
     nz = cnt_np > 0
     out[nz] = rho_sum_np[nz] / cnt_np[nz]
@@ -965,43 +988,49 @@ def velocity_orientation_correlation(
 ) -> np.ndarray:
     """Magnitude-free alignment correlation ``<cos(theta_ij)>`` binned by separation.
 
-    Fully batched over the time axis: builds the ``(T, N, N)`` cosine and
-    distance tensors and bincounts on encoded ``(frame, bin)`` keys in a
-    single ``xp.bincount`` call. ``distance_fn`` (if provided) must accept
-    a host ``(N, 3)`` array and return ``(N, N)``; it is applied per frame
-    on the host then re-uploaded.
+    Processes the time axis in chunks (bounded by
+    :data:`_PAIRWISE_TENSOR_BUDGET_BYTES`), building the per-chunk ``(tc, N, N)``
+    cosine and distance tensors and accumulating per-bin sums/counts via
+    ``xp.bincount``. ``distance_fn`` (if provided) must accept a host ``(N, 3)``
+    array and return ``(N, N)``; it is applied per frame on the host then
+    re-uploaded.
     """
     T, N, _ = pos_xp.shape
     nb = len(bins) - 1
     if T == 0 or N < 2 or nb < 1:
         return np.full(nb, np.nan, dtype=float)
     bins_xp = xp.asarray(bins)
-    speeds = xp.linalg.norm(vel_xp, axis=-1)  # (T, N)
-    movers = (speeds > 0) & mask_xp
-    safe = xp.where(speeds > 0, speeds, 1.0)
-    Vhat = xp.where(movers[..., None], vel_xp / safe[..., None], 0.0)
-    cos_mat = xp.einsum("tni,tmi->tnm", Vhat, Vhat)  # (T, N, N)
-    if distance_fn is None:
-        diff = pos_xp[:, :, None, :] - pos_xp[:, None, :, :]
-        D = xp.sqrt((diff * diff).sum(axis=-1))
-    else:
-        # Per-frame host call; result re-uploaded. Keeps the CPU-only
-        # geodesic helper compatible.
-        pos_host = asnumpy(pos_xp)
-        D_host = np.stack([distance_fn(pos_host[t]) for t in range(T)], axis=0)
-        D = xp.asarray(D_host)
     upper = xp.triu(xp.ones((N, N), dtype=bool), k=1)[None, ...]
-    pair_mask = movers[:, :, None] & movers[:, None, :] & upper & ~xp.isnan(D)
-    binned = xp.digitize(D, bins_xp) - 1
-    in_range = (binned >= 0) & (binned < nb) & pair_mask
-    if not bool(in_range.any()):
-        return np.full(nb, np.nan, dtype=float)
-    flat_b = xp.where(in_range, binned, nb).reshape(-1).astype(xp.int64)
-    flat_w = xp.where(in_range, cos_mat, 0.0).reshape(-1)
-    sums = xp.bincount(flat_b, weights=flat_w, minlength=nb + 1)[:nb]
-    cnts = xp.bincount(flat_b, minlength=nb + 1)[:nb]
-    sums_np = asnumpy(sums).astype(float)
-    cnts_np = asnumpy(cnts).astype(float)
+    sums_np = np.zeros(nb, dtype=float)
+    cnts_np = np.zeros(nb, dtype=float)
+    chunk = _t_chunk_size(N)
+    for t0 in range(0, T, chunk):
+        t1 = min(t0 + chunk, T)
+        pc = pos_xp[t0:t1]
+        vc = vel_xp[t0:t1]
+        mc = mask_xp[t0:t1]
+        speeds = xp.linalg.norm(vc, axis=-1)  # (tc, N)
+        movers = (speeds > 0) & mc
+        safe = xp.where(speeds > 0, speeds, 1.0)
+        Vhat = xp.where(movers[..., None], vc / safe[..., None], 0.0)
+        cos_mat = xp.einsum("tni,tmi->tnm", Vhat, Vhat)  # (tc, N, N)
+        if distance_fn is None:
+            diff = pc[:, :, None, :] - pc[:, None, :, :]
+            D = xp.sqrt((diff * diff).sum(axis=-1))
+        else:
+            # Per-frame host call; result re-uploaded. Keeps the CPU-only
+            # geodesic helper compatible.
+            pos_host = asnumpy(pc)
+            D_host = np.stack([distance_fn(pos_host[t]) for t in range(t1 - t0)], axis=0)
+            D = xp.asarray(D_host)
+        pair_mask = movers[:, :, None] & movers[:, None, :] & upper & ~xp.isnan(D)
+        binned = xp.digitize(D, bins_xp) - 1
+        in_range = (binned >= 0) & (binned < nb) & pair_mask
+        flat_b = xp.where(in_range, binned, nb).reshape(-1).astype(xp.int64)
+        flat_w = xp.where(in_range, cos_mat, 0.0).reshape(-1)
+        sums_np += asnumpy(xp.bincount(flat_b, weights=flat_w, minlength=nb + 1)[:nb]).astype(float)
+        cnts_np += asnumpy(xp.bincount(flat_b, minlength=nb + 1)[:nb]).astype(float)
+        del speeds, movers, safe, Vhat, cos_mat, D, pair_mask, binned, in_range, flat_b, flat_w
     return np.where(cnts_np > 0, sums_np / np.maximum(cnts_np, 1.0), np.nan)
 
 

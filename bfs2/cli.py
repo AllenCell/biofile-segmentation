@@ -269,16 +269,19 @@ def _find_existing_features_output(
 def _extract_plugin_params(
     plugin: BFS2Plugin,
     params: dict,
+    project_root: Path | None = None,
 ) -> dict[str, Any]:
     """Convert CSV string values to correct Python types using widget definitions.
 
     Reads ``plugin_<id>_<key>`` entries from the params dict and converts them
     to the types implied by each widget's type and step attributes.
-    Falls back to widget defaults for missing keys.
+    Falls back to widget defaults for missing keys. ``project_root`` is passed to
+    ``get_widgets_for_render`` so context-aware defaults (e.g. voxel spacing
+    seeded from the CSV, auto-detected tracking JSON) match the GUI exactly.
     """
 
     widget_params: dict[str, Any] = {}
-    for widget in plugin.get_widgets():
+    for widget in plugin.get_widgets_for_render(project_root):
         csv_key = plugin.csv_key(widget.key)
         raw = str(params.get(csv_key, "")).strip() if csv_key in params else ""
 
@@ -3354,7 +3357,7 @@ class BFS2CLI:
                 for name in selected_names:
                     if name in discovered:
                         plugin = discovered[name]
-                        plugin_params[plugin.plugin_id] = _extract_plugin_params(plugin, params)
+                        plugin_params[plugin.plugin_id] = _extract_plugin_params(plugin, params, output_path)
 
                 input_images = _collect_input_images_headless(output_path)
                 print(f"  Running {len(selected_names)} plugin(s): {', '.join(selected_names)}")

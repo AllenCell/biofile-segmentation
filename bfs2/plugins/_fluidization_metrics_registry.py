@@ -137,9 +137,11 @@ METRIC_DEFINITIONS: dict[str, str] = {
         "np.gradient on the dense (T, N, 3) position tensor with NaN-safe "
         "boundary handling for tracks that enter or exit mid-experiment."
     ),
-    "v": "Speed = ||(vz, vy, vx)|| in (um / frame).",
+    "v": "Speed = ||(vz, vy, vx)||, in um/min when the Timelapse Interval is set (um/frame at the default interval of 1).",
     "vr": "Radial velocity component (positive = moving outward).",
     "vt": "Tangential speed = ||v - vr * er||; signature of rotational motion.",
+    "area": "Nucleus size as a raw 3D voxel count (volume in voxels) carried straight from the tracker; use ``volume_um3`` for physical units.",
+    "volume_um3": "Nucleus volume in micrometers^3 = ``area`` (voxel count) x voxel_z x voxel_y x voxel_x.",
     "voxel_size_zyx_um": "Voxel sizes in micrometers, in (z, y, x) order, as configured by the user.",
     "backend": "Array backend used for vectorized kernels: ``numpy`` or ``cupy``.",
     "median_nn_distance": (
@@ -182,14 +184,14 @@ METRIC_DEFINITIONS: dict[str, str] = {
     "D_eff": _interp(
         what="Effective diffusion coefficient extracted from the long-time tail of MSD via the Einstein relation MSD(t) = 2 d D t with d = 3 (linear fit for lag > tau_cage).",
         how="Sets the absolute diffusion timescale once the cage breaks. Higher D_eff = faster long-time exploration.",
-        typical="0.001 - 0.1 um^2 / frame for confluent epithelium. Compare across conditions, not in absolute units.",
+        typical="0.001 - 0.1 um^2 / frame for confluent epithelium (um^2/min when the Timelapse Interval is set). Compare across conditions, not in absolute units.",
         watch="If tau_cage is NaN the fit uses the upper half of the lag range; the slope can then be biased by the ballistic regime. Sub-diffusive regimes (alpha < 1) make D_eff ill-defined.",
         refs="[Einstein1905, Berthier+2011]",
     ),
     "tau_cage": _interp(
         what="Caging time: the lag at which the local log-log MSD slope first drops below 1.5, marking the ballistic-to-diffusive crossover.",
         how="Time a cell spends rattling within its cage before escaping. Larger tau_cage = stronger caging / more solid-like.",
-        typical="A few frames for fluid tissues, tens of frames or more for jammed tissues, NaN if the tissue stays ballistic.",
+        typical="A few frames for fluid tissues, tens of frames or more for jammed tissues, NaN if the tissue stays ballistic (reported in minutes when the Timelapse Interval is set).",
         watch="Returned as NaN when MSD never plateaus within the observation window. Short experiments may not capture tau_cage even when the tissue is caged.",
         refs="[Berthier+2011]",
     ),
