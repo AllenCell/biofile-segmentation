@@ -506,18 +506,37 @@ def run_segmentation(
                         f"Available directories: {', '.join(available_dirs) if available_dirs else 'none'}"
                     )
 
-                # Check for actual image files
-                image_files = sorted(request.input_path.glob("*.tif*"))
-                if not image_files:
-                    # List what files are in the directory
-                    existing_files = list(request.input_path.iterdir())[:10]
-                    raise FileNotFoundError(
-                        f"No TIFF images found in: {request.input_path}\n"
-                        f"Expected .tif or .tiff files from preprocessing step.\n"
-                        f"Directory contains: {[f.name for f in existing_files]}"
-                    )
-
-                log.info(f"Found {len(image_files)} images to process")
+                # When the UI dispatches per-timepoint, nuclei_input_override
+                # points at the single file this call should process; the
+                # folder glob would over-report by counting every timepoint
+                # in the scene folder, masking timepoint-range and
+                # skip_if_exists filtering done upstream.
+                nuc_override = getattr(request, "nuclei_input_override", None)
+                if nuc_override:
+                    override_path = Path(nuc_override)
+                    if not override_path.exists():
+                        raise FileNotFoundError(
+                            f"Override nuclei input file not found: {override_path}\n"
+                            "Set nuclei_input_override to an existing .tif/.tiff file path."
+                        )
+                    if override_path.suffix.lower() not in {".tif", ".tiff"}:
+                        raise ValueError(
+                            f"Invalid override nuclei input file type: {override_path.name}\n"
+                            "Use a .tif or .tiff file for nuclei_input_override."
+                        )
+                    image_files = [override_path]
+                    log.info(f"Processing 1 image: {image_files[0].name}")
+                else:
+                    image_files = sorted(request.input_path.glob("*.tif*"))
+                    if not image_files:
+                        # List what files are in the directory
+                        existing_files = list(request.input_path.iterdir())[:10]
+                        raise FileNotFoundError(
+                            f"No TIFF images found in: {request.input_path}\n"
+                            f"Expected .tif or .tiff files from preprocessing step.\n"
+                            f"Directory contains: {[f.name for f in existing_files]}"
+                        )
+                    log.info(f"Found {len(image_files)} images to process")
 
                 # Create output directory (save directly to output_dir, not in masks/{channel} subfolder)
                 # This matches the preprocessed folder structure: {scene}/files
