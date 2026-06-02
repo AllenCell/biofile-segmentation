@@ -136,7 +136,7 @@ a:hover { color: var(--clay); text-decoration: underline; }
 
 /* ─── page container ─── */
 .page {
-  max-width: 1100px;
+  max-width: min(1800px, 92vw);
   margin: 0 auto;
   padding: 56px 24px 0;
   display: grid;
@@ -180,8 +180,8 @@ h3 {
   color: var(--slate);
   margin: 28px 0 10px;
 }
-p { margin-bottom: 12px; max-width: 720px; }
-ul, ol { margin: 0 0 12px 24px; max-width: 720px; }
+p { margin-bottom: 12px; max-width: min(1280px, 78vw); }
+ul, ol { margin: 0 0 12px 24px; max-width: min(1280px, 78vw); }
 li { margin-bottom: 4px; }
 
 code { font-family: var(--mono); font-size: 13px; }
@@ -195,7 +195,7 @@ pre {
   font-size: 13px;
   line-height: 1.55;
   margin: 12px 0;
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
 }
 pre code { font-size: 13px; }
 
@@ -204,7 +204,7 @@ blockquote {
   background: rgba(217, 119, 87, 0.06);
   padding: 10px 14px;
   margin: 12px 0;
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
   border-radius: 0 6px 6px 0;
 }
 blockquote p:last-child { margin-bottom: 0; }
@@ -213,7 +213,7 @@ hr {
   border: none;
   border-top: 1px solid var(--gray-300);
   margin: 32px 0;
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
 }
 
 .term {
@@ -292,7 +292,7 @@ aside dl dt.hl, aside dl dt.hl + dd {
 table {
   border-collapse: collapse;
   width: 100%;
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
   font-size: 13.5px;
   margin: 12px 0;
 }
@@ -320,7 +320,7 @@ td.good { color: var(--olive); }
   background: var(--white);
   padding: 24px;
   margin: 12px 0 8px;
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
 }
 .demo h3 { margin-top: 0; }
 .demo-grid {
@@ -375,7 +375,7 @@ td.good { color: var(--olive); }
   padding: 16px 20px;
   font-size: 14.5px;
   margin: 0 0 20px;
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
 }
 .prompt-box .label {
   font-family: var(--mono);
@@ -392,7 +392,7 @@ td.good { color: var(--olive); }
   margin-top: 56px;
   padding-top: 24px;
   border-top: 1px solid var(--gray-300);
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
 }
 .changelog h2 { margin-top: 0; }
 .changelog .empty {
@@ -411,7 +411,7 @@ td.good { color: var(--olive); }
   border: 1.5px solid var(--gray-300);
   border-radius: 14px;
   background: var(--white);
-  max-width: 720px;
+  max-width: min(1280px, 78vw);
 }
 .feedback h2 { margin-top: 0; }
 .feedback .actions {
@@ -903,3 +903,17 @@ td.good { color: var(--olive); }
 }
 .modal h3 { margin-top: 0; }
 .modal .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px; }
+
+/* Embedded workflow screenshots: scale to container width with a soft border. */
+.page main img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 16px 0;
+  border: 1px solid var(--gray-300);
+  border-radius: 6px;
+}
+/* Let image-only paragraphs override the 720px text-paragraph cap. */
+.page main p:has(> img) {
+  max-width: 100%;
+}
