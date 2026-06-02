@@ -289,15 +289,18 @@ jobs:
           cmake --build . --config Release -- /m
 
       - name: Package bindings-only wheel
-        shell: bash
+        shell: pwsh
         run: |
-          set -eux
+          $ErrorActionPreference = "Stop"
           cd src
-          pyd=$(find python/build -name "tensorrt*.pyd" | head -1)
-          test -n "$pyd"
           python -m pip install --upgrade pip wheel
-          PY_MINOR=14 bash .github/scripts/make_wheel.sh "$pyd" "cp314-${ABI}-win_amd64" python
-          mkdir -p "$GITHUB_WORKSPACE/dist" && cp dist/*.whl "$GITHUB_WORKSPACE/dist/"
+          # cmake's old flow emits the binding as tensorrt.dll on Windows (not .pyd).
+          $pyd = Get-ChildItem -Recurse python\build -Include tensorrt.dll,tensorrt.pyd | Select-Object -First 1
+          if (-not $pyd) { throw "binding module (tensorrt.dll/.pyd) not found under python\build" }
+          $env:PY_MINOR = "14"
+          & ".github\scripts\make_wheel.ps1" -Module $pyd.FullName -Tag "cp314-$env:ABI-win_amd64"
+          New-Item -ItemType Directory -Force "$env:GITHUB_WORKSPACE\dist" | Out-Null
+          Copy-Item dist\*.whl "$env:GITHUB_WORKSPACE\dist\"
 
       - name: Print SHA256 (pin in TENSORRT_CP314{,T}_SHA256)
         shell: bash
