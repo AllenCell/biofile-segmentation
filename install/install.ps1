@@ -803,23 +803,36 @@ $ErrorActionPreference = "Continue"
 # both, but their ABIs are not compatible.
 $venvPython = Join-Path (Get-Location) ".venv\Scripts\python.exe"
 $actualPyMinor = ""
+$actualPyArch = ""
+$actualPyBits = 0
 if (Test-Path $venvPython) {
-    $pyProbe = 'import sys, sysconfig; t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""; print(f"{sys.version_info.major}.{sys.version_info.minor}{t}")'
+    # Probe the venv interpreter for version, ABI, and architecture in one call.
+    # Wheel compatibility is determined by the *interpreter*, not the host OS:
+    # a 32-bit Python on a 64-bit Windows host satisfies host-OS arch checks
+    # but cannot load a win_amd64 wheel. platform.machine() + struct.calcsize("P")
+    # report what the interpreter itself is, which is what pip resolves against.
+    # Avoid an f-string brace expression for the bit-width because that would
+    # nest the same `"` quote inside the f-string delimiter — works only under
+    # PEP 701 (Python 3.12+). Plain concatenation keeps the probe parseable on
+    # any 3.x interpreter the venv might surface during fallback bootstraps.
+    $pyProbe = 'import platform, struct, sys, sysconfig; t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""; print(str(sys.version_info.major) + "." + str(sys.version_info.minor) + t + "|" + platform.machine().lower() + "|" + str(struct.calcsize("P") * 8))'
     # Capture before .Trim() — invoking .Trim() on $null throws
     # InvalidOperationException and pollutes the log even though the
     # error-action policy lets execution continue.
     $probeOut = & $venvPython -c $pyProbe 2>$null
     if ($LASTEXITCODE -eq 0 -and $probeOut) {
-        $actualPyMinor = ($probeOut | Select-Object -First 1).Trim()
+        $parts = (($probeOut | Select-Object -First 1).Trim() -split '\|', 3)
+        if ($parts.Count -eq 3) {
+            $actualPyMinor = $parts[0]
+            $actualPyArch = $parts[1]
+            $actualPyBits = [int]$parts[2]
+        }
     }
 }
-# Architecture must match: win_amd64 is the only Windows wheel built.
-# PROCESSOR_ARCHITECTURE returns "x86" when running 32-bit PowerShell under
-# WOW64 on a 64-bit OS, so prefer PROCESSOR_ARCHITEW6432 when present.
-$is64BitOS = [Environment]::Is64BitOperatingSystem
-$procArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-$archAMD64 = ($procArch -eq "AMD64") -or ($procArch -eq "x86_64")
-if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $is64BitOS -and $archAMD64) {
+# Architecture must match: win_amd64 is the only Windows wheel built. Gate on
+# the venv interpreter's reported arch + bit-width, not host-OS env vars.
+$archAMD64 = ($actualPyBits -eq 64) -and ($actualPyArch -in @("amd64", "x86_64"))
+if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $archAMD64) {
     if ($actualPyMinor -eq "3.14t") {
         $pylibczirwAbi = "cp314t"
         $expectedSha = "c8ab9d1a4de4af507be41b9c9b64a51c02f68af62b25df551ae59cd86ab4baf7"
@@ -860,7 +873,7 @@ if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $is64BitOS -
     # User asked for 3.14 / 3.14t but either the venv interpreter didn't match
     # or the architecture isn't covered. Continue without pre-install — pip
     # will try a source build (likely to fail without MSVC).
-    Write-Host "  Skipping pylibCZIrw pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
+    Write-Host "  Skipping pylibCZIrw pre-install: venv Python is '$actualPyMinor' / arch '$actualPyArch' / bits '$actualPyBits'. Pip may attempt a source build." -ForegroundColor Yellow
 }
 
 # Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
@@ -869,7 +882,7 @@ if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $is64BitOS -
 # $actualPyMinor. Remove this block once AICS publishes cp314/cp314t on PyPI.
 $aicspylibcziCp314Sha = "5d7d24a4da67888dffa6d55dc80ea32af6345f73bb37a326b6e88ae34e3941c8"
 $aicspylibcziCp314tSha = "4a49f193b9ee1608c76dbd13718fb2ad65ade4dfd05bf311f640ff964732eeab"
-if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $is64BitOS -and $archAMD64) {
+if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $archAMD64) {
     if ($actualPyMinor -eq "3.14t") {
         $aicspylibcziAbi = "cp314t"
         $aicspylibcziExpectedSha = $aicspylibcziCp314tSha
@@ -917,7 +930,7 @@ if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $is64BitOS -
         }
     }
 } elseif ($PythonVersion -eq "3.14" -or $PythonVersion -eq "3.14t") {
-    Write-Host "  Skipping aicspylibczi pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
+    Write-Host "  Skipping aicspylibczi pre-install: venv Python is '$actualPyMinor' / arch '$actualPyArch' / bits '$actualPyBits'. Pip may attempt a source build." -ForegroundColor Yellow
 }
 
 if ($extras.Count -gt 0) {
