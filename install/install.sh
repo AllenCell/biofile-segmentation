@@ -504,46 +504,59 @@ if [ "$INSTALL_DEV" = true ]; then
     EXTRAS="${EXTRAS},dev"
 fi
 
-# Python 3.14: pre-install pylibCZIrw 6.0.1 from a fork release because
-# Zeiss/pylibCZIrw has no cp314 wheels on PyPI yet. bioio-czi will then
-# resolve its transitive dep as already satisfied. Remove once upstream
-# ships cp314 wheels.
+# Python 3.14 / 3.14t: pre-install pylibCZIrw 6.0.1+py314.fork from the
+# derekthirstrup fork release because Zeiss/pylibCZIrw has no cp314 or
+# cp314t wheels on PyPI yet. bioio-czi will then resolve its transitive
+# dep as already satisfied. Remove once upstream ships cp314/cp314t.
 #
 # Gate on the venv's *actual* interpreter, not $PYTHON_VERSIONS. uv may
 # have fallen back to a system Python when 3.14 isn't available, so the
 # requested string can diverge from the truth.
-# Append "t" for free-threaded builds so we don't try to install a cp314
-# wheel on a cp314t interpreter — sys.version_info reports (3, 14) for
-# both, but their ABIs are not compatible.
+# Append "t" for free-threaded builds so we pick the cp314t wheel —
+# sys.version_info reports (3, 14) for both ABIs, but they're not
+# binary-compatible.
 ACTUAL_PY_MINOR=""
 if [ -x ".venv/bin/python" ]; then
     ACTUAL_PY_MINOR=$(.venv/bin/python -c 'import sys, sysconfig; t = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""; print(f"{sys.version_info.major}.{sys.version_info.minor}{t}")' 2>/dev/null || echo "")
 fi
-if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
+if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+    if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+        pylibczirw_abi="cp314t"
+    else
+        pylibczirw_abi="cp314"
+    fi
     case "$(uname -s)-$(uname -m)" in
         Linux-x86_64)
-            pylibczirw_plat="linux_x86_64"
-            expected_sha="e2cb092fe40ede879d2040fa3dd0d21460e8852e31a5e13a8377db1b6058c89e"
+            pylibczirw_plat="manylinux_2_39_x86_64"
+            if [ "$pylibczirw_abi" = "cp314t" ]; then
+                expected_sha="1d6470cadebc747a3de371308cd27f26fcd1f7d2df0c4c84af2df44b9cae453a"
+            else
+                expected_sha="c605f3a40880cdafa7b2d3d2762e0be2065eff470918947f6fef4f536997dd5b"
+            fi
             ;;
         Darwin-arm64)
             pylibczirw_plat="macosx_11_0_arm64"
-            expected_sha="52e3d6c6292b8f6f65eae0ae39b2ba00b94dc3474c0b9d7e60308451d43fc001"
+            if [ "$pylibczirw_abi" = "cp314t" ]; then
+                expected_sha="8ea9b1b857cd5810dc40dc820a8239dc9fdf95fbfc8aae765f57c59fefde365a"
+            else
+                expected_sha="c96ce9b19d5c6ff74ff6260d8098bab49105f10cb3ffedd1e5a9cf6658372b14"
+            fi
             ;;
         *)
-            echo -e "${YELLOW}  Skipping pylibCZIrw cp314 pre-install: no cp314 wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
+            echo -e "${YELLOW}  Skipping pylibCZIrw ${pylibczirw_abi} pre-install: no wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
             pylibczirw_plat=""
             ;;
     esac
     if [ -n "$pylibczirw_plat" ]; then
-        pylibczirw_url="https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1-cp314/pylibczirw-6.0.1-cp314-cp314-${pylibczirw_plat}.whl"
+        pylibczirw_url="https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314/pylibczirw-6.0.1+py314.fork-cp314-${pylibczirw_abi}-${pylibczirw_plat}.whl"
         # Portable mktemp: GNU and BSD/macOS both accept an explicit path
         # template with trailing X's. `-t` is deprecated on GNU and treats
         # the arg as a prefix on BSD (dropping the .whl extension).
-        tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/pylibczirw_cp314.XXXXXX.whl")
-        echo -e "${BLUE}  Pre-installing pylibCZIrw 6.0.1 (cp314 wheel from fork)...${NC}"
+        tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/pylibczirw_${pylibczirw_abi}.XXXXXX.whl")
+        echo -e "${BLUE}  Pre-installing pylibCZIrw 6.0.1+py314.fork (${pylibczirw_abi} wheel from fork)...${NC}"
         if ! curl -sSfL "$pylibczirw_url" -o "$tmp_wheel"; then
             rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: pylibCZIrw cp314 wheel download failed (url: $pylibczirw_url)${NC}"
+            echo -e "${RED}  ERROR: pylibCZIrw ${pylibczirw_abi} wheel download failed (url: $pylibczirw_url)${NC}"
             exit 1
         fi
         # SHA256 verification — shasum on macOS, sha256sum on Linux.
@@ -554,7 +567,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
         fi
         if [ "$actual_sha" != "$expected_sha" ]; then
             rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: pylibCZIrw cp314 SHA256 mismatch — refusing to install.${NC}"
+            echo -e "${RED}  ERROR: pylibCZIrw ${pylibczirw_abi} SHA256 mismatch — refusing to install.${NC}"
             echo -e "${RED}    Expected: $expected_sha${NC}"
             echo -e "${RED}    Actual:   $actual_sha${NC}"
             exit 1
@@ -562,7 +575,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
         echo -e "${GREEN}  SHA256 verified${NC}"
         if ! uv pip install "$tmp_wheel"; then
             rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: pylibCZIrw cp314 pre-install failed${NC}"
+            echo -e "${RED}  ERROR: pylibCZIrw ${pylibczirw_abi} pre-install failed${NC}"
             exit 1
         fi
         rm -f "$tmp_wheel"
