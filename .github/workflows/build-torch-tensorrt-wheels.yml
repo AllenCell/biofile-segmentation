@@ -111,7 +111,7 @@ jobs:
           TORCH=$(grep "^torch>" py/requirements.txt)
           # cp314t REQUIRES a cp314t+cu132 torch wheel to exist; this fails loudly if not.
           uv pip install --python "$PY" --reinstall --prerelease=allow "${TORCH}" \
-            --index-url "https://download.pytorch.org/whl/${CHANNEL}/${CU_VERSION}" \
+            --index-url "https://download.pytorch.org/whl/${CU_VERSION}" \
             --extra-index-url https://pypi.org/simple
           echo "TORCH_INSTALL_PATH=$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__))')" >> "$GITHUB_ENV"
 
@@ -219,7 +219,7 @@ jobs:
           uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
           TORCH=$(grep "^torch>" py/requirements.txt)
           uv pip install --python "$PY" --reinstall --prerelease=allow "${TORCH}" \
-            --index-url "https://download.pytorch.org/whl/${CHANNEL}/${CU_VERSION}" --extra-index-url https://pypi.org/simple
+            --index-url "https://download.pytorch.org/whl/${CU_VERSION}" --extra-index-url https://pypi.org/simple
           # Forward-slash the torch path: it's substituted into MODULE.bazel
           # (Starlark), where a Windows backslash path (D:\a\_temp\...\Lib) is an
           # invalid escape (\_, \L, \s). Bazel + Windows tools accept '/'.
