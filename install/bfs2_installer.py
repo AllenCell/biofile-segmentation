@@ -296,13 +296,16 @@ TENSORRT_CP314_SHA256: dict[str, str] = {
 }
 # tensorrt cp314t (free-threaded): no prebuilt wheel exists anywhere. Built in
 # CI by .github/workflows/build-tensorrt-wheels.yml and published to a BFS
-# release (same pattern as mahotas). Fill this dict from the workflow's printed
-# SHA256s (skip-with-warning while empty — TensorRT degrades gracefully to plain
-# torch, so a missing wheel never aborts the base install).
+# release (same pattern as mahotas). SHA256s below are the published cp314t
+# assets from the tensorrt-wheels-v10.16.1.11 release (bindings-only;
+# linux_x86_64 / win_amd64 platform tags).
 TENSORRT_CP314T_RELEASE = (
     f"https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
 )
-TENSORRT_CP314T_SHA256: dict[str, str] = {}  # keys: linux_x86_64, win_amd64
+TENSORRT_CP314T_SHA256: dict[str, str] = {
+    "linux_x86_64": "92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8",
+    "win_amd64": "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb",
+}
 
 # torch-tensorrt cp314/cp314t: no upstream wheels (cp313 max; pytorch/TensorRT
 # disables 3.14 in its release matrix). Built in CI by
