@@ -33,8 +33,12 @@ jobs:
         include:
           - os: windows-latest
             platform_tag: "win_amd64"
-          # Linux deferred — manylinux repair for opencv is involved
-          # (lots of bundled libs); add when there's actual demand.
+          # Linux build runs on ubuntu-24.04 (glibc 2.39) so auditwheel can tag
+          # the repaired wheel manylinux_2_39_x86_64 — matching the BFS Docker
+          # base (nvidia/cuda:13.2.0-*-ubuntu24.04), the only Linux 3.14t target
+          # that consumes this wheel. auditwheel bundles opencv's shared libs.
+          - os: ubuntu-24.04
+            platform_tag: "manylinux_2_39_x86_64"
     env:
       OPENCV_TAG: ${{ inputs.version }}
       OPENCV_PACKAGE_VERSION: ${{ inputs.package_version }}
@@ -210,6 +214,39 @@ jobs:
 
           New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\dist" | Out-Null
           Copy-Item dist\*.whl "$env:GITHUB_WORKSPACE\dist\"
+
+      - name: Build wheel (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euxo pipefail
+          workdir="$RUNNER_TEMP/opencv-python-build"
+          cd "$workdir"
+
+          # cp314t build venv. Mirror the Windows pins: opencv-python's custom
+          # build backend (_build_backend/) strictly verifies numpy==2.3.2 and
+          # setuptools<70.0.0 for Python 3.14, and `pip` must be present because
+          # setup.py imports it (uv venvs omit pip by default).
+          uv venv --python="$PYTHON_VERSION" .venv
+          uv pip install --python .venv/bin/python \
+              pip "cython>=3.1,<3.2" "setuptools<70.0.0" wheel build \
+              "scikit-build>=0.14" "numpy==2.3.2" cmake ninja
+
+          # ENABLE_HEADLESS makes setup.py produce opencv-python-headless (the
+          # variant BFS2 depends on). Limit parallel jobs to avoid OOM.
+          export ENABLE_HEADLESS=1 ENABLE_CONTRIB=0
+          export CMAKE_BUILD_PARALLEL_LEVEL=4
+
+          echo "Starting opencv build — expect 20-40 min..."
+          .venv/bin/python -m build --wheel --no-isolation --outdir dist
+          ls -la dist/
+
+          # Bundle opencv's shared libs and stamp the manylinux_2_39 tag.
+          # ubuntu-24.04 == glibc 2.39, so 2_39 is the only honest platform tag.
+          uv pip install --python .venv/bin/python "auditwheel>=6" patchelf
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          .venv/bin/python -m auditwheel repair dist/opencv_python_headless-*.whl \
+              --plat manylinux_2_39_x86_64 -w "$GITHUB_WORKSPACE/dist"
 
       - name: List built wheel
         shell: bash
