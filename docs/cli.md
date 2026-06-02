@@ -1,14 +1,26 @@
 # BFS2 CLI - Batch, CSV-Backed, and Argument-Driven Modes
 
-BFS2 has one supported command-line entry point: `bfs`.
+## Entry points
 
-The CLI supports three execution styles:
+BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scripts]`:
+
+| Command | Target | Use for |
+|---|---|---|
+| `bfs` | `bfs2.cli:main` | All headless / scripted pipeline work — the focus of this doc |
+| `bfs2-cli` | `bfs2.cli_launcher:main` | Same as `bfs`, but launches with a guaranteed environment activation (used by the standalone installer's `bfs2-cli.bat` / `bfs2-cli.sh`) |
+| `bfs2-ui` | `bfs2.ui.streamlit_launcher:main` | Launch the Streamlit GUI |
+
+`bfs` covers everything below. `bfs --help` lists the top-level subcommands; the most important are `preprocess`, `segment`, `track`, `features`, `classify`, `pipeline`, `postprocess`, `batch`, `service`, `info`, `version`, `analytics` (catalog), `query` (legacy per-project SQL), and `beaker` (cluster spec/submit).
+
+## Execution styles
+
+The pipeline supports three execution styles, all converging on the same engine:
 
 1. **Headless batch mode** — `bfs batch params.csv file_list.csv`; CSV-first production processing for many files.
 2. **CSV-backed single-run mode** — `bfs pipeline --params-csv params.csv --input-path input.nd2`; reuse GUI-saved settings for one file or one stage.
 3. **Argument-driven direct CLI mode** — `bfs pipeline --input-path input.nd2 --seg-model-nuc /models/.../weights.pth ...`; build the same internal parameter dictionary from CLI flags without requiring a CSV.
 
-All three paths converge on the same shared pipeline execution engine. `processing_parameters.csv` is a supported serialization format, not the only way to define a run.
+`processing_parameters.csv` is a supported serialization format, not the only way to define a run.
 
 ---
 

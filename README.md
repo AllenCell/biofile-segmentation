@@ -23,8 +23,8 @@
 - **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
 - **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
 - **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
-- **Well-Documented**: 190+ parameters with detailed guides and examples
-- **Thoroughly Tested**: 1,400+ tests across unit, integration, and GUI test suites
+- **Well-Documented**: 500+ parameters with detailed guides and examples (auto-generated from the canonical schema)
+- **Thoroughly Tested**: 3,000+ tests across unit, integration, and GUI test suites
 
 ---
 
@@ -182,9 +182,10 @@ track_result = run_tracking(track_request)
 - **Storage**: 10GB+ for software and models
 
 ### Supported Python Versions
+
 | Version | Status | Notes |
 |---------|--------|-------|
-| 3.13 | Recommended | Best balance of features and stability |
+| 3.13 | Recommended | Best balance of features and stability; the only version CI tests against |
 | 3.14 | Supported | Latest Python features |
 | 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.12.0 ships `cp314t` wheels, but `cupy-cuda13x` has no `cp314t` wheel yet ([cupy/cupy#8998](https://github.com/cupy/cupy/issues/8998)); the installer attempts a source build of cupy (requires CUDA Toolkit + C++ compiler, ~30–60 min first build). On Windows, 3.14 / 3.14t are collapsed to 3.13 because of a `bioio-czi` build failure. |
 
@@ -308,7 +309,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 
 - **[Full Documentation](https://allencell.github.io/biofile-segmentation/)** - Complete guides and API reference
 - **[Docker & Beaker Guide](docs/docker-beaker.md)** - Run on local Docker or AI2 Beaker H100 clusters
-- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 190+ parameters explained
+- **[Parameter Guide](docs/BFS2_Parameter_Guide.md)** - All 500+ parameters explained (auto-generated)
 - **[Nellie Structure Tuning](docs/nellie_structure_tuning.md)** - Detailed guidance for improving structure segmentation quality and runtime
 - **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
 - **[Quick Start Tutorial](docs/quickstart.md)** - 5-minute walkthrough
@@ -367,7 +368,7 @@ BFS2 is designed for a **tune-then-batch** workflow: optimize parameters interac
 #### Step 1: Optimize in the GUI
 
 ```bash
-bfs-ui
+bfs2-ui
 ```
 
 1. **Load Data** — Select your microscopy file (ND2, CZI, TIFF), set timepoint range, configure 3D bounding box crop
@@ -558,7 +559,10 @@ BFS/
 ├── bfs2/                      # Main package
 │   ├── cli.py                # Headless batch CLI (bfs batch, bfs beaker)
 │   ├── api.py                # Python API entry points
+│   ├── adapters/             # I/O adapters (plugin pattern for new formats)
+│   ├── analytics/            # Feature catalog, run registry, DuckDB queries
 │   ├── beaker/               # Beaker experiment spec generator
+│   ├── classification/       # Cell classification models, training, inference
 │   ├── config/               # Configuration management, parameter schema
 │   ├── features/             # Feature extraction (CPU + GPU backends)
 │   ├── io/                   # File I/O, CZI/ND2 readers, metadata
@@ -566,18 +570,20 @@ BFS/
 │   ├── postprocessing/       # OME-Zarr conversion, manifest generation
 │   ├── preprocessing/        # Denoise, black ref, z-atten, label-free prediction
 │   ├── segmentation/         # Cellpose 4 + Nellie + ROI detection
+│   ├── service/              # FastAPI REST service layer (optional)
 │   ├── tracking/             # Nucleus tracking (overlap, Hungarian, hybrid)
 │   ├── types/                # Typed request/result dataclasses
-│   ├── ui/streamlit_app/     # Streamlit GUI (multi-page app)
+│   ├── ui/streamlit_app/     # Streamlit GUI (multi-page app, 11 pages)
 │   ├── utils/                # GPU scheduler, checkpoints, logging
 │   └── visualization/        # Napari integration
-├── tests/                     # Test suite (1,400+ tests)
-├── docs/                      # MkDocs documentation
+├── tests/                     # Test suite (3,000+ tests across 147 files)
+├── docs/                      # MkDocs documentation (auto-generated param guide)
+├── scripts/                   # Dev utilities (sync_deps.py, gen_param_docs.py, ...)
 ├── Dockerfile                 # GPU Docker image (multi-stage, CUDA 13.x)
 ├── docker-compose.yml         # Local multi-GPU batch processing
-├── .github/workflows/         # CI/CD: tests, releases, Docker builds
+├── .github/workflows/         # CI/CD: tests, releases, Docker builds, AllenCell sync
 ├── BFS.py                    # GUI entry point
-└── pyproject.toml            # Package configuration
+└── pyproject.toml            # Package configuration (Python >=3.13)
 ```
 
 ---
@@ -636,10 +642,10 @@ pytest -m gui           # GUI tests
 ```
 
 **Test Statistics:**
-- **Total Tests**: 1,400+
-- **Test Types**: Unit, Integration, GUI
-- **CI/CD**: Multi-OS (Ubuntu, Windows), Python 3.13-3.14
-- **Covers**: CLI batch pipeline, state persistence, ROI detection, postprocessing, manifest generation
+- **Total Tests**: 3,000+ across 147 files
+- **Test Markers**: `unit`, `integration`, `gpu`, `slow`, `gui`, `requires_cellpose`, `requires_data`
+- **CI/CD**: Multi-OS (Ubuntu, Windows), Python 3.13
+- **Covers**: CLI batch pipeline, state persistence, ROI detection, postprocessing, manifest generation, AllenCell mirror sync
 
 See [TESTING.md](docs/TESTING.md) for detailed testing documentation.
 
@@ -715,7 +721,10 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 
 ## Roadmap
 
-### Current Version (v2.0.0)
+### Current Version (v2.13.0)
+
+Highlights across the v2.x line — see [`docs/CHANGELOG.md`](docs/CHANGELOG.md) for the per-release history.
+
 - Complete refactored architecture with typed request/result pattern
 - Dual environment support (CP3 for denoising + CP4 for segmentation)
 - Label-free prediction (brightfield-to-fluorescence) with TensorRT acceleration
@@ -726,19 +735,13 @@ If you experience issues viewing OME-Zarr files in napari with the `napari-ome-z
 - Manifest generation (YAML/CSV) cataloguing zarr, features, classification, and tracking outputs
 - Dual-GPU support with per-stage device selection
 - ROI detection with configurable channel selection (including label-free channels)
-- Project root persistence across app restarts
-- Plugin system for custom postprocessing analyses
-- 1,400+ tests with CI on Linux and Windows
-- Improved preprocessing pipeline (apply before ROI crop to avoid edge artifacts)
-- Faster raw extraction with zstd compression and ProcessPoolExecutor
-- ROI minimum component size filtering
-
-### New in v2.1.5
-- Docker GPU image with dual Python environments (CP3 + CP4)
-- AI2 Beaker cluster support with multi-node dataset sharding
+- Plugin system for custom postprocessing analyses (6 built-ins)
+- Docker GPU image with dual Python environments (CP3 + CP4), AI2 Beaker H100 cluster support
 - Preemption-safe checkpoint system for fault-tolerant batch processing
 - S3/cloud storage support via fsspec (ND2, CZI, OME-Zarr)
-- Automated Docker image builds on every release (GHCR)
+- DuckDB-backed analytics: cross-run feature queries, training-set export
+- Bidirectional AllenCell mirror — see [AllenCell Mirror](docs/allencell-mirror.md)
+- 3,000+ tests with CI on Linux and Windows (Python 3.13)
 
 ### Planned Features
 - PyPI publishing

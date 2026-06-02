@@ -60,7 +60,7 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 ### Minimum
 - **OS**: Windows 10+, Ubuntu 20.04+
-- **Python**: 3.12 - 3.14
+- **Python**: 3.13 - 3.14
 - **RAM**: 32GB minimum
 - **Storage**: 10GB+ for software and models
 
@@ -72,24 +72,26 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 ## Version History
 
-### v2.2.0 (Current)
+For the per-release changelog see [`docs/CHANGELOG.md`](CHANGELOG.md).
+
+### v2.13.0 (Current)
+- Multi-minute stall fix in feature `Neighbors` at large "Expand by pixels" distances
+- Bidirectional AllenCell mirror sync — see [AllenCell Mirror](allencell-mirror.md)
+- 3,000+ tests across 147 files, CI on Ubuntu and Windows (Python 3.13)
+- Python minimum raised to 3.13; 3.14 supported, 3.14t experimental
+- Parameter guide auto-generated from `bfs2/config/_default_params.py` (576 parameters)
+
+### v2.2.x – v2.12.x highlights
 - Docker containerization and AI2 Beaker cluster support for distributed processing
 - Full 3D Zernike moments (Canterakis 1999) with multi-plane projections
 - Atomic checkpoint system for preemption-safe batch resume
 - Pipeline stage reorder: segment → features → classify → track (classification before tracking for phenotype splitting)
 - Phenotype-based track splitting support
-- 3D Zernike mode selector in GUI
-
-### v2.1.x
 - GPU-accelerated relabel_masks and optimized Zernike computation
-- CellProfiler surface area/sphericity unit suffixes (`_um2`, `_unitless`, `_voxel`)
-- Distance-based scene clustering for ND2 metadata
-- Phantom ND2 scene filtering
-- Black reference median image disk caching
-- Auto-updated versioned installer download links
+- DuckDB-backed analytics for cross-run feature queries and training-set export
 
-### v2.0.0
-- Complete refactored architecture with typed request/result pattern
+### v2.0.0 baseline
+- Refactored architecture with typed request/result pattern
 - Dual environment support (CP3 for denoising + CP4 for segmentation)
 - Label-free prediction (brightfield-to-fluorescence) with TensorRT acceleration
 - Nellie structure segmentation (organelle/branch-level labels)
@@ -98,7 +100,6 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 - OME-Zarr postprocessing with auto-discovery of all output folders
 - Plugin system for custom postprocessing analyses
 - Dual-GPU support with per-stage device selection
-- 1,400+ tests with CI on Linux and Windows
 
 ## License
 

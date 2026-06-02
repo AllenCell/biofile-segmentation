@@ -81,19 +81,20 @@ When GUI parity matters, use `bfs batch` or pass `--params-csv`. Direct standalo
 
 ### User Guide
 
-- **[Installation Guide](installation.md)** - Windows, Linux, macOS, WSL setup
+- **[Installation Guide](installation.md)** - Windows, Linux, macOS, WSL setup (Python 3.13+)
 - **[Quick Start](quickstart.md)** - GUI setup and headless execution
 - **[CLI Usage](cli.md)** - Complete command-line reference and parity notes
-- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Parameter explanations and tuning guidance
+- **[Parameter Guide](BFS2_Parameter_Guide.md)** - Auto-generated reference for all 576 parameters
 - **[Nellie Structure Tuning](nellie_structure_tuning.md)** - Structure/organelle segmentation tuning
 - **[Plugin System](PLUGINS.md)** - Custom postprocessing plugins
 - **[Troubleshooting](troubleshooting.md)** - Common issues and solutions
 
 ### Developer Guide
 
-- **[Testing Guide](testing/index.md)** - Running and writing tests
+- **[Testing Guide](testing/index.md)** - Running and writing tests (3,000+ tests)
 - **[Environment Setup](environment-setup.md)** - Dual environment configuration
 - **[Contributing](contributing.md)** - Contributor workflow
+- **[AllenCell Mirror](allencell-mirror.md)** - Bidirectional sync with `AllenCell/biofile-segmentation`
 
 ## Support
 

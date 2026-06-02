@@ -54,14 +54,13 @@ When you run the installer without arguments, you'll see interactive dialogs:
 ║           Select Python Version for BFS2                     ║
 ╠══════════════════════════════════════════════════════════════╣
 ║                                                              ║
-║  1) Python 3.12    - Stable, widely tested                  ║
-║  2) Python 3.13    - Current stable (recommended)           ║
-║  3) Python 3.14    - Latest features                        ║
-║  4) Python 3.14t   - Free-threading (experimental)          ║
+║  1) Python 3.13    - Current stable (recommended, CI tested)║
+║  2) Python 3.14    - Latest features                        ║
+║  3) Python 3.14t   - Free-threading (experimental)          ║
 ║                                                              ║
 ╚══════════════════════════════════════════════════════════════╝
 
-Enter your choice [1-4] (default: 2):
+Enter your choice [1-3] (default: 1):
 ```
 
 ### GPU Configuration
@@ -82,10 +81,11 @@ Enter your choice [1-2] (default: 1):
 
 | Version | Description | Use Case |
 |---------|-------------|----------|
-| **3.12** | Stable, widely tested | Production systems, maximum compatibility |
-| **3.13** | Current stable (recommended) | Best balance of features and stability |
+| **3.13** | Current stable (recommended, only version CI tests) | Best balance of features and stability |
 | **3.14** | Latest features | Access to newest Python features |
 | **3.14t** | Free-threading (experimental) | Multi-threaded performance, experimental |
+
+> Python 3.12 is no longer supported (`pyproject.toml` requires `>=3.13`).
 
 ### Free-Threading Python (3.14t)
 
@@ -209,7 +209,7 @@ python -c "import sys; print('GIL disabled' if hasattr(sys, '_is_gil_enabled') a
 bfs --help
 
 # Streamlit UI
-bfs-ui
+bfs2-ui
 ```
 
 ## Troubleshooting

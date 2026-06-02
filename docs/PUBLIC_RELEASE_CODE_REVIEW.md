@@ -24,7 +24,7 @@ Context: Review of the `feat_tensorrt-model-optimization` worktree before pushin
 
 ## Recommended Cleanup Order
 
-1. Remove or quarantine legacy wrappers and exploratory root files, then make docs point only to supported `bfs`, `bfs-ui`, and `bfs2.api` surfaces.
+1. Remove or quarantine legacy wrappers and exploratory root files, then make docs point only to supported `bfs`, `bfs2-ui`, and `bfs2.api` surfaces.
 2. Delete tracked non-source artifacts such as `issue/`, `nd2-fsspec-pr/`, benchmark outputs, freeze snapshots, and review notes, or move them to a non-public archive.
 3. Replace skipped legacy tests with tests against the current modules in `bfs2/`.
 

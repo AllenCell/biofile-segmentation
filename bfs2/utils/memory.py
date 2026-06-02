@@ -45,6 +45,7 @@ __all__ = [
 # Check for CuPy
 try:
     import cupy as cp
+
     HAS_CUPY = True
 except ImportError:
     cp = None
@@ -188,7 +189,7 @@ def memory_guard(
     threshold_gb: float = 1.0,
     gpu: bool = False,
     action: str = "warn",
-) -> Generator[None, None, None]:
+) -> Generator[None]:
     """
     Context manager that monitors memory usage.
 
@@ -216,10 +217,7 @@ def memory_guard(
         memory_used = initial_memory - final_memory
 
         if memory_used > threshold_bytes:
-            message = (
-                f"Memory usage ({memory_used / 1024**3:.2f} GB) "
-                f"exceeded threshold ({threshold_gb:.2f} GB)"
-            )
+            message = f"Memory usage ({memory_used / 1024**3:.2f} GB) exceeded threshold ({threshold_gb:.2f} GB)"
 
             if action == "raise":
                 raise MemoryError(message)

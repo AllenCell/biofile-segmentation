@@ -18,10 +18,21 @@ repos:
 
   # Python code formatting with ruff
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.1.14
+    rev: v0.15.0
     hooks:
       - id: ruff
         args: [--fix, --exit-non-zero-on-fix]
+      - id: ruff-format
+
+  # Parameter guide drift protection
+  - repo: local
+    hooks:
+      - id: gen-param-docs
+        name: Regenerate parameter guide from DEFAULT_PARAMS
+        entry: python scripts/gen_param_docs.py --check
+        language: system
+        files: ^(bfs2/config/_default_params\.py|scripts/gen_param_docs\.py|docs/BFS2_Parameter_Guide\.md)$
+        pass_filenames: false
 
   # Type checking (optional - can be slow)
   # - repo: https://github.com/pre-commit/mirrors-mypy

@@ -36,7 +36,7 @@ graph LR
 
 **Unit Tests:**
 **Overall (current):**
-- Total Tests: 1,400+
+- Total Tests: 3,000+ across 147 files
 - Run `pytest --collect-only -q` for exact current counts by category
 - Use `pytest -n auto` for parallel execution
 

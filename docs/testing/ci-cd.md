@@ -61,21 +61,34 @@ on:
 ### Platform × Python Version Matrix
 
 ```yaml
-strategy:
-  matrix:
-    os: [ubuntu-latest, windows-latest, macos-latest]
-    python-version: ['3.12']
+# Two parallel test jobs (lint runs first as a gate)
+test-linux:
+  runs-on: ubuntu-latest
+  needs: lint
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
+
+test-windows:
+  runs-on: windows-latest
+  needs: lint
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.13'
 ```
 
-**Runs 3 parallel jobs:**
--  Ubuntu 22.04 × Python 3.12
--  Windows Server 2022 × Python 3.12
--  macOS 12 × Python 3.12
+**Runs 2 parallel test jobs after lint:**
+-  Ubuntu latest × Python 3.13
+-  Windows latest × Python 3.13
+
+> macOS isn't currently in the CI matrix, but is supported locally.
 
 ### Why Matrix Testing?
 
-- **Cross-Platform:** Catch platform-specific issues
-- **Python Versions:** Ensure compatibility with Python 3.12
+- **Cross-Platform:** Catch platform-specific issues (path separators, line endings, GPU detection)
+- **Python Versions:** Pinned to 3.13 in CI; the package supports 3.13 - 3.14
 - **Dependency Variations:** Different platforms may have different dependency versions
 
 ---
@@ -349,13 +362,11 @@ GitHub Actions will:
 Check the "Checks" tab on your PR:
 
 ```
- test (ubuntu-latest, 3.12)
- test (windows-latest, 3.12)
- test (macos-latest, 3.12)
  lint
- type-check
+ test-linux (ubuntu-latest, 3.13)
+ test-windows (windows-latest, 3.13)
  docs-build
- codecov/patch (Coverage decreased)
+ codecov/patch
 ```
 
 ### 9. Fix Failures
@@ -397,51 +408,36 @@ Once all checks pass:
 - Disk: 14 GB SSD
 
 **Pre-installed:**
-- Python 3.12
+- Python 3.13 (set up via `actions/setup-python@v5`)
 - Git
 - Docker
 - Common build tools
 
 **Test Characteristics:**
--  Fastest runner (~3 min)
+-  Fastest runner (~20-30 min for full CI test set)
 -  Best for unit/integration tests
--  No GPU support
+-  No GPU support — `gpu` and `requires_cellpose` markers are excluded
 
 ### Windows Runner
 
 **Specifications:**
-- OS: Windows Server 2022
+- OS: Windows latest (Server 2022)
 - CPU: 2-core x86_64
 - RAM: 7 GB
 - Disk: 14 GB SSD
 
 **Pre-installed:**
-- Python 3.12
+- Python 3.13
 - Visual Studio Build Tools
 - Git for Windows
 
 **Test Characteristics:**
--  Slower startup (~5 min)
--  Catches Windows-specific issues
--  Path handling differences
+-  Slower than Ubuntu (~30-45 min)
+-  Catches Windows-specific issues (path separators, line endings, file locking)
 
-### macOS Runner
+### macOS
 
-**Specifications:**
-- OS: macOS 12 Monterey
-- CPU: 3-core x86_64
-- RAM: 14 GB
-- Disk: 14 GB SSD
-
-**Pre-installed:**
-- Python 3.12
-- Xcode Command Line Tools
-- Homebrew
-
-**Test Characteristics:**
--  Slower than Ubuntu (~4 min)
--  Catches macOS-specific issues
--  No NVIDIA GPU support
+Not currently in CI matrix, but supported locally on Apple Silicon and Intel — the dependency tree resolves with Python 3.13.
 
 ---
 

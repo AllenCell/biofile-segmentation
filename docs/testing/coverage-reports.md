@@ -63,7 +63,7 @@ $ pytest --cov=bfs2 --cov-report=term
 
 **Output:**
 ```
----------- coverage: platform win32, python 3.12.0 -----------
+---------- coverage: platform linux, python 3.13.0 -----------
 Name                                    Stmts   Miss  Cover
 -------------------------------------------------------------
 bfs2/__init__.py                           5      0   100%

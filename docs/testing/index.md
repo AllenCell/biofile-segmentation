@@ -24,41 +24,43 @@ BFS2 uses a comprehensive testing strategy combining multiple test types:
 
 ```mermaid
 graph TB
-    A[BFS2 Codebase] --> B[Unit Tests]
-    A --> C[Integration Tests]
-    A --> D[GUI Tests]
-    B --> E[83 tests]
-    C --> F[43 tests]
-    D --> G[20 tests]
+    A[BFS2 Codebase] --> B[Unit / Integration]
+    A --> C[GPU]
+    A --> D[GUI]
+    B --> E[3,000+ tests]
+    C --> F[skipped without CuPy]
+    D --> G[Streamlit AppTest + Selenium]
     E --> H[Coverage Report]
-    F --> H
-    G --> H
-    H --> I[92% Coverage]
+    H --> I[Codecov]
 
     style B fill:#90EE90
-    style C fill:#87CEEB
+    style C fill:#FFD700
     style D fill:#FFB6C1
-    style I fill:#FFD700
 ```
 
 ### Test Statistics
 
 | Metric | Value |
 |--------|-------|
-| **Total Tests** | 1,400+ |
-| **Coverage** | 92% |
-| **CI/CD Time** | ~5-8 minutes |
-| **Supported Python** | 3.12 |
-| **Supported OS** | Ubuntu, Windows, macOS |
+| **Total Tests** | 3,000+ across 147 files |
+| **CI/CD Time** | ~30-45 minutes (parallel jobs) |
+| **Supported Python** | 3.13 - 3.14 |
+| **CI Python** | 3.13 |
+| **Supported OS (CI)** | Ubuntu, Windows |
 
 ### Test Categories
 
-| Type | Count | Purpose | Speed |
-|------|-------|---------|-------|
-| Unit | 1,200+ | Fast, isolated function tests |  2.5s |
-| Integration | 28 | Multi-component workflows |  15s |
-| GPU | 1 | GPU-accelerated functions |  3s |
-| Unmarked | 220+ | Tests pending marker assignment |  Varies |
+Markers come from `pyproject.toml` `[tool.pytest.ini_options]`. CI excludes `slow`, `gpu`, `requires_cellpose`, and `gui`.
+
+| Marker | Purpose |
+|--------|---------|
+| `unit` | Fast, no external deps |
+| `integration` | Multi-component workflows |
+| `gpu` | Requires CuPy/GPU |
+| `slow` | > 5 seconds |
+| `gui` | Streamlit / Selenium / napari |
+| `requires_cellpose` | Needs Cellpose model weights |
+| `requires_data` | Needs external sample data |
 
 ## Documentation Structure
 
@@ -117,7 +119,7 @@ pytest -n auto
 
 [![Tests](https://img.shields.io/github/actions/workflow/status/derekthirstrup/BFS/test.yml?branch=main&label=tests)](https://github.com/AllenCell/biofile-segmentation/actions)
 [![Coverage](https://img.shields.io/codecov/c/github/derekthirstrup/BFS?label=coverage)](https://codecov.io/gh/AllenCell/biofile-segmentation)
-[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org)
 
 ## Need Help?
 

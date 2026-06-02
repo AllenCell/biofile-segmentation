@@ -167,15 +167,15 @@ track_io_workers,4,track,I/O worker threads
 feat_channels,0,features,Channels to measure
 voxel_xy_um,0.16,features,XY voxel size (um)
 voxel_z_um,0.5,features,Z voxel size (um)
-seg_multichannel_input,False,segment,
-seg_input_channel_handling,select,segment,
-seg_input_channel_axis,1,segment,
-seg_input_channel_index,1,segment,
-seg_composite_channel_axis,1,segment,
-seg_roi_source,channel,segment,
-seg_roi_source_channel_index,1,segment,
-seg_cyto_channel_index,0,segment,
-seg_nuclei_channel_index,1,segment,
+seg_multichannel_input,False,segment,"Keep input as 4D multi-channel (True) or reduce to 3D single-channel (False)"
+seg_input_channel_handling,select,segment,4D→3D reduction method: select|max
+seg_input_channel_axis,1,segment,"Channel axis for 4D inputs (0 = C-first, 1 = Z-first; auto-detected if not set)"
+seg_input_channel_index,1,segment,Channel index to pick when seg_input_channel_handling=select
+seg_composite_channel_axis,1,segment,Channel axis when assembling composite multi-channel inputs for Cellpose
+seg_roi_source,channel,segment,ROI source: auto|nuclei|cyto|channel|max
+seg_roi_source_channel_index,1,segment,Channel index for ROI detection when seg_roi_source=channel
+seg_cyto_channel_index,0,segment,Cytoplasm channel index (segment-stage override of cyto_channel_index)
+seg_nuclei_channel_index,1,segment,Nuclei channel index (segment-stage override of nuclei_channel_index)
 pp_enabled,False,postprocessing,Enable postprocessing stage
 pp_xy_chunk,1024,postprocessing,XY chunk size for zarr output
 pp_z_chunk,64,postprocessing,Z chunk size for zarr output
