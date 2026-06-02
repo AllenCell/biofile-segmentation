@@ -1,0 +1,335 @@
+name: Build Python 3.14 Wheels
+
+# Manual trigger; the version input controls which upstream cupy/cupy tag we
+# build, mirroring the pylibczirw fork's pattern. Tag-push triggers are
+# intentionally omitted — we never push tags directly to the thin fork; the
+# workflow creates the release itself once builds succeed.
+on:
+  workflow_dispatch:  # checkov:skip=CKV_GHA_7:Version input is required to select which upstream tag to build
+    inputs:
+      version:
+        description: "cupy base version (without the +py314.cu13X.fork local suffix)"
+        required: true
+        default: "14.0.1"
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }} cp314t wheel
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      # cp314 (GIL) wheels already exist on PyPI for cupy-cuda13x==14.0.1.
+      # Only cp314t (free-threaded) needs a fork-built wheel — see
+      # cupy/cupy#8998. Unlike PyTorch, cupy ships a single cupy-cuda13x
+      # binary that's forward-compatible across all CUDA 13.x drivers, so
+      # one CUDA toolkit version covers everyone. Matrix: cp314t × (linux,
+      # windows).
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform_tag: "linux_x86_64"
+          - os: windows-latest
+            platform_tag: "win_amd64"
+    env:
+      CUPY_BASE_VERSION: ${{ inputs.version }}
+      CUPY_FORK_VERSION: "${{ inputs.version }}+py314.fork"
+      PYTHON_VERSION: "cpython-3.14t"
+      # No HIP/ROCm in this matrix — CUDA 13 only.
+      CUPY_INSTALL_USE_HIP: "0"
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+
+      - name: Install Python 3.14t
+        shell: bash
+        run: uv python install "$PYTHON_VERSION"
+
+      # CUDA --toolkit on Linux installs Nsight Compute (~2.5 GB of Qt6
+      # libraries) which pushes total install over the ubuntu-latest
+      # runner's ~14 GB free space, causing a boost::filesystem
+      # "No space left on device" abort mid-install. Free ~30 GB of
+      # pre-installed cruft up front. No equivalent needed on Windows
+      # (slim CUDA install isn't possible there either, but the C: drive
+      # has more headroom and the install hasn't OOM'd yet).
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /opt/ghc
+          sudo rm -rf /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
+      # Full toolkit install on both OSes. Slim sub-package installs
+      # blew up on Windows (NVIDIA installer exit 3772776473, probably
+      # an invalid sub-package name — CUDA 13 renamed/consolidated
+      # several from CUDA 12, e.g. thrust merged into cuda_cccl) and
+      # are flat-out rejected by Jimver on Linux with method=local.
+      # Trade ~5 min download time for a single working code path.
+      #
+      # linux-local-args: skip --samples. CUDA 13's Linux installer
+      # crashes with a boost::filesystem error trying to copy
+      # cuda_cccl/.../nv/detail/__preprocessor for the samples
+      # install (samples still references the pre-13 cccl layout).
+      # Samples aren't needed for a wheel build anyway.
+      - name: Install CUDA Toolkit 13.0.0
+        uses: Jimver/cuda-toolkit@v0.2.30
+        id: cuda-toolkit
+        with:
+          cuda: "13.0.0"
+          method: "local"
+          linux-local-args: '["--toolkit"]'
+
+      - name: Verify CUDA install
+        shell: bash
+        run: |
+          nvcc --version
+          echo "CUDA_PATH=$CUDA_PATH"
+
+      # Linux-only system deps. Windows uses the pre-installed VS 2022 Build
+      # Tools; macOS isn't in the matrix (CUDA isn't supported there).
+      - name: Install Linux build deps
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ patchelf
+
+      - name: Clone upstream cupy/cupy at v${{ inputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          workdir="$RUNNER_TEMP/cupy-build"
+          echo "Building cupy $CUPY_FORK_VERSION for $PYTHON_VERSION"
+          git clone --recursive --branch "v$CUPY_BASE_VERSION" --depth 1 \
+              https://github.com/cupy/cupy.git "$workdir"
+
+      # Patch cupy's version source with the fork local-version label
+      # (+py314.fork). Single CUDA variant per ABI now; the cu130/cu132
+      # split was removed when the matrix was scoped to cp314t-only.
+      - name: Patch cupy/_version.py with fork version (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          workdir="$RUNNER_TEMP/cupy-build"
+          sed -i.bak "s/^__version__ = .*/__version__ = \"$CUPY_FORK_VERSION\"/" "$workdir/cupy/_version.py"
+          rm -f "$workdir/cupy/_version.py.bak"
+          echo "--- patched cupy/_version.py ---"
+          cat "$workdir/cupy/_version.py"
+
+      - name: Patch cupy/_version.py with fork version (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $workdir = "$env:RUNNER_TEMP\cupy-build"
+          $verFile = "$workdir\cupy\_version.py"
+          (Get-Content $verFile) `
+            -replace '^__version__\s*=.*', "__version__ = `"$env:CUPY_FORK_VERSION`"" `
+            | Set-Content $verFile
+          Write-Host "--- patched cupy\_version.py ---"
+          Get-Content $verFile
+
+      # cupy's pyproject.toml hardcodes `name = "cupy"`. Upstream's
+      # `cupy-cuda13x` PyPI distribution is produced by a release script that
+      # rewrites this name before building — there's no env-var override.
+      # Without this patch the wheel filename comes out as cupy-...whl and
+      # fails to satisfy `cupy-cuda13x==14.0.1` pins downstream (BFS [gpu]
+      # extra, etc).
+      - name: Patch pyproject.toml name → cupy-cuda13x (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          workdir="$RUNNER_TEMP/cupy-build"
+          sed -i.bak 's/^name = "cupy"$/name = "cupy-cuda13x"/' "$workdir/pyproject.toml"
+          rm -f "$workdir/pyproject.toml.bak"
+          echo "--- patched pyproject.toml name field ---"
+          grep '^name' "$workdir/pyproject.toml"
+
+      - name: Patch pyproject.toml name → cupy-cuda13x (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $workdir = "$env:RUNNER_TEMP\cupy-build"
+          $pyproject = "$workdir\pyproject.toml"
+          (Get-Content $pyproject) `
+            -replace '^name = "cupy"$', 'name = "cupy-cuda13x"' `
+            | Set-Content $pyproject
+          Write-Host "--- patched pyproject.toml name field ---"
+          Select-String -Path $pyproject -Pattern '^name'
+
+      - name: Build wheel (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          workdir="$RUNNER_TEMP/cupy-build"
+          cd "$workdir"
+          uv venv --python="$PYTHON_VERSION" .venv
+          # Cython 3.1.x is the working window:
+          #   - cp314t (free-threaded) support landed in 3.1.0
+          #   - cupy 14.0.1's build pins Cython<3.2 (renamed APIs)
+          #   - fastrlock 0.8.3's setup.py also fails to import Cython 3.2
+          # So we pin >=3.1,<3.2.
+          uv pip install --python .venv/bin/python \
+              "cython>=3.1,<3.2" "setuptools>=70" wheel build numpy
+
+          # fastrlock 0.8.3's setup.py imports Cython.Distutils.build_ext to
+          # detect Cython — but that submodule was reorganized in Cython 3.x,
+          # so the import silently fails, fastrlock prints "building without
+          # Cython", and falls back to a pre-shipped rlock.c that references
+          # __pyx_vectorcallfunc (removed in Cython 3.1+ for cp314t). Neither
+          # --no-build-isolation nor pre-installing Cython helps because the
+          # detection itself is broken.
+          # Workaround: clone fastrlock source, run cythonize() explicitly
+          # with our Cython 3.1.x to regenerate rlock.c with cp314t-aware
+          # code, then build + install the wheel. Also save the wheel for
+          # release upload — cupy depends on fastrlock at runtime, so BFS
+          # installer needs a cp314t fastrlock wheel alongside cupy's.
+          git clone --depth 1 --branch v0.8.3 \
+              https://github.com/scoder/fastrlock.git "$RUNNER_TEMP/fastrlock"
+          cd "$RUNNER_TEMP/fastrlock"
+          "$workdir/.venv/bin/python" -c \
+              "from Cython.Build import cythonize; cythonize('fastrlock/rlock.pyx', language_level=3)"
+          "$workdir/.venv/bin/python" -m build --wheel --no-isolation --outdir dist
+          "$workdir/.venv/bin/python" -m pip install --no-build-isolation dist/*.whl
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp dist/*.whl "$GITHUB_WORKSPACE/dist/"
+
+          # Now build cupy
+          cd "$workdir"
+          .venv/bin/python -m build --wheel --no-isolation --outdir dist
+          cp dist/*.whl "$GITHUB_WORKSPACE/dist/"
+
+      - name: Build wheel (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $workdir = "$env:RUNNER_TEMP\cupy-build"
+          Set-Location "$workdir"
+          uv venv --python="$env:PYTHON_VERSION" .venv
+          uv pip install --python .venv\Scripts\python.exe `
+              "cython>=3.1,<3.2" "setuptools>=70" wheel build numpy
+
+          # See Linux comment — same fastrlock-cython-detection bug.
+          git clone --depth 1 --branch v0.8.3 `
+              https://github.com/scoder/fastrlock.git "$env:RUNNER_TEMP\fastrlock"
+          Set-Location "$env:RUNNER_TEMP\fastrlock"
+          & "$workdir\.venv\Scripts\python.exe" -c `
+              "from Cython.Build import cythonize; cythonize('fastrlock/rlock.pyx', language_level=3)"
+          & "$workdir\.venv\Scripts\python.exe" -m build --wheel --no-isolation --outdir dist
+          & "$workdir\.venv\Scripts\python.exe" -m pip install --no-build-isolation (Get-Item dist\*.whl).FullName
+          New-Item -ItemType Directory -Force -Path "$env:GITHUB_WORKSPACE\dist" | Out-Null
+          Copy-Item dist\*.whl "$env:GITHUB_WORKSPACE\dist\"
+
+          # Now build cupy
+          Set-Location "$workdir"
+          .venv\Scripts\python.exe -m build --wheel --no-isolation --outdir dist
+          Copy-Item dist\*.whl "$env:GITHUB_WORKSPACE\dist\"
+
+      - name: Repair wheel for manylinux
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv pip install --python "$RUNNER_TEMP/cupy-build/.venv/bin/python" auditwheel
+          # CUDA shared libs (libcudart, libcublas, ...) MUST NOT be bundled
+          # into the wheel — they come from the user's NVIDIA driver/toolkit.
+          # Exclude them so auditwheel produces a wheel that loads the host's
+          # CUDA at runtime (matches upstream cupy_cuda13x release wheels).
+          "$RUNNER_TEMP/cupy-build/.venv/bin/python" -m auditwheel repair \
+              --exclude libcudart.so.13 \
+              --exclude libcublas.so.13 \
+              --exclude libcublasLt.so.13 \
+              --exclude libcufft.so.12 \
+              --exclude libcurand.so.10 \
+              --exclude libcusolver.so.12 \
+              --exclude libcusparse.so.12 \
+              --exclude libnvrtc.so.13 \
+              --exclude libnvJitLink.so.13 \
+              "$GITHUB_WORKSPACE"/dist/*.whl \
+              -w "$GITHUB_WORKSPACE/repaired"
+          rm "$GITHUB_WORKSPACE"/dist/*.whl
+          mv "$GITHUB_WORKSPACE/repaired"/*.whl "$GITHUB_WORKSPACE/dist/"
+
+      - name: List built wheel
+        shell: bash
+        run: ls -la "$GITHUB_WORKSPACE/dist/"
+
+      # Import test runs without a GPU on GH runners — catches build/linkage
+      # bugs but can't exercise kernels. Mirrors what the other two forks do.
+      - name: Smoke test wheel (import only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            smoke_venv="$RUNNER_TEMP/smoke-venv"
+            uv venv --python="$PYTHON_VERSION" "$smoke_venv"
+            uv pip install --python "$smoke_venv/Scripts/python.exe" "$GITHUB_WORKSPACE"/dist/*.whl
+            "$smoke_venv/Scripts/python.exe" -I -c "import cupy; print('cupy', cupy.__version__)"
+          else
+            smoke_venv="$RUNNER_TEMP/smoke-venv"
+            uv venv --python="$PYTHON_VERSION" "$smoke_venv"
+            uv pip install --python "$smoke_venv/bin/python" "$GITHUB_WORKSPACE"/dist/*.whl
+            "$smoke_venv/bin/python" -I -c "import cupy; print('cupy', cupy.__version__)"
+          fi
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cupy-${{ matrix.platform_tag }}-cp314t-wheel
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish wheels to GitHub Release
+    needs: [build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      CUPY_BASE_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Download all wheel artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: wheels
+          pattern: cupy-*-wheel
+          merge-multiple: true
+
+      - name: List downloaded wheels
+        run: ls -la wheels/
+
+      - name: Create or update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.CUPY_BASE_VERSION }}+py314
+          name: cupy-cuda13x ${{ env.CUPY_BASE_VERSION }}+py314.fork
+          body: |
+            Unofficial Python 3.14t (free-threaded) wheels for
+            `cupy-cuda13x` and its build dep `fastrlock`, built from this
+            thin fork. Not published to PyPI.
+
+            Wheel matrix: cp314t × (win_amd64, manylinux_2_39_x86_64).
+            This release contains fork-built wheels for:
+            - `cupy-cuda13x`
+            - `fastrlock`
+
+            The PEP 440 local-version segment is `+py314.fork` and still
+            satisfies `cupy-cuda13x==${{ env.CUPY_BASE_VERSION }}` for
+            resolvers (PEP 440 ignores local segments in spec matching).
+
+            Built against upstream cupy/cupy@v${{ env.CUPY_BASE_VERSION }}.
+            CUDA shared libs are NOT bundled — wheels expect the user's
+            NVIDIA driver/toolkit to provide them at runtime, same as
+            upstream `cupy-cuda13x` wheels on PyPI.
+          files: wheels/*.whl
+          fail_on_unmatched_files: true
