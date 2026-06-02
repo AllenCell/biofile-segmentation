@@ -76,6 +76,24 @@ PYLIBCZIRW_CP314_SHA256 = {
     "macosx_11_0_arm64": "52e3d6c6292b8f6f65eae0ae39b2ba00b94dc3474c0b9d7e60308451d43fc001",
 }
 
+# Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
+# ships only cp39–cp313 wheels for 3.3.1, so cp314 installs fall back to a
+# source build that needs MSVC + cmake. We pre-install a fork-built cp314
+# wheel before bioio-czi's transitive resolution kicks in. Fill in the
+# SHA256 dict once the fork release publishes wheels — until then, cp314
+# installs raise with a pointer back here instead of failing opaquely
+# inside uv. Remove this whole block once AICS publishes cp314 on PyPI.
+# Tag contains '+' (PEP 440 local version); GitHub requires it percent-encoded
+# in the download URL path but the asset filenames themselves keep the literal
+# '+'.
+AICSPYLIBCZI_CP314_RELEASE = "https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314"
+AICSPYLIBCZI_CP314_VERSION = "3.3.1+py314.fork"
+AICSPYLIBCZI_CP314_SHA256: dict[str, str] = {
+    "win_amd64": "5d7d24a4da67888dffa6d55dc80ea32af6345f73bb37a326b6e88ae34e3941c8",
+    "manylinux_2_39_x86_64": "26dc47ff793c8dc3f11dcd399c74ffe0f50c30819eb5e46fe40671453e7a88cd",
+    "macosx_11_0_arm64": "d4f83e1672cce1857590de763a02ecdab3a7db9e0097fe1b9755171181aa7164",
+}
+
 IS_WINDOWS = platform.system() == "Windows"
 IS_LINUX = platform.system() == "Linux"
 IS_MACOS = platform.system() == "Darwin"
@@ -275,15 +293,15 @@ class BFS2Installer:
     def _normalize_requested_python_version(self):
         """Surface warnings about wheel availability for the chosen Python version."""
         if self.python_version == "3.14":
-            # Upstream pylibCZIrw on PyPI has no cp314 wheels yet. We pre-install
-            # from a fork release (PYLIBCZIRW_CP314_RELEASE) before the main
-            # `uv pip install` runs; bioio-czi then resolves its dep as already
-            # satisfied. Drop this hop once Zeiss ships cp314 on PyPI.
+            # Upstream pylibCZIrw and aicspylibczi on PyPI have no cp314 wheels
+            # yet. We pre-install both from fork releases before the main
+            # `uv pip install` runs; bioio-czi then resolves its deps as
+            # already satisfied. Drop these hops once upstream ships cp314.
             self.log(
-                "  NOTE: Python 3.14 selected. Upstream pylibCZIrw has no cp314 "
-                "wheels on PyPI yet; the installer will pre-install pylibCZIrw "
-                f"{PYLIBCZIRW_CP314_VERSION} from the derekthirstrup/pylibczirw "
-                "fork release."
+                "  NOTE: Python 3.14 selected. Upstream pylibCZIrw and aicspylibczi "
+                "have no cp314 wheels on PyPI yet; the installer will pre-install "
+                f"pylibCZIrw {PYLIBCZIRW_CP314_VERSION} and aicspylibczi "
+                f"{AICSPYLIBCZI_CP314_VERSION} from derekthirstrup fork releases."
             )
         if self.python_version == "3.14t":
             # cupy-cuda13x 14.0.1 ships no cp314t wheel (tracking: cupy/cupy#8998).
@@ -781,10 +799,13 @@ class BFS2Installer:
         bfs_dir = self.install_dir / "BFS"
         venv_dir = bfs_dir / ".venv"
 
-        # Pre-install pylibCZIrw cp314 wheel from the fork release when the
-        # user picked Python 3.14, since upstream ships no cp314 wheels on
-        # PyPI yet. Must run before bioio-czi's transitive dep resolution.
+        # Pre-install cp314 wheels for CZI deps that lack upstream cp314 wheels.
+        # Both pylibCZIrw (Zeiss) and aicspylibczi (AICS) are pulled in by
+        # bioio-czi, and neither publishes cp314 wheels on PyPI yet. Must run
+        # before bioio-czi's transitive dep resolution so it sees them as
+        # already satisfied and doesn't attempt source builds.
         self._preinstall_pylibczirw_cp314(venv_dir, bfs_dir)
+        self._preinstall_aicspylibczi_cp314(venv_dir, bfs_dir)
 
         extras = ["label-free"]
         if self.gpu:
@@ -973,6 +994,90 @@ class BFS2Installer:
             if result.returncode != 0:
                 raise RuntimeError(f"pylibCZIrw cp314 pip install failed: {result.stderr}")
 
+    def _preinstall_aicspylibczi_cp314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install aicspylibczi from a fork release wheel when the venv is cp314.
+
+        bioio-czi declares ``aicspylibczi>=3.2.1`` as a runtime dependency, and
+        AICS/aicspylibczi ships only cp39–cp313 wheels on PyPI. Without this
+        pre-install, uv falls back to a source build that needs MSVC + cmake on
+        Windows (the ``WinError 2`` failure path). Pre-installing a fork-built
+        cp314 wheel satisfies bioio-czi's dep before its own install runs.
+
+        Mirrors ``_preinstall_pylibczirw_cp314``: SHA256-pinned per asset, hard
+        fail on hash mismatch. If the SHA dict is empty for the current
+        platform (fork release not yet published), raise a clear pointer back
+        to this constants block instead of letting uv fail opaquely on a
+        source build. Remove this method once AICS publishes cp314 wheels.
+        """
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+        if venv_py_minor != "3.14":
+            return
+
+        if IS_WINDOWS and IS_X86_64:
+            platform_tag = "win_amd64"
+        elif IS_LINUX and IS_X86_64:
+            platform_tag = "manylinux_2_39_x86_64"
+        elif IS_MACOS and IS_ARM64:
+            platform_tag = "macosx_11_0_arm64"
+        else:
+            self.log(
+                f"  Skipping aicspylibczi cp314 pre-install: no cp314 wheel for "
+                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
+                "source build."
+            )
+            return
+
+        expected_sha = AICSPYLIBCZI_CP314_SHA256.get(platform_tag)
+        if not expected_sha:
+            raise RuntimeError(
+                f"No SHA256 pinned for aicspylibczi cp314 / '{platform_tag}'. "
+                f"Build the cp314 wheel, publish it to {AICSPYLIBCZI_CP314_RELEASE}, "
+                "and add the SHA256 to AICSPYLIBCZI_CP314_SHA256 in "
+                "bfs2_installer.py. Until then, Python 3.14 installs cannot "
+                "satisfy bioio-czi's aicspylibczi>=3.2.1 dependency without a "
+                "local C++ toolchain (MSVC + cmake)."
+            )
+
+        wheel_filename = f"aicspylibczi-{AICSPYLIBCZI_CP314_VERSION}-cp314-cp314-{platform_tag}.whl"
+        wheel_url = f"{AICSPYLIBCZI_CP314_RELEASE}/{wheel_filename}"
+
+        self.log(
+            f"  Pre-installing aicspylibczi {AICSPYLIBCZI_CP314_VERSION} from fork "
+            f"release (cp314 wheel for {platform_tag})..."
+        )
+
+        with tempfile.TemporaryDirectory(prefix="aicspylibczi_cp314_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                urllib.request.urlretrieve(wheel_url, local_path)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(f"aicspylibczi cp314 wheel download failed: {e}\n  URL: {wheel_url}") from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    "aicspylibczi cp314 wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "If you trust a new fork release, update "
+                    "AICSPYLIBCZI_CP314_SHA256 in bfs2_installer.py."
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"aicspylibczi cp314 pip install failed: {result.stderr}")
+
     def _resolve_dependency_requirements(self, extras: list[str]) -> list[str]:
         """Expand bundled base and extra dependencies into concrete requirement strings."""
         requirements: list[str] = []
@@ -1019,9 +1124,7 @@ class BFS2Installer:
         wheel for 2.12, so this helper rewrites the pins when the cu130 fallback
         index is selected.
         """
-        torch_spec, torchvision_spec = PYTORCH_PINS_BY_INDEX.get(
-            index_url, PYTORCH_PINS_BY_INDEX[PYTORCH_CU132_INDEX]
-        )
+        torch_spec, torchvision_spec = PYTORCH_PINS_BY_INDEX.get(index_url, PYTORCH_PINS_BY_INDEX[PYTORCH_CU132_INDEX])
         return [torch_spec, torchvision_spec]
 
     def _remove_pytorch_packages(self, venv_dir: Path, cwd: Path):

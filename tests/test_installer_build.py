@@ -278,3 +278,118 @@ class TestUILaunchersChangeDir:
         bfs_dir = self._run_launcher_creation(tmp_path, "linux")
         content = (bfs_dir / "bfs2-ui.sh").read_text()
         assert f'cd "{bfs_dir}"' in content
+
+
+# ---------------------------------------------------------------------------
+# _preinstall_aicspylibczi_cp314 tests — bioio-czi pulls in aicspylibczi but
+# AICS ships no cp314 wheels, so the installer pre-installs a fork wheel.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallAicspylibcziCp314:
+    """Test the aicspylibczi cp314 fork-wheel pre-install logic."""
+
+    def test_preinstall_aicspylibczi_cp314_skips_when_not_cp314(self, tmp_path):
+        """Non-3.14 interpreters skip the pre-install entirely."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
+            installer._preinstall_aicspylibczi_cp314(tmp_path, tmp_path)
+        # No download, no install, no log of "Pre-installing"
+        assert not any("Pre-installing aicspylibczi" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_aicspylibczi_cp314_skips_when_platform_unsupported(self, tmp_path):
+        """Platforms without a fork wheel (e.g. Windows ARM64) log and return."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", False),
+            patch.object(inst_mod, "IS_ARM64", False),
+        ):
+            installer._preinstall_aicspylibczi_cp314(tmp_path, tmp_path)
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Skipping aicspylibczi cp314" in m for m in log_messages)
+
+    def test_preinstall_aicspylibczi_cp314_raises_when_sha_unpinned(self, tmp_path):
+        """Empty SHA dict on a supported platform raises with a pointer to the constants block."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "AICSPYLIBCZI_CP314_SHA256", {}),
+            pytest.raises(RuntimeError, match="No SHA256 pinned for aicspylibczi cp314"),
+        ):
+            installer._preinstall_aicspylibczi_cp314(tmp_path, tmp_path)
+
+    def test_preinstall_aicspylibczi_cp314_installs_when_sha_matches(self, tmp_path):
+        """Supported cp314 platform installs the wheel when pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-wheel-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "AICSPYLIBCZI_CP314_SHA256", {"win_amd64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_aicspylibczi_cp314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        # uv pip install ... <wheel-path>
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        assert called_cmd[-1].endswith("aicspylibczi-3.3.1+py314.fork-cp314-cp314-win_amd64.whl")
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Pre-installing aicspylibczi" in m for m in log_messages)
+        assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_preinstall_aicspylibczi_cp314_raises_on_sha_mismatch(self, tmp_path):
+        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "AICSPYLIBCZI_CP314_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(RuntimeError, match="SHA256 mismatch"),
+        ):
+            installer._preinstall_aicspylibczi_cp314(tmp_path, tmp_path)
