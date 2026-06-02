@@ -25,6 +25,10 @@ class TestParamsAdapter:
             "seg_gpu_devices": "0,1",
             "seg_gpu_slots_per_device": "2",
             "seg_gpu_auto_tune": "True",
+            # Pixel sampling is required (silent defaults removed); supply
+            # explicitly so the resolver doesn't raise.
+            "voxel_xy_um": "0.16",
+            "voxel_z_um": "0.5",
         }
 
         request = params_to_segmentation_request(
@@ -117,6 +121,8 @@ class TestParamsAdapter:
             "channel_count": "2",
             "ch0_name": "DAPI",
             "ch1_name": "GFP",
+            "voxel_xy_um": "0.16",
+            "voxel_z_um": "0.5",
         }
 
         request = params_to_pipeline_request(
@@ -142,6 +148,11 @@ class TestParamsAdapter:
             "pipeline_run_postprocess": "True",
             "channel_count": "1",
             "ch0_name": "DAPI",
+            # Pixel sampling is required (silent defaults removed in this PR);
+            # the adapter raises ValueError if neither voxel sizes nor
+            # anisotropy_ratio is supplied.
+            "voxel_xy_um": "0.16",
+            "voxel_z_um": "0.5",
         }
 
         request = params_to_pipeline_request(
@@ -163,6 +174,8 @@ class TestParamsAdapter:
             "pipeline_run_plugins": "False",
             "channel_count": "1",
             "ch0_name": "DAPI",
+            "voxel_xy_um": "0.16",
+            "voxel_z_um": "0.5",
         }
 
         request = params_to_pipeline_request(
@@ -181,6 +194,8 @@ class TestParamsAdapter:
         params = {
             "channel_count": "1",
             "ch0_name": "DAPI",
+            "voxel_xy_um": "0.16",
+            "voxel_z_um": "0.5",
         }
 
         request = params_to_pipeline_request(

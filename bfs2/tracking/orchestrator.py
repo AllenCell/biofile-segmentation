@@ -280,7 +280,21 @@ def process_position_group(
     global_window = int(params.get("global_window", 0))
     max_jump_factor = params.get("max_jump_factor", 1.8)
     max_z_step_raw = params.get("max_z_step", None)
-    z_scale = params.get("z_scale", 3.125)
+    # Hard-require z_scale — wrong values silently corrupt tracking. Centralized
+    # resolver raises ValueError with actionable text when sampling is undefined.
+    from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+    z_scale_raw = params.get("z_scale")
+    if z_scale_raw not in (None, "", "None"):
+        try:
+            z_scale = float(z_scale_raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid z_scale={z_scale_raw!r}. Set z_scale to a numeric value "
+                "(= voxel_z_um / voxel_xy_um) in processing_parameters.csv."
+            ) from exc
+    else:
+        z_scale = resolve_anisotropy_ratio(params)
 
     # Convert max_z_step from micrometers to voxels if voxel_z_um is available
     max_z_step = None

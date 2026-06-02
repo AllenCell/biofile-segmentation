@@ -549,6 +549,210 @@ def _extract_multi_channel_timepoint(
     return results
 
 
+def stage_tiff_folder_to_canonical(
+    raw_path: str,
+    output_dir: Path,
+    params: dict[str, Any],
+    scenes: str | None = None,
+) -> None:
+    """Stage a folder-of-TIFs input into the BFS2 canonical layout.
+
+    Mirrors what :func:`extract_scenes_to_tiff` produces for ND2/CZI inputs —
+    one subdirectory per scene with files named
+    ``{stem}_S{scene}/{stem}_S{scene}_C{c}_T{t:04d}.tif`` — so every
+    downstream stage (preprocess, segment, features) can consume the result
+    unchanged.
+
+    Behavior:
+      * Read layout from ``params``: ``tiff_scene_layout``, ``tiff_filename_regex``,
+        plus voxel-size overrides (``voxel_xy_um`` / ``voxel_z_um``).
+      * For each selected scene, copy the matched TIFs into the canonical
+        layout. When the user supplied voxel sizes (or the source has
+        OME-XML), the copied TIF carries those values so downstream stages
+        get authoritative spacing — otherwise the file is hardlinked /
+        copied verbatim.
+      * Skip per-scene work when the canonical directory already exists
+        and contains the expected channel/timepoint files (reuses
+        :func:`extract_scenes_to_tiff`'s skip-if-exists semantics by
+        deferring to whatever the downstream caller already checks).
+
+    Parameters mirror :func:`extract_scenes_to_tiff`; raises ``ValueError``
+    if ``raw_path`` isn't a directory or the scan finds no matching TIFs.
+    """
+    import shutil
+
+    import tifffile
+
+    from bfs2.io.tiff_folder import DEFAULT_REGEX_NAME, DEFAULT_REGEX_PRESETS, TiffFolderLayout, scan_tiff_folder
+
+    src = Path(raw_path)
+    if not src.is_dir():
+        raise ValueError(f"stage_tiff_folder_to_canonical: not a directory: {raw_path}")
+
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_path_stem = src.name
+
+    regex = (params.get("tiff_filename_regex") or "").strip() or DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+    kind = (params.get("tiff_scene_layout") or "auto").strip() or "auto"
+
+    def _parse_float(key: str) -> float | None:
+        val = params.get(key)
+        if val in (None, "", "None"):
+            return None
+        try:
+            parsed = float(val)
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"Invalid {key}={val!r} for TIFF-folder staging. "
+                f"Expected a positive number in microns, e.g. {key}=0.325."
+            ) from None
+        if parsed <= 0:
+            raise ValueError(f"Invalid {key}={val!r} for TIFF-folder staging. Expected a positive number in microns.")
+        return parsed
+
+    layout = TiffFolderLayout(
+        kind=kind,  # type: ignore[arg-type]
+        regex=regex,
+        voxel_xy_um=_parse_float("voxel_xy_um"),
+        voxel_z_um=_parse_float("voxel_z_um"),
+    )
+
+    df = scan_tiff_folder(src, layout)
+    if df.empty:
+        raise ValueError(f"stage_tiff_folder_to_canonical: scan_tiff_folder returned no rows for {src}")
+
+    # Resolve which scenes to stage.
+    all_indices = sorted(df["scene_idx"].unique().tolist())
+    if scenes is None or str(scenes).strip().lower() in ("", "all"):
+        selected_indices = all_indices
+    else:
+        try:
+            selected_indices = [int(s.strip()) for s in str(scenes).split(",") if s.strip()]
+        except ValueError:
+            logger.warning("Could not parse scenes=%r; staging all scenes", scenes)
+            selected_indices = all_indices
+
+    # Per-file metadata to embed in the staged copy.
+    # Explicit overrides on the layout take precedence; otherwise we read
+    # voxel sizes from the first source TIFF and propagate them — so files
+    # that already carry OME-XML / ImageJ spacing don't lose calibration
+    # when the staged copy is rewritten.
+    from bfs2.io.tiff_folder import read_tiff_voxel_sizes
+
+    discovered_xy: float | None = None
+    discovered_z: float | None = None
+    first_source = Path(df.iloc[0]["file_path"])
+    detected = read_tiff_voxel_sizes(first_source)
+    if detected.get("x") is not None or detected.get("y") is not None:
+        discovered_xy = detected.get("x") or detected.get("y")
+    if detected.get("z") is not None:
+        discovered_z = detected.get("z")
+
+    xy_um = layout.voxel_xy_um if layout.voxel_xy_um is not None else discovered_xy
+    z_um = layout.voxel_z_um if layout.voxel_z_um is not None else discovered_z
+
+    embed_ome = xy_um is not None or z_um is not None
+    ome_meta: dict[str, Any] = {"axes": "ZYX"}
+    if xy_um is not None:
+        ome_meta["PhysicalSizeX"] = float(xy_um)
+        ome_meta["PhysicalSizeXUnit"] = "µm"
+        ome_meta["PhysicalSizeY"] = float(xy_um)
+        ome_meta["PhysicalSizeYUnit"] = "µm"
+    if z_um is not None:
+        ome_meta["PhysicalSizeZ"] = float(z_um)
+        ome_meta["PhysicalSizeZUnit"] = "µm"
+
+    # Honor the same channels_to_process / tp_range filters that
+    # extract_scenes_to_tiff applies to ND2/CZI inputs, so a TIFF folder
+    # row that requests a subset doesn't stage the full acquisition.
+    selected_channels: set[int] | None = None
+    channels_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
+    if channels_str and channels_str.lower() != "all":
+        try:
+            selected_channels = {int(c.strip()) for c in channels_str.split(",") if c.strip()}
+        except ValueError:
+            selected_channels = None
+
+    selected_timepoints: set[int] | None = None
+    tp_range = params.get("tp_range") or params.get("timepoint_range")
+    if tp_range and str(tp_range).strip().lower() not in ("", "all"):
+        try:
+            start_str, _, end_str = str(tp_range).partition("-")
+            start = int(start_str)
+            end = int(end_str) if end_str else start
+            selected_timepoints = set(range(start, end + 1))
+        except ValueError:
+            selected_timepoints = None
+
+    z_present = df["z"].notna().any()
+    staged_scenes: list[Path] = []
+
+    for scene_idx in selected_indices:
+        scene_df = df[df["scene_idx"] == scene_idx]
+        if scene_df.empty:
+            logger.warning("No files for scene_idx=%d in %s; skipping", scene_idx, src)
+            continue
+
+        scene_dir = output_dir / f"{raw_path_stem}_S{scene_idx}"
+        scene_dir.mkdir(parents=True, exist_ok=True)
+        staged_scenes.append(scene_dir)
+
+        # Group rows into (t, c) z-stacks.
+        # Build an ordered list of (t, c) tuples present for this scene.
+        tc_groups = scene_df.groupby(["t", "c"], dropna=False, sort=True)
+        for (t_val, c_val), group in tc_groups:
+            t_int = int(t_val) if pd.notna(t_val) else 1
+            c_int = int(c_val) if pd.notna(c_val) else 0
+
+            if selected_channels is not None and c_int not in selected_channels:
+                continue
+            if selected_timepoints is not None and t_int not in selected_timepoints:
+                continue
+
+            out_name = f"{raw_path_stem}_S{scene_idx}_C{c_int}_T{t_int:04d}.tif"
+            out_path = scene_dir / out_name
+
+            if out_path.exists():
+                logger.debug("Staged file already exists, skipping: %s", out_path)
+                continue
+
+            if z_present and len(group) > 1:
+                # Z-slices spread across multiple files — read & stack.
+                ordered = group.sort_values("z")
+                slices = []
+                for f in ordered["file_path"]:
+                    arr = tifffile.imread(str(f))
+                    if arr.ndim == 3 and arr.shape[0] == 1:
+                        arr = arr[0]
+                    slices.append(np.asarray(arr))
+                vol = np.stack(slices, axis=0)
+                tifffile.imwrite(str(out_path), vol, ome=embed_ome, metadata=ome_meta if embed_ome else None)
+            elif embed_ome:
+                # Single source file, re-write with embedded OME voxel sizes
+                # (either user overrides or values discovered from source).
+                src_path = Path(group.iloc[0]["file_path"])
+                arr = tifffile.imread(str(src_path))
+                if arr.ndim == 2:
+                    arr = arr[np.newaxis, :, :]
+                tifffile.imwrite(str(out_path), arr, ome=True, metadata=ome_meta)
+            else:
+                # Pure copy / hardlink — preserves whatever metadata the source had.
+                src_path = Path(group.iloc[0]["file_path"])
+                try:
+                    out_path.hardlink_to(src_path)
+                except (OSError, NotImplementedError):
+                    shutil.copy2(src_path, out_path)
+
+    logger.info(
+        "stage_tiff_folder_to_canonical: staged %d scene(s) from %s into %s",
+        len(staged_scenes),
+        src,
+        output_dir,
+    )
+
+
 def extract_scenes_to_tiff(
     raw_path: str,
     output_dir: Path,
@@ -586,6 +790,35 @@ def extract_scenes_to_tiff(
         # Local file - convert to Path
         raw_path = Path(raw_path)
         raw_path_str = str(raw_path)
+
+        # Folder-of-TIFs input — delegate to the dedicated staging path. This
+        # produces the same canonical layout as the ND2/CZI branches below,
+        # so downstream stages (BR, denoise, segmentation) work unchanged.
+        if raw_path.is_dir():
+            from bfs2.io.metadata_extractor import is_zarr_directory
+
+            if not is_zarr_directory(str(raw_path)):
+                # Case-insensitive TIFF discovery (covers .TIF / .TIFF too).
+                tif_count = sum(1 for p in raw_path.iterdir() if p.is_file() and p.suffix.lower() in {".tif", ".tiff"})
+                nested_tif = sum(
+                    1 for p in raw_path.rglob("*") if p.is_file() and p.suffix.lower() in {".tif", ".tiff"}
+                )
+                if tif_count > 0 or nested_tif > 0:
+                    # Mirror the absolute-output_dir guard enforced for ND2/CZI
+                    # so directory inputs don't silently write into the cwd.
+                    out_dir = Path(output_dir)
+                    if not out_dir.is_absolute():
+                        raise ValueError(
+                            f"extract_scenes_to_tiff received relative output_dir={out_dir!r}. "
+                            f"Callers must pass an absolute path (resolve against project_root before dispatch)."
+                        )
+                    stage_tiff_folder_to_canonical(
+                        raw_path=raw_path_str,
+                        output_dir=out_dir,
+                        params=params,
+                        scenes=scenes,
+                    )
+                    return
         raw_path_stem = raw_path.stem
 
     output_dir = Path(output_dir)

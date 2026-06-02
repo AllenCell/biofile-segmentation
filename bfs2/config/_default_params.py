@@ -684,6 +684,19 @@ DEFAULT_PARAMS = [
     # Pixel sizes
     {"Parameter": "voxel_xy_um", "Value": "", "Stage": "metadata", "Description": "XY pixel size in micrometers"},
     {"Parameter": "voxel_z_um", "Value": "", "Stage": "metadata", "Description": "Z step size in micrometers"},
+    # TIFF-folder input parsing (see bfs2/io/tiff_folder.py)
+    {
+        "Parameter": "tiff_scene_layout",
+        "Value": "auto",
+        "Stage": "io",
+        "Description": "TIFF-folder scene layout: auto, single_scene, flat_multi_scene, subdir_per_scene",
+    },
+    {
+        "Parameter": "tiff_filename_regex",
+        "Value": "",
+        "Stage": "io",
+        "Description": "Custom regex for TIFF filename parsing (empty = use named_groups_STC preset)",
+    },
     {
         "Parameter": "pixel_size_xy",
         "Value": "",

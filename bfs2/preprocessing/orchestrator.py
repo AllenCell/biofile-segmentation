@@ -963,6 +963,76 @@ def _process_csv_row(
         tiff_path = Path(file_path)
         if tiff_path.is_file():
             tiff_path = tiff_path.parent
+
+        # Detect raw acquisition folders (TIFs not yet in BFS2 canonical layout)
+        # and stage them into output_dir/Raw/{stem}_S{n}/ first. The canonical
+        # layout is what _process_tiff_directory and every downstream stage
+        # expect; without staging, multi-scene folders are silently flattened.
+        #
+        # Two ways the input can already be canonical:
+        #   1) tiff_path itself is a single scene dir (contains *_C*_T*.tif).
+        #   2) tiff_path is a parent containing *_S* subdirs that each contain
+        #      *_C*_T*.tif (multi-scene root).
+        is_canonical_scene_dir = any(tiff_path.glob("*_C*_T*.tif"))
+        canonical_children = [d for d in tiff_path.glob("*_S*") if d.is_dir() and any(d.glob("*_C*_T*.tif"))]
+        is_canonical = is_canonical_scene_dir or bool(canonical_children)
+
+        if not is_canonical:
+            from .raw_extraction import stage_tiff_folder_to_canonical
+
+            # Thread the per-row TIFF layout (tiff_layout_json) into staging params
+            # so the staged scenes match what filelist generation parsed. Without
+            # this, a non-default regex/layout from the CSV is silently ignored.
+            staging_params = dict(file_params)
+            row_layout_json = (
+                row.get("tiff_layout_json")
+                if "tiff_layout_json" in row.index and bool(pd.notna(row.get("tiff_layout_json")))
+                else None
+            )
+            if row_layout_json:
+                try:
+                    layout_data = json.loads(str(row_layout_json))
+                except (TypeError, json.JSONDecodeError) as exc:
+                    raise ValueError(f"Invalid tiff_layout_json for path={file_path}: {row_layout_json!r}") from exc
+                for csv_key, layout_key in (
+                    ("tiff_scene_layout", "kind"),
+                    ("tiff_filename_regex", "regex"),
+                    ("voxel_xy_um", "voxel_xy_um"),
+                    ("voxel_z_um", "voxel_z_um"),
+                ):
+                    val = layout_data.get(layout_key)
+                    if val is not None:
+                        staging_params[csv_key] = val
+
+            staged_root = Path(output_dir) / "Raw"
+            stage_tiff_folder_to_canonical(
+                raw_path=str(tiff_path),
+                output_dir=staged_root,
+                params=staging_params,
+                scenes=file_scene,
+            )
+            # Pick the staged directory for this scene (or all-scene parent).
+            stem = tiff_path.name
+            if file_scene and str(file_scene).strip().lower() not in ("", "all"):
+                try:
+                    s_idx = int(str(file_scene).split(",")[0])
+                    tiff_path = staged_root / f"{stem}_S{s_idx}"
+                except ValueError:
+                    tiff_path = staged_root
+            else:
+                tiff_path = staged_root
+        elif not is_canonical_scene_dir and file_scene and str(file_scene).strip().lower() not in ("", "all"):
+            # Already-canonical parent + per-row scene selection: narrow to the
+            # specific scene subdir so we don't process every *_S* child.
+            try:
+                s_idx = int(str(file_scene).split(",")[0])
+            except ValueError:
+                pass
+            else:
+                child = tiff_path / f"{tiff_path.name}_S{s_idx}"
+                if child.is_dir():
+                    tiff_path = child
+
         return _process_tiff_directory(
             tiff_dir=tiff_path,
             output_dir=output_dir,

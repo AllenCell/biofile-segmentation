@@ -491,6 +491,62 @@ def get_cached_metadata(
 
     from bfs2.io.remote_file_utils import get_file_extension
 
+    # TIFF-folder fast path — runs without bioio. Uses the same shared
+    # predicate (_directory_is_tiff_folder) as the Load Data routing so
+    # single-path and cached-metadata flows never disagree.
+    if _directory_is_tiff_folder(file_path):
+        try:
+            from bfs2.io.metadata_extractor import extract_metadata
+            from bfs2.io.tiff_folder import (
+                DEFAULT_REGEX_NAME,
+                DEFAULT_REGEX_PRESETS,
+                TiffFolderLayout,
+            )
+
+            # Reconstruct layout from session params (set by render_tiff_folder_setup).
+            params = get_params()
+            regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
+            if not regex:
+                regex = DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+            kind = str(get_param(params, "tiff_scene_layout", "auto") or "auto")
+
+            def _opt_float(key: str) -> float | None:
+                val = str(get_param(params, key, "") or "").strip()
+                if not val:
+                    return None
+                try:
+                    return float(val)
+                except ValueError:
+                    return None
+
+            layout = TiffFolderLayout(
+                kind=kind,  # type: ignore[arg-type]
+                regex=regex,
+                voxel_xy_um=_opt_float("voxel_xy_um"),
+                voxel_z_um=_opt_float("voxel_z_um"),
+            )
+            img_meta = extract_metadata(file_path, tiff_layout=layout)
+            meta = {
+                "dims": img_meta.dims,
+                "shape": list(img_meta.shape),
+                "num_scenes": img_meta.n_scenes,
+                "scenes": img_meta.scene_names,
+                "scene_names": img_meta.scene_names,
+                "num_timepoints": img_meta.n_timepoints,
+                "num_channels": img_meta.n_channels,
+                "num_z": img_meta.shape[2] if len(img_meta.shape) > 2 else 1,
+                "channels": img_meta.channel_names,
+                "voxel_size_x_um": img_meta.voxel_size_x_um,
+                "voxel_size_y_um": img_meta.voxel_size_y_um,
+                "voxel_size_z_um": img_meta.voxel_size_z_um,
+            }
+            if img_meta.voxel_size_x_um and img_meta.voxel_size_z_um:
+                meta["anisotropy_ratio"] = img_meta.voxel_size_z_um / img_meta.voxel_size_x_um
+            return meta
+        except Exception as e:  # noqa: BLE001
+            print(f"TIFF-folder metadata extraction failed: {e}")
+            return None
+
     # Use ND2Reader for ALL ND2 files (much faster than BioImage)
     if get_file_extension(file_path) == "nd2":
         try:
@@ -1595,7 +1651,14 @@ def render_single_path_mode(params: dict):
         zarr_path = get_zarr_parent_if_resolution_level(raw_path)
         render_single_file_mode(zarr_path, params)
     elif safe_path_exists(raw_path) and safe_is_dir(raw_path):
-        render_directory_scan_mode(raw_path, params)
+        # TIFF folder of raw acquisition data — route to dedicated setup UI
+        # so the user can configure layout/regex/voxel sizes before scanning.
+        # Falls back to legacy directory-scan when ND2 or CZI files are present.
+        if _directory_is_tiff_folder(raw_path):
+            if render_tiff_folder_setup(raw_path, params):
+                render_single_file_mode(raw_path, params)
+        else:
+            render_directory_scan_mode(raw_path, params)
     elif safe_path_exists(raw_path) or is_url_path(raw_path):
         render_single_file_mode(raw_path, params)
     else:
@@ -1717,10 +1780,14 @@ def render_single_file_mode(file_path: str, params: dict):
             set_state("csv_filepath", csv_path)
         dataset_df.to_csv(csv_path, index=False)
 
-    # Pre-warm BioImage cache (skip for ND2 files which use RemoteND2Reader)
+    # Pre-warm BioImage cache (skip for ND2 files which use RemoteND2Reader,
+    # and skip for TIFF folders which BioImage can't open as a path).
     from bfs2.io.remote_file_utils import get_file_extension
 
-    if not is_url_path(file_path) and get_file_extension(file_path) != "nd2":
+    is_tiff_folder_input = (
+        safe_path_exists(file_path) and safe_is_dir(file_path) and _directory_is_tiff_folder(file_path)
+    )
+    if not is_url_path(file_path) and get_file_extension(file_path) != "nd2" and not is_tiff_folder_input:
         get_cached_bioimage(file_path, 0)
 
     # ==================== CROP DIMENSIONS TABLE ====================
@@ -1734,10 +1801,22 @@ def render_single_file_mode(file_path: str, params: dict):
     with left_col:
         render_metadata_section(meta, params, file_path)
         render_processing_params(meta, params, file_path)
-        render_crop_settings(file_path, params, meta)
+        if not is_tiff_folder_input:
+            render_crop_settings(file_path, params, meta)
+        else:
+            st.caption(
+                "Interactive crop / preview is disabled for folder-of-TIFs inputs in this release. "
+                "Crops still flow through CSV per-row `crop_*` columns and the pipeline's automatic crop stage."
+            )
 
     with right_col:
-        render_image_preview(file_path, params, meta)
+        if is_tiff_folder_input:
+            st.info(
+                "TIFF folder selected — interactive preview is not yet available for this input type. "
+                "Metadata, scene selection, and processing parameters above will still drive the pipeline."
+            )
+        else:
+            render_image_preview(file_path, params, meta)
 
     # Save and complete button at bottom
     st.markdown("---")
@@ -1827,11 +1906,23 @@ def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
         current_aniso = get_param(params, "anisotropy_ratio", "")
         if current_aniso == "" or current_aniso is None:
             set_param("anisotropy_ratio", str(meta["anisotropy_ratio"]))
-        # Also auto-save voxel sizes
-        if "voxel_size_x_um" in meta and get_param(params, "voxel_xy_um", "") == "":
-            set_param("voxel_xy_um", str(meta["voxel_size_x_um"]))
-        if "voxel_size_z_um" in meta and get_param(params, "voxel_z_um", "") == "":
-            set_param("voxel_z_um", str(meta["voxel_size_z_um"]))
+        # Auto-save voxel sizes — but NOT for TIFF-folder inputs.
+        # render_tiff_folder_setup already presents an explicit voxel widget and
+        # only persists when the user actually edits the value; auto-saving the
+        # first file's value here would silently lock that single value in as a
+        # forced override for the whole folder, which is what CodeRabbit
+        # (correctly) flagged.
+        is_tiff_folder = (
+            file_path
+            and safe_path_exists(file_path)
+            and safe_is_dir(file_path)
+            and _directory_is_tiff_folder(file_path)
+        )
+        if not is_tiff_folder:
+            if "voxel_size_x_um" in meta and get_param(params, "voxel_xy_um", "") == "":
+                set_param("voxel_xy_um", str(meta["voxel_size_x_um"]))
+            if "voxel_size_z_um" in meta and get_param(params, "voxel_z_um", "") == "":
+                set_param("voxel_z_um", str(meta["voxel_size_z_um"]))
 
     # Always update channel count and names from current file's metadata
     channels = meta.get("channels", [])
@@ -5333,6 +5424,270 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                 except Exception as e:
                     st.warning(f"Saved to: {save_path}")
                     st.caption(f"Could not auto-open: {e}")
+
+
+_TIFF_SUFFIXES = {".tif", ".tiff"}
+_RAW_SUFFIXES = {".nd2", ".czi"}
+
+
+def _directory_is_tiff_folder(directory: str) -> bool:
+    """True when the directory holds TIFFs (and no ND2/CZI/zarr).
+
+    All extension checks are case-insensitive so folders with ``.TIF`` /
+    ``.CZI`` / ``.ND2`` files (common on Windows acquisition machines) are
+    classified consistently.
+    """
+    if not safe_path_exists(directory) or not safe_is_dir(directory):
+        return False
+    if is_zarr_directory(directory):
+        return False
+    try:
+        root = Path(directory)
+        # Recursive ND2/CZI check: a mixed tree (e.g. scene_a/*.tif + scene_b/raw.nd2)
+        # must not be routed down the TIFF-folder path.
+        if any(p.is_file() and p.suffix.lower() in _RAW_SUFFIXES for p in root.rglob("*")):
+            return False
+        # Recursive TIFF detection (handles both flat folders and subdir-per-scene).
+        return any(p.is_file() and p.suffix.lower() in _TIFF_SUFFIXES for p in root.rglob("*"))
+    except Exception:
+        return False
+
+
+def render_tiff_folder_setup(directory: str, params: dict) -> bool:
+    """Render the TIFF-folder configuration block.
+
+    Returns ``True`` once the user has clicked "Apply Configuration" (in
+    which case the caller proceeds to ``render_single_file_mode``). Returns
+    ``False`` while still being configured.
+    """
+    from bfs2.io.tiff_folder import DEFAULT_REGEX_NAME, DEFAULT_REGEX_PRESETS, TiffFolderLayout, read_tiff_voxel_sizes
+
+    st.success(f"TIFF folder: {Path(directory).name}")
+    st.caption(
+        "BFS2 needs a few hints to interpret a folder of TIFs. Pick the layout, "
+        "tune the filename pattern if needed, set voxel sizes, then click "
+        "**Apply Configuration**."
+    )
+
+    dir_key = hashlib.md5(directory.encode()).hexdigest()[:8]
+    applied_key = f"tiff_folder_applied_{dir_key}"
+    if st.session_state.get(applied_key):
+        col_r, col_v = st.columns([1, 1])
+        with col_r:
+            if st.button("Reconfigure TIFF folder", key=f"tiff_folder_reconfig_{dir_key}"):
+                st.session_state[applied_key] = False
+                clear_file_caches()
+                st.rerun()
+        with col_v:
+            # Without this escape hatch, once voxel_xy_um / voxel_z_um are
+            # persisted there's no way back to "use autodetected per-file metadata"
+            # short of editing params manually. Clearing both keys lets the next
+            # render seed from autodetect again.
+            if st.button("Reset voxel to autodetect", key=f"tiff_folder_reset_voxel_{dir_key}"):
+                set_param("voxel_xy_um", "")
+                set_param("voxel_z_um", "")
+                st.session_state[applied_key] = False
+                clear_file_caches()
+                st.rerun()
+        return True
+
+    # -- Layout --
+    layout_options = ["auto", "single_scene", "flat_multi_scene", "subdir_per_scene"]
+    current_layout = str(get_param(params, "tiff_scene_layout", "auto") or "auto")
+    if current_layout not in layout_options:
+        current_layout = "auto"
+    layout_choice = st.selectbox(
+        "Scene layout",
+        options=layout_options,
+        index=layout_options.index(current_layout),
+        key=f"tiff_layout_select_{dir_key}",
+        help=(
+            "auto: detect from directory structure. "
+            "subdir_per_scene: one subfolder per scene. "
+            "flat_multi_scene: all scenes in one folder, distinguished by filename. "
+            "single_scene: every file belongs to one scene."
+        ),
+    )
+
+    # -- Regex preset / custom --
+    preset_options = list(DEFAULT_REGEX_PRESETS.keys()) + ["custom"]
+    current_regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
+    if current_regex and current_regex not in DEFAULT_REGEX_PRESETS.values():
+        preset_default = "custom"
+    else:
+        preset_default = next(
+            (k for k, v in DEFAULT_REGEX_PRESETS.items() if v == current_regex),
+            DEFAULT_REGEX_NAME,
+        )
+    # On preset change, clear the cached text-input value so the new preset's
+    # regex appears in the box. Streamlit caches widget values by key after
+    # first render and ignores the ``value=`` arg on subsequent reruns.
+    _regex_input_key = f"tiff_regex_input_{dir_key}"
+
+    def _clear_regex_input() -> None:
+        st.session_state.pop(_regex_input_key, None)
+
+    preset_choice = st.selectbox(
+        "Filename pattern preset",
+        options=preset_options,
+        index=preset_options.index(preset_default) if preset_default in preset_options else 0,
+        key=f"tiff_regex_preset_{dir_key}",
+        on_change=_clear_regex_input,
+    )
+    default_regex_value = current_regex if preset_choice == "custom" else DEFAULT_REGEX_PRESETS[preset_choice]
+    regex_value = st.text_input(
+        "Filename regex (named groups S/T/C/Z)",
+        value=default_regex_value,
+        key=f"tiff_regex_input_{dir_key}",
+        help="Must use named groups: ?P<S>, ?P<T>, ?P<C>, optional ?P<Z>. See bfs2.io.tiff_folder for presets.",
+    )
+
+    # -- Voxel size auto-detect with override --
+    detected = {"x": None, "y": None, "z": None, "source": None}
+    try:
+        # Case-insensitive TIFF probe — matches _directory_is_tiff_folder's
+        # extension handling so .TIF / .TIFF acquisitions still get auto-detect.
+        first_tif = next(
+            (p for p in Path(directory).rglob("*") if p.is_file() and p.suffix.lower() in _TIFF_SUFFIXES),
+            None,
+        )
+        if first_tif is not None:
+            detected = read_tiff_voxel_sizes(first_tif)
+    except Exception:
+        pass
+
+    persisted_xy = str(get_param(params, "voxel_xy_um", "") or "").strip()
+    persisted_z = str(get_param(params, "voxel_z_um", "") or "").strip()
+
+    def _seed(detected_val, persisted_val):
+        """Resolve widget seed from explicit (persisted) value or autodetect.
+
+        Returns ``None`` when no source has a positive value — callers should
+        force the user to enter a value rather than fall back to a numeric
+        default. Silent defaults corrupt Cellpose anisotropy / tracking
+        z_scale, so this widget intentionally has no built-in fallback.
+        """
+        if persisted_val:
+            try:
+                value = float(persisted_val)
+                if value > 0:
+                    return value
+            except ValueError:
+                pass
+        if detected_val is not None:
+            try:
+                value = float(detected_val)
+                if value > 0:
+                    return value
+            except (TypeError, ValueError):
+                pass
+        return None
+
+    seed_xy = _seed(detected.get("x") or detected.get("y"), persisted_xy)
+    seed_z = _seed(detected.get("z"), persisted_z)
+    # Track whether the seed came from autodetect (vs. a user-supplied persisted
+    # value) so Apply only persists the widget value when the user actually
+    # changed it. Without this guard, the first file's voxel sizes become a
+    # forced override that flattens folders with mixed per-file metadata.
+    seeded_from_detect_xy = not persisted_xy and (detected.get("x") is not None or detected.get("y") is not None)
+    seeded_from_detect_z = not persisted_z and detected.get("z") is not None
+
+    col_xy, col_z = st.columns(2)
+    with col_xy:
+        voxel_xy = st.number_input(
+            "Voxel XY (µm) — required",
+            value=seed_xy if seed_xy is not None else None,
+            min_value=0.001,
+            max_value=100.0,
+            step=0.001,
+            format="%.4f",
+            key=f"tiff_voxel_xy_{dir_key}",
+            help=(
+                "XY pixel size in micrometers. Required — downstream Cellpose anisotropy "
+                "and tracking z_scale depend on accurate sampling. Auto-detected from "
+                "OME-XML / ImageJ tags when present."
+            ),
+        )
+    with col_z:
+        voxel_z = st.number_input(
+            "Voxel Z (µm) — required",
+            value=seed_z if seed_z is not None else None,
+            min_value=0.001,
+            max_value=100.0,
+            step=0.01,
+            format="%.4f",
+            key=f"tiff_voxel_z_{dir_key}",
+            help=(
+                "Z step in micrometers. Required — downstream Cellpose anisotropy "
+                "and tracking z_scale depend on accurate sampling."
+            ),
+        )
+
+    if detected.get("source"):
+        st.caption(f"Voxel autodetected from {detected['source']} — override above if needed.")
+    else:
+        st.caption(
+            "⚠ Voxel sizes not found in TIFF metadata. Enter XY and Z explicitly — "
+            "values are required for accurate segmentation and tracking. There are "
+            "no defaults: wrong sampling silently corrupts results."
+        )
+
+    # -- Preview parse --
+    if st.button("Preview parse", key=f"tiff_preview_{dir_key}"):
+        from bfs2.io.tiff_folder import scan_tiff_folder
+
+        try:
+            preview_layout = TiffFolderLayout(
+                kind=layout_choice,  # type: ignore[arg-type]
+                regex=regex_value,
+                voxel_xy_um=voxel_xy,
+                voxel_z_um=voxel_z,
+            )
+            preview_df = scan_tiff_folder(Path(directory), preview_layout)
+            summary = (
+                preview_df.groupby("scene_key")
+                .agg(n_files=("file_path", "count"), n_t=("t", "nunique"), n_c=("c", "nunique"))
+                .reset_index()
+            )
+            st.dataframe(summary, use_container_width=True)
+            st.caption(f"Detected {preview_df['scene_idx'].nunique()} scene(s), {len(preview_df)} TIF file(s).")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Parse preview failed: {exc}")
+
+    if st.button("Apply Configuration", type="primary", key=f"tiff_apply_{dir_key}"):
+        # Force users to supply pixel sampling — defaults were removed because
+        # incorrect values silently corrupt Cellpose anisotropy and tracking
+        # z_scale while making the pipeline appear to succeed.
+        if voxel_xy is None or voxel_xy <= 0:
+            st.error(
+                "Voxel XY size is required. Enter the XY pixel size in micrometers "
+                "before applying — there is no default."
+            )
+            st.stop()
+        if voxel_z is None or voxel_z <= 0:
+            st.error(
+                "Voxel Z size is required. Enter the Z step in micrometers "
+                "before applying — there is no default."
+            )
+            st.stop()
+        set_param("tiff_scene_layout", layout_choice)
+        # Persist the effective regex string (not blank for built-in presets).
+        # get_cached_metadata reconstructs the layout from this param alone, so
+        # storing "" for non-default presets would silently revert to
+        # DEFAULT_REGEX_NAME on the next page load.
+        set_param("tiff_filename_regex", regex_value)
+        # Persist voxel sizes only when the user actually edited the widget.
+        # Auto-detected values stay implicit (read from source per file at
+        # staging time) instead of being locked in as a forced override.
+        eps = 1e-9
+        if not seeded_from_detect_xy or seed_xy is None or abs(voxel_xy - seed_xy) > eps:
+            set_param("voxel_xy_um", str(voxel_xy))
+        if not seeded_from_detect_z or seed_z is None or abs(voxel_z - seed_z) > eps:
+            set_param("voxel_z_um", str(voxel_z))
+        st.session_state[applied_key] = True
+        clear_file_caches()
+        st.rerun()
+    return False
 
 
 def render_directory_scan_mode(directory: str, params: dict):

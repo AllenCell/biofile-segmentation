@@ -1,0 +1,117 @@
+"""Tests for bfs2.config.voxel_sampling — the centralized resolver that hard-fails
+when pixel sampling is undefined.
+
+Removing silent defaults (0.16 µm XY / 0.5 µm Z / 3.125 anisotropy) was a
+deliberate scientific-correctness move: wrong sampling silently corrupts
+Cellpose anisotropy and tracking z_scale.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from bfs2.config.voxel_sampling import (
+    resolve_anisotropy_ratio,
+    resolve_voxel_sampling,
+)
+
+
+@dataclass
+class _FakeMetadata:
+    voxel_size_x_um: float | None = None
+    voxel_size_y_um: float | None = None
+    voxel_size_z_um: float | None = None
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_uses_explicit_params() -> None:
+    """Explicit voxel_xy_um / voxel_z_um in params win over metadata."""
+    params: dict[str, Any] = {"voxel_xy_um": "0.108", "voxel_z_um": "0.270"}
+    xy, z, aniso = resolve_voxel_sampling(params)
+    assert xy == pytest.approx(0.108)
+    assert z == pytest.approx(0.270)
+    assert aniso == pytest.approx(0.270 / 0.108)
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_prefers_params_over_metadata() -> None:
+    """When both params and metadata supply values, params win."""
+    params = {"voxel_xy_um": "0.5", "voxel_z_um": "1.0"}
+    meta = _FakeMetadata(voxel_size_x_um=0.1, voxel_size_z_um=0.3)
+    xy, z, aniso = resolve_voxel_sampling(params, image_metadata=meta)
+    assert xy == pytest.approx(0.5)
+    assert z == pytest.approx(1.0)
+    assert aniso == pytest.approx(2.0)
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_falls_back_to_metadata_when_params_missing() -> None:
+    """Missing-from-params triggers metadata read."""
+    meta = _FakeMetadata(voxel_size_x_um=0.16, voxel_size_z_um=0.5)
+    xy, z, aniso = resolve_voxel_sampling({}, image_metadata=meta)
+    assert xy == pytest.approx(0.16)
+    assert z == pytest.approx(0.5)
+    assert aniso == pytest.approx(0.5 / 0.16)
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_uses_anisotropy_ratio_when_voxel_z_missing() -> None:
+    """anisotropy_ratio + voxel_xy_um is enough to derive voxel_z_um."""
+    params = {"voxel_xy_um": "0.1", "anisotropy_ratio": "3.0"}
+    xy, z, aniso = resolve_voxel_sampling(params)
+    assert xy == pytest.approx(0.1)
+    assert z == pytest.approx(0.3)
+    assert aniso == pytest.approx(3.0)
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_raises_when_no_source_has_values() -> None:
+    """No params, no metadata → loud failure with actionable message."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_voxel_sampling({})
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_raises_when_anisotropy_alone_is_provided() -> None:
+    """anisotropy_ratio alone (no voxel_xy) is insufficient to derive both values."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_voxel_sampling({"anisotropy_ratio": "3.0"})
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_ignores_zero_and_empty_string_values() -> None:
+    """CSV convention: '', '0', 'None' are 'missing', not 'use this value'."""
+    with pytest.raises(ValueError):
+        resolve_voxel_sampling({"voxel_xy_um": "", "voxel_z_um": "0", "anisotropy_ratio": "None"})
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_handles_legacy_key_aliases() -> None:
+    """voxel_size_xy_um / voxel_size_z_um are accepted (used by InputParameters)."""
+    xy, z, aniso = resolve_voxel_sampling({"voxel_size_xy_um": "0.108", "voxel_size_z_um": "0.270"})
+    assert xy == pytest.approx(0.108)
+    assert z == pytest.approx(0.270)
+    assert aniso == pytest.approx(0.270 / 0.108)
+
+
+@pytest.mark.unit
+def test_resolve_anisotropy_ratio_returns_only_the_ratio() -> None:
+    """The convenience wrapper returns z/xy only."""
+    assert resolve_anisotropy_ratio({"voxel_xy_um": "0.1", "voxel_z_um": "0.3"}) == pytest.approx(3.0)
+
+
+@pytest.mark.unit
+def test_resolve_anisotropy_ratio_raises_on_missing_sampling() -> None:
+    """Wrapper preserves the underlying hard-fail behavior."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_anisotropy_ratio({})
+
+
+@pytest.mark.unit
+def test_resolve_voxel_sampling_rejects_non_numeric_strings() -> None:
+    """Garbage values are treated as missing, not parse-fatal."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_voxel_sampling({"voxel_xy_um": "not-a-number", "voxel_z_um": "bad"})

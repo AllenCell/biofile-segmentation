@@ -55,6 +55,9 @@ CSV_COLUMN_ORDER: list[str] = [
     "crop_y_max",
     "crop_x_min",
     "crop_x_max",
+    # Per-row override for folder-of-TIFs inputs: JSON-serialized TiffFolderLayout.
+    # Blank for ND2/CZI/zarr rows.
+    "tiff_layout_json",
 ]
 
 _CROP_COLUMNS: tuple[str, ...] = (
@@ -88,6 +91,7 @@ class FilelistInputRow:
     channels: str | None = None
     pre_selected: bool | None = None
     crop_coords: tuple[int, int, int, int, int, int] | None = None
+    tiff_layout_json: str | None = None  # serialized TiffFolderLayout for folder-of-TIFs rows
 
 
 @dataclass
@@ -174,15 +178,36 @@ def _load_zstack_for_scene(
     *,
     timepoint: int,
     channel: int,
+    tiff_layout: Any = None,
 ) -> np.ndarray | None:
     """Load a 3D Z-stack (Z, Y, X) for crop computation. Returns ``None`` on error.
 
-    Routes by extension:
+    Routes by input type:
       * ``.nd2``  → ``RemoteND2Reader.read_zstack``
       * ``.czi``  → ``aicspylibczi.CziFile`` (handles non-zero S/T/C offsets)
-      * other     → ``bioio.BioImage`` with ``get_image_dask_data("ZYX", T=, C=)``
+      * folder of TIFs → ``tiff_folder.load_zstack_from_tiff_folder``
+      * other files → ``bioio.BioImage`` with ``get_image_dask_data("ZYX", T=, C=)``
     """
     from bfs2.io.remote_file_utils import get_file_extension
+
+    # TIFF folder branch first — no bioio import required.
+    if Path(file_path).is_dir():
+        from bfs2.io.tiff_folder import TiffFolderLayout, load_zstack_from_tiff_folder
+
+        layout = tiff_layout if tiff_layout is not None else TiffFolderLayout()
+        # filelist uses 1-based timepoints; TIF filenames typically encode the
+        # same convention, so pass through unchanged.
+        try:
+            return load_zstack_from_tiff_folder(
+                Path(file_path),
+                scene_idx=scene_idx,
+                t=timepoint,
+                c=channel,
+                layout=layout,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("TIFF-folder z-stack load failed (%s scene %d): %s", file_path, scene_idx, exc)
+            return None
 
     ext = get_file_extension(file_path)
 
@@ -255,6 +280,40 @@ def _compute_crop_for_scene(
     )
 
 
+def _layout_to_json(layout: Any) -> str | None:
+    """Serialize a ``TiffFolderLayout`` to JSON for the CSV column."""
+    if layout is None:
+        return None
+    import json
+    from dataclasses import asdict
+
+    return json.dumps(asdict(layout))
+
+
+def _layout_from_json(value: Any) -> Any:
+    """Inverse of :func:`_layout_to_json`. Returns ``None`` for blank cells.
+
+    Raises ``ValueError`` when ``value`` is non-blank but cannot be parsed —
+    silently falling back to a default layout would let preprocessing
+    interpret the same TIFF folder under a different regex/layout than the
+    filelist was generated for.
+    """
+    if _is_blank(value):
+        return None
+    import json
+
+    from bfs2.io.tiff_folder import TiffFolderLayout
+
+    try:
+        data = json.loads(str(value))
+        return TiffFolderLayout(**data)
+    except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            f"Invalid value in column 'tiff_layout_json': {value!r}. "
+            "Fix the JSON for this row or leave the column blank to use the CLI default."
+        ) from exc
+
+
 def _read_skeleton_csv(paths_csv: Path) -> list[FilelistInputRow]:
     """Parse a sparse skeleton CSV into ``FilelistInputRow`` instances.
 
@@ -280,6 +339,7 @@ def _read_skeleton_csv(paths_csv: Path) -> list[FilelistInputRow]:
                 channels=_coerce_str_or_none(raw.get("channels")),
                 pre_selected=_coerce_bool_or_none(raw.get("selected")),
                 crop_coords=_coerce_crop_coords(raw.to_dict()),
+                tiff_layout_json=_coerce_str_or_none(raw.get("tiff_layout_json")),
             )
         )
     return rows
@@ -300,6 +360,7 @@ def _expand_single_file(
     cli_tp_end: int | None,
     cli_channels: str,
     progress_callback: ProgressCallback | None = None,
+    tiff_layout: Any = None,
 ) -> tuple[list[dict[str, Any]], list[tuple[str, int, str]]]:
     """Expand one input file row into per-scene row dicts.
 
@@ -311,7 +372,11 @@ def _expand_single_file(
     if not Path(file_path).exists() and "://" not in file_path:
         raise FileNotFoundError(f"Input file not found: {file_path}")
 
-    meta = extract_metadata(file_path)
+    # Per-row layout overrides the caller-supplied default.
+    row_layout = _layout_from_json(file_row.tiff_layout_json)
+    effective_layout = row_layout if row_layout is not None else tiff_layout
+
+    meta = extract_metadata(file_path, tiff_layout=effective_layout)
     n_scenes = meta.n_scenes
     scene_names = list(meta.scene_names) if meta.scene_names else [f"Scene {i}" for i in range(n_scenes)]
 
@@ -350,6 +415,7 @@ def _expand_single_file(
                 scene_idx,
                 timepoint=int(crop_params.crop_timepoint or 0),
                 channel=int(crop_params.crop_roi_channel or 0),
+                tiff_layout=effective_layout,
             )
             if volume is None:
                 crop_errors.append((file_path, scene_idx, "z-stack load failed"))
@@ -376,6 +442,7 @@ def _expand_single_file(
                 "crop_y_max": coords[3] if coords else pd.NA,
                 "crop_x_min": coords[4] if coords else pd.NA,
                 "crop_x_max": coords[5] if coords else pd.NA,
+                "tiff_layout_json": _layout_to_json(effective_layout),
             }
         )
 
@@ -422,10 +489,17 @@ def generate_filelist_from_single_path(
     channels: str = "all",
     csv_filename: str | None = None,
     progress_callback: ProgressCallback | None = None,
+    tiff_layout: Any = None,
 ) -> FilelistGenerationResult:
     """Build a GUI-compatible filelist CSV from one multi-scene file.
 
     Mode A. See module docstring for the broader picture.
+
+    Parameters
+    ----------
+    tiff_layout : TiffFolderLayout, optional
+        Layout override used when ``path`` is a folder of TIFs. See
+        ``bfs2.io.tiff_folder``. Ignored for ND2/CZI/zarr inputs.
     """
     path_str = str(path)
     if not Path(path_str).exists() and "://" not in path_str:
@@ -434,6 +508,7 @@ def generate_filelist_from_single_path(
     file_row = FilelistInputRow(
         path=path_str,
         br_path=str(br_path) if br_path else None,
+        tiff_layout_json=_layout_to_json(tiff_layout),
     )
     rows, crop_errors = _expand_single_file(
         file_row,
@@ -444,6 +519,7 @@ def generate_filelist_from_single_path(
         cli_tp_end=tp_end,
         cli_channels=channels,
         progress_callback=progress_callback,
+        tiff_layout=tiff_layout,
     )
 
     df = _build_dataframe(rows)
@@ -474,6 +550,7 @@ def generate_filelist_from_paths_csv(
     channels: str = "all",
     csv_filename: str | None = None,
     progress_callback: ProgressCallback | None = None,
+    tiff_layout: Any = None,
 ) -> FilelistGenerationResult:
     """Read sparse skeleton CSV; for each path expand into per-scene rows.
 
@@ -506,6 +583,7 @@ def generate_filelist_from_paths_csv(
                 cli_tp_end=tp_end,
                 cli_channels=channels,
                 progress_callback=progress_callback,
+                tiff_layout=tiff_layout,
             )
         except FileNotFoundError as exc:
             logger.warning("Skipping missing input: %s", exc)

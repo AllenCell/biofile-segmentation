@@ -373,6 +373,8 @@ def render_input_model_settings(params: dict):
     input_sources = [
         "Raw (no preprocessing)",
         "Raw Denoised",
+        "Raw + Attenuation Corrected",
+        "Raw + Attenuation + Denoised",
         "Fixed Offset Corrected",
         "Fixed Offset Corrected Denoised",
         "Fixed Offset + Attenuation Corrected",
@@ -1759,6 +1761,8 @@ def render_structure_segmentation_settings(params: dict):
     input_sources = [
         "Raw (no preprocessing)",
         "Raw Denoised",
+        "Raw + Attenuation Corrected",
+        "Raw + Attenuation + Denoised",
         "Fixed Offset Corrected",
         "Fixed Offset Corrected Denoised",
         "Fixed Offset + Attenuation Corrected",

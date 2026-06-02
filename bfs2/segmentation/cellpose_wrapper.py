@@ -140,7 +140,7 @@ def eval_3d_flows(
     cellprob_threshold: float = 0.0,
     batch_size: int = 32,
     flow3D_smooth: float | list[float] = 2.0,
-    anisotropy: float = 3.125,
+    anisotropy: float | None = None,
     min_size: int = 1000,
     channel_axis: int | None = None,
     normalize: bool = True,
@@ -213,6 +213,11 @@ def eval_3d_flows(
     >>> masks.shape
     (50, 512, 512)
     """
+    if anisotropy is None:
+        raise ValueError(
+            "eval_3d_flows requires an explicit `anisotropy` value (= voxel_z_um / voxel_xy_um). "
+            "Silent defaults were removed — wrong sampling silently corrupts 3D segmentation."
+        )
     # Validate tuple support before proceeding
     _validate_flow3d_smooth(flow3D_smooth)
 
@@ -286,7 +291,7 @@ def eval_2d_stitched(
     flow_threshold: float = 0.0,
     cellprob_threshold: float = 0.0,
     batch_size: int = 8,
-    anisotropy: float = 3.125,
+    anisotropy: float | None = None,
     min_size: int = 1000,
     channel_axis: int | None = None,
     normalize: bool = True,
@@ -351,6 +356,11 @@ def eval_2d_stitched(
     >>> masks.shape
     (50, 512, 512)
     """
+    if anisotropy is None:
+        raise ValueError(
+            "eval_2d_stitched requires an explicit `anisotropy` value (= voxel_z_um / voxel_xy_um). "
+            "Silent defaults were removed — wrong sampling silently corrupts segmentation."
+        )
     try:
         # Determine z_axis parameter
         z_axis = 0 if volume.shape[0] > 1 else None
@@ -415,7 +425,7 @@ def eval_3d_flows_for_resegmentation(
     cellprob_threshold: float = 0.0,
     batch_size: int = 16,
     flow3D_smooth: float | list[float] = 1.5,
-    anisotropy: float = 3.125,
+    anisotropy: float | None = None,
     min_size: int = 1000,
     gpu_device: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
@@ -471,6 +481,11 @@ def eval_3d_flows_for_resegmentation(
     >>> masks.shape
     (20, 100, 100)
     """
+    if anisotropy is None:
+        raise ValueError(
+            "eval_3d_flows_for_resegmentation requires an explicit `anisotropy` value "
+            "(= voxel_z_um / voxel_xy_um). Silent defaults were removed."
+        )
     # Validate tuple support before proceeding
     _validate_flow3d_smooth(flow3D_smooth)
 

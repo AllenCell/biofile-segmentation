@@ -98,7 +98,7 @@ class TestDetectMitosisByVolume:
                 tracks[tid].insert(0, extra)
 
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_condensed_parent_with_two_nearby_daughters(self):
@@ -108,7 +108,7 @@ class TestDetectMitosisByVolume:
         prev, curr, tracks, history, parent, d1, d2 = _build_parent_scenario()
 
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
 
         assert result == 1
         assert len(parent.children_ids) == 2
@@ -147,7 +147,7 @@ class TestDetectMitosisByVolume:
 
         next_id = [100]
         # 75th percentile of [1000]*6 + [400]*5 = 1000 (robust to condensed tail)
-        result = detect_mitosis_by_volume(prev_nuclei, curr_nuclei, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev_nuclei, curr_nuclei, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 1
         assert d1.parent_id == 1
 
@@ -160,7 +160,7 @@ class TestDetectMitosisByVolume:
             daughter2_pos=(10.0, 510.0, 500.0),
         )
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_daughter_volume_ratio_too_extreme(self):
@@ -170,7 +170,7 @@ class TestDetectMitosisByVolume:
         # 800 vs 200 -> ratio 4.0 > default 3.0
         prev, curr, tracks, history, _, _, _ = _build_parent_scenario(daughter1_vol=800, daughter2_vol=200)
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_already_detected_mitosis_skipped(self):
@@ -181,7 +181,7 @@ class TestDetectMitosisByVolume:
         parent.children_ids = [50, 51]
 
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_track_too_short(self):
@@ -191,7 +191,7 @@ class TestDetectMitosisByVolume:
         # Only 2 frames (below default min_track_length=3)
         prev, curr, tracks, history, _, _, _ = _build_parent_scenario(n_normal_frames=1)
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_too_few_nuclei_returns_zero(self):
@@ -201,7 +201,7 @@ class TestDetectMitosisByVolume:
         prev = [_make_nucleus(1, 1, (10.0, 100.0, 100.0), area=300, track_id=1)]
         curr = [_make_nucleus(2, 2, (10.0, 100.0, 100.0), area=500, track_id=2)]
         next_id = [10]
-        result = detect_mitosis_by_volume(prev, curr, {1: prev, 2: curr}, {1: [1], 2: [2]}, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, {1: prev, 2: curr}, {1: [1], 2: [2]}, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_fragment_parent_rejected(self):
@@ -211,7 +211,7 @@ class TestDetectMitosisByVolume:
         # Parent is tiny (50) vs population median (1000) -> < 20% threshold
         prev, curr, tracks, history, _, _, _ = _build_parent_scenario(parent_normal_vol=50, parent_condensed_vol=30)
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_daughter_larger_than_parent_normal_rejected(self):
@@ -221,7 +221,7 @@ class TestDetectMitosisByVolume:
         # Daughter vol=1200 > parent normal vol=1000
         prev, curr, tracks, history, _, _, _ = _build_parent_scenario(daughter1_vol=1200, daughter2_vol=500)
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_not_condensed_relative_to_own_history(self):
@@ -231,7 +231,7 @@ class TestDetectMitosisByVolume:
         # Parent vol=900 with normal_vol (75th pct) ~900 -> 900 > 0.7*900 -> not condensed
         prev, curr, tracks, history, _, _, _ = _build_parent_scenario(parent_normal_vol=900, parent_condensed_vol=900)
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
     def test_combined_volume_out_of_range(self):
@@ -242,7 +242,7 @@ class TestDetectMitosisByVolume:
         # Also daughter 800 < normal 1000 so per-daughter check passes
         prev, curr, tracks, history, _, _, _ = _build_parent_scenario(daughter1_vol=800, daughter2_vol=800)
         next_id = [100]
-        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0)
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
 

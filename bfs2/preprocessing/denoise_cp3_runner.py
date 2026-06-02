@@ -1029,19 +1029,32 @@ def main():
 
         print(f"[CP3 Runner] Reading TIFFs from directory: {path}", flush=True)
 
-        # Find all TIFF files matching the channel
+        # Find all TIFF files matching the channel. Preserve the strict glob for
+        # multi-channel naming, then fall back to a permissive pattern when the
+        # input directory holds single-channel OME-TIFFs (e.g. `*_T<num>.ome.tif`)
+        # that don't embed `_C<ch>` in the filename.
         pattern = f"*_C{ch}_T*.tif"
         tiff_files = sorted(dir_path.glob(pattern))
         if not tiff_files:
-            print(f"[CP3 Runner] No TIFF files found matching pattern: {pattern}", flush=True)
-            return
+            fallback = "*_T*.tif"
+            tiff_files = sorted(dir_path.glob(fallback))
+            if tiff_files:
+                print(
+                    f"[CP3 Runner] Strict glob {pattern!r} matched 0 files; "
+                    f"falling back to {fallback!r} ({len(tiff_files)} matches)",
+                    flush=True,
+                )
+            else:
+                print(f"[CP3 Runner] No TIFF files found matching pattern: {pattern}", flush=True)
+                return
 
         print(f"[CP3 Runner] Found {len(tiff_files)} TIFF files for channel {ch}", flush=True)
 
         # Parse timepoint from filename and filter by range
         for tiff_file in tiff_files:
             # Extract timepoint from filename (e.g., filename_C0_T0001.tif -> 1)
-            match = re.search(r"_T(\d+)\.tif", tiff_file.name)
+            # Match canonical `_T0001.tif` AND single-channel OME-TIFF `_T0001.ome.tif`.
+            match = re.search(r"_T(\d+)\.(?:ome\.)?tiff?$", tiff_file.name, flags=re.IGNORECASE)
             if not match:
                 print(f"[CP3 Runner] Skipping file (no timepoint): {tiff_file.name}", flush=True)
                 continue
@@ -1088,15 +1101,28 @@ def main():
             raise ValueError(f"Path is not a directory: {path}")
 
         print(f"[CP3 Runner] Reading TIFF file list from directory: {path}", flush=True)
+        # Mirror the permissive-fallback logic from _iter_timepoints_tiff_dir so
+        # single-channel OME-TIFFs without `_C<ch>_` in their names are still
+        # discoverable by worker threads.
         pattern = f"*_C{ch}_T*.tif"
         tiff_files = sorted(dir_path.glob(pattern))
         if not tiff_files:
-            print(f"[CP3 Runner] No TIFF files found matching pattern: {pattern}", flush=True)
-            return
+            fallback = "*_T*.tif"
+            tiff_files = sorted(dir_path.glob(fallback))
+            if tiff_files:
+                print(
+                    f"[CP3 Runner] Strict glob {pattern!r} matched 0 files; "
+                    f"falling back to {fallback!r} ({len(tiff_files)} matches)",
+                    flush=True,
+                )
+            else:
+                print(f"[CP3 Runner] No TIFF files found matching pattern: {pattern}", flush=True)
+                return
 
         print(f"[CP3 Runner] Found {len(tiff_files)} TIFF files for channel {ch}", flush=True)
         for tiff_file in tiff_files:
-            match = re.search(r"_T(\d+)\.tif", tiff_file.name)
+            # Match canonical `_T0001.tif` AND single-channel OME-TIFF `_T0001.ome.tif`.
+            match = re.search(r"_T(\d+)\.(?:ome\.)?tiff?$", tiff_file.name, flags=re.IGNORECASE)
             if not match:
                 continue
             t_idx = int(match.group(1))
@@ -1567,6 +1593,21 @@ def main():
                     f"[CP3 Runner] Submitted {total_tasks} tasks across {n_scenes} scene(s) into flat queue",
                     flush=True,
                 )
+
+                # Hard fail when discovery surfaces zero work — historically the
+                # runner exited 0 here, masking glob mismatches as "successful"
+                # runs (issue #7: `Completed 0/0 tasks across 1 scene(s)` with
+                # no output). The caller can then mistakenly proceed to
+                # downstream stages on an empty output folder.
+                if total_tasks == 0:
+                    print(
+                        "[CP3 Runner] ERROR: no input files were discovered. "
+                        "Check that the input directory contains TIFFs whose names "
+                        "match `*_C<ch>_T*.tif` (canonical layout) or `*_T*.tif` "
+                        "(single-channel OME-TIFF fallback). Exiting non-zero.",
+                        flush=True,
+                    )
+                    sys.exit(2)
 
                 # Wait for ALL tasks across ALL scenes
                 processed = 0

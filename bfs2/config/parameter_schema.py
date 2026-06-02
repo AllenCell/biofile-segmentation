@@ -37,6 +37,10 @@ class InputParameters:
     # For directory inputs (TIFF folders)
     raw_pattern: str | None = None  # e.g., "pos_{p}_C{c}_T{t:03d}.tif"
 
+    # TIFF-folder scene parsing (used by bfs2.io.tiff_folder)
+    tiff_scene_layout: Literal["auto", "single_scene", "flat_multi_scene", "subdir_per_scene"] = "auto"
+    tiff_filename_regex: str | None = None  # None ⇒ tiff_folder.DEFAULT_REGEX_PRESETS default
+
     # Scene/Position selection (for multi-scene files like ND2)
     scene: str | int | None = None  # Scene name or index (None = current/first)
 
@@ -49,9 +53,13 @@ class InputParameters:
     channels: list[int] = field(default_factory=lambda: [0])  # [0], [0,1], etc.
     channel_names: list[str] | None = None  # ['EGFP', 'mCherry'], optional
 
-    # Physical dimensions
-    voxel_size_xy_um: float = 0.16  # XY pixel size (microns) - default 40x WI
-    voxel_size_z_um: float = 0.5  # Z step size (microns) - default 40x WI
+    # Physical dimensions — must be supplied via params CSV, GUI widget,
+    # CLI flag, or read from image metadata. Silent defaults were removed
+    # because they corrupt Cellpose anisotropy and tracking z_scale while
+    # making the pipeline appear to succeed. Route reads through
+    # bfs2.config.voxel_sampling.resolve_voxel_sampling().
+    voxel_size_xy_um: float | None = None
+    voxel_size_z_um: float | None = None
 
     # Output
     output_base_dir: str = "output"  # Base output directory
@@ -421,7 +429,9 @@ class TrackingParameters:
     # ===== Plausibility Gates =====
     max_jump_factor: float = 1.8  # Max displacement per frame (× avg diameter)
     max_z_step: float | None = 6.0  # Max Z-index change per frame
-    z_scale: float = 3.125  # Z anisotropy weight (40x WI: 0.5/0.16 ≈ 3.125)
+    # Must be set explicitly (= voxel_z_um / voxel_xy_um). Silent default removed
+    # because incorrect z_scale silently corrupts tracking results.
+    z_scale: float | None = None
 
     # ===== Gap Closing =====
     enable_gap_closing: bool = True

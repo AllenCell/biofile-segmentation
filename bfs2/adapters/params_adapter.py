@@ -23,6 +23,31 @@ from bfs2.types import (
 )
 
 
+def _resolve_segmentation_anisotropy(params: dict[str, str]) -> float:
+    """Resolve Cellpose anisotropy from params, with fallbacks for legacy keys.
+
+    Order of resolution:
+      1. ``cellpose_anisotropy`` if set (explicit segmentation-side override).
+      2. Centralized voxel-sampling resolver (params CSV /
+         ``anisotropy_ratio`` / ``voxel_*_um``).
+      3. :class:`ValueError` with actionable text — no silent default.
+    """
+    explicit = params.get("cellpose_anisotropy")
+    if explicit not in (None, "", "None"):
+        try:
+            value = float(explicit)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"cellpose_anisotropy={explicit!r} is not a valid float."
+            ) from exc
+        if value > 0.0:
+            return value
+
+    from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+    return resolve_anisotropy_ratio(params)
+
+
 def _get_param(params: dict[str, str], name: str, default: Any) -> Any:
     """Get parameter with type conversion (mirrors legacy get_param)."""
     if name not in params:
@@ -184,7 +209,10 @@ def params_to_segmentation_request(
         cell_method=seg_method,
         seg_method=seg_method,
         stitch_threshold=_get_param(params, "cellpose_stitch_threshold", 0.5),
-        anisotropy=_get_param(params, "cellpose_anisotropy", 3.077),
+        # No silent default for anisotropy — wrong values silently corrupt Cellpose
+        # 3D segmentation. resolve_anisotropy_ratio raises with an actionable error
+        # when sampling is undefined.
+        anisotropy=_resolve_segmentation_anisotropy(params),
         tile_overlap=_get_param(params, "cellpose_tile_overlap", 0.1),
         # Multi-GPU scheduling
         gpu_device=seg_gpu_device,
