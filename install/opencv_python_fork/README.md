@@ -74,26 +74,32 @@ accidentally trigger a workflow inside the BFS repo itself.
 2. Run the **Build opencv-python-headless Python 3.14t Wheel** workflow.
    Inputs default to `version=92, package_version=4.13.0.92` which
    matches BFS2's current pin (`opencv-python-headless>=4.13`).
-3. Wait ~30–45 min for the Windows build to finish. The `Build wheel`
-   step does a full opencv C++ compile via CMake, which is the bulk of
-   the wall time.
+3. Wait ~30–45 min. The **Windows** (`win_amd64`) and **Linux**
+   (`manylinux_2_39_x86_64`) legs run in parallel; each does a full opencv
+   C++ compile via CMake, which is the bulk of the wall time. The Linux
+   leg additionally runs `auditwheel repair` to bundle opencv's shared
+   libs and stamp the `manylinux_2_39` tag (ubuntu-24.04 == glibc 2.39,
+   matching the BFS Docker base — the only Linux 3.14t target that needs
+   this wheel).
 4. The `publish-release` job creates a GitHub release at tag
-   `v4.13.0.92+py314` with the wheel attached.
+   `v4.13.0.92+py314` with both wheels attached.
 
 ## Wiring the SHA into BFS
 
-1. Download the released wheel locally:
+1. Download both released wheels locally:
    ```bash
-   curl -sL -o cv2.whl \
-       "https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314/opencv_python_headless-4.13.0.92-cp314-cp314t-win_amd64.whl"
+   base="https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314"
+   curl -sL -o cv2-win.whl   "$base/opencv_python_headless-4.13.0.92-cp314-cp314t-win_amd64.whl"
+   curl -sL -o cv2-linux.whl "$base/opencv_python_headless-4.13.0.92-cp314-cp314t-manylinux_2_39_x86_64.whl"
    ```
-2. Compute its SHA256:
+2. Compute their SHA256s:
    ```bash
-   sha256sum cv2.whl
+   sha256sum cv2-win.whl cv2-linux.whl
    ```
-3. Update two constants in `install/bfs2_installer.py`:
+3. Update the constants in `install/bfs2_installer.py`:
    - `OPENCV_CP314_RELEASE` → point at the new fork release URL
-   - `OPENCV_CP314T_SHA256["win_amd64"]` → the new SHA256
+   - `OPENCV_CP314T_SHA256["win_amd64"]` → the Windows wheel SHA256
+   - `OPENCV_CP314T_SHA256["manylinux_2_39_x86_64"]` → the Linux wheel SHA256
 
 ## Notes
 
@@ -102,9 +108,12 @@ accidentally trigger a workflow inside the BFS repo itself.
   differentiates it from upstream is the fork release URL and the
   cp314t ABI tag. Tag the release as `v4.13.0.92+py314` to mirror the
   cupy fork's convention.
-- **Windows-only for now.** Linux opencv builds require manylinux
-  containerization + auditwheel repair that bundles ~50 shared libs;
-  doable but deferred until there's demand.
+- **Windows + Linux.** The Linux leg builds on ubuntu-24.04 (glibc 2.39)
+  and runs `auditwheel repair --plat manylinux_2_39_x86_64`, which bundles
+  opencv's shared libs and tags the wheel for the BFS Docker base. The
+  installer's Linux `manylinux_2_39_x86_64` SHA key (in `OPENCV_CP314T_SHA256`)
+  stays empty — and `_preinstall_opencv_py314` raises a clear "build it"
+  pointer — until you run this workflow and pin the SHA.
 - **Smoke test runs `import cv2`** — same import that fails on the
   retagged abi3 wheel. If it succeeds in CI, the wheel works.
 - **When upstream PR #1051 merges**, this fork becomes redundant —
