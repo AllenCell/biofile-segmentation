@@ -9,7 +9,7 @@ aiobotocore==3.7.0
     # via s3fs
 aiohappyeyeballs==2.6.2
     # via aiohttp
-aiohttp==3.13.5
+aiohttp==3.14.0
     # via
     #   aiobotocore
     #   bioio-czi
@@ -121,7 +121,7 @@ cuda-pathfinder==1.5.5
     # via
     #   bfs2 (pyproject.toml)
     #   cupy-cuda13x
-cupy-cuda13x==14.1.0
+cupy-cuda13x==14.1.1
     # via bfs2 (pyproject.toml)
 cycler==0.12.1
     # via matplotlib
@@ -140,7 +140,7 @@ dask==2026.3.0
     #   nd2
     #   ome-zarr
     #   resource-backed-dask-array
-debugpy==1.8.20
+debugpy==1.8.21
     # via ipykernel
 decorator==5.3.1
     # via ipython
@@ -214,7 +214,7 @@ httptools==0.8.0
     # via streamlit
 hydra-core==1.3.2
     # via bfs2 (pyproject.toml)
-idna==3.17
+idna==3.18
     # via
     #   anyio
     #   requests
@@ -229,9 +229,12 @@ imagecodecs==2026.5.10
     #   nellie
 imageio==2.37.3
     # via
+    #   bfs2 (pyproject.toml)
     #   napari
     #   napari-svg
     #   scikit-image
+imageio-ffmpeg==0.6.0
+    # via bfs2 (pyproject.toml)
 in-n-out==0.2.1
     # via app-model
 ipykernel==6.31.0
@@ -356,8 +359,10 @@ napari-plugin-manager==0.1.11
     # via napari
 napari-svg==0.2.1
     # via napari
-narwhals==2.21.2
-    # via altair
+narwhals==2.22.0
+    # via
+    #   altair
+    #   scikit-learn
 natsort==8.4.0
     # via
     #   bfs2 (pyproject.toml)
@@ -506,7 +511,7 @@ pint==0.25.3
     #   napari
     #   napari-metadata
     #   ome-types
-pip==26.1.1
+pip==26.1.2
     # via napari-plugin-manager
 platformdirs==4.10.0
     # via
@@ -606,7 +611,7 @@ python-dateutil==2.9.0.post0
     #   pandas
 python-dotenv==1.2.2
     # via pydantic-settings
-python-multipart==0.0.29
+python-multipart==0.0.30
     # via streamlit
 pywin32==311
     # via napari
@@ -676,7 +681,7 @@ scikit-image==0.26.0
     #   napari-arboretum
     #   nellie
     #   ome-zarr
-scikit-learn==1.8.0
+scikit-learn==1.9.0
     # via bfs2 (pyproject.toml)
 scipy==1.17.1
     # via
@@ -704,7 +709,7 @@ sortedcontainers==2.4.0
     # via distributed
 stack-data==0.6.3
     # via ipython
-starlette==1.2.0
+starlette==1.2.1
     # via
     #   fastapi
     #   streamlit
@@ -728,7 +733,7 @@ termcolor==3.3.0
     # via fire
 threadpoolctl==3.6.0
     # via scikit-learn
-tifffile==2026.5.15
+tifffile==2026.6.1
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -779,7 +784,7 @@ traitlets==5.15.0
     #   qtconsole
 triangle==20250106
     # via napari
-typer==0.26.3
+typer==0.26.6
     # via npe2
 typing-extensions==4.15.0
     # via
