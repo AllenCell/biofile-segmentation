@@ -24,6 +24,13 @@ if GPU_AVAILABLE:
     import cupy as cp
 
 
+# Above this radius, "expand" dispatches to the distance-transform path instead
+# of the brute-force offset-shift loop. A 3D ball at distance=50 enumerates
+# ~520K offsets; even small per-iter cost makes that path many minutes per
+# task. The DT path is O(1) GPU ops regardless of distance.
+_EXPAND_DT_THRESHOLD = 5
+
+
 def _trim_memory_pool() -> None:
     """Release free CuPy blocks between large neighbor passes."""
     if GPU_AVAILABLE:
@@ -158,6 +165,137 @@ def _compute_neighbors_shift(
         label_ints = unique_labels1.astype(cp.int64)
         has_pixels = total_counts[label_ints] > 0
         percent_touching[has_pixels] = touch_counts[label_ints[has_pixels]] / total_counts[label_ints[has_pixels]]
+
+    return {
+        "neighbor_count": neighbor_count,
+        "percent_touching": percent_touching,
+        "neighbor_labels": neighbor_labels,
+    }
+
+
+def _compute_neighbors_expand_dt(
+    labels1,
+    labels2,
+    distance: int,
+    unique_labels1,
+    *,
+    xp=None,
+    ndi=None,
+    find_objects=None,
+) -> dict:
+    """Per-label bbox + distance-transform neighbor detection for large "expand" distance.
+
+    Replaces the O(N_offsets) brute-force shift loop with one Euclidean
+    distance transform per labels1 label, restricted to that label's
+    bbox-expanded subregion. A 3D ball at distance=50 has ~520K offsets in
+    the shift method; this path scales with N_labels1 × bbox_volume.
+
+    Algorithm (matches offset-shift semantics exactly):
+
+      For each labels1 label L1:
+        1. Get bbox of L1 in labels1, expand by `distance`, clip to volume.
+        2. Inside the expanded subregion, compute ``ndi.distance_transform_edt(
+           ~(sub_l1 == L1))`` → distance from each subregion pixel to the
+           nearest L1 pixel.
+        3. Pixels where this distance ≤ `distance` AND ``sub_l2 > 0`` AND
+           ``sub_l2 != L1`` give the labels2 neighbors of L1.
+        4. ``percent_touching`` for L1: distance-transform the "other
+           labels2" mask (``sub_l2 > 0 & sub_l2 != L1``), then fraction of
+           L1 pixels with that distance ≤ `distance`.
+
+    The brute-force shift path is still used for
+    ``distance ≤ _EXPAND_DT_THRESHOLD`` where it's already fast.
+
+    Parameters
+    ----------
+    labels1, labels2 : ndarray (cupy on GPU, numpy in tests)
+        Labeled masks, same shape.
+    distance : int
+        Expansion radius in voxels (must be > 0).
+    unique_labels1 : ndarray
+        Non-background labels1 values, sorted ascending. Drives the output order.
+    xp, ndi, find_objects : module/callable, optional
+        Injected for testing on CPU (numpy + scipy). Defaults pick the GPU
+        versions (cupy + cupyx.scipy.ndimage). ``find_objects`` accepts a CPU
+        ndarray and returns a list of slice tuples (scipy.ndimage signature).
+
+    Returns
+    -------
+    dict
+        Same shape as ``_compute_neighbors_shift``:
+        ``{"neighbor_count", "percent_touching", "neighbor_labels"}``.
+    """
+    if xp is None:
+        if not GPU_AVAILABLE:
+            raise RuntimeError("_compute_neighbors_expand_dt requires GPU when xp is not provided")
+        xp = cp
+    if ndi is None:
+        from cupyx.scipy import ndimage as ndi  # noqa: PLC0415
+    if find_objects is None:
+        # find_objects runs on CPU; transfer once per call.
+        from scipy.ndimage import find_objects as _scipy_find_objects  # noqa: PLC0415
+
+        def find_objects(arr):
+            return _scipy_find_objects(to_cpu(arr))
+
+    nobjects = len(unique_labels1)
+    max_label = max(int(labels1.max()), int(labels2.max())) + 1
+    shape = labels1.shape
+
+    unique_labels1_cpu = to_cpu(unique_labels1.astype(xp.int64))
+    label_to_idx_cpu = np.full(max_label, -1, dtype=np.int64)
+    label_to_idx_cpu[unique_labels1_cpu] = np.arange(nobjects, dtype=np.int64)
+
+    # find_objects returns a list of length max(labels) where entry[L-1] is
+    # the bbox slices for label L (or None if L doesn't appear).
+    slices_list = find_objects(labels1)
+
+    neighbor_sets: dict[int, set[int]] = {}
+    percent_touching = xp.zeros(nobjects, dtype=xp.float64)
+
+    for L1 in unique_labels1_cpu:
+        idx = int(label_to_idx_cpu[L1])
+        if idx < 0:
+            continue
+        bb = slices_list[L1 - 1] if L1 - 1 < len(slices_list) else None
+        if bb is None:
+            continue
+
+        expanded = tuple(
+            slice(max(0, s.start - distance), min(shape[ax], s.stop + distance)) for ax, s in enumerate(bb)
+        )
+        sub_l1 = labels1[expanded]
+        sub_l2 = labels2[expanded]
+
+        mask_L1 = sub_l1 == L1
+        # DT input: True at pixels NOT in L1 (foreground of DT). Returns
+        # distance from each non-L1 pixel to the nearest L1 pixel.
+        dist_to_L1 = ndi.distance_transform_edt(~mask_L1)
+        in_range = (dist_to_L1 <= distance) & (sub_l2 > 0) & (sub_l2 != L1)
+        if bool(xp.any(in_range)):
+            l2_vals = sub_l2[in_range]
+            unique_l2 = to_cpu(xp.unique(l2_vals.astype(xp.int64)))
+            neighbor_sets[idx] = {int(v) for v in unique_l2}
+
+        # percent_touching: L1 pixels with a different labels2 within `distance`.
+        other_l2_mask = (sub_l2 > 0) & (sub_l2 != L1)
+        n_total = int(xp.count_nonzero(mask_L1))
+        if n_total > 0 and bool(xp.any(other_l2_mask)):
+            dist_to_other_l2 = ndi.distance_transform_edt(~other_l2_mask)
+            touching = mask_L1 & (dist_to_other_l2 <= distance)
+            percent_touching[idx] = float(xp.count_nonzero(touching)) / n_total
+
+    neighbor_count = np.fromiter(
+        (len(neighbor_sets.get(i, ())) for i in range(nobjects)),
+        dtype=np.int32,
+        count=nobjects,
+    )
+    neighbor_labels = [
+        ",".join(str(label) for label in sorted(neighbor_sets[i])) if i in neighbor_sets else ""
+        for i in range(nobjects)
+    ]
+
+    _trim_memory_pool()
 
     return {
         "neighbor_count": neighbor_count,
@@ -387,15 +525,18 @@ def measureobjectneighbors_gpu(
 
     ndim = labels1_gpu.ndim
 
-    # Choose pixel offsets based on distance method
-    if distance_method == "expand" and distance > 1:
-        offsets = _get_disk_offsets(distance, ndim)
+    # Pick the right neighbor-detection path. Large "expand" distances make
+    # the offset-shift loop blow up (a 3D ball at distance=50 enumerates
+    # ~520K offsets); dispatch those to the distance-transform path.
+    if distance_method == "expand" and distance > _EXPAND_DT_THRESHOLD:
+        neighbor_info = _compute_neighbors_expand_dt(labels1_gpu, labels2_gpu, distance, unique_labels1)
     else:
-        # "adjacent" or small expand: immediate neighbors (8/26-connected)
-        offsets = _get_adjacency_offsets(ndim)
-
-    # Shift-based neighbor detection (vectorized)
-    neighbor_info = _compute_neighbors_shift(labels1_gpu, labels2_gpu, offsets, unique_labels1)
+        if distance_method == "expand" and distance > 1:
+            offsets = _get_disk_offsets(distance, ndim)
+        else:
+            # "adjacent" or small expand: immediate neighbors (8/26-connected)
+            offsets = _get_adjacency_offsets(ndim)
+        neighbor_info = _compute_neighbors_shift(labels1_gpu, labels2_gpu, offsets, unique_labels1)
 
     # Vectorized centroid computation using bincount
     max_label1 = int(unique_labels1.max()) + 1
