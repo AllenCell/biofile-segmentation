@@ -1547,17 +1547,21 @@ class InstallerGUI:
         dir_frame.pack(fill="x", pady=3)
         ttk.Label(dir_frame, text="Install to:").pack(side="left")
         self.dir_var = tk.StringVar(value=self._default_install_dir())
-        ttk.Entry(dir_frame, textvariable=self.dir_var, width=45).pack(side="left", padx=5)
-        ttk.Button(dir_frame, text="Browse...", command=self._browse_dir).pack(side="left")
+        ttk.Button(dir_frame, text="Browse...", command=self._browse_dir).pack(side="right")
+        self.dir_entry = ttk.Entry(dir_frame, textvariable=self.dir_var, width=45)
+        self.dir_entry.pack(side="left", padx=5, fill="x", expand=True)
+        self._bind_path_entry(self.dir_entry)
 
         # Models folder / zip (optional)
         models_frame = ttk.Frame(opts)
         models_frame.pack(fill="x", pady=3)
         ttk.Label(models_frame, text="Models (folder or .zip, optional):").pack(side="left")
         self.models_var = tk.StringVar(value="")
-        ttk.Entry(models_frame, textvariable=self.models_var, width=35).pack(side="left", padx=5)
-        ttk.Button(models_frame, text="Folder...", command=self._browse_models_dir).pack(side="left")
-        ttk.Button(models_frame, text="Zip...", command=self._browse_models_zip).pack(side="left", padx=(4, 0))
+        ttk.Button(models_frame, text="Zip...", command=self._browse_models_zip).pack(side="right", padx=(4, 0))
+        ttk.Button(models_frame, text="Folder...", command=self._browse_models_dir).pack(side="right")
+        self.models_entry = ttk.Entry(models_frame, textvariable=self.models_var, width=35)
+        self.models_entry.pack(side="left", padx=5, fill="x", expand=True)
+        self._bind_path_entry(self.models_entry)
 
         # Python version
         py_frame = ttk.Frame(opts)
@@ -1601,15 +1605,30 @@ class InstallerGUI:
     def _default_install_dir(self) -> str:
         return str(Path.home() / "BFS2")
 
+    def _bind_path_entry(self, entry: ttk.Entry) -> None:
+        # Scroll long paths back to the start after paste / focus-out so the
+        # leading characters (e.g. the ``\\`` of a UNC path) stay visible
+        # instead of being hidden by the entry scrolling to the cursor.
+        def _to_start(_event=None):
+            entry.after_idle(lambda: entry.xview_moveto(0))
+
+        entry.bind("<<Paste>>", _to_start, add="+")
+        entry.bind("<FocusOut>", _to_start, add="+")
+
+    def _set_path_var(self, var: tk.StringVar, entry: ttk.Entry, value: str) -> None:
+        var.set(value)
+        entry.icursor(0)
+        entry.xview_moveto(0)
+
     def _browse_dir(self):
         d = filedialog.askdirectory(title="Select Installation Directory")
         if d:
-            self.dir_var.set(d)
+            self._set_path_var(self.dir_var, self.dir_entry, d)
 
     def _browse_models_dir(self):
         d = filedialog.askdirectory(title="Select Models Folder (contains models/cellpose/, models/labelfree/, ...)")
         if d:
-            self.models_var.set(d)
+            self._set_path_var(self.models_var, self.models_entry, d)
 
     def _browse_models_zip(self):
         f = filedialog.askopenfilename(
@@ -1617,7 +1636,7 @@ class InstallerGUI:
             filetypes=[("Zip archive", "*.zip"), ("All files", "*.*")],
         )
         if f:
-            self.models_var.set(f)
+            self._set_path_var(self.models_var, self.models_entry, f)
 
     def _log(self, msg: str):
         self.log_text.insert("end", msg + "\n")
