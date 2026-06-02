@@ -183,10 +183,11 @@ LSP hover → type info + full docstring
 - **Don't create new entry points** - only CLI/API/UI
 
 ### Branch Naming
-- **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`)
+- **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`, `claude/focused-faraday-0EN1C`)
 - Always use descriptive branch names following the PR title format: `<type>/<short-description>`
 - Examples: `fix/dual-gpu-longpath`, `feat/model-caching`, `refactor/scene-loop`
 - Worktrees are no exception — rename immediately if the tool generates a random name
+- **System-assigned branches**: when Claude Code on the web assigns a random `claude/<adjective>-<noun>-<id>` branch at session start, switch to `claude/<type>/<short-description>` BEFORE the first commit (e.g. `claude/fix/gpu-vectorized-analyze-image`). The `claude/` prefix from the system stays; the `<random>` suffix gets replaced with the proper `<type>/<short-description>` form. Do NOT commit to the random-named branch — `git checkout -b claude/<type>/<desc>` first.
 
 ### Detection/Compatibility Checks
 When implementing detection logic (e.g., checking if a library supports a feature):
