@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.15.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.14.2...v2.15.0) (2026-05-23)
+
+
+### Added
+
+* **installer:** Python 3.14t install path via fork wheel pre-installs ([#304](https://github.com/AllenCell/biofile-segmentation/issues/304)) ([fae354d](https://github.com/AllenCell/biofile-segmentation/commit/fae354d2e69fe45add9ce9033be6afa91e8e5fec))
+
+
+### Fixed
+
+* **preprocessing:** denoise throughput regression + diagnostic telemetry ([#303](https://github.com/AllenCell/biofile-segmentation/issues/303)) ([dc70e98](https://github.com/AllenCell/biofile-segmentation/commit/dc70e9892ec87a25fc0843f80e5d6bc461e59c10))
+
 ## [2.14.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.14.1...v2.14.2) (2026-05-22)
 
 
