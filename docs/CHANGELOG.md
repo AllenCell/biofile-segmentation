@@ -5,6 +5,25 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.17.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.16.2...v2.17.0) (2026-05-28)
+
+
+### Added
+
+* parallel merge-fragments with GPU device pinning and Rule C ([#324](https://github.com/AllenCell/biofile-segmentation/issues/324)) ([731b9ab](https://github.com/AllenCell/biofile-segmentation/commit/731b9aba0114eafa317e46784746e1bbf3f56c24))
+* sync track selection from Visualize page labels layers ([#327](https://github.com/AllenCell/biofile-segmentation/issues/327)) ([5bf10db](https://github.com/AllenCell/biofile-segmentation/commit/5bf10dbb093cc3fbf0477cee0204ff215012d607))
+* **scripts:** add merge-audit timelapse analysis tool ([3c2416e](https://github.com/AllenCell/biofile-segmentation/commit/3c2416efa74dd77ead5be1b9ccc697fa8d4eec56))
+* **scripts:** add filter-volume diagnostic to merge-audit analyser ([d8e4e94](https://github.com/AllenCell/biofile-segmentation/commit/d8e4e947c207c810beee1300a1c8009237c80a52))
+* **tracking:** add lattice and spinning_disk profiles + tighten lattice defaults ([4630668](https://github.com/AllenCell/biofile-segmentation/commit/46306684fd444a9a06aee51001948c11c3719495))
+* **ui:** expose global_window, split_on_outlier_step, outlier_k_sigma widgets ([7ec19e4](https://github.com/AllenCell/biofile-segmentation/commit/7ec19e4886f76a0760d7c965535c2db172f4d72f))
+
+
+### Fixed
+
+* **installer:** pin Python ABI variant to prevent silent 3.14 → 3.14t substitution ([#323](https://github.com/AllenCell/biofile-segmentation/issues/323)) ([7728cb1](https://github.com/AllenCell/biofile-segmentation/commit/7728cb1cf1ba5f1d613a09670352b38ac4224ba8))
+* Redirect uv's Python/cache/temp dirs to avoid AppData group-policy blocks ([#326](https://github.com/AllenCell/biofile-segmentation/issues/326)) ([df0eef4](https://github.com/AllenCell/biofile-segmentation/commit/df0eef4abca10cea7a7445086d685b2a97863c08))
+* **config:** sync _default_params.py with processing_parameters.csv ([d50f2cd](https://github.com/AllenCell/biofile-segmentation/commit/d50f2cd7d3b59a9d6332ae34415b9b77c23436af))
+
 ## [2.16.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.16.1...v2.16.2) (2026-05-27)
 
 
