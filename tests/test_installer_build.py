@@ -1853,3 +1853,24 @@ class TestPreinstallTensorrtForkPy314:
         assert "--no-deps" in cmd
         assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
         assert any(c.endswith("torch_tensorrt-2.12.0-cp314-cp314-manylinux_2_39_x86_64.whl") for c in cmd)
+
+
+@pytest.mark.unit
+class TestBaseInstallExtras:
+    """The always-installed extras must include the headless processing bundle
+    and stay in sync with the locked resolve, so core paths never silently lose
+    their deps the way the optional tensorrt did (parquet feature output,
+    structured logging, cp_measure texture features)."""
+
+    def test_base_install_extras_includes_headless_bundle(self):
+        for extra in ("label-free", "logging", "features", "analytics"):
+            assert extra in inst_mod.BASE_INSTALL_EXTRAS
+
+    def test_base_install_extras_subset_of_lock_extras(self):
+        # Every always-installed extra must also be in LOCK_EXTRAS so bundled-wheel
+        # installs resolve the same packages the live `uv pip install .[...]` does.
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+        import sync_deps
+
+        for extra in inst_mod.BASE_INSTALL_EXTRAS:
+            assert extra in sync_deps.LOCK_EXTRAS
