@@ -125,7 +125,9 @@ def test_run_z_attenuation_correction_default_parameters(temp_output_dir):
         assert call_args["time_model"] == "auto"
         assert call_args["max_gain"] == 10.0
         assert call_args["boost_only_z"] is True
-        assert call_args["boost_only_t"] is True
+        # Default switched from True to "auto" so the time correction direction
+        # is detected from the stats trend rather than silently clipped at 1.0.
+        assert call_args["boost_only_t"] == "auto"
         assert call_args["target_percentile"] == 60.0
         assert call_args["workers"] == 2
 

@@ -416,6 +416,14 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "zatt_stream_write",
         "zatt_read_memmap",
         "zatt_tiff_compress",
+        # LLS / fit-window controls
+        "zatt_time_fit_auto",
+        "zatt_nuclei_zrange_auto",
+        "zatt_nuclei_hi_frac",
+        "zatt_nuclei_z_lo",
+        "zatt_nuclei_z_hi",
+        "dataset_modality",
+        "zatt_lattice_n_t_bins",
         # Denoise core
         "denoise_enabled",
         "denoise_model",

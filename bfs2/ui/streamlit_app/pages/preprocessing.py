@@ -53,6 +53,13 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "zatt_apply_gain",
     "zatt_boost_only_z",
     "zatt_boost_only_t",
+    "zatt_time_fit_auto",
+    "zatt_nuclei_zrange_auto",
+    "zatt_nuclei_hi_frac",
+    "zatt_nuclei_z_lo",
+    "zatt_nuclei_z_hi",
+    "dataset_modality",
+    "zatt_lattice_n_t_bins",
     "zatt_z_chunk",
     "zatt_xy_stride",
     "zatt_prepass_fast",
@@ -1305,6 +1312,20 @@ def render_z_attenuation_tab(params: dict):
     else:
         st.info("Load data first to see channel names for selection")
 
+    # Dataset modality — gates lattice-lightsheet oblique-axis correction
+    sm.selectbox(
+        "Dataset Modality",
+        "dataset_modality",
+        options=["epifluorescence", "lattice_lightsheet"],
+        default="epifluorescence",
+        help=(
+            "epifluorescence: standard z-axis attenuation correction. "
+            "lattice_lightsheet: auto-estimates the oblique illumination beam axis "
+            "from bright-nuclei centroids and fits/applies the gain along that tilted "
+            "axis instead of the z-axis. Use only for deskewed LLS data."
+        ),
+    )
+
     # Z Model settings
     st.markdown("**Z-Axis Correction**")
     zcol1, zcol2 = st.columns(2)
@@ -1376,6 +1397,18 @@ def render_z_attenuation_tab(params: dict):
                 max_value=21,
             )
 
+            sm.selectbox(
+                "Time Fit Window",
+                "zatt_time_fit_auto",
+                options=["max", "none"],
+                default="max",
+                help=(
+                    "max: fit the exp on the decay tail starting at the smoothed peak — "
+                    "use when the run starts flat / ramps up before decaying. "
+                    "none: fit the full series (legacy behaviour)."
+                ),
+            )
+
         with tcol2:
             sm.number_input(
                 "Max Gain",
@@ -1409,11 +1442,16 @@ def render_z_attenuation_tab(params: dict):
                 help="Only boost (never attenuate) along Z",
             )
 
-            sm.checkbox(
+            sm.selectbox(
                 "Boost Only Time",
                 "zatt_boost_only_t",
-                default=True,
-                help="Only boost (never attenuate) over time",
+                options=["auto", "True", "False"],
+                default="auto",
+                help=(
+                    "auto: True for falling stats (photobleach), False for rising/mixed "
+                    "(so a non-bleaching dataset still gets attenuation correction). "
+                    "True: only boost (legacy). False: allow attenuation too."
+                ),
             )
 
         with adv_col2:
@@ -1441,6 +1479,59 @@ def render_z_attenuation_tab(params: dict):
                 default=True,
                 help="Use spatial subsampling in prepass",
             )
+
+    # Nuclei z-range + LLS oblique-axis controls
+    with st.expander("Nuclei Z-Range / Lattice Oblique Axis"):
+        nr_col1, nr_col2 = st.columns(2)
+        with nr_col1:
+            sm.checkbox(
+                "Auto-detect Nuclei Z-Range",
+                "zatt_nuclei_zrange_auto",
+                default=True,
+                help=(
+                    "Restrict the z exp fit to the contiguous bright-signal range "
+                    "(detected from per-z 99.5th percentile). Prevents dim background "
+                    "slabs above/below the nuclei from dragging the slope to zero — "
+                    "fixes the 'flat top' fit on LLS-like data."
+                ),
+            )
+            sm.number_input(
+                "Nuclei Hi Fraction",
+                "zatt_nuclei_hi_frac",
+                default=0.5,
+                min_value=0.05,
+                max_value=0.95,
+                step=0.05,
+                help="Threshold = hi_min + hi_frac × (hi_max - hi_min)",
+            )
+        with nr_col2:
+            sm.text_input(
+                "Manual z_lo (blank = auto)",
+                "zatt_nuclei_z_lo",
+                default="",
+                help="Override auto detection. Leave blank for auto.",
+            )
+            sm.text_input(
+                "Manual z_hi (blank = auto)",
+                "zatt_nuclei_z_hi",
+                default="",
+                help="Override auto detection. Leave blank for auto.",
+            )
+
+        st.markdown("---")
+        st.markdown(
+            "**Lattice Lightsheet** — only used when `Dataset Modality = lattice_lightsheet` above. "
+            "The oblique beam axis is auto-estimated from bright-nuclei centroids; the angle and slopes "
+            "are written to the QC PDF with the XZ/YZ MIPs of the first volume for visual validation."
+        )
+        sm.number_input(
+            "Along-Beam Bins",
+            "zatt_lattice_n_t_bins",
+            default=64,
+            min_value=16,
+            max_value=256,
+            help="Number of bins along the oblique axis for the intensity profile.",
+        )
 
     # Diagnostics
     with st.expander("Diagnostics & Output"):
