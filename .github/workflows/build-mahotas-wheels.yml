@@ -1,0 +1,92 @@
+name: Build mahotas Wheels
+
+# Builds prebuilt mahotas wheels for the Windows Python versions PyPI doesn't
+# cover (cp313/cp314), so the BFS2 installer can pre-install them and end-user
+# workstations don't need the MSVC C++ Build Tools. mahotas is unmodified — we
+# only compile its published source on a runner that already has MSVC.
+#
+# Manual-only (workflow_dispatch): it never runs on push/PR, so it does not
+# burn Actions minutes automatically. After a run, copy the printed SHA256
+# values into MAHOTAS_SHA256 in install/bfs2_installer.py to make installs
+# compiler-free.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mahotas_version:
+        description: "mahotas version to build (must match MAHOTAS_VERSION in bfs2_installer.py)"
+        required: true
+        default: "1.4.18"
+
+# Least privilege at the workflow level; only the publish job needs write.
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # "3.14t" is the free-threaded (no-GIL) build; setup-python resolves
+        # the suffix to the freethreaded interpreter, and pip wheel then emits
+        # a cp314-cp314t-win_amd64 wheel.
+        python-version: ["3.13", "3.14", "3.14t"]
+    steps:
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Build mahotas wheel (MSVC ships on windows-latest)
+        shell: pwsh
+        # Bind the input to an env var instead of interpolating ${{ }} directly
+        # into the script (avoids template-injection) and validate its format
+        # before use. publish needs: build, so an invalid version fails here.
+        env:
+          MAHOTAS_VERSION: ${{ inputs.mahotas_version }}
+        run: |
+          if ($env:MAHOTAS_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+([A-Za-z0-9._+-]+)?$') {
+            throw "Invalid mahotas_version: $env:MAHOTAS_VERSION"
+          }
+          python -m pip install --upgrade pip wheel setuptools
+          pip wheel "mahotas==$env:MAHOTAS_VERSION" --no-deps --no-binary mahotas -w dist
+
+      - name: Print SHA256 (pin in MAHOTAS_SHA256)
+        shell: pwsh
+        run: Get-FileHash dist\*.whl -Algorithm SHA256 | Format-List
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: mahotas-${{ matrix.python-version }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built wheels
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Print SHA256 for pinning
+        run: sha256sum dist/*.whl
+
+      - name: Publish wheels to release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: mahotas-wheels-v${{ inputs.mahotas_version }}
+          name: mahotas prebuilt wheels v${{ inputs.mahotas_version }}
+          body: |
+            Prebuilt mahotas ${{ inputs.mahotas_version }} wheels for Windows
+            Python versions not covered by PyPI (cp313/cp314). Consumed by the
+            BFS2 installer's `_preinstall_mahotas` step. Pin the SHA256s above
+            into `MAHOTAS_SHA256` in `install/bfs2_installer.py`.
+          files: dist/*.whl
+          fail_on_unmatched_files: true

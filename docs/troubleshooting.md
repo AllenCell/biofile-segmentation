@@ -100,6 +100,60 @@ xcode-select --install
 
 ---
 
+### "Microsoft Visual C++ 14.0 or greater is required" (Windows, Python 3.13 / 3.14)
+
+**Symptom:**
+```text
+error: Microsoft Visual C++ 14.0 or greater is required.
+hint: ... `mahotas` was included because `cp-measure` depends on `mahotas`
+```
+
+> **Note:** This error typically appears only with **manual** or **conda** installs.
+> The **standalone installer** (recommended) pre-installs prebuilt `mahotas` wheels for
+> Python 3.13/3.14 automatically, so it avoids this entirely — reinstalling via the
+> standalone installer is an alternative to the steps below.
+
+On Python 3.13/3.14, `mahotas` (pulled in by `cp_measure`) has no prebuilt wheel and must
+be compiled from C source, which needs the MSVC compiler. It works on machines that already
+have the C++ Build Tools and fails on machines that don't.
+
+**If you already installed the Build Tools and it STILL fails**, work through these in order —
+each is a real, separate cause:
+
+1. **The C++ workload wasn't actually selected.** Running the Build Tools bootstrapper
+   installs nothing by default. Re-open the **Visual Studio Installer**, click **Modify**, and
+   confirm **"Desktop development with C++"** is checked (it must include **MSVC v14.x build
+   tools** and a **Windows 10/11 SDK**). The standalone C++ compiler alone is not enough
+   without the SDK.
+
+2. **Restart the terminal (or reboot).** `setuptools`/`distutils` locates the compiler via
+   `vswhere.exe`. A shell opened before the install won't see it. Close every terminal — and
+   any running installer — and start fresh. A reboot guarantees registration.
+
+3. **Clear the uv build cache.** uv caches build state under the project's `.uv-cache\`
+   (you'll see paths like `.uv-cache\builds-v0\.tmpXXXX` in the error). A reinstall can reuse
+   that stale state and refuse to rebuild. Clear it before retrying:
+   ```powershell
+   # From the BFS install directory
+   uv cache clean
+   # If the installer used a project-local cache, also remove it:
+   rmdir /s /q .uv-cache
+   ```
+   Then run the installer / install script again.
+
+4. **Verify the compiler is visible to Python:**
+   ```powershell
+   # Lists installed VS/Build Tools instances (should show your install)
+   & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -products * -property displayName
+   ```
+   If this prints nothing, the toolchain isn't installed where setuptools expects — reinstall
+   the Build Tools.
+
+**Quickest workaround:** install BFS2 with **Python 3.12**, which has prebuilt wheels for these
+dependencies and needs no compiler at all.
+
+---
+
 ## Environment Issues
 
 ### Wrong Environment Activated

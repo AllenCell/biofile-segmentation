@@ -8,6 +8,7 @@ Covers:
 
 from __future__ import annotations
 
+import io
 import subprocess
 import sys
 import textwrap
@@ -1539,3 +1540,131 @@ class TestValidateVenvPython:
                 installer._validate_venv_python(tmp_path)
         self._assert_probe_invocation(mock_run, installer._venv_python(tmp_path))
         assert "(no output)" in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
+# _preinstall_mahotas tests — cp_measure pulls in mahotas, which has no
+# cp313/cp314 win_amd64 wheel on PyPI. The installer pre-installs a prebuilt
+# wheel so Windows workstations don't need the MSVC C++ Build Tools. Unlike the
+# fork pre-installs, an unpinned SHA degrades gracefully (lets uv source-build)
+# instead of hard-failing.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallMahotas:
+    """Test the mahotas prebuilt-wheel pre-install path."""
+
+    def test_preinstall_mahotas_skips_when_platform_unsupported(self, tmp_path):
+        """Non-Windows-x86_64 platforms return without touching the interpreter."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor") as mock_detect,
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)
+        mock_detect.assert_not_called()
+
+    def test_preinstall_mahotas_skips_when_minor_has_wheels(self, tmp_path):
+        """Python 3.12 (upstream wheels exist) skips the pre-install entirely."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.12"),
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)
+        assert not any("Pre-installing mahotas" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_mahotas_unpinned_sha_logs_and_falls_through(self, tmp_path):
+        """Unpinned SHA does NOT raise — it logs and lets uv source-build."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(inst_mod, "MAHOTAS_SHA256", {"cp313": {"win_amd64": ""}}),
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)  # must not raise
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("No prebuilt mahotas cp313 wheel pinned" in m for m in log_messages)
+
+    def test_preinstall_mahotas_installs_when_sha_matches(self, tmp_path):
+        """Supported platform installs the wheel when the pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-mahotas-wheel"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "MAHOTAS_SHA256", {"cp314": {"win_amd64": expected_sha}}),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)
+
+        install_cmd = mock_run.call_args[0][0]
+        assert install_cmd[:3] == ["uv", "pip", "install"]
+        assert install_cmd[-1].endswith("mahotas-1.4.18-cp314-cp314-win_amd64.whl")
+
+    def test_preinstall_mahotas_freethreaded_uses_cp314t_wheel(self, tmp_path):
+        """3.14t resolves to the cp314-cp314t free-threaded wheel filename."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-mahotas-ft-wheel"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "MAHOTAS_SHA256", {"cp314t": {"win_amd64": expected_sha}}),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)
+
+        install_cmd = mock_run.call_args[0][0]
+        assert install_cmd[-1].endswith("mahotas-1.4.18-cp314-cp314t-win_amd64.whl")
+
+    def test_preinstall_mahotas_raises_on_sha_mismatch(self, tmp_path):
+        """A downloaded wheel whose SHA doesn't match the pin is rejected."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(inst_mod, "MAHOTAS_SHA256", {"cp313": {"win_amd64": "deadbeef" * 8}}),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(b"tampered-wheel")),
+            pytest.raises(RuntimeError, match="mahotas cp313 wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)
