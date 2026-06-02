@@ -215,6 +215,72 @@ def _on_input_mode_change():
         st.session_state["raw_path_input"] = ""
 
 
+def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
+    """Expand a skeleton paths CSV (one row per file) into one row per scene.
+
+    Matches the shape produced by ``render_single_file_mode`` and the CLI's
+    ``filelist_generator._expand_single_file`` so the file table, crop UI, and
+    downstream pipeline all see the per-scene contract. No-op if every row
+    already has a populated ``scene_index`` (i.e. the CSV is already expanded).
+    """
+    if df is None or len(df) == 0:
+        return df
+    if "scene_index" in df.columns and df["scene_index"].notna().all():
+        return df
+
+    nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
+    expanded: list[dict] = []
+    for _, row in df.iterrows():
+        file_path = str(row.get("path", "") or "").strip()
+        if not file_path:
+            continue
+
+        meta = None
+        if is_url_path(file_path) or safe_path_exists(file_path):
+            try:
+                meta = get_cached_metadata(file_path, nd2_mode)
+            except Exception:
+                meta = None
+
+        if meta:
+            num_scenes = int(meta.get("num_scenes", 1) or 1)
+            scene_names = meta.get("scene_names") or [f"Scene {i}" for i in range(num_scenes)]
+            estimated_well_ids = meta.get("estimated_well_ids") or []
+        else:
+            num_scenes = 1
+            scene_names = ["Scene 0"]
+            estimated_well_ids = []
+
+        file_selected = bool(row.get("selected", True)) if pd.notna(row.get("selected", True)) else True
+        valid_flag = bool(row.get("valid", True)) if pd.notna(row.get("valid", True)) else True
+        for scene_idx in range(num_scenes):
+            scene_name = scene_names[scene_idx] if scene_idx < len(scene_names) else f"Scene {scene_idx}"
+            well_id = estimated_well_ids[scene_idx] if scene_idx < len(estimated_well_ids) else None
+            expanded.append(
+                {
+                    "path": file_path,
+                    "br_path": row.get("br_path", "") if "br_path" in df.columns else "",
+                    "scene_index": scene_idx,
+                    "valid": valid_flag,
+                    "selected": file_selected,
+                    "scenes": _scene_display_label(scene_name, well_id),
+                    "tp_start": row.get("tp_start", "") if "tp_start" in df.columns else "",
+                    "tp_end": row.get("tp_end", "") if "tp_end" in df.columns else "",
+                    "channels": row.get("channels", "") if "channels" in df.columns else "",
+                    "crop_z_min": pd.NA,
+                    "crop_z_max": pd.NA,
+                    "crop_y_min": pd.NA,
+                    "crop_y_max": pd.NA,
+                    "crop_x_min": pd.NA,
+                    "crop_x_max": pd.NA,
+                }
+            )
+
+    if not expanded:
+        return df
+    return pd.DataFrame(expanded)
+
+
 def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = False) -> bool:
     """Load a saved file-list CSV into the current Streamlit dataset state."""
     try:
@@ -247,6 +313,23 @@ def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = Fals
             df[bool_col] = coerce_bool_series(df[bool_col])
     if "valid" not in df.columns:
         df["valid"] = df["path"].apply(lambda p: is_url_path(str(p)) or safe_path_exists(str(p)))
+
+    # Skeleton CSVs (one row per file, no scene_index) must be expanded into
+    # one row per scene before the rest of the pipeline sees them. Already-
+    # expanded CSVs (with populated scene_index) are passed through unchanged.
+    needs_expansion = "scene_index" not in df.columns or df["scene_index"].isna().any()
+    if needs_expansion:
+        with st.spinner(f"Enumerating scenes for {len(df)} file(s)..."):
+            expanded_df = _expand_paths_to_per_scene_rows(df)
+        if expanded_df is not df:
+            df = expanded_df
+            # Persist the expanded schema (scene_index + crop columns) even
+            # when row count is unchanged — otherwise the on-disk CSV stays
+            # in skeleton form and re-expands on every reload.
+            try:
+                df.to_csv(csv_path, index=False)
+            except Exception:
+                pass
 
     previous_csv = get_state("csv_filepath")
     if previous_csv != str(csv_path):
@@ -1359,7 +1442,12 @@ def normalize_to_8bit(img: np.ndarray, modal_stretch: bool = False) -> np.ndarra
 
 
 def scan_directory_for_files(directory: str) -> pd.DataFrame:
-    """Scan directory for supported microscopy files."""
+    """Scan directory for supported microscopy files.
+
+    Produces one row per scene (not per file) so multi-scene ND2/CZI files
+    get fully enumerated up front — matching the contract that downstream
+    pipeline stages and the file table both expect.
+    """
     supported_extensions = {".nd2", ".czi", ".tif", ".tiff", ".ome.tif", ".ome.tiff"}
     files = []
     dir_path = Path(directory)
@@ -1380,7 +1468,8 @@ def scan_directory_for_files(directory: str) -> pd.DataFrame:
                 "br_path": "",
             }
         )
-    return pd.DataFrame(data)
+    skeleton = pd.DataFrame(data)
+    return _expand_paths_to_per_scene_rows(skeleton)
 
 
 def render_load_data_page():
