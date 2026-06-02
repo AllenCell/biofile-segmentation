@@ -338,6 +338,75 @@ def _collect_input_images_headless(project_root: Path) -> dict[str, Path]:
     return images
 
 
+def _merge_fragments_worker(
+    in_path_str: str,
+    out_path_str: str,
+    params: dict,
+    audit_csv: bool,
+    gpu_device_id: int | None,
+    output_dtype: str = "",
+    compression: str = "",
+    compression_level: int = 3,
+) -> tuple[str, dict, float, int | None, str | None]:
+    """Module-level worker for parallel merge-fragments execution.
+
+    Lives at module scope so ``ProcessPoolExecutor`` can pickle it. When
+    ``gpu_device_id`` is non-None and ``params['use_gpu']`` is True, the
+    CuPy work is scoped to that device via ``cp.cuda.Device(N)`` so each
+    process pins itself to its assigned GPU regardless of the default
+    device order. ``output_dtype`` is a numpy dtype string ("uint16",
+    "uint32", ...); empty preserves the input dtype (merging only ever
+    reduces the label count, so an in-range input dtype always survives).
+    ``compression`` is a tifffile codec name ("zstd", "zlib", "lzw") or
+    empty for uncompressed; ``compression_level`` only applies to codecs
+    that accept a level (zstd, zlib). Returns ``(in_path_str, audit_dict,
+    elapsed_seconds, gpu_device_id, error_or_none)``.
+    """
+    import csv
+
+    import numpy as np
+    import tifffile
+
+    from bfs2.segmentation.fragment_merge import merge_oversegmented_nuclei
+
+    in_p = Path(in_path_str)
+    out_p = Path(out_path_str)
+    t0 = time.perf_counter()
+    try:
+        masks = tifffile.imread(str(in_p))
+    except Exception as exc:
+        return in_path_str, {}, 0.0, gpu_device_id, f"read failed: {exc}"
+
+    try:
+        if params.get("use_gpu") and gpu_device_id is not None:
+            import cupy as cp
+
+            with cp.cuda.Device(gpu_device_id):
+                merged, audit = merge_oversegmented_nuclei(masks, **params)
+        else:
+            merged, audit = merge_oversegmented_nuclei(masks, **params)
+    except Exception as exc:
+        return in_path_str, {}, 0.0, gpu_device_id, f"merge failed: {exc}"
+
+    try:
+        out_arr = merged if not output_dtype else merged.astype(np.dtype(output_dtype))
+        write_kwargs: dict[str, Any] = {}
+        if compression:
+            write_kwargs["compression"] = compression
+            if compression in ("zstd", "zlib", "deflate"):
+                write_kwargs["compressionargs"] = {"level": compression_level}
+        tifffile.imwrite(str(out_p), out_arr, **write_kwargs)
+    except Exception as exc:
+        return in_path_str, {}, 0.0, gpu_device_id, f"write failed: {exc}"
+    if audit_csv and audit.pairs:
+        audit_p = out_p.with_name(f"{out_p.stem}_audit.csv")
+        with audit_p.open("w", newline="") as fh:
+            writer = csv.DictWriter(fh, fieldnames=list(audit.pairs[0].keys()))
+            writer.writeheader()
+            writer.writerows(audit.pairs)
+    return in_path_str, audit.as_dict(), time.perf_counter() - t0, gpu_device_id, None
+
+
 class BFS2CLI:
     """
     BFS2 Analysis Pipeline CLI.
@@ -821,108 +890,310 @@ class BFS2CLI:
         output: str = "",
         relative_volume_pct: float = 0.30,
         contact_fraction_min: float = 0.20,
-        sphericity_min: float = 0.70,
-        sphericity_gain_min: float = 0.05,
+        sphericity_min: float = 0.60,
+        sphericity_gain_min: float = 0.02,
+        cross_contact_min: float = 0.40,
+        cross_contact_psi_max: float = 0.50,
+        cross_contact_psi_drop_max: float = 0.15,
+        cross_contact_vol_max_pct: float = 0.70,
+        min_volume_abs: int = 0,
+        min_volume_rel: float = 0.0,
+        audit_misses: bool = False,
         gpu: bool = True,
+        gpu_devices: str = "",
         audit_csv: bool = False,
         glob: str = "*.tif",
+        workers: int = 1,
+        suffix: str = "_merged",
+        output_dtype: str = "",
+        compression: str = "",
+        compression_level: int = 3,
     ) -> int:
         """
         Merge over-segmented nucleus fragments in saved mask TIFFs.
 
         Operates purely on label masks (no Cellpose, no raw image required).
-        Reads a TIFF or a directory of TIFFs and writes a merged copy
-        alongside each input (suffix ``_merged.tif``).
+        Reads a TIFF or a directory of TIFFs and writes merged copies.
+
+        Output layout:
+            * If ``--output`` is empty: writes ``<stem><suffix>.tif`` (default
+              ``<stem>_merged.tif``) alongside each input to avoid overwriting.
+            * If ``--output`` points to a directory: writes ``<original name>``
+              into that directory with **no suffix**, so downstream tooling
+              that expects the original filenames can be pointed at the new
+              folder unchanged. Pass ``--suffix _foo`` to override.
+            * If ``--output`` points to a single file (single-file input only):
+              writes to exactly that path.
 
         Args:
             input_path: Path to a single mask TIFF or a directory.
-            output: Optional output path. For a single-file input, the merged
-                TIFF is written here. For directory input, this is the output
-                directory; defaults to the input directory.
+            output: Optional output directory or file path. See "Output layout".
             relative_volume_pct: Rule A fragment volume cutoff as a fraction
                 of the per-timepoint median nucleus volume.
             contact_fraction_min: Minimum shared-face / smaller-surface ratio
-                to consider a pair for merging.
+                to consider a pair for Rules A and B.
             sphericity_min: Rule B floor on the merged shape's sphericity.
             sphericity_gain_min: Rule B minimum sphericity gain over the worst
                 input piece, to reject merges of clearly-distinct adjacent nuclei.
+            cross_contact_min: Rule C cross-section-fill override. For each
+                candidate pair, the stacking axis is the bbox axis the
+                labels are arranged along; the cross-section on the other
+                two axes is what their joint face would span if they were
+                stacked chunks of one object. Rule C fires when
+                ``shared / min(cs_a, cs_b) >= this``. Default 0.40 admits
+                genuine mid-metaphase trios (real-data range 0.42-0.56)
+                while still gating out tangent-disc neighbours; the
+                ``cross_contact_psi_max`` guard does the heavier lifting
+                for rejecting intact-sphere pairs.
+            cross_contact_psi_max: Rule C precondition: at least one piece
+                must have individual sphericity below this for Rule C to
+                fire. Metaphase halves are hemispherical (psi ~0.30-0.45);
+                finished interphase nuclei are individually spherical
+                (psi ~0.55-0.65). Default 0.50 is the key discriminator
+                that keeps Rule C from over-merging adjacent intact
+                nuclei.
+            cross_contact_psi_drop_max: Rule C merge-quality ceiling:
+                ``psi_merged >= max(psi_a, psi_b) - this``. Default 0.15
+                accommodates elongated fragment trios where reuniting the
+                pieces yields a longer (less spherical) shape than each
+                short individual piece — the ``cross_contact_psi_max``
+                guard already screens out intact-sphere neighbours so
+                this lever can be permissive.
+            cross_contact_vol_max_pct: Rule C fragment-volume ceiling.
+                ``max(vol_a, vol_b)`` must be below ``this * median_vol``
+                for Rule C to fire. Default 0.70 — real fragments are
+                by definition smaller than a typical nucleus, so if
+                both pieces are at-or-above median size, treat them as
+                distinct intact nuclei whose contact face merely looks
+                stacked. Catches the borderline-psi case where each
+                piece's individual sphericity is too close to
+                ``cross_contact_psi_max`` to discriminate alone (e.g.,
+                pressed-together full nuclei with min(psi) ~0.495).
+            min_volume_abs: Post-merge absolute volume floor in voxels.
+                Labels whose final (post-merge) volume is below this are
+                removed from the output mask (set to background). Default
+                0 disables the filter. Combined with ``min_volume_rel``
+                via OR — a label is removed if it fails *either* check.
+                Useful when you want to drop debris below a known
+                hardware cutoff (e.g., the smallest object Cellpose can
+                reliably segment).
+            min_volume_rel: Post-merge relative volume floor as a fraction
+                of the post-merge median nucleus volume. Labels below
+                ``this * median_post_merge`` are removed. Default 0.0
+                disables the filter. Typical apoptotic-debris cleanup
+                values: 0.10-0.20 (strip pieces under 10-20 % of a
+                typical nucleus). The median is recomputed *after* the
+                merging step so reunited fragments contribute their
+                final size, not the pre-merge pieces. Each removed
+                label appears in the audit CSV as a ``rule="filtered"``
+                row with ``a = label_id`` and ``vol_a = removed_volume``
+                so you can see exactly which labels were dropped.
+            audit_misses: When set with ``--audit-csv``, also record pairs
+                that passed ``cross_contact_min`` but were rejected by the
+                sphericity guards, tagged with ``rule="C-miss"``. Lets
+                you see which threshold to nudge for borderline metaphases
+                (filter the audit CSV by ``rule == "C-miss"`` and inspect
+                ``psi_a``/``psi_b``/``psi_merged``/``cross_contact``).
+                No effect on the merged output mask.
             gpu: Use CuPy when available.
-            audit_csv: Also write ``<stem>_merge_audit.csv`` with per-pair rows.
+            gpu_devices: Comma-separated CUDA device IDs to round-robin tasks
+                across (e.g. ``"0,1"`` for two physical GPUs). Each worker
+                process pins its CuPy work to its assigned device via
+                ``cp.cuda.Device(N)`` so VRAM stays partitioned per GPU.
+                Empty (the default) uses CuPy's current default device for
+                every worker. Combine with ``--workers N`` to control
+                concurrency; the user is expected to monitor VRAM and
+                tune ``--workers`` against the available headroom per GPU.
+            audit_csv: Also write ``<output stem>_audit.csv`` with per-pair rows.
             glob: Glob pattern for directory inputs (default ``*.tif``).
+            workers: Parallel worker processes for directory inputs. Each
+                worker processes one timepoint at a time in its own process.
+                With ``--gpu-devices "0,1"`` and ``--workers 4`` you get
+                two concurrent jobs per GPU; with ``--workers 2`` one per
+                GPU. CuPy initialises once per worker process, so workers
+                are reused across many timepoints.
+            suffix: Filename suffix applied when writing alongside the input
+                (i.e. when ``--output`` is empty). Set to ``""`` together with
+                ``--output`` to write to a separate directory with original
+                names; the ``output`` directory mode already drops the suffix.
+            output_dtype: Numpy dtype string for the written TIFF (e.g.
+                ``"uint16"`` or ``"uint32"``). Default empty preserves the
+                input dtype -- merging only reduces the label count so
+                whatever dtype held the input still holds the output.
+            compression: tifffile codec name for the output TIFF. Empty
+                (default) writes uncompressed. ``"zstd"`` is recommended
+                for label masks -- runs of repeated label IDs compress
+                near-best-case for zstd, typically yielding ~30-50 %
+                of uncompressed size at level 3 with sub-second cost.
+                Other accepted values: ``"zlib"``, ``"deflate"``,
+                ``"lzw"``. CPU compression only; for GPU compression
+                use the OME-Zarr postprocessing path which has nvcomp
+                wired in natively.
+            compression_level: Codec level when ``compression`` is set
+                and the codec accepts levels (zstd, zlib, deflate).
+                Default 3 matches the rest of the codebase. zstd range
+                1-22; zlib range 1-9. Ignored for codecs without level
+                control (e.g. lzw).
 
         Returns:
             Exit code (0 success, 1 failure).
         """
-        import csv
-
-        import numpy as np
-        import tifffile
-
-        from bfs2.segmentation.fragment_merge import merge_oversegmented_nuclei
+        from concurrent.futures import ProcessPoolExecutor, as_completed
 
         src = Path(input_path)
         if not src.exists():
             print(f"Error: input_path does not exist: {src}", file=sys.stderr)
             return 1
 
+        # Resolve output layout. A directory output drops the suffix so
+        # downstream tools can be pointed at the new folder unchanged.
+        out_dir: Path | None = None
+        single_file_out: Path | None = None
+        if output:
+            out_path_arg = Path(output)
+            # Treat as a directory if it exists as one or if input is a dir.
+            if out_path_arg.is_dir() or src.is_dir() or output.endswith(("/", "\\")):
+                out_dir = out_path_arg
+                out_dir.mkdir(parents=True, exist_ok=True)
+            else:
+                single_file_out = out_path_arg
+                single_file_out.parent.mkdir(parents=True, exist_ok=True)
+
+        def _resolve_out(in_path: Path) -> Path:
+            if single_file_out is not None:
+                return single_file_out
+            if out_dir is not None:
+                # Directory output: keep original filename, no suffix.
+                return out_dir / in_path.name
+            # In-place output: append suffix to avoid overwriting the input.
+            return in_path.with_name(f"{in_path.stem}{suffix}{in_path.suffix}")
+
         if src.is_dir():
-            inputs = sorted(p for p in src.glob(glob) if p.is_file() and not p.stem.endswith("_merged"))
+            # Skip prior outputs so reruns don't produce *_merged_merged.tif
+            # (only relevant for the in-place suffix mode; harmless otherwise
+            # because directory-output mode writes to a different folder).
+            inputs = sorted(p for p in src.glob(glob) if p.is_file() and not (suffix and p.stem.endswith(suffix)))
             if not inputs:
                 print(f"Error: no files matching '{glob}' under {src}", file=sys.stderr)
                 return 1
-            out_dir = Path(output) if output else src
-            out_dir.mkdir(parents=True, exist_ok=True)
-            pairs = [(p, out_dir / f"{p.stem}_merged.tif") for p in inputs]
+            pairs = [(p, _resolve_out(p)) for p in inputs]
         else:
-            out_path = Path(output) if output else src.with_name(f"{src.stem}_merged.tif")
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            pairs = [(src, out_path)]
+            pairs = [(src, _resolve_out(src))]
+
+        # Guard: don't silently overwrite the input when an empty suffix +
+        # in-place output would map output == input.
+        for in_path, out_path in pairs:
+            if out_path.resolve() == in_path.resolve():
+                print(
+                    f"Error: refusing to overwrite input {in_path}; pass --output "
+                    "to write to a separate directory or set --suffix to a "
+                    "non-empty value",
+                    file=sys.stderr,
+                )
+                return 1
+
+        params = {
+            "relative_volume_pct": relative_volume_pct,
+            "contact_fraction_min": contact_fraction_min,
+            "sphericity_min": sphericity_min,
+            "sphericity_gain_min": sphericity_gain_min,
+            "cross_contact_min": cross_contact_min,
+            "cross_contact_psi_max": cross_contact_psi_max,
+            "cross_contact_psi_drop_max": cross_contact_psi_drop_max,
+            "cross_contact_vol_max_pct": cross_contact_vol_max_pct,
+            "min_volume_abs": min_volume_abs,
+            "min_volume_rel": min_volume_rel,
+            "audit_misses": audit_misses,
+            "use_gpu": gpu,
+        }
+
+        device_ids: list[int] = []
+        if gpu and gpu_devices != "":
+            # Fire coerces ``--gpu-devices 1`` to int and ``--gpu-devices 0,1``
+            # (CMD strips quotes) to a tuple, so accept int/tuple/list/str
+            # uniformly by flattening to a comma-separated string first.
+            if isinstance(gpu_devices, (tuple, list)):
+                normalized = ",".join(str(x) for x in gpu_devices)
+            else:
+                normalized = str(gpu_devices)
+            try:
+                device_ids = [int(tok.strip()) for tok in normalized.split(",") if tok.strip() != ""]
+            except ValueError:
+                print(
+                    f"Error: --gpu-devices must be a comma-separated list of ints, got {gpu_devices!r}",
+                    file=sys.stderr,
+                )
+                return 1
+
+        def _device_for(task_index: int) -> int | None:
+            if not device_ids:
+                return None
+            return device_ids[task_index % len(device_ids)]
+
+        def _log(name: str, info: dict, elapsed: float, device_id: int | None) -> None:
+            dev_tag = f" gpu={device_id}" if device_id is not None else ""
+            print(
+                f"[merge-fragments] {name}:{dev_tag} "
+                f"labels_in={info.get('labels_in', 0)} "
+                f"ruleA={info.get('rule_a_merges', 0)} "
+                f"ruleB={info.get('rule_b_merges', 0)} "
+                f"ruleC={info.get('rule_c_merges', 0)} "
+                f"filtered={info.get('labels_filtered', 0)} "
+                f"labels_out={info.get('labels_out', 0)} "
+                f"median_vol={info.get('median_volume', 0.0):.0f} "
+                f"elapsed={elapsed:.1f}s"
+            )
+
+        if device_ids:
+            print(
+                f"[merge-fragments] GPU round-robin across devices {device_ids} "
+                f"with {workers} worker process(es); monitor VRAM and adjust "
+                "--workers if you see OOM.",
+            )
 
         failures = 0
-        for in_path, out_path in pairs:
-            t0 = time.perf_counter()
-            try:
-                masks = tifffile.imread(str(in_path))
-            except Exception as exc:
-                print(f"[merge-fragments] {in_path.name}: read failed: {exc}", file=sys.stderr)
-                failures += 1
-                continue
-
-            try:
-                merged, audit = merge_oversegmented_nuclei(
-                    masks,
-                    relative_volume_pct=relative_volume_pct,
-                    contact_fraction_min=contact_fraction_min,
-                    sphericity_min=sphericity_min,
-                    sphericity_gain_min=sphericity_gain_min,
-                    use_gpu=gpu,
+        if workers <= 1 or len(pairs) <= 1:
+            for idx, (in_path, out_path) in enumerate(pairs):
+                device_id = _device_for(idx)
+                _, info, elapsed, dev, err = _merge_fragments_worker(
+                    str(in_path),
+                    str(out_path),
+                    params,
+                    audit_csv,
+                    device_id,
+                    output_dtype,
+                    compression,
+                    compression_level,
                 )
-            except Exception as exc:
-                print(f"[merge-fragments] {in_path.name}: merge failed: {exc}", file=sys.stderr)
-                failures += 1
-                continue
-
-            try:
-                tifffile.imwrite(str(out_path), merged.astype(np.uint32))
-            except Exception as exc:
-                print(f"[merge-fragments] {in_path.name}: write failed: {exc}", file=sys.stderr)
-                failures += 1
-                continue
-
-            if audit_csv and audit.pairs:
-                audit_path = out_path.with_name(f"{out_path.stem}_audit.csv")
-                with audit_path.open("w", newline="") as fh:
-                    writer = csv.DictWriter(fh, fieldnames=list(audit.pairs[0].keys()))
-                    writer.writeheader()
-                    writer.writerows(audit.pairs)
-
-            elapsed = time.perf_counter() - t0
-            print(
-                f"[merge-fragments] {in_path.name}: "
-                f"labels_in={audit.labels_in} ruleA={audit.rule_a_merges} "
-                f"ruleB={audit.rule_b_merges} labels_out={audit.labels_out} "
-                f"median_vol={audit.median_volume:.0f} elapsed={elapsed:.1f}s"
-            )
+                if err:
+                    print(f"[merge-fragments] {in_path.name}: {err}", file=sys.stderr)
+                    failures += 1
+                    continue
+                _log(in_path.name, info, elapsed, dev)
+        else:
+            with ProcessPoolExecutor(max_workers=workers) as ex:
+                futures = [
+                    ex.submit(
+                        _merge_fragments_worker,
+                        str(p[0]),
+                        str(p[1]),
+                        params,
+                        audit_csv,
+                        _device_for(idx),
+                        output_dtype,
+                        compression,
+                        compression_level,
+                    )
+                    for idx, p in enumerate(pairs)
+                ]
+                for fut in as_completed(futures):
+                    in_path_str, info, elapsed, dev, err = fut.result()
+                    name = Path(in_path_str).name
+                    if err:
+                        print(f"[merge-fragments] {name}: {err}", file=sys.stderr)
+                        failures += 1
+                        continue
+                    _log(name, info, elapsed, dev)
 
         return 0 if failures == 0 else 1
 
