@@ -5,6 +5,48 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.14.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.13.0...v2.14.0) (2026-05-19)
+
+
+### Added
+
+* add folder-of-TIFs input support with layout detection and voxel-size discovery ([#282](https://github.com/AllenCell/biofile-segmentation/issues/282)) ([0845bef](https://github.com/AllenCell/biofile-segmentation/commit/0845bef10c1cbe0b7b5bcc1eaca9c298a81b54cd))
+* add pipeline_run_plugins parameter to enable custom analyses ([#281](https://github.com/AllenCell/biofile-segmentation/issues/281)) ([ac89f92](https://github.com/AllenCell/biofile-segmentation/commit/ac89f92857048a2e318b5480bb94007a95e56cf7))
+* **install:** add aicspylibczi cp314 fork wheel pre-install for Python 3.14 ([#280](https://github.com/AllenCell/biofile-segmentation/issues/280)) ([563486f](https://github.com/AllenCell/biofile-segmentation/commit/563486f36d7c53610477c4ad8a73d9d777d03370))
+* **install:** migrate pylibCZIrw to v6.0.1+py314 release and add cp314t pre-install ([51767da](https://github.com/AllenCell/biofile-segmentation/commit/51767da5030d44a5190a9f146b6d69162a535838))
+* **install:** pre-install aicspylibczi cp314t free-threaded wheels ([#286](https://github.com/AllenCell/biofile-segmentation/issues/286)) ([8c5ce17](https://github.com/AllenCell/biofile-segmentation/commit/8c5ce1797e7075c3aacfccb4e3b844d697f96c59))
+
+
+### Fixed
+
+* **features:** fall back to tempdir when home path is unusable for CuPy cache ([#284](https://github.com/AllenCell/biofile-segmentation/issues/284)) ([e3ba1d2](https://github.com/AllenCell/biofile-segmentation/commit/e3ba1d2205f6724582362bde9f2dcd3f7b2e7f75))
+* **features:** point CuPy kernel cache at writable per-user path ([#272](https://github.com/AllenCell/biofile-segmentation/issues/272)) ([8b08316](https://github.com/AllenCell/biofile-segmentation/commit/8b08316f41f2c20d8566af290d5c9eb3782c8898))
+* **install:** gate Windows fork-wheel install on venv interpreter arch ([32c6d1f](https://github.com/AllenCell/biofile-segmentation/commit/32c6d1ff4a21b0915d0e5ad482c794115758cdd3))
+* **install:** install pytorch via pip inside conda env; add cu130 fallback YAML ([#278](https://github.com/AllenCell/biofile-segmentation/issues/278)) ([1213b06](https://github.com/AllenCell/biofile-segmentation/commit/1213b0663c597bf034d9a445806adcc3ecfaee74))
+* **preprocessing:** default crop_percentage to 115 for new projects ([#288](https://github.com/AllenCell/biofile-segmentation/issues/288)) ([8c600c0](https://github.com/AllenCell/biofile-segmentation/commit/8c600c00a043e9d031a751d2151a03536ec2a0b3))
+* **sync:** order batch syncs by merged-at, not PR number ([#285](https://github.com/AllenCell/biofile-segmentation/issues/285)) ([603acd4](https://github.com/AllenCell/biofile-segmentation/commit/603acd4cf9db1c0ef56bc14d3aba9d50ca9f4fa4))
+* **ui:** expand multi-scene files into per-scene rows in CSV-of-paths mode ([#283](https://github.com/AllenCell/biofile-segmentation/issues/283)) ([f29e1a3](https://github.com/AllenCell/biofile-segmentation/commit/f29e1a3015b8294c87d6e969bb3a2135f1cd510c))
+
+
+### Performance
+
+* **features:** fix multi-minute stall in neighbors at large 'Expand by pixels' distance ([#276](https://github.com/AllenCell/biofile-segmentation/issues/276)) ([90bfa4a](https://github.com/AllenCell/biofile-segmentation/commit/90bfa4a4121c5770f0ae0b82fa0ee279d2dc3017))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([d56f9ba](https://github.com/AllenCell/biofile-segmentation/commit/d56f9ba8d7a81ec3d6ec694a3e26f4dac2047799))
+* **workflows:** regenerate HTML [skip ci] ([321d0aa](https://github.com/AllenCell/biofile-segmentation/commit/321d0aad0b0a78cc63a76ad7f12286b148114d1c))
+* **workflows:** regenerate HTML [skip ci] ([de367b9](https://github.com/AllenCell/biofile-segmentation/commit/de367b9fb810f22dc2d086a1971dbc0d94f74e01))
+* **workflows:** restructure 3D spheroid guide + add lightbox image viewer ([#290](https://github.com/AllenCell/biofile-segmentation/issues/290)) ([722105c](https://github.com/AllenCell/biofile-segmentation/commit/722105cbb4e5fcf07a322dc212c6a6d071facd3d))
+* **workflows:** spheroid recipe walkthrough + 4K-fluid layout ([#289](https://github.com/AllenCell/biofile-segmentation/issues/289)) ([19d0ab3](https://github.com/AllenCell/biofile-segmentation/commit/19d0ab374340e128581f24f1e69b12d225349d14))
+
+
+### Maintenance
+
+* **deps:** drop CUDA 12 and Python 3.12 from supported matrix; CUDA 13.x / R570+ driver required going forward ([#275](https://github.com/AllenCell/biofile-segmentation/issues/275)) ([136b9fc](https://github.com/AllenCell/biofile-segmentation/commit/136b9fcce97e5ed38b81b5f9271331a0ee2f65f4))
+* **deps,config:** bump Python min to 3.13, fill in 9 missing segment param descriptions, add `scripts/gen_param_docs.py` + pre-commit drift guard ([#279](https://github.com/AllenCell/biofile-segmentation/issues/279)) ([9befe52](https://github.com/AllenCell/biofile-segmentation/commit/9befe52a34e392d44479cbdeaf13462f24b77487))
+
 ## [2.13.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.12.0...v2.13.0) (2026-05-15)
 
 
