@@ -22,11 +22,11 @@ Run one stage at a time, debug an intermediate output, or pick up after a failur
 ## The stage chain
 
 ```text
-raw file ──> preprocess ──> segment ──> features ──> classify ──> track ──> postprocess
-              │              │            │            │           │           │
-              v              v            v            v           v           v
-        preprocessed/  segmented/    features/   classification/ tracked/   ZarrOut/
-                                                                            manifests/
+raw file ──> preprocess ──> segment ──> features ──> classify ──> track ──> plugins ──> postprocess
+              │              │            │            │           │           │           │
+              v              v            v            v           v           v           v
+        preprocessed/  segmented/    features/   classification/ tracked/   plugin_output/ ZarrOut/
+                                                                                          manifests/
 ```
 
 Each stage's output directory is the next stage's input directory. The CSV remembers the stage outputs so you can resume by skipping completed stages.
@@ -42,6 +42,7 @@ Each stage's output directory is the next stage's input directory. The CSV remem
 | Features | `bfs features` | `segmented/...` + raw channels | `features/` |
 | Classify | `bfs classify` | `features/` | `classification/` |
 | Track | `bfs track` | `segmented/Raw_Crop_3d_flows/` | `tracked/` |
+| Plugins | `bfs pipeline --stages plugins` | stage outputs in the project root | `plugin_output/<plugin_id>/` |
 | Postprocess | `bfs postprocess` | the project root | `ZarrOut/`, `manifests/` |
 
 ---
@@ -114,7 +115,17 @@ Each stage's output directory is the next stage's input directory. The CSV remem
           --output-dir /path/to/project
         ```
 
-    6. **Postprocess the whole project.** Convert outputs to OME-Zarr and write final manifests:
+    6. **Run plugins.** Plugins are not a standalone subcommand; run them as a stage of `bfs pipeline`. The plugins to run come from the `plugin_selected` row of the CSV (comma-separated for multiple). See [Plugins](../PLUGINS.md) for authoring and configuration:
+
+        ```bash
+        bfs pipeline \
+          --params-csv /path/to/project/configs/processing_parameters.csv \
+          --input-path /data/experiment_001.nd2 \
+          --output-dir /path/to/project \
+          --stages plugins
+        ```
+
+    7. **Postprocess the whole project.** Convert outputs to OME-Zarr and write final manifests:
 
         ```bash
         bfs postprocess \
@@ -143,11 +154,11 @@ When `bfs batch` or `bfs pipeline` fails partway through, you do not need to sta
       --params-csv /path/to/project/configs/processing_parameters.csv \
       --input-path /data/experiment_001.nd2 \
       --output-dir /path/to/project \
-      --stages features,classify,track,postprocess \
+      --stages features,classify,track,plugins,postprocess \
       --gpu
     ```
 
-3. **For batch runs**, the same `--stages` filter works. If only some files failed at the features stage, you can either re-run `bfs batch` with `--stages features,classify,track,postprocess` (it will quickly skip already-done outputs) or build a smaller `file_list.csv` containing only the failed files.
+3. **For batch runs**, the same `--stages` filter works. If only some files failed at the features stage, you can either re-run `bfs batch` with `--stages features,classify,track,plugins,postprocess` (it will quickly skip already-done outputs) or build a smaller `file_list.csv` containing only the failed files.
 
 > **Note:** The pipeline does not currently auto-detect which stages already finished — you select the stages explicitly. The manifest tells you what to pick.
 
@@ -168,6 +179,7 @@ Each stage writes only its own output directory plus a stage entry in the per-fi
 | Features | Parquet/CSV in `features/` with one row per object per timepoint. |
 | Classify | Predictions parquet in `classification/`; column count matches expected classes. |
 | Track | Tracks parquet in `tracked/` with `track_id` column; `track_id.nunique()` looks reasonable. |
+| Plugins | Each selected plugin wrote a folder under `plugin_output/<plugin_id>/`; expected artifacts (CSV / TIFF / Zarr) are present and a plugin entry appears in the manifest. |
 | Postprocess | OME-Zarr opens in napari-ome-zarr; manifest yaml validates. |
 
 ---

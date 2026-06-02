@@ -52,7 +52,7 @@ project root
 :   The single output directory for one analysis. All stages read from and write into subdirectories of the project root. Pass it as `--output-dir` (CLI) or set it in the GUI sidebar.
 
 stage
-:   One of `preprocess`, `segment`, `features`, `classify`, `track`, `postprocess`. You can run all of them via `bfs pipeline` / `bfs batch`, or any subset via `--stages preprocess,segment` etc.
+:   One of `preprocess`, `segment`, `features`, `classify`, `track`, `plugins`, `postprocess`. You can run all of them via `bfs pipeline` / `bfs batch`, or any subset via `--stages preprocess,segment` etc.
 
 ---
 

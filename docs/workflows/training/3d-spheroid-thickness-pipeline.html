@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>3D spheroid thickness pipeline with VAST export</span>
-      <span class="version">v2.13.0</span>
+      <span class="version">v2.14.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · spheroid · plugin</div>
@@ -143,14 +143,13 @@ VAST network share for downstream analysis.
 <li><strong>Save Parameters</strong> and run the rest of the dataset via <code>bfs batch</code>.</li>
 </ol>
 <h2 id="cli-alternative">CLI alternative</h2>
-<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>docs/workflows/training/configs/3d-spheroid-thickness-pipeline.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--network-base<span class="w"> </span><span class="s1">&#39;\\vast.example.com\share\zarr_outputs&#39;</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--gpu
-</code></pre></div>
+<pre class="highlight"><code class="language-bash">bfs batch \
+  docs/workflows/training/configs/3d-spheroid-thickness-pipeline.csv \
+  /path/to/project/paths_csv/file_list.csv \
+  --output-dir /path/to/project \
+  --network-base '\\vast.example.com\share\zarr_outputs' \
+  --stages preprocess,segment,features,plugins,postprocess \
+  --gpu</code></pre>
 <p>The <code>--network-base</code> flag overrides the CSV's <code>post_network_base</code> for ad-hoc runs (e.g. when copying to a scratch share for one-off validation).</p>
 <h2 id="verification-checklist">Verification checklist</h2>
 <ul>
@@ -196,9 +195,9 @@ VAST network share for downstream analysis.
           </tr>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8019f4062e5c78f70c9d929d20c4ec02a43c453f">8019f40</a></td>
-            <td class="when">2026-05-10</td>
-            <td>feat(workflows): add 3D spheroid thickness training recipe + scaffolding docs (#235)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1ebcd17b8906ec5f8caa5cb2633fe93a05036928">1ebcd17</a></td>
+            <td class="when">2026-05-14</td>
+            <td>ci: bump googleapis/release-please-action from 4 to 5 (#248)</td>
           </tr>
           
         </tbody>

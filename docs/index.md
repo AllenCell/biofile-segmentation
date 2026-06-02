@@ -32,7 +32,8 @@ Raw Data
   -> [Features]
   -> [Classify]
   -> [Track]
-  -> [Postprocess / Plugins]
+  -> [Plugins]
+  -> [Postprocess]
 ```
 
 ## Recommended Workflow
@@ -50,7 +51,7 @@ bfs batch \
   /path/to/project/configs/processing_parameters.csv \
   /path/to/project/paths_csv/file_list.csv \
   --output-dir /path/to/project \
-  --stages preprocess,segment,features,classify,track,postprocess \
+  --stages preprocess,segment,features,classify,track,plugins,postprocess \
   --gpu
 ```
 
