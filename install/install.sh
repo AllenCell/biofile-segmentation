@@ -570,41 +570,52 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
 fi
 
 # Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
-# ships only cp39–cp313 wheels for 3.3.1. Populate the per-platform SHA256
-# values below once a fork cp314 wheel is published — until then, supported
-# cp314 installs fail fast here rather than falling through to a source build
-# (which needs a C++ toolchain + cmake). Remove this block once AICS publishes
-# cp314 on PyPI.
-if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
+# ships only cp39–cp313 wheels for 3.3.1. The derekthirstrup fork publishes
+# both cp314 and cp314t wheels in the same release — ABI tag is selected from
+# $ACTUAL_PY_MINOR. Remove this block once AICS publishes cp314/cp314t on PyPI.
+if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+    if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+        aicspylibczi_abi="cp314t"
+    else
+        aicspylibczi_abi="cp314"
+    fi
     aicspylibczi_expected_sha=""
     case "$(uname -s)-$(uname -m)" in
         Linux-x86_64)
             aicspylibczi_plat="manylinux_2_39_x86_64"
-            aicspylibczi_expected_sha="26dc47ff793c8dc3f11dcd399c74ffe0f50c30819eb5e46fe40671453e7a88cd"
+            if [ "$aicspylibczi_abi" = "cp314t" ]; then
+                aicspylibczi_expected_sha="cd628606f60c43da947f4d6c3e128442690a55882d6a5df3b848b86d8e4257ef"
+            else
+                aicspylibczi_expected_sha="26dc47ff793c8dc3f11dcd399c74ffe0f50c30819eb5e46fe40671453e7a88cd"
+            fi
             ;;
         Darwin-arm64)
             aicspylibczi_plat="macosx_11_0_arm64"
-            aicspylibczi_expected_sha="d4f83e1672cce1857590de763a02ecdab3a7db9e0097fe1b9755171181aa7164"
+            if [ "$aicspylibczi_abi" = "cp314t" ]; then
+                aicspylibczi_expected_sha="47bb47520472015f13928ae9103c01d2a7bacb05be46732fcc1a1d48f7cadd4c"
+            else
+                aicspylibczi_expected_sha="d4f83e1672cce1857590de763a02ecdab3a7db9e0097fe1b9755171181aa7164"
+            fi
             ;;
         *)
-            echo -e "${YELLOW}  Skipping aicspylibczi cp314 pre-install: no cp314 wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
+            echo -e "${YELLOW}  Skipping aicspylibczi ${aicspylibczi_abi} pre-install: no wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
             aicspylibczi_plat=""
             ;;
     esac
     if [ -n "$aicspylibczi_plat" ] && [ -z "$aicspylibczi_expected_sha" ]; then
-        echo -e "${RED}  ERROR: No SHA256 pinned for aicspylibczi cp314 / ${aicspylibczi_plat}.${NC}"
-        echo -e "${RED}    Build the cp314 wheel, publish it under${NC}"
+        echo -e "${RED}  ERROR: No SHA256 pinned for aicspylibczi ${aicspylibczi_abi} / ${aicspylibczi_plat}.${NC}"
+        echo -e "${RED}    Build the ${aicspylibczi_abi} wheel, publish it under${NC}"
         echo -e "${RED}    https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/${NC}"
         echo -e "${RED}    and set aicspylibczi_expected_sha in install.sh.${NC}"
         echo -e "${RED}    Refusing to fall back to a source build (needs C++ toolchain + cmake).${NC}"
         exit 1
     elif [ -n "$aicspylibczi_plat" ]; then
-        aicspylibczi_url="https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/aicspylibczi-3.3.1+py314.fork-cp314-cp314-${aicspylibczi_plat}.whl"
-        tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/aicspylibczi_cp314.XXXXXX.whl")
-        echo -e "${BLUE}  Pre-installing aicspylibczi 3.3.1+py314.fork (cp314 wheel from fork)...${NC}"
+        aicspylibczi_url="https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/aicspylibczi-3.3.1+py314.fork-cp314-${aicspylibczi_abi}-${aicspylibczi_plat}.whl"
+        tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/aicspylibczi_${aicspylibczi_abi}.XXXXXX.whl")
+        echo -e "${BLUE}  Pre-installing aicspylibczi 3.3.1+py314.fork (${aicspylibczi_abi} wheel from fork)...${NC}"
         if ! curl -sSfL "$aicspylibczi_url" -o "$tmp_wheel"; then
             rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: aicspylibczi cp314 wheel download failed (url: $aicspylibczi_url)${NC}"
+            echo -e "${RED}  ERROR: aicspylibczi ${aicspylibczi_abi} wheel download failed (url: $aicspylibczi_url)${NC}"
             exit 1
         fi
         if command -v sha256sum >/dev/null 2>&1; then
@@ -614,7 +625,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
         fi
         if [ "$actual_sha" != "$aicspylibczi_expected_sha" ]; then
             rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: aicspylibczi cp314 SHA256 mismatch — refusing to install.${NC}"
+            echo -e "${RED}  ERROR: aicspylibczi ${aicspylibczi_abi} SHA256 mismatch — refusing to install.${NC}"
             echo -e "${RED}    Expected: $aicspylibczi_expected_sha${NC}"
             echo -e "${RED}    Actual:   $actual_sha${NC}"
             exit 1
@@ -622,7 +633,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ]; then
         echo -e "${GREEN}  SHA256 verified${NC}"
         if ! uv pip install "$tmp_wheel"; then
             rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: aicspylibczi cp314 pre-install failed${NC}"
+            echo -e "${RED}  ERROR: aicspylibczi ${aicspylibczi_abi} pre-install failed${NC}"
             exit 1
         fi
         rm -f "$tmp_wheel"
