@@ -917,6 +917,7 @@ class BFS2Installer:
             raise RuntimeError(f"Failed to create venv: {result.stderr}")
 
         self._ensure_pip(venv_dir)
+        self._validate_venv_python(venv_dir)
 
     def _step_install_bfs2(self):
         bfs_dir = self.install_dir / "BFS"
@@ -1743,6 +1744,50 @@ class BFS2Installer:
         if result.returncode != 0:
             raise RuntimeError(f"Failed to install pip into virtualenv: {result.stderr}")
 
+    def _validate_venv_python(self, venv_dir: Path) -> None:
+        """Verify the venv interpreter can import critical stdlib C extensions.
+
+        uv-managed python-build-standalone builds — especially the brand-new
+        free-threaded 3.14t variant on Windows — occasionally ship with broken
+        or DLL-incomplete `.pyd` files. The failure surfaces as
+        `ImportError: DLL load failed while importing _socket` (or `_ssl`,
+        `_ctypes`) the first time anything subprocesses the venv's Python.
+        Without this check, that failure appears mid-install as a confusing
+        pip traceback after several fork wheels have already been installed.
+        Probing here makes the install fail at venv creation with a clear
+        message naming the broken interpreter and the remediation steps.
+
+        Either source of Python (uv-managed or the system-Python fallback at
+        `_find_system_python`) can be broken, so the remediation lists both
+        cases.
+        """
+        python = self._venv_python(venv_dir)
+        probe = "import socket, ssl, ctypes"
+        result = _run([python, "-c", probe], log_fn=lambda _msg: None)
+        if result.returncode == 0:
+            return
+
+        captured = (result.stdout or "").strip() or "(no output)"
+        raise RuntimeError(
+            "Virtualenv Python is broken — cannot import core stdlib modules "
+            "(socket / ssl / ctypes).\n"
+            f"Interpreter: {python}\n"
+            f"Requested version: {self.python_version}\n"
+            f"Probe output:\n{captured}\n\n"
+            "The selected interpreter (uv-managed or system Python) is "
+            "broken, not a BFS2 issue. Fixes, in order of preference:\n"
+            "  1. If using uv-managed Python, refresh it: "
+            f"`uv python uninstall {self.python_version}` "
+            f"&& `uv cache clean` && `uv python install {self.python_version}`, "
+            "then re-run the installer.\n"
+            f"  2. Re-run the installer with `--python {DEFAULT_PYTHON}` "
+            "(the default, stable interpreter).\n"
+            "  3. If using a system Python from python.org, reinstall it "
+            "(or install a fresh copy from https://www.python.org/downloads/) "
+            "— the installer's system-Python fallback will pick it up "
+            "automatically."
+        )
+
     def _pip_install_cmd(self, venv_dir: Path, *packages: str) -> list[str]:
         """Return a pip install command for the venv's Python."""
         return [self._venv_python(venv_dir), "-m", "pip", "install", *packages]
@@ -1786,6 +1831,8 @@ class BFS2Installer:
                     )
             else:
                 raise RuntimeError(f"Failed to create CP3 venv: {result.stderr}")
+
+        self._validate_venv_python(cp3_dir)
 
         # Install CP3 packages
         self.log("  Installing Cellpose 3 in CP3 environment...")

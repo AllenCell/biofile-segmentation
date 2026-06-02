@@ -8,6 +8,7 @@ Covers:
 
 from __future__ import annotations
 
+import subprocess
 import sys
 import textwrap
 from pathlib import Path
@@ -1428,3 +1429,81 @@ class TestBindPathEntry:
         deferred()
 
         entry.xview_moveto.assert_called_once_with(0)
+
+
+# ---------------------------------------------------------------------------
+# _validate_venv_python tests
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestValidateVenvPython:
+    """Test BFS2Installer._validate_venv_python catches broken interpreters."""
+
+    def _make_installer_with_version(self, python_version: str) -> inst_mod.BFS2Installer:
+        installer = _make_installer()
+        installer.python_version = python_version
+        installer.log = lambda _msg: None
+        return installer
+
+    @staticmethod
+    def _assert_probe_invocation(mock_run, expected_interpreter: str) -> None:
+        """Verify _validate_venv_python called _run with the documented probe contract.
+
+        Regressions that drop one of the imports or change the invocation
+        shape would otherwise slip past the outcome-only assertions.
+        """
+        mock_run.assert_called_once()
+        call = mock_run.call_args
+        assert call.args[0] == [expected_interpreter, "-c", "import socket, ssl, ctypes"]
+        # log_fn is passed as a keyword to silence streaming output; just
+        # verify it's wired up so the probe runs quietly.
+        assert "log_fn" in call.kwargs and callable(call.kwargs["log_fn"])
+
+    def test_validate_venv_python_returns_silently_when_probe_succeeds(self, tmp_path):
+        """Healthy interpreter (returncode 0) should pass with no exception."""
+        installer = self._make_installer_with_version("3.13")
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._validate_venv_python(tmp_path)
+        self._assert_probe_invocation(mock_run, installer._venv_python(tmp_path))
+
+    def test_validate_venv_python_raises_with_remediation_on_failure(self, tmp_path):
+        """Broken interpreter must raise RuntimeError naming the path and remediation."""
+        installer = self._make_installer_with_version("3.14t")
+        broken_stdout = (
+            "Traceback (most recent call last):\n"
+            '  File "<string>", line 1, in <module>\n'
+            '  File ".../socket.py", line 52, in <module>\n'
+            "    import _socket\n"
+            "ImportError: DLL load failed while importing _socket: "
+            "The specified module could not be found."
+        )
+        broken = subprocess.CompletedProcess(args=[], returncode=1, stdout=broken_stdout, stderr=broken_stdout)
+        with patch.object(inst_mod, "_run", return_value=broken) as mock_run:
+            with pytest.raises(RuntimeError) as excinfo:
+                installer._validate_venv_python(tmp_path)
+
+        expected_interpreter = installer._venv_python(tmp_path)
+        self._assert_probe_invocation(mock_run, expected_interpreter)
+
+        msg = str(excinfo.value)
+        assert "_socket" in msg
+        assert "3.14t" in msg
+        assert "uv python uninstall 3.14t" in msg
+        assert f"--python {inst_mod.DEFAULT_PYTHON}" in msg
+        assert "python.org" in msg
+        # CodeRabbit #307: remediation must acknowledge either uv-managed or
+        # system Python can be the broken interpreter.
+        assert "uv-managed or system Python" in msg
+        assert expected_interpreter in msg
+
+    def test_validate_venv_python_handles_empty_probe_output(self, tmp_path):
+        """Non-zero exit with no captured output should still raise with placeholder text."""
+        installer = self._make_installer_with_version("3.14t")
+        empty = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=empty) as mock_run:
+            with pytest.raises(RuntimeError) as excinfo:
+                installer._validate_venv_python(tmp_path)
+        self._assert_probe_invocation(mock_run, installer._venv_python(tmp_path))
+        assert "(no output)" in str(excinfo.value)
