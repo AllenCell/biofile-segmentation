@@ -36,6 +36,7 @@ from bfs2.utils.gpu_scheduler import (
 if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
+from bfs2.utils.path_utils import win_safe_path
 from bfs2.utils.timer import performance_timer
 
 from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
@@ -357,14 +358,6 @@ except ImportError:
             return False
 
 
-def _win_safe_path(p: Path) -> str:
-    """Return a string path with Windows extended-length prefix when needed."""
-    s = str(p)
-    if len(s) > 250 and not s.startswith("\\\\?\\") and os.name == "nt":
-        return f"\\\\?\\{os.path.abspath(s)}"
-    return s
-
-
 def _borrow_model_from_pool(
     model_cache: tuple | None,
     device_id: int | None,
@@ -504,7 +497,7 @@ def save_preprocess_crop(volume: np.ndarray, output_dir: Path, base_name: str, s
         # needs seekable output to write correct metadata headers. File handles can
         # corrupt ImageJ metadata for multi-channel (4D) TIFFs.
         # Only fall back to file handle for Windows long paths (>250 chars).
-        safe_path = _win_safe_path(output_path)
+        safe_path = win_safe_path(output_path)
         if safe_path != str(output_path):
             # Long path: must use file handle
             with open(safe_path, "wb") as fh:
@@ -546,7 +539,7 @@ def load_preprocess_crop(output_dir: Path, base_name: str, suffix: str = "") -> 
         logger.info(f"Looking for preprocessed crop: {input_path}")
 
         if input_path.exists():
-            safe_path = _win_safe_path(input_path)
+            safe_path = win_safe_path(input_path)
             with open(safe_path, "rb") as fh:
                 volume = tifffile.imread(fh)
             logger.info(f"Loaded preprocessed crop: {input_path} (shape={volume.shape}, dtype={volume.dtype})")
@@ -584,7 +577,7 @@ def save_segmentation_metadata(
         }
 
         metadata_path = preprocess_dir / f"{base_name}{suffix}_metadata.json"
-        safe_path = _win_safe_path(metadata_path)
+        safe_path = win_safe_path(metadata_path)
         with open(safe_path, "w") as f:
             f.write(json.dumps(metadata, indent=2))
         logger.info(f"Saved segmentation metadata: {metadata_path}")
@@ -599,7 +592,7 @@ def load_segmentation_metadata(output_dir: Path, base_name: str, suffix: str) ->
     """Load metadata JSON sidecar if it exists."""
     try:
         metadata_path = output_dir / "PreprocessCrops" / f"{base_name}{suffix}_metadata.json"
-        safe_path = _win_safe_path(metadata_path)
+        safe_path = win_safe_path(metadata_path)
         if metadata_path.exists():
             with open(safe_path) as f:
                 metadata = json.loads(f.read())
@@ -4577,7 +4570,7 @@ def save_segmentation_results(
         masks = _narrow_label_dtype(masks)
 
         out_file = output_dir / f"{stem}_cp_masks.tif"
-        safe_path = _win_safe_path(out_file)
+        safe_path = win_safe_path(out_file)
         try:
             with open(safe_path, "wb") as fh:
                 tifffile.imwrite(fh, masks, compression="zstd", compressionargs={"level": 3}, predictor=True)

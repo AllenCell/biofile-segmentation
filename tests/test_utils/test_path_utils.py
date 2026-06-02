@@ -34,6 +34,7 @@ from bfs2.utils.path_utils import (
     str_to_path,
     to_native_path,
     to_posix_path,
+    win_safe_path,
 )
 
 # ============================================================================
@@ -712,3 +713,71 @@ class TestGetCommonPathPrefix:
         result = get_common_path_prefix(paths)
         # Common prefix is "" (root is empty string after split)
         assert result is not None
+
+
+# ============================================================================
+# Windows extended-length path helper
+# ============================================================================
+
+
+class TestWinSafePath:
+    @pytest.mark.unit
+    def test_win_safe_path_short_path_unchanged(self):
+        short = "C:\\Users\\foo\\bar.tif"
+        assert win_safe_path(short) == short
+        assert win_safe_path(Path(short)) == short
+
+    @pytest.mark.unit
+    def test_win_safe_path_long_path_unchanged_on_posix(self, monkeypatch):
+        monkeypatch.setattr(os, "name", "posix")
+        long_path = "/" + "a" * 270 + "/f.tif"
+        assert win_safe_path(long_path) == long_path
+
+    @pytest.mark.unit
+    def test_win_safe_path_long_path_prefixed_on_windows(self, monkeypatch):
+        monkeypatch.setattr(os, "name", "nt")
+        long_path = "C:\\" + "a" * 270 + "\\f.tif"
+        result = win_safe_path(long_path)
+        assert result.startswith("\\\\?\\")
+        assert result.endswith("\\f.tif")
+        assert len(result) > 250
+
+    @pytest.mark.unit
+    def test_win_safe_path_already_prefixed_is_idempotent(self, monkeypatch):
+        monkeypatch.setattr(os, "name", "nt")
+        prefixed = "\\\\?\\C:\\" + "a" * 270 + "\\f.tif"
+        assert win_safe_path(prefixed) == prefixed
+
+    @pytest.mark.unit
+    def test_win_safe_path_unc_long_path_uses_unc_prefix(self, monkeypatch):
+        monkeypatch.setattr(os, "name", "nt")
+        # Mock abspath to identity so the UNC input is preserved verbatim;
+        # POSIX abspath would otherwise prepend cwd and lose the leading \\.
+        monkeypatch.setattr(os.path, "abspath", lambda x: str(x))
+        unc = "\\\\server\\share\\" + "a" * 270 + "\\f.tif"
+        result = win_safe_path(unc)
+        # UNC form: \\?\UNC\server\share\... (NOT \\?\\\server\share\...)
+        assert result.startswith("\\\\?\\UNC\\")
+        assert "server\\share" in result
+        assert "\\\\?\\\\" not in result  # guard against the broken \\?\\\ form
+        assert len(result) > 250
+
+    @pytest.mark.unit
+    def test_win_safe_path_relative_path_expanded_past_limit(self, monkeypatch):
+        # Short input that abspath expands past the 250-char threshold should
+        # still get the prefix — the check runs on the absolute form.
+        monkeypatch.setattr(os, "name", "nt")
+        deep_cwd = "C:\\very\\deep\\base\\" + "a" * 250
+        monkeypatch.setattr(os.path, "abspath", lambda x, _base=deep_cwd: _base + "\\" + str(x))
+        result = win_safe_path("short.tif")
+        assert result.startswith("\\\\?\\")
+        assert result.endswith("\\short.tif")
+        assert len(result) > 250
+
+    @pytest.mark.unit
+    def test_win_safe_path_short_absolute_path_on_windows_unchanged(self, monkeypatch):
+        # Absolute Windows path under the threshold should pass through.
+        monkeypatch.setattr(os, "name", "nt")
+        monkeypatch.setattr(os.path, "abspath", lambda x: str(x))
+        short_abs = "C:\\Users\\foo\\bar.tif"
+        assert win_safe_path(short_abs) == short_abs

@@ -52,6 +52,8 @@ import cv2
 import numpy as np
 import tifffile
 
+from bfs2.utils.path_utils import win_safe_path
+
 logger = logging.getLogger(__name__)
 
 # =============================================================================
@@ -500,7 +502,7 @@ def save_column_profile_tiff(
         Path to saved TIFF file
     """
     tiff_path = output_path / f"{br_filename}_{channel}_column_profiles{scene_suffix}.tif"
-    tifffile.imwrite(str(tiff_path), profiles.astype(np.float32))
+    tifffile.imwrite(win_safe_path(tiff_path), profiles.astype(np.float32))
     logger.info(f"Saved column profile TIFF: {tiff_path.name}")
     return tiff_path
 
@@ -1340,7 +1342,7 @@ def process_single_file(
             compressionargs = None
 
         tifffile.imwrite(
-            str(output_file),
+            win_safe_path(output_file),
             subtracted,
             bigtiff=bigtiff,
             compression=compression if compression != "none" else None,
@@ -1679,7 +1681,7 @@ def run_black_reference_subtraction(
 
                 # Save projection with scene suffix
                 proj_path = qc_dir / f"{br_filename}_BR_projection_{ch_name}{scene_suffix}.tif"
-                tifffile.imwrite(str(proj_path), cropped_br)
+                tifffile.imwrite(win_safe_path(proj_path), cropped_br)
                 logger.info(f"  Saved BR projection: {proj_path.name}")
 
                 # Calculate metrics on cropped region
@@ -2059,7 +2061,7 @@ def process_single_file_offset(
             compressionargs = None
 
         tifffile.imwrite(
-            str(output_file),
+            win_safe_path(output_file),
             corrected,
             bigtiff=bigtiff,
             compression=compression if compression != "none" else None,
@@ -2150,7 +2152,7 @@ def apply_fixed_offset_to_tiffs(
             raw_stack = raw_stack[np.newaxis, :, :]
         corrected_stack = subtract_pixel_offset_inplace(raw_stack, offset_value)
         tifffile.imwrite(
-            str(output_file),
+            win_safe_path(output_file),
             corrected_stack,
             bigtiff=True,
             compression=compression if compression != "none" else None,

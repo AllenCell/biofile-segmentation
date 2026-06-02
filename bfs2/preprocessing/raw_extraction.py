@@ -25,6 +25,7 @@ from bfs2.io.remote_file_utils import RemoteND2Reader, get_bioimage_kwargs, get_
 from bfs2.utils.path_utils import (
     get_path_stem,
     is_url_path,
+    win_safe_path,
 )
 
 logger = logging.getLogger(__name__)
@@ -282,7 +283,7 @@ def _write_tiff(output_file: Path, z_stack: np.ndarray, debug_mode: bool = False
     if not z_stack.flags["C_CONTIGUOUS"]:
         z_stack = np.ascontiguousarray(z_stack)
     tifffile.imwrite(
-        str(output_file),
+        win_safe_path(output_file),
         z_stack,
         bigtiff=True,
         compression="zstd",
@@ -723,20 +724,20 @@ def stage_tiff_folder_to_canonical(
                 ordered = group.sort_values("z")
                 slices = []
                 for f in ordered["file_path"]:
-                    arr = tifffile.imread(str(f))
+                    arr = tifffile.imread(win_safe_path(f))
                     if arr.ndim == 3 and arr.shape[0] == 1:
                         arr = arr[0]
                     slices.append(np.asarray(arr))
                 vol = np.stack(slices, axis=0)
-                tifffile.imwrite(str(out_path), vol, ome=embed_ome, metadata=ome_meta if embed_ome else None)
+                tifffile.imwrite(win_safe_path(out_path), vol, ome=embed_ome, metadata=ome_meta if embed_ome else None)
             elif embed_ome:
                 # Single source file, re-write with embedded OME voxel sizes
                 # (either user overrides or values discovered from source).
                 src_path = Path(group.iloc[0]["file_path"])
-                arr = tifffile.imread(str(src_path))
+                arr = tifffile.imread(win_safe_path(src_path))
                 if arr.ndim == 2:
                     arr = arr[np.newaxis, :, :]
-                tifffile.imwrite(str(out_path), arr, ome=True, metadata=ome_meta)
+                tifffile.imwrite(win_safe_path(out_path), arr, ome=True, metadata=ome_meta)
             else:
                 # Pure copy / hardlink — preserves whatever metadata the source had.
                 src_path = Path(group.iloc[0]["file_path"])

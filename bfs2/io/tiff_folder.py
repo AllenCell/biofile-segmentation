@@ -35,6 +35,8 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 import pandas as pd
 
+from bfs2.utils.path_utils import win_safe_path
+
 if TYPE_CHECKING:
     from bfs2.io.metadata_extractor import ImageMetadata
 
@@ -466,7 +468,7 @@ def _load_plain_tiff_zyx_local(path: str) -> np.ndarray:
     """
     import tifffile
 
-    data = tifffile.imread(path)
+    data = tifffile.imread(win_safe_path(path))
     if isinstance(data, (list, tuple)):
         if len(data) == 1:
             data = data[0]
@@ -527,7 +529,7 @@ def load_zstack_from_tiff_folder(
         import tifffile
 
         for f in ordered["file_path"]:
-            arr = tifffile.imread(str(f))
+            arr = tifffile.imread(win_safe_path(f))
             if arr.ndim == 3 and arr.shape[0] == 1:
                 arr = arr[0]
             slices.append(np.asarray(arr))

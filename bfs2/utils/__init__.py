@@ -68,6 +68,7 @@ _LAZY_IMPORTS = {
     "to_posix_path": (".path_utils", "to_posix_path"),
     "to_native_path": (".path_utils", "to_native_path"),
     "safe_path_exists": (".path_utils", "safe_path_exists"),
+    "win_safe_path": (".path_utils", "win_safe_path"),
     "safe_is_dir": (".path_utils", "safe_is_dir"),
     "safe_is_file": (".path_utils", "safe_is_file"),
     "safe_mkdir": (".path_utils", "safe_mkdir"),
