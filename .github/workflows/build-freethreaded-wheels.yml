@@ -182,8 +182,19 @@ jobs:
           fi
           test -f "$FOUND/python314.lib"   # prove the GIL-named copy exists
           PYLIB="$(cygpath -m "$FOUND/python314t.lib")"
-          export LIB="$(cygpath -w "$FOUND");${LIB:-}"
+          FOUND_WIN="$(cygpath -w "$FOUND")"
+          export LIB="${FOUND_WIN};${LIB:-}"
           export CMAKE_ARGS="-DPython3_LIBRARY=${PYLIB} -DPython_LIBRARY=${PYLIB} -DPYTHON_LIBRARY=${PYLIB}"
+          # The previous run proved python314.lib EXISTS in $FOUND and LIB points
+          # there, yet link still failed LNK1104 — because duckdb uses CMake's
+          # MSBuild generator, whose VC toolset property sheets OVERWRITE the
+          # inherited LIB, and the python314.lib reference comes from pyconfig.h's
+          # auto-link pragma (bare filename, resolved only via the linker search
+          # path). link.exe ALWAYS honors the %LINK% env var for extra options
+          # regardless of MSBuild's LIB, so inject /LIBPATH there — that reaches
+          # the real link command. (_LINK_ is link.exe's documented env hook.)
+          export LINK="/LIBPATH:${FOUND_WIN}"
+          export _LINK_="/LIBPATH:${FOUND_WIN}"
 
           mkdir -p "$GITHUB_WORKSPACE/dist"
           "$PY" -m pip wheel "${PKG}==${VER}" --no-deps --no-binary "${PKG}" -w "$GITHUB_WORKSPACE/dist"
