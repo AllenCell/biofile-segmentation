@@ -717,3 +717,102 @@ class TestPreinstallPylibczirwPy314Cp314t:
             installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("Skipping pylibCZIrw cp314t" in m for m in log_messages)
+
+
+# ---------------------------------------------------------------------------
+# Path-entry helpers — keep the leading characters of long paths (e.g. the
+# ``\\`` of a UNC share) visible after paste / browse instead of letting the
+# entry scroll to the cursor.
+# ---------------------------------------------------------------------------
+
+
+def _make_gui() -> inst_mod.InstallerGUI:
+    """Create an InstallerGUI without running __init__ (no real Tk root)."""
+    with patch.object(inst_mod.InstallerGUI, "__init__", lambda self, *a, **k: None):
+        return inst_mod.InstallerGUI.__new__(inst_mod.InstallerGUI)
+
+
+@pytest.mark.unit
+@pytest.mark.gui
+class TestSetPathVar:
+    """_set_path_var must update the StringVar AND reset cursor/view to position 0."""
+
+    def test_set_path_var_updates_var_and_resets_view(self):
+        """Sets the StringVar value and resets entry cursor/xview to position 0."""
+        gui = _make_gui()
+        var = MagicMock()
+        entry = MagicMock()
+
+        gui._set_path_var(var, entry, r"\\allen\aics\lumenoid\bfs_models\models")
+
+        var.set.assert_called_once_with(r"\\allen\aics\lumenoid\bfs_models\models")
+        entry.icursor.assert_called_once_with(0)
+        entry.xview_moveto.assert_called_once_with(0)
+
+    def test_set_path_var_preserves_leading_unc_backslashes(self):
+        """Regression: the leading \\ of a UNC path must reach the StringVar untouched."""
+        gui = _make_gui()
+        var = MagicMock()
+        entry = MagicMock()
+
+        unc = r"\\allen\aics\lumenoid\bfs_models\models"
+        gui._set_path_var(var, entry, unc)
+
+        (passed_value,) = var.set.call_args.args
+        assert passed_value.startswith(r"\\")
+        assert passed_value == unc
+
+
+@pytest.mark.unit
+@pytest.mark.gui
+class TestBindPathEntry:
+    """_bind_path_entry wires <<Paste>> and <FocusOut>; both must xview to 0."""
+
+    def test_bind_path_entry_registers_paste_and_focusout_with_add(self):
+        """Binds <<Paste>> and <FocusOut>, both with add='+' so default handlers keep firing."""
+        gui = _make_gui()
+        entry = MagicMock()
+
+        gui._bind_path_entry(entry)
+
+        events_bound = [call.args[0] for call in entry.bind.call_args_list]
+        assert "<<Paste>>" in events_bound
+        assert "<FocusOut>" in events_bound
+        for call in entry.bind.call_args_list:
+            assert call.kwargs.get("add") == "+", "bind must use add='+' so the existing default handler still runs"
+
+    def test_bind_path_entry_paste_callback_scrolls_to_start(self):
+        """<<Paste>> callback defers via after_idle and then scrolls xview to 0."""
+        gui = _make_gui()
+        entry = MagicMock()
+
+        gui._bind_path_entry(entry)
+
+        # Find the callback registered for <<Paste>> and invoke it.
+        paste_call = next(c for c in entry.bind.call_args_list if c.args[0] == "<<Paste>>")
+        paste_callback = paste_call.args[1]
+        paste_callback(MagicMock())  # simulate the event
+
+        # Callback schedules the scroll via after_idle; run the deferred fn now.
+        entry.after_idle.assert_called_once()
+        deferred = entry.after_idle.call_args.args[0]
+        deferred()
+
+        entry.xview_moveto.assert_called_once_with(0)
+
+    def test_bind_path_entry_focusout_callback_scrolls_to_start(self):
+        """<FocusOut> callback defers via after_idle and then scrolls xview to 0."""
+        gui = _make_gui()
+        entry = MagicMock()
+
+        gui._bind_path_entry(entry)
+
+        focusout_call = next(c for c in entry.bind.call_args_list if c.args[0] == "<FocusOut>")
+        focusout_callback = focusout_call.args[1]
+        focusout_callback(MagicMock())
+
+        entry.after_idle.assert_called_once()
+        deferred = entry.after_idle.call_args.args[0]
+        deferred()
+
+        entry.xview_moveto.assert_called_once_with(0)
