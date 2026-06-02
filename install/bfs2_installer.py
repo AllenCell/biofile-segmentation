@@ -44,6 +44,15 @@ BFS2_BRANCH = "main"
 BFS2_BASE_DEPS = []  # __BASE_DEPS__
 BFS2_OPTIONAL_DEPS = {}  # __OPTIONAL_DEPS__
 
+# Extras always installed (regardless of GPU/dev flags), matching the
+# bfs2[headless] processing bundle. Folded in because each was an optional
+# extra whose absence broke a core path the same way the optional tensorrt
+# did: analytics→pyarrow (the DEFAULT parquet feature writer hard-raises
+# without it), features→centrosome (cp_measure texture features), and
+# logging→structlog (structured/context logging). Kept in sync with
+# LOCK_EXTRAS in scripts/sync_deps.py so the locked resolve covers the same set.
+BASE_INSTALL_EXTRAS = ["label-free", "logging", "features", "analytics"]
+
 ALL_PYTHON_VERSIONS = ["3.13", "3.14", "3.14t"]
 DEFAULT_PYTHON = "3.13"
 CP3_PYTHON = "3.13"
@@ -1065,7 +1074,8 @@ class BFS2Installer:
         # PyPI; pre-install a prebuilt one so Windows doesn't need a C++ compiler.
         self._preinstall_mahotas(venv_dir, bfs_dir)
 
-        extras = ["label-free"]
+        # Always install the headless processing bundle (see BASE_INSTALL_EXTRAS).
+        extras = list(BASE_INSTALL_EXTRAS)
         if self.gpu:
             extras.append("gpu")
         if self.dev:
