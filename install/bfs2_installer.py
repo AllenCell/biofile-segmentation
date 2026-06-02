@@ -267,32 +267,32 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
         "version": "0.25.0",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "1e1c2128e85b49dc7ee277590393bb204ec2f0b5b5cfdd1ad49dc28fa43fcdaf",
-            "win_amd64": "cff5e5c1f75411cde06249c1ff7853a73818b04f73f9caafbbe327eccffd5133",
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "cca8d68ab1cfe1edd5fb7511e12f8a4ab9856a17cbadc8a163b4f0c2f3572c4c",
+            "win_amd64": "af9ee366c9a7f89a6094e795cf4af64298cb19ebf79837c7d7f56e378102353f",
         },
     },
     "duckdb": {
         "version": "1.5.3",
         "linux_tag": "manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_39_x86_64": "28ba00c68d429a527040888b8e6f1dc154a222e99a9c8abee689671b8c564523",
-            "win_amd64": "",  # windows leg fails LNK1104 — fix in flight
+            "manylinux_2_39_x86_64": "3a06b60231140f5f41ad0390d1195b95059d701b8b04c175db24e0b906eee6e1",
+            "win_amd64": "610e3bc0c14114c56c113cdffe14361e5406587ae68d3d6feb05cc4b0e4204cb",
         },
     },
     "numcodecs": {
         "version": "0.16.5",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "095bec4d9debe89d688bfacf0e3e62e4b70e68ede190a80fd66f7fd1689466f0",
-            "win_amd64": "988a1b5a92eebf6e8ad82d8a7b9f221c96e006217bdc046a040b8c08fcaa3c9c",
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "226b4d1b4647d1e6543aaf886f88907bd241ce4656666aa91117f193a3a0b6b9",
+            "win_amd64": "5dd9a57e79081f825f755747379084cc480ba811f409e01dd74bf4699e871ddb",
         },
     },
     "centrosome": {
         "version": "1.3.3",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "82681c9fe5d4cfea77f261abca3ce8807deed3707f1130a4c7f1eee32757bb47",
-            "win_amd64": "c9083639ff723957b96b66e425f18d55c99cc55c39e6e63a2df3c19946e2c328",
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "17bc28a8d4d97c889167ba2cd5c31d79e9846259c8c4b8e2972b117488891bbc",
+            "win_amd64": "a773664807ae0b01780f944f9716c945c1e8d060c932c66780b59a629d32acf1",
         },
     },
 }

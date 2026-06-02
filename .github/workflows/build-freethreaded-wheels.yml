@@ -157,44 +157,44 @@ jobs:
           PY="$RUNNER_TEMP/bvenv/Scripts/python.exe"
           uv pip install --python "$PY" pip "setuptools>=77" wheel build cython "numpy>=2.4"
 
-          # cp314t ships libs/python314t.lib, but the MSVC link step asks for
-          # python314.lib (the GIL name) -> LNK1104. duckdb uses setuptools + a
-          # CUSTOM cmake call (NOT scikit-build-core), so CMAKE_ARGS is ignored —
-          # the only reliable lever is making a file literally named python314.lib
-          # exist where the linker searches. Ask the BUILD venv's own Python for
-          # its authoritative lib dirs (base_prefix + prefix + installed_base),
-          # copy python314t.lib -> python314.lib into each, and add them to LIB.
-          # Fail loudly if we can't produce the file, so a silent miss can't
-          # recur. Belt-and-suspenders CMAKE_ARGS stays for scikit-build packages.
-          LIBDIRS="$("$PY" -c 'import sys,sysconfig,os; d={os.path.join(sys.base_prefix,"libs"),os.path.join(sys.prefix,"libs"),os.path.join(sysconfig.get_config_var("installed_base") or sys.base_prefix,"libs")}; print("\n".join(p for p in d if os.path.isdir(p)))')"
-          FOUND=""
-          while IFS= read -r d; do
-            [ -z "$d" ] && continue
-            ud="$(cygpath -u "$d")"
-            ls "$ud" || true
-            if [ -f "$ud/python314t.lib" ]; then
-              cp -f "$ud/python314t.lib" "$ud/python314.lib"
-              FOUND="$ud"
+          # Only duckdb needs help. The other three (zstandard/numcodecs/
+          # centrosome) build via setuptools' build_ext, which already handles
+          # free-threading exactly like Linux — so leave their environment
+          # completely clean (a global CL/LINK only risks breaking them).
+          if [ "$PKG" = duckdb ]; then
+            # duckdb 1.5.3 builds via scikit-build-core + CMake. CMake's FindPython
+            # links the right import lib but does NOT add Py_GIL_DISABLED to the
+            # compile, and Windows' pyconfig.h (unlike Linux's free-threaded one)
+            # doesn't self-define it. So duckdb's C++ compiled against the GIL
+            # PyObject layout and then segfaulted on import under python314t.dll
+            # (struct-offset mismatch -> access violation in create_module, even
+            # with -X gil=1). Supply the two things Linux gets for free:
+            #
+            # 1. Py_GIL_DISABLED, via %CL% (cl.exe prepends it to every compile,
+            #    so it reaches scikit-build-core's CMake compiles too). This also
+            #    flips pyconfig.h's auto-link pragma to python314t.lib.
+            # 2. The libs/ dir on the linker search path, via %LINK% (link.exe's
+            #    documented env hook; _LINK_ is the secondary one), so the pragma's
+            #    python314t.lib resolves.
+            #
+            # CRITICAL: use MSVC's '-' option prefix, not '/'. cl/link accept both,
+            # but a value starting with '/' makes MSYS/Git-bash treat it as a POSIX
+            # path and rewrite it to 'C:\Program Files\Git\...' when spawning the
+            # native compiler — which then splits on the space and dies with C1083.
+            # '-' sidesteps the path conversion entirely.
+            LIBDIR=""
+            while IFS= read -r d; do
+              [ -z "$d" ] && continue
+              ud="$(cygpath -u "$d")"
+              if [ -f "$ud/python314t.lib" ]; then LIBDIR="$d"; break; fi
+            done <<< "$("$PY" -c 'import sys,sysconfig,os; ds={os.path.join(sys.base_prefix,"libs"),os.path.join(sys.prefix,"libs"),os.path.join(sysconfig.get_config_var("installed_base") or sys.base_prefix,"libs")}; print("\n".join(p for p in ds if os.path.isdir(p)))')"
+            if [ -z "$LIBDIR" ]; then
+              echo "ERROR: python314t.lib not found in any reported lib dir"; exit 1
             fi
-          done <<< "$LIBDIRS"
-          if [ -z "$FOUND" ]; then
-            echo "ERROR: python314t.lib not found in any reported lib dir"; exit 1
+            export CL="-DPy_GIL_DISABLED=1${CL:+ $CL}"
+            export LINK="-LIBPATH:${LIBDIR}"
+            export _LINK_="-LIBPATH:${LIBDIR}"
           fi
-          test -f "$FOUND/python314.lib"   # prove the GIL-named copy exists
-          PYLIB="$(cygpath -m "$FOUND/python314t.lib")"
-          FOUND_WIN="$(cygpath -w "$FOUND")"
-          export LIB="${FOUND_WIN};${LIB:-}"
-          export CMAKE_ARGS="-DPython3_LIBRARY=${PYLIB} -DPython_LIBRARY=${PYLIB} -DPYTHON_LIBRARY=${PYLIB}"
-          # The previous run proved python314.lib EXISTS in $FOUND and LIB points
-          # there, yet link still failed LNK1104 — because duckdb uses CMake's
-          # MSBuild generator, whose VC toolset property sheets OVERWRITE the
-          # inherited LIB, and the python314.lib reference comes from pyconfig.h's
-          # auto-link pragma (bare filename, resolved only via the linker search
-          # path). link.exe ALWAYS honors the %LINK% env var for extra options
-          # regardless of MSBuild's LIB, so inject /LIBPATH there — that reaches
-          # the real link command. (_LINK_ is link.exe's documented env hook.)
-          export LINK="/LIBPATH:${FOUND_WIN}"
-          export _LINK_="/LIBPATH:${FOUND_WIN}"
 
           mkdir -p "$GITHUB_WORKSPACE/dist"
           "$PY" -m pip wheel "${PKG}==${VER}" --no-deps --no-binary "${PKG}" -w "$GITHUB_WORKSPACE/dist"
@@ -222,16 +222,12 @@ jobs:
             numcodecs) mod=numcodecs ;;
             centrosome) mod=centrosome.cpmorphology ;;
           esac
-          # duckdb-windows links now (LNK1104 fixed) but `import duckdb` segfaults
-          # under free-threaded 3.14t. Diagnose: faulthandler prints a native+py
-          # traceback on crash; first try with the GIL FORCED ON (-X gil=1 /
-          # PYTHON_GIL=1) — if that imports cleanly, the crash is free-threading
-          # non-readiness and we can ship the wheel with a GIL-on note; if it
-          # still crashes, it's a deeper build/ABI problem. Don't fail the build
-          # on the diagnostic itself (|| true); the real gate is the normal import.
-          echo "=== diag: faulthandler import (GIL forced ON) ==="
-          PYTHON_GIL=1 "$SMOKE" -X gil=1 -X faulthandler -c "import ${mod}; print('${mod} import ok WITH gil=1')" || echo "  -> still crashed with gil=1"
-          echo "=== diag: faulthandler import (free-threaded, GIL off) ==="
+          # duckdb-windows previously segfaulted here (GIL-vs-free-threaded ABI
+          # mismatch, fixed in the build step by defining Py_GIL_DISABLED). Keep a
+          # faulthandler import as a guard so any future regression prints a
+          # native+python traceback instead of a bare exit 139; non-fatal (|| true)
+          # so the normal import below stays the gate.
+          echo "=== diag: faulthandler import (free-threaded) ==="
           "$SMOKE" -X faulthandler -c "import ${mod}; print('${mod} import ok (free-threaded)')" || echo "  -> crashed free-threaded (see faulthandler trace above)"
           # Real gate:
           "$SMOKE" -c "import importlib; importlib.import_module('${mod}'); print('${mod} import ok')"
