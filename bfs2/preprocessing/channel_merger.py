@@ -18,6 +18,7 @@ from typing import Literal
 
 import tifffile
 
+from bfs2.utils.path_utils import win_safe_path
 from bfs2.utils.xp import get_array_module
 
 logger = logging.getLogger(__name__)
@@ -164,7 +165,7 @@ def merge_nuclei_channels(
 
         merged = _combine(a, b, method)
         tifffile.imwrite(
-            str(merged_path),
+            win_safe_path(merged_path),
             merged,
             compression="zlib",
             metadata={"axes": "ZYX"},

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from bfs2.utils.gpu_scheduler import (
     format_gpu_runtime_summary,
     resolve_gpu_devices,
 )
+from bfs2.utils.path_utils import win_safe_path
 
 logger = logging.getLogger(__name__)
 
@@ -44,12 +46,14 @@ def _commit_atomic_outputs(partials: list[tuple[Path, Path]]) -> None:
     committed: list[Path] = []
     try:
         for partial_path, final_path in partials:
-            partial_path.replace(final_path)
+            os.replace(win_safe_path(partial_path), win_safe_path(final_path))
             committed.append(final_path)
     except Exception:
         for final_path in committed:
             try:
-                final_path.unlink(missing_ok=True)
+                os.unlink(win_safe_path(final_path))
+            except FileNotFoundError:
+                pass
             except Exception as rollback_err:  # pragma: no cover - best-effort
                 logger.warning(f"Failed to roll back committed LF output {final_path}: {rollback_err}")
         raise
@@ -64,7 +68,9 @@ def _cleanup_partial_outputs(partials: list[tuple[Path, Path]]) -> None:
     """
     for partial_path, _final_path in partials:
         try:
-            partial_path.unlink(missing_ok=True)
+            os.unlink(win_safe_path(partial_path))
+        except FileNotFoundError:
+            pass
         except Exception as cleanup_err:  # pragma: no cover - best-effort
             logger.warning(f"Failed to clean up partial LF output {partial_path}: {cleanup_err}")
 
@@ -2310,7 +2316,7 @@ def _process_csv_batch(
                                 final_path = scene_out / out_name
                                 partial_path = final_path.with_suffix(".partial.tif")
                                 tifffile.imwrite(
-                                    str(partial_path),
+                                    win_safe_path(partial_path),
                                     volume,
                                     bigtiff=True,
                                     compression="zstd",
@@ -3119,7 +3125,7 @@ def _process_single_raw_file(
                             out_name = f"{scene_dir.name}_C{virtual_ch}{tp_str}.tif"
                             out_path = scene_out / out_name
                             tifffile.imwrite(
-                                str(out_path),
+                                win_safe_path(out_path),
                                 vol,
                                 bigtiff=True,
                                 compression="zstd",
@@ -3796,7 +3802,7 @@ def _process_tiff_directory(
                                     out_name = f"{base_stem}_C{virtual_ch}{tp_str}.tif"
                                     out_path = lf_output / out_name
                                     tifffile.imwrite(
-                                        str(out_path),
+                                        win_safe_path(out_path),
                                         volume,
                                         bigtiff=True,
                                         compression="zstd",

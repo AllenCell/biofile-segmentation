@@ -32,9 +32,38 @@ from urllib.parse import urlparse
 # Path Detection Functions
 # ============================================================================
 
+
 def is_windows() -> bool:
     """Check if running on Windows."""
     return platform.system() == "Windows"
+
+
+def win_safe_path(p: str | Path) -> str:
+    r"""Return a string path with Windows extended-length prefix (``\\?\``) when needed.
+
+    Windows ``MAX_PATH`` is 260 characters. ``tifffile`` / ``open`` /
+    ``CreateFileW`` fail with ``ENOENT`` for longer paths unless the
+    ``\\?\`` prefix is applied, which routes through the Unicode Win32 API
+    and lifts the limit to ~32767. The threshold is 250 (not 260) to leave
+    headroom and to match the previous guard in
+    ``bfs2.segmentation.orchestrator``. No-op on non-Windows platforms and
+    on paths already prefixed.
+
+    The length check is performed on the *absolute* path so short relative
+    paths that resolve past ``MAX_PATH`` are still caught. UNC inputs (e.g.
+    ``\\server\share\file``) take the ``\\?\UNC\server\share\file`` form —
+    naively prefixing ``\\?\`` to a UNC path yields ``\\?\\\server\...``
+    which the Win32 file namespace rejects.
+    """
+    s = str(p)
+    if os.name != "nt" or s.startswith("\\\\?\\"):
+        return s
+    abs_s = os.path.abspath(s)
+    if len(abs_s) <= 250:
+        return s
+    if abs_s.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + abs_s.lstrip("\\")
+    return "\\\\?\\" + abs_s
 
 
 def is_unc_path(path: str | Path) -> bool:
@@ -46,7 +75,7 @@ def is_unc_path(path: str | Path) -> bool:
         //server/share/file.txt
     """
     path_str = str(path)
-    return path_str.startswith(r'\\') or path_str.startswith('//')
+    return path_str.startswith(r"\\") or path_str.startswith("//")
 
 
 def is_windows_path(path: str | Path) -> bool:
@@ -65,7 +94,7 @@ def is_windows_path(path: str | Path) -> bool:
         return True
 
     # Check for drive letter (C:, D:, etc.)
-    if len(path_str) >= 2 and path_str[1] == ':':
+    if len(path_str) >= 2 and path_str[1] == ":":
         return path_str[0].isalpha()
 
     return False
@@ -81,7 +110,7 @@ def is_url_path(path: str | Path) -> bool:
         gs://bucket/object
     """
     path_str = str(path)
-    return bool(re.match(r'^[a-zA-Z][a-zA-Z0-9+.-]*://', path_str))
+    return bool(re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", path_str))
 
 
 def is_absolute_path(path: str | Path) -> bool:
@@ -103,7 +132,7 @@ def is_absolute_path(path: str | Path) -> bool:
         return True
 
     # Unix-style absolute path
-    if path_str.startswith('/'):
+    if path_str.startswith("/"):
         return True
 
     return Path(path_str).is_absolute()
@@ -112,6 +141,7 @@ def is_absolute_path(path: str | Path) -> bool:
 # ============================================================================
 # Path Normalization Functions
 # ============================================================================
+
 
 def normalize_path(path: str | Path, to_posix: bool = False) -> str:
     """
@@ -143,21 +173,21 @@ def normalize_path(path: str | Path, to_posix: bool = False) -> str:
         # Normalize UNC path separators
         if to_posix or not is_windows():
             # Convert to forward slashes but preserve leading //
-            normalized = path_str.replace('\\', '/')
-            if not normalized.startswith('//'):
-                normalized = '//' + normalized.lstrip('/')
+            normalized = path_str.replace("\\", "/")
+            if not normalized.startswith("//"):
+                normalized = "//" + normalized.lstrip("/")
             return normalized
         else:
             # Keep Windows-style UNC path
-            normalized = path_str.replace('/', '\\')
-            if not normalized.startswith('\\\\'):
-                normalized = '\\\\' + normalized.lstrip('\\')
+            normalized = path_str.replace("/", "\\")
+            if not normalized.startswith("\\\\"):
+                normalized = "\\\\" + normalized.lstrip("\\")
             return normalized
 
     # Handle Windows paths on non-Windows systems
     if is_windows_path(path_str) and (to_posix or not is_windows()):
         # Convert backslashes to forward slashes
-        return path_str.replace('\\', '/')
+        return path_str.replace("\\", "/")
 
     # Handle Unix paths on Windows
     if not is_windows_path(path_str) and is_windows() and not to_posix:
@@ -204,16 +234,17 @@ def to_native_path(path: str | Path) -> str:
     if is_windows():
         # Convert to Windows-style
         if is_unc_path(path_str):
-            return path_str.replace('/', '\\')
+            return path_str.replace("/", "\\")
         return str(Path(path_str))
     else:
         # Convert to POSIX-style
-        return path_str.replace('\\', '/')
+        return path_str.replace("\\", "/")
 
 
 # ============================================================================
 # Safe Path Operations (Handle UNC paths and edge cases)
 # ============================================================================
+
 
 def safe_path_exists(path: str | Path) -> bool:
     """
@@ -310,6 +341,7 @@ def safe_mkdir(path: str | Path, parents: bool = True, exist_ok: bool = True) ->
 # Glob Operations with Cross-Platform Support
 # ============================================================================
 
+
 def safe_glob(
     pattern: str,
     root_dir: str | Path | None = None,
@@ -331,14 +363,14 @@ def safe_glob(
         - Returns paths in native OS format
     """
     # Normalize pattern to forward slashes (glob expects this)
-    pattern = pattern.replace('\\', '/')
+    pattern = pattern.replace("\\", "/")
 
     if root_dir:
-        root_str = str(root_dir).replace('\\', '/')
+        root_str = str(root_dir).replace("\\", "/")
         # Ensure no double slashes
-        if not root_str.endswith('/'):
-            root_str += '/'
-        full_pattern = root_str + pattern.lstrip('/')
+        if not root_str.endswith("/"):
+            root_str += "/"
+        full_pattern = root_str + pattern.lstrip("/")
     else:
         full_pattern = pattern
 
@@ -358,13 +390,13 @@ def safe_iglob(
     """
     Iterator version of safe_glob for memory efficiency with large directories.
     """
-    pattern = pattern.replace('\\', '/')
+    pattern = pattern.replace("\\", "/")
 
     if root_dir:
-        root_str = str(root_dir).replace('\\', '/')
-        if not root_str.endswith('/'):
-            root_str += '/'
-        full_pattern = root_str + pattern.lstrip('/')
+        root_str = str(root_dir).replace("\\", "/")
+        if not root_str.endswith("/"):
+            root_str += "/"
+        full_pattern = root_str + pattern.lstrip("/")
     else:
         full_pattern = pattern
 
@@ -378,6 +410,7 @@ def safe_iglob(
 # ============================================================================
 # Path Component Extraction
 # ============================================================================
+
 
 def get_path_stem(path: str | Path) -> str:
     """
@@ -400,11 +433,11 @@ def get_path_stem(path: str | Path) -> str:
         path_str = parsed.path
 
     # Handle both separators
-    name = path_str.rstrip('/\\').rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
+    name = path_str.rstrip("/\\").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
 
     # Remove extension
-    if '.' in name:
-        return name.rsplit('.', 1)[0]
+    if "." in name:
+        return name.rsplit(".", 1)[0]
     return name
 
 
@@ -424,7 +457,7 @@ def get_path_name(path: str | Path) -> str:
         path_str = parsed.path
 
     # Handle both separators
-    return path_str.rstrip('/\\').rsplit('/', 1)[-1].rsplit('\\', 1)[-1]
+    return path_str.rstrip("/\\").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
 
 
 def get_path_parent(path: str | Path) -> str:
@@ -440,23 +473,23 @@ def get_path_parent(path: str | Path) -> str:
 
     if is_url_path(path_str):
         parsed = urlparse(path_str)
-        parent = parsed.path.rsplit('/', 1)[0]
+        parent = parsed.path.rsplit("/", 1)[0]
         return f"{parsed.scheme}://{parsed.netloc}{parent}"
 
     # Normalize to handle mixed separators
-    normalized = path_str.replace('\\', '/')
+    normalized = path_str.replace("\\", "/")
 
     # Handle UNC paths
-    if normalized.startswith('//'):
-        parts = normalized.split('/')
+    if normalized.startswith("//"):
+        parts = normalized.split("/")
         if len(parts) > 4:
-            parent = '/'.join(parts[:-1])
+            parent = "/".join(parts[:-1])
         else:
             parent = normalized  # Can't go above share level
     else:
-        parent = normalized.rsplit('/', 1)[0] if '/' in normalized else ''
+        parent = normalized.rsplit("/", 1)[0] if "/" in normalized else ""
 
-    return to_native_path(parent) if parent else ''
+    return to_native_path(parent) if parent else ""
 
 
 def get_path_extension(path: str | Path) -> str:
@@ -468,9 +501,9 @@ def get_path_extension(path: str | Path) -> str:
         get_path_extension("file.tar.gz") -> ".gz"
     """
     name = get_path_name(path)
-    if '.' in name:
-        return '.' + name.rsplit('.', 1)[1]
-    return ''
+    if "." in name:
+        return "." + name.rsplit(".", 1)[1]
+    return ""
 
 
 def get_path_extensions(path: str | Path) -> str:
@@ -482,15 +515,16 @@ def get_path_extensions(path: str | Path) -> str:
         get_path_extensions("file.ome.tiff") -> ".ome.tiff"
     """
     name = get_path_name(path)
-    stem = name.split('.')[0] if '.' in name else name
+    stem = name.split(".")[0] if "." in name else name
     if stem != name:
-        return name[len(stem):]
-    return ''
+        return name[len(stem) :]
+    return ""
 
 
 # ============================================================================
 # Path Construction
 # ============================================================================
+
 
 def join_paths(*parts: str | Path) -> str:
     """
@@ -515,8 +549,8 @@ def join_paths(*parts: str | Path) -> str:
 
     # Check if first part is URL
     if is_url_path(parts[0]):
-        base = parts[0].rstrip('/')
-        rest = '/'.join(p.strip('/\\').replace('\\', '/') for p in parts[1:])
+        base = parts[0].rstrip("/")
+        rest = "/".join(p.strip("/\\").replace("\\", "/") for p in parts[1:])
         return f"{base}/{rest}" if rest else base
 
     # Check if first part is UNC or Windows path
@@ -526,8 +560,8 @@ def join_paths(*parts: str | Path) -> str:
             return str(Path(parts[0]).joinpath(*parts[1:]))
         else:
             # On non-Windows, normalize to forward slashes
-            base = parts[0].replace('\\', '/').rstrip('/')
-            rest = '/'.join(p.strip('/\\').replace('\\', '/') for p in parts[1:])
+            base = parts[0].replace("\\", "/").rstrip("/")
+            rest = "/".join(p.strip("/\\").replace("\\", "/") for p in parts[1:])
             return f"{base}/{rest}" if rest else base
 
     # Standard path joining
@@ -542,11 +576,11 @@ def path_relative_to(path: str | Path, base: str | Path) -> str:
     """
     try:
         path_str = normalize_path(path, to_posix=True)
-        base_str = normalize_path(base, to_posix=True).rstrip('/')
+        base_str = normalize_path(base, to_posix=True).rstrip("/")
 
         if path_str.startswith(base_str):
-            relative = path_str[len(base_str):].lstrip('/')
-            return relative if relative else '.'
+            relative = path_str[len(base_str) :].lstrip("/")
+            return relative if relative else "."
 
         return Path(path_str).relative_to(base_str).as_posix()
     except (ValueError, TypeError):
@@ -556,6 +590,7 @@ def path_relative_to(path: str | Path, base: str | Path) -> str:
 # ============================================================================
 # Path Conversion Utilities
 # ============================================================================
+
 
 def path_to_str(path: str | Path | None) -> str:
     """
@@ -586,17 +621,17 @@ def sanitize_filename(filename: str) -> str:
 
     result = filename
     for char in invalid_chars:
-        result = result.replace(char, '_')
+        result = result.replace(char, "_")
 
     # Remove control characters
-    result = re.sub(r'[\x00-\x1f\x7f]', '', result)
+    result = re.sub(r"[\x00-\x1f\x7f]", "", result)
 
     # Remove leading/trailing spaces and dots (Windows issue)
-    result = result.strip('. ')
+    result = result.strip(". ")
 
     # Ensure not empty
     if not result:
-        result = '_'
+        result = "_"
 
     return result
 
@@ -604,6 +639,7 @@ def sanitize_filename(filename: str) -> str:
 # ============================================================================
 # Convenience Functions for Common Patterns
 # ============================================================================
+
 
 def ensure_path_exists(path: str | Path) -> Path:
     """
@@ -658,7 +694,7 @@ def get_common_path_prefix(paths: Sequence[str | Path]) -> str:
     normalized = [normalize_path(p, to_posix=True) for p in paths]
 
     # Split into components
-    split_paths = [p.split('/') for p in normalized]
+    split_paths = [p.split("/") for p in normalized]
 
     # Find common prefix
     common = []
@@ -668,5 +704,5 @@ def get_common_path_prefix(paths: Sequence[str | Path]) -> str:
         else:
             break
 
-    result = '/'.join(common)
+    result = "/".join(common)
     return to_native_path(result)
