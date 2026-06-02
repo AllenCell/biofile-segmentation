@@ -1826,11 +1826,11 @@ class TestPreinstallTensorrtForkPy314:
             installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14")
         mock_run.assert_not_called()
         assert any(
-            "no torch-tensorrt wheel for cp314/manylinux_2_28_x86_64" in str(c) for c in installer.log.call_args_list
+            "no torch-tensorrt wheel for cp314/manylinux_2_39_x86_64" in str(c) for c in installer.log.call_args_list
         )
 
-    def test_preinstall_torchtensorrt_py314_installs_no_deps_manylinux_2_28(self, tmp_path):
-        """Pinned SHA installs the manylinux_2_28 wheel with --no-deps + NVIDIA index."""
+    def test_preinstall_torchtensorrt_py314_installs_no_deps_manylinux_2_39(self, tmp_path):
+        """Pinned SHA installs the manylinux_2_39 wheel with --no-deps + NVIDIA index."""
         installer = self._make()
         wheel_bytes = b"fake-torchtrt-wheel"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
@@ -1843,7 +1843,7 @@ class TestPreinstallTensorrtForkPy314:
             patch.object(
                 inst_mod,
                 "TORCH_TENSORRT_SHA256",
-                {"cp314": {"manylinux_2_28_x86_64": expected_sha}, "cp314t": {}},
+                {"cp314": {"manylinux_2_39_x86_64": expected_sha}, "cp314t": {}},
             ),
             patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
@@ -1852,4 +1852,4 @@ class TestPreinstallTensorrtForkPy314:
         cmd = mock_run.call_args.args[0]
         assert "--no-deps" in cmd
         assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
-        assert any(c.endswith("torch_tensorrt-2.12.0-cp314-cp314-manylinux_2_28_x86_64.whl") for c in cmd)
+        assert any(c.endswith("torch_tensorrt-2.12.0-cp314-cp314-manylinux_2_39_x86_64.whl") for c in cmd)

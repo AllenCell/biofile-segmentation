@@ -58,9 +58,15 @@ jobs:
     # cp314t is allowed to fail (torch cp314t+cu132 may not exist upstream) so a
     # failing cp314t leg does NOT block `publish` — the cp314 wheels still ship.
     continue-on-error: ${{ matrix.abi == 'cp314t' }}
-    # manylinux2_28-builder carries CUDA 13 + the manylinux toolchain upstream
-    # uses; cp314/cp314t interpreters are added via uv.
-    container: pytorch/manylinux2_28-builder:cuda13.2
+    # Build inside nvidia/cuda:13.2.0-devel-ubuntu24.04 — the SAME image
+    # build-tensorrt-wheels.yml pulls successfully (~7GB). The upstream
+    # pytorch/manylinux2_28-builder:cuda13.2 image (~25GB) exhausts the runner
+    # disk DURING the container pull (a `container:` job pulls before any step
+    # runs, so we can't free disk first). ubuntu24.04 == glibc 2.39, which
+    # matches the BFS Docker base (Dockerfile: nvidia/cuda:13.2.0-*-ubuntu24.04),
+    # so the resulting manylinux_2_39 wheel is compatible with Docker/Beaker runs.
+    # The image is barebones, so build tooling is apt-installed below.
+    container: nvidia/cuda:13.2.0-devel-ubuntu24.04
     strategy:
       fail-fast: false
       matrix:
@@ -72,7 +78,12 @@ jobs:
             uvpy: cpython-3.14t
     env:
       RELEASE: "1"
-      CI_BUILD: "1"
+      # CI_BUILD is intentionally NOT set: it makes setup.py add
+      # `--platforms=//toolchains:ci_rhel_x86_64_linux`, a CC toolchain that only
+      # exists inside the manylinux2_28-builder image (rhel sysroot/compiler
+      # paths). On ubuntu24.04 it fails CC-toolchain resolution, so we let Bazel
+      # autodetect the local gcc 13 from build-essential (same rationale the
+      # Windows job documents for dropping CI_BUILD).
       BUILD_VERSION: ${{ inputs.version }}
       CHANNEL: release
       CU_VERSION: ${{ inputs.cu_version }}
@@ -83,6 +94,19 @@ jobs:
       PYBIND11_VERSION: ${{ inputs.pybind11_version }}
       TORCHTRT_TAG: ${{ inputs.tag }}
     steps:
+      # nvidia/cuda:*-devel-ubuntu24.04 ships only the CUDA toolchain — no git,
+      # curl, compiler, or unzip. Install the host build tooling before anything
+      # else (setup-uv and the git clone both need curl/git present). gcc 13 from
+      # ubuntu24.04 produces glibc-2.39 binaries → manylinux_2_39 wheels.
+      - name: Install build tooling (barebones CUDA image)
+        run: |
+          set -euxo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            git curl ca-certificates build-essential cmake ninja-build \
+            unzip xz-utils patchelf libssl-dev pkg-config
+
       - uses: astral-sh/setup-uv@v4
 
       - name: Install Python ${{ matrix.abi }}
@@ -135,13 +159,17 @@ jobs:
           "$PY" setup.py bdist_wheel
           ls dist/
 
-      - name: auditwheel repair -> manylinux_2_28 (exclude user-provided libs)
+      - name: auditwheel repair -> manylinux_2_39 (exclude user-provided libs)
+        # ubuntu24.04 == glibc 2.39, so the wheel can only claim manylinux_2_39
+        # (a 2_28 tag would be a lie that breaks on older glibc). This matches the
+        # BFS Docker base (ubuntu24.04), the only Linux install target that needs
+        # the prebuilt 3.14 torch-tensorrt wheel.
         run: |
           set -euxo pipefail
           cd "$GITHUB_WORKSPACE/tt"
           uv pip install --python "$PY" "auditwheel>=6" patchelf
           mkdir -p "$GITHUB_WORKSPACE/dist"
-          "$PY" -m auditwheel repair dist/torch_tensorrt-*.whl --plat manylinux_2_28_x86_64 -w "$GITHUB_WORKSPACE/dist" \
+          "$PY" -m auditwheel repair dist/torch_tensorrt-*.whl --plat manylinux_2_39_x86_64 -w "$GITHUB_WORKSPACE/dist" \
             --exclude 'libtorch*.so*' --exclude 'libc10*.so*' --exclude 'libcaffe2*.so*' \
             --exclude 'libcudart*.so*' --exclude 'libcublas*.so*' --exclude 'libcudnn*.so*' \
             --exclude 'libnvinfer*.so*' --exclude 'libnvonnxparser*.so*'

@@ -287,8 +287,8 @@ TORCH_TENSORRT_WHEEL_RELEASE = (
     f"https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
 )
 TORCH_TENSORRT_SHA256: dict[str, dict[str, str]] = {
-    "cp314": {"manylinux_2_28_x86_64": "", "win_amd64": ""},
-    "cp314t": {"manylinux_2_28_x86_64": "", "win_amd64": ""},
+    "cp314": {"manylinux_2_39_x86_64": "", "win_amd64": ""},
+    "cp314t": {"manylinux_2_39_x86_64": "", "win_amd64": ""},
 }
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -2143,11 +2143,13 @@ class BFS2Installer:
         the prior install steps), and torch-tensorrt's declared `tensorrt-cu13`
         deps would otherwise drag in the cp314-less `tensorrt-cu13-bindings`.
         """
-        # Published wheels carry the real manylinux_2_28 / win_amd64 tags.
+        # Published wheels carry the real manylinux_2_39 / win_amd64 tags. The
+        # Linux wheel is built on ubuntu24.04 (glibc 2.39) to match the BFS
+        # Docker base, so it is tagged manylinux_2_39_x86_64.
         if IS_WINDOWS and IS_X86_64:
             platform_tag = "win_amd64"
         elif IS_LINUX and IS_X86_64:
-            platform_tag = "manylinux_2_28_x86_64"
+            platform_tag = "manylinux_2_39_x86_64"
         else:
             self.log("  Skipping torch-tensorrt wheel (no CUDA/wheel for this platform).")
             return
