@@ -115,21 +115,9 @@
         <tbody>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
-            <td class="when">2026-05-10</td>
-            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
-          </tr>
-          
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
-            <td class="when">2026-05-10</td>
-            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
-          </tr>
-          
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
-            <td class="when">2026-05-10</td>
-            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/71f7eebbd8b44c1ed8fe2366f1f8a3c7bec6e620">71f7eeb</a></td>
+            <td class="when">2026-05-11</td>
+            <td>docs(workflows): regenerate HTML [skip ci]</td>
           </tr>
           
         </tbody>
@@ -142,11 +130,11 @@
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/zeiss-20x-labelfree-epithelium%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/zeiss-20x-labelfree-epithelium%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/zeiss-20x-labelfree-epithelium.html&commit=71f7eebbd8b44c1ed8fe2366f1f8a3c7bec6e620" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/71f7eebbd8b44c1ed8fe2366f1f8a3c7bec6e620"><code>71f7eeb</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 
@@ -155,6 +143,67 @@
 
   
 </div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
+  <button type="button" class="close" id="lightbox-close" aria-label="Close image viewer">Close ✕</button>
+  <img id="lightbox-img" alt="">
+</div>
+<script>
+(function () {
+  const lb = document.getElementById('lightbox');
+  if (!lb) return;
+  const lbImg = document.getElementById('lightbox-img');
+  const closeBtn = document.getElementById('lightbox-close');
+  let lastActive = null;
+  let prevOverflow = '';
+  function open(src, alt) {
+    lastActive = document.activeElement;
+    prevOverflow = document.body.style.overflow;
+    lbImg.src = src;
+    lbImg.alt = alt || '';
+    lb.hidden = false;
+    lb.classList.add('on');
+    document.body.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+  function close() {
+    lb.classList.remove('on');
+    lb.hidden = true;
+    lbImg.removeAttribute('src');
+    document.body.style.overflow = prevOverflow;
+    if (lastActive && typeof lastActive.focus === 'function') lastActive.focus();
+  }
+  document.querySelectorAll('.page main img').forEach(img => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    if (!img.getAttribute('aria-label')) {
+      img.setAttribute('aria-label', img.alt ? `Open image: ${img.alt}` : 'Open image');
+    }
+    img.addEventListener('click', () => open(img.currentSrc || img.src, img.alt));
+    img.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(img.currentSrc || img.src, img.alt);
+      }
+    });
+  });
+  lb.addEventListener('click', e => { if (e.target === lb) close(); });
+  closeBtn.addEventListener('click', close);
+  document.addEventListener('keydown', e => {
+    if (lb.hidden) return;
+    if (e.key === 'Escape') {
+      close();
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Only one focusable element inside the lightbox (the close button),
+      // so the trap collapses to "keep focus on close".
+      e.preventDefault();
+      closeBtn.focus();
+    }
+  });
+})();
+</script>
 
 
 </body>
