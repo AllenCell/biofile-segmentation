@@ -815,6 +815,117 @@ class BFS2CLI:
 
         return 0 if result.success else 1
 
+    def merge_fragments(
+        self,
+        input_path: str,
+        output: str = "",
+        relative_volume_pct: float = 0.30,
+        contact_fraction_min: float = 0.20,
+        sphericity_min: float = 0.70,
+        sphericity_gain_min: float = 0.05,
+        gpu: bool = True,
+        audit_csv: bool = False,
+        glob: str = "*.tif",
+    ) -> int:
+        """
+        Merge over-segmented nucleus fragments in saved mask TIFFs.
+
+        Operates purely on label masks (no Cellpose, no raw image required).
+        Reads a TIFF or a directory of TIFFs and writes a merged copy
+        alongside each input (suffix ``_merged.tif``).
+
+        Args:
+            input_path: Path to a single mask TIFF or a directory.
+            output: Optional output path. For a single-file input, the merged
+                TIFF is written here. For directory input, this is the output
+                directory; defaults to the input directory.
+            relative_volume_pct: Rule A fragment volume cutoff as a fraction
+                of the per-timepoint median nucleus volume.
+            contact_fraction_min: Minimum shared-face / smaller-surface ratio
+                to consider a pair for merging.
+            sphericity_min: Rule B floor on the merged shape's sphericity.
+            sphericity_gain_min: Rule B minimum sphericity gain over the worst
+                input piece, to reject merges of clearly-distinct adjacent nuclei.
+            gpu: Use CuPy when available.
+            audit_csv: Also write ``<stem>_merge_audit.csv`` with per-pair rows.
+            glob: Glob pattern for directory inputs (default ``*.tif``).
+
+        Returns:
+            Exit code (0 success, 1 failure).
+        """
+        import csv
+
+        import numpy as np
+        import tifffile
+
+        from bfs2.segmentation.fragment_merge import merge_oversegmented_nuclei
+
+        src = Path(input_path)
+        if not src.exists():
+            print(f"Error: input_path does not exist: {src}", file=sys.stderr)
+            return 1
+
+        if src.is_dir():
+            inputs = sorted(p for p in src.glob(glob) if p.is_file() and not p.stem.endswith("_merged"))
+            if not inputs:
+                print(f"Error: no files matching '{glob}' under {src}", file=sys.stderr)
+                return 1
+            out_dir = Path(output) if output else src
+            out_dir.mkdir(parents=True, exist_ok=True)
+            pairs = [(p, out_dir / f"{p.stem}_merged.tif") for p in inputs]
+        else:
+            out_path = Path(output) if output else src.with_name(f"{src.stem}_merged.tif")
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            pairs = [(src, out_path)]
+
+        failures = 0
+        for in_path, out_path in pairs:
+            t0 = time.perf_counter()
+            try:
+                masks = tifffile.imread(str(in_path))
+            except Exception as exc:
+                print(f"[merge-fragments] {in_path.name}: read failed: {exc}", file=sys.stderr)
+                failures += 1
+                continue
+
+            try:
+                merged, audit = merge_oversegmented_nuclei(
+                    masks,
+                    relative_volume_pct=relative_volume_pct,
+                    contact_fraction_min=contact_fraction_min,
+                    sphericity_min=sphericity_min,
+                    sphericity_gain_min=sphericity_gain_min,
+                    use_gpu=gpu,
+                )
+            except Exception as exc:
+                print(f"[merge-fragments] {in_path.name}: merge failed: {exc}", file=sys.stderr)
+                failures += 1
+                continue
+
+            try:
+                tifffile.imwrite(str(out_path), merged.astype(np.uint32))
+            except Exception as exc:
+                print(f"[merge-fragments] {in_path.name}: write failed: {exc}", file=sys.stderr)
+                failures += 1
+                continue
+
+            if audit_csv and audit.pairs:
+                audit_path = out_path.with_name(f"{out_path.stem}_audit.csv")
+                with audit_path.open("w", newline="") as fh:
+                    writer = csv.DictWriter(fh, fieldnames=list(audit.pairs[0].keys()))
+                    writer.writeheader()
+                    writer.writerows(audit.pairs)
+
+            elapsed = time.perf_counter() - t0
+            print(
+                f"[merge-fragments] {in_path.name}: "
+                f"labels_in={audit.labels_in} ruleA={audit.rule_a_merges} "
+                f"ruleB={audit.rule_b_merges} labels_out={audit.labels_out} "
+                f"median_vol={audit.median_volume:.0f} elapsed={elapsed:.1f}s"
+            )
+
+        return 0 if failures == 0 else 1
+
     def info(self) -> None:
         """Show BFS2 version and system information."""
         from . import __version__
