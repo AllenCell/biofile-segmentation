@@ -481,7 +481,7 @@ def sync_widget_state_from_params(params: dict[str, str]) -> None:
     st.session_state["crop_z_channels"] = list(crop_z_selection)
     st.session_state["csv_crop_z_channels"] = list(crop_z_selection)
     st.session_state["csv_crop_min_component_pct"] = float(get_param(params, "crop_min_component_pct", 30.0))
-    st.session_state["csv_crop_pct"] = int(get_param(params, "crop_percentage", 20))
+    st.session_state["csv_crop_pct"] = int(get_param(params, "crop_percentage", 115))
     st.session_state["csv_crop_xy_only_cb"] = bool(get_param(params, "crop_xy_only", False))
     st.session_state["csv_crop_use_gpu_cb"] = bool(get_param(params, "crop_use_gpu", True))
     st.session_state["csv_crop_remove_zero_padding_cb"] = bool(get_param(params, "crop_remove_zero_padding", False))

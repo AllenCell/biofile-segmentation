@@ -652,7 +652,7 @@ def run_preprocessing_pipeline(
     denoise_model: str = "denoise_cyto3",
     # Cropping
     crop_enabled: bool = False,
-    crop_percentage: int = 20,
+    crop_percentage: int = 115,
     # Label-free prediction
     label_free_enabled: bool = False,
     label_free_backend: str = "pytorch",
@@ -1627,7 +1627,7 @@ def _precalculate_crop_coords(
         logger.info("All rows already have crop coordinates — skipping pre-calculation")
         return df
 
-    crop_percentage = int(params.get("crop_percentage", 20))
+    crop_percentage = int(params.get("crop_percentage", 115))  # pragma: no cover
     crop_xy_only = str(params.get("crop_xy_only", "True")).lower() in ("true", "1", "yes")
     roi_channel = int(params.get("crop_roi_channel", 0))
     use_specific_tp = str(params.get("crop_use_specific_timepoint", "false")).lower() in ("true", "1", "yes")

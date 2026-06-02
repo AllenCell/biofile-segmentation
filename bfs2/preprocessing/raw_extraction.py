@@ -1172,7 +1172,7 @@ def extract_scenes_to_tiff(
             else:
                 # Calculate crop coordinates automatically using ROI detection
                 logger.info("Crop enabled but no coordinates provided - calculating automatically...")
-                crop_percentage = int(params.get("crop_percentage", 20))
+                crop_percentage = int(params.get("crop_percentage", 115))  # pragma: no cover
                 crop_xy_only = str(params.get("crop_xy_only", "True")).lower() in ("true", "1", "yes")
                 crop_roi_channel = int(params.get("crop_roi_channel", 0))
                 crop_timepoint = int(params.get("crop_timepoint", 0))

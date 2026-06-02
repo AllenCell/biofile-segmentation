@@ -108,7 +108,12 @@ DEFAULT_PARAMS = [
         "Stage": "load_data",
         "Description": "Save ROI visualization and histogram stats to LoadData folder",
     },
-    {"Parameter": "crop_percentage", "Value": "20", "Stage": "load_data", "Description": "Crop percentage (10-50%)"},
+    {
+        "Parameter": "crop_percentage",
+        "Value": "115",
+        "Stage": "load_data",
+        "Description": "Crop percentage (5-200%, >100% pads ROI)",
+    },
     {"Parameter": "crop_xy_only", "Value": "False", "Stage": "load_data", "Description": "Crop XY only"},
     {
         "Parameter": "crop_remove_zero_padding",

@@ -111,7 +111,7 @@ class TestCropParameters:
     def test_default_values(self):
         params = CropParameters()
         assert params.crop_enabled is False
-        assert params.crop_percentage == 20
+        assert params.crop_percentage == 115
         assert params.crop_xy_only is True
         assert params.crop_use_gpu is True
         assert params.crop_roi_channel == 0

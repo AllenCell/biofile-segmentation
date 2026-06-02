@@ -3383,7 +3383,7 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         sm.slider(
             "Crop %",
             "crop_percentage",
-            default=20,
+            default=115,
             min_value=5,
             max_value=200,
             step=1,
@@ -4123,7 +4123,7 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
         sm.slider(
             "Crop %",
             "csv_crop_pct",
-            default=20,
+            default=115,
             min_value=5,
             max_value=200,
             step=1,
@@ -4901,7 +4901,7 @@ def calculate_crop_for_all_files(params: dict, max_workers: int = 4) -> bool:
         st.info("Crop is not enabled")
         return False
 
-    crop_percentage = int(get_param(params, "crop_percentage", 20))
+    crop_percentage = int(get_param(params, "crop_percentage", 115))
     crop_xy_only = str(get_param(params, "crop_xy_only", "false")).lower() == "true"
     remove_zero_padding = str(get_param(params, "crop_remove_zero_padding", "false")).lower() == "true"
     roi_channel = int(get_param(params, "crop_roi_channel", get_state("nuclei_ch_idx", 0)))
@@ -5665,10 +5665,7 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
             )
             st.stop()
         if voxel_z is None or voxel_z <= 0:
-            st.error(
-                "Voxel Z size is required. Enter the Z step in micrometers "
-                "before applying — there is no default."
-            )
+            st.error("Voxel Z size is required. Enter the Z step in micrometers before applying — there is no default.")
             st.stop()
         set_param("tiff_scene_layout", layout_choice)
         # Persist the effective regex string (not blank for built-in presets).
