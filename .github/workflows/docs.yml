@@ -85,13 +85,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-      - name: Deploy versioned docs (dev → latest)
-        run: mike deploy --push --update-aliases --alias-type=redirect dev latest
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set default version pointer
-        run: mike set-default --push latest
+      - name: Deploy dev docs snapshot
+        # Push only the `dev` version. The `latest` alias and the default
+        # version pointer are owned by release-please.yml's
+        # build-versioned-docs job — binding `latest` to `dev` here makes
+        # the version dropdown perpetually point at dev instead of the most
+        # recent release tag.
+        run: mike deploy --push dev
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

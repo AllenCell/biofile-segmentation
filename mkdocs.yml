@@ -54,6 +54,10 @@ nav:
       - Nellie Structure Tuning: nellie_structure_tuning.md
       - CLI Usage: cli.md
       - Plugin System: PLUGINS.md
+      - Plugins:
+          - Overview: plugins/index.md
+          - Spheroid Fluidization Metrics: plugins/spheroid_fluidization_metrics.md
+          - Spheroid Thickness Metrics: plugins/spheroid_thickness_metrics.md
   - Developer Guide:
       - Testing:
           - Overview: testing/index.md
