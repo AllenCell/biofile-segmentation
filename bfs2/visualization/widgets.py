@@ -302,6 +302,44 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                     layer_type = "tracked" if is_tracked else "masks"
                     print(f"[INFO] Added labels layer: {scene_id}_C{channel} {layer_type}")
 
+                    # On tracked layers selected_label IS the track_id. Wire a
+                    # lightweight handler so picking a nucleus populates the
+                    # Track Filter even when annotation mode is off (Visualize
+                    # page). Annotation mode wires its own richer handler
+                    # separately; both can coexist.
+                    if is_tracked:
+
+                        def _make_track_pick_handler(_layer):
+                            def _on_pick(event=None):
+                                sel = getattr(_layer, "selected_label", None)
+                                if sel is None or int(sel) <= 0:
+                                    return
+                                tid = int(sel)
+                                if tid not in state.available_track_ids:
+                                    sample = state.available_track_ids[:5] if state.available_track_ids else []
+                                    print(
+                                        f"[WARN] Selected track ID {tid} not in available tracks "
+                                        f"({len(state.available_track_ids)} total, e.g. {sample}). "
+                                        f"Reload the scene if the tracking output changed."
+                                    )
+                                    return
+                                state.current_selected_track_id = tid
+                                tfw = getattr(state, "track_filter_widget", None)
+                                if tfw is not None:
+                                    try:
+                                        tfw.track_id.value = str(tid)
+                                    except Exception as exc:
+                                        print(f"[DEBUG] Track filter sync failed: {exc}")
+                                try:
+                                    if hasattr(_layer, "show_selected_label") and not _layer.show_selected_label:
+                                        _layer.show_selected_label = True
+                                except Exception as exc:
+                                    print(f"[DEBUG] Could not enable show_selected_label: {exc}")
+
+                            return _on_pick
+
+                        lbl_layer.events.selected_label.connect(_make_track_pick_handler(lbl_layer))
+
                     # Store first labels layer for track color synchronization
                     if first_lbl_layer is None:
                         first_lbl_layer = lbl_layer
@@ -642,8 +680,33 @@ def create_track_filter_widget(state: VisualizationState):
                     track_filter_widget.track_id.value = str(parsed_track_id)
                     print(f"[INFO] Using track_id from annotation widget: {parsed_track_id}")
                 else:
-                    print("[WARN] Show selected is enabled but no track ID selected.")
-                    return
+                    # Fallback for Visualize page (no annotation widget wired):
+                    # read selected_label off any visible "tracked" labels layer.
+                    # In tracked layers, selected_label IS the track_id.
+                    viewer = getattr(state, "viewer", None)
+                    if viewer is not None:
+                        for layer in viewer.layers:
+                            if not getattr(layer, "visible", True):
+                                continue
+                            name = getattr(layer, "name", "")
+                            if "tracked" not in name.lower():
+                                continue
+                            sel = getattr(layer, "selected_label", None)
+                            if sel is None or int(sel) <= 0:
+                                continue
+                            sel_int = int(sel)
+                            if sel_int in state.available_track_ids:
+                                parsed_track_id = sel_int
+                                state.current_selected_track_id = sel_int
+                                track_filter_widget.track_id.value = str(sel_int)
+                                print(f"[INFO] Using track_id from labels layer '{name}': {sel_int}")
+                                break
+                    if parsed_track_id is None:
+                        print(
+                            "[WARN] Show selected is enabled but no track ID selected. "
+                            "Click a nucleus in a 'tracked' labels layer, or type a Track ID."
+                        )
+                        return
 
             orig_graph = getattr(state, "original_track_graph", {}) or {}
 
