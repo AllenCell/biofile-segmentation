@@ -252,20 +252,49 @@ MAHOTAS_SHA256: dict[str, dict[str, str]] = {
 # yet ship a cp314t wheel for (audited 2026-05-31: each tops out at cp314 GIL or
 # cp313, with no cp314t and no abi3 fallback, so 3.14t would source-build them
 # and need a C/C++ compiler). Built UNMODIFIED from PyPI source in CI by
-# .github/workflows/build-freethreaded-wheels.yml and published to a BFS
-# release. Linux wheels carry the manylinux_2_39 tag (ubuntu24.04 == glibc 2.39,
-# matching the BFS Docker base); Windows is win_amd64.
+# .github/workflows/build-freethreaded-wheels.yml and published to a BFS release.
 #
-# Schema per package: version + per-platform SHA256 ({} platform => skip, uv
+# Each package carries its OWN Linux platform tag ("linux_tag") because auditwheel
+# emits a per-package COMPOUND manylinux tag (e.g. zstandard/numcodecs get
+# manylinux_2_34+2_39; duckdb gets a plain manylinux_2_39) — the published asset
+# filename contains it verbatim, so we match it exactly. SHA256 is keyed by that
+# same linux_tag and by "win_amd64". An empty SHA => skip-with-warning (uv
 # source-builds where a compiler exists). Drop a package (and clear its pin) as
 # soon as PyPI ships its cp314t wheel — then 3.14t resolves it directly.
 FREETHREADED_WHEELS_RELEASE = "https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1"
-FREETHREADED_LINUX_PLATFORM_TAG = "manylinux_2_39_x86_64"
 FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
-    "zstandard": {"version": "0.25.0", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
-    "duckdb": {"version": "1.5.3", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
-    "numcodecs": {"version": "0.16.5", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
-    "centrosome": {"version": "1.3.3", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
+    "zstandard": {
+        "version": "0.25.0",
+        "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
+        "sha256": {
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "5c852244c67e855da1d03358860e8bd560f8aa9e1372d5c5ef9740f1507efd55",
+            "win_amd64": "106247e6a1c02c4e76b2fbe8e84d24dc0ac70c4c788d4350bddede00139e1f56",
+        },
+    },
+    "duckdb": {
+        "version": "1.5.3",
+        "linux_tag": "manylinux_2_39_x86_64",
+        "sha256": {
+            "manylinux_2_39_x86_64": "f28d01dc007cf955436833357a5fc2096c92236768eef0ceacd304df37e96f40",
+            "win_amd64": "",  # windows leg not yet published
+        },
+    },
+    "numcodecs": {
+        "version": "0.16.5",
+        "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
+        "sha256": {
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "c2fc5bc161239813d0272c68c3606fdebf036838cc448ed914d6285ca4a7e2df",
+            "win_amd64": "e7a6a57de5ffae93e42db61e450ee37c7923dfcbedbfff267db192d1cfa38ee0",
+        },
+    },
+    "centrosome": {
+        "version": "1.3.3",
+        "linux_tag": "manylinux_2_39_x86_64",
+        "sha256": {
+            "manylinux_2_39_x86_64": "",  # not yet built (smoke-test fix pending)
+            "win_amd64": "",
+        },
+    },
 }
 
 # TensorRT optimization stack — onnx + tensorrt + torch-tensorrt. Always
@@ -2019,16 +2048,15 @@ class BFS2Installer:
         if self._detect_venv_python_minor(venv_dir) != "3.14t":
             return  # only the free-threaded ABI lacks these wheels
 
-        if IS_WINDOWS and IS_X86_64:
-            platform_tag = "win_amd64"
-        elif IS_LINUX and IS_X86_64:
-            platform_tag = FREETHREADED_LINUX_PLATFORM_TAG
-        else:
+        if not IS_X86_64 or not (IS_WINDOWS or IS_LINUX):
             return  # macOS/arm get upstream wheels or ship a compiler
 
         for pkg, cfg in FREETHREADED_WHEELS.items():
             version = cfg["version"]
             sha_map = cfg["sha256"]
+            # Each package has its own Linux platform tag (auditwheel emits a
+            # per-package compound manylinux tag); Windows is always win_amd64.
+            platform_tag = "win_amd64" if IS_WINDOWS else str(cfg["linux_tag"])
             expected_sha = sha_map.get(platform_tag) if isinstance(sha_map, dict) else None
             if not expected_sha:
                 self.log(
