@@ -124,7 +124,8 @@ jobs:
           sed -i -E 's/(rules_python[^0-9]*)1\.3\.0/\11.5.1/g' MODULE.bazel || true
           sed -i -E 's/"3\.14t?",?//g; s/"3\.13t",?//g' .github/scripts/filter-matrix.py || true
           sed -i -e 's#strip_prefix = "TensorRT-.*"#strip_prefix = "TensorRT-'"$TRT_GA_VER"'"#g' MODULE.bazel
-          sed -i -e 's#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/[^"]*"#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/10.16.1/tars/TensorRT-'"$TRT_GA_VER"'.Linux.x86_64-gnu.cuda-13.2.tar.gz"#g' MODULE.bazel
+          TRT_GA_DIR="${TRT_GA_VER%.*}"   # 10.16.1.11 -> 10.16.1 (GA download path segment)
+          sed -i -e 's#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/[^"]*"#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/'"$TRT_GA_DIR"'/tars/TensorRT-'"$TRT_GA_VER"'.Linux.x86_64-gnu.cuda-13.2.tar.gz"#g' MODULE.bazel
 
       - name: Build wheel (setup.py -> bazel //:libtorchtrt)
         run: |
@@ -231,7 +232,8 @@ jobs:
               text = text.replace("${" + k + "}", os.environ.get(k, ""))
           open("MODULE.bazel", "w").write(text)
           PYEOF
-          sed -i -e 's#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/[^"]*"#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/10.16.1/zip/TensorRT-'"$TRT_GA_VER"'.Windows.win10.cuda-13.2.zip"#g' MODULE.bazel
+          TRT_GA_DIR="${TRT_GA_VER%.*}"   # 10.16.1.11 -> 10.16.1 (GA download path segment)
+          sed -i -e 's#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/[^"]*"#"https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/'"$TRT_GA_DIR"'/zip/TensorRT-'"$TRT_GA_VER"'.Windows.amd64.cuda-13.2.zip"#g' MODULE.bazel
           # fmt 12.0.0 header fix upstream Windows CI applies
           curl -L -o fmt.zip https://github.com/fmtlib/fmt/releases/download/12.0.0/fmt-12.0.0.zip && unzip -q fmt.zip
           cp -r fmt-12.0.0/include/fmt "$TORCH_INSTALL_PATH/include/" || true
