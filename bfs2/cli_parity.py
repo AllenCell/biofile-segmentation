@@ -197,6 +197,15 @@ class CSVParityBFS2CLI:
         """Run the legacy CSV batch command through the composed base CLI."""
         return self._base.batch(*args, **kwargs)
 
+    def merge_fragments(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate the ``merge-fragments`` post-segmentation CLI to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the
+        composed console class, so the ``__getattr__`` fallback used for
+        ``info``/``version`` is not enough to surface this command.
+        """
+        return self._base.merge_fragments(*args, **kwargs)
+
     def _run_batch_pipeline(self, *args: Any, **kwargs: Any) -> Any:
         """Delegate shared pipeline execution to ``BFS2CLI``."""
         return self._base._run_batch_pipeline(*args, **kwargs)
@@ -370,11 +379,7 @@ class CSVParityBFS2CLI:
                     params["voxel_xy_um"] = str(meta.voxel_size_x_um)
                 if meta.voxel_size_z_um and meta.voxel_size_z_um > 0:
                     params["voxel_z_um"] = str(meta.voxel_size_z_um)
-                if (
-                    meta.voxel_size_x_um
-                    and meta.voxel_size_z_um
-                    and meta.voxel_size_x_um > 0
-                ):
+                if meta.voxel_size_x_um and meta.voxel_size_z_um and meta.voxel_size_x_um > 0:
                     params["anisotropy_ratio"] = str(meta.voxel_size_z_um / meta.voxel_size_x_um)
             except Exception:
                 # Surface the underlying problem via the orchestrator-level
@@ -579,12 +584,7 @@ class CSVParityBFS2CLI:
         # the input path is already a canonical-layout TIFF directory (either a single
         # scene dir or a parent containing scene subdirs), skip the rigid
         # _run_from_params_csv input-source resolver and use the path as-is.
-        if (
-            params_csv
-            and input_path
-            and Path(input_path).is_dir()
-            and any(Path(input_path).rglob("*_C*_T*.tif"))
-        ):
+        if params_csv and input_path and Path(input_path).is_dir() and any(Path(input_path).rglob("*_C*_T*.tif")):
             params = load_params_csv(str(Path(params_csv).expanduser()))
             return self._run_direct_cli(
                 input_path=input_path,

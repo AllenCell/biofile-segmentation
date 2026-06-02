@@ -47,8 +47,10 @@ class MergeAudit:
 
     rule_a_merges: int = 0
     rule_b_merges: int = 0
+    rule_c_merges: int = 0
     labels_in: int = 0
     labels_out: int = 0
+    labels_filtered: int = 0
     median_volume: float = 0.0
     pairs: list[dict[str, Any]] = field(default_factory=list)
 
@@ -56,8 +58,10 @@ class MergeAudit:
         return {
             "rule_a_merges": self.rule_a_merges,
             "rule_b_merges": self.rule_b_merges,
+            "rule_c_merges": self.rule_c_merges,
             "labels_in": self.labels_in,
             "labels_out": self.labels_out,
+            "labels_filtered": self.labels_filtered,
             "median_volume": self.median_volume,
             "pairs": list(self.pairs),
         }
@@ -70,6 +74,13 @@ def merge_oversegmented_nuclei(
     contact_fraction_min: float = 0.20,
     sphericity_min: float = 0.60,
     sphericity_gain_min: float = 0.02,
+    cross_contact_min: float = 0.40,
+    cross_contact_psi_max: float = 0.50,
+    cross_contact_psi_drop_max: float = 0.15,
+    cross_contact_vol_max_pct: float = 0.70,
+    min_volume_abs: int = 0,
+    min_volume_rel: float = 0.0,
+    audit_misses: bool = False,
     use_gpu: bool = True,
 ) -> tuple[np.ndarray, MergeAudit]:
     """
@@ -97,6 +108,66 @@ def merge_oversegmented_nuclei(
         clearly-distinct adjacent nuclei into a lobed peanut. Calibrated to
         the staircase regime: a hemisphere-vs-sphere gain is typically 0.03-0.04,
         while two separately-touching spheres show a *negative* gain.
+    cross_contact_min : float
+        Rule C threshold. The "stacking axis" between two labels is the axis
+        where their bounding boxes overlap least; the cross-section on the
+        other two axes is what their joint face would naturally span if
+        they were stacked chunks of the same object. Rule C fires when
+        `shared / min(cross_section_a, cross_section_b) >= this`. Robust
+        for elongated shapes (metaphase chromatin sliced crosswise: shared
+        face ≈ full cross-section, ratio near 1.0) while two genuinely
+        separate touching nuclei share only a small tangent disk relative
+        to either cross-section. The cross-section ratio alone is not
+        sufficient: paired sphericity guards below also gate Rule C.
+    cross_contact_psi_max : float
+        Rule C sphericity precondition: at least one of the two pieces
+        must have individual sphericity below this value for Rule C to
+        fire. Metaphase halves are hemispherical (psi ~0.30–0.45);
+        finished interphase nuclei are individually spherical
+        (psi ~0.55–0.65). Without this guard, Rule C over-merges
+        adjacent intact nuclei whose contact face passes
+        `cross_contact_min`.
+    cross_contact_psi_drop_max : float
+        Rule C merge-quality ceiling: `psi_merged` must be at least
+        `max(psi_a, psi_b) - this` for Rule C to fire. Calibrated for
+        genuinely-elongated fragment merges (e.g. mid-metaphase
+        chromatin trios) which can drop psi 0.06-0.11 when reunited,
+        while two distinct spherical neighbours pass the
+        `cross_contact_psi_max` guard only if one is already non-
+        spherical (typical of debris pairs, which Rule A handles).
+    cross_contact_vol_max_pct : float
+        Rule C fragment-volume ceiling: ``max(vol_a, vol_b)`` must be
+        below ``this * median_nucleus_volume`` for Rule C to fire.
+        Real fragments are by definition smaller than a typical
+        nucleus; if both pieces are at or above median size they are
+        almost certainly distinct intact nuclei whose contact face
+        merely happens to look stacked. Default 0.70 leaves clear
+        headroom for half-divided / metaphase pieces (typically
+        20-50 % of median) while gating out pressed-together intact
+        neighbours where individual psi is too close to the
+        `cross_contact_psi_max` threshold to discriminate alone.
+    min_volume_abs : int
+        Post-merge absolute volume floor in voxels. Labels whose
+        final volume (after merging) is strictly below this are
+        removed from the output (set to background). Default 0
+        disables the filter. Combined with `min_volume_rel` via OR
+        semantics: a label is removed if it falls below *either*
+        threshold.
+    min_volume_rel : float
+        Post-merge relative volume floor as a fraction of the
+        post-merge median nucleus volume. Labels whose final volume
+        is below `this * median_post_merge` are removed. Default 0.0
+        disables the filter. Use this to drop apoptotic debris (e.g.
+        0.10-0.20 strips pieces under 10-20 % of a typical nucleus).
+        The median is recomputed after merging so reunited fragments
+        do not inflate the threshold.
+    audit_misses : bool
+        If True, also record pairs that passed `cross_contact_min` but
+        were rejected by the sphericity guards (`cross_contact_psi_max`
+        or `cross_contact_psi_drop_max`), tagged with ``rule="C-miss"``.
+        Lets the user see why a candidate metaphase did not merge so
+        thresholds can be tuned from real data rather than blind. No
+        effect on merging behaviour; affects only the audit listing.
     use_gpu : bool
         Use CuPy when available. Falls back to NumPy if CuPy import fails.
 
@@ -110,22 +181,42 @@ def merge_oversegmented_nuclei(
     audit : MergeAudit
         Per-merge audit rows and counts.
     """
+    if masks is None:
+        # Honour the declared return type rather than propagating None to callers.
+        return np.zeros((0, 0, 0), dtype=np.uint16), MergeAudit()
     if masks.size == 0:
         return masks, MergeAudit()
     if masks.ndim != 3:
         raise ValueError(f"merge_oversegmented_nuclei expects a 3D mask, got ndim={masks.ndim}")
 
+    def _finalize(out_masks: np.ndarray, out_audit: MergeAudit) -> tuple[np.ndarray, MergeAudit]:
+        # Apply the post-merge volume filter (if requested) and tally
+        # ``labels_out``. Centralised here so every return path applies
+        # the same finalisation regardless of which early-out branch
+        # short-circuited the merge logic above.
+        if min_volume_abs > 0 or min_volume_rel > 0:
+            out_masks, filtered_rows = _apply_post_merge_volume_filter(
+                np.asarray(out_masks),
+                min_volume_abs=min_volume_abs,
+                min_volume_rel=min_volume_rel,
+            )
+            out_audit.labels_filtered = len(filtered_rows)
+            out_audit.pairs.extend(filtered_rows)
+        new_labels = np.unique(out_masks)
+        out_audit.labels_out = int((new_labels > 0).sum())
+        return out_masks, out_audit
+
     xp, on_gpu = _resolve_backend(use_gpu)
     masks_xp = xp.asarray(masks)
     max_label = int(masks_xp.max())
     if max_label == 0:
-        return masks, MergeAudit()
+        return _finalize(masks, MergeAudit())
 
     volume = xp.bincount(masks_xp.ravel().astype(xp.int64), minlength=max_label + 1)
     foreground_volume = volume[1:]
     nz = foreground_volume[foreground_volume > 0]
     if nz.size == 0:
-        return masks, MergeAudit()
+        return _finalize(masks, MergeAudit())
     median_volume = float(_to_host(xp.median(nz)))
 
     surface, pair_counts = _surface_and_pair_counts(masks_xp, max_label, xp)
@@ -141,8 +232,14 @@ def merge_oversegmented_nuclei(
         median_volume=median_volume,
     )
     if pair_counts is None or len(pair_counts) == 0 or label_ids.size < 2:
-        audit.labels_out = audit.labels_in
-        return masks, audit
+        return _finalize(masks, audit)
+
+    # Per-label bbox is needed for Rule C's cross-section test. Computed
+    # once on the host array; scipy.ndimage.find_objects is O(V) and
+    # returns one slice-tuple per label index.
+    from scipy.ndimage import find_objects
+
+    bboxes = find_objects(_to_host(masks_xp))
 
     parent: dict[int, int] = {int(lid): int(lid) for lid in label_ids}
 
@@ -211,7 +308,41 @@ def merge_oversegmented_nuclei(
             audit.rule_b_merges += 1
             rule_b_fired = True
 
-        if rule_a_fired or rule_b_fired:
+        # Rule C: cross-section-fill override for non-spherical merges
+        # (e.g. metaphase chromatin split crosswise). For two chunks of one
+        # elongated object, the joint face spans the full cross-section of
+        # the narrower piece; two distinct nuclei share only a tangent disk.
+        # Sphericity guards prevent over-merging neighbours whose contact
+        # passes the cross-section threshold but whose individual shapes
+        # are already finished spheres.
+        rule_c_fired = False
+        rule_c_missed = False
+        cross_contact = 0.0
+        if not rule_b_fired:
+            cross_section_a, cross_section_b = _pair_cross_sections(bboxes, int(a), int(b))
+            if cross_section_a > 0 and cross_section_b > 0:
+                cross_contact = shared / min(cross_section_a, cross_section_b)
+                looks_like_fragment = min(psi_a, psi_b) < cross_contact_psi_max
+                merge_not_degraded = psi_merged >= max(psi_a, psi_b) - cross_contact_psi_drop_max
+                not_both_intact = max(va, vb) < cross_contact_vol_max_pct * median_volume
+                cross_contact_passed = cross_contact >= cross_contact_min
+                if cross_contact_passed and looks_like_fragment and merge_not_degraded and not_both_intact:
+                    union(int(a), int(b))
+                    audit.rule_c_merges += 1
+                    rule_c_fired = True
+                elif audit_misses and cross_contact_passed and not rule_a_fired:
+                    # Pair cleared the contact threshold but was rejected by one
+                    # of the guards (sphericity or fragment-volume); surface it
+                    # so the user can see which threshold to nudge.
+                    rule_c_missed = True
+
+        if rule_a_fired or rule_b_fired or rule_c_fired or rule_c_missed:
+            if rule_c_missed and not (rule_a_fired or rule_b_fired or rule_c_fired):
+                rule_label = "C-miss"
+            else:
+                rule_label = "".join(
+                    tag for tag, fired in (("A", rule_a_fired), ("B", rule_b_fired), ("C", rule_c_fired)) if fired
+                )
             audit.pairs.append(
                 {
                     "a": int(a),
@@ -219,12 +350,13 @@ def merge_oversegmented_nuclei(
                     "shared_faces": int(shared),
                     "contact_a": float(contact_a),
                     "contact_b": float(contact_b),
+                    "cross_contact": float(cross_contact),
                     "vol_a": int(va),
                     "vol_b": int(vb),
                     "psi_a": float(psi_a),
                     "psi_b": float(psi_b),
                     "psi_merged": float(psi_merged),
-                    "rule": "B" if rule_b_fired and not rule_a_fired else ("AB" if rule_b_fired else "A"),
+                    "rule": rule_label,
                 }
             )
 
@@ -241,8 +373,7 @@ def merge_oversegmented_nuclei(
             changed = True
 
     if not changed:
-        audit.labels_out = audit.labels_in
-        return masks, audit
+        return _finalize(masks, audit)
 
     lut_xp = xp.asarray(lut_host)
     merged_xp = lut_xp[masks_xp]
@@ -251,9 +382,65 @@ def merge_oversegmented_nuclei(
     if on_gpu:
         _free_gpu_pool()
 
-    new_labels = np.unique(merged)
-    audit.labels_out = int((new_labels > 0).sum())
-    return merged, audit
+    return _finalize(merged, audit)
+
+
+def _apply_post_merge_volume_filter(
+    masks: np.ndarray,
+    *,
+    min_volume_abs: int,
+    min_volume_rel: float,
+) -> tuple[np.ndarray, list[dict[str, Any]]]:
+    """Zero out labels whose post-merge volume falls below either threshold.
+
+    Median is computed over post-merge nonzero label volumes (so reunited
+    fragments contribute their merged size, not their original pre-merge
+    pieces). Removal semantics is OR: a label is removed if either the
+    absolute or the relative threshold rejects it. Returns the filtered
+    mask plus one ``rule="filtered"`` audit row per removed label so the
+    CSV writer can surface which labels were dropped and at what volume.
+    """
+    bincount = np.bincount(masks.ravel())
+    if bincount.size <= 1:
+        return masks, []
+    fg_volumes = bincount[1:]
+    nonzero = fg_volumes[fg_volumes > 0]
+    if nonzero.size == 0:
+        return masks, []
+    median_vol = float(np.median(nonzero))
+
+    abs_threshold = float(min_volume_abs) if min_volume_abs > 0 else 0.0
+    rel_threshold = min_volume_rel * median_vol if min_volume_rel > 0 else 0.0
+    threshold = max(abs_threshold, rel_threshold)
+    if threshold <= 0:
+        return masks, []
+
+    label_ids_to_remove = np.flatnonzero((bincount > 0) & (bincount < threshold))
+    label_ids_to_remove = label_ids_to_remove[label_ids_to_remove > 0]
+    if label_ids_to_remove.size == 0:
+        return masks, []
+
+    filtered_rows: list[dict[str, Any]] = [
+        {
+            "a": int(label_id),
+            "b": 0,
+            "shared_faces": 0,
+            "contact_a": 0.0,
+            "contact_b": 0.0,
+            "cross_contact": 0.0,
+            "vol_a": int(bincount[label_id]),
+            "vol_b": 0,
+            "psi_a": 0.0,
+            "psi_b": 0.0,
+            "psi_merged": 0.0,
+            "rule": "filtered",
+        }
+        for label_id in label_ids_to_remove.tolist()
+    ]
+
+    lut = np.arange(bincount.size, dtype=masks.dtype)
+    lut[label_ids_to_remove] = 0
+    return lut[masks], filtered_rows
 
 
 def _resolve_backend(use_gpu: bool) -> tuple[Any, bool]:
@@ -382,3 +569,42 @@ def _sphericity_scalar(volume: float, surface: float) -> float:
     if volume <= 0 or surface <= 0:
         return 0.0
     return (math.pi ** (1.0 / 3.0)) * ((6.0 * volume) ** (2.0 / 3.0)) / surface
+
+
+def _pair_cross_sections(
+    bboxes: list,
+    a: int,
+    b: int,
+) -> tuple[int, int]:
+    """Return the cross-section areas (in voxels) of labels a and b
+    perpendicular to their stacking axis.
+
+    The stacking axis is the one where the bbox midpoints differ the most
+    relative to their combined extent (i.e. the axis the labels are
+    arranged along). The cross-section is the product of the bbox extents
+    on the other two axes -- the natural face area their joint would span
+    if they were stacked chunks of one object.
+
+    Returns ``(0, 0)`` if either bbox is missing (label not present).
+    """
+    # find_objects returns a list indexed by label-1; missing labels return None.
+    if a - 1 < 0 or b - 1 < 0 or a - 1 >= len(bboxes) or b - 1 >= len(bboxes):
+        return 0, 0
+    box_a = bboxes[a - 1]
+    box_b = bboxes[b - 1]
+    if box_a is None or box_b is None:
+        return 0, 0
+
+    extents_a = [int(s.stop - s.start) for s in box_a]
+    extents_b = [int(s.stop - s.start) for s in box_b]
+    mids_a = [0.5 * (s.start + s.stop) for s in box_a]
+    mids_b = [0.5 * (s.start + s.stop) for s in box_b]
+
+    # Stacking axis: largest midpoint separation normalised by combined extent.
+    sep_scores = [abs(mids_a[i] - mids_b[i]) / max(1.0, 0.5 * (extents_a[i] + extents_b[i])) for i in range(3)]
+    stacking_axis = int(np.argmax(sep_scores))
+
+    cross_axes = [i for i in range(3) if i != stacking_axis]
+    cs_a = extents_a[cross_axes[0]] * extents_a[cross_axes[1]]
+    cs_b = extents_b[cross_axes[0]] * extents_b[cross_axes[1]]
+    return cs_a, cs_b
