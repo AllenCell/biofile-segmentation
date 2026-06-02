@@ -100,7 +100,7 @@ jobs:
       # ubuntu24.04 produces glibc-2.39 binaries → manylinux_2_39 wheels.
       - name: Install build tooling (barebones CUDA image)
         run: |
-          set -euxo pipefail
+          set -eux
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
           apt-get install -y --no-install-recommends \
@@ -111,7 +111,7 @@ jobs:
 
       - name: Install Python ${{ matrix.abi }}
         run: |
-          set -euxo pipefail
+          set -eux
           uv python install "${{ matrix.uvpy }}"
           # The uv-managed standalone Python is externally-managed (PEP 668), so
           # `python -m pip` is refused — build inside a uv venv and use `uv pip`.
@@ -120,7 +120,7 @@ jobs:
 
       - name: bazelisk -> bazel 8.4.2 (pinned by .bazelversion)
         run: |
-          set -euxo pipefail
+          set -eux
           curl -fsSL https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-amd64 -o /usr/bin/bazel
           chmod +x /usr/bin/bazel
 
@@ -129,7 +129,7 @@ jobs:
 
       - name: Install torch (must exist for this ABI on the chosen index)
         run: |
-          set -euxo pipefail
+          set -eux
           cd "$GITHUB_WORKSPACE/tt"
           uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
           TORCH=$(grep "^torch>" py/requirements.txt)
@@ -141,7 +141,7 @@ jobs:
 
       - name: Patch 3.14 blockers (pybind11, rules_python, matrix filter, TRT tarball)
         run: |
-          set -euxo pipefail
+          set -eux
           cd "$GITHUB_WORKSPACE/tt"
           sed -i -E "s/pybind11==2\.6\.2/pybind11==${PYBIND11_VERSION}/g" pyproject.toml || true
           grep -rl "pybind11" MODULE.bazel toolchains/ 2>/dev/null | xargs -r sed -i -E "s/(pybind11[^0-9]*)2\.6\.2/\1${PYBIND11_VERSION}/g" || true
@@ -153,7 +153,7 @@ jobs:
 
       - name: Build wheel (setup.py -> bazel //:libtorchtrt)
         run: |
-          set -euxo pipefail
+          set -eux
           cd "$GITHUB_WORKSPACE/tt"
           export TORCH_PATH="$TORCH_INSTALL_PATH"
           "$PY" setup.py bdist_wheel
@@ -165,7 +165,7 @@ jobs:
         # BFS Docker base (ubuntu24.04), the only Linux install target that needs
         # the prebuilt 3.14 torch-tensorrt wheel.
         run: |
-          set -euxo pipefail
+          set -eux
           cd "$GITHUB_WORKSPACE/tt"
           uv pip install --python "$PY" "auditwheel>=6" patchelf
           mkdir -p "$GITHUB_WORKSPACE/dist"
