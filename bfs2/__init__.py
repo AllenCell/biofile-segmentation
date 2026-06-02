@@ -22,9 +22,40 @@ For CLI usage:
 from __future__ import annotations
 
 import importlib
+import os
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 __version__ = "2.13.0"  # x-release-please-version
+
+
+def _ensure_cupy_cache_dir() -> None:
+    """Point CuPy's on-disk kernel cache at a writable per-user location.
+
+    CuPy defaults to ``~/.cupy/kernel_cache`` on Windows, which is frequently
+    not writable on managed/installer deployments (locked ACLs, antivirus,
+    roaming-profile redirection). When the write fails, CuPy raises
+    ``PermissionError`` during JIT compile and any kernel-using measurement
+    (e.g. Zernike) silently returns no features for every task.
+
+    We set ``CUPY_CACHE_DIR`` to ``~/.cache/bfs2/cupy_kernels`` before any
+    CuPy import so the first JIT compile lands somewhere reliably writable.
+    Honors a pre-existing ``CUPY_CACHE_DIR`` so users can still override.
+    """
+    if os.environ.get("CUPY_CACHE_DIR"):
+        return
+    try:
+        cache_dir = Path.home() / ".cache" / "bfs2" / "cupy_kernels"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        os.environ["CUPY_CACHE_DIR"] = str(cache_dir)
+    except (OSError, RuntimeError):
+        # Home unwritable / undeterminable / sandboxed FS — fall back to CuPy
+        # default and let the kernel-compile error surface where it normally
+        # would. RuntimeError covers Path.home() failing to resolve $HOME.
+        pass
+
+
+_ensure_cupy_cache_dir()
 
 # Lazy imports for efficiency
 _LAZY_IMPORTS = {
