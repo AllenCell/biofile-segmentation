@@ -68,13 +68,20 @@ jobs:
     # The image is barebones, so build tooling is apt-installed below.
     container:
       image: nvidia/cuda:13.2.0-devel-ubuntu24.04
-      # Mount the runner's large ephemeral disk (/mnt, ~70GB) into the container.
-      # The container's / (and /github/home, /__w) all sit on the host's ~14GB
-      # root disk — far too small for Bazel's TensorRT GA fetch (~7.5GB tarball +
-      # extract) plus the torch install. Bazel's cache and the build venv are
-      # redirected onto /mnt below so the big artifacts land on the 70GB disk.
+      # IMPORTANT: on a GitHub-hosted ubuntu runner the container's /, /mnt,
+      # /__w and /github/home ALL live on the same physical disk (/dev/root,
+      # 72GB) — there is NO separate large disk. df inside the container showed
+      # / and /mnt both = /dev/root, 63GB already used (pre-installed toolcache,
+      # dotnet, android, ghc, ...) leaving only ~9GB. torch + the CUDA wheel
+      # stack + the 7.5GB TensorRT GA tarball don't fit in 9GB. So we bind-mount
+      # the host's big preinstalled dirs and delete them in the first step to
+      # reclaim ~25GB on /dev/root (the disk that backs everything here).
       volumes:
-        - /mnt:/mnt
+        - /opt/hostedtoolcache:/opt/hostedtoolcache
+        - /usr/share/dotnet:/usr/share/dotnet
+        - /usr/local/lib/android:/usr/local/lib/android
+        - /usr/share/swift:/usr/share/swift
+        - /usr/local/.ghcup:/usr/local/.ghcup
     strategy:
       fail-fast: false
       matrix:
@@ -101,15 +108,27 @@ jobs:
       TRT_GA_VER: ${{ inputs.trt_ga_version }}
       PYBIND11_VERSION: ${{ inputs.pybind11_version }}
       TORCHTRT_TAG: ${{ inputs.tag }}
-      # uv's wheel cache (torch is ~2.5GB) onto the big disk too.
-      UV_CACHE_DIR: /mnt/uvcache
-      # /mnt is a bind-mount, so uv can't hardlink cache->venv across it; copy
-      # explicitly (silences the warning and avoids the failed-hardlink retry).
-      UV_LINK_MODE: copy
-      # uv unpacks/streams downloads through TMPDIR before landing them in the
-      # cache; default /tmp is on the cramped root disk. Keep it on /mnt too.
-      TMPDIR: /mnt/tmp
+      # Everything lives on /dev/root here (see container comment). Keep the uv
+      # cache, the venv, Bazel's cache and the build tree all on that one disk —
+      # the win comes from freeing ~25GB of preinstalled bloat below, not from a
+      # second disk (there isn't one). NOTE: no UV_LINK_MODE override — cache and
+      # venv are the same filesystem, so uv hardlinks (free) instead of copying
+      # ~7GB twice (the copy mode is what exhausted the last 9GB).
+      UV_CACHE_DIR: /root/.cache/uv
     steps:
+      # GitHub's ubuntu runner ships ~25-30GB of preinstalled SDKs we never use
+      # (toolcache, dotnet, android, swift, ghcup). They're bind-mounted in (see
+      # container.volumes) so we can delete them here — that frees space on
+      # /dev/root, the single disk backing /, /mnt, /__w and the uv cache. This
+      # is the actual fix: there is no second large disk to move things onto.
+      - name: Free host disk (delete preinstalled SDK bloat)
+        run: |
+          set -eux
+          df -h /
+          rm -rf /opt/hostedtoolcache/* /usr/share/dotnet/* \
+                 /usr/local/lib/android/* /usr/share/swift/* /usr/local/.ghcup/* || true
+          df -h /
+
       # nvidia/cuda:*-devel-ubuntu24.04 ships only the CUDA toolchain — no git,
       # curl, compiler, or unzip. Install the host build tooling before anything
       # else (setup-uv and the git clone both need curl/git present). gcc 13 from
@@ -123,54 +142,24 @@ jobs:
             git curl ca-certificates build-essential cmake ninja-build \
             unzip xz-utils patchelf libssl-dev pkg-config
 
-      - name: Disk + mount diagnostics (where does the space actually live?)
-        run: |
-          set -eux
-          # The build keeps dying right after the torch install with an I/O
-          # error on a trivial `echo >> $GITHUB_ENV`, i.e. a full filesystem.
-          # Print the real layout so we stop guessing which disk fills:
-          df -h || true
-          echo "--- mounts ---"
-          mount | grep -E ' / | /mnt | /__w | /github' || true
-          echo "--- sizes of the dirs we care about ---"
-          df -h / /mnt /__w /github/home 2>/dev/null || true
-
-      - name: Redirect Bazel cache onto the /mnt disk
-        run: |
-          set -eux
-          df -h / /mnt || true
-          mkdir -p /mnt/uvcache /mnt/bazelroot /mnt/tmp
-          # Bazel uses $HOME/.cache/bazel by default (HOME=/github/home here, on
-          # the ~14GB root disk). Symlink that onto /mnt so the TensorRT GA
-          # archive (~7.5GB) and the build tree land on the 70GB disk instead.
-          mkdir -p /github/home/.cache
-          rm -rf /github/home/.cache/bazel
-          ln -sfn /mnt/bazelroot /github/home/.cache/bazel
-
       - name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
           enable-cache: false
 
-      - name: Force uv cache onto /mnt (override setup-uv)
+      - name: Pin uv cache dir (override setup-uv's $GITHUB_ENV export)
         run: |
           set -eux
-          # setup-uv ALWAYS exports UV_CACHE_DIR=$RUNNER_TEMP/setup-uv-cache (on
-          # the cramped ~14GB root disk) to $GITHUB_ENV — even with
-          # enable-cache:false — and because that write happens AFTER the
-          # job-level env:, it overrode our UV_CACHE_DIR=/mnt/uvcache. uv then
-          # unpacked ~2.5GB of CUDA wheels onto root and filled it (the build
-          # died on the next `echo >> $GITHUB_ENV` with an I/O error).
-          # Re-export here, AFTER setup-uv, so we are the last writer and win.
-          mkdir -p /mnt/uvcache
-          echo "UV_CACHE_DIR=/mnt/uvcache" >> "$GITHUB_ENV"
-          # Belt-and-suspenders: also symlink setup-uv's default cache path onto
-          # /mnt in case anything reads it directly rather than via the env var.
-          rm -rf "$RUNNER_TEMP/setup-uv-cache"
-          ln -sfn /mnt/uvcache "$RUNNER_TEMP/setup-uv-cache"
-          # ($GITHUB_ENV only affects later steps, so export inline to verify now.)
-          export UV_CACHE_DIR=/mnt/uvcache
-          test "$(uv cache dir)" = "/mnt/uvcache"
+          # setup-uv exports UV_CACHE_DIR to $GITHUB_ENV (even with
+          # enable-cache:false), AFTER the job-level env:, so it would override
+          # ours. Re-export here, after setup-uv, so we are the last writer.
+          # Keep it on /dev/root next to the venv so uv HARDLINKS cache->venv
+          # instead of copying ~7GB (the copy that exhausted the disk before).
+          mkdir -p /root/.cache/uv
+          echo "UV_CACHE_DIR=/root/.cache/uv" >> "$GITHUB_ENV"
+          export UV_CACHE_DIR=/root/.cache/uv
+          test "$(uv cache dir)" = "/root/.cache/uv"
+          df -h /
 
       - name: Install Python ${{ matrix.abi }}
         run: |
@@ -178,9 +167,8 @@ jobs:
           uv python install "${{ matrix.uvpy }}"
           # The uv-managed standalone Python is externally-managed (PEP 668), so
           # `python -m pip` is refused — build inside a uv venv and use `uv pip`.
-          # Put the venv on /mnt (torch site-packages is ~2.5GB) to spare root disk.
-          uv venv --python "${{ matrix.uvpy }}" /mnt/bvenv
-          echo "PY=/mnt/bvenv/bin/python" >> "$GITHUB_ENV"
+          uv venv --python "${{ matrix.uvpy }}" /root/bvenv
+          echo "PY=/root/bvenv/bin/python" >> "$GITHUB_ENV"
 
       - name: bazelisk -> bazel 8.4.2 (pinned by .bazelversion)
         run: |
@@ -196,7 +184,7 @@ jobs:
           set -eux
           cd "$GITHUB_WORKSPACE/tt"
           echo "UV_CACHE_DIR=$UV_CACHE_DIR  TMPDIR=$TMPDIR"; uv cache dir
-          df -h / /mnt || true
+          df -h / || true
           uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
           TORCH=$(grep "^torch>" py/requirements.txt)
           # cp314t REQUIRES a cp314t+cu132 torch wheel to exist; this fails loudly if not.
@@ -205,7 +193,7 @@ jobs:
             --extra-index-url https://pypi.org/simple
           # The build kept dying on the NEXT line with an I/O error (full disk).
           # Show disk state right here so the cause is unambiguous in the log.
-          df -h / /mnt || true
+          df -h / || true
           TORCH_INSTALL_PATH="$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__))')"
           echo "TORCH_INSTALL_PATH=$TORCH_INSTALL_PATH" >> "$GITHUB_ENV"
 
