@@ -89,7 +89,7 @@ Tune parameters interactively in the Streamlit UI on a small ROI, save the confi
           /path/to/project/configs/processing_parameters.csv \
           /path/to/project/paths_csv/file_list.csv \
           --output-dir /path/to/project \
-          --stages preprocess,segment,features,classify,track,postprocess \
+          --stages preprocess,segment,features,classify,track,plugins,postprocess \
           --gpu
         ```
 
