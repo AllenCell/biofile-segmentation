@@ -17,6 +17,8 @@ from pathlib import Path
 
 import numpy as np
 
+from bfs2.utils.path_utils import win_safe_path
+
 logger = logging.getLogger(__name__)
 
 # Import debug utilities
@@ -1005,13 +1007,13 @@ class NucleusTracker:
 
         # Save JSON
         json_path = position_output_dir / "tracking_data.json"
-        with open(json_path, "w") as f:
+        with open(win_safe_path(json_path), "w") as f:
             json.dump(track_data, f, indent=2)
         logger.info(f"Saved tracking data to {json_path}")
 
         # Save pickle
         pkl_path = position_output_dir / "tracking_data.pkl"
-        with open(pkl_path, "wb") as f:
+        with open(win_safe_path(pkl_path), "wb") as f:
             pickle.dump(track_data, f)
         logger.info(f"Saved tracking data (pickle) to {pkl_path}")
 
@@ -1054,7 +1056,7 @@ class NucleusTracker:
             # Sort for consistent output
             df.sort_values(["timepoint", "object_id"], inplace=True)
             lut_path = output_dir / "object_id_to_track_id.csv"
-            df.to_csv(lut_path, index=False)
+            df.to_csv(win_safe_path(lut_path), index=False)
             logger.info(f"Saved object_id->track_id LUT ({len(df)} rows) to {lut_path}")
 
     def split_on_outlier_step(self, k_sigma: float = 4.0) -> int:

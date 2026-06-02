@@ -25,6 +25,7 @@ from bfs2.io.remote_file_utils import RemoteND2Reader, get_bioimage_kwargs, get_
 from bfs2.utils.path_utils import (
     get_path_stem,
     is_url_path,
+    safe_path_exists,
     win_safe_path,
 )
 
@@ -137,7 +138,7 @@ def _read_and_correct_zstack(
     output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
 
     # Skip if exists and skip_if_exists is enabled
-    if skip_if_exists and output_file.exists():
+    if skip_if_exists and safe_path_exists(output_file):
         logger.debug(f"Skipping (exists): {output_file.name}")
         return (output_file, None, True)
 
@@ -418,7 +419,7 @@ def _extract_multi_channel_timepoint(
     for ch in channels:
         output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
         output_files[ch] = output_file
-        if skip_if_exists and output_file.exists():
+        if skip_if_exists and safe_path_exists(output_file):
             logger.debug(f"Skipping (exists): {output_file.name}")
             results.append((output_file.name, True))
         else:
@@ -715,7 +716,7 @@ def stage_tiff_folder_to_canonical(
             out_name = f"{raw_path_stem}_S{scene_idx}_C{c_int}_T{t_int:04d}.tif"
             out_path = scene_dir / out_name
 
-            if out_path.exists():
+            if safe_path_exists(out_path):
                 logger.debug("Staged file already exists, skipping: %s", out_path)
                 continue
 
@@ -863,7 +864,7 @@ def extract_scenes_to_tiff(
                 expected_tp_count = 1
 
         def _scene_complete(sd: Path) -> tuple[bool, str]:
-            if not sd.exists():
+            if not safe_path_exists(sd):
                 return False, f"scene dir does not exist: {sd}"
             tif_count = sum(1 for _ in sd.glob("*.tif"))
             if tif_count == 0:
@@ -1310,7 +1311,7 @@ def extract_scenes_to_tiff(
 
         for scene_idx in scene_indices:
             scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
-            if not scene_folder.exists():
+            if not safe_path_exists(scene_folder):
                 continue
             for tif in scene_folder.glob("*.tif"):
                 m = _re.search(r"_C(\d+)_", tif.name)
@@ -1333,7 +1334,7 @@ def extract_scenes_to_tiff(
                 if skip_if_exists:
                     scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
                     output_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
-                    if output_file.exists():
+                    if safe_path_exists(output_file):
                         skipped_existing += 1
                         continue  # Skip this task - output already exists
 
@@ -1353,7 +1354,8 @@ def extract_scenes_to_tiff(
         sample_file = sample_folder / f"{raw_path_stem}_S{sample_scene}_C{sample_ch}_T{sample_tp + 1:04d}.tif"
         logger.debug(
             f"[SKIP_CHECK] Pre-filter found 0 existing files out of {total_possible}. "
-            f"Sample check: {sample_file} (folder_exists={sample_folder.exists()}, file_exists={sample_file.exists()})"
+            f"Sample check: {sample_file} "
+            f"(folder_exists={safe_path_exists(sample_folder)}, file_exists={safe_path_exists(sample_file)})"
         )
 
     logger.info(
@@ -1582,13 +1584,17 @@ def extract_scenes_to_tiff(
             write_executor.shutdown(wait=True)
             logger.info(f"Async write pipeline complete: {total_written} files written")
 
-    # Validate that all expected files were created
+    # Validate that all expected files were created.
+    # Use safe_path_exists so that Windows paths over MAX_PATH (260 chars) are
+    # checked via the ``\\?\`` extended-length prefix; otherwise os/pathlib
+    # report files as missing even when tifffile (which uses win_safe_path)
+    # has just written them.
     logger.info("Validating extraction results...")
     missing_files = []
     for scene_idx, ch, tp in tasks:
         scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
         expected_file = scene_folder / f"{raw_path_stem}_S{scene_idx}_C{ch}_T{tp + 1:04d}.tif"
-        if not expected_file.exists():
+        if not safe_path_exists(expected_file):
             missing_files.append((scene_idx, ch, tp, expected_file.name))
 
     # Report results

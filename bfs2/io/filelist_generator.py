@@ -31,6 +31,7 @@ from bfs2.config.parameter_schema import CropParameters
 from bfs2.io.metadata_extractor import extract_metadata
 from bfs2.io.scene_resolver import resolve_selected_scenes
 from bfs2.preprocessing.crop import calculate_test_crop_coords
+from bfs2.utils.path_utils import win_safe_path
 
 logger = logging.getLogger(__name__)
 
@@ -524,7 +525,7 @@ def generate_filelist_from_single_path(
 
     df = _build_dataframe(rows)
     csv_path = _resolve_output_path(output_dir, csv_filename)
-    df.to_csv(csv_path, index=False)
+    df.to_csv(win_safe_path(csv_path), index=False)
 
     return FilelistGenerationResult(
         csv_path=csv_path,
@@ -598,7 +599,7 @@ def generate_filelist_from_paths_csv(
 
     df = _build_dataframe(all_rows)
     csv_path = _resolve_output_path(output_dir, csv_filename)
-    df.to_csv(csv_path, index=False)
+    df.to_csv(win_safe_path(csv_path), index=False)
 
     return FilelistGenerationResult(
         csv_path=csv_path,

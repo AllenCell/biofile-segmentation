@@ -14,7 +14,7 @@ import pytest
 scipy = pytest.importorskip("scipy", reason="scipy not installed")
 
 # Add parent directory to path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 # Force CPU mode for tests to avoid CUDA driver issues in CI
 import bfs2.tracking.nucleus_tracker as tracker_module
@@ -28,13 +28,7 @@ from bfs2.tracking import Nucleus, NucleusTracker, extract_nuclei_from_mask
 def test_nucleus_creation():
     """Test Nucleus object creation."""
     centroid = (10.0, 20.0, 30.0)
-    nucleus = Nucleus(
-        label_id=1,
-        mask=None,
-        timepoint=1,
-        centroid=centroid,
-        area=100
-    )
+    nucleus = Nucleus(label_id=1, mask=None, timepoint=1, centroid=centroid, area=100)
 
     assert nucleus.label_id == 1
     assert nucleus.timepoint == 1
@@ -62,12 +56,7 @@ def test_extract_nuclei_from_mask():
 @pytest.mark.unit
 def test_tracker_initialization():
     """Test NucleusTracker initialization."""
-    tracker = NucleusTracker(
-        search_radius=50.0,
-        enable_mitosis=True,
-        max_jump_factor=1.9,
-        z_scale=3.125
-    )
+    tracker = NucleusTracker(search_radius=50.0, enable_mitosis=True, max_jump_factor=1.9, z_scale=3.125)
 
     assert tracker.search_radius == 50.0
     assert tracker.enable_mitosis is True
@@ -163,10 +152,34 @@ def test_tracking_statistics():
 
     stats = tracker.get_tracking_statistics()
 
-    assert stats['total_tracks'] == 1
-    assert stats['total_nuclei'] == 1
-    assert stats['avg_track_length'] == 1.0
-    assert stats['timepoints_processed'] == 1
+    assert stats["total_tracks"] == 1
+    assert stats["total_nuclei"] == 1
+    assert stats["avg_track_length"] == 1.0
+    assert stats["timepoints_processed"] == 1
+
+
+@pytest.mark.unit
+def test_save_tracking_data_writes_json_pickle_and_lut(tmp_path):
+    """save_tracking_data writes tracking_data.json/.pkl + object_id_to_track_id.csv.
+
+    Regression: all three write sites are wrapped in win_safe_path so that on
+    Windows the file open() does not ENOENT for paths over MAX_PATH. On POSIX
+    win_safe_path is a no-op so this test just validates the wiring works.
+    """
+    tracker = NucleusTracker(search_radius=50.0)
+
+    mask = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask[2:5, 2:5, 2:5] = 1
+    nuclei = extract_nuclei_from_mask(mask, timepoint=1)
+    tracker.add_timepoint(1, nuclei, mask)
+    tracker.track_timepoint(1)
+
+    tracker.save_tracking_data(str(tmp_path), position_key="pos_test")
+
+    pos_dir = tmp_path / "pos_test"
+    assert (pos_dir / "tracking_data.json").is_file()
+    assert (pos_dir / "tracking_data.pkl").is_file()
+    assert (pos_dir / "object_id_to_track_id.csv").is_file()
 
 
 if __name__ == "__main__":

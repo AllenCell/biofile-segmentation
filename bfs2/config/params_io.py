@@ -21,6 +21,7 @@ from typing import Any
 
 import pandas as pd
 
+from ..utils.path_utils import win_safe_path
 from ._default_params import DEFAULT_PARAMS, PARAMS_COLUMNS
 
 logger = logging.getLogger(__name__)
@@ -79,14 +80,14 @@ def save_params_csv(csv_path: Path, params_rows: list[dict[str, str]], backup: b
         if col not in df.columns:
             df[col] = ""
     df = df[PARAMS_COLUMNS]
-    df.to_csv(csv_path, index=False)
+    df.to_csv(win_safe_path(csv_path), index=False)
 
     # Create timestamped backup only on explicit user actions
     if backup:
         try:
             ts_name = f"{csv_path.stem}_{datetime.now():%Y%m%d_%H%M%S}{csv_path.suffix}"
             ts_path = csv_path.parent / ts_name
-            df.to_csv(ts_path, index=False)
+            df.to_csv(win_safe_path(ts_path), index=False)
         except Exception as e:
             logger.warning(f"Failed to create timestamped backup: {e}")
 

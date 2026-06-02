@@ -50,6 +50,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from ..utils.path_utils import safe_path_exists, win_safe_path
 from ..utils.stop_flag import StopProcessing, is_stop_requested
 from .image_readers import MaskReader, RawReader
 from .image_utils import _extract_timepoint_from_filename
@@ -787,8 +788,9 @@ def run_feature_extraction(args) -> None:
         t_stop = max(len(matches) - 1, args.t_start) if matches else args.t_start
 
     # Open output file (newline='' avoids extra blank rows on Windows CSV)
-    need_header = (not args.append) or (not os.path.exists(args.out))
-    fout = open(args.out, "a" if args.append else "w", buffering=1, newline="")
+    args_out_safe = win_safe_path(args.out)
+    need_header = (not args.append) or (not os.path.exists(args_out_safe))
+    fout = open(args_out_safe, "a" if args.append else "w", buffering=1, newline="")
 
     # Probe memory footprint using detected probe timepoint
     try:
@@ -1933,9 +1935,9 @@ def _run_cp_parallel(
     _assert_no_duplicate_rows_by_keys(cp_df, cp_key_cols, "CP results aggregate")
 
     # Merge with existing GPU features CSV
-    if output_file.exists():
+    if safe_path_exists(output_file):
         try:
-            full_df = pd.read_csv(output_file)
+            full_df = pd.read_csv(win_safe_path(output_file))
             merge_keys = ["timepoint", "object_id"]
             has_scene_id = "scene_id" in full_df.columns and "scene_id" in cp_df.columns
             if has_scene_id:
@@ -2027,16 +2029,16 @@ def _run_cp_parallel(
                 if key in merged_df.columns:
                     merged_df[key] = pd.to_numeric(merged_df[key], errors="coerce").astype("int32")
             merged_df = merged_df.sort_values(by=merge_keys).reset_index(drop=True)
-            merged_df.to_csv(output_file, index=False)
+            merged_df.to_csv(win_safe_path(output_file), index=False)
             sys.stderr.write(f"[info] Merged CP measurements for {scene_id} into {output_file}\n")
 
         except Exception as e:
             cp_output = output_file.parent / f"cp_features_{scene_id}.csv"
-            cp_df.to_csv(cp_output, index=False)
+            cp_df.to_csv(win_safe_path(cp_output), index=False)
             sys.stderr.write(f"[warn] Merge failed ({e}), saved CP results to {cp_output}\n")
     else:
         cp_output = output_file.parent / f"cp_features_{scene_id}.csv"
-        cp_df.to_csv(cp_output, index=False)
+        cp_df.to_csv(win_safe_path(cp_output), index=False)
         sys.stderr.write(f"[info] Saved CP measurements to {cp_output}\n")
 
 
@@ -2356,10 +2358,10 @@ def run_feature_extraction_pipeline(
     # Skip-if-exists: read existing (scene_id, timepoint) pairs from CSV
     skip_if_exists = str(params.get("feat_skip_if_exists", "False")).lower() in ("true", "1", "yes")
     existing_scene_timepoints: set[tuple[str, int]] = set()
-    if skip_if_exists and output_file.exists():
+    if skip_if_exists and safe_path_exists(output_file):
         try:
             # Note: pd is already imported at module level, don't re-import locally
-            existing_df = pd.read_csv(output_file, usecols=["scene_id", "timepoint"])
+            existing_df = pd.read_csv(win_safe_path(output_file), usecols=["scene_id", "timepoint"])
             existing_scene_timepoints = {
                 (str(row["scene_id"]), int(row["timepoint"])) for _, row in existing_df.iterrows()
             }
@@ -2624,7 +2626,7 @@ def run_feature_extraction_pipeline(
                 )
 
         scene_csv = output_dir / f"_scene_tmp_{scene_idx:04d}.csv"
-        scene_df.to_csv(scene_csv, index=False)
+        scene_df.to_csv(win_safe_path(scene_csv), index=False)
         scene_csvs.append((scene_idx, scene_csv))
 
     # --- CP measurements: single batched call across ALL scenes ---
@@ -2789,7 +2791,7 @@ def run_feature_extraction_pipeline(
                         if not cp_dfs:
                             return
                         csv_path = _scene_csv_map.get(scene_idx)
-                        if csv_path is None or not csv_path.exists():
+                        if csv_path is None or not safe_path_exists(csv_path):
                             return
                         sc_name = scene_info[scene_idx][0]
                         try:
@@ -2802,7 +2804,7 @@ def run_feature_extraction_pipeline(
                                 else ["timepoint", "object_id"]
                             )
                             cp_df = _coalesce_duplicate_rows_by_keys(cp_df, cp_key_cols)
-                            full_df = pd.read_csv(csv_path)
+                            full_df = pd.read_csv(win_safe_path(csv_path))
                             merge_keys = ["timepoint", "object_id"]
                             if "scene_id" in full_df.columns and "scene_id" in cp_df.columns:
                                 merge_keys = ["scene_id", "timepoint", "object_id"]
@@ -2828,7 +2830,7 @@ def run_feature_extraction_pipeline(
                             for k in ["object_id", "timepoint"]:
                                 if k in merged_df.columns:
                                     merged_df[k] = pd.to_numeric(merged_df[k], errors="coerce").astype("int32")
-                            merged_df.to_csv(csv_path, index=False)
+                            merged_df.to_csv(win_safe_path(csv_path), index=False)
                             # Only free after successful write
                             cp_results_by_scene.pop(scene_idx, None)
                             sys.stderr.write(f"[info] Merged CP measurements for {sc_name} into {csv_path.name}\n")
@@ -2882,9 +2884,9 @@ def run_feature_extraction_pipeline(
     if scene_csvs:
         _dfs = []
         for _, _csv_path in scene_csvs:
-            if _csv_path.exists():
+            if safe_path_exists(_csv_path):
                 try:
-                    _dfs.append(pd.read_csv(_csv_path))
+                    _dfs.append(pd.read_csv(win_safe_path(_csv_path)))
                 except Exception as _e:
                     sys.stderr.write(f"[warn] Failed to read scene CSV {_csv_path}: {_e}\n")
         if _dfs:
@@ -2933,21 +2935,21 @@ def run_feature_extraction_pipeline(
                 except Exception as _dn_err:
                     sys.stderr.write(f"[warn] Dual nuclei derived features failed: {_dn_err}\n")
 
-            _final_df.to_csv(output_file, index=False)
+            _final_df.to_csv(win_safe_path(output_file), index=False)
             sys.stderr.write(f"[info] Combined {len(_dfs)} scene(s) -> {len(_final_df)} rows in {output_file.name}\n")
         for _, _csv_path in scene_csvs:
             try:
-                if _csv_path.exists():
-                    _csv_path.unlink()
+                if safe_path_exists(_csv_path):
+                    Path(win_safe_path(_csv_path)).unlink()
             except Exception:
                 pass
 
     # Split output by scene if requested
     split_by_scene = str(params.get("split_by_scene", "false")).lower() in ("true", "1", "yes")
     per_scene_files: list[Path] = []
-    if split_by_scene and output_file.exists():
+    if split_by_scene and safe_path_exists(output_file):
         try:
-            full_df = pd.read_csv(output_file)
+            full_df = pd.read_csv(win_safe_path(output_file))
             if "scene_id" in full_df.columns:
                 import re as _re
 
@@ -2956,7 +2958,7 @@ def run_feature_extraction_pipeline(
                     safe_scene = _re.sub(r'[<>:"/\\|?*]+', "_", str(scene_name)).strip(" .")
                     safe_scene = safe_scene or "scene"
                     scene_csv = output_file.with_name(f"{output_file.stem}_{safe_scene}.csv")
-                    scene_df.to_csv(scene_csv, index=False)
+                    scene_df.to_csv(win_safe_path(scene_csv), index=False)
                     per_scene_files.append(scene_csv)
                     sys.stderr.write(f"[info] Split scene '{scene_name}': {len(scene_df)} rows -> {scene_csv.name}\n")
         except Exception as e:
@@ -2966,13 +2968,13 @@ def run_feature_extraction_pipeline(
     _copy_latest_params_csv(output_dir, masks_dir)
 
     # Read final output to get statistics
-    if output_file.exists():
-        df = pd.read_csv(output_file, nrows=100)  # Sample for stats
+    if safe_path_exists(output_file):
+        df = pd.read_csv(win_safe_path(output_file), nrows=100)  # Sample for stats
         feature_names = [c for c in df.columns if c.startswith("gpu_")]
         num_features = len(feature_names)
 
         # Get full count
-        with open(output_file) as f:
+        with open(win_safe_path(output_file)) as f:
             total_objects = sum(1 for _ in f) - 1  # Subtract header
     else:
         total_objects = 0

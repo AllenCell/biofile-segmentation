@@ -235,6 +235,58 @@ class TestSafePathExists:
     def test_safe_path_exists_nonexistent_returns_false(self, tmp_path):
         assert safe_path_exists(str(tmp_path / "nope.txt")) is False
 
+    @pytest.mark.unit
+    def test_safe_path_exists_long_windows_path_uses_extended_prefix(self, monkeypatch):
+        r"""Regression: post-write validation must succeed for Windows paths over MAX_PATH.
+
+        ``tifffile.imwrite`` writes via ``win_safe_path`` (which adds the ``\\?\`` prefix
+        for paths >250 chars). The validation step must perform existence checks against
+        the same prefixed form, otherwise os/pathlib silently report "missing" for files
+        that were just written successfully.
+        """
+        import bfs2.utils.path_utils as path_utils
+
+        # Simulate Windows.
+        monkeypatch.setattr(path_utils.os, "name", "nt")
+        # Bypass platform-dependent abspath (avoids POSIX vs NT divergence in the test).
+        monkeypatch.setattr(path_utils.os.path, "abspath", lambda p: p)
+
+        long_path = "C:\\very\\long\\" + "x" * 300 + "\\file.tif"
+        received: list[str] = []
+
+        def fake_exists(p: str) -> bool:
+            received.append(p)
+            # Mimic Windows: only the extended-length form resolves past MAX_PATH.
+            return p.startswith("\\\\?\\")
+
+        monkeypatch.setattr(path_utils.os.path, "exists", fake_exists)
+        assert safe_path_exists(long_path) is True
+        assert received, "os.path.exists was never called"
+        assert received[-1].startswith("\\\\?\\"), (
+            f"safe_path_exists must route long Windows paths through win_safe_path; got {received[-1]!r}"
+        )
+
+    @pytest.mark.unit
+    def test_safe_path_exists_long_unc_path_uses_extended_unc_prefix(self, monkeypatch):
+        r"""Long UNC paths must be wrapped with ``\\?\UNC\`` for Win32 file APIs."""
+        import bfs2.utils.path_utils as path_utils
+
+        monkeypatch.setattr(path_utils.os, "name", "nt")
+        monkeypatch.setattr(path_utils.os.path, "abspath", lambda p: p)
+
+        long_unc = "\\\\server\\share\\" + "y" * 300 + "\\file.tif"
+        received: list[str] = []
+
+        def fake_exists(p: str) -> bool:
+            received.append(p)
+            return p.startswith("\\\\?\\UNC\\")
+
+        monkeypatch.setattr(path_utils.os.path, "exists", fake_exists)
+        assert safe_path_exists(long_unc) is True
+        assert received[-1].startswith("\\\\?\\UNC\\"), (
+            f"safe_path_exists must use the UNC extended-length form; got {received[-1]!r}"
+        )
+
 
 class TestSafeIsDir:
     @pytest.mark.unit

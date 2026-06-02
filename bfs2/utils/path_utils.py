@@ -247,12 +247,13 @@ def to_native_path(path: str | Path) -> str:
 
 
 def safe_path_exists(path: str | Path) -> bool:
-    """
-    Check if path exists, handling UNC paths and edge cases.
+    r"""
+    Check if path exists, handling UNC paths, long Windows paths, and edge cases.
 
     Works correctly with:
         - Regular paths
-        - UNC paths (\\\\server\\share)
+        - UNC paths (\\server\share)
+        - Windows paths longer than MAX_PATH (260 chars) via the ``\\?\`` prefix
         - Paths with special characters
     """
     if not path:
@@ -265,19 +266,16 @@ def safe_path_exists(path: str | Path) -> bool:
         return False  # Can't verify URL existence locally
 
     try:
-        # For UNC paths, use os.path which handles them better in Python 3.13
-        if is_unc_path(path_str):
-            return os.path.exists(path_str)
-
-        # Try pathlib first, fall back to os.path
-        return Path(path_str).exists() or os.path.exists(path_str)
+        # Route through win_safe_path so Windows long paths (>MAX_PATH) and UNC
+        # paths get the correct extended-length prefix. No-op on POSIX.
+        return os.path.exists(win_safe_path(path_str))
     except (OSError, ValueError, PermissionError):
         return False
 
 
 def safe_is_dir(path: str | Path) -> bool:
     """
-    Check if path is a directory, handling UNC paths.
+    Check if path is a directory, handling UNC paths and long Windows paths.
     """
     if not path:
         return False
@@ -288,16 +286,14 @@ def safe_is_dir(path: str | Path) -> bool:
         return False
 
     try:
-        if is_unc_path(path_str):
-            return os.path.isdir(path_str)
-        return Path(path_str).is_dir() or os.path.isdir(path_str)
+        return os.path.isdir(win_safe_path(path_str))
     except (OSError, ValueError, PermissionError):
         return False
 
 
 def safe_is_file(path: str | Path) -> bool:
     """
-    Check if path is a file, handling UNC paths.
+    Check if path is a file, handling UNC paths and long Windows paths.
     """
     if not path:
         return False
@@ -308,9 +304,7 @@ def safe_is_file(path: str | Path) -> bool:
         return False
 
     try:
-        if is_unc_path(path_str):
-            return os.path.isfile(path_str)
-        return Path(path_str).is_file() or os.path.isfile(path_str)
+        return os.path.isfile(win_safe_path(path_str))
     except (OSError, ValueError, PermissionError):
         return False
 

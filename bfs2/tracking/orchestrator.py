@@ -25,6 +25,7 @@ from bfs2.utils.gpu_scheduler import (
     format_gpu_runtime_summary,
     resolve_gpu_devices,
 )
+from bfs2.utils.path_utils import win_safe_path
 
 from .file_utils import estimate_search_radius, find_mask_files, group_files_by_position_and_channel, load_single_mask
 from .nucleus_tracker import NucleusTracker, extract_nuclei_from_mask
@@ -154,7 +155,7 @@ def _save_debug_masks(
                     mask = tifffile.imread(str(tracked_path))
                     merged_mask = np.where(np.isin(mask, list(track_ids)), mask, 0).astype(np.uint16)
                     out_path = merged_dir / f"T{tp:03d}_merged.tif"
-                    tifffile.imwrite(str(out_path), merged_mask, compression="lzw")
+                    tifffile.imwrite(win_safe_path(out_path), merged_mask, compression="lzw")
                     merged_count += 1
                 except Exception as e:
                     logger.warning(f"Failed to write merged mask for T{tp}: {e}")
@@ -206,7 +207,7 @@ def _save_debug_masks(
                 mask = tifffile.imread(str(tracked_path))
                 mitosis_mask = np.where(np.isin(mask, list(track_ids)), mask, 0).astype(np.uint16)
                 out_path = mitosis_dir / f"T{tp:03d}_mitosis.tif"
-                tifffile.imwrite(str(out_path), mitosis_mask, compression="lzw")
+                tifffile.imwrite(win_safe_path(out_path), mitosis_mask, compression="lzw")
                 mitosis_count += 1
             except Exception as e:
                 logger.warning(f"Failed to write mitosis mask for T{tp}: {e}")
@@ -481,7 +482,9 @@ def process_position_group(
 
                         # Save tracked mask
                         try:
-                            tifffile.imwrite(str(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw")
+                            tifffile.imwrite(
+                                win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw"
+                            )
                             saved_timepoints.add(tp_commit)  # Track that this timepoint was saved
                             if debug_mode:
                                 logger.debug(f"Saved tracked mask: {tracked_mask_path}")
@@ -532,7 +535,7 @@ def process_position_group(
 
                             try:
                                 tifffile.imwrite(
-                                    str(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw"
+                                    win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw"
                                 )
                                 saved_timepoints.add(tp_commit)
                                 if debug_mode:
@@ -651,7 +654,7 @@ def process_position_group(
 
             if not tracking_df.empty:
                 stats_path = position_output_dir / "tracking_statistics.csv"
-                tracking_df.to_csv(stats_path, index=False)
+                tracking_df.to_csv(win_safe_path(stats_path), index=False)
                 logger.info(f"Saved tracking statistics ({len(tracking_df)} rows): {stats_path}")
 
             # Frame statistics
@@ -664,7 +667,7 @@ def process_position_group(
                     frame_rows.append(row)
                 frame_df = pd.DataFrame(frame_rows)
                 frame_path = position_output_dir / "frame_statistics.csv"
-                frame_df.to_csv(frame_path, index=False)
+                frame_df.to_csv(win_safe_path(frame_path), index=False)
                 logger.info(f"Saved frame statistics: {frame_path}")
 
         except Exception as e:

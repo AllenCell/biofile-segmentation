@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 # Import for type hints
+from ..utils.path_utils import win_safe_path
 from .classifier_trainer import TrainingResult
 
 logger = logging.getLogger(__name__)
@@ -99,7 +100,7 @@ class ClassificationReport:
         # Save HTML report
         if save_html and self.html_report:
             html_path = output_dir / f"{prefix}.html"
-            with open(html_path, "w") as f:
+            with open(win_safe_path(html_path), "w") as f:
                 f.write(self.html_report)
             saved_files.append(html_path)
             logger.info(f"Saved HTML report: {html_path}")
@@ -108,27 +109,27 @@ class ClassificationReport:
         if save_figures:
             if self.confusion_matrix_fig is not None:
                 fig_path = output_dir / f"{prefix}_confusion_matrix.png"
-                self.confusion_matrix_fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+                self.confusion_matrix_fig.savefig(win_safe_path(fig_path), dpi=150, bbox_inches="tight")
                 saved_files.append(fig_path)
 
             if self.feature_importance_fig is not None:
                 fig_path = output_dir / f"{prefix}_feature_importance.png"
-                self.feature_importance_fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+                self.feature_importance_fig.savefig(win_safe_path(fig_path), dpi=150, bbox_inches="tight")
                 saved_files.append(fig_path)
 
             if self.roc_curve_fig is not None:
                 fig_path = output_dir / f"{prefix}_roc_curve.png"
-                self.roc_curve_fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+                self.roc_curve_fig.savefig(win_safe_path(fig_path), dpi=150, bbox_inches="tight")
                 saved_files.append(fig_path)
 
             if self.pr_curve_fig is not None:
                 fig_path = output_dir / f"{prefix}_pr_curve.png"
-                self.pr_curve_fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+                self.pr_curve_fig.savefig(win_safe_path(fig_path), dpi=150, bbox_inches="tight")
                 saved_files.append(fig_path)
 
             if self.learning_curve_fig is not None:
                 fig_path = output_dir / f"{prefix}_learning_curve.png"
-                self.learning_curve_fig.savefig(fig_path, dpi=150, bbox_inches="tight")
+                self.learning_curve_fig.savefig(win_safe_path(fig_path), dpi=150, bbox_inches="tight")
                 saved_files.append(fig_path)
 
         # Save JSON metrics
@@ -139,7 +140,7 @@ class ClassificationReport:
                 "test_metrics": self.test_metrics,
                 "timestamp": self.timestamp,
             }
-            with open(json_path, "w") as f:
+            with open(win_safe_path(json_path), "w") as f:
                 json.dump(metrics, f, indent=2)
             saved_files.append(json_path)
             logger.info(f"Saved JSON metrics: {json_path}")
@@ -219,6 +220,7 @@ class ReportGenerator:
         """
         try:
             import matplotlib
+
             matplotlib.use("Agg")  # Non-interactive backend
             import matplotlib.pyplot as plt
         except ImportError:
@@ -240,9 +242,7 @@ class ReportGenerator:
         # Generate feature importance
         fi_fig = None
         if training_result.feature_importances is not None:
-            fi_fig = self._plot_feature_importance(
-                training_result, top_n=top_n_features
-            )
+            fi_fig = self._plot_feature_importance(training_result, top_n=top_n_features)
 
         # Evaluate on test set if provided
         test_metrics = None
@@ -293,7 +293,7 @@ class ReportGenerator:
             ylabel="True Label",
             xlabel="Predicted Label",
             title=f"Confusion Matrix\nAccuracy: {result.accuracy:.3f}, "
-                  f"Balanced Accuracy: {result.balanced_accuracy:.3f}",
+            f"Balanced Accuracy: {result.balanced_accuracy:.3f}",
         )
 
         # Rotate tick labels
@@ -304,9 +304,11 @@ class ReportGenerator:
         for i in range(n_classes):
             for j in range(n_classes):
                 ax.text(
-                    j, i,
+                    j,
+                    i,
                     f"{cm[i, j]}\n({cm_normalized[i, j]:.1%})",
-                    ha="center", va="center",
+                    ha="center",
+                    va="center",
                     color="white" if cm_normalized[i, j] > thresh else "black",
                     fontsize=9,
                 )
@@ -435,12 +437,12 @@ class ReportGenerator:
             <h3>Test Set Results</h3>
             <table class="metrics-table">
                 <tr><th>Metric</th><th>Value</th></tr>
-                <tr><td>Test Accuracy</td><td>{test_metrics['accuracy']:.3f}</td></tr>
-                <tr><td>Balanced Accuracy</td><td>{test_metrics['balanced_accuracy']:.3f}</td></tr>
-                <tr><td>Macro Precision</td><td>{test_metrics['precision_macro']:.3f}</td></tr>
-                <tr><td>Macro Recall</td><td>{test_metrics['recall_macro']:.3f}</td></tr>
-                <tr><td>Macro F1</td><td>{test_metrics['f1_macro']:.3f}</td></tr>
-                <tr><td>Test Samples</td><td>{test_metrics['n_samples']}</td></tr>
+                <tr><td>Test Accuracy</td><td>{test_metrics["accuracy"]:.3f}</td></tr>
+                <tr><td>Balanced Accuracy</td><td>{test_metrics["balanced_accuracy"]:.3f}</td></tr>
+                <tr><td>Macro Precision</td><td>{test_metrics["precision_macro"]:.3f}</td></tr>
+                <tr><td>Macro Recall</td><td>{test_metrics["recall_macro"]:.3f}</td></tr>
+                <tr><td>Macro F1</td><td>{test_metrics["f1_macro"]:.3f}</td></tr>
+                <tr><td>Test Samples</td><td>{test_metrics["n_samples"]}</td></tr>
             </table>
             """
 
@@ -571,7 +573,7 @@ class ReportGenerator:
         <table class="metrics-table">
             <tr><th>Property</th><th>Value</th></tr>
             <tr><td>Model Type</td><td>{result.model_type}</td></tr>
-            <tr><td>Classes</td><td>{', '.join(result.class_names)}</td></tr>
+            <tr><td>Classes</td><td>{", ".join(result.class_names)}</td></tr>
             <tr><td>Training Time</td><td>{result.training_time:.2f} seconds</td></tr>
             <tr><td>Timestamp</td><td>{result.timestamp}</td></tr>
             {"<tr><td>Annotations File</td><td>" + result.annotations_file + "</td></tr>" if result.annotations_file else ""}
@@ -593,7 +595,7 @@ class ReportGenerator:
                 <th>Recall</th>
                 <th>F1 Score</th>
             </tr>
-            {''.join(class_metrics_rows)}
+            {"".join(class_metrics_rows)}
         </table>
 
         {cv_section}
@@ -601,7 +603,7 @@ class ReportGenerator:
         {fi_section}
 
         <div class="footer">
-            <p>Generated by BFS Classification Module | {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
+            <p>Generated by BFS Classification Module | {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
         </div>
     </div>
 </body>
@@ -633,18 +635,17 @@ class ReportGenerator:
         ]
 
         for i, name in enumerate(result.class_names):
-            lines.append(
-                f"{name:<20} {result.precision[i]:<12.3f} "
-                f"{result.recall[i]:<12.3f} {result.f1[i]:<12.3f}"
-            )
+            lines.append(f"{name:<20} {result.precision[i]:<12.3f} {result.recall[i]:<12.3f} {result.f1[i]:<12.3f}")
 
         if result.cv_scores is not None:
-            lines.extend([
-                "",
-                "CROSS-VALIDATION",
-                "-" * 40,
-                f"Mean CV Accuracy: {result.cv_scores.mean():.3f} (+/- {result.cv_scores.std()*2:.3f})",
-            ])
+            lines.extend(
+                [
+                    "",
+                    "CROSS-VALIDATION",
+                    "-" * 40,
+                    f"Mean CV Accuracy: {result.cv_scores.mean():.3f} (+/- {result.cv_scores.std() * 2:.3f})",
+                ]
+            )
 
         lines.append("")
         lines.append("=" * 60)
@@ -716,9 +717,9 @@ class ReportGenerator:
             <th>CV Accuracy</th>
             <th>Training Time</th>
         </tr>
-        {''.join(rows)}
+        {"".join(rows)}
     </table>
-    <p>Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}</p>
+    <p>Generated: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
 </body>
 </html>
         """
