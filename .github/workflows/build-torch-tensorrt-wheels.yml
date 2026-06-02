@@ -106,6 +106,9 @@ jobs:
       # /mnt is a bind-mount, so uv can't hardlink cache->venv across it; copy
       # explicitly (silences the warning and avoids the failed-hardlink retry).
       UV_LINK_MODE: copy
+      # uv unpacks/streams downloads through TMPDIR before landing them in the
+      # cache; default /tmp is on the cramped root disk. Keep it on /mnt too.
+      TMPDIR: /mnt/tmp
     steps:
       # nvidia/cuda:*-devel-ubuntu24.04 ships only the CUDA toolchain — no git,
       # curl, compiler, or unzip. Install the host build tooling before anything
@@ -120,11 +123,23 @@ jobs:
             git curl ca-certificates build-essential cmake ninja-build \
             unzip xz-utils patchelf libssl-dev pkg-config
 
+      - name: Disk + mount diagnostics (where does the space actually live?)
+        run: |
+          set -eux
+          # The build keeps dying right after the torch install with an I/O
+          # error on a trivial `echo >> $GITHUB_ENV`, i.e. a full filesystem.
+          # Print the real layout so we stop guessing which disk fills:
+          df -h || true
+          echo "--- mounts ---"
+          mount | grep -E ' / | /mnt | /__w | /github' || true
+          echo "--- sizes of the dirs we care about ---"
+          df -h / /mnt /__w /github/home 2>/dev/null || true
+
       - name: Redirect Bazel cache onto the /mnt disk
         run: |
           set -eux
           df -h / /mnt || true
-          mkdir -p /mnt/uvcache /mnt/bazelroot
+          mkdir -p /mnt/uvcache /mnt/bazelroot /mnt/tmp
           # Bazel uses $HOME/.cache/bazel by default (HOME=/github/home here, on
           # the ~14GB root disk). Symlink that onto /mnt so the TensorRT GA
           # archive (~7.5GB) and the build tree land on the 70GB disk instead.
@@ -180,13 +195,19 @@ jobs:
         run: |
           set -eux
           cd "$GITHUB_WORKSPACE/tt"
+          echo "UV_CACHE_DIR=$UV_CACHE_DIR  TMPDIR=$TMPDIR"; uv cache dir
+          df -h / /mnt || true
           uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
           TORCH=$(grep "^torch>" py/requirements.txt)
           # cp314t REQUIRES a cp314t+cu132 torch wheel to exist; this fails loudly if not.
           uv pip install --python "$PY" --reinstall --prerelease=allow "${TORCH}" \
             --index-url "https://download.pytorch.org/whl/${CU_VERSION}" \
             --extra-index-url https://pypi.org/simple
-          echo "TORCH_INSTALL_PATH=$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__))')" >> "$GITHUB_ENV"
+          # The build kept dying on the NEXT line with an I/O error (full disk).
+          # Show disk state right here so the cause is unambiguous in the log.
+          df -h / /mnt || true
+          TORCH_INSTALL_PATH="$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__))')"
+          echo "TORCH_INSTALL_PATH=$TORCH_INSTALL_PATH" >> "$GITHUB_ENV"
 
       - name: Patch 3.14 blockers (pybind11, rules_python, matrix filter, TRT tarball)
         run: |
