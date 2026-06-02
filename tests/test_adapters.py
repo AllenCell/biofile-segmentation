@@ -130,6 +130,66 @@ class TestParamsAdapter:
         assert "track" in request.stages
         assert "features" in request.stages
         assert "classify" not in request.stages
+        assert "plugins" not in request.stages
+
+    @pytest.mark.unit
+    def test_params_to_pipeline_request_includes_plugins_when_enabled(self, tmp_path):
+        """Verify plugins stage is appended and ordered between track and postprocess."""
+        from bfs2.adapters import params_to_pipeline_request
+
+        params = {
+            "pipeline_run_plugins": "True",
+            "pipeline_run_postprocess": "True",
+            "channel_count": "1",
+            "ch0_name": "DAPI",
+        }
+
+        request = params_to_pipeline_request(
+            params,
+            input_path=Path("test.nd2"),
+            output_dir=tmp_path,
+        )
+
+        assert "plugins" in request.stages
+        assert request.stages.index("track") < request.stages.index("plugins")
+        assert request.stages.index("plugins") < request.stages.index("postprocess")
+
+    @pytest.mark.unit
+    def test_params_to_pipeline_request_omits_plugins_when_disabled(self, tmp_path):
+        """Verify plugins stage is omitted when pipeline_run_plugins is False."""
+        from bfs2.adapters import params_to_pipeline_request
+
+        params = {
+            "pipeline_run_plugins": "False",
+            "channel_count": "1",
+            "ch0_name": "DAPI",
+        }
+
+        request = params_to_pipeline_request(
+            params,
+            input_path=Path("test.nd2"),
+            output_dir=tmp_path,
+        )
+
+        assert "plugins" not in request.stages
+
+    @pytest.mark.unit
+    def test_params_to_pipeline_request_omits_plugins_when_missing(self, tmp_path):
+        """Verify plugins stage is omitted when pipeline_run_plugins is absent from params."""
+        from bfs2.adapters import params_to_pipeline_request
+
+        params = {
+            "channel_count": "1",
+            "ch0_name": "DAPI",
+        }
+
+        request = params_to_pipeline_request(
+            params,
+            input_path=Path("test.nd2"),
+            output_dir=tmp_path,
+        )
+
+        assert "plugins" not in request.stages
 
     def test_result_to_legacy_output(self):
         """Test converting typed result to legacy output dict."""

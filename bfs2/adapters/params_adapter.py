@@ -396,6 +396,8 @@ def params_to_pipeline_request(
         stages.append("classify")
     if _get_param(params, "pipeline_run_track", True):
         stages.append("track")
+    if _get_param(params, "pipeline_run_plugins", False):
+        stages.append("plugins")
     if _get_param(params, "pipeline_run_postprocess", False):
         stages.append("postprocess")
 

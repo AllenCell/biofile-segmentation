@@ -2445,6 +2445,12 @@ DEFAULT_PARAMS = [
     {"Parameter": "pipeline_run_classify", "Value": "False", "Stage": "pipeline", "Description": "Run classification"},
     {"Parameter": "pipeline_run_track", "Value": "True", "Stage": "pipeline", "Description": "Run tracking"},
     {
+        "Parameter": "pipeline_run_plugins",
+        "Value": "False",
+        "Stage": "pipeline",
+        "Description": "Run selected plugins (custom analyses)",
+    },
+    {
         "Parameter": "pipeline_run_postprocess",
         "Value": "False",
         "Stage": "pipeline",
