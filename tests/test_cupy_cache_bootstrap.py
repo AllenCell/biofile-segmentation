@@ -8,6 +8,7 @@ no features. See bfs2/__init__.py::_ensure_cupy_cache_dir.
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -36,7 +37,7 @@ def test_ensure_cupy_cache_dir_sets_writable_path(monkeypatch, tmp_path):
 
 @pytest.mark.unit
 def test_ensure_cupy_cache_dir_respects_user_override(monkeypatch, tmp_path):
-    """A pre-set CUPY_CACHE_DIR is not overwritten."""
+    """A pre-set CUPY_CACHE_DIR that's writable is honored (and eagerly created)."""
     user_choice = tmp_path / "my_kernels"
     monkeypatch.setenv("CUPY_CACHE_DIR", str(user_choice))
     monkeypatch.setattr(Path, "home", lambda: tmp_path / "elsewhere")
@@ -44,9 +45,47 @@ def test_ensure_cupy_cache_dir_respects_user_override(monkeypatch, tmp_path):
     _ensure_cupy_cache_dir()
 
     assert os.environ["CUPY_CACHE_DIR"] == str(user_choice)
-    # Bootstrap must not silently create the user's chosen path either —
-    # that's CuPy's job at first kernel compile.
-    assert not user_choice.exists()
+    # We mkdir as part of validating the pre-set value — same call CuPy itself
+    # would make at first kernel compile, just eager so an unusable path surfaces
+    # at import time instead of inside JIT-compiled GPU code.
+    assert user_choice.exists()
+
+
+@pytest.mark.unit
+def test_ensure_cupy_cache_dir_overrides_unusable_pre_set_value(monkeypatch, tmp_path, caplog):
+    """A pre-set CUPY_CACHE_DIR that can't be mkdir'd is replaced with a fallback.
+
+    Reproduces the Windows installer regression where a launcher script sets
+    CUPY_CACHE_DIR to the literal string ``$env:USERPROFILE`` (PowerShell
+    variable syntax used in a CMD ``set`` command, so unexpanded). Honoring
+    that value caused CuPy to explode at first JIT compile with WinError 267,
+    breaking GPU ROI detection and producing garbage from gpu_max_projection.
+
+    Also asserts the override emits a warning naming the bad value so
+    operators can grep their launcher scripts for the offending `set` command.
+    """
+    monkeypatch.setenv("CUPY_CACHE_DIR", "$env:USERPROFILE")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+
+    real_mkdir = Path.mkdir
+
+    def _mkdir(self: Path, *args, **kwargs):
+        if str(self) == "$env:USERPROFILE":
+            raise OSError(267, "The directory name is invalid", "$env:USERPROFILE")
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+
+    with caplog.at_level(logging.WARNING, logger="bfs2"):
+        _ensure_cupy_cache_dir()
+
+    assigned = os.environ.get("CUPY_CACHE_DIR")
+    assert assigned == str(tmp_path / ".cache" / "bfs2" / "cupy_kernels")
+    assert Path(assigned).exists()
+    assert "not a usable directory; overriding with fallback" in caplog.text
+    assert "$env:USERPROFILE" in caplog.text
+    assert "Underlying error:" in caplog.text
+    assert "The directory name is invalid" in caplog.text
 
 
 @pytest.mark.unit
