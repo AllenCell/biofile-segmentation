@@ -4203,18 +4203,23 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     # Timepoint selector (shown when specific timepoint enabled)
     if use_specific_tp:
         crop_tp_max = max(1, meta.get("num_timepoints", 1))
-        crop_tp_val = min(int(get_param(params, "crop_timepoint", 0)) + 1, crop_tp_max)
-        # Seed session_state when missing or out-of-range; never pass both
-        # value= and a pre-set session_state[key] — that triggers Streamlit's
-        # "default value but also had its value set via the Session State API"
-        # warning. widget_sync may have hydrated this key from the CSV.
-        existing = st.session_state.get("csv_crop_tp")
-        if not isinstance(existing, int) or existing < 1 or existing > crop_tp_max:
-            st.session_state["csv_crop_tp"] = crop_tp_val
+        crop_tp_default = min(int(get_param(params, "crop_timepoint", 0)) + 1, crop_tp_max)
+        # widget_sync may have hydrated this key from the CSV; preserve a
+        # valid in-range value, then DELETE the key before creating the
+        # widget. Passing value= while st.session_state[key] is also set
+        # triggers Streamlit's "default value but also had its value set
+        # via the Session State API" warning (matches the pattern used
+        # for csv_crop_roi_channel_sel below).
+        existing = st.session_state.pop("csv_crop_tp", None)
+        if isinstance(existing, int) and 1 <= existing <= crop_tp_max:
+            crop_tp_initial = existing
+        else:
+            crop_tp_initial = crop_tp_default
         crop_tp_display = st.number_input(
             "Crop Timepoint",
             min_value=1,
             max_value=crop_tp_max,
+            value=crop_tp_initial,
             key="csv_crop_tp",
         )
         crop_tp = crop_tp_display - 1  # 0-based for internal use

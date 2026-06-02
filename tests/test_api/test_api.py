@@ -311,6 +311,46 @@ class TestRunSegmentation:
         assert "not found" in result.error_message.lower()
 
     @pytest.mark.unit
+    def test_run_segmentation_override_missing_file(self, tmp_path):
+        """nuclei_input_override pointing at a non-existent file fails clearly."""
+        input_dir = tmp_path / "preprocessed"
+        input_dir.mkdir()
+
+        request = SegmentationRequest(
+            input_path=input_dir,
+            output_dir=tmp_path,
+            channel="DAPI",
+            nuclei_input_override=tmp_path / "missing.tif",
+        )
+
+        result = run_segmentation(request)
+
+        assert isinstance(result, SegmentationResult)
+        assert result.success is False
+        assert "override nuclei input file not found" in result.error_message.lower()
+
+    @pytest.mark.unit
+    def test_run_segmentation_override_bad_extension(self, tmp_path):
+        """nuclei_input_override with a non-TIFF suffix fails clearly."""
+        input_dir = tmp_path / "preprocessed"
+        input_dir.mkdir()
+        bad_override = tmp_path / "image.png"
+        bad_override.touch()
+
+        request = SegmentationRequest(
+            input_path=input_dir,
+            output_dir=tmp_path,
+            channel="DAPI",
+            nuclei_input_override=bad_override,
+        )
+
+        result = run_segmentation(request)
+
+        assert isinstance(result, SegmentationResult)
+        assert result.success is False
+        assert "invalid override nuclei input file type" in result.error_message.lower()
+
+    @pytest.mark.unit
     def test_run_segmentation_forwards_nellie_tuning_params(self, tmp_path):
         """Test that Nellie tuning request fields are forwarded to orchestrator params."""
         input_dir = tmp_path / "preprocessed"
