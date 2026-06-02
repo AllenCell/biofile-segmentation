@@ -36,7 +36,7 @@ from bfs2.utils.gpu_scheduler import (
 if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
-from bfs2.utils.path_utils import win_safe_path
+from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.timer import performance_timer
 
 from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
@@ -1561,9 +1561,10 @@ def visualize_roi(
         import matplotlib.pyplot as plt
         from matplotlib.patches import Rectangle
 
-        # Create roi_viz subfolder
+        # Create roi_viz subfolder. Use win_safe_path so the mkdir succeeds on
+        # Windows when the full path exceeds MAX_PATH (260 chars).
         roi_viz_dir = output_dir / "roi_viz"
-        roi_viz_dir.mkdir(exist_ok=True)
+        os.makedirs(win_safe_path(roi_viz_dir), exist_ok=True)
 
         z_min, z_max, y_min, y_max, x_min, x_max = roi
 
@@ -1635,15 +1636,18 @@ def visualize_roi(
         axes[2].set_xlabel("Y")
         axes[2].set_ylabel("Z")
 
-        # Adjust layout and save
+        # Adjust layout and save. matplotlib/Pillow call builtin ``open()``
+        # under the hood, which raises ENOENT on Windows for paths over
+        # MAX_PATH; route through win_safe_path so CreateFileW gets the
+        # extended-length form.
         fig.tight_layout()
         output_path = roi_viz_dir / f"{base_name}_roi_visualization.png"
-        fig.savefig(output_path, dpi=150, bbox_inches="tight", facecolor="white")
+        fig.savefig(win_safe_path(output_path), dpi=150, bbox_inches="tight", facecolor="white")
         plt.close(fig)
 
         # Verify file was created
-        if output_path.exists():
-            file_size = output_path.stat().st_size
+        if safe_path_exists(output_path):
+            file_size = os.path.getsize(win_safe_path(output_path))
             if file_size > 1000:  # At least 1KB
                 logger.info(f"ROI visualization saved: {output_path} ({file_size} bytes)")
             else:
@@ -1659,7 +1663,7 @@ def visualize_roi(
                 binary_mask = np.zeros(volume.shape, dtype=np.uint8)
                 binary_mask[z_min:z_max, y_min:y_max, x_min:x_max] = 255
                 mask_path = roi_viz_dir / f"{base_name}_roi_binary_mask.tif"
-                tifffile.imwrite(str(mask_path), binary_mask, compression="zlib", metadata={"axes": "ZYX"})
+                tifffile.imwrite(win_safe_path(mask_path), binary_mask, compression="zlib", metadata={"axes": "ZYX"})
                 logger.info(f"ROI binary mask saved: {mask_path}")
             except Exception as mask_e:
                 logger.warning(f"Failed to save ROI binary mask: {mask_e}")

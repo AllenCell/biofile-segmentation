@@ -24,6 +24,8 @@ from typing import Literal
 import numpy as np
 import tifffile
 
+from bfs2.utils.path_utils import win_safe_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -107,7 +109,7 @@ def _stage_ome_input(
         ome_metadata["TimeIncrement"] = float(time_increment_s)
         ome_metadata["TimeIncrementUnit"] = "s"
 
-    tifffile.imwrite(str(staged_path), staged_data, ome=True, metadata=ome_metadata)
+    tifffile.imwrite(win_safe_path(staged_path), staged_data, ome=True, metadata=ome_metadata)
     logger.info(
         "Staged Nellie OME input: source=%s (%s) -> staged=%s (%s, axes=%s, voxel_xy_um=%s, voxel_z_um=%s, time_increment_s=%s)",
         source_path,
@@ -366,8 +368,8 @@ def run_nellie_segmentation(
             branch_path,
         )
 
-        tifffile.imwrite(str(organelle_path), organelle_labels, metadata={"axes": organelle_axes})
-        tifffile.imwrite(str(branch_path), branch_labels, metadata={"axes": branch_axes})
+        tifffile.imwrite(win_safe_path(organelle_path), organelle_labels, metadata={"axes": organelle_axes})
+        tifffile.imwrite(win_safe_path(branch_path), branch_labels, metadata={"axes": branch_axes})
 
         if staged_input_path is not None:
             try:

@@ -42,6 +42,7 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.utils.path_utils import win_safe_path
 from bfs2.utils.xp import xp_ndimage_label, xp_sum, xp_unique
 
 __all__ = [
@@ -776,7 +777,7 @@ def run_segmentation_pipeline(
 
     # Save masks
     masks_path = output_dir / f"{channel}_masks.tif"
-    tifffile.imwrite(str(masks_path), result.masks.astype(np.uint32))
+    tifffile.imwrite(win_safe_path(masks_path), result.masks.astype(np.uint32))
 
     return {
         "total_objects": result.num_objects,

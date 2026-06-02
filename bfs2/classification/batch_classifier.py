@@ -19,6 +19,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from ..utils.path_utils import win_safe_path
 from .annotation_manager import CellAnnotationManager
 from .classifier_trainer import ClassifierTrainer
 from .feature_loader import FeatureLoader
@@ -405,7 +406,7 @@ class BatchClassifier:
 
                 # Save individual predictions
                 output_path = output_dir / f"{path.stem}_predictions.csv"
-                predictions_df.to_csv(output_path, index=False)
+                predictions_df.to_csv(win_safe_path(output_path), index=False)
                 logger.info(f"Saved {len(predictions_df)} predictions to {output_path}")
 
             except Exception as e:
@@ -416,7 +417,7 @@ class BatchClassifier:
         if all_predictions:
             combined = pd.concat(all_predictions, ignore_index=True)
             combined_path = output_dir / "all_predictions.csv"
-            combined.to_csv(combined_path, index=False)
+            combined.to_csv(win_safe_path(combined_path), index=False)
             logger.info(f"Saved {len(combined)} combined predictions to {combined_path}")
             return combined
 

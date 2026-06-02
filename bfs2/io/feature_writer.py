@@ -31,6 +31,8 @@ from typing import Any
 
 import pandas as pd
 
+from bfs2.utils.path_utils import safe_path_exists, win_safe_path
+
 __all__ = [
     "FeatureTableWriter",
     "ParquetDatasetWriter",
@@ -328,11 +330,11 @@ class CsvChunkWriter(FeatureTableWriter):
             return self.output_path
 
         # Write directly for uncompressed (supports append mode)
-        mode = "w" if not self.output_path.exists() else "a"
+        mode = "w" if not safe_path_exists(self.output_path) else "a"
         header = mode == "w"
 
         df.to_csv(
-            self.output_path,
+            win_safe_path(self.output_path),
             mode=mode,
             header=header,
             index=False,
@@ -346,7 +348,7 @@ class CsvChunkWriter(FeatureTableWriter):
         if self.compression and self._chunks:
             combined = pd.concat(self._chunks, ignore_index=True)
             combined.to_csv(
-                self.output_path,
+                win_safe_path(self.output_path),
                 index=False,
                 compression=self.compression,  # type: ignore[arg-type]
             )
@@ -439,6 +441,6 @@ def export_parquet_to_csv(
 
         if dfs:
             combined = pd.concat(dfs, ignore_index=True)
-            combined.to_csv(csv_path, index=False)
+            combined.to_csv(win_safe_path(csv_path), index=False)
 
         return csv_path

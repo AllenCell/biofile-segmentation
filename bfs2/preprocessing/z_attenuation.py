@@ -96,6 +96,7 @@ from bfs2.utils.gpu_scheduler import (
     bind_gpu_device,
     resolve_gpu_devices,
 )
+from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.xp import HAS_CUPY as _HAVE_CUPY
 from bfs2.utils.xp import xp_median, xp_percentile
 
@@ -1079,13 +1080,13 @@ def _run_z_normalization(
         import pickle
 
         diag_path = out_dir / diag_data_file
-        if not diag_path.exists():
+        if not safe_path_exists(diag_path):
             logging.error(f"Cannot regenerate plots: diagnostic data file not found at {diag_path}")
             logging.error("Run z-attenuation with save_plots=True first to generate this file.")
             return
 
         logging.info(f"Loading diagnostic data from {diag_path} for plot regeneration...")
-        with open(diag_path, "rb") as f:
+        with open(win_safe_path(diag_path), "rb") as f:
             diag_data = pickle.load(f)
 
         diag = diag_data["diag"]
@@ -1514,8 +1515,8 @@ def _run_z_normalization(
                             "baseline": d["baseline"],
                         }
                     )
-            pd.DataFrame(params_rows).to_csv(out_dir / time_params_csv, index=False)
-            pd.DataFrame(series_rows).to_csv(out_dir / time_series_csv, index=False)
+            pd.DataFrame(params_rows).to_csv(win_safe_path(out_dir / time_params_csv), index=False)
+            pd.DataFrame(series_rows).to_csv(win_safe_path(out_dir / time_series_csv), index=False)
             logging.info(f"Saved TIME fits -> {out_dir / time_params_csv}, {out_dir / time_series_csv}")
 
     # ---------- Z fits REUSE (load if provided) ----------
@@ -1733,7 +1734,7 @@ def _run_z_normalization(
 
     # ---------- CSV (per-slice) ----------
     csv_path = out_dir / csv_name
-    with open(csv_path, "w", newline="") as f:
+    with open(win_safe_path(csv_path), "w", newline="") as f:
         writer = csv.DictWriter(
             f,
             fieldnames=[
@@ -1770,7 +1771,7 @@ def _run_z_normalization(
     # ---------- Z fits CSV (per-file) ----------
     if save_z_fits and len(z_fit_rows):
         zfits_path = out_dir / z_fits_csv
-        pd.DataFrame(z_fit_rows).to_csv(zfits_path, index=False)
+        pd.DataFrame(z_fit_rows).to_csv(win_safe_path(zfits_path), index=False)
         logging.info(f"Saved Z fits -> {zfits_path}")
 
     # ---------- Save diagnostic data for plot regeneration ----------
@@ -1787,7 +1788,7 @@ def _run_z_normalization(
             "by_chan_keys": list(by_chan.keys()),  # Just the channel names
             "time_window": time_window,
         }
-        with open(diag_path, "wb") as f:
+        with open(win_safe_path(diag_path), "wb") as f:
             pickle.dump(diag_data, f)
         logging.info(
             f"Saved diagnostic data -> {diag_path} (use regenerate_plots_only=True to regenerate PDF without reprocessing)"

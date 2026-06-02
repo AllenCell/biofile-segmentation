@@ -667,3 +667,36 @@ def test_gpu_roi_detection():
     assert 0 <= z_min < z_max <= volume.shape[0]
     assert 0 <= y_min < y_max <= volume.shape[1]
     assert 0 <= x_min < x_max <= volume.shape[2]
+
+
+@pytest.mark.unit
+def test_visualize_roi_writes_png_via_win_safe_path(tmp_path):
+    """Smoke test: visualize_roi creates the roi_viz subfolder and a PNG.
+
+    Also exercises the long-path-safe write path (mkdir / savefig / exists /
+    getsize all routed through win_safe_path). On Windows this prevents
+    ENOENT for paths over MAX_PATH; on POSIX win_safe_path is a no-op so the
+    test still validates the wiring.
+    """
+    pytest.importorskip("matplotlib")
+    from bfs2.segmentation.orchestrator import visualize_roi
+
+    rng = np.random.default_rng(0)
+    volume = rng.integers(0, 1000, size=(16, 32, 32), dtype=np.uint16)
+    roi = (4, 12, 8, 24, 8, 24)
+
+    visualize_roi(
+        volume=volume,
+        roi=roi,
+        base_name="testcase_S0_C0_T0001",
+        output_dir=tmp_path,
+        save_binary_mask=True,
+    )
+
+    roi_viz_dir = tmp_path / "roi_viz"
+    assert roi_viz_dir.is_dir(), "visualize_roi should create the roi_viz subfolder"
+    png_path = roi_viz_dir / "testcase_S0_C0_T0001_roi_visualization.png"
+    assert png_path.is_file(), f"Expected PNG at {png_path}"
+    assert png_path.stat().st_size > 1000, "PNG should be non-trivial size"
+    mask_path = roi_viz_dir / "testcase_S0_C0_T0001_roi_binary_mask.tif"
+    assert mask_path.is_file(), f"Expected binary mask at {mask_path}"

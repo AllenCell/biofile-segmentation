@@ -1058,7 +1058,7 @@ def _save_br_to_disk_cache(cache_file: Path, br_map: dict[str, np.ndarray]) -> N
     """Save BR median images to an .npz file."""
     try:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(cache_file, **br_map)
+        np.savez(win_safe_path(cache_file), **br_map)
         logger.info(f"Saved BR medians to disk cache: {cache_file.name} ({len(br_map)} channels)")
     except Exception as e:
         logger.warning(f"Failed to save BR cache {cache_file}: {e}")

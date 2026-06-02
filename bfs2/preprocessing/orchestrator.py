@@ -1699,7 +1699,7 @@ def _precalculate_crop_coords(
     # Save updated DataFrame back to CSV
     if success > 0:
         try:
-            df.to_csv(csv_path, index=False)
+            df.to_csv(win_safe_path(csv_path), index=False)
             logger.info(f"Saved crop coordinates for {success}/{len(rows_to_calc)} rows to {csv_path.name}")
         except Exception as e:
             logger.warning(f"Failed to save updated CSV with crop coords: {e}")

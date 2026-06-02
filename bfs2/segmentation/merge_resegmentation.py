@@ -21,7 +21,7 @@ import numpy as np
 import tifffile as tiff
 
 # Import cross-platform path utilities
-from bfs2.utils.path_utils import join_paths, safe_mkdir
+from bfs2.utils.path_utils import join_paths, safe_mkdir, win_safe_path
 
 logger = logging.getLogger(__name__)
 
@@ -358,7 +358,7 @@ def save_merged_nucleus_crops(
 
         # Save raw volume crop
         volume_crop_safe = np.clip(volume_crop, 0, 65535).astype(np.uint16)
-        tiff.imwrite(raw_path, volume_crop_safe, compression="zlib", metadata={"axes": "ZYX"})
+        tiff.imwrite(win_safe_path(raw_path), volume_crop_safe, compression="zlib", metadata={"axes": "ZYX"})
         logger.info(f"Saved merged nucleus raw crop: {raw_filename}")
 
         # Save preprocessed/filtered volume crop (for debugging)
@@ -377,13 +377,13 @@ def save_merged_nucleus_crops(
             else:
                 preprocessed_safe = np.clip(preprocessed_crop, 0, 65535).astype(np.uint16)
 
-            tiff.imwrite(filtered_path, preprocessed_safe, compression="zlib", metadata={"axes": "ZYX"})
+            tiff.imwrite(win_safe_path(filtered_path), preprocessed_safe, compression="zlib", metadata={"axes": "ZYX"})
             logger.info(f"Saved merged nucleus filtered crop: {filtered_filename}")
 
         # Save binary mask crop (use actual object ID as pixel value)
         binary_mask_safe = (binary_mask_crop > 0).astype(np.uint8)
         mask_crop_16bit = (binary_mask_safe.astype(np.uint16) * obj_id).astype(np.uint16)
-        tiff.imwrite(mask_path, mask_crop_16bit, compression="zlib", metadata={"axes": "ZYX"})
+        tiff.imwrite(win_safe_path(mask_path), mask_crop_16bit, compression="zlib", metadata={"axes": "ZYX"})
         logger.info(f"Saved merged nucleus mask crop: {mask_filename}")
 
         # Save split mask if provided
@@ -407,7 +407,7 @@ def save_merged_nucleus_crops(
                 split_mask_final = np.clip(split_mask, 0, 65535).astype(np.uint16)
                 logger.debug("Using original split mask IDs (no final IDs provided)")
 
-            tiff.imwrite(split_path, split_mask_final, compression="zlib", metadata={"axes": "ZYX"})
+            tiff.imwrite(win_safe_path(split_path), split_mask_final, compression="zlib", metadata={"axes": "ZYX"})
             logger.info(f"Saved split mask crop: {split_filename}")
 
         # Save metadata as JSON
@@ -441,7 +441,7 @@ def save_merged_nucleus_crops(
             },
         }
 
-        with open(metadata_path, "w") as f:
+        with open(win_safe_path(metadata_path), "w") as f:
             json.dump(metadata, f, indent=2)
 
         logger.debug(f"Saved merged nucleus metadata: {metadata_filename}")
