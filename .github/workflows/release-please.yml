@@ -56,6 +56,10 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Future-proof for OIDC-based ghcr.io auth. No-op today (docker/login-action
+      # uses GITHUB_TOKEN), but if a token-scope regression strips packages: write
+      # again, switching login to OIDC is the standard fix and needs id-token.
+      id-token: write
 
   build-versioned-docs:
     # Two ways to run: (a) automatic, when release-please-action cuts a new
@@ -77,12 +81,19 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
           fetch-depth: 0
           ref: ${{ inputs.tag_name || github.sha }}
+          # Explicit token (defaults to ${{ github.token }}, but the v2.15.0
+          # release run failed here with `could not read Username for github.com`,
+          # which means the implicit token wasn't injected. Stating it explicitly
+          # documents the dependency and survives any future workflow-level
+          # permissions tightening that would silently strip the default.
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
         uses: actions/setup-python@v6
