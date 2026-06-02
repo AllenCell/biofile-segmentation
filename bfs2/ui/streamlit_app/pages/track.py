@@ -818,6 +818,8 @@ def render_auto_tune_section(params: dict, project_root: Path):
             "non_dividing - Neurons, differentiated",
             "dense - High cell density",
             "sparse - Low cell density",
+            "lattice - Lattice lightsheet 3D, ~5-min interval",
+            "spinning_disk - Spinning-disk confocal 3D",
         ]
 
         col1, col2 = st.columns([2, 1])
@@ -852,14 +854,25 @@ def render_auto_tune_section(params: dict, project_root: Path):
             except (ValueError, TypeError):
                 anisotropy_ratio = None
 
-        # Auto-tune button
-        col_btn1, col_btn2 = st.columns([1, 2])
+        # Action buttons: full Auto-Tune (mask analysis + profile) vs. preset-only
+        col_btn1, col_btn2, col_btn3 = st.columns([1, 1, 1])
         with col_btn1:
             run_autotune = st.button(
                 "Auto-Tune",
                 type="primary",
                 width="stretch",
                 key="autotune_run_btn",
+            )
+        with col_btn2:
+            apply_preset = st.button(
+                "Apply Preset Only",
+                width="stretch",
+                key="autotune_apply_preset_btn",
+                help=(
+                    "Stamp this profile's static settings into the CSV without "
+                    "running mask analysis. Use this when you already know the "
+                    "dataset type (e.g. lattice, spinning_disk)."
+                ),
             )
 
         if run_autotune:
@@ -879,6 +892,24 @@ def render_auto_tune_section(params: dict, project_root: Path):
                         params=params,
                     )
 
+        if apply_preset:
+            try:
+                applied = apply_tracking_profile(selected_profile)
+            except KeyError as exc:
+                st.error(str(exc))
+            else:
+                if applied:
+                    st.success(
+                        f"Applied {len(applied)} setting(s) from '{selected_profile}' "
+                        f"profile to the CSV: {', '.join(sorted(applied))}"
+                    )
+                    st.rerun()
+                else:
+                    st.info(
+                        f"Profile '{selected_profile}' has no static settings to "
+                        "stamp. Use Auto-Tune to derive values from your masks."
+                    )
+
         # Display results if available
         if "autotune_result" in st.session_state:
             _render_autotune_results(params)
@@ -886,6 +917,30 @@ def render_auto_tune_section(params: dict, project_root: Path):
         # Always show the refine from results section (independent of auto-tuning)
         st.divider()
         _render_refine_from_results_section(params, project_root)
+
+
+def apply_tracking_profile(profile_name: str) -> dict[str, object]:
+    """Stamp a TRACKING_PROFILES entry's static settings into CSV + session_state.
+
+    Returns the dict of {param_name: value} that was applied so callers can
+    confirm to the user. Profiles whose settings dict is empty (e.g. "auto")
+    return an empty dict — the caller should treat that as a no-op. Raises
+    KeyError when the profile name isn't registered.
+    """
+    from bfs2.tracking.auto_tuner import TRACKING_PROFILES
+
+    if profile_name not in TRACKING_PROFILES:
+        raise KeyError(f"Unknown tracking profile: {profile_name!r}")
+
+    settings = TRACKING_PROFILES[profile_name]["settings"]
+    applied: dict[str, object] = {}
+    for name, value in settings.items():
+        if name.startswith("_"):
+            continue
+        set_param(name, value, save=True)
+        st.session_state[name] = value
+        applied[name] = value
+    return applied
 
 
 def _run_auto_tuning(
