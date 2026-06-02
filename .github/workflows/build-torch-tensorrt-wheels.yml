@@ -140,7 +140,11 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             git curl ca-certificates build-essential cmake ninja-build \
-            unzip xz-utils patchelf libssl-dev pkg-config
+            unzip xz-utils patchelf libssl-dev pkg-config python3
+          # rules_pkg's build_tar helper has a `#!/usr/bin/env python3` shebang;
+          # the barebones CUDA image has no system python3 on PATH (only the
+          # uv-managed venv), so the //:include tar step failed with
+          # "/usr/bin/env: 'python3': No such file or directory". Provide one.
 
       - name: Install uv
         uses: astral-sh/setup-uv@v4
