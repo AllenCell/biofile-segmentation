@@ -2,7 +2,7 @@
 
 [![Tests](https://img.shields.io/github/actions/workflow/status/derekthirstrup/BFS/test.yml?branch=main&label=tests)](https://github.com/AllenCell/biofile-segmentation/actions)
 [![Coverage](https://img.shields.io/codecov/c/github/derekthirstrup/BFS?label=coverage)](https://codecov.io/gh/AllenCell/biofile-segmentation)
-[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org)
 
 Complete testing guide for the BFS2 (Bioimage Feature Suite 2) project.
 
@@ -54,14 +54,19 @@ graph TB
 
 ### Test Categories
 
-| Category | Count | Purpose | Speed | GPU Required |
-|----------|-------|---------|-------|--------------|
-| **Unit** | 1,200+ | Isolated function testing |  Fast (~2.5s) |  No |
-| **Integration** | 28 | Multi-component workflows |  Medium (~15s) |  No |
-| **GPU** | 1 | GPU-accelerated functions |  Fast (~3s) |  Yes |
-| **Unmarked** | 220+ | Tests pending marker assignment |  Varies |  No |
+Markers are defined in `pyproject.toml` under `[tool.pytest.ini_options]`:
 
-**Total:** 1,400+ tests | **Coverage:** 80%+ overall
+| Marker | Purpose | Speed | GPU Required |
+|--------|---------|-------|--------------|
+| `unit` | Fast, no external dependencies | < 1s typical | No |
+| `integration` | Multi-component workflows, may touch disk or external processes | Medium | No |
+| `gpu` | Requires GPU/CuPy — skipped if no GPU detected | Varies | Yes |
+| `slow` | Takes > 5 seconds | Slow | Mixed |
+| `gui` | Involves Streamlit / Selenium / napari widgets | Slow | No |
+| `requires_cellpose` | Needs Cellpose model weights | Slow | Mixed |
+| `requires_data` | Needs external sample data on disk | Varies | No |
+
+**Total:** 3,000+ tests across 147 files — CI excludes `slow`, `gpu`, `requires_cellpose`, and `gui` so it stays under the GitHub Actions budget.
 
 ---
 
@@ -69,22 +74,23 @@ graph TB
 
 ```
 tests/
-├── conftest.py                    # Shared fixtures (20+ fixtures)
-├── pytest.ini                     # Test configuration
-├── fixtures/
-│   └── generate_test_data.py     # Synthetic data generation
-├── test_preprocessing/            # Preprocessing unit tests
-│   ├── test_crop.py              # 11 tests
-│   ├── test_denoise.py           # 25 tests
-│   ├── test_black_reference.py   # 27 tests
-│   └── test_z_attenuation.py     # 20 tests
-├── test_integration/              # Integration tests
-│   ├── test_pipeline_e2e.py      # 15 end-to-end tests
-│   └── test_streamlit_logic.py   # 28 UI logic tests
-└── test_gui/                      # GUI tests (future)
-    ├── test_apptest.py           # Streamlit AppTest
-    └── test_selenium.py          # Browser automation
+├── conftest.py                # Shared fixtures
+├── test_api/                  # Public bfs2.api.* surface
+├── test_classification/       # Classifier training + inference
+├── test_config/               # Parameter manager, CSV serialization, schema
+├── test_features/             # Morphology, intensity, texture, cp_measure
+├── test_integration/          # Multi-stage pipelines, GUI logic, CLI parity
+├── test_io_modules/           # bioio wrappers, CZI/ND2 readers, manifests
+├── test_postprocessing/       # OME-Zarr conversion, manifest generation
+├── test_preprocessing/        # Denoise, black ref, z-atten, label-free, crop
+├── test_segmentation/         # Cellpose wrapper, ROI detection, merging
+├── test_tracking/             # Overlap, Hungarian, hybrid, mitosis
+├── test_types/                # Typed request/result contracts
+├── test_utils/                # GPU scheduler, logging, checkpoints
+└── test_visualization/        # Napari integration
 ```
+
+For an up-to-date file/test count: `find tests -name 'test_*.py' | wc -l` and `pytest --collect-only -q | tail -n 1`.
 
 ---
 
@@ -185,7 +191,7 @@ pytest -n 4
 ### Terminal Output
 
 ```
----------- coverage: platform win32, python 3.12.0 -----------
+---------- coverage: platform linux, python 3.13.0 -----------
 Name                                    Stmts   Miss  Cover   Missing
 ---------------------------------------------------------------------
 bfs2/__init__.py                           5      0   100%
@@ -333,7 +339,7 @@ graph TD
 
 ##  Performance Benchmarks
 
-Test execution times on Ubuntu, Python 3.12, 8-core machine:
+Test execution times on Ubuntu, Python 3.13, 8-core machine (approximate; regenerate with `pytest --durations=20`):
 
 ### By Category
 
@@ -360,17 +366,16 @@ Test execution times on Ubuntu, Python 3.12, 8-core machine:
 
 ### CI/CD Performance
 
-| Job | Tests | Time | OS |
-|-----|-------|------|-----|
-| Unit (Ubuntu) | 83 | ~2.5s | Linux |
-| Unit (Windows) | 83 | ~3.2s | Windows |
-| Unit (macOS) | 83 | ~2.8s | macOS |
-| Integration | 43 | ~15s | Linux only |
-| GPU | 5 | Skipped | No GPU |
-| Lint | - | ~8s | Linux |
-| Docs | - | ~12s | Linux |
+| Job | Time | OS |
+|-----|------|-----|
+| Lint (ruff + mypy lenient) | ~5-10 min | Linux |
+| Test Linux (CI markers, excludes slow/gpu/cellpose/gui) | ~20-30 min | Linux |
+| Test Windows | ~30-45 min | Windows |
+| Docs Build (`mkdocs build --strict`) | ~5-10 min | Linux |
 
-**Total CI time:** ~5-8 minutes (parallel jobs)
+**Total CI time:** ~30-45 minutes (parallel jobs).
+
+For the authoritative CI definition see `.github/workflows/test.yml`.
 
 ---
 
@@ -380,18 +385,15 @@ Test execution times on Ubuntu, Python 3.12, 8-core machine:
 
 ```mermaid
 graph LR
-    A[Push/PR] --> B[Test Job Matrix]
-    B --> C[Ubuntu × Py3.12]
-    B --> D[Windows × Py3.12]
-    B --> E[macOS × Py3.12]
+    A[Push/PR] --> J[Lint Job]
+    J --> B[Test Matrix]
+    B --> C[Ubuntu × Py3.13]
+    B --> D[Windows × Py3.13]
     C --> H[Coverage Merge]
     D --> H
-    E --> H
     H --> I[Codecov Upload]
-    A --> J[Lint Job]
-    A --> K[Docs Job]
+    A --> K[Docs Build]
     I --> L[Status Check]
-    J --> L
     K --> L
     L --> M{All Pass?}
     M -->|Yes| N[ Merge OK]
@@ -404,10 +406,10 @@ graph LR
 ### Jobs Breakdown
 
 **1. Test Job (Matrix)**
-- Runs on: Ubuntu, Windows, macOS
-- Python: 3.12
-- Tests: Unit + Integration
-- Uploads: Coverage XML, artifacts
+- Runs on: Ubuntu, Windows (macOS not currently in matrix)
+- Python: 3.13 only
+- Excludes markers `slow`, `gpu`, `requires_cellpose`, `gui` on PRs
+- Uploads: Coverage XML to Codecov
 
 **2. GPU Test Job**
 - Runs on: Ubuntu only
@@ -468,7 +470,7 @@ Add to README.md:
 [![Tests](https://github.com/AllenCell/biofile-segmentation/actions/workflows/test.yml/badge.svg)](https://github.com/AllenCell/biofile-segmentation/actions/workflows/test.yml)
 [![Coverage](https://codecov.io/gh/AllenCell/biofile-segmentation/branch/main/graph/badge.svg)](https://codecov.io/gh/AllenCell/biofile-segmentation)
 [![Docs](https://img.shields.io/badge/docs-mkdocs-blue)](https://your-org.github.io/bfs2/)
-[![Python](https://img.shields.io/badge/python-3.12-blue)](https://www.python.org)
+[![Python](https://img.shields.io/badge/python-3.13-blue)](https://www.python.org)
 ```
 
 ---
@@ -890,7 +892,6 @@ gh run download <run-id>
 
 ---
 
-**Last Updated:** 2025-01-XX
-**Test Count:** 1,400+ tests
-**Coverage:** 92%
-**CI/CD:** GitHub Actions
+**Test Count:** 3,000+ tests across 147 files
+**Python:** 3.13 (CI), 3.13-3.14 (supported)
+**CI/CD:** GitHub Actions — Ubuntu + Windows, Codecov coverage

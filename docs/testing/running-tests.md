@@ -20,10 +20,10 @@ pytest -vv
 **Expected output:**
 ```
 ============================= test session starts ==============================
-platform win32 -- Python 3.12.0, pytest-8.3.4, pluggy-1.5.0
+platform linux -- Python 3.13.0, pytest-9.0.0, pluggy-1.5.0
 rootdir: /path/to/bfs
-plugins: cov-6.0.0, xdist-3.5.0, timeout-2.3.1
-collected 1452 items
+plugins: cov-7.0.0, xdist-3.8.0, timeout-2.4.0
+collected 2992 items
 
 tests/test_preprocessing/ ................................................ [  3%]
 tests/test_segmentation/ ................................................. [ 10%]
@@ -151,7 +151,7 @@ pytest --cov=bfs2.preprocessing --cov=bfs2.segmentation
 
 **Expected output:**
 ```
----------- coverage: platform win32, python 3.12.0 -----------
+---------- coverage: platform linux, python 3.13.0 -----------
 Name                                    Stmts   Miss  Cover
 -------------------------------------------------------------
 bfs2/__init__.py                           5      0   100%
@@ -219,7 +219,7 @@ pytest --cov=bfs2 --cov-config=pyproject.toml
 pytest -n auto
 
 # Faster execution for large test suites
-# Example: 1,400+ tests in 45s (serial) → 12s (parallel on 8 cores)
+# 3,000+ tests parallelize well across 4-8 cores
 ```
 
 ### Specify Worker Count

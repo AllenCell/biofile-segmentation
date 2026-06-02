@@ -67,9 +67,7 @@ class ExecutionContext:
 
 
 # Global context variable
-_context: ContextVar[ExecutionContext] = ContextVar(
-    "bfs2_context", default=None
-)
+_context: ContextVar[ExecutionContext] = ContextVar("bfs2_context", default=None)
 
 
 def get_context() -> ExecutionContext:
@@ -165,7 +163,7 @@ def context_scope(
     file_path: str | None = None,
     stage: str | None = None,
     **extra: Any,
-) -> Generator[ExecutionContext, None, None]:
+) -> Generator[ExecutionContext]:
     """
     Context manager for scoped context variables.
 

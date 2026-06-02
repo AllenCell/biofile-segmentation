@@ -98,7 +98,7 @@ def performance_timer(
     track_memory: bool = True,
     track_gpu_memory: bool = True,
     **metadata: Any,
-) -> Generator[TimingResult, None, None]:
+) -> Generator[TimingResult]:
     """
     Context manager for timing operations with logging and tracking.
 

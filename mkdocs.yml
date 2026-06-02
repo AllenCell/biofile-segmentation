@@ -69,6 +69,7 @@ nav:
           - Examples: testing/examples.md
       - Environment Setup: environment-setup.md
       - Contributing: contributing.md
+      - AllenCell Mirror: allencell-mirror.md
       - Deployment: DEPLOY.md
       - Testing Reference: TESTING.md
   - Reference:
