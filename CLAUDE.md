@@ -183,11 +183,11 @@ LSP hover → type info + full docstring
 - **Don't create new entry points** - only CLI/API/UI
 
 ### Branch Naming
-- **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`, `claude/focused-faraday-0EN1C`)
+- **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`, `claude/focused-faraday-0EN1C`, `claude/release-please-pr-failure-XsW8Y`)
 - Always use descriptive branch names following the PR title format: `<type>/<short-description>`
 - Examples: `fix/dual-gpu-longpath`, `feat/model-caching`, `refactor/scene-loop`
 - Worktrees are no exception — rename immediately if the tool generates a random name
-- **System-assigned branches**: when Claude Code on the web assigns a random `claude/<adjective>-<noun>-<id>` branch at session start, switch to `claude/<type>/<short-description>` BEFORE the first commit (e.g. `claude/fix/gpu-vectorized-analyze-image`). The `claude/` prefix from the system stays; the `<random>` suffix gets replaced with the proper `<type>/<short-description>` form. Do NOT commit to the random-named branch — `git checkout -b claude/<type>/<desc>` first.
+- **System-assigned branches**: when Claude Code on the web assigns a random `claude/<adjective>-<noun>-<id>` branch at session start, switch to `claude/<type>/<short-description>` BEFORE the first commit (e.g. `claude/fix/gpu-vectorized-analyze-image`). The `claude/` prefix from the system stays; the `<random>` suffix gets replaced with the proper `<type>/<short-description>` form. Do NOT commit to the random-named branch — `git checkout -b claude/<type>/<desc>` first. User instructions outrank the session-prompt's branch name.
 
 ### Detection/Compatibility Checks
 When implementing detection logic (e.g., checking if a library supports a feature):
@@ -221,6 +221,7 @@ When implementing detection logic (e.g., checking if a library supports a featur
 
 ### Workflow / Actions Bumps
 - **Never `gh run rerun` a docker job.** Burns paid Actions minutes from a metered monthly budget. `build-and-push` is non-blocking; it re-fires on the release-please tag, so PR-time docker failures get covered by the release build. If a docker run fails, diagnose + surface to the user; do not retry.
+- **Concurrent auth failures across release-please downstream jobs == repo Workflow permissions toggle.** If `build-docker` fails with `ghcr.io ... denied: denied` AND `build-versioned-docs` checkout fails with `could not read Username for github.com` in the SAME release-please run, the YAML is almost certainly innocent. Check **Settings → Actions → General → Workflow permissions** first — a flip from "Read and write permissions" to the restrictive default strips token scopes from both reusable-workflow calls (packages: write) and inline jobs (contents: write at checkout). Re-publish a single tag via Actions → Docker Image Build & Push → Run workflow with `tag_name: v<X.Y.Z>` (and Release Please → Run workflow with the same tag) to recover without cutting a new release. First hit: v2.15.0 release on 2026-05-23.
 - **Path-filtered workflows skip most Dependabot PRs.** `test.yml`'s path filter excludes most `.github/workflows/*.yml`, so bumps to `build-installer.yml` / `docs.yml` / `docker.yml` show only the `claude` (skipped) check and look untested. Pre-validate with `gh workflow run <wf>.yml --ref <branch>` against any workflow that supports `workflow_dispatch`.
 - **Land paired action bumps together.** `actions/upload-artifact` + `actions/download-artifact`, the docker-stack (`setup-buildx`, `login`, `metadata`, `build-push`), and any other matched pairs — merge same-major bumps back-to-back to minimize asymmetric prod windows. Merge order: fully CI-green PRs first, then paired bumps adjacent in time.
 - **Release-only actions can't be pre-validated on a branch.** `softprops/action-gh-release` and `googleapis/release-please-action` only run on tags / push-to-main. Don't dispatch synthetic tags (creates junk GitHub releases). Trust-merge dependabot bumps and accept that revert is one-line per action if a regression appears at the next release.
