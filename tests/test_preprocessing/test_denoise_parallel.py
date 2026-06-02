@@ -541,3 +541,243 @@ def test_denoise_cp3_parallel_missing_env_type_falls_back_to_conda(tmp_path, mon
 
     assert exit_code == 0
     assert captured["cp3_python"] == fake_python
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_preserves_user_range_when_tail_already_done(tmp_path, monkeypatch):
+    """When the highest requested timepoint is already on disk from a prior run,
+    the global tp_end forwarded to the subprocess must remain the user-requested
+    end (300), not max(filtered_list) which would shrink to 299.
+
+    Regression test for the "stopped denoise at 299 not 300" bug.
+    """
+    input_dir = tmp_path / "input"
+    input_dir.mkdir(parents=True)
+    for t in range(1, 301):
+        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+
+    # Simulate a prior partial run: TP 300 is the only one already on disk; the
+    # gap to fill is TPs 1..299. Before the fix, max(filtered) shrinks tp_end
+    # to 299 and the runner would never re-consider 300.
+    output_dir = tmp_path / "out"
+    output_dir.mkdir(parents=True)
+    (output_dir / "sample_C0_T0300.tif").touch()
+
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "tp_range": "1-300",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 4,
+        "gpu_slots_per_device": 1,
+        "const_ch0_raw_max": 200,
+        "const_ch0_out_min": 0.05,
+        "const_ch0_out_max": 1.5,
+        "cp3_env_type": "conda",
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+    )
+
+    assert exit_code == 0
+    assert captured["tp_start"] == 1
+    assert captured["tp_end"] == 300, (
+        "tp_end must remain user-requested 300 even though the only missing "
+        "TPs are 1..299 — otherwise a partial completion at the tail makes the "
+        "high TP unreachable on subsequent runs."
+    )
+    assert captured["channel_tasks"] == {0: list(range(1, 300))}
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_handles_non_contiguous_missing_tps(tmp_path, monkeypatch):
+    """Sparse missing TPs (e.g. only TP 50 and TP 200 missing in a 1-300 range)
+    must be forwarded as an explicit (ch, tp) task set so the subprocess
+    processes both — not just the run between them.
+    """
+    input_dir = tmp_path / "input"
+    input_dir.mkdir(parents=True)
+    for t in range(1, 301):
+        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+
+    output_dir = tmp_path / "out"
+    output_dir.mkdir(parents=True)
+    for t in range(1, 301):
+        if t in (50, 200):
+            continue
+        (output_dir / f"sample_C0_T{t:04d}.tif").touch()
+
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 2
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "tp_range": "1-300",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 4,
+        "gpu_slots_per_device": 1,
+        "const_ch0_raw_max": 200,
+        "const_ch0_out_min": 0.05,
+        "const_ch0_out_max": 1.5,
+        "cp3_env_type": "conda",
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+    )
+
+    assert exit_code == 0
+    assert captured["tp_start"] == 1
+    assert captured["tp_end"] == 300
+    assert captured["channel_tasks"] == {0: [50, 200]}
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_writes_tasks_file_and_passes_arg(tmp_path, monkeypatch):
+    """When channel_tasks is provided, denoise_all_channels_task must pass
+    --tasks_file <path> to the subprocess pointing at a JSON sidecar that
+    enumerates the explicit (ch, tp) work set."""
+
+    captured: dict = {}
+    captured_tasks_payload: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            # Read the tasks-file BEFORE the parent's cleanup pass deletes it.
+            argv = kwargs.get("args") or []
+            if "--tasks_file" in argv:
+                import json as _json
+
+                tf = Path(argv[argv.index("--tasks_file") + 1])
+                if tf.exists():
+                    captured_tasks_payload.update(_json.loads(tf.read_text()))
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(out_dir),
+        channels=[0, 1],
+        tp_start=1,
+        tp_end=300,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        channel_tasks={0: [50, 300], 1: [50, 300]},
+    )
+
+    argv = captured["args"]
+    assert "--tasks_file" in argv, "expected --tasks_file to be forwarded"
+    idx = argv.index("--tasks_file")
+    tasks_path = Path(argv[idx + 1])
+    assert tasks_path.name.startswith(".denoise_tasks_")
+
+    # tp_start/tp_end still mirror the requested range.
+    assert "--tp_start" in argv and argv[argv.index("--tp_start") + 1] == "1"
+    assert "--tp_end" in argv and argv[argv.index("--tp_end") + 1] == "300"
+
+    # The sidecar payload must enumerate the exact (ch, tp) pairs we requested.
+    pairs = {tuple(p) for p in captured_tasks_payload["tasks"]}
+    assert pairs == {(0, 50), (0, 300), (1, 50), (1, 300)}
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_skips_tasks_file_when_not_provided(tmp_path, monkeypatch):
+    """Without channel_tasks, no tasks-file argument should be emitted — preserves
+    backward compatibility for callers that haven't migrated yet."""
+
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(out_dir),
+        channels=[0],
+        tp_start=1,
+        tp_end=10,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+    )
+
+    argv = captured["args"]
+    assert "--tasks_file" not in argv

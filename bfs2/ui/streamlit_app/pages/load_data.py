@@ -4204,14 +4204,17 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     if use_specific_tp:
         crop_tp_max = max(1, meta.get("num_timepoints", 1))
         crop_tp_val = min(int(get_param(params, "crop_timepoint", 0)) + 1, crop_tp_max)
-        # Clear stale session state that exceeds new max
-        if "csv_crop_tp" in st.session_state and st.session_state["csv_crop_tp"] > crop_tp_max:
+        # Seed session_state when missing or out-of-range; never pass both
+        # value= and a pre-set session_state[key] — that triggers Streamlit's
+        # "default value but also had its value set via the Session State API"
+        # warning. widget_sync may have hydrated this key from the CSV.
+        existing = st.session_state.get("csv_crop_tp")
+        if not isinstance(existing, int) or existing < 1 or existing > crop_tp_max:
             st.session_state["csv_crop_tp"] = crop_tp_val
         crop_tp_display = st.number_input(
             "Crop Timepoint",
-            1,
-            crop_tp_max,
-            crop_tp_val,
+            min_value=1,
+            max_value=crop_tp_max,
             key="csv_crop_tp",
         )
         crop_tp = crop_tp_display - 1  # 0-based for internal use
