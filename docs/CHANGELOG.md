@@ -5,6 +5,15 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.16.0...v2.16.1) (2026-05-27)
+
+
+### Fixed
+
+* **ci:** install uv in build-installer + accept tag_name on dispatch ([#320](https://github.com/AllenCell/biofile-segmentation/issues/320)) ([d54fed0](https://github.com/AllenCell/biofile-segmentation/commit/d54fed085b47ed08b005d8b8cb3aa24eac07877e))
+* **ci:** make sync-deps workflow functional (install uv + unsafe-best-match) ([#317](https://github.com/AllenCell/biofile-segmentation/issues/317)) ([7bc9bf7](https://github.com/AllenCell/biofile-segmentation/commit/7bc9bf7e4f1874afe68087194c1cd0f4b98c39b6))
+* **ui,api:** silence csv_crop_tp widget warning and misleading "Found N images" log ([#319](https://github.com/AllenCell/biofile-segmentation/issues/319)) ([ba711de](https://github.com/AllenCell/biofile-segmentation/commit/ba711de7a75eb03806cc61b084483c98103d0256))
+
 ## [2.16.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.15.1...v2.16.0) (2026-05-27)
 
 
