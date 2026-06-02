@@ -9,24 +9,39 @@ Regenerates:
   - requirements-dev.txt   (from [project.optional-dependencies.dev])
   - requirements-docs.txt  (from [project.optional-dependencies.docs])
   - requirements-gpu.txt   (from [project.optional-dependencies.gpu])
+  - locked/py313-linux.txt    (uv pip compile, full-resolve hash-free)
+  - locked/py313-windows.txt
+  - locked/py314-linux.txt
+  - locked/py314-windows.txt
+  - requirements.txt       (auto-alias: copy of locked/py313-linux.txt for
+                            backwards compat with installer + docs that
+                            reference the historical default)
 
 PyTorch is installed via pip inside each conda env (not via conda), pulling from
 download.pytorch.org wheel indices. PyTorch upstream stopped publishing conda
 packages after 2.5.1; pip-inside-conda is the supported path for torch>=2.6.
 
 NOT regenerated (manually curated):
-  - requirements.txt      — pinned lockfile from pip freeze
   - requirements-ci.txt   — curated subset with exact pins
   - requirements-cp3.txt  — separate cellpose 3 pins (different dep tree)
 
 Usage:
-  python scripts/sync_deps.py          # regenerate all files
-  python scripts/sync_deps.py --check  # exit 1 if files would change (CI mode)
+  python scripts/sync_deps.py                    # regenerate all (incl. locks)
+  python scripts/sync_deps.py --check            # exit 1 if files would change
+  python scripts/sync_deps.py --skip-locks       # skip the uv-pip-compile step
+  python scripts/sync_deps.py --check --skip-locks  # what CI runs
+
+CI uses --check --skip-locks because lockfile content depends on the live
+PyPI index + the installed uv version, which would cause spurious drift on
+any unrelated transitive dep release. The deterministic templated files
+(conda YAMLs + requirements-{dev,docs,gpu}.txt) are still verified to stay
+in sync with pyproject pin ranges.
 """
 
 from __future__ import annotations
 
 import re
+import subprocess
 import sys
 import textwrap
 import tomllib
@@ -36,6 +51,40 @@ REPO = Path(__file__).resolve().parent.parent
 PYPROJECT = REPO / "pyproject.toml"
 ENV_DIR = REPO / "install" / "environments"
 REQ_DIR = REPO / "install" / "requirements"
+LOCKED_DIR = REQ_DIR / "locked"
+
+# Extras included in the resolved production lockfiles. Excludes dev/docs/gui/
+# beaker/installer (build-time only) and tensorrt (prerelease). Matches the
+# functional surface the historical pip-freeze requirements.txt covered.
+LOCK_EXTRAS = [
+    "gpu",
+    "label-free",
+    "features",
+    "analytics",
+    "logging",
+    "fastapi",
+    "pydantic",
+]
+
+# (output filename, python version, uv --python-platform tag).
+# manylinux_2_34 is the floor for current cupy/pyqt6 wheels; win_amd64 is the
+# only Windows tag we ship for.
+LOCK_TARGETS = [
+    ("py313-linux.txt", "3.13", "x86_64-manylinux_2_34"),
+    ("py313-windows.txt", "3.13", "x86_64-pc-windows-msvc"),
+    ("py314-linux.txt", "3.14", "x86_64-manylinux_2_34"),
+    ("py314-windows.txt", "3.14", "x86_64-pc-windows-msvc"),
+]
+
+# Copied verbatim over requirements.txt so the historical default (used by
+# install/build_installer.py:123 and docs that say `pip install -r
+# requirements.txt`) keeps resolving the same set of pins.
+DEFAULT_LOCK_FILENAME = "py313-linux.txt"
+
+# Extra index for torch+cu132 wheels (default GPU build). Emitted into each
+# lockfile via --emit-index-url so downstream `pip install -r ...` finds the
+# right wheels without the caller needing to remember the flag.
+PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
 
 
 def parse_pyproject() -> dict:
@@ -542,6 +591,79 @@ def generate_requirements_gpu(opt: dict) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Lockfile resolution (uv pip compile)
+# ---------------------------------------------------------------------------
+
+
+def compile_lock(py_version: str, platform_tag: str, extras: list[str] | None = None) -> str:
+    """Run `uv pip compile` against pyproject.toml and return the lockfile body.
+
+    Cross-resolves dependencies for the requested Python version + platform
+    without needing that interpreter installed locally. Includes the PyTorch
+    cu132 index so resolved torch wheels stay GPU-flavored.
+    """
+    # Use the repo-relative pyproject path and cwd=REPO so the auto-generated
+    # header in the lockfile doesn't embed a machine-specific absolute path
+    # (otherwise every developer's regen would produce a different file).
+    cmd = [
+        "uv",
+        "pip",
+        "compile",
+        "pyproject.toml",
+        "--python-version",
+        py_version,
+        "--python-platform",
+        platform_tag,
+        "--extra-index-url",
+        PYTORCH_CU132_INDEX,
+        "--emit-index-url",
+        "--quiet",
+    ]
+    for extra in extras or LOCK_EXTRAS:
+        cmd.extend(["--extra", extra])
+    # timeout=300: uv pip compile against a fresh cache can take ~30-60s per
+    # target; 5min cap stops a stalled resolve from hanging CI indefinitely.
+    result = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, check=False, timeout=300)
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"uv pip compile failed for py{py_version} / {platform_tag}:\n"
+            f"  cmd: {' '.join(cmd)}\n"
+            f"  stderr:\n{result.stderr}"
+        )
+    return result.stdout
+
+
+def generate_locked_files() -> dict[Path, str]:
+    """Resolve all LOCK_TARGETS and return {path: content} for each."""
+    files: dict[Path, str] = {}
+    for filename, py_version, platform_tag in LOCK_TARGETS:
+        files[LOCKED_DIR / filename] = compile_lock(py_version, platform_tag)
+    return files
+
+
+def generate_requirements_txt(default_lock_content: str) -> str:
+    """Build install/requirements/requirements.txt from the default lock.
+
+    Prepends a back-compat preamble so users + readers know it is an alias
+    for locked/py313-linux.txt and not hand-edited.
+    """
+    preamble = textwrap.dedent(f"""\
+        # BFS2 Pinned Requirements (Lockfile)
+        # AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py.
+        # Do not edit manually — run: python scripts/sync_deps.py
+        #
+        # This file is a copy of install/requirements/locked/{DEFAULT_LOCK_FILENAME},
+        # preserved at the historical path because install/build_installer.py
+        # bundles it into the standalone installer and docs reference it as
+        # `pip install -r install/requirements/requirements.txt`. For other
+        # (python_version, platform) targets, install the matching locked/*.txt
+        # directly.
+        #
+        """)
+    return preamble + default_lock_content
+
+
+# ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
@@ -564,6 +686,7 @@ def write_if_changed(path: Path, content: str) -> bool:
 
 def main():
     check_mode = "--check" in sys.argv
+    skip_locks = "--skip-locks" in sys.argv
 
     data = parse_pyproject()
     core_deps = data["project"]["dependencies"]
@@ -573,7 +696,7 @@ def main():
 
     changed_files = []
 
-    # Generate conda environment YAMLs
+    # Generate conda environment YAMLs + template-based requirements files
     files = {
         ENV_DIR / "environment-bfs2.yml": generate_env_bfs2_cpu(core, opt_deps),
         ENV_DIR / "environment-bfs2-gpu.yml": generate_env_bfs2_gpu(core, opt_deps, "cu132"),
@@ -583,6 +706,14 @@ def main():
         REQ_DIR / "requirements-docs.txt": generate_requirements_docs(opt_deps),
         REQ_DIR / "requirements-gpu.txt": generate_requirements_gpu(opt_deps),
     }
+
+    # Resolved lockfiles (uv pip compile) — skippable in environments without uv
+    # or for fast smoke-checks of only the templated files.
+    if not skip_locks:
+        locked = generate_locked_files()
+        files.update(locked)
+        default_lock_path = LOCKED_DIR / DEFAULT_LOCK_FILENAME
+        files[REQ_DIR / "requirements.txt"] = generate_requirements_txt(locked[default_lock_path])
 
     for path, content in files.items():
         changed = would_change(path, content)

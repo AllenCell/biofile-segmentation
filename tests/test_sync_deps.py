@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -330,7 +332,9 @@ docs = ["mkdocs>=1.6"]
         monkeypatch.setattr(sync_deps, "PYPROJECT", pyproject)
         monkeypatch.setattr(sync_deps, "ENV_DIR", env_dir)
         monkeypatch.setattr(sync_deps, "REQ_DIR", req_dir)
-        monkeypatch.setattr(sys, "argv", ["sync_deps.py", "--check"])
+        # --skip-locks avoids spinning up uv pip compile in the unit test;
+        # see TestLockfileGeneration below for direct coverage of that path.
+        monkeypatch.setattr(sys, "argv", ["sync_deps.py", "--check", "--skip-locks"])
 
         with pytest.raises(SystemExit) as exc_info:
             sync_deps.main()
@@ -339,3 +343,90 @@ docs = ["mkdocs>=1.6"]
         # Verify no files were written
         assert not list(env_dir.glob("*.yml"))
         assert not list(req_dir.glob("*.txt"))
+
+
+# ---------------------------------------------------------------------------
+# Lockfile generation (uv pip compile)
+# ---------------------------------------------------------------------------
+
+
+class TestLockfileGeneration:
+    @pytest.mark.unit
+    def test_compile_lock_invokes_uv_with_expected_flags(self):
+        """compile_lock must pass python-version, python-platform, all extras,
+        the cu132 PyTorch index, and run with cwd=REPO so the auto-generated
+        header in the lockfile uses a repo-relative pyproject path instead of
+        a developer-specific absolute one."""
+        mock_result = MagicMock(returncode=0, stdout="# locked\nfoo==1.0\n", stderr="")
+        with patch.object(subprocess, "run", return_value=mock_result) as mock_run:
+            out = sync_deps.compile_lock("3.13", "x86_64-manylinux_2_34")
+        assert out == "# locked\nfoo==1.0\n"
+        cmd = mock_run.call_args.args[0]
+        assert cmd[:4] == ["uv", "pip", "compile", "pyproject.toml"]
+        assert "--python-version" in cmd and cmd[cmd.index("--python-version") + 1] == "3.13"
+        assert "--python-platform" in cmd
+        assert cmd[cmd.index("--python-platform") + 1] == "x86_64-manylinux_2_34"
+        assert sync_deps.PYTORCH_CU132_INDEX in cmd
+        assert "--emit-index-url" in cmd
+        # Every default LOCK_EXTRAS entry must be on the command line.
+        for extra in sync_deps.LOCK_EXTRAS:
+            assert extra in cmd
+        assert mock_run.call_args.kwargs["cwd"] == sync_deps.REPO
+        # Timeout caps a stalled uv resolve so CI doesn't hang for 6h on
+        # a network glitch — see scripts/sync_deps.py for rationale.
+        assert mock_run.call_args.kwargs["timeout"] == 300
+
+    @pytest.mark.unit
+    def test_compile_lock_raises_on_nonzero_exit(self):
+        """A non-zero uv exit should raise with stderr so CI logs are actionable
+        (the script blocks the whole sync, so we can't swallow this silently)."""
+        mock_result = MagicMock(returncode=1, stdout="", stderr="resolution conflict")
+        with patch.object(subprocess, "run", return_value=mock_result):
+            with pytest.raises(RuntimeError, match="resolution conflict"):
+                sync_deps.compile_lock("3.13", "x86_64-manylinux_2_34")
+
+    @pytest.mark.unit
+    def test_compile_lock_accepts_custom_extras(self):
+        """Passing extras=[...] must override LOCK_EXTRAS — needed to keep
+        tests fast (full LOCK_EXTRAS resolves are slow) and to leave room for
+        callers that want a different lockfile flavor later."""
+        mock_result = MagicMock(returncode=0, stdout="", stderr="")
+        with patch.object(subprocess, "run", return_value=mock_result) as mock_run:
+            sync_deps.compile_lock("3.13", "x86_64-manylinux_2_34", extras=["gpu"])
+        cmd = mock_run.call_args.args[0]
+        # Only "gpu" should be in the extras flags; verify no other LOCK_EXTRAS leaked.
+        extras_passed = [cmd[i + 1] for i, v in enumerate(cmd) if v == "--extra"]
+        assert extras_passed == ["gpu"]
+
+    @pytest.mark.unit
+    def test_generate_locked_files_returns_all_four_targets(self):
+        """All four (python_version, platform) combos must be present in the
+        output map — missing one would silently let a stale lockfile linger
+        without --check ever flagging it."""
+        with patch.object(sync_deps, "compile_lock", return_value="# stub\n"):
+            result = sync_deps.generate_locked_files()
+        expected_paths = {sync_deps.LOCKED_DIR / fn for fn, _, _ in sync_deps.LOCK_TARGETS}
+        assert set(result.keys()) == expected_paths
+        assert all(content == "# stub\n" for content in result.values())
+
+    @pytest.mark.unit
+    def test_generate_requirements_txt_prepends_backcompat_preamble(self):
+        """The auto-aliased requirements.txt must announce itself as a copy of
+        the default lock — otherwise a contributor will hand-edit it expecting
+        the edits to stick across the next sync."""
+        lock_body = "# uv compile body\nfoo==1.0\n"
+        out = sync_deps.generate_requirements_txt(lock_body)
+        assert "AUTO-GENERATED" in out
+        assert sync_deps.DEFAULT_LOCK_FILENAME in out
+        assert out.endswith(lock_body)
+
+    @pytest.mark.unit
+    def test_lock_targets_filenames_match_python_version(self):
+        """Filename must match pyXX form for the python version it was
+        compiled against — otherwise the auto-alias copy would put e.g. a
+        3.14 lock into requirements.txt while everything is labeled 3.13."""
+        for filename, py_version, _platform_tag in sync_deps.LOCK_TARGETS:
+            expected = "py" + py_version.replace(".", "")
+            assert filename.startswith(expected + "-"), (
+                f"Lock filename {filename!r} does not match python version {py_version!r}"
+            )
