@@ -315,9 +315,19 @@ TORCH_TENSORRT_VERSION = "2.12.0"
 TORCH_TENSORRT_WHEEL_RELEASE = (
     f"https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
 )
+# auditwheel on ubuntu24.04 tags the repaired wheel with a COMPOUND platform tag
+# (manylinux_2_38 + manylinux_2_39); the published asset filename carries it
+# verbatim, so we match it exactly here and in the filename built at install time.
+TORCH_TENSORRT_LINUX_PLATFORM_TAG = "manylinux_2_38_x86_64.manylinux_2_39_x86_64"
 TORCH_TENSORRT_SHA256: dict[str, dict[str, str]] = {
-    "cp314": {"manylinux_2_39_x86_64": "", "win_amd64": ""},
-    "cp314t": {"manylinux_2_39_x86_64": "", "win_amd64": ""},
+    "cp314": {
+        TORCH_TENSORRT_LINUX_PLATFORM_TAG: "dfd24d0514e0d9cda4235bddc5c8f4656ecf8cd3e16343147c74910b9f345732",
+        "win_amd64": "32692f14ed24ceb62968c52604f81db3065a713b0d9874841e44a1b282a00198",
+    },
+    "cp314t": {
+        TORCH_TENSORRT_LINUX_PLATFORM_TAG: "77e4ee4004fb1e6c51363684aa253d9a77c3bf9473ce992acb244db7c4935f0f",
+        "win_amd64": "91ded23518f9e0e0135995fe7b65671a120f007702d1d8ba9b373f3a2935cb4a",
+    },
 }
 
 IS_WINDOWS = platform.system() == "Windows"
@@ -2235,13 +2245,14 @@ class BFS2Installer:
         the prior install steps), and torch-tensorrt's declared `tensorrt-cu13`
         deps would otherwise drag in the cp314-less `tensorrt-cu13-bindings`.
         """
-        # Published wheels carry the real manylinux_2_39 / win_amd64 tags. The
-        # Linux wheel is built on ubuntu24.04 (glibc 2.39) to match the BFS
-        # Docker base, so it is tagged manylinux_2_39_x86_64.
+        # Windows is win_amd64; the Linux wheel carries the COMPOUND
+        # manylinux_2_38+2_39 platform tag that auditwheel emits on ubuntu24.04
+        # (glibc 2.39, matching the BFS Docker base) — the published asset
+        # filename contains it verbatim, so we match it exactly.
         if IS_WINDOWS and IS_X86_64:
             platform_tag = "win_amd64"
         elif IS_LINUX and IS_X86_64:
-            platform_tag = "manylinux_2_39_x86_64"
+            platform_tag = TORCH_TENSORRT_LINUX_PLATFORM_TAG
         else:
             self.log("  Skipping torch-tensorrt wheel (no CUDA/wheel for this platform).")
             return
@@ -2257,7 +2268,9 @@ class BFS2Installer:
             )
             return
 
-        wheel_filename = f"torch_tensorrt-{TORCH_TENSORRT_VERSION}-{abi_tag}-{abi_tag}-{platform_tag}.whl"
+        # Python tag is always cp314 (the interpreter); only the ABI tag differs
+        # (cp314 vs cp314t). Filename: torch_tensorrt-VER-cp314-<abi>-<platform>.whl
+        wheel_filename = f"torch_tensorrt-{TORCH_TENSORRT_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
         wheel_url = f"{TORCH_TENSORRT_WHEEL_RELEASE}/{wheel_filename}"
         self.log(f"  Pre-installing torch-tensorrt {TORCH_TENSORRT_VERSION} ({abi_tag}/{platform_tag})...")
         try:
