@@ -65,15 +65,16 @@
 <hr />
 <h2 id="discover-the-parameter-surface">Discover the parameter surface</h2>
 <p>The CLI exposes every CSV parameter as a kebab-case flag. Use <code>bfs params</code> to list them:</p>
-<pre class="highlight"><code class="language-bash"># List all parameters
-bfs params
+<div class="highlight"><pre><span></span><code><span class="c1"># List all parameters</span>
+bfs<span class="w"> </span>params
 
-# Filter by stage
-bfs params --stage segment
+<span class="c1"># Filter by stage</span>
+bfs<span class="w"> </span>params<span class="w"> </span>--stage<span class="w"> </span>segment
 
-# Search by keyword
-bfs params --search cellpose
-bfs params --search gpu</code></pre>
+<span class="c1"># Search by keyword</span>
+bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>cellpose
+bfs<span class="w"> </span>params<span class="w"> </span>--search<span class="w"> </span>gpu
+</code></pre></div>
 <p>Mapping between CSV and CLI:</p>
 <table>
 <thead>
@@ -112,91 +113,98 @@ bfs params --search gpu</code></pre>
 <ol>
 <li>
 <p><strong>Preprocess one file.</strong></p>
-<pre class="highlight"><code class="language-bash">bfs preprocess /data/experiment_001.nd2 \
-  --output-dir /path/to/project \
-  --channels 0,1 \
-  --denoise true \
-  --black-reference true \
-  --z-attenuation true \
-  --gpu-device 0</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>preprocess<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--denoise<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--black-reference<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--z-attenuation<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+</code></pre></div>
 </li>
 <li>
 <p><strong>Segment a preprocessed folder.</strong></p>
-<pre class="highlight"><code class="language-bash">bfs segment \
-  --input-path /path/to/project/preprocessed/Raw_Crop/experiment_001_S0 \
-  --channel H2B \
-  --model /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --diameter 30 \
-  --flow-threshold 0.4 \
-  --cellprob-threshold 0.0 \
-  --min-size 100 \
-  --use-3d true \
-  --output-dir /path/to/project \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/path/to/project/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channel<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--diameter<span class="w"> </span><span class="m">30</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--flow-threshold<span class="w"> </span><span class="m">0</span>.4<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cellprob-threshold<span class="w"> </span><span class="m">0</span>.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--min-size<span class="w"> </span><span class="m">100</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--use-3d<span class="w"> </span><span class="nb">true</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Run the full pipeline with explicit flags.</strong> No CSV; every value is on the command line:</p>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /path/to/project \
-  --channels H2B,Membrane,BF \
-  --nuclei-channel-index 0 \
-  --voxel-xy-um 0.27 \
-  --voxel-z-um 0.5 \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --track-method hybrid \
-  --track-search-radius 50 \
-  --stages preprocess,segment,features,track \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span>H2B,Membrane,BF<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--nuclei-channel-index<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--voxel-xy-um<span class="w"> </span><span class="m">0</span>.27<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--voxel-z-um<span class="w"> </span><span class="m">0</span>.5<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--track-method<span class="w"> </span>hybrid<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--track-search-radius<span class="w"> </span><span class="m">50</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Capture the run as a CSV for later replay.</strong> This produces a <code>processing_parameters.csv</code> that records exactly what you passed, ready to feed back into <a href="single-file-pipeline.html">Single-File Pipeline</a>:</p>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /path/to/project \
-  --channels H2B,Membrane,BF \
-  --seg-model-nuc /models/.../H2B_3D_best.pth \
-  --save-params-csv /path/to/project/configs/captured.csv \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span>H2B,Membrane,BF<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/.../H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--save-params-csv<span class="w"> </span>/path/to/project/configs/captured.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Track from a mask folder.</strong> Standalone tracking with explicit flags:</p>
-<pre class="highlight"><code class="language-bash">bfs track \
-  --masks-dir /path/to/project/segmented/Raw_Crop_3d_flows \
-  --search-radius 50 \
-  --gap-frames 2 \
-  --min-track-length 3 \
-  --output-dir /path/to/project \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--masks-dir<span class="w"> </span>/path/to/project/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--search-radius<span class="w"> </span><span class="m">50</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gap-frames<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--min-track-length<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Postprocess to OME-Zarr.</strong></p>
-<pre class="highlight"><code class="language-bash">bfs postprocess \
-  --project-dir /path/to/project \
-  --zarr-format 2 \
-  --xy-chunk 256</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>postprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--project-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--zarr-format<span class="w"> </span><span class="m">2</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--xy-chunk<span class="w"> </span><span class="m">256</span>
+</code></pre></div>
 </li>
 </ol>
 </details>
 <hr />
 <h2 id="use-it-from-a-script-or-ci">Use it from a script or CI</h2>
 <p>Wrap the same commands in a bash script or invoke from <code>subprocess</code> in Python. A minimal CI fragment:</p>
-<pre class="highlight"><code class="language-bash">#!/usr/bin/env bash
-set -euo pipefail
+<div class="highlight"><pre><span></span><code><span class="ch">#!/usr/bin/env bash</span>
+<span class="nb">set</span><span class="w"> </span>-euo<span class="w"> </span>pipefail
 
-PROJECT=/tmp/bfs_ci_run
-INPUT=/data/ci/sample.nd2
+<span class="nv">PROJECT</span><span class="o">=</span>/tmp/bfs_ci_run
+<span class="nv">INPUT</span><span class="o">=</span>/data/ci/sample.nd2
 
-bfs pipeline \
-  --input-path "$INPUT" \
-  --output-dir "$PROJECT" \
-  --channels H2B \
-  --seg-model-nuc /models/H2B_3D_best.pth \
-  --stages preprocess,segment,features \
-  --gpu
+bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$INPUT</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$PROJECT</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
 
-# Smoke test (handles zero, one, or many .parquet outputs).
-compgen -G "$PROJECT/features/*.parquet" &gt; /dev/null</code></pre>
+<span class="c1"># Smoke test (handles zero, one, or many .parquet outputs).</span>
+<span class="nb">compgen</span><span class="w"> </span>-G<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$PROJECT</span><span class="s2">/features/*.parquet&quot;</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+</code></pre></div>
 <hr />
 <h2 id="outputs">Outputs</h2>
 <p>Same layout as the other workflows. See <a href="gui-to-batch.html#outputs">GUI to Headless Batch</a>.</p>
@@ -224,13 +232,14 @@ compgen -G "$PROJECT/features/*.parquet" &gt; /dev/null</code></pre>
 <blockquote>
 <p><strong>Note:</strong> Replace <code>/data/bfs_sample/sample.nd2</code> with any small ND2/CZI/OME-TIFF/TIFF file you have on hand.</p>
 </blockquote>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --input-path /data/bfs_sample/sample.nd2 \
-  --output-dir /tmp/bfs_sample_direct \
-  --channels nuclei \
-  --stages preprocess,segment,features \
-  --save-params-csv /tmp/bfs_sample_direct/configs/captured.csv \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/bfs_sample/sample.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/tmp/bfs_sample_direct<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--save-params-csv<span class="w"> </span>/tmp/bfs_sample_direct/configs/captured.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 <hr />
 <h2 id="next-steps">Next steps</h2>
 <ul>
@@ -249,9 +258,21 @@ compgen -G "$PROJECT/features/*.parquet" &gt; /dev/null</code></pre>
         <tbody>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1ebcd17b8906ec5f8caa5cb2633fe93a05036928">1ebcd17</a></td>
-            <td class="when">2026-05-14</td>
-            <td>ci: bump googleapis/release-please-action from 4 to 5 (#248)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
           </tr>
           
         </tbody>
@@ -264,11 +285,11 @@ compgen -G "$PROJECT/features/*.parquet" &gt; /dev/null</code></pre>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/direct-cli%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html&commit=1ebcd17b8906ec5f8caa5cb2633fe93a05036928" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/direct-cli%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/direct-cli.html&commit=ce4018788a5b0c96bc7cbe9ac1593bb3cae62640" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/1ebcd17b8906ec5f8caa5cb2633fe93a05036928"><code>1ebcd17</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640"><code>ce40187</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 
