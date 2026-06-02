@@ -121,13 +121,24 @@ jobs:
         run: |
           set -eux
           cd /opt
+          df -h /opt /
           aria2c -x16 -s16 --max-tries=10 --retry-wait=10 --timeout=60 \
                  --max-connection-per-server=16 --continue=true \
                  --file-allocation=none --summary-interval=10 \
                  -o "${TRT_TARBALL}" "${TRT_URL}"
           test "$(stat -c%s "${TRT_TARBALL}")" -gt 1000000000
           gzip -t "${TRT_TARBALL}"
-          tar -xf "${TRT_TARBALL}"
+          # The per-arch builder-resource blobs (libnvinfer_builder_resource_sm*,
+          # several GB total) are dlopened at engine-build time and are NOT needed
+          # to compile the pybind bindings. Skip them (plus data/samples) so the
+          # ~7.5GB tarball + extraction fit the runner's ~14GB disk, and delete the
+          # tarball immediately after to reclaim space.
+          tar -xf "${TRT_TARBALL}" \
+            --exclude='TensorRT-*/lib/libnvinfer_builder_resource*' \
+            --exclude='TensorRT-*/data' \
+            --exclude='TensorRT-*/samples'
+          rm -f "${TRT_TARBALL}"
+          df -h /opt /
 
       - name: Fetch pybind11 ${{ matrix.pybind11_ref }}
         run: |
@@ -272,6 +283,7 @@ jobs:
             "-DTARGET=x86_64" "-DEXT_PATH=$ext" `
             "-DTENSORRT_ROOT=$trt" "-DTENSORRT_LIBPATH=$trt/lib" "-DTENSORRT_BUILD=$trt/lib" `
             "-DTENSORRT_MAJOR_VERSION=$trtmaj" `
+            "-DTRT_NVINFER_NAME=nvinfer" "-DTRT_ONNXPARSER_NAME=nvonnxparser" `
             "-DCUDA_INCLUDE_DIRS=$cuda/include" "-DONNX_INC_DIR=$trt/include" `
             -DCMAKE_BUILD_TYPE=Release
           cmake --build . --config Release -- /m
