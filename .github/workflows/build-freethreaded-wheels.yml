@@ -1,0 +1,221 @@
+name: Build free-threaded (cp314t) Wheels
+
+# Builds prebuilt cp314t (free-threaded, no-GIL) wheels for the compiled deps
+# that PyPI does NOT yet ship a cp314t wheel for, so the BFS2 installer can
+# pre-install them and 3.14t workstations don't need a C/C++ compiler. The
+# sources are UNMODIFIED published releases — we only compile them on a runner
+# that already has a toolchain (same approach as build-mahotas-wheels.yml).
+#
+# Covered (audited 2026-05-31; each tops out at cp314 GIL or cp313 on PyPI,
+# with no cp314t and no abi3 fallback):
+#   zstandard, duckdb, numcodecs, centrosome
+#
+# Manual-only (workflow_dispatch): never runs on push/PR. After a run, copy the
+# printed SHA256s into FREETHREADED_WHEELS in install/bfs2_installer.py. As
+# upstream starts shipping cp314t wheels, drop the corresponding package here
+# and clear its pin.
+
+on:
+  workflow_dispatch:
+    inputs:
+      zstandard_version:
+        description: "zstandard version (matches the >= pin in pyproject)"
+        required: true
+        default: "0.25.0"
+      duckdb_version:
+        description: "duckdb version"
+        required: true
+        default: "1.5.3"
+      numcodecs_version:
+        description: "numcodecs version (transitive via zarr)"
+        required: true
+        default: "0.16.5"
+      centrosome_version:
+        description: "centrosome version"
+        required: true
+        default: "1.3.3"
+
+permissions:
+  contents: read
+
+jobs:
+  build-linux:
+    name: Build linux ${{ matrix.pkg }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # dist = the wheel-name prefix (PEP 427 normalizes '-' to '_').
+        include:
+          - pkg: zstandard
+            dist: zstandard
+            version: ${{ inputs.zstandard_version }}
+          - pkg: duckdb
+            dist: duckdb
+            version: ${{ inputs.duckdb_version }}
+          - pkg: numcodecs
+            dist: numcodecs
+            version: ${{ inputs.numcodecs_version }}
+          - pkg: centrosome
+            dist: centrosome
+            version: ${{ inputs.centrosome_version }}
+    env:
+      PKG: ${{ matrix.pkg }}
+      VER: ${{ matrix.version }}
+    steps:
+      - name: Install build tooling
+        run: |
+          set -eux
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential
+
+      - uses: astral-sh/setup-uv@v4
+
+      - name: Build cp314t wheel from unmodified source
+        run: |
+          set -eux
+          # ubuntu-24.04 == glibc 2.39 (matches the BFS Docker base). Build the
+          # extension from PyPI source under free-threaded CPython, then
+          # auditwheel-repair to a manylinux_2_39 tag.
+          uv venv --python cpython-3.14t /tmp/bvenv
+          uv pip install --python /tmp/bvenv/bin/python pip "setuptools>=77" wheel build cython auditwheel patchelf
+          mkdir -p /tmp/raw /tmp/dist
+          # --no-binary forces a source build (numcodecs/centrosome need numpy at
+          # build time; install it first so their setup.py can import it).
+          uv pip install --python /tmp/bvenv/bin/python "numpy>=2.4"
+          /tmp/bvenv/bin/python -m pip wheel "${PKG}==${VER}" --no-deps --no-binary "${PKG}" -w /tmp/raw
+          ls -la /tmp/raw
+          for whl in /tmp/raw/*.whl; do
+            /tmp/bvenv/bin/python -m auditwheel repair "$whl" --plat manylinux_2_39_x86_64 -w /tmp/dist \
+              || cp "$whl" /tmp/dist/   # if already manylinux/uses no external libs
+          done
+          ls -la /tmp/dist
+          # Verify the tag is genuinely cp314t (not abi3 / cp314-only).
+          for whl in /tmp/dist/*.whl; do
+            case "$(basename "$whl")" in
+              *cp314t*) echo "  ✓ cp314t: $(basename "$whl")" ;;
+              *) echo "  ✗ NOT cp314t: $(basename "$whl")"; exit 1 ;;
+            esac
+          done
+
+      - name: Smoke test (import under 3.14t)
+        run: |
+          set -eux
+          uv venv --python cpython-3.14t /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python "numpy>=2.4"
+          uv pip install --python /tmp/smoke/bin/python /tmp/dist/*.whl
+          # import name differs from dist name for a couple of these.
+          case "$PKG" in
+            zstandard) mod=zstandard ;;
+            duckdb)    mod=duckdb ;;
+            numcodecs) mod=numcodecs ;;
+            centrosome) mod=centrosome.cpmorphology ;;
+          esac
+          /tmp/smoke/bin/python -c "import importlib; importlib.import_module('${mod}'); print('${mod} import ok')"
+
+      - name: Print SHA256 (pin in FREETHREADED_WHEELS)
+        run: sha256sum /tmp/dist/*.whl
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: freethreaded-linux-${{ matrix.pkg }}
+          path: /tmp/dist/*.whl
+          if-no-files-found: error
+
+  build-windows:
+    name: Build windows ${{ matrix.pkg }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pkg: zstandard
+            version: ${{ inputs.zstandard_version }}
+          - pkg: duckdb
+            version: ${{ inputs.duckdb_version }}
+          - pkg: numcodecs
+            version: ${{ inputs.numcodecs_version }}
+          - pkg: centrosome
+            version: ${{ inputs.centrosome_version }}
+    env:
+      PKG: ${{ matrix.pkg }}
+      VER: ${{ matrix.version }}
+    steps:
+      - uses: astral-sh/setup-uv@v4
+
+      - name: Build cp314t wheel from unmodified source (MSVC on windows-latest)
+        shell: bash
+        run: |
+          set -eux
+          uv venv --python cpython-3.14t "$RUNNER_TEMP/bvenv"
+          PY="$RUNNER_TEMP/bvenv/Scripts/python.exe"
+          uv pip install --python "$PY" pip "setuptools>=77" wheel build cython "numpy>=2.4"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          "$PY" -m pip wheel "${PKG}==${VER}" --no-deps --no-binary "${PKG}" -w "$GITHUB_WORKSPACE/dist"
+          ls -la "$GITHUB_WORKSPACE/dist"
+          for whl in "$GITHUB_WORKSPACE/dist"/*.whl; do
+            case "$(basename "$whl")" in
+              *cp314t*) echo "  ✓ cp314t: $(basename "$whl")" ;;
+              *) echo "  ✗ NOT cp314t: $(basename "$whl")"; exit 1 ;;
+            esac
+          done
+
+      - name: Smoke test (import under 3.14t)
+        shell: bash
+        run: |
+          set -eux
+          uv venv --python cpython-3.14t "$RUNNER_TEMP/smoke"
+          SMOKE="$RUNNER_TEMP/smoke/Scripts/python.exe"
+          uv pip install --python "$SMOKE" "numpy>=2.4"
+          uv pip install --python "$SMOKE" "$GITHUB_WORKSPACE"/dist/*.whl
+          case "$PKG" in
+            zstandard) mod=zstandard ;;
+            duckdb)    mod=duckdb ;;
+            numcodecs) mod=numcodecs ;;
+            centrosome) mod=centrosome.cpmorphology ;;
+          esac
+          "$SMOKE" -c "import importlib; importlib.import_module('${mod}'); print('${mod} import ok')"
+
+      - name: Print SHA256 (pin in FREETHREADED_WHEELS)
+        shell: bash
+        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: freethreaded-windows-${{ matrix.pkg }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: [build-linux, build-windows]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built wheels
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: freethreaded-*
+          merge-multiple: true
+
+      - name: Print SHA256 for pinning
+        run: sha256sum dist/*.whl
+
+      - name: Publish wheels to release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: freethreaded-wheels-v1
+          name: free-threaded (cp314t) prebuilt wheels
+          body: |
+            Prebuilt cp314t (free-threaded) wheels for compiled deps PyPI does
+            not yet ship a cp314t wheel for: zstandard, duckdb, numcodecs,
+            centrosome (linux + windows). Consumed by the BFS2 installer's
+            `_preinstall_freethreaded` step. Pin the SHA256s above into
+            `FREETHREADED_WHEELS` in `install/bfs2_installer.py`.
+          files: dist/*.whl
+          fail_on_unmatched_files: true
