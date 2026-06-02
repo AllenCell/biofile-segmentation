@@ -110,11 +110,13 @@ dependencies = [
 [project.optional-dependencies]
 # GPU acceleration (CUDA 13.2 — default, recommended for Blackwell GPUs)
 # Requires NVIDIA driver R580 or newer.
-# Pinned to match install/requirements/requirements.txt lockfile so that
-# Docker images and installers use identical versions.
+# torch/torchvision are pinned to match install/requirements/requirements.txt
+# lockfile so Docker images and installers use identical versions.
+# cupy-cuda13x uses a bounded range so each platform resolves the best wheel
+# (Linux 3.14t picks 14.1.0 from PyPI; Windows 3.14t uses the fork preinstall).
 # Install torch wheels via: --index-url https://download.pytorch.org/whl/cu132
 gpu = [
-    "cupy-cuda13x==14.0.1",
+    "cupy-cuda13x>=14.0.1,<15",
     "cuda-pathfinder>=1.5",
     "torch==2.12.0",
     "torchvision==0.27.0",
@@ -129,7 +131,7 @@ gpu = [
 # exists for cp310–cp312 but not cp313 (BFS2's default Python).
 # Install torch wheels via: --index-url https://download.pytorch.org/whl/cu130
 gpu-cu130 = [
-    "cupy-cuda13x==14.0.1",
+    "cupy-cuda13x>=14.0.1,<15",
     "cuda-pathfinder>=1.5",
     "torch==2.11.0",
     "torchvision==0.26.0",

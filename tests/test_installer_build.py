@@ -749,8 +749,25 @@ class TestPreinstallFastrlockPy314:
             installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
         assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
 
-    def test_preinstall_fastrlock_skips_when_platform_unsupported(self, tmp_path):
-        """Platforms without a fork wheel log and return."""
+    def test_preinstall_fastrlock_skips_silently_on_linux(self, tmp_path):
+        """Linux 3.14t uses cupy 14.1.0 from PyPI which dropped the fastrlock
+        dep, so the pre-install silently returns without logging."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+        ):
+            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
+        # No "Pre-installing fastrlock" log — silent return on non-Windows.
+        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_fastrlock_skips_silently_on_macos(self, tmp_path):
+        """macOS has no CUDA, so even if cupy were imported here the cupy
+        path wouldn't apply. Silent return."""
         installer = _make_installer()
         installer.gpu = True
         installer.log = MagicMock()
@@ -758,13 +775,12 @@ class TestPreinstallFastrlockPy314:
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
             patch.object(inst_mod, "IS_WINDOWS", False),
             patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_MACOS", True),
             patch.object(inst_mod, "IS_X86_64", False),
-            patch.object(inst_mod, "IS_ARM64", False),
+            patch.object(inst_mod, "IS_ARM64", True),
         ):
             installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
-        log_messages = [str(c) for c in installer.log.call_args_list]
-        assert any("Skipping fastrlock cp314t" in m for m in log_messages)
+        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
 
     def test_preinstall_fastrlock_raises_when_sha_unpinned(self, tmp_path):
         """Supported platform with no pinned SHA raises pointing at the constants."""
@@ -879,8 +895,25 @@ class TestPreinstallCupyPy314:
             installer._preinstall_cupy_py314(tmp_path, tmp_path)
         assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
 
-    def test_preinstall_cupy_skips_when_platform_unsupported(self, tmp_path):
-        """Platforms without a fork wheel log and return."""
+    def test_preinstall_cupy_skips_silently_on_linux(self, tmp_path):
+        """Linux 3.14t resolves cupy-cuda13x 14.1.0 from PyPI directly
+        (upstream ships a real cp314t manylinux wheel as of 14.1.0).
+        The pre-install silently returns without logging."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+        ):
+            installer._preinstall_cupy_py314(tmp_path, tmp_path)
+        # No "Pre-installing cupy-cuda13x" log — silent return on non-Windows.
+        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_cupy_skips_silently_on_macos(self, tmp_path):
+        """macOS has no CUDA; silent skip on the pre-install path."""
         installer = _make_installer()
         installer.gpu = True
         installer.log = MagicMock()
@@ -888,13 +921,12 @@ class TestPreinstallCupyPy314:
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
             patch.object(inst_mod, "IS_WINDOWS", False),
             patch.object(inst_mod, "IS_LINUX", False),
-            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_MACOS", True),
             patch.object(inst_mod, "IS_X86_64", False),
-            patch.object(inst_mod, "IS_ARM64", False),
+            patch.object(inst_mod, "IS_ARM64", True),
         ):
             installer._preinstall_cupy_py314(tmp_path, tmp_path)
-        log_messages = [str(c) for c in installer.log.call_args_list]
-        assert any("Skipping cupy-cuda13x cp314t" in m for m in log_messages)
+        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
 
     def test_preinstall_cupy_raises_when_sha_unpinned(self, tmp_path):
         """Supported platform with no pinned SHA raises pointing at the constants."""
