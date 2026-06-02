@@ -101,6 +101,23 @@ class DenoiseParameters:
     # Output naming
     denoise_output_suffix: str = "_denoised"
 
+    # Save pipeline (network-share friendly tunables)
+    denoise_compression: Literal["zstd", "zlib", "none"] = "zstd"
+    denoise_save_queue_depth: int = 0  # 0 = auto (file_workers * 2)
+    denoise_max_inflight: int = 0  # 0 = auto (gpu_slots + 2)
+
+    # Multi-GPU dispatch. False uses a single subprocess with the fair slot
+    # queue across both GPUs (workaround for the per-GPU-subprocess stall
+    # where one GPU stays idle).
+    denoise_force_device_sharding: bool = True
+
+    # Inference perf knobs (validate per-dataset before flipping defaults).
+    # cudnn.benchmark=True pays a one-time ~50s autotune on Blackwell first
+    # inference but each subsequent call is materially faster.
+    denoise_cudnn_benchmark: bool = True
+    denoise_use_bfloat16: bool = False
+    denoise_compile_model: bool = False
+
 
 # ============================================================================
 # PREPROCESSING STAGE 2: BLACK REFERENCE SUBTRACTION
@@ -856,6 +873,33 @@ class BFS2Configuration:
             messages.append(
                 f"ERROR: analytics.analytics_default_union_mode={self.analytics.analytics_default_union_mode!r} "
                 f"is invalid. Set it to one of: {sorted(valid_union_modes)}."
+            )
+
+        valid_denoise_compression = {"zstd", "zlib", "none"}
+        if self.denoise.denoise_compression not in valid_denoise_compression:
+            messages.append(
+                f"ERROR: denoise.denoise_compression={self.denoise.denoise_compression!r} is invalid. "
+                f"Set it to one of: {sorted(valid_denoise_compression)}."
+            )
+        # bool is a subclass of int in Python, so isinstance(True, int) is True —
+        # exclude it explicitly so True/False don't pass the numeric guard.
+        if (
+            not isinstance(self.denoise.denoise_save_queue_depth, int)
+            or isinstance(self.denoise.denoise_save_queue_depth, bool)
+            or self.denoise.denoise_save_queue_depth < 0
+        ):
+            messages.append(
+                f"ERROR: denoise.denoise_save_queue_depth={self.denoise.denoise_save_queue_depth!r} is invalid. "
+                "Set it to an integer >= 0 (0 = auto: file_workers * 2)."
+            )
+        if (
+            not isinstance(self.denoise.denoise_max_inflight, int)
+            or isinstance(self.denoise.denoise_max_inflight, bool)
+            or self.denoise.denoise_max_inflight < 0
+        ):
+            messages.append(
+                f"ERROR: denoise.denoise_max_inflight={self.denoise.denoise_max_inflight!r} is invalid. "
+                "Set it to an integer >= 0 (0 = auto: gpu_slots + 2)."
             )
 
         return messages

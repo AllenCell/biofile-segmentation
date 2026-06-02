@@ -4,6 +4,7 @@ import gc
 import os
 import re
 import sys
+import threading
 import time
 import traceback
 from collections.abc import Iterator
@@ -100,14 +101,29 @@ class PipelinedSaver:
         self._stats_lock = Lock()
         self._submitted = 0
         self._completed = 0
+        self._save_wait_ns = 0  # accumulated time blocked on _pending_sem.acquire()
         self.executor = ThreadPoolExecutor(max_workers=max(1, int(max_workers)), thread_name_prefix="saver")
         self.futures = []
 
-    def save_async(self, path: str, data: np.ndarray, compression: str | None = None):
-        """Queue a save operation to run in background."""
+    def save_async(self, path: str, data: np.ndarray, compression: str | None = None) -> int:
+        """Queue a save operation to run in background.
+
+        Returns ns spent blocked on the pending-writes semaphore so callers
+        can attribute back-pressure to GPU worker threads.
+        """
         # Block when pending writes reach max_pending to keep memory bounded.
+        wait_start = time.perf_counter_ns()
         self._pending_sem.acquire()
-        future = self.executor.submit(imwrite, path, data, compression=compression, metadata={"axes": "ZYX"})
+        wait_ns = time.perf_counter_ns() - wait_start
+        with self._stats_lock:
+            self._save_wait_ns += wait_ns
+        # If executor.submit() raises (e.g. shutdown race) the acquired permit
+        # must be returned, else later saves block forever on the semaphore.
+        try:
+            future = self.executor.submit(imwrite, path, data, compression=compression, metadata={"axes": "ZYX"})
+        except Exception:
+            self._pending_sem.release()
+            raise
 
         # Always release pending slot when write finishes (success or failure).
         def _release_slot(_fut):
@@ -121,6 +137,7 @@ class PipelinedSaver:
         future.add_done_callback(_release_slot)
         with self._futures_lock:
             self.futures.append(future)
+        return wait_ns
 
     def wait_all(self) -> int:
         """Wait for all pending saves to complete.
@@ -155,6 +172,11 @@ class PipelinedSaver:
             completed = int(self._completed)
         return submitted, completed, max(0, submitted - completed)
 
+    def save_wait_ns(self) -> int:
+        """Total ns callers spent blocked on the pending-writes semaphore."""
+        with self._stats_lock:
+            return int(self._save_wait_ns)
+
 
 @dataclass
 class DenoiseTask:
@@ -167,6 +189,13 @@ class DenoiseTask:
     raw_output_path: Path | None = None
     rescale_params: dict | None = None
     input_path: Path | None = None
+
+
+# Heartbeat cadence for the diagnostic thread that logs subprocess liveness
+# even when no timepoint has completed yet. 30s is short enough to catch a
+# stalled gpu0 subprocess within the first interval, long enough to avoid
+# spamming the log under normal operation.
+HEARTBEAT_INTERVAL_S = 30.0
 
 
 # Cap on total bytes retained per channel for float_stats percentile/histogram
@@ -298,6 +327,43 @@ def _worker_thread_cublaslt_works() -> bool:
         return False
 
 
+def _apply_inference_optimizations(
+    model,
+    compile_model: bool,
+    device_id: int,
+    slot: int,
+) -> None:
+    """Apply ``torch.compile`` to a freshly-loaded Cellpose 3 DenoiseModel.
+
+    bf16 is handled at eval time via ``torch.autocast`` instead of a weight
+    cast — Cellpose 3 may force fp32 input internally, which would mismatch
+    bf16 weights. autocast keeps the network in its native dtype and lets
+    PyTorch downcast matmul/conv inputs at call time.
+    """
+    if not compile_model:
+        return
+    net = getattr(model, "net", None)
+    if net is None:
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: model has no .net attribute; skipping compile",
+            flush=True,
+        )
+        return
+    try:
+        import torch
+
+        model.net = torch.compile(net, mode="max-autotune")
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: torch.compile(mode='max-autotune') applied",
+            flush=True,
+        )
+    except Exception as exc:
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: torch.compile failed: {exc}",
+            flush=True,
+        )
+
+
 class ThreadedDenoiser:
     """Multithreaded denoiser that supports single or multi-GPU inference.
 
@@ -320,10 +386,12 @@ class ThreadedDenoiser:
         file_workers: int = 2,
         save_queue_depth: int | None = None,
         compression: str | None = None,
+        use_bfloat16: bool = False,
     ):
         self.max_workers = max_workers
         self.use_gpu = use_gpu
         self.compression = compression
+        self.use_bfloat16 = bool(use_bfloat16)
 
         # Multi-GPU: list of (device_id, model) pairs
         # Single-GPU fallback: wrap the single model
@@ -384,6 +452,28 @@ class ThreadedDenoiser:
         self._progress_lock = Lock()
         self._start_time = time.time()
 
+        # Per-task timing accumulators (ns) for diagnostic logging.
+        # Tracked under _progress_lock to keep the existing single-lock model.
+        self._imread_ns_total = 0
+        self._eval_ns_total = 0
+        self._save_wait_ns_total = 0
+        self._last_imread_ns = 0
+        self._last_eval_ns = 0
+        self._last_save_wait_ns = 0
+
+        # Heartbeat thread — fires every HEARTBEAT_INTERVAL_S even when no
+        # timepoint has completed yet, so a stuck subprocess is visible from
+        # the first interval. dev_id derived from gpu_models (single-device
+        # subprocesses log e.g. "gpu0:", multi-device just "denoiser:").
+        self._heartbeat_dev_label = self._format_heartbeat_label()
+        self._heartbeat_stop = threading.Event()
+        self._heartbeat_thread = threading.Thread(
+            target=self._heartbeat_loop,
+            name=f"heartbeat-{self._heartbeat_dev_label}",
+            daemon=True,
+        )
+        self._heartbeat_thread.start()
+
         # Count unique devices
         unique_devices = sorted({d for d, _ in self.gpu_models if d >= 0})
         slots_info = f"{self.num_gpus} slot(s) on {len(unique_devices) or 1} device(s)"
@@ -400,6 +490,48 @@ class ThreadedDenoiser:
             p = psutil.Process()
             rss = p.memory_info().rss / (1024**3)
             print(f"[MEM] {tag}: RSS={rss:.2f} GB", flush=True)
+
+    def _format_heartbeat_label(self) -> str:
+        """Build a short label like ``gpu0`` (single device) or ``denoiser``."""
+        devs = sorted({d for d, _ in self.gpu_models if d >= 0})
+        if len(devs) == 1:
+            return f"gpu{devs[0]}"
+        if len(devs) > 1:
+            return "gpu" + ",".join(str(d) for d in devs)
+        return "denoiser"
+
+    def _record_task_timing(self, imread_ns: int, eval_ns: int, save_wait_ns: int) -> None:
+        """Accumulate per-task timings for the next [Progress] / heartbeat line."""
+        with self._progress_lock:
+            self._imread_ns_total += int(imread_ns)
+            self._eval_ns_total += int(eval_ns)
+            self._save_wait_ns_total += int(save_wait_ns)
+            self._last_imread_ns = int(imread_ns)
+            self._last_eval_ns = int(eval_ns)
+            self._last_save_wait_ns = int(save_wait_ns)
+
+    def _heartbeat_loop(self) -> None:
+        """Emit a liveness line every HEARTBEAT_INTERVAL_S until stopped.
+
+        Fires even when ``completed == 0`` so a stuck subprocess (e.g. gpu0
+        blocked on its first F:\\ imread) is visible from the first interval.
+        """
+        while not self._heartbeat_stop.wait(HEARTBEAT_INTERVAL_S):
+            try:
+                with self._progress_lock:
+                    completed = self._completed
+                    total = self._total
+                    eval_total_ns = self._eval_ns_total
+                submitted, save_completed, pending = self.saver.stats()
+                avg_eval_s = (eval_total_ns / 1e9 / completed) if completed else 0.0
+                print(
+                    f"[{self._heartbeat_dev_label}] heartbeat: completed={completed}/{total} "
+                    f"writes={save_completed}/{submitted} pending_writes={pending} "
+                    f"avg_eval_s={avg_eval_s:.2f}",
+                    flush=True,
+                )
+            except Exception as exc:
+                print(f"[{self._heartbeat_dev_label}] heartbeat error: {exc}", flush=True)
 
     def _rescale_input_dynamic(self, image: np.ndarray, p_low: float, p_high: float) -> tuple[np.ndarray, float]:
         """Rescale image to [0, 1] using percentile-based normalization."""
@@ -491,7 +623,23 @@ class ThreadedDenoiser:
             else:
                 device_ctx = contextlib.nullcontext()
 
-            with device_ctx, inference_ctx:
+            # Optional autocast for bfloat16 inference — keeps Cellpose's
+            # internal fp32 input path intact while letting matmul/conv ops
+            # run in bf16 on the GPU. device_id == -1 is the "no explicit
+            # --device" sentinel; the model still lives on CUDA in that path,
+            # so we must check torch.cuda.is_available() rather than gate on
+            # device_id alone or autocast gets silently dropped.
+            autocast_ctx = contextlib.nullcontext()
+            if self.use_bfloat16:
+                try:
+                    import torch
+
+                    if torch.cuda.is_available():
+                        autocast_ctx = torch.autocast(device_type="cuda", dtype=torch.bfloat16)
+                except Exception:
+                    autocast_ctx = contextlib.nullcontext()
+
+            with device_ctx, inference_ctx, autocast_ctx:
                 if eval_mode == "3d":
                     # 3D volume processing.
                     # Constant mode provides pre-normalized [0,1] input, so skip
@@ -588,10 +736,13 @@ class ThreadedDenoiser:
 
             # Lazy-load TIFF in worker thread so file I/O runs in parallel
             # with GPU inference instead of serially in the main thread.
+            imread_ns = 0
             if vol is None:
                 if task.input_path is None:
                     raise ValueError("Task has no volume data or input_path")
+                _t0 = time.perf_counter_ns()
                 vol = imread(str(task.input_path))
+                imread_ns = time.perf_counter_ns() - _t0
                 if vol.ndim == 2:
                     vol = vol[None, ...]
                 elif vol.ndim != 3:
@@ -626,7 +777,9 @@ class ThreadedDenoiser:
                 pre_normalized = True
 
             # GPU denoising (with lock for thread safety)
+            _t0 = time.perf_counter_ns()
             out = self._denoise_volume(rescaled_f32, eval_mode, pre_normalized=pre_normalized)
+            eval_ns = time.perf_counter_ns() - _t0
 
             # Collect float statistics
             self._update_float_stats(ch, out)
@@ -634,18 +787,25 @@ class ThreadedDenoiser:
             # Convert to uint16
             dn_out = self._convert_float_to_uint16(out, use_out_min, use_out_max)
 
-            # Save output asynchronously
+            # Save output asynchronously (returns ns spent blocked on save queue back-pressure)
             # No copy needed: ownership transfers to saver thread.
-            self.saver.save_async(str(task.output_path), dn_out, compression=self.compression)
+            save_wait_ns = self.saver.save_async(str(task.output_path), dn_out, compression=self.compression)
+
+            self._record_task_timing(imread_ns, eval_ns, save_wait_ns)
 
             # Free memory
             del vol, rescaled_f32, out, dn_out
 
-            # Progress update
+            # Progress update — include per-task timing breakdown so users
+            # can attribute slow runs to imread (slow share), eval (Blackwell
+            # cudnn / no bf16), or save_wait (zstd CPU bottleneck).
             with self._progress_lock:
                 self._completed += 1
                 n = self._completed
                 total = self._total
+                last_imread_ms = self._last_imread_ns / 1e6
+                last_eval_ms = self._last_eval_ns / 1e6
+                last_save_wait_ms = self._last_save_wait_ns / 1e6
             if n == 1 or n % 5 == 0 or (total > 0 and n == total):
                 elapsed = time.time() - self._start_time
                 rate = n / elapsed if elapsed > 0 else 0
@@ -660,7 +820,9 @@ class ThreadedDenoiser:
                 print(
                     f"[Progress] {progress} "
                     f"T={t_idx} C={ch} | {rate:.1f} tp/s{eta_str} "
-                    f"| writes {completed}/{submitted} pending={pending}",
+                    f"| writes {completed}/{submitted} pending={pending} "
+                    f"| imread={last_imread_ms:.0f}ms eval={last_eval_ms:.0f}ms "
+                    f"save_wait={last_save_wait_ms:.0f}ms",
                     flush=True,
                 )
 
@@ -779,6 +941,9 @@ class ThreadedDenoiser:
     def shutdown(self):
         """Shutdown thread pools and wait for pending saves."""
         print("[ThreadedDenoiser] Shutting down...", flush=True)
+        self._heartbeat_stop.set()
+        # Don't join — daemon thread will exit on its own; join could
+        # block up to HEARTBEAT_INTERVAL_S waiting for the next wait() cycle.
         self.load_pool.shutdown(wait=True)
         self.saver.shutdown()
         print("[ThreadedDenoiser] Shutdown complete", flush=True)
@@ -864,6 +1029,34 @@ def main():
         default="denoise_cyto3",
         help="Cellpose 3 denoise model name (denoise_cyto, denoise_cyto2, denoise_cyto3, denoise_nuclei, etc.)",
     )
+    ap.add_argument(
+        "--save_queue_depth",
+        type=int,
+        default=0,
+        help="Pending TIFF write queue depth (0=auto: file_workers*2). Raise on slow shares to keep GPU fed.",
+    )
+    ap.add_argument(
+        "--cudnn_benchmark",
+        type=lambda v: str(v).lower() in ("true", "1", "yes"),
+        default=True,
+        help="Enable cuDNN autotune. True is faster after warmup; False skips the ~50s Blackwell first-call cost.",
+    )
+    ap.add_argument(
+        "--use_bfloat16",
+        action="store_true",
+        default=False,
+        help=(
+            "Enable bfloat16 autocast during denoise inference (does not cast weights; "
+            "Cellpose 3's fp32 input path is preserved). ~2x throughput on Blackwell; "
+            "default off until validated."
+        ),
+    )
+    ap.add_argument(
+        "--compile_model",
+        action="store_true",
+        default=False,
+        help="Wrap model.net with torch.compile(mode='max-autotune'). Pays ~30-60s warmup per slot.",
+    )
     args = ap.parse_args()
 
     # Validate: either --manifest or both --raw and --out must be provided
@@ -878,11 +1071,11 @@ def main():
     # Correct order: argparse → torch → priming → bioio → cellpose → eval.
     import torch
 
-    # Disable cudnn benchmark to skip per-shape kernel autotuning that costs
-    # ~50s on Blackwell SM 12.0 first inference and re-runs every fresh subprocess.
-    # Inference is a few percent slower per call but no first-call penalty.
-    torch.backends.cudnn.benchmark = False
-    torch.backends.cudnn.deterministic = False  # don't pay determinism cost; just skip autotune
+    # cuDNN autotune. Default True (faster after the first call); set to False
+    # via --cudnn_benchmark=false on systems where the ~50s Blackwell first-call
+    # autotune dominates short runs.
+    torch.backends.cudnn.benchmark = bool(args.cudnn_benchmark)
+    torch.backends.cudnn.deterministic = False
 
     _device_ids_early: list[int] = []
     if args.device is not None and args.gpu and torch.cuda.is_available():
@@ -948,11 +1141,11 @@ def main():
         print("Cellpose denoise not available in CP3 env:", e)
         sys.exit(1)
 
-    # Re-assert cudnn.benchmark=False after cellpose import in case it enabled it.
-    # On Blackwell SM 12.0 first-inference autotune is ~50s per fresh subprocess.
-    torch.backends.cudnn.benchmark = False
+    # Re-assert cudnn.benchmark after cellpose import in case it changed it.
+    torch.backends.cudnn.benchmark = bool(args.cudnn_benchmark)
     print(
-        f"[CP3 Runner] cudnn.benchmark={torch.backends.cudnn.benchmark} (False = skip autotune)",
+        f"[CP3 Runner] cudnn.benchmark={torch.backends.cudnn.benchmark} "
+        f"(True = autotune kernels; False = skip ~50s Blackwell first-call cost)",
         flush=True,
     )
 
@@ -1422,6 +1615,7 @@ def main():
                 model.device = explicit_device
                 if hasattr(model, "net") and model.net is not None:
                     model.net = model.net.to(explicit_device)
+                    _apply_inference_optimizations(model, args.compile_model, dev_id, slot)
                 gpu_models.append((dev_id, model))
             print(
                 f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) loaded on GPU {dev_id} (device={explicit_device})",
@@ -1448,6 +1642,8 @@ def main():
                         time.sleep(10)
                     else:
                         raise
+            assert model is not None, "Model failed to load after 3 attempts"
+            _apply_inference_optimizations(model, args.compile_model, -1, _slot)
             gpu_models.append((-1, model))
         print(
             f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) initialized on default GPU",
@@ -1492,7 +1688,9 @@ def main():
                 max_workers=args.max_workers,
                 use_gpu=args.gpu,
                 file_workers=args.file_workers,
+                save_queue_depth=(args.save_queue_depth if args.save_queue_depth > 0 else None),
                 compression=compression,
+                use_bfloat16=args.use_bfloat16,
             )
 
             try:

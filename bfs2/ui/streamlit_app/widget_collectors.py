@@ -436,6 +436,14 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "cp3_env_name",
         "cp3_env_type",
         "cp3_env_path",
+        # Denoise performance / dispatch
+        "denoise_compression",
+        "denoise_save_queue_depth",
+        "denoise_max_inflight",
+        "denoise_force_device_sharding",
+        "denoise_cudnn_benchmark",
+        "denoise_use_bfloat16",
+        "denoise_compile_model",
         # Denoise per-channel constant rescaling
         "const_ch0_raw_max",
         "const_ch0_out_min",

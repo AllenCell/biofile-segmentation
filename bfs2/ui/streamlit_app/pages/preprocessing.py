@@ -71,6 +71,13 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "denoise_p_high",
     "denoise_eval_mode",
     "denoise_use_gpu",
+    "denoise_compression",
+    "denoise_save_queue_depth",
+    "denoise_max_inflight",
+    "denoise_force_device_sharding",
+    "denoise_cudnn_benchmark",
+    "denoise_use_bfloat16",
+    "denoise_compile_model",
     "cp3_env_type",
     "cp3_env_name",
     "cp3_env_path",
@@ -1666,6 +1673,82 @@ def render_denoise_tab(params: dict):
                     "denoise_use_gpu",
                     default=True,
                 )
+
+    # Denoise performance / dispatch knobs
+    with st.expander("Denoise Performance"):
+        st.markdown(
+            "Tune the denoise save pipeline and GPU inference. Defaults are safe; "
+            "flip the perf flags when validating a Blackwell or slow-share setup."
+        )
+        pcol1, pcol2 = st.columns(2)
+        with pcol1:
+            sm.selectbox(
+                "TIFF Compression",
+                "denoise_compression",
+                options=["zstd", "zlib", "none"],
+                default="zstd",
+                help=(
+                    "TIFF compression for denoise outputs. 'none' is fastest on slow shares; "
+                    "'zlib' is a middle ground; 'zstd' is the default."
+                ),
+            )
+            sm.number_input(
+                "Save Queue Depth",
+                "denoise_save_queue_depth",
+                default=0,
+                min_value=0,
+                max_value=128,
+                step=1,
+                help="Pending TIFF write queue depth. 0 = auto (file_workers * 2). Raise on slow shares to keep the GPU fed.",
+            )
+            sm.number_input(
+                "Max In-flight Tasks",
+                "denoise_max_inflight",
+                default=0,
+                min_value=0,
+                max_value=128,
+                step=1,
+                help="Max concurrent denoise tasks. 0 = auto (gpu_slots + 2). Each task holds a full Z-stack in RAM.",
+            )
+            sm.checkbox(
+                "Per-GPU Subprocess Sharding",
+                "denoise_force_device_sharding",
+                default=True,
+                help=(
+                    "ON: one subprocess per GPU (timepoints sharded by stride). "
+                    "OFF: one subprocess with both GPUs loaded and a fair slot queue — "
+                    "workaround for the per-GPU-subprocess stall where one GPU stays idle."
+                ),
+            )
+        with pcol2:
+            sm.checkbox(
+                "Enable cuDNN Benchmark",
+                "denoise_cudnn_benchmark",
+                default=True,
+                help=(
+                    "Enable cuDNN autotune. Pays a one-time ~50s warmup on Blackwell first inference; "
+                    "each subsequent call is materially faster. Disable on short runs where warmup dominates."
+                ),
+            )
+            sm.checkbox(
+                "Use BFloat16 Inference",
+                "denoise_use_bfloat16",
+                default=False,
+                help=(
+                    "Run GPU inference under torch.autocast(bfloat16) — does not cast model weights; "
+                    "Cellpose 3's fp32 input path is preserved. ~2x throughput on Blackwell. "
+                    "Validate output quality against fp32 baseline before flipping default."
+                ),
+            )
+            sm.checkbox(
+                "Compile Model (torch.compile)",
+                "denoise_compile_model",
+                default=False,
+                help=(
+                    "Wrap the denoise net with torch.compile(mode='max-autotune'). "
+                    "Pays ~30-60s warmup per slot, then faster steady-state inference."
+                ),
+            )
 
     # CP3 Environment Settings
     with st.expander("Cellpose 3 Environment"):

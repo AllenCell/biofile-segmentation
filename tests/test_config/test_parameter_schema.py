@@ -98,6 +98,38 @@ class TestDenoiseParameters:
         assert params.denoise_mode == "minmax"
         assert params.denoise_channel == 1
 
+    @pytest.mark.unit
+    def test_perf_defaults(self):
+        """Performance/dispatch flags default to safe, observable values."""
+        params = DenoiseParameters()
+        assert params.denoise_compression == "zstd"
+        assert params.denoise_save_queue_depth == 0  # 0 = auto
+        assert params.denoise_max_inflight == 0  # 0 = auto
+        assert params.denoise_force_device_sharding is True
+        assert params.denoise_cudnn_benchmark is True
+        assert params.denoise_use_bfloat16 is False
+        assert params.denoise_compile_model is False
+
+    @pytest.mark.unit
+    def test_perf_custom_values(self):
+        """Performance flags accept overrides."""
+        params = DenoiseParameters(
+            denoise_compression="none",
+            denoise_save_queue_depth=32,
+            denoise_max_inflight=12,
+            denoise_force_device_sharding=False,
+            denoise_cudnn_benchmark=False,
+            denoise_use_bfloat16=True,
+            denoise_compile_model=True,
+        )
+        assert params.denoise_compression == "none"
+        assert params.denoise_save_queue_depth == 32
+        assert params.denoise_max_inflight == 12
+        assert params.denoise_force_device_sharding is False
+        assert params.denoise_cudnn_benchmark is False
+        assert params.denoise_use_bfloat16 is True
+        assert params.denoise_compile_model is True
+
 
 # ============================================================================
 # CropParameters Tests
@@ -419,6 +451,55 @@ class TestBFS2ConfigurationValidation:
             config.tracking.phenotype_split_confidence = boundary
             messages = config.validate()
             assert not any("phenotype_split_confidence" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_denoise_compression_invalid(self):
+        """Validation fails for an unknown denoise_compression value."""
+        config = BFS2Configuration()
+        config.denoise.denoise_compression = "lzma"  # type: ignore[assignment]
+        messages = config.validate()
+        assert any("denoise_compression" in msg and "lzma" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_denoise_save_queue_depth_negative(self):
+        """Validation fails for a negative denoise_save_queue_depth."""
+        config = BFS2Configuration()
+        config.denoise.denoise_save_queue_depth = -1
+        messages = config.validate()
+        assert any("denoise_save_queue_depth" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_denoise_save_queue_depth_non_int_reports_message(self):
+        """A non-int value must produce a validation message, not raise TypeError."""
+        config = BFS2Configuration()
+        config.denoise.denoise_save_queue_depth = "abc"  # type: ignore[assignment]
+        messages = config.validate()  # must not raise
+        assert any("denoise_save_queue_depth" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_denoise_save_queue_depth_bool_rejected(self):
+        """bool is a subclass of int but should not satisfy the numeric guard."""
+        config = BFS2Configuration()
+        config.denoise.denoise_save_queue_depth = True  # type: ignore[assignment]
+        messages = config.validate()
+        assert any("denoise_save_queue_depth" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_denoise_max_inflight_negative(self):
+        """Validation fails for a negative denoise_max_inflight."""
+        config = BFS2Configuration()
+        config.denoise.denoise_max_inflight = -5
+        messages = config.validate()
+        assert any("denoise_max_inflight" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_denoise_perf_defaults_pass(self):
+        """Default denoise perf values must not produce validation messages."""
+        config = BFS2Configuration()
+        messages = config.validate()
+        assert not any("denoise_compression" in msg for msg in messages)
+        assert not any("denoise_save_queue_depth" in msg for msg in messages)
+        assert not any("denoise_max_inflight" in msg for msg in messages)
 
     @pytest.mark.unit
     def test_validate_valid_config(self, tmp_path):

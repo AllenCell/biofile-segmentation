@@ -213,6 +213,77 @@ def test_check_denoise_output_exists_multichannel(temp_output_dir):
 
 
 @pytest.mark.unit
+def test_enumerate_existing_denoise_outputs_empty_dir(temp_output_dir):
+    """Empty directory returns empty set."""
+    from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
+
+    assert enumerate_existing_denoise_outputs(temp_output_dir, [0, 1]) == set()
+
+
+@pytest.mark.unit
+def test_enumerate_existing_denoise_outputs_no_channels_requested(temp_output_dir):
+    """No requested channels -> empty set even if files exist."""
+    from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
+
+    (temp_output_dir / "foo_C0_T0001.tif").touch()
+    assert enumerate_existing_denoise_outputs(temp_output_dir, []) == set()
+
+
+@pytest.mark.unit
+def test_enumerate_existing_denoise_outputs_filters_to_requested(temp_output_dir):
+    """Files for un-requested channels are excluded from the returned set."""
+    from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
+
+    (temp_output_dir / "foo_C0_T0001.tif").touch()
+    (temp_output_dir / "foo_C1_T0001.tif").touch()
+    (temp_output_dir / "foo_C1_T0002.tif").touch()
+    (temp_output_dir / "foo_C2_T0099.tif").touch()
+
+    assert enumerate_existing_denoise_outputs(temp_output_dir, [1]) == {(1, 1), (1, 2)}
+    assert enumerate_existing_denoise_outputs(temp_output_dir, [0, 1]) == {
+        (0, 1),
+        (1, 1),
+        (1, 2),
+    }
+
+
+@pytest.mark.unit
+def test_enumerate_existing_denoise_outputs_scans_denoised_subdir(temp_output_dir):
+    """Both the output_dir root and output_dir/Denoised are scanned."""
+    from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
+
+    (temp_output_dir / "root_C0_T0001.tif").touch()
+    sub = temp_output_dir / "Denoised"
+    sub.mkdir()
+    (sub / "child_C0_T0007.tif").touch()
+
+    assert enumerate_existing_denoise_outputs(temp_output_dir, [0]) == {(0, 1), (0, 7)}
+
+
+@pytest.mark.unit
+def test_enumerate_existing_denoise_outputs_handles_ome_tiff(temp_output_dir):
+    """Single-channel OME-TIFF naming (_C<ch>_T<tp>.ome.tif) is parsed."""
+    from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
+
+    (temp_output_dir / "scene_C1_T0042.ome.tif").touch()
+    (temp_output_dir / "scene_C1_T0043.tiff").touch()
+
+    assert enumerate_existing_denoise_outputs(temp_output_dir, [1]) == {(1, 42), (1, 43)}
+
+
+@pytest.mark.unit
+def test_enumerate_existing_denoise_outputs_ignores_unparseable(temp_output_dir):
+    """Filenames without _C<ch>_T<tp> pattern are silently skipped."""
+    from bfs2.preprocessing.denoise import enumerate_existing_denoise_outputs
+
+    (temp_output_dir / "stats.json").touch()
+    (temp_output_dir / "no_pattern.tif").touch()
+    (temp_output_dir / "good_C0_T0001.tif").touch()
+
+    assert enumerate_existing_denoise_outputs(temp_output_dir, [0]) == {(0, 1)}
+
+
+@pytest.mark.unit
 def test_build_denoise_command_dynamic_mode(temp_output_dir, tmp_path):
     """Test command building for Dynamic rescaling mode."""
     from bfs2.preprocessing.denoise import build_denoise_command

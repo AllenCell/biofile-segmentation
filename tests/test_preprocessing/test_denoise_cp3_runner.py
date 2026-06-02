@@ -30,6 +30,32 @@ def test_pipelined_saver_enforces_max_pending(monkeypatch):
 
 
 @pytest.mark.unit
+def test_pipelined_saver_releases_permit_on_submit_failure(monkeypatch):
+    """If executor.submit() raises, the acquired semaphore permit must be released
+    so later save_async() calls do not block forever on a leaked permit."""
+
+    saver = runner.PipelinedSaver(max_pending=1)
+    arr = np.zeros((4, 4), dtype=np.uint16)
+
+    class _BrokenExecutor:
+        def submit(self, *args, **kwargs):
+            raise RuntimeError("executor shutdown")
+
+    saver.executor = _BrokenExecutor()  # type: ignore[assignment]
+
+    try:
+        with pytest.raises(RuntimeError, match="executor shutdown"):
+            saver.save_async("fail1.tif", arr)
+        # If the permit leaked, this second call (with max_pending=1) would block
+        # indefinitely. The fact that it returns proves the permit was released.
+        with pytest.raises(RuntimeError, match="executor shutdown"):
+            saver.save_async("fail2.tif", arr)
+    finally:
+        # Don't call shutdown() — we've replaced .executor with a stub.
+        pass
+
+
+@pytest.mark.unit
 def test_pipelined_saver_surfaces_async_write_errors(monkeypatch):
     """Write failures should be counted by wait_all() without raising."""
 
