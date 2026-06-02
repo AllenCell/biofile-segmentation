@@ -893,8 +893,9 @@ class BFS2Installer:
             shutil.rmtree(venv_dir)
 
         self.log(f"  Creating venv with Python {self.python_version}...")
+        python_arg = self._resolve_uv_python_path(self.python_version) or self.python_version
         result = _run(
-            [self._uv, "venv", "--python", self.python_version, str(venv_dir)],
+            [self._uv, "venv", "--python", python_arg, str(venv_dir)],
             log_fn=self.log,
         )
 
@@ -932,6 +933,7 @@ class BFS2Installer:
 
         self._ensure_pip(venv_dir)
         self._validate_venv_python(venv_dir)
+        self._warn_if_venv_variant_mismatch(venv_dir, self.python_version)
 
     def _step_install_bfs2(self):
         bfs_dir = self.install_dir / "BFS"
@@ -1033,6 +1035,90 @@ class BFS2Installer:
         )
         if result.returncode != 0:
             raise RuntimeError(f"pip install failed: {result.stderr}")
+
+    def _resolve_uv_python_path(self, requested: str) -> str | None:
+        """Find a uv-managed Python whose version + ABI match ``requested``.
+
+        ``uv venv --python 3.14`` happily substitutes the cp314t free-threaded
+        build when only that variant is in uv's cache (the original cause of
+        the cp314t cupy fork wheel landing in installs where the user picked
+        3.14 GIL). ``uv python find 3.14`` has the same loose-matching
+        behavior. So we resolve explicitly:
+
+          1. ``uv python install <requested>`` — uv treats "3.14" and "3.14t"
+             as distinct requests here, so this downloads the missing variant
+             if needed and is a no-op when already present.
+          2. ``uv python list --only-installed`` — every uv-managed
+             interpreter with its full identifier:
+               cpython-3.14.5-windows-x86_64-none              (GIL)
+               cpython-3.14.5+freethreaded-windows-x86_64-none (free-threaded)
+          3. Pick the line whose version matches AND whose ``+freethreaded``
+             suffix matches the ``t`` in ``requested``.
+
+        Returning the concrete path makes ``uv venv --python <path>`` byte-
+        exact — no substitution possible. Returns None when no match is
+        found; callers fall back to passing the version string and let uv
+        do whatever it wants (with a post-creation warning if the variant
+        diverges).
+        """
+        is_freethreaded = requested.endswith("t")
+        base_version = requested[:-1] if is_freethreaded else requested
+
+        self.log(f"  Ensuring uv-managed Python {requested} is available...")
+        _run([self._uv, "python", "install", requested], log_fn=self.log)
+
+        result = _run(
+            [self._uv, "python", "list", "--only-installed"],
+            log_fn=lambda _msg: None,
+        )
+        if result.returncode != 0:
+            return None
+
+        pattern = re.compile(
+            r"^cpython-" + re.escape(base_version) + r"(?:\.\d+)?(\+freethreaded)?-",
+        )
+        for line in (result.stdout or "").splitlines():
+            line = line.strip()
+            m = pattern.match(line)
+            if not m:
+                continue
+            line_is_freethreaded = m.group(1) is not None
+            if line_is_freethreaded != is_freethreaded:
+                continue
+            # Last whitespace-separated token is typically the interpreter
+            # path; uv may also print "<id>    <Downloadable>" for non-
+            # installed entries, but --only-installed excludes those.
+            for token in reversed(line.split()):
+                p = Path(token)
+                try:
+                    if p.is_file():
+                        return str(p)
+                except OSError:
+                    continue
+        return None
+
+    def _warn_if_venv_variant_mismatch(self, venv_dir: Path, requested: str) -> None:
+        """Log a warning (NOT an error) when the venv's ABI tag diverges
+        from what the user asked for.
+
+        Does not abort. Wheel pre-install gates (cupy fork, etc.) read
+        ``_detect_venv_python_minor`` and select wheels for the venv's
+        *actual* ABI, so the install still produces a coherent environment —
+        just not the one the user clicked. Surfacing the divergence lets
+        the user notice when uv silently substitutes (e.g. picking 3.14 but
+        getting 3.14t because uv could not provide a 3.14 GIL build).
+        """
+        actual = self._detect_venv_python_minor(venv_dir)
+        if actual is None or actual == requested:
+            return
+        self.log(
+            f"  WARNING: virtualenv Python ABI is {actual}, not the requested "
+            f"{requested}. uv substituted variants — most often because the "
+            f"requested variant could not be installed. Wheel pre-installs "
+            f"will be selected for {actual}. To force the requested variant, "
+            f"exit now and run `uv python install {requested}`, then re-run "
+            "the installer."
+        )
 
     def _detect_venv_python_minor(self, venv_dir: Path) -> str | None:
         """Return the venv interpreter's "major.minor[t]" tag, or None on failure.
@@ -1805,8 +1891,9 @@ class BFS2Installer:
         if self.python_version != cp3_python_version:
             self.log(f"  CP3 requires Python {cp3_python_version}; using that version for the CP3 environment.")
         self.log(f"  Creating CP3 venv with Python {cp3_python_version}...")
+        cp3_python_arg = self._resolve_uv_python_path(cp3_python_version) or cp3_python_version
         result = _run(
-            [self._uv, "venv", "--python", cp3_python_version, str(cp3_dir)],
+            [self._uv, "venv", "--python", cp3_python_arg, str(cp3_dir)],
             log_fn=self.log,
         )
 
@@ -1834,6 +1921,7 @@ class BFS2Installer:
                 raise RuntimeError(f"Failed to create CP3 venv: {result.stderr}")
 
         self._validate_venv_python(cp3_dir)
+        self._warn_if_venv_variant_mismatch(cp3_dir, cp3_python_version)
 
         # Install CP3 packages
         self.log("  Installing Cellpose 3 in CP3 environment...")
