@@ -605,6 +605,12 @@ def compile_lock(py_version: str, platform_tag: str, extras: list[str] | None = 
     # Use the repo-relative pyproject path and cwd=REPO so the auto-generated
     # header in the lockfile doesn't embed a machine-specific absolute path
     # (otherwise every developer's regen would produce a different file).
+    #
+    # --index-strategy unsafe-best-match: pytorch's wheel index lists older
+    # versions of common transitive deps (tqdm, etc.). uv's default ("first-
+    # index") only considers each package's first-seen index, so resolution
+    # fails when our pin (e.g. tqdm>=4.67) is newer than what pytorch carries.
+    # Trust both indexes to consider best match across them.
     cmd = [
         "uv",
         "pip",
@@ -616,6 +622,8 @@ def compile_lock(py_version: str, platform_tag: str, extras: list[str] | None = 
         platform_tag,
         "--extra-index-url",
         PYTORCH_CU132_INDEX,
+        "--index-strategy",
+        "unsafe-best-match",
         "--emit-index-url",
         "--quiet",
     ]

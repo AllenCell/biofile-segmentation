@@ -27,6 +27,9 @@ jobs:
         with:
           python-version: '3.13'
 
+      - name: Install uv
+        run: pip install uv
+
       - name: Run dependency sync
         run: python scripts/sync_deps.py
 
