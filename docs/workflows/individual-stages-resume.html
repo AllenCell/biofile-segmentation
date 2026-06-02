@@ -14,7 +14,7 @@
       <a href="./home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Individual Stages and Resume</span>
-      <span class="version">v2.10.0</span>
+      <span class="version">v2.13.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · workflows</div>
@@ -36,11 +36,12 @@
 </ul>
 <hr />
 <h2 id="the-stage-chain">The stage chain</h2>
-<pre class="highlight"><code class="language-text">raw file ──&gt; preprocess ──&gt; segment ──&gt; features ──&gt; classify ──&gt; track ──&gt; postprocess
+<div class="highlight"><pre><span></span><code>raw file ──&gt; preprocess ──&gt; segment ──&gt; features ──&gt; classify ──&gt; track ──&gt; postprocess
               │              │            │            │           │           │
               v              v            v            v           v           v
         preprocessed/  segmented/    features/   classification/ tracked/   ZarrOut/
-                                                                            manifests/</code></pre>
+                                                                            manifests/
+</code></pre></div>
 <p>Each stage's output directory is the next stage's input directory. The CSV remembers the stage outputs so you can resume by skipping completed stages.</p>
 <hr />
 <h2 id="inputs-at-a-glance">Inputs at a glance</h2>
@@ -114,47 +115,53 @@
 <ol>
 <li>
 <p><strong>Preprocess only.</strong></p>
-<pre class="highlight"><code class="language-bash">bfs preprocess \
-  /data/experiment_001.nd2 \
-  --output-dir /path/to/project \
-  --channels 0,1</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>preprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span><span class="m">0</span>,1
+</code></pre></div>
 </li>
 <li>
 <p><strong>Segment a preprocessed folder.</strong> The input is the per-file folder produced by preprocessing:</p>
-<pre class="highlight"><code class="language-bash">bfs segment \
-  --input-path /path/to/project/preprocessed/Raw_Crop/experiment_001_S0 \
-  --channel H2B \
-  --model /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth \
-  --output-dir /path/to/project \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/path/to/project/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channel<span class="w"> </span>H2B<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_best/H2B_3D_best.pth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Extract features from existing masks.</strong></p>
-<pre class="highlight"><code class="language-bash">bfs features \
-  --masks-dir /path/to/project/segmented/Raw_Crop_3d_flows \
-  --raw-dir /path/to/project/preprocessed/Raw_Crop/experiment_001_S0 \
-  --channels H2B,Membrane \
-  --output-dir /path/to/project \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>features<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--masks-dir<span class="w"> </span>/path/to/project/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--raw-dir<span class="w"> </span>/path/to/project/preprocessed/Raw_Crop/experiment_001_S0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channels<span class="w"> </span>H2B,Membrane<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Track from a mask folder.</strong> Useful when masks come from elsewhere or after re-segmenting:</p>
-<pre class="highlight"><code class="language-bash">bfs track \
-  --masks-dir /path/to/project/segmented/Raw_Crop_3d_flows \
-  --output-dir /path/to/project</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--masks-dir<span class="w"> </span>/path/to/project/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project
+</code></pre></div>
 </li>
 <li>
 <p><strong>Classify pre-extracted features.</strong></p>
-<pre class="highlight"><code class="language-bash">bfs classify \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --features-dir /path/to/project/features \
-  --output-dir /path/to/project</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>classify<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--features-dir<span class="w"> </span>/path/to/project/features<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project
+</code></pre></div>
 </li>
 <li>
 <p><strong>Postprocess the whole project.</strong> Convert outputs to OME-Zarr and write final manifests:</p>
-<pre class="highlight"><code class="language-bash">bfs postprocess \
-  --project-dir /path/to/project \
-  --zarr-format 2</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>postprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--project-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--zarr-format<span class="w"> </span><span class="m">2</span>
+</code></pre></div>
 </li>
 </ol>
 </details>
@@ -164,17 +171,19 @@
 <ol>
 <li>
 <p><strong>Find the failed stage.</strong> Check the manifests folder. The most recent successful stage produces a manifest entry; the next stage is the one that failed:</p>
-<pre class="highlight"><code class="language-bash">ls -lt /path/to/project/manifests/ | head</code></pre>
+<div class="highlight"><pre><span></span><code>ls<span class="w"> </span>-lt<span class="w"> </span>/path/to/project/manifests/<span class="w"> </span><span class="p">|</span><span class="w"> </span>head
+</code></pre></div>
 <p>Open the latest <code>*_manifest.yaml</code> for the affected file. The <code>stages</code> list shows which stages completed.</p>
 </li>
 <li>
 <p><strong>Re-run only the missing stages.</strong> Use <code>--stages</code> to skip what is already done. If preprocessing and segmentation succeeded but features failed:</p>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --input-path /data/experiment_001.nd2 \
-  --output-dir /path/to/project \
-  --stages features,classify,track,postprocess \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_001.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>features,classify,track,postprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>For batch runs</strong>, the same <code>--stages</code> filter works. If only some files failed at the features stage, you can either re-run <code>bfs batch</code> with <code>--stages features,classify,track,postprocess</code> (it will quickly skip already-done outputs) or build a smaller <code>file_list.csv</code> containing only the failed files.</p>
@@ -239,20 +248,21 @@
 <blockquote>
 <p><strong>Note:</strong> Substitute any small ND2/CZI/OME-TIFF/TIFF file you have on hand for <code>/data/bfs_sample/sample.nd2</code>.</p>
 </blockquote>
-<pre class="highlight"><code class="language-bash"># 1. Preprocess
-bfs preprocess /data/bfs_sample/sample.nd2 --output-dir /tmp/bfs_sample_project --channels 0
+<div class="highlight"><pre><span></span><code><span class="c1"># 1. Preprocess</span>
+bfs<span class="w"> </span>preprocess<span class="w"> </span>/data/bfs_sample/sample.nd2<span class="w"> </span>--output-dir<span class="w"> </span>/tmp/bfs_sample_project<span class="w"> </span>--channels<span class="w"> </span><span class="m">0</span>
 
-# 2. Segment
-bfs segment \
-  --input-path /tmp/bfs_sample_project/preprocessed/Raw_Crop/sample_S0 \
-  --channel 0 \
-  --output-dir /tmp/bfs_sample_project \
-  --gpu
+<span class="c1"># 2. Segment</span>
+bfs<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/tmp/bfs_sample_project/preprocessed/Raw_Crop/sample_S0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--channel<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/tmp/bfs_sample_project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
 
-# 3. Track
-bfs track \
-  --masks-dir /tmp/bfs_sample_project/segmented/Raw_Crop_3d_flows \
-  --output-dir /tmp/bfs_sample_project</code></pre>
+<span class="c1"># 3. Track</span>
+bfs<span class="w"> </span>track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--masks-dir<span class="w"> </span>/tmp/bfs_sample_project/segmented/Raw_Crop_3d_flows<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/tmp/bfs_sample_project
+</code></pre></div>
 <hr />
 <h2 id="next-steps">Next steps</h2>
 <ul>

@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>3D segmentation and cell sorting plugin</span>
-      <span class="version">v2.10.0</span>
+      <span class="version">v2.13.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · plugin · sorting</div>
@@ -76,18 +76,20 @@
 <li><strong>Save Parameters</strong> and run via <code>bfs batch</code>.</li>
 </ol>
 <p>Example gate spec (paste into the <strong>Plugins</strong> page's gate-spec field):</p>
-<pre class="highlight"><code class="language-json">[
-  {"name": "high_marker", "expr": "marker_mean &gt; 1500"},
-  {"name": "mid_marker",  "expr": "marker_mean between 500 1500"},
-  {"name": "low_marker",  "expr": "marker_mean &lt;= 500"}
-]</code></pre>
+<div class="highlight"><pre><span></span><code><span class="p">[</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;high_marker&quot;</span><span class="p">,</span><span class="w"> </span><span class="nt">&quot;expr&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;marker_mean &gt; 1500&quot;</span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;mid_marker&quot;</span><span class="p">,</span><span class="w">  </span><span class="nt">&quot;expr&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;marker_mean between 500 1500&quot;</span><span class="p">},</span>
+<span class="w">  </span><span class="p">{</span><span class="nt">&quot;name&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;low_marker&quot;</span><span class="p">,</span><span class="w">  </span><span class="nt">&quot;expr&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;marker_mean &lt;= 500&quot;</span><span class="p">}</span>
+<span class="p">]</span>
+</code></pre></div>
 <h2 id="cli-alternative">CLI alternative</h2>
-<pre class="highlight"><code class="language-bash">bfs batch \
-  docs/workflows/training/configs/seg-cell-sorting-plugin.csv \
-  /path/to/project/paths_csv/file_list.csv \
-  --output-dir /path/to/project \
-  --stages preprocess,segment,features,plugins,postprocess \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>docs/workflows/training/configs/seg-cell-sorting-plugin.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,plugins,postprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 <h2 id="verification-checklist">Verification checklist</h2>
 <ul>
 <li>[ ] <code>plugin_outputs/cell_sorting/*_classes.tif</code> exists and is the same shape as your segmentation mask.</li>

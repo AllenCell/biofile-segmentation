@@ -184,3 +184,15 @@ class TestLabelClassifier:
         classifier = LabelClassifier(config=config)
         assert classifier.config.n_estimators == 50
         assert classifier.config.max_depth == 16  # default
+
+    @pytest.mark.unit
+    def test_init_raises_when_no_backend_available(self, monkeypatch):
+        """LabelClassifier should raise ImportError naming cuml-cu13 when
+        neither cuML nor sklearn is importable."""
+        from bfs2.classification import classifier as clf
+
+        monkeypatch.setattr(clf, "HAS_CUML", False)
+        monkeypatch.setattr(clf, "HAS_SKLEARN", False)
+
+        with pytest.raises(ImportError, match="cuml-cu13.*scikit-learn"):
+            clf.LabelClassifier(use_gpu=False)

@@ -14,7 +14,7 @@
       <a href="./home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Single-File Pipeline</span>
-      <span class="version">v2.10.0</span>
+      <span class="version">v2.13.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · workflows</div>
@@ -79,56 +79,62 @@
 <ol>
 <li>
 <p><strong>Confirm the CSV.</strong></p>
-<pre class="highlight"><code class="language-bash">head -10 /path/to/project/configs/processing_parameters.csv</code></pre>
+<div class="highlight"><pre><span></span><code>head<span class="w"> </span>-10<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
+</code></pre></div>
 </li>
 <li>
 <p><strong>Run the pipeline on a new file.</strong></p>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --input-path /data/experiment_017.nd2 \
-  --output-dir /path/to/project \
-  --stages preprocess,segment,features,track \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_017.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 <p>The CSV provides every parameter; <code>--input-path</code> overrides the file. Add or drop stages with <code>--stages</code>.</p>
 </li>
 <li>
 <p><strong>(Optional) Override one parameter from the command line.</strong> Any direct-CLI flag overrides the CSV value. For example, to switch the segmentation model on a single run without editing the CSV:</p>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --input-path /data/experiment_017.nd2 \
-  --seg-model-nuc /models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_v2/H2B_3D_v2.pth \
-  --output-dir /path/to/project \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_017.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seg-model-nuc<span class="w"> </span>/models/segmentation_models/Nikon_40x_WI/nuclei/H2B_3D_v2/H2B_3D_v2.pth<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>(Optional) Capture the actually-used parameters.</strong> <code>--save-params-csv</code> writes a snapshot of the merged configuration (CSV plus CLI overrides) so the run is reproducible later:</p>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --input-path /data/experiment_017.nd2 \
-  --save-params-csv /path/to/project/configs/experiment_017_used.csv \
-  --output-dir /path/to/project \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/experiment_017.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--save-params-csv<span class="w"> </span>/path/to/project/configs/experiment_017_used.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Remote inputs (S3 / HTTPS).</strong> Where supported by the reader, point <code>--input-path</code> at a remote URL:</p>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --params-csv /path/to/project/configs/processing_parameters.csv \
-  --input-path s3://my-bucket/experiments/experiment_017.nd2 \
-  --output-dir /path/to/project \
-  --stages preprocess,segment \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params-csv<span class="w"> </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>s3://my-bucket/experiments/experiment_017.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 </ol>
 </details>
 <hr />
 <h2 id="outputs">Outputs</h2>
 <p>Same layout as <a href="gui-to-batch.html#outputs">GUI to Headless Batch</a>, but for a single file. Look for outputs scoped by the input file's stem:</p>
-<pre class="highlight"><code class="language-text">/path/to/project/
+<div class="highlight"><pre><span></span><code>/path/to/project/
   preprocessed/Raw_Crop/experiment_017_S0/
   segmented/Raw_Crop_3d_flows/experiment_017_S0_masks.tif
   features/experiment_017_S0_features.parquet
   tracked/experiment_017_S0_tracks.parquet
-  manifests/experiment_017_S0_manifest.yaml</code></pre>
+  manifests/experiment_017_S0_manifest.yaml
+</code></pre></div>
 <hr />
 <h2 id="verify-it-worked">Verify it worked</h2>
 <ol>
@@ -153,12 +159,13 @@
 <blockquote>
 <p><strong>Note:</strong> Replace <code>/data/bfs_sample/sample.nd2</code> with any small ND2/CZI/OME-TIFF/TIFF file you have on hand.</p>
 </blockquote>
-<pre class="highlight"><code class="language-bash">bfs pipeline \
-  --params-csv /tmp/bfs_sample_project/configs/processing_parameters.csv \
-  --input-path /data/bfs_sample/sample.nd2 \
-  --output-dir /tmp/bfs_sample_project \
-  --stages preprocess,segment,features,track \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>pipeline<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--params-csv<span class="w"> </span>/tmp/bfs_sample_project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--input-path<span class="w"> </span>/data/bfs_sample/sample.nd2<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/tmp/bfs_sample_project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 <hr />
 <h2 id="next-steps">Next steps</h2>
 <ul>

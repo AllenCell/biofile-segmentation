@@ -243,15 +243,10 @@ uv python install 3.14
 
 1. Verify NVIDIA drivers are installed: `nvidia-smi`
 2. Check CUDA version matches CuPy: `nvcc --version`
-3. Reinstall CuPy for your CUDA version:
+3. Reinstall CuPy (CUDA 13.x; driver R570+ required — CUDA 12.x is not supported):
    ```bash
-   # For CUDA 13.x:
-   uv pip uninstall cupy-cuda12x cupy-cuda13x
+   uv pip uninstall cupy-cuda13x
    uv pip install cupy-cuda13x
-
-   # For CUDA 12.x:
-   uv pip uninstall cupy-cuda12x cupy-cuda13x
-   uv pip install cupy-cuda12x
    ```
 
 ### Import errors
