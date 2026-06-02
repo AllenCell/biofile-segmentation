@@ -222,6 +222,18 @@ jobs:
             numcodecs) mod=numcodecs ;;
             centrosome) mod=centrosome.cpmorphology ;;
           esac
+          # duckdb-windows links now (LNK1104 fixed) but `import duckdb` segfaults
+          # under free-threaded 3.14t. Diagnose: faulthandler prints a native+py
+          # traceback on crash; first try with the GIL FORCED ON (-X gil=1 /
+          # PYTHON_GIL=1) — if that imports cleanly, the crash is free-threading
+          # non-readiness and we can ship the wheel with a GIL-on note; if it
+          # still crashes, it's a deeper build/ABI problem. Don't fail the build
+          # on the diagnostic itself (|| true); the real gate is the normal import.
+          echo "=== diag: faulthandler import (GIL forced ON) ==="
+          PYTHON_GIL=1 "$SMOKE" -X gil=1 -X faulthandler -c "import ${mod}; print('${mod} import ok WITH gil=1')" || echo "  -> still crashed with gil=1"
+          echo "=== diag: faulthandler import (free-threaded, GIL off) ==="
+          "$SMOKE" -X faulthandler -c "import ${mod}; print('${mod} import ok (free-threaded)')" || echo "  -> crashed free-threaded (see faulthandler trace above)"
+          # Real gate:
           "$SMOKE" -c "import importlib; importlib.import_module('${mod}'); print('${mod} import ok')"
 
       - name: Print SHA256 (pin in FREETHREADED_WHEELS)
