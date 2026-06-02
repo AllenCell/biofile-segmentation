@@ -256,6 +256,10 @@ jobs:
 
   publish:
     needs: [build-linux, build-windows]
+    # Publish whatever wheels built, even if one OS leg failed — don't hold the
+    # working Windows wheels hostage to a Linux build failure (and vice versa).
+    # fail_on_unmatched_files below still fails the job if NOTHING built.
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
