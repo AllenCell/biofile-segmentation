@@ -233,6 +233,20 @@ When implementing detection logic (e.g., checking if a library supports a featur
   Transitive Node-20 warnings often come from a bundled action inside another (e.g., `actions/github-script` was bundled by `release-please-action@v4`; bumping the parent to v5 fixed the child).
 - **Before clicking merge.** Per CLAUDE.md "Before Merging": all required checks must be green and every CodeRabbit inline comment resolved or explicitly dismissed. For Dependabot bumps where path filters block CI from running, "green" means a successful `workflow_dispatch` on the affected workflow, not the absence of failures.
 
+### AllenCell Mirror Sync (Bidirectional)
+
+`derekthirstrup/BFS` is the **canonical source of truth**; `AllenCell/biofile-segmentation` is the public mirror. Sync runs both directions via the workflows under `.github/workflows/{,batch-}sync-prs-to-allencell.yml` (push) and `{,batch-}pull-prs-from-allencell.yml` (pull). Use the `/sync-allencell` skill — never invoke the workflows directly.
+
+- **Before starting any new PR on personal, check AllenCell for open or recently-merged PRs first.** If an Allen contributor's PR is sitting on the AllenCell mirror, pull it to personal *first* via `/sync-allencell pull <AC#>` so personal-side work doesn't unknowingly diverge. At the next push sync, divergent merge-commit SHAs cause skipped/conflicting tree-replacements and you have to manually reconcile. Quick check (requires local auth with AllenCell read access — `gh auth login` with SSO-authorized PAT, or `GH_TOKEN=<your-allencell-PAT>` exported):
+  ```bash
+  gh pr list --repo AllenCell/biofile-segmentation --state all --limit 20 \
+    --json number,title,state,mergedAt,headRefName,url
+  ```
+- **Personal merges are canonical. Pulled PRs never auto-merge** — they land via normal human review. The forward direction *does* auto-merge AllenCell PRs (`--rebase --admin --delete-branch`) because they're just mirrors of work already merged on personal.
+- **AllenCell-side automation is intentionally disabled.** `release-please-action` is guarded by `github.repository == 'derekthirstrup/BFS'` (release commits flow via sync), and `.github/dependabot.yml` is in `NEVER_SYNC_RE` (Dependabot runs only on personal). Don't "fix" AllenCell's empty `dependabot.yml` — that's deliberate.
+- **Loop-breaker:** the pull workflows refuse PRs whose head branch starts with `sync/personal-pr-` (forward-sync artifacts). Allen contributors who want amendments to flow back must open fresh PRs from non-`sync/`-prefixed branches.
+- **`NEVER_SYNC_RE` lives in five places** (3 push workflows, 2 pull workflows) and must stay identical across all of them. If you add a new file that should never cross the mirror, update all five. The regex is the authoritative contents — `.claude/ALLENCELL_SYNC.md` documents it but the workflows are source of truth.
+
 ---
 
 ## Testing Conventions
