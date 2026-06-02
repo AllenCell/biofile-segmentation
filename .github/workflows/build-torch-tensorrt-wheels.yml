@@ -172,7 +172,10 @@ jobs:
             uvpy: cpython-3.14t
     env:
       RELEASE: "1"
-      CI_BUILD: "1"
+      # NOTE: CI_BUILD is intentionally NOT set on Windows — it makes setup.py add
+      # `--platforms=//toolchains:ci_rhel_x86_64_linux` (a Linux platform), which
+      # breaks CC-toolchain resolution on the Windows host. `--config=windows`
+      # already selects the right platform. (Linux job keeps CI_BUILD=1.)
       BUILD_VERSION: ${{ inputs.version }}
       CHANNEL: release
       CU_VERSION: ${{ inputs.cu_version }}
