@@ -150,6 +150,74 @@ def _render_plugin_widget(widget: PluginWidget, plugin: BFS2Plugin, params: dict
     return sm.get(csv_key, widget.default)
 
 
+@st.cache_data(show_spinner=False)
+def _scene_subfolders(root: Path, max_depth: int = 3, max_results: int = 100) -> list[Path]:
+    """Return per-scene leaf folders under a stage root that hold actual data.
+
+    The "Available pipeline data" panel otherwise shows only the top-level
+    stage folder (e.g. ``<project>/tracked``), but plugins need the per-scene
+    subfolder where files live (e.g.
+    ``tracked/<masks>_tracked/<scene>_S0/tracking_data.json``). This walks the
+    tree bounded by ``max_depth``/``max_results`` and collects every directory
+    (other than ``root``) that directly contains files. Cached because it may
+    scan a slow network drive on each Streamlit rerun.
+    """
+    if not root.is_dir():
+        return []
+    results: list[Path] = []
+
+    def walk(d: Path, depth: int) -> None:
+        if len(results) >= max_results:
+            return
+        subdirs: list[Path] = []
+        has_files = False
+        try:
+            for child in d.iterdir():
+                if child.is_dir():
+                    subdirs.append(child)
+                elif child.is_file():
+                    has_files = True
+        except OSError:
+            return
+        if has_files and d != root:
+            results.append(d)
+        if depth < max_depth:
+            for sub in sorted(subdirs):
+                walk(sub, depth + 1)
+
+    walk(root, 0)
+    return results
+
+
+def _serialize_plugin_params_for_save(
+    selected_names: list[str],
+    plugin_widget_params: dict[str, dict[str, Any]],
+    plugins: dict[str, BFS2Plugin],
+) -> dict[str, str]:
+    """Build the CSV updates dict for an explicit plugin-settings save.
+
+    Serializes the current selection plus every displayed widget value (using
+    the same bool/list conventions as the on-change auto-save) into
+    ``{csv_key: str_value}`` so a single ``batch_update_params`` persists them.
+    """
+    updates: dict[str, str] = {"plugin_selected": ",".join(selected_names)}
+    for name, wparams in plugin_widget_params.items():
+        plugin = plugins.get(name)
+        if plugin is None:
+            continue
+        for wkey, value in wparams.items():
+            if isinstance(value, bool):
+                sval = str(value).lower()
+            elif isinstance(value, (list, tuple)):
+                sval = ",".join(str(v) for v in value)
+            elif value is None:
+                sval = ""
+            else:
+                sval = str(value)
+            updates[plugin.csv_key(wkey)] = sval
+    return updates
+
+
 def _collect_input_images(project_root: Path) -> dict[str, Path]:
     """Collect available pipeline output paths for plugins."""
     images: dict[str, Path] = {}
@@ -249,6 +317,8 @@ def render_plugins_page() -> None:
         with st.expander("Available pipeline data", expanded=False):
             for name, path in sorted(input_images.items()):
                 st.markdown(f"- **{name}**: `{path}`")
+                for leaf in _scene_subfolders(path):
+                    st.markdown(f"    - `{leaf}`")
     else:
         st.warning("No pipeline output data found in the project directory.")
 
@@ -293,6 +363,21 @@ def render_plugins_page() -> None:
                 st.error(f"Validation: {err}")
 
     st.divider()
+
+    # Explicit save: widgets already persist on change, but this snapshots the
+    # current selection AND every displayed value -- including auto-seeded
+    # defaults the user never edited (voxel spacing, auto-detected tracking
+    # JSON) -- to processing_parameters.csv in one atomic write, so a reload or
+    # a headless `bfs` run uses exactly what is shown here.
+    if st.button("💾 Save plugin settings", width="stretch", key="save_plugin_btn"):
+        from ..params import batch_update_params
+
+        updates = _serialize_plugin_params_for_save(selected_names, plugin_widget_params, plugins)
+        batch_update_params(updates, save=True)
+        st.success(
+            f"Saved plugin selection and {len(updates) - 1} parameter(s). "
+            "Reload and headless `bfs` runs will use these settings."
+        )
 
     any_validation_error = any(err for err in plugin_validation_errors.values())
     run_label = f"Run {len(selected_names)} Plugin(s)" if len(selected_names) > 1 else f"Run {selected_names[0]}"

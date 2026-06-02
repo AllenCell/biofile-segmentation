@@ -31,7 +31,11 @@ from bfs2.plugins.plugin_spheroid_fluidization import (
     _build_neighbour_tensor,
     _build_position_tensor,
     _cell_shape_metrics_from_labels,
+    _coerce_positive_float,
     _compute_velocities,
+    _csv_seed_overrides,
+    _discover_tracking_json,
+    _find_processing_params_csv,
     _knn_indices,
     _load_tracks_json,
     _logspace_lags,
@@ -41,6 +45,7 @@ from bfs2.plugins.plugin_spheroid_fluidization import (
     _q_chi4_curves,
     _remove_rigid_body_motion,
     _resolve_backend,
+    _resolve_tracks_json,
     _robust_polyfit_loglog,
     _run_fluidization_analysis,
     _spatial_velocity_correlation_per_time,
@@ -241,7 +246,201 @@ class TestLoadTracksJson:
         path.write_text(json.dumps({"tracks": {}, "next_track_id": 0}))
         df = _load_tracks_json(path)
         assert len(df) == 0
-        assert {"z", "y", "x", "timepoint", "track_id"}.issubset(df.columns)
+        assert {"z", "y", "x", "timepoint", "track_id", "volume_um3"}.issubset(df.columns)
+
+    def test_volume_um3_scales_voxel_count(self, tmp_path):
+        """``area`` stays a raw voxel count; ``volume_um3`` is area x voxel volume."""
+        pos = np.zeros((1, 1, 3), dtype=float)
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)  # helper writes area=100
+        df = _load_tracks_json(path, voxel_zyx=(0.4, 0.108, 0.108))
+        assert df["area"].iloc[0] == pytest.approx(100.0)
+        assert df["volume_um3"].iloc[0] == pytest.approx(100.0 * 0.4 * 0.108 * 0.108)
+
+
+@pytest.mark.unit
+class TestResolveTracksJson:
+    def test_passes_through_a_file(self, tmp_path):
+        f = tmp_path / "tracking_data.json"
+        f.write_text("{}")
+        assert _resolve_tracks_json(f) == f
+
+    def test_finds_json_in_scene_directory(self, tmp_path):
+        """A scene output directory resolves to its tracking_data.json.
+
+        Regression for the [Errno 13] Permission denied crash where the
+        scene folder was opened as a file.
+        """
+        scene = tmp_path / "FixedOffsetCorrected_3d_flows_tracked" / "spheroid_S0"
+        scene.mkdir(parents=True)
+        json_path = scene / "tracking_data.json"
+        json_path.write_text("{}")
+        assert _resolve_tracks_json(scene) == json_path
+
+    def test_prefers_filtered_variant(self, tmp_path):
+        (tmp_path / "tracking_data.json").write_text("{}")
+        filtered = tmp_path / "tracking_data_filtered.json"
+        filtered.write_text("{}")
+        assert _resolve_tracks_json(tmp_path) == filtered
+
+    def test_finds_nested_json_from_stage_root(self, tmp_path):
+        scene = tmp_path / "masks_tracked" / "scene_S0"
+        scene.mkdir(parents=True)
+        json_path = scene / "tracking_data.json"
+        json_path.write_text("{}")
+        assert _resolve_tracks_json(tmp_path) == json_path
+
+    def test_directory_without_json_returns_dir(self, tmp_path):
+        assert _resolve_tracks_json(tmp_path) == tmp_path
+
+
+@pytest.mark.unit
+class TestDiscoverTrackingJson:
+    def _make_scene(self, tracked, masks, scene, filtered=False):
+        leaf = tracked / masks / scene
+        leaf.mkdir(parents=True)
+        (leaf / "tracking_data.json").write_text("{}")
+        if filtered:
+            (leaf / "tracking_data_filtered.json").write_text("{}")
+        return leaf
+
+    def test_missing_root_returns_none(self, tmp_path):
+        assert _discover_tracking_json(tmp_path / "nope") is None
+
+    def test_finds_nested_scene_json(self, tmp_path):
+        tracked = tmp_path / "tracked"
+        leaf = self._make_scene(tracked, "Crop_3d_flows_tracked", "spheroid_S0")
+        assert _discover_tracking_json(tracked) == leaf / "tracking_data.json"
+
+    def test_prefers_filtered_variant(self, tmp_path):
+        tracked = tmp_path / "tracked"
+        leaf = self._make_scene(tracked, "masks_tracked", "scene_S0", filtered=True)
+        assert _discover_tracking_json(tracked) == leaf / "tracking_data_filtered.json"
+
+    def test_empty_returns_none(self, tmp_path):
+        tracked = tmp_path / "tracked"
+        tracked.mkdir()
+        assert _discover_tracking_json(tracked) is None
+
+
+@pytest.mark.unit
+class TestValidateInputsAutoDetect:
+    def test_blank_with_discoverable_json_is_valid(self, tmp_path):
+        tracked = tmp_path / "tracked" / "masks_tracked" / "scene_S0"
+        tracked.mkdir(parents=True)
+        (tracked / "tracking_data.json").write_text("{}")
+        plugin = SpheroidFluidizationPlugin()
+        err = plugin.validate_inputs({"tracks_json": ""}, {"tracked": tmp_path / "tracked"})
+        assert err is None
+
+    def test_blank_without_tracked_returns_error(self, tmp_path):
+        plugin = SpheroidFluidizationPlugin()
+        err = plugin.validate_inputs({"tracks_json": ""}, {"tracked": tmp_path / "tracked"})
+        assert err is not None
+        assert "auto-detected" in err
+
+    def test_explicit_path_is_valid(self):
+        plugin = SpheroidFluidizationPlugin()
+        assert plugin.validate_inputs({"tracks_json": "/some/path.json"}, {}) is None
+
+    def test_widget_seeds_discovered_tracks_json(self, tmp_path):
+        tracked = tmp_path / "tracked" / "masks_tracked" / "scene_S0"
+        tracked.mkdir(parents=True)
+        (tracked / "tracking_data.json").write_text("{}")
+        widgets = {w.key: w for w in SpheroidFluidizationPlugin().get_widgets_for_render(tmp_path)}
+        assert widgets["tracks_json"].default == str(tracked / "tracking_data.json")
+
+
+@pytest.mark.unit
+class TestCoercePositiveFloat:
+    def test_valid(self):
+        assert _coerce_positive_float("0.108") == pytest.approx(0.108)
+
+    @pytest.mark.parametrize("bad", [None, "", "abc", "0", "-1", "0.0"])
+    def test_invalid_or_nonpositive_returns_none(self, bad):
+        assert _coerce_positive_float(bad) is None
+
+
+@pytest.mark.unit
+class TestCsvSeedOverrides:
+    def test_voxel_xy_seeds_both_x_and_y(self):
+        overrides = _csv_seed_overrides({"voxel_size_xy_um": "0.108", "voxel_size_z_um": "0.4"})
+        assert overrides["voxel_size_x"] == pytest.approx(0.108)
+        assert overrides["voxel_size_y"] == pytest.approx(0.108)
+        assert overrides["voxel_size_z"] == pytest.approx(0.4)
+
+    def test_ui_voxel_keys_are_read(self):
+        """The UI persists spacing under ``voxel_xy_um`` / ``voxel_z_um``."""
+        overrides = _csv_seed_overrides({"voxel_xy_um": "0.145", "voxel_z_um": "0.5"})
+        assert overrides["voxel_size_x"] == pytest.approx(0.145)
+        assert overrides["voxel_size_y"] == pytest.approx(0.145)
+        assert overrides["voxel_size_z"] == pytest.approx(0.5)
+
+    def test_ui_voxel_keys_take_precedence_over_schema_keys(self):
+        overrides = _csv_seed_overrides({"voxel_xy_um": "0.145", "voxel_size_xy_um": "0.108", "voxel_z_um": "0.5"})
+        assert overrides["voxel_size_x"] == pytest.approx(0.145)
+        assert overrides["voxel_size_z"] == pytest.approx(0.5)
+
+    def test_frame_interval_ms_converted_to_min(self):
+        overrides = _csv_seed_overrides({"time_interval_ms": "300000"})
+        assert overrides["frame_interval_min"] == pytest.approx(5.0)
+
+    def test_explicit_minutes_key_preferred(self):
+        overrides = _csv_seed_overrides({"frame_interval_min": "5", "time_interval_ms": "999"})
+        assert overrides["frame_interval_min"] == pytest.approx(5.0)
+
+    def test_missing_keys_yield_no_overrides(self):
+        assert _csv_seed_overrides({"unrelated": "1"}) == {}
+
+
+@pytest.mark.unit
+class TestFindProcessingParamsCsv:
+    def test_prefers_configs_dir(self, tmp_path):
+        configs = tmp_path / "configs"
+        configs.mkdir()
+        target = configs / "processing_parameters.csv"
+        target.write_text("Parameter,Value,Stage,Description\n")
+        (tmp_path / "processing_parameters.csv").write_text("Parameter,Value,Stage,Description\n")
+        assert _find_processing_params_csv(tmp_path) == target
+
+    def test_falls_back_to_root(self, tmp_path):
+        target = tmp_path / "processing_parameters.csv"
+        target.write_text("Parameter,Value,Stage,Description\n")
+        assert _find_processing_params_csv(tmp_path) == target
+
+    def test_missing_returns_none(self, tmp_path):
+        assert _find_processing_params_csv(tmp_path) is None
+
+
+@pytest.mark.unit
+class TestVoxelAutoSeedWidgets:
+    def _write_csv(self, path, rows):
+        import pandas as pd
+
+        pd.DataFrame(
+            [{"Parameter": k, "Value": v, "Stage": "input", "Description": ""} for k, v in rows.items()]
+        ).to_csv(path, index=False)
+
+    def test_widgets_seeded_from_csv(self, tmp_path):
+        configs = tmp_path / "configs"
+        configs.mkdir()
+        self._write_csv(
+            configs / "processing_parameters.csv",
+            {"voxel_size_xy_um": "0.108", "voxel_size_z_um": "0.4", "time_interval_ms": "300000"},
+        )
+        widgets = {w.key: w for w in SpheroidFluidizationPlugin().get_widgets_for_render(tmp_path)}
+        assert widgets["voxel_size_x"].default == pytest.approx(0.108)
+        assert widgets["voxel_size_y"].default == pytest.approx(0.108)
+        assert widgets["voxel_size_z"].default == pytest.approx(0.4)
+        assert widgets["frame_interval_min"].default == pytest.approx(5.0)
+
+    def test_defaults_unchanged_without_csv(self, tmp_path):
+        widgets = {w.key: w for w in SpheroidFluidizationPlugin().get_widgets_for_render(tmp_path)}
+        assert widgets["voxel_size_x"].default == pytest.approx(1.0)
+        assert widgets["frame_interval_min"].default == pytest.approx(1.0)
+
+    def test_no_project_root_returns_defaults(self):
+        widgets = {w.key: w for w in SpheroidFluidizationPlugin().get_widgets_for_render(None)}
+        assert widgets["voxel_size_z"].default == pytest.approx(1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -374,6 +573,30 @@ class TestComputeVelocities:
         assert np.allclose(out["vx"].iloc[1:-1].values, 2.0)
         assert np.allclose(out["v"].iloc[1:-1].values, 2.0)
 
+    def test_frame_interval_scales_to_um_per_min(self):
+        """dt = minutes/frame divides displacement so v is in um/min."""
+        import pandas as pd
+
+        T = 8
+        rows = [
+            {
+                "timepoint": t,
+                "track_id": 0,
+                "z_corr": 0.0,
+                "y_corr": 0.0,
+                "x_corr": float(t) * 2.0,
+                "erz": 0.0,
+                "ery": 0.0,
+                "erx": 1.0,
+            }
+            for t in range(T)
+        ]
+        df = pd.DataFrame(rows)
+        # 2 um/frame at a 5 min/frame interval -> 0.4 um/min.
+        out = _compute_velocities(df, dt=5.0)
+        assert np.allclose(out["vx"].iloc[1:-1].values, 0.4)
+        assert np.allclose(out["v"].iloc[1:-1].values, 0.4)
+
 
 # ---------------------------------------------------------------------------
 # kNN
@@ -482,6 +705,23 @@ class TestVelocityAutocorr:
         mask = np.ones((6, 4), dtype=bool)
         _, out = _vac_curve(vel, mask, max_lag=2)
         assert np.all(np.isnan(out))
+
+    def test_growing_speed_stays_bounded_by_one(self):
+        """Accelerating but perfectly-aligned motion must give |C_v| <= 1.
+
+        A plain <|v(t)|^2> denominator would push C_v(tau) above 1 here (the
+        lagged origin is faster); the Cauchy-Schwarz normalisation prevents it.
+        """
+        T = 10
+        vel = np.zeros((T, 1, 3), dtype=float)
+        vel[:, 0, 2] = np.arange(1, T + 1, dtype=float)  # speed grows: 1..T, +x
+        mask = np.ones((T, 1), dtype=bool)
+        _, out = _vac_curve(vel, mask, max_lag=5)
+        finite = out[np.isfinite(out)]
+        assert np.all(finite <= 1.0 + 1e-9)
+        assert out[0] == pytest.approx(1.0)
+        # Aligned motion stays strongly positive (near, but not above, 1).
+        assert out[1] > 0.9
 
 
 # ---------------------------------------------------------------------------
@@ -692,6 +932,29 @@ class TestEndToEndAnalysis:
         pos = _random_walk_positions(T=120, N=120, step=1.0)
         out = self._run(pos, tmp_path)
         assert out["summary"]["alpha_from_MSD"] == pytest.approx(1.0, abs=0.15)
+
+    def test_frame_interval_units_and_scaling(self, tmp_path):
+        """Velocity scales 1/dt while persistence_length stays physical (um)."""
+        pos = _ballistic_positions(T=40, N=30, vel=1.0)
+        dir_a = tmp_path / "a"
+        dir_b = tmp_path / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        base = self._run(pos, dir_a, frame_interval_min=1.0)
+        scaled = self._run(pos, dir_b, frame_interval_min=5.0)
+
+        assert base["summary"]["velocity_units"] == "um/frame"
+        assert base["summary"]["time_units"] == "frames"
+        assert scaled["summary"]["velocity_units"] == "um/min"
+        assert scaled["summary"]["time_units"] == "min"
+
+        # Speed is divided by dt: 5 min/frame -> 1/5 the um/min value.
+        assert scaled["summary"]["mean_speed"] == pytest.approx(base["summary"]["mean_speed"] / 5.0, rel=1e-6)
+        # Persistence length is a physical distance: invariant to the interval.
+        if np.isfinite(base["summary"]["persistence_length"]):
+            assert scaled["summary"]["persistence_length"] == pytest.approx(
+                base["summary"]["persistence_length"], rel=1e-6
+            )
 
     def test_rotation_tangential_dominates_radial(self, tmp_path):
         """For rigid rotation the tangential velocity should exceed radial.
@@ -1147,6 +1410,8 @@ class TestMetricRegistry:
             "v",
             "vr",
             "vt",
+            "area",
+            "volume_um3",
             "voxel_size_zyx_um",
             "backend",
             "median_nn_distance",
@@ -1381,6 +1646,38 @@ class TestFitSphere:
     def test_too_few_points_returns_nan(self):
         centre, R, residuals = fit_sphere(np.zeros((3, 3)))
         assert np.isnan(R)
+
+
+@pytest.mark.unit
+class TestLatLonCoverageFrame:
+    """Regression for the 'all points in one corner' lat/lon bug.
+
+    The geodesic section projects DRIFT-CORRECTED positions (centred near the
+    origin). If the projection centre comes from a sphere fit in the RAW frame
+    (offset by hundreds of px), ``pos - centre`` points almost entirely one way
+    and lat/lon collapse to a tiny patch. Fitting the sphere on the SAME
+    (corrected) positions restores full-surface coverage.
+    """
+
+    def _shell(self, n=400, R=20.0, seed=0):
+        rng = np.random.default_rng(seed)
+        v = rng.normal(size=(n, 3))
+        v /= np.linalg.norm(v, axis=1, keepdims=True)
+        return R * v  # spherical shell centred at the origin (corrected frame)
+
+    def test_raw_frame_centre_collapses_coverage(self):
+        pts = self._shell()
+        raw_centre = np.array([500.0, -300.0, 400.0])  # raw-frame offset (the bug)
+        lat, lon = cartesian_to_latlon(pts, raw_centre)
+        assert (lon.max() - lon.min()) < 90.0  # collapses to a small patch
+
+    def test_corrected_frame_centre_spans_surface(self):
+        pts = self._shell()
+        centre, radius, _ = fit_sphere(pts)  # fit in the SAME frame as the points
+        assert radius == pytest.approx(20.0, rel=0.05)
+        lat, lon = cartesian_to_latlon(pts, centre)
+        assert (lon.max() - lon.min()) > 300.0  # ~full ±180
+        assert (lat.max() - lat.min()) > 150.0  # ~full ±90
 
 
 @pytest.mark.unit
@@ -1681,3 +1978,312 @@ class TestDriftRemovalReferenceTracks:
             for col in ("z_corr", "y_corr", "x_corr"):
                 std = sub[col].std()
                 assert std < 1e-6, f"track {tid}, col {col}: std = {std}"
+
+
+# ---------------------------------------------------------------------------
+# Memory-bounded chunking of the batched (T, N, N) pairwise kernels
+# ---------------------------------------------------------------------------
+
+from bfs2.plugins import _fluidization_kernels as _fk  # noqa: E402
+from bfs2.plugins._fluidization_kernels import (  # noqa: E402
+    _t_chunk_size,
+    local_density_per_time,
+    pair_correlation_per_time,
+    velocity_orientation_correlation,
+)
+
+
+@pytest.mark.unit
+class TestPairwiseKernelChunking:
+    """Time-axis chunking must bound memory without changing results.
+
+    Regression for the CuPy OOM where the full (T, N, N, 3) difference tensor
+    overflowed GPU memory at large N. Forcing chunk size 1 (tiny budget) must
+    reproduce the single-batch result exactly.
+    """
+
+    def _data(self, T=7, N=12, seed=0):
+        rng = np.random.default_rng(seed)
+        pos = rng.normal(size=(T, N, 3)) * 5.0
+        vel = rng.normal(size=(T, N, 3))
+        mask = rng.random((T, N)) > 0.2
+        return pos, vel, mask
+
+    def test_t_chunk_size_shrinks_with_n(self):
+        assert _t_chunk_size(10) > _t_chunk_size(10_000)
+        assert _t_chunk_size(10_000_000) >= 1  # never zero
+
+    def test_pair_correlation_chunked_matches_full(self, monkeypatch):
+        pos, _vel, mask = self._data()
+        bins = np.linspace(0.0, 20.0, 11)
+        full = pair_correlation_per_time(pos, mask, bins, np)
+        monkeypatch.setattr(_fk, "_PAIRWISE_TENSOR_BUDGET_BYTES", 1)  # force chunk=1
+        chunked = pair_correlation_per_time(pos, mask, bins, np)
+        np.testing.assert_allclose(np.nan_to_num(full), np.nan_to_num(chunked), rtol=1e-10)
+
+    def test_local_density_chunked_matches_full(self, monkeypatch):
+        pos, _vel, mask = self._data()
+        full = local_density_per_time(pos, mask, k=3, xp=np)
+        monkeypatch.setattr(_fk, "_PAIRWISE_TENSOR_BUDGET_BYTES", 1)
+        chunked = local_density_per_time(pos, mask, k=3, xp=np)
+        np.testing.assert_allclose(np.nan_to_num(full), np.nan_to_num(chunked), rtol=1e-10)
+
+    def test_orientation_correlation_chunked_matches_full(self, monkeypatch):
+        pos, vel, mask = self._data()
+        bins = np.linspace(0.0, 20.0, 9)
+        full = velocity_orientation_correlation(pos, vel, mask, bins, np)
+        monkeypatch.setattr(_fk, "_PAIRWISE_TENSOR_BUDGET_BYTES", 1)
+        chunked = velocity_orientation_correlation(pos, vel, mask, bins, np)
+        np.testing.assert_allclose(np.nan_to_num(full), np.nan_to_num(chunked), rtol=1e-10)
+
+
+@pytest.mark.unit
+class TestHeadlessPluginParamConsistency:
+    """Headless CLI param extraction must match the GUI's auto-seeded defaults."""
+
+    def _write_csv(self, tmp_path, rows):
+        import pandas as pd
+
+        (tmp_path / "configs").mkdir()
+        pd.DataFrame(
+            [{"Parameter": k, "Value": v, "Stage": "input", "Description": ""} for k, v in rows.items()]
+        ).to_csv(tmp_path / "configs" / "processing_parameters.csv", index=False)
+
+    def test_voxel_seeded_from_csv_when_plugin_key_unset(self, tmp_path):
+        from bfs2.cli import _extract_plugin_params
+
+        self._write_csv(tmp_path, {"voxel_xy_um": "0.145", "voxel_z_um": "0.5"})
+        plugin = SpheroidFluidizationPlugin()
+        # No plugin_<id>_voxel_size_* keys saved -> headless should fall back to
+        # the context-aware (CSV-seeded) defaults, matching the GUI.
+        wp = _extract_plugin_params(plugin, {}, tmp_path)
+        assert wp["voxel_size_x"] == pytest.approx(0.145)
+        assert wp["voxel_size_y"] == pytest.approx(0.145)
+        assert wp["voxel_size_z"] == pytest.approx(0.5)
+
+    def test_saved_plugin_value_overrides_seed(self, tmp_path):
+        from bfs2.cli import _extract_plugin_params
+
+        self._write_csv(tmp_path, {"voxel_xy_um": "0.145", "voxel_z_um": "0.5"})
+        plugin = SpheroidFluidizationPlugin()
+        params = {plugin.csv_key("voxel_size_z"): "0.9"}  # user-set value wins
+        wp = _extract_plugin_params(plugin, params, tmp_path)
+        assert wp["voxel_size_z"] == pytest.approx(0.9)
+
+
+@pytest.mark.unit
+class TestResilientWrites:
+    """Output writes survive transient Windows file locks and report clearly."""
+
+    def test_safe_to_csv_writes_normally(self, tmp_path):
+        import pandas as pd
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _safe_to_csv
+
+        path = tmp_path / "out.csv"
+        _safe_to_csv(pd.DataFrame({"a": [1, 2]}), path, index=False)
+        assert path.exists()
+        assert "a" in path.read_text()
+
+    def test_retry_recovers_from_transient_lock(self, tmp_path, monkeypatch):
+        from bfs2.plugins import plugin_spheroid_fluidization as mod
+
+        monkeypatch.setattr(mod.time, "sleep", lambda *_: None)
+        calls = {"n": 0}
+
+        def flaky():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise PermissionError(13, "locked")
+
+        mod._retry_write(flaky, tmp_path / "x.csv")
+        assert calls["n"] == 3  # failed twice, succeeded on the third
+
+    def test_persistent_lock_raises_clear_message(self, tmp_path, monkeypatch):
+        from bfs2.plugins import plugin_spheroid_fluidization as mod
+
+        monkeypatch.setattr(mod.time, "sleep", lambda *_: None)
+
+        def always_locked():
+            raise PermissionError(13, "locked")
+
+        with pytest.raises(PermissionError, match="open in another program"):
+            mod._retry_write(always_locked, tmp_path / "x.csv")
+
+
+@pytest.mark.unit
+class TestGpuDeviceSelection:
+    """GPU device selector + round-robin (Fix E)."""
+
+    def test_cpu_backend_returns_none(self):
+        from bfs2.plugins.plugin_spheroid_fluidization import _select_gpu_device
+
+        assert _select_gpu_device("0,1", on_gpu=False) is None
+
+    def test_round_robins_across_listed_devices(self, monkeypatch):
+        from bfs2.plugins import plugin_spheroid_fluidization as mod
+
+        monkeypatch.setattr("bfs2.utils.gpu_scheduler.resolve_gpu_devices", lambda *a, **k: [0, 1])
+        mod._GPU_RR_STATE["i"] = 0
+        picks = [mod._select_gpu_device("0,1", on_gpu=True) for _ in range(4)]
+        assert picks == [0, 1, 0, 1]
+
+    def test_no_devices_returns_none(self, monkeypatch):
+        from bfs2.plugins import plugin_spheroid_fluidization as mod
+
+        monkeypatch.setattr("bfs2.utils.gpu_scheduler.resolve_gpu_devices", lambda *a, **k: [])
+        assert mod._select_gpu_device("auto", on_gpu=True) is None
+
+    def test_gpu_devices_widget_present(self):
+        keys = {w.key for w in SpheroidFluidizationPlugin().get_widgets()}
+        assert "gpu_devices" in keys
+
+
+@pytest.mark.unit
+class TestReportInterpretations:
+    """Every generated plot must have a report interpretation (Fix D)."""
+
+    def test_every_generated_plot_has_interpretation(self):
+        import re
+        from pathlib import Path
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _PLOT_INTERPRETATIONS
+
+        src = Path(__file__).resolve().parents[1] / "bfs2" / "plugins" / "plugin_spheroid_fluidization.py"
+        generated = set(re.findall(r'"([A-Za-z0-9_]+\.png)"', src.read_text()))
+        missing = sorted(g for g in generated if g not in _PLOT_INTERPRETATIONS)
+        assert not missing, f"Plots without a report interpretation: {missing}"
+
+    def test_interpretations_nonempty(self):
+        from bfs2.plugins.plugin_spheroid_fluidization import _PLOT_INTERPRETATIONS
+
+        assert _PLOT_INTERPRETATIONS
+        for name, text in _PLOT_INTERPRETATIONS.items():
+            assert text.strip(), name
+
+    def test_report_html_embeds_interpretation(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_fluidization import _PLOT_INTERPRETATIONS, _generate_reports
+
+        (tmp_path / "msd.png").write_bytes(b"\x89PNG\r\nfake-bytes")
+        out = _generate_reports(tmp_path)
+        html = out["report_html"].read_text()
+        assert _PLOT_INTERPRETATIONS["msd.png"][:40] in html
+
+
+@pytest.mark.unit
+class TestMetricReferenceCoverage:
+    """Every metric in the reference must be implemented + fully documented.
+
+    Guards against the registry advertising metrics the plugin never produces
+    (regression for ``rigid_body_rotation_axis``, which was documented but never
+    exported) and against stub/empty interpretations.
+    """
+
+    # Registry keys that are user INPUTS (widget params / config), not computed
+    # outputs -- documented for guidance.
+    _INPUT_PARAMS = {
+        "drift_removal_mode",
+        "reference_track_ids",
+        "predictions_csv",
+        "reference_classes",
+        "max_off_sphere_um",
+        "vac_min_track_length",
+        "use_geodesic",
+        "metrics_to_compute",
+    }
+
+    # Display-name registry keys -> a literal token that appears in the source
+    # where the metric is actually produced (column name, file stem, or kernel).
+    _PRODUCER_TOKEN = {
+        "C_long(s)": "C_long",
+        "C_v(tau)": "vel_autocorr",
+        "Cvv(r)": "spatial_vel_corr",
+        "Cvv_geodesic(s)": "Cvv_geodesic",
+        "F_s(q*, lag)": "fs_curve",
+        "G4(r, lag)": "g4",
+        "MSD(lag)": "msd",
+        "Q(a, lag)": "Q_curve",
+        "Van_Hove(dr, lag)": "van_hove",
+        "alpha2(lag)": "alpha2",
+        "chi4(lag)": "chi4",
+        "crMSD(lag)": "crmsd",
+        "g(r)": "g_of_r",
+        "g_geodesic(s)": "g_of_r_geodesic",
+        "neighbour_survival(lag)": "neighbour_survival",
+        "erz, ery, erx": "erz",
+        "vz, vy, vx": '"vz"',
+        "z, y, x": '"z"',
+        "z_corr, y_corr, x_corr": "z_corr",
+        "sphere_centre_zyx": "centre_z",
+        "sphere_radius": "radius",
+        "surface_density_per_time": "surface_density",
+        "volume_density_per_time": "volume_density",
+        "shape_index_std_per_time": "shape_index_std",
+        "shape_index_iqr_per_time": "shape_index_iqr",
+        "nematic_order_S": "nematic_S_per_time",
+        "Q4_per_cell": "q4_per_cell",
+        "Q6_per_cell": "q6_per_cell",
+        "tangent_divergence": "helmholtz_div",
+        "tangent_curl": "helmholtz_curl",
+        "r": '"r"',
+        "v": '"v"',
+        "vr": '"vr"',
+        "vt": '"vt"',
+        "area": '"area"',
+    }
+
+    def _sources(self) -> str:
+        from pathlib import Path
+
+        base = Path(__file__).resolve().parents[1] / "bfs2" / "plugins"
+        return (base / "plugin_spheroid_fluidization.py").read_text() + (base / "_fluidization_kernels.py").read_text()
+
+    def test_every_metric_is_produced_or_input(self):
+        from bfs2.plugins._fluidization_metrics_registry import METRIC_DEFINITIONS
+
+        src = self._sources()
+        missing = []
+        for key in METRIC_DEFINITIONS:
+            if key in self._INPUT_PARAMS:
+                continue
+            token = self._PRODUCER_TOKEN.get(key, key)
+            if token not in src:
+                missing.append((key, token))
+        assert not missing, f"Registry metrics with no producer in source: {missing}"
+
+    def test_every_interpretation_is_complete(self):
+        from bfs2.plugins._fluidization_metrics_registry import METRIC_DEFINITIONS
+
+        thin = [k for k, v in METRIC_DEFINITIONS.items() if not isinstance(v, str) or len(v.strip()) < 30]
+        assert not thin, f"Metric definitions too short/empty to be useful: {thin}"
+
+    def test_rigid_body_rotation_axis_exported(self, tmp_path):
+        path = _write_tracks_json(tmp_path / "tracks.json", _rotating_positions(T=20, N=60, omega=0.12))
+        tables = tmp_path / "t"
+        meta = tmp_path / "m"
+        tables.mkdir()
+        meta.mkdir()
+        _run_fluidization_analysis(
+            tracks_path=path,
+            nuclei_dir=None,
+            nuclei_template=None,
+            cells_dir=None,
+            cells_template=None,
+            t_start=0,
+            t_end=None,
+            k_neighbors=6,
+            a_fraction=0.3,
+            voxel_zyx=(1.0, 1.0, 1.0),
+            tables_dir=tables,
+            metadata_dir=meta,
+            xp=np,
+            drift_mode="rigid_body_rotation",
+            max_off_sphere=0.0,
+        )
+        import pandas as pd
+
+        csv = tables / "rigid_body_rotation_axis.csv"
+        assert csv.exists()
+        d = pd.read_csv(csv)
+        assert list(d.columns) == ["timepoint", "angle_deg", "axis_z", "axis_y", "axis_x"]
+        assert d["angle_deg"].mean() > 0  # genuine rotation detected
