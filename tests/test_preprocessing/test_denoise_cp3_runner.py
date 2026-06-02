@@ -421,3 +421,58 @@ def test_threaded_denoiser_get_float_stats_empty_returns_empty_dict():
         assert denoiser.get_float_stats() == {}
     finally:
         denoiser.shutdown()
+
+
+@pytest.mark.unit
+def test_load_allowed_tasks_returns_none_when_path_is_none():
+    """No --tasks_file → no filtering: iterator processes the full range."""
+    assert runner._load_allowed_tasks(None) is None
+    assert runner._load_allowed_tasks("") is None
+
+
+@pytest.mark.unit
+def test_load_allowed_tasks_parses_pairs_from_json_sidecar(tmp_path):
+    """Happy path: orchestrator's [[ch, tp], ...] payload becomes a tuple set."""
+    import json
+
+    sidecar = tmp_path / "tasks.json"
+    sidecar.write_text(json.dumps({"tasks": [[0, 50], [0, 300], [1, 200]]}))
+
+    allowed = runner._load_allowed_tasks(str(sidecar))
+
+    assert allowed == {(0, 50), (0, 300), (1, 200)}
+
+
+@pytest.mark.unit
+def test_load_allowed_tasks_returns_none_on_malformed_file(tmp_path, capsys):
+    """Malformed JSON or missing file falls back to None (range-only mode) so
+    a corrupt sidecar never aborts the run. The warning must include the
+    underlying exception type so operators can see *why* the file was rejected
+    (vs. silently falling back to the full range)."""
+    bad = tmp_path / "bad.json"
+    bad.write_text("not-json-{{")
+    assert runner._load_allowed_tasks(str(bad)) is None
+
+    missing = tmp_path / "does_not_exist.json"
+    assert runner._load_allowed_tasks(str(missing)) is None
+
+    out = capsys.readouterr().out
+    # Both failures should have surfaced a [CP3 Runner] warning with an
+    # exception class name (JSONDecodeError, FileNotFoundError, etc).
+    assert out.count("[CP3 Runner] WARNING: failed to load tasks_file") == 2
+    assert "JSONDecodeError" in out or "ValueError" in out
+    assert "FileNotFoundError" in out
+
+
+@pytest.mark.unit
+def test_load_allowed_tasks_empty_tasks_returns_empty_set(tmp_path):
+    """A sidecar with `{"tasks": []}` is distinct from None: the runner WILL
+    apply filtering and skip everything. Callers shouldn't write such files,
+    but the helper must not crash if they do."""
+    import json
+
+    sidecar = tmp_path / "empty.json"
+    sidecar.write_text(json.dumps({"tasks": []}))
+
+    allowed = runner._load_allowed_tasks(str(sidecar))
+    assert allowed == set()

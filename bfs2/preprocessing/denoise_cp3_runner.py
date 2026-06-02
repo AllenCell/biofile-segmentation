@@ -949,6 +949,38 @@ class ThreadedDenoiser:
         print("[ThreadedDenoiser] Shutdown complete", flush=True)
 
 
+def _load_allowed_tasks(tasks_file: str | None) -> set[tuple[int, int]] | None:
+    """Load the explicit (channel, timepoint_1based) allow-set written by the
+    orchestrator into a JSON sidecar.
+
+    Returns None when no path is given OR when the file cannot be parsed —
+    callers treat None as "no filtering, iterate the full range". The set form
+    is used by the iterator gating to skip TPs already on disk so sparse re-runs
+    don't re-decode done work.
+
+    On parse failure, prints a `[CP3 Runner]` warning that includes the
+    underlying exception type and message so users can see *why* their sidecar
+    was ignored (missing file, malformed JSON, permission denied, etc.) instead
+    of just "fell back to range-only".
+    """
+    if not tasks_file:
+        return None
+    try:
+        import json as _json
+
+        with open(tasks_file) as _f:
+            data = _json.load(_f)
+        return {(int(p[0]), int(p[1])) for p in data.get("tasks", [])}
+    except Exception as e:
+        print(
+            f"[CP3 Runner] WARNING: failed to load tasks_file {tasks_file}: "
+            f"{type(e).__name__}: {e}; falling back to range-only iteration "
+            f"(check path, permissions, and JSON syntax)",
+            flush=True,
+        )
+        return None
+
+
 def main():
     ap = argparse.ArgumentParser(description="CP3 denoise runner")
     ap.add_argument("--raw", required=False, default=None)
@@ -973,6 +1005,16 @@ def main():
     ap.add_argument("--tp_start", type=int, default=None)
     ap.add_argument("--tp_end", type=int, default=None)
     ap.add_argument("--tp_stride", type=int, default=1, help="Process every Nth timepoint (for multi-GPU sharding).")
+    ap.add_argument(
+        "--tasks_file",
+        default=None,
+        help=(
+            "Optional JSON file containing an explicit list of (channel, timepoint) pairs "
+            "to process. Format: {'tasks': [[ch, tp], ...]}. When provided, iteration is "
+            "filtered to this set in addition to --tp_start/--tp_end and --tp_stride. "
+            "Used by the orchestrator to fill sparse gaps without re-decoding done TPs."
+        ),
+    )
     ap.add_argument(
         "--tp_offset",
         type=int,
@@ -1185,6 +1227,21 @@ def main():
             return True
         return ((int(t_idx_1_based) - 1 - tp_offset) % tp_stride) == 0
 
+    # Optional explicit (ch, tp_1based) allow-set for sparse gap-filling re-runs.
+    # On load failure the helper itself prints a detailed warning with the
+    # underlying exception, so the caller only needs to confirm the happy path.
+    allowed_tasks = _load_allowed_tasks(args.tasks_file)
+    if args.tasks_file and allowed_tasks is not None:
+        print(
+            f"[CP3 Runner] Loaded {len(allowed_tasks)} explicit (ch, tp) task(s) from {args.tasks_file}",
+            flush=True,
+        )
+
+    def _in_task_set(ch: int, t_idx_1_based: int) -> bool:
+        if allowed_tasks is None:
+            return True
+        return (int(ch), int(t_idx_1_based)) in allowed_tasks
+
     # Utilities
     def _ensure_zyx(a):
         if hasattr(a, "dims"):
@@ -1260,6 +1317,8 @@ def main():
                     continue
             if not _matches_shard(t_idx):
                 continue
+            if not _in_task_set(ch, t_idx):
+                continue
 
             # Load TIFF
             print(f"[CP3 Runner] Loading TIFF: {tiff_file.name}", flush=True)
@@ -1322,6 +1381,8 @@ def main():
             if tp_range is not None and (t_idx < tp_range[0] or t_idx > tp_range[1]):
                 continue
             if not _matches_shard(t_idx):
+                continue
+            if not _in_task_set(ch, t_idx):
                 continue
             yield (t_idx, tiff_file)
 
@@ -1396,9 +1457,16 @@ def main():
             e0 = min(T - 1, int(e1) - 1)
         else:
             s0, e0 = 0, T - 1
+        print(
+            f"[CP3 Runner] Single-file iteration window: T={T}, tp_range={tp_range}, "
+            f"s0={s0}, e0={e0}, count={e0 - s0 + 1}, ch={ch}",
+            flush=True,
+        )
         for t in range(s0, e0 + 1):
             t_idx_1 = t + 1
             if not _matches_shard(t_idx_1):
+                continue
+            if not _in_task_set(ch, t_idx_1):
                 continue
             # Dask-delayed 4D array in CZYX order for this timepoint only
             print(f"[CP3 Runner] get_image_dask_data('CZYX', T={t})", flush=True)
@@ -1782,7 +1850,7 @@ def main():
                                 args.black_offset,
                                 inflight_sem,
                             )
-                            all_futures.append((fut, scene_key))
+                            all_futures.append((fut, scene_key, ch, t_idx))
                             total_tasks += 1
 
                 n_scenes = len(scene_entries)
@@ -1809,16 +1877,28 @@ def main():
 
                 # Wait for ALL tasks across ALL scenes
                 processed = 0
-                for fut, _sk in all_futures:
+                failed_tasks: list[tuple[int, int, str]] = []
+                for fut, _sk, _fch, _ftp in all_futures:
                     try:
-                        processed += fut.result()
+                        result = fut.result()
+                        processed += result
+                        if result == 0:
+                            failed_tasks.append((_fch, _ftp, "task returned 0 (denoise error)"))
                     except Exception as e:
-                        print(f"[CP3 Runner] Task failed: {e}", flush=True)
+                        failed_tasks.append((_fch, _ftp, f"{type(e).__name__}: {e}"))
+                        print(f"[CP3 Runner] Task failed (ch={_fch}, T={_ftp}): {e}", flush=True)
 
                 print(
                     f"[CP3 Runner] Completed {processed}/{total_tasks} tasks across {n_scenes} scene(s)",
                     flush=True,
                 )
+                if failed_tasks:
+                    preview = ", ".join(f"(ch={c}, T={t}, {msg[:60]})" for c, t, msg in failed_tasks[:10])
+                    suffix = "" if len(failed_tasks) <= 10 else f" (+{len(failed_tasks) - 10} more)"
+                    print(
+                        f"[CP3 Runner] Failed tasks: {len(failed_tasks)} -- {preview}{suffix}",
+                        flush=True,
+                    )
 
                 # Save per-scene float statistics (stats collected during inference)
                 import json

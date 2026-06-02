@@ -236,6 +236,7 @@ def denoise_all_channels_task(
     task_id: str = "all_channels",
     output_callback=None,
     scene_manifest: list[dict] | None = None,
+    channel_tasks: dict[int, list[int]] | None = None,
 ) -> tuple[int, str, int]:
     """
     Denoise ALL channels and ALL timepoints in a SINGLE subprocess.
@@ -289,7 +290,15 @@ def denoise_all_channels_task(
     tp_offset = int(tp_offset)
     timepoints_for_task = [tp for tp in range(tp_start, tp_end + 1) if ((tp - 1 - tp_offset) % tp_stride == 0)]
     n_scenes = len(scene_manifest) if scene_manifest else 1
-    num_timepoints = len(timepoints_for_task) * len(channels) * n_scenes
+    # When an explicit task set is provided, the real workload is the size of
+    # that set (modulo the stride filter); the range above only bounds it.
+    if channel_tasks:
+        num_actual_tasks = sum(
+            1 for ch_tps in channel_tasks.values() for tp in ch_tps if ((tp - 1 - tp_offset) % tp_stride == 0)
+        )
+        num_timepoints = num_actual_tasks * n_scenes
+    else:
+        num_timepoints = len(timepoints_for_task) * len(channels) * n_scenes
     channels_str = ",".join(str(ch) for ch in channels)
 
     runner_script = Path(__file__).parent / "denoise_cp3_runner.py"
@@ -305,10 +314,29 @@ def denoise_all_channels_task(
             _json.dump({"scenes": scene_manifest}, f)
         logger.info(f"[{task_id}] Wrote manifest with {len(scene_manifest)} scenes to {manifest_path}")
 
+    # Write per-task sidecar so the subprocess only touches the explicit
+    # (channel, timepoint) gap set, not the full range. Lets sparse re-runs
+    # complete in a single pass and avoids re-decoding done timepoints.
+    tasks_file_path: Path | None = None
+    if channel_tasks:
+        import json as _json
+
+        tasks_file_path = Path(output_dir) / f".denoise_tasks_{task_id}.json"
+        tasks_file_path.parent.mkdir(parents=True, exist_ok=True)
+        # Serialize as [[ch, tp], ...] — JSON has no tuple type, but the runner
+        # rebuilds a set of tuples on load.
+        pairs = sorted({(int(ch), int(tp)) for ch, tps in channel_tasks.items() for tp in tps})
+        with open(tasks_file_path, "w") as f:
+            _json.dump({"tasks": [list(p) for p in pairs]}, f)
+        logger.info(f"[{task_id}] Wrote {len(pairs)} (ch, tp) task(s) to {tasks_file_path}")
+
     if manifest_path:
         base_args = ["--manifest", str(manifest_path)]
     else:
         base_args = ["--raw", str(raw_path), "--out", str(output_dir)]
+
+    if tasks_file_path is not None:
+        base_args.extend(["--tasks_file", str(tasks_file_path)])
 
     base_args.extend(
         [
@@ -551,6 +579,11 @@ def denoise_all_channels_task(
                 manifest_path.unlink()
             except Exception:
                 pass
+        if tasks_file_path and tasks_file_path.exists():
+            try:
+                tasks_file_path.unlink()
+            except Exception:
+                pass
 
         # Always verify output files, regardless of subprocess exit code.
         # The subprocess may crash during shutdown even after writing most files.
@@ -563,12 +596,27 @@ def denoise_all_channels_task(
             expected_total = len(channels) * len(timepoints_for_task) * len(scene_manifest)
         else:
             output_dir_path = Path(output_dir)
-            for ch in channels:
-                for tp in timepoints_for_task:
-                    expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
-                    if (output_dir_path / expected_filename).exists():
-                        files_found += 1
-            expected_total = len(channels) * len(timepoints_for_task)
+            if channel_tasks:
+                # Only count the gap-filling (ch, tp) pairs this run was asked
+                # to produce, so partial success/failure metrics are scoped to
+                # the actual workload — not the full requested range.
+                for ch, ch_tps in channel_tasks.items():
+                    for tp in ch_tps:
+                        if (tp - 1 - tp_offset) % tp_stride != 0:
+                            continue
+                        expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
+                        if (output_dir_path / expected_filename).exists():
+                            files_found += 1
+                expected_total = sum(
+                    1 for ch_tps in channel_tasks.values() for tp in ch_tps if (tp - 1 - tp_offset) % tp_stride == 0
+                )
+            else:
+                for ch in channels:
+                    for tp in timepoints_for_task:
+                        expected_filename = get_expected_output_filename(raw_path, ch, tp, scene_idx)
+                        if (output_dir_path / expected_filename).exists():
+                            files_found += 1
+                expected_total = len(channels) * len(timepoints_for_task)
 
         if returncode != 0:
             # Subprocess hanging on shutdown (e.g. CUDA teardown) can trip the timeout
@@ -857,6 +905,20 @@ def denoise_cp3_parallel(
         if tps_to_process:
             channel_tasks[ch] = tps_to_process
 
+    # Forensic record so we can see exactly which (ch, tp) pairs were planned
+    # this run vs. what the existing-outputs pre-flight thought was already on
+    # disk. Helps diagnose any future "stopped early" / "off-by-one" reports.
+    # `tp_range` can be None on the no-range fallback path (timepoints=[0]); in
+    # that case derive bounds from the actual `timepoints` list we built above.
+    requested_tp_start, requested_tp_end = (tp_range[0], tp_range[1]) if tp_range else (timepoints[0], timepoints[-1])
+    for ch, tps in sorted(channel_tasks.items()):
+        gap_preview = ",".join(str(t) for t in tps[:8])
+        more = "" if len(tps) <= 8 else f", ... ({len(tps) - 8} more)"
+        logger.info(
+            f"[Parallel Denoise] Ch{ch} missing TPs (1-based, requested {requested_tp_start}-{requested_tp_end}, "
+            f"count={len(tps)}): [{gap_preview}{more}]"
+        )
+
     # Log task analysis
     task_analysis_msg = "[Parallel Denoise] Task analysis (channel-based for memory efficiency):"
     logger.info(task_analysis_msg)
@@ -920,17 +982,30 @@ def denoise_cp3_parallel(
         f"cudnn_benchmark={cudnn_benchmark}, use_bfloat16={use_bfloat16}, compile_model={compile_model}"
     )
 
-    # Get global timepoint range across all channels
-    all_tps = [tp for tps in channel_tasks.values() for tp in tps]
-    global_tp_start = min(all_tps)
-    global_tp_end = max(all_tps)
+    # Preserve the user-requested range so a partial completion at the tail
+    # doesn't shrink the window — `max(channel_tasks)` would silently drop the
+    # high TP whenever the only missing pair lies below it. `requested_tp_start`
+    # and `requested_tp_end` are derived above and tolerate `tp_range is None`.
+    global_tp_start, global_tp_end = requested_tp_start, requested_tp_end
     channels_to_process = list(channel_tasks.keys())
+
+    logger.info(
+        f"[Parallel Denoise] Forwarding range tp_start={global_tp_start} tp_end={global_tp_end} "
+        f"(requested {requested_tp_start}-{requested_tp_end}, {to_process_count} task(s) across "
+        f"{len(channel_tasks)} channel(s)); explicit task set sent via tasks-file"
+    )
+
+    # Only forward the explicit (ch, tp) set in single-scene mode; multi-scene
+    # batches share one subprocess across scenes whose existing-output sets we
+    # haven't pre-scanned here, so fall back to range-only behavior there.
+    forwarded_channel_tasks = channel_tasks if not (scene_manifest and len(scene_manifest) > 1) else None
 
     common_kwargs = {
         "raw_path": raw_path,
         "output_dir": str(output_dir),
         "tp_start": global_tp_start,
         "tp_end": global_tp_end,
+        "channel_tasks": forwarded_channel_tasks,
         "mode": mode_str,
         "norm": norm,
         "p_low": p_low,
