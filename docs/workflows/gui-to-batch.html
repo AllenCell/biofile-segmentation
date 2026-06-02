@@ -76,9 +76,10 @@
 <details open="open">
 <summary>GUI track</summary>
 <p>Launch the UI:</p>
-<pre class="highlight"><code class="language-bash">bfs2-ui
-# or, from a checkout:
-streamlit run BFS.py</code></pre>
+<div class="highlight"><pre><span></span><code>bfs2-ui
+<span class="c1"># or, from a checkout:</span>
+streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+</code></pre></div>
 <p>The UI opens at <code>http://localhost:8501</code>. Use the left sidebar to navigate the pipeline pages in order.</p>
 <ol>
 <li><strong>Project Root (sidebar)</strong> — set the absolute path of the project output directory. Every page reads and writes inside it. Example: <code>/data/projects/2026_05_my_assay</code>.</li>
@@ -92,7 +93,8 @@ streamlit run BFS.py</code></pre>
 <li><strong>Postprocess</strong> — enable OME-Zarr conversion, manifest generation, and network copy.</li>
 <li>
 <p><strong>Save Parameters</strong> — use the sidebar <strong>Export CSV</strong> button to write the configuration to:</p>
-<pre class="highlight"><code class="language-text">{project}/configs/processing_parameters.csv</code></pre>
+<div class="highlight"><pre><span></span><code>{project}/configs/processing_parameters.csv
+</code></pre></div>
 </li>
 </ol>
 <p>Once you are happy with the parameters, switch to the CLI track to run the whole dataset.</p>
@@ -103,33 +105,37 @@ streamlit run BFS.py</code></pre>
 <ol>
 <li>
 <p><strong>Create the file list.</strong> Save this as <code>{project}/paths_csv/file_list.csv</code>:</p>
-<pre class="highlight"><code class="language-csv">path,scene,tp_start,tp_end,br_path
+<div class="highlight"><pre><span></span><code>path,scene,tp_start,tp_end,br_path
 /data/experiment_001.nd2,0,1,120,/data/experiment_001_BR.nd2
 /data/experiment_002.nd2,0,1,120,/data/experiment_002_BR.nd2
-/data/experiment_003.nd2,0,1,120,/data/experiment_003_BR.nd2</code></pre>
+/data/experiment_003.nd2,0,1,120,/data/experiment_003_BR.nd2
+</code></pre></div>
 <p>Required column: <code>path</code> (aliases: <code>scene_path</code>, <code>file_path</code>, <code>input_path</code>). Optional columns override the global CSV settings for that row: <code>scene</code>, <code>tp_start</code>, <code>tp_end</code>, <code>channels</code>, <code>br_path</code>, plus crop bounds (<code>crop_x0</code>, <code>crop_x1</code>, etc.).</p>
 </li>
 <li>
 <p><strong>Verify the configuration.</strong> Open the CSV and confirm key parameters:</p>
-<pre class="highlight"><code class="language-bash">head -20 /path/to/project/configs/processing_parameters.csv</code></pre>
+<div class="highlight"><pre><span></span><code>head<span class="w"> </span>-20<span class="w"> </span>/path/to/project/configs/processing_parameters.csv
+</code></pre></div>
 </li>
 <li>
 <p><strong>Run batch.</strong> From any host with BFS2 installed and access to the data:</p>
-<pre class="highlight"><code class="language-bash">bfs batch \
-  /path/to/project/configs/processing_parameters.csv \
-  /path/to/project/paths_csv/file_list.csv \
-  --output-dir /path/to/project \
-  --stages preprocess,segment,features,classify,track,plugins,postprocess \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,classify,track,plugins,postprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>(Optional) Run a subset of stages.</strong> Drop stages you do not need, e.g. preprocessing only:</p>
-<pre class="highlight"><code class="language-bash">bfs batch \
-  /path/to/project/configs/processing_parameters.csv \
-  /path/to/project/paths_csv/file_list.csv \
-  --output-dir /path/to/project \
-  --stages preprocess \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 </li>
 <li>
 <p><strong>Watch progress.</strong> <code>bfs batch</code> prints stage progress per file and writes a per-stage manifest when each step completes.</p>
@@ -138,7 +144,7 @@ streamlit run BFS.py</code></pre>
 </details>
 <hr />
 <h2 id="outputs">Outputs</h2>
-<pre class="highlight"><code class="language-text">/path/to/project/
+<div class="highlight"><pre><span></span><code>/path/to/project/
   configs/
     processing_parameters.csv            # archived configuration
   paths_csv/
@@ -159,24 +165,28 @@ streamlit run BFS.py</code></pre>
   manifests/
     experiment_001_S0_manifest.yaml      # provenance + config hash
   performance_reports/
-    experiment_001_S0_timing.json</code></pre>
+    experiment_001_S0_timing.json
+</code></pre></div>
 <hr />
 <h2 id="verify-it-worked">Verify it worked</h2>
 <ol>
 <li>
 <p><strong>Manifest exists for every input.</strong> Each input file should produce one <code>*_manifest.yaml</code> under <code>manifests/</code>. The manifest contains the config hash, input path, output paths, and stage timings.</p>
-<pre class="highlight"><code class="language-bash">ls /path/to/project/manifests/ | wc -l</code></pre>
+<div class="highlight"><pre><span></span><code>ls<span class="w"> </span>/path/to/project/manifests/<span class="w"> </span><span class="p">|</span><span class="w"> </span>wc<span class="w"> </span>-l
+</code></pre></div>
 </li>
 <li>
 <p><strong>Mask sanity check.</strong> Open one mask in napari or inspect the object count:</p>
-<pre class="highlight"><code class="language-bash">python -c "import tifffile, numpy as np; \
-  m = tifffile.imread('/path/to/project/segmented/Raw_Crop_3d_flows/experiment_001_S0_masks.tif'); \
-  print('objects:', len(np.unique(m)) - 1)"</code></pre>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import tifffile, numpy as np; \</span>
+<span class="s2">  m = tifffile.imread(&#39;/path/to/project/segmented/Raw_Crop_3d_flows/experiment_001_S0_masks.tif&#39;); \</span>
+<span class="s2">  print(&#39;objects:&#39;, len(np.unique(m)) - 1)&quot;</span>
+</code></pre></div>
 </li>
 <li>
 <p><strong>Feature table is non-empty.</strong></p>
-<pre class="highlight"><code class="language-bash">python -c "import pandas as pd; \
-  print(pd.read_parquet('/path/to/project/features/experiment_001_S0_features.parquet').shape)"</code></pre>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import pandas as pd; \</span>
+<span class="s2">  print(pd.read_parquet(&#39;/path/to/project/features/experiment_001_S0_features.parquet&#39;).shape)&quot;</span>
+</code></pre></div>
 </li>
 <li>
 <p><strong>Performance report.</strong> Confirm no stage took unexpectedly long; very long stages usually indicate a misconfigured crop or the wrong GPU device.</p>
@@ -201,23 +211,25 @@ streamlit run BFS.py</code></pre>
 <blockquote>
 <p><strong>Note:</strong> Replace <code>/data/bfs_sample/sample.nd2</code> below with any small ND2/CZI/OME-TIFF/TIFF file you have on hand. The exact path is a placeholder; the steps run unchanged.</p>
 </blockquote>
-<pre class="highlight"><code class="language-bash">bfs2-ui
-# In the GUI, set:
-#   Project Root: /tmp/bfs_sample_project
-#   Load Data &gt; raw file: /data/bfs_sample/sample.nd2
-#   Preprocess &gt; defaults
-#   Segment   &gt; model: cpsam, channel: nuclei
-#   Save Parameters</code></pre>
-<pre class="highlight"><code class="language-bash">mkdir -p /tmp/bfs_sample_project/paths_csv
-echo "path
-/data/bfs_sample/sample.nd2" &gt; /tmp/bfs_sample_project/paths_csv/file_list.csv
+<div class="highlight"><pre><span></span><code>bfs2-ui
+<span class="c1"># In the GUI, set:</span>
+<span class="c1">#   Project Root: /tmp/bfs_sample_project</span>
+<span class="c1">#   Load Data &gt; raw file: /data/bfs_sample/sample.nd2</span>
+<span class="c1">#   Preprocess &gt; defaults</span>
+<span class="c1">#   Segment   &gt; model: cpsam, channel: nuclei</span>
+<span class="c1">#   Save Parameters</span>
+</code></pre></div>
+<div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>/tmp/bfs_sample_project/paths_csv
+<span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;path</span>
+<span class="s2">/data/bfs_sample/sample.nd2&quot;</span><span class="w"> </span>&gt;<span class="w"> </span>/tmp/bfs_sample_project/paths_csv/file_list.csv
 
-bfs batch \
-  /tmp/bfs_sample_project/configs/processing_parameters.csv \
-  /tmp/bfs_sample_project/paths_csv/file_list.csv \
-  --output-dir /tmp/bfs_sample_project \
-  --stages preprocess,segment,features,track \
-  --gpu</code></pre>
+bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/tmp/bfs_sample_project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/tmp/bfs_sample_project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/tmp/bfs_sample_project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 <hr />
 <h2 id="next-steps">Next steps</h2>
 <ul>
@@ -237,9 +249,27 @@ bfs batch \
         <tbody>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1ebcd17b8906ec5f8caa5cb2633fe93a05036928">1ebcd17</a></td>
-            <td class="when">2026-05-14</td>
-            <td>ci: bump googleapis/release-please-action from 4 to 5 (#248)</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/d613ec5ecd0841144c474071623db55930cc5f3e">d613ec5</a></td>
+            <td class="when">2026-05-19</td>
+            <td>docs: add plugins stage to canonical pipeline enumerations (#292)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
+            <td class="when">2026-05-10</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
+            <td class="when">2026-05-10</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
           </tr>
           
         </tbody>
@@ -252,11 +282,11 @@ bfs batch \
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/gui-to-batch%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/gui-to-batch.html&commit=1ebcd17b8906ec5f8caa5cb2633fe93a05036928" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/gui-to-batch%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/gui-to-batch.html&commit=d613ec5ecd0841144c474071623db55930cc5f3e" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/1ebcd17b8906ec5f8caa5cb2633fe93a05036928"><code>1ebcd17</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/d613ec5ecd0841144c474071623db55930cc5f3e"><code>d613ec5</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 
