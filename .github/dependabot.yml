@@ -1,6 +1,0 @@
-# Dependabot intentionally disabled on AllenCell mirror.
-# The personal repo (derekthirstrup/BFS) runs Dependabot; bumps flow via
-# the AllenCell sync workflow. Running Dependabot here too would just
-# generate duplicate PRs.
-version: 2
-updates: []

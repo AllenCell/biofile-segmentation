@@ -17,16 +17,9 @@ permissions:
 
 jobs:
   release-please:
-    # Skip the release-please-action call in two cases:
-    # 1. Manual dispatch for an existing tag — we only want to rebuild
-    #    versioned docs in that mode, not run release-please-action.
-    # 2. Running on the AllenCell mirror — that repo gets release-please
-    #    commits via sync from personal; running release-please-action
-    #    there would generate competing release PRs. Personal is the
-    #    canonical source of releases.
-    if: |
-      github.repository == 'derekthirstrup/BFS'
-      && (github.event_name != 'workflow_dispatch' || inputs.tag_name == '')
+    # Skip the release-please-action call when this is a manual dispatch for
+    # an existing tag — we only want to rebuild versioned docs in that mode.
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.tag_name == '' }}
     runs-on: ubuntu-latest
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
