@@ -40,17 +40,35 @@ def _ensure_cupy_cache_dir() -> None:
 
     We set ``CUPY_CACHE_DIR`` to ``~/.cache/bfs2/cupy_kernels`` before any
     CuPy import so the first JIT compile lands somewhere reliably writable.
-    Honors a pre-existing ``CUPY_CACHE_DIR`` so users can still override.
+    Honors a pre-existing ``CUPY_CACHE_DIR`` when it points to a writable
+    directory; otherwise overrides it with a working fallback.
 
     Falls back to ``tempfile.gettempdir() / bfs2 / cupy_kernels`` when the
     home path is unusable. We can't just leave ``CUPY_CACHE_DIR`` unset on
     failure: CuPy's own default is ``~/.cupy/kernel_cache``, so a broken home
     directory (e.g. ``USERPROFILE`` literally set to ``$env:USERPROFILE`` —
     WinError 267 ``The directory name is invalid``) breaks both paths and the
-    error surfaces inside whatever GPU code first JIT-compiles a kernel.
+    error surfaces inside whatever GPU code first JIT-compiles a kernel. The
+    same literal-``$env:`` value has also been observed in ``CUPY_CACHE_DIR``
+    itself, set by launcher scripts that misused PowerShell syntax in a CMD
+    ``set`` command — so we validate the pre-existing value before honoring it.
     """
-    if os.environ.get("CUPY_CACHE_DIR"):
-        return
+    existing = os.environ.get("CUPY_CACHE_DIR")
+    if existing:
+        try:
+            Path(existing).mkdir(parents=True, exist_ok=True)
+            return
+        except OSError as exc:
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "CUPY_CACHE_DIR=%r is not a usable directory; overriding with "
+                "fallback. Check launcher scripts for "
+                "`set CUPY_CACHE_DIR=$env:...` (PowerShell syntax in a CMD "
+                "context does not expand). Underlying error: %s",
+                existing,
+                exc,
+            )
 
     candidates: list[Path] = []
     try:
