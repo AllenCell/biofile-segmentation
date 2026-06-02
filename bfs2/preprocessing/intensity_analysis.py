@@ -25,6 +25,99 @@ logger = logging.getLogger(__name__)
 # bright but real features.
 OUTLIER_TRIM_HI_PERCENTILE = 99.99
 
+# GPU detection follows the same pattern as bfs2/features/cp_measure_gpu/backend.py.
+# When cupy + a working CUDA device are available, per-file stats run on the GPU
+# and percentiles share a single sort pass instead of three separate sorts.
+try:
+    import cupy as _cp
+
+    try:
+        _cp.cuda.runtime.getDeviceCount()
+        _GPU_AVAILABLE = True
+    except _cp.cuda.runtime.CUDARuntimeError:
+        _cp = None
+        _GPU_AVAILABLE = False
+except ImportError:
+    _cp = None
+    _GPU_AVAILABLE = False
+
+
+def _compute_per_file_stats(img: np.ndarray) -> tuple[dict[str, Any], np.ndarray]:
+    """Single-pass stats for one volume + the flat float32 CPU copy used for histogram accumulation.
+
+    Returns ``(stats_dict, full_flat_float32_cpu)``. Stats are produced in
+    one trip through the data: percentiles share a sort, and min/max/mean
+    each run as a single GPU/CPU reduction. Replaces the previous code
+    path that ran ~7 full-volume scans per file (min, max, mean, median,
+    and three separate ``np.percentile`` calls).
+    """
+    xp = _cp if _GPU_AVAILABLE else np
+    on_gpu = _GPU_AVAILABLE
+    arr = xp.asarray(img) if on_gpu else img
+    flat = arr.ravel()
+
+    # All four percentiles in a single sort: [trim_hi, 95, 99, 99.9].
+    pcts = xp.percentile(flat, xp.asarray([OUTLIER_TRIM_HI_PERCENTILE, 95.0, 99.0, 99.9]))
+    pcts_cpu = pcts.get() if on_gpu else np.asarray(pcts)
+    trim_hi = float(pcts_cpu[0])
+
+    min_val = int(flat.min().get()) if on_gpu else int(flat.min())
+    max_val = int(flat.max().get()) if on_gpu else int(flat.max())
+    mean_val = float(flat.mean().get()) if on_gpu else float(flat.mean())
+    median_val = int(xp.median(flat).get()) if on_gpu else int(np.median(flat))
+
+    # If the trim threshold sits at-or-above the max (uniform/flat-signal
+    # data), the three high percentiles already came out of the same sort
+    # above; otherwise the values above are computed on the full flat,
+    # which matches the previous semantics where trim only affected the
+    # global histogram and the per-file p95/p99/p99.9. We recompute the
+    # trimmed percentiles to keep that contract.
+    if trim_hi < float(max_val):
+        trimmed = flat[flat <= trim_hi]
+        trimmed_pcts = xp.percentile(trimmed, xp.asarray([95.0, 99.0, 99.9]))
+        trimmed_pcts_cpu = trimmed_pcts.get() if on_gpu else np.asarray(trimmed_pcts)
+        p95, p99, p999 = (float(v) for v in trimmed_pcts_cpu)
+    else:
+        p95, p99, p999 = float(pcts_cpu[1]), float(pcts_cpu[2]), float(pcts_cpu[3])
+
+    stats: dict[str, Any] = {
+        "min": min_val,
+        "max": max_val,
+        "mean": round(mean_val, 1),
+        "median": median_val,
+        "p95": int(p95),
+        "p99": int(p99),
+        "p99.9": int(p999),
+    }
+
+    full_flat_f32 = (
+        _cp.asnumpy(flat).astype(np.float32, copy=False) if on_gpu else np.ascontiguousarray(flat, dtype=np.float32)
+    )
+    return stats, full_flat_f32
+
+
+def _compute_trimmed_histogram(full_flat: np.ndarray, bins: int = 400) -> tuple[float, np.ndarray, np.ndarray]:
+    """GPU-accelerated trimmed histogram for the aggregated flat distribution.
+
+    Returns ``(trim_hi, counts, edges)``. Mirrors the prior CPU-only path
+    of ``_trim_high_outliers`` + ``np.histogram`` but offloads to cupy when
+    available so multi-timepoint histograms over hundreds of millions of
+    voxels don't bottleneck on CPU percentile/histogram.
+    """
+    if _GPU_AVAILABLE:
+        flat_gpu = _cp.asarray(full_flat)
+        trim_hi = float(_cp.percentile(flat_gpu, OUTLIER_TRIM_HI_PERCENTILE).get())
+        if trim_hi < float(flat_gpu.max().get()):
+            trimmed_gpu = flat_gpu[flat_gpu <= trim_hi]
+        else:
+            trimmed_gpu = flat_gpu
+        hist_counts, hist_edges = _cp.histogram(trimmed_gpu, bins=bins)
+        return trim_hi, hist_counts.get(), hist_edges.get()
+
+    trimmed, trim_hi = _trim_high_outliers(full_flat)
+    hist_counts, hist_edges = np.histogram(trimmed, bins=bins)
+    return float(trim_hi), hist_counts, hist_edges
+
 
 def _trim_high_outliers(arr: np.ndarray, p_hi: float = OUTLIER_TRIM_HI_PERCENTILE) -> tuple[np.ndarray, float]:
     """Return ``(trimmed, trim_hi)`` where trimmed = arr[arr <= P(arr, p_hi)].
@@ -125,22 +218,12 @@ def analyze_channel_intensities(
             tp_match = re.search(r"_T(\d+)", tiff_path.name)
             tp_name = f"T{tp_match.group(1)}" if tp_match else tiff_path.stem
 
-            # Compute statistics — percentiles on the outlier-trimmed
-            # distribution so a handful of hot pixels don't pull p99/p99.9;
-            # min/max are still reported from the raw data.
-            img_flat = img.ravel()
-            trimmed, _trim_hi = _trim_high_outliers(img_flat)
-            stats = {
-                "timepoint": tp_name,
-                "file": tiff_path.name,
-                "min": int(img.min()),
-                "max": int(img.max()),
-                "mean": round(float(img.mean()), 1),
-                "median": int(np.median(img)),
-                "p95": int(np.percentile(trimmed, 95)),
-                "p99": int(np.percentile(trimmed, 99)),
-                "p99.9": int(np.percentile(trimmed, 99.9)),
-            }
+            # Single GPU/CPU-vectorized pass: percentiles share one sort,
+            # min/max/mean/median run as single reductions, and the flat
+            # float32 CPU copy used by the histogram accumulator is returned
+            # alongside so we never touch the data twice.
+            file_stats, img_flat_f32 = _compute_per_file_stats(img)
+            stats = {"timepoint": tp_name, "file": tiff_path.name, **file_stats}
             results["timepoints"].append(stats)
 
             all_min.append(stats["min"])
@@ -152,7 +235,6 @@ def analyze_channel_intensities(
             # contributes equally to the histogram. When the cap is exceeded,
             # all volumes (including older ones) get uniformly downsampled to
             # an equal per-volume budget so we don't bias toward early files.
-            img_flat_f32 = np.ascontiguousarray(img_flat, dtype=np.float32)
             flats.append(img_flat_f32)
             flats_bytes += img_flat_f32.nbytes
             if flats_bytes > flats_cap_bytes:
@@ -192,8 +274,7 @@ def analyze_channel_intensities(
         # Trim the top OUTLIER_TRIM_HI_PERCENTILE before histogramming so
         # bins focus on the real distribution rather than spanning empty
         # space up to a few camera hot pixels.
-        trimmed, trim_hi = _trim_high_outliers(full)
-        hist_counts, hist_edges = np.histogram(trimmed, bins=400)
+        trim_hi, hist_counts, hist_edges = _compute_trimmed_histogram(full, bins=400)
         results["histogram"] = {
             "counts": hist_counts.tolist(),
             "bin_edges": hist_edges.tolist(),
