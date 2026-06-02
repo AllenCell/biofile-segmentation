@@ -133,8 +133,8 @@ gpu = [
 gpu-cu130 = [
     "cupy-cuda13x>=14.0.1,<15",
     "cuda-pathfinder>=1.5",
-    "torch==2.11.0",
-    "torchvision==0.26.0",
+    "torch==2.12.0",
+    "torchvision==0.27.0",
     "nvidia-nvcomp-cu13>=5.1",
 ]
 
