@@ -219,6 +219,25 @@ PYQT6_CP314T_SHA256: dict[str, str] = {
     "win_amd64": "5b18c37d238b070ce3548393354c3f526a28dde3d7c595a10527334cd8b61f9a",
 }
 
+# cp_measure (feature extraction) pulls in mahotas, a C++ extension. PyPI ships
+# mahotas win_amd64 wheels only through cp312, so on Windows Python 3.13/3.14 uv
+# source-builds it and fails on any workstation without the MSVC C++ Build Tools:
+#     error: Microsoft Visual C++ 14.0 or greater is required.
+# We host prebuilt wheels (built in CI from *unmodified* mahotas — no fork or
+# source patches; see .github/workflows/build-mahotas-wheels.yml) so no
+# workstation needs a compiler. Keyed abi_tag -> platform_tag -> sha256. An
+# empty/unpinned SHA does NOT hard-fail (unlike the fork pre-installs): mahotas
+# can still be source-built where Build Tools exist, so the installer logs and
+# falls through to uv's normal resolve. Pin the SHA to make installs
+# compiler-free. Remove this block once PyPI ships cp313/cp314 win_amd64 wheels.
+MAHOTAS_VERSION = "1.4.18"
+MAHOTAS_WHEEL_RELEASE = f"https://github.com/AllenCell/biofile-segmentation/releases/download/mahotas-wheels-v{MAHOTAS_VERSION}"
+MAHOTAS_SHA256: dict[str, dict[str, str]] = {
+    "cp313": {"win_amd64": ""},
+    "cp314": {"win_amd64": ""},
+    "cp314t": {"win_amd64": ""},  # free-threaded (no-GIL) build
+}
+
 IS_WINDOWS = platform.system() == "Windows"
 IS_LINUX = platform.system() == "Linux"
 IS_MACOS = platform.system() == "Darwin"
@@ -989,6 +1008,9 @@ class BFS2Installer:
         self._preinstall_pywin32_py314(venv_dir, bfs_dir)
         # PyQt6 (napari GUI dep) — same abi3 retag situation as opencv.
         self._preinstall_pyqt6_py314(venv_dir, bfs_dir)
+        # mahotas (cp_measure transitive) has no cp313/cp314 win_amd64 wheel on
+        # PyPI; pre-install a prebuilt one so Windows doesn't need a C++ compiler.
+        self._preinstall_mahotas(venv_dir, bfs_dir)
 
         extras = ["label-free"]
         if self.gpu:
@@ -1792,6 +1814,89 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"cupy-cuda13x {abi_tag} pip install failed: {result.stderr}")
+
+    def _preinstall_mahotas(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Pre-install a prebuilt mahotas wheel on Windows for Python 3.13/3.14.
+
+        mahotas is pulled in transitively by cp_measure (feature extraction).
+        PyPI ships mahotas win_amd64 wheels only through cp312, so on Windows
+        Python 3.13/3.14 uv falls back to a source build that needs the MSVC
+        C++ Build Tools — failing on any workstation that lacks them with:
+            error: Microsoft Visual C++ 14.0 or greater is required.
+        We pre-install a wheel built once in CI (see
+        .github/workflows/build-mahotas-wheels.yml) so no workstation needs a
+        compiler. Linux/macOS get upstream wheels or ship a system compiler, so
+        this is Windows-x86_64-only.
+
+        Unlike the fork pre-installs, an unpinned SHA does NOT hard-fail: mahotas
+        can still be source-built where Build Tools exist, so we log and fall
+        through to uv's normal resolve. Pin the SHA in MAHOTAS_SHA256 to make
+        the install compiler-free.
+
+        Remove this method once PyPI ships cp313/cp314 win_amd64 mahotas wheels.
+        """
+        # Only Windows x86_64 lacks both a wheel and a default compiler.
+        if not (IS_WINDOWS and IS_X86_64):
+            return
+
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+        abi_tag = {"3.13": "cp313", "3.14": "cp314", "3.14t": "cp314t"}.get(venv_py_minor or "")
+        if abi_tag is None:
+            return  # 3.12 and below have upstream wheels
+
+        platform_tag = "win_amd64"
+        expected_sha = MAHOTAS_SHA256.get(abi_tag, {}).get(platform_tag)
+        if not expected_sha:
+            self.log(
+                f"  No prebuilt mahotas {abi_tag} wheel pinned for '{platform_tag}'; "
+                "uv will source-build mahotas (needs Microsoft C++ Build Tools). "
+                "Build + publish via .github/workflows/build-mahotas-wheels.yml and "
+                "pin its SHA256 in MAHOTAS_SHA256 to make this compiler-free."
+            )
+            return
+
+        # Wheel filename uses the interpreter tag then the ABI tag, e.g.
+        # mahotas-1.4.18-cp313-cp313-win_amd64.whl,
+        # mahotas-1.4.18-cp314-cp314t-win_amd64.whl (free-threaded).
+        py_tag = "cp314" if abi_tag == "cp314t" else abi_tag
+        wheel_filename = f"mahotas-{MAHOTAS_VERSION}-{py_tag}-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{MAHOTAS_WHEEL_RELEASE}/{wheel_filename}"
+
+        self.log(f"  Pre-installing mahotas {MAHOTAS_VERSION} prebuilt wheel ({abi_tag} for {platform_tag})...")
+
+        with tempfile.TemporaryDirectory(prefix=f"mahotas_{abi_tag}_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                # urlopen+copyfileobj (not urlretrieve) so the 60s timeout bounds
+                # a stalled connection; socket.timeout is an OSError subclass.
+                with urllib.request.urlopen(wheel_url, timeout=60) as resp, local_path.open("wb") as out:
+                    shutil.copyfileobj(resp, out)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(f"mahotas {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"mahotas {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "If you trust a new build, update MAHOTAS_SHA256 in bfs2_installer.py."
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"mahotas {abi_tag} pip install failed: {result.stderr}")
 
     def _resolve_dependency_requirements(self, extras: list[str]) -> list[str]:
         """Expand bundled base and extra dependencies into concrete requirement strings."""

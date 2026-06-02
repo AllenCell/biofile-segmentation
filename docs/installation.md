@@ -26,6 +26,31 @@ To check GPU compatibility:
 nvidia-smi
 ```
 
+### Windows Build Tools (manual / conda installs only, Python 3.13 / 3.14)
+
+> **Using the standalone installer (recommended, see below)? Skip this — no Build
+> Tools needed.** The installer automatically downloads prebuilt `mahotas` wheels
+> for Python 3.13/3.14, so it never compiles anything. This section applies only to
+> the **install scripts** and **conda** paths.
+
+When installing **manually** on Windows with Python 3.13 or 3.14, some dependencies
+(e.g. `mahotas`, pulled in transitively by `cp_measure`) may have no prebuilt wheel and
+get **compiled from source**, which requires a C++ compiler. Without it, installation
+fails with:
+
+```text
+error: Microsoft Visual C++ 14.0 or greater is required.
+```
+
+Install the **[Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)**
+and, in the installer, check the **"Desktop development with C++"** workload (this provides
+MSVC v14.x and the Windows SDK). After installing, **close and reopen your terminal** so the
+toolchain is detected, then re-run the BFS2 installer or install script.
+
+> **Tip:** Using **Python 3.12** instead avoids the compile step entirely, since prebuilt
+> wheels are available for those dependencies on 3.12. On Linux/macOS a system compiler
+> (`build-essential` / Xcode CLT) covers this.
+
 ---
 
 ## Installation Overview
