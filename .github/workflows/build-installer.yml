@@ -8,6 +8,12 @@ on:
         required: true
         type: string
   workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Git tag to build for and attach assets to (e.g., v2.16.0). Leave empty to build from current ref without uploading.'
+        required: false
+        type: string
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ inputs.tag_name || github.run_id }}
@@ -49,6 +55,9 @@ jobs:
           ARTIFACT="BFS2-v${VERSION}-Installer${{ matrix.suffix }}"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "artifact=$ARTIFACT" >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        run: pip install uv
 
       - name: Sync dependency files from pyproject.toml
         run: python scripts/sync_deps.py
