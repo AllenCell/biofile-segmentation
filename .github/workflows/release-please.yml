@@ -89,8 +89,22 @@ jobs:
         with:
           python-version: '3.13'
 
-      - name: Install docs deps
-        run: pip install -r install/requirements/requirements-docs.txt
+      - name: Install uv for fast package management
+        run: pip install uv
+
+      - name: Install core docs deps (must succeed)
+        # Mirror docs.yml: install only what mkdocs + mike need. The full
+        # requirements-docs.txt also lists weasyprint / mkdocs-with-pdf,
+        # which need system libraries (Cairo/Pango) absent on a fresh
+        # ubuntu-latest runner. Putting them on this critical path is what
+        # caused every release after 2.11.0 to silently fail to publish
+        # versioned docs.
+        run: |
+          uv pip install --system \
+            "mkdocs>=1.6" \
+            "mkdocs-material>=9.7" \
+            "pymdown-extensions>=10.21" \
+            "mike>=2.1"
 
       - name: Configure git for mike
         run: |
