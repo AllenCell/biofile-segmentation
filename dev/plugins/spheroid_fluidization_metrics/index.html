@@ -5,15 +5,16 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/dev/plugins/spheroid_fluidization_metrics/" />
       <link rel="shortcut icon" href="../../img/favicon.ico" />
-    <title>Spheroid Fluidization Metrics — Reference - BFS2 Documentation</title>
+    <title>Spheroid Fluidization Metrics - BFS2 Documentation</title>
     <link rel="stylesheet" href="../../css/theme.css" />
     <link rel="stylesheet" href="../../css/theme_extra.css" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+        <link href="../../stylesheets/extra.css" rel="stylesheet" />
         <link href="../../css/version-select.css" rel="stylesheet" />
     
       <script>
         // Current page data
-        var mkdocs_page_name = "Spheroid Fluidization Metrics \u2014 Reference";
+        var mkdocs_page_name = "Spheroid Fluidization Metrics";
         var mkdocs_page_input_path = "plugins/spheroid_fluidization_metrics.md";
         var mkdocs_page_url = "/biofile-segmentation/dev/plugins/spheroid_fluidization_metrics/";
       </script>
@@ -671,7 +672,7 @@
                   </li>
               </ul>
               <p class="caption"><span class="caption-text">User Guide</span></p>
-              <ul>
+              <ul class="current">
                   <li class="toctree-l1"><a class="reference internal" href="../../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
@@ -928,6 +929,78 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../PLUGINS/#architecture-overview">Architecture Overview</a>
     </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" >Plugins</a>
+    <ul class="current">
+                <li class="toctree-l2"><a class="reference internal" href="../">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../#bundled-plugins">Bundled plugins</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../#column-references">Column references</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../#writing-your-own-plugin">Writing your own plugin</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2 current"><a class="reference internal current" href="#">Spheroid Fluidization Metrics</a>
+    <ul class="current">
+    <li class="toctree-l3"><a class="reference internal" href="#how-to-use">How to use</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#kinematics">Kinematics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#glassy-dynamics">Glassy dynamics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#velocity-field-collective-motion">Velocity field &amp; collective motion</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#rearrangement">Rearrangement</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#vertex-shape-physics">Vertex / shape physics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#structural-packing">Structural / packing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#pipeline-metadata">Pipeline metadata</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#output-files">Output files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#worked-example-headless">Worked example (headless)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#references">References</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#v31-additions-sphere-geometry-drift-modes-geodesic-metrics">v3.1 additions: sphere geometry, drift modes, geodesic metrics</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../spheroid_thickness_metrics/">Spheroid Thickness Metrics</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#identification-context">Identification &amp; Context</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#core-geometry-volumes">Core Geometry — Volumes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#core-geometry-equivalent-sphere-diameters">Core Geometry — Equivalent-Sphere Diameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#radial-geometry-measured-diameter-ratio">Radial Geometry — Measured Diameter Ratio</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#principal-axis-diameters-ellipsoid-approximation">Principal-Axis Diameters (Ellipsoid Approximation)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#surface-normal-thickness-primary">Surface-Normal Thickness (Primary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#centroid-ray-radial-thickness-secondary">Centroid-Ray (Radial) Thickness (Secondary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#top-bottom-asymmetry">Top / Bottom Asymmetry</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#cell-based-predictions-optional">Cell-Based Predictions (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#per-cell-multilayering-classification-optional">Per-Cell Multilayering Classification (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_thickness_metrics/#notes">Notes</a>
+    </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -2079,7 +2152,9 @@
         <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
   <ul class="wy-breadcrumbs">
     <li><a href="../.." class="icon icon-home" aria-label="Docs"></a></li>
-      <li class="breadcrumb-item active">Spheroid Fluidization Metrics — Reference</li>
+          <li class="breadcrumb-item">User Guide</li>
+          <li class="breadcrumb-item">Plugins</li>
+      <li class="breadcrumb-item active">Spheroid Fluidization Metrics</li>
     <li class="wy-breadcrumbs-aside">
           <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/plugins/spheroid_fluidization_metrics.md">Edit on BFS</a>
     </li>
@@ -2123,35 +2198,35 @@ Coordinates follow the BFS2 convention <code>(z, y, x)</code> matching
 </thead>
 <tbody>
 <tr>
-<td>$\mathbf{r}_i(t)$</td>
-<td>Drift-corrected centroid of cell $i$ at frame $t$ (µm)</td>
+<td><span class="arithmatex">\(\mathbf{r}_i(t)\)</span></td>
+<td>Drift-corrected centroid of cell <span class="arithmatex">\(i\)</span> at frame <span class="arithmatex">\(t\)</span> (µm)</td>
 </tr>
 <tr>
-<td>$\Delta\mathbf{r}_i(\Delta t) = \mathbf{r}_i(t+\Delta t) - \mathbf{r}_i(t)$</td>
+<td><span class="arithmatex">\(\Delta\mathbf{r}_i(\Delta t) = \mathbf{r}_i(t+\Delta t) - \mathbf{r}_i(t)\)</span></td>
 <td>Displacement</td>
 </tr>
 <tr>
-<td>$\mathbf{v}_i(t)$</td>
+<td><span class="arithmatex">\(\mathbf{v}_i(t)\)</span></td>
 <td>Centred-difference velocity (µm / frame)</td>
 </tr>
 <tr>
-<td>$\mathbf{u}_i$</td>
+<td><span class="arithmatex">\(\mathbf{u}_i\)</span></td>
 <td>Cell long-axis unit vector (from PCA on the voxel cloud)</td>
 </tr>
 <tr>
-<td>$k$</td>
+<td><span class="arithmatex">\(k\)</span></td>
 <td>Number of nearest neighbours used for kNN graph and gradient fits</td>
 </tr>
 <tr>
-<td>$a$</td>
-<td>Cage length, $a_\text{fraction} \cdot d_\text{NN,median}$</td>
+<td><span class="arithmatex">\(a\)</span></td>
+<td>Cage length, <span class="arithmatex">\(a_\text{fraction} \cdot d_\text{NN,median}\)</span></td>
 </tr>
 <tr>
-<td>$q^* = 2\pi / d_\text{NN,median}$</td>
+<td><span class="arithmatex">\(q^* = 2\pi / d_\text{NN,median}\)</span></td>
 <td>Cage-scale wavevector</td>
 </tr>
 <tr>
-<td>$\langle\cdot\rangle$</td>
+<td><span class="arithmatex">\(\langle\cdot\rangle\)</span></td>
 <td>Average over valid (frame, cell) pairs</td>
 </tr>
 </tbody>
@@ -2159,26 +2234,26 @@ Coordinates follow the BFS2 convention <code>(z, y, x)</code> matching
 <hr />
 <h2 id="kinematics">Kinematics<a class="headerlink" href="#kinematics" title="Permanent link">&para;</a></h2>
 <h3 id="msdlag-mean-squared-displacement"><code>MSD(lag)</code> — mean squared displacement<a class="headerlink" href="#msdlag-mean-squared-displacement" title="Permanent link">&para;</a></h3>
-<p>$$\text{MSD}(\Delta t) = \big\langle |\Delta\mathbf{r}_i(\Delta t)|^2 \big\rangle$$</p>
-<p>Plotted log-log; the slope $\alpha$ classifies motion:</p>
+<div class="arithmatex">\[\text{MSD}(\Delta t) = \big\langle \|\Delta\mathbf{r}_i(\Delta t)\|^2 \big\rangle\]</div>
+<p>Plotted log-log; the slope <span class="arithmatex">\(\alpha\)</span> classifies motion:</p>
 <ul>
-<li>$\alpha &lt; 1$ — sub-diffusive (caged / glassy)</li>
-<li>$\alpha = 1$ — diffusive (Brownian)</li>
-<li>$1 &lt; \alpha &lt; 2$ — super-diffusive</li>
-<li>$\alpha = 2$ — ballistic</li>
+<li><span class="arithmatex">\(\alpha &lt; 1\)</span> — sub-diffusive (caged / glassy)</li>
+<li><span class="arithmatex">\(\alpha = 1\)</span> — diffusive (Brownian)</li>
+<li><span class="arithmatex">\(1 &lt; \alpha &lt; 2\)</span> — super-diffusive</li>
+<li><span class="arithmatex">\(\alpha = 2\)</span> — ballistic</li>
 </ul>
 <p>Refs: [Einstein1905, Berthier+2011].</p>
 <ul>
 <li><strong><code>alpha_from_MSD</code></strong>: robust log-log slope, residuals trimmed at 95th percentile.</li>
-<li><strong><code>c_from_MSD</code></strong>: prefactor in $\text{MSD}(t) = c \cdot t^\alpha$.</li>
+<li><strong><code>c_from_MSD</code></strong>: prefactor in <span class="arithmatex">\(\text{MSD}(t) = c \cdot t^\alpha\)</span>.</li>
 </ul>
 <h3 id="crmsdlag-cage-relative-msd"><code>crMSD(lag)</code> — cage-relative MSD<a class="headerlink" href="#crmsdlag-cage-relative-msd" title="Permanent link">&para;</a></h3>
-<p>MSD computed after subtracting the mean displacement of each cell's $k$
+<p>MSD computed after subtracting the mean displacement of each cell's <span class="arithmatex">\(k\)</span>
 nearest neighbours over the same lag. Suppresses bulk drift; isolates
 genuine cage-breaking. Ref: [Berthier+2011].</p>
 <h3 id="d_eff-effective-diffusion-coefficient"><code>D_eff</code> — effective diffusion coefficient<a class="headerlink" href="#d_eff-effective-diffusion-coefficient" title="Permanent link">&para;</a></h3>
-<p>Long-time tail of MSD via Einstein relation $\text{MSD}(t) = 2 d D t$ with
-$d=3$. Linear least-squares fit over lags greater than <code>tau_cage</code> (or the
+<p>Long-time tail of MSD via Einstein relation <span class="arithmatex">\(\text{MSD}(t) = 2 d D t\)</span> with
+<span class="arithmatex">\(d=3\)</span>. Linear least-squares fit over lags greater than <code>tau_cage</code> (or the
 upper half of the lag range if <code>tau_cage</code> is undefined). Units: µm² /
 frame. Ref: [Einstein1905].</p>
 <h3 id="tau_cage-caging-time"><code>tau_cage</code> — caging time<a class="headerlink" href="#tau_cage-caging-time" title="Permanent link">&para;</a></h3>
@@ -2188,86 +2263,86 @@ observation window. Ref: [Berthier+2011].</p>
 <hr />
 <h2 id="glassy-dynamics">Glassy dynamics<a class="headerlink" href="#glassy-dynamics" title="Permanent link">&para;</a></h2>
 <h3 id="alpha2lag-non-gaussian-parameter"><code>alpha2(lag)</code> — non-Gaussian parameter<a class="headerlink" href="#alpha2lag-non-gaussian-parameter" title="Permanent link">&para;</a></h3>
-<p>$$\alpha_2(\Delta t) = \frac{3 \langle \Delta r^4 \rangle}{5 \langle \Delta r^2 \rangle^2} - 1$$</p>
+<div class="arithmatex">\[\alpha_2(\Delta t) = \frac{3 \langle \Delta r^4 \rangle}{5 \langle \Delta r^2 \rangle^2} - 1\]</div>
 <p>Zero for purely Gaussian Van Hove distributions; positive in glassy
 regimes where rare cage-breaking jumps fatten the tails. Refs:
 [Berthier+2011, Lacevic+2003].</p>
 <h3 id="van_hovedr-lag-van-hove-distribution"><code>Van_Hove(dr, lag)</code> — Van Hove distribution<a class="headerlink" href="#van_hovedr-lag-van-hove-distribution" title="Permanent link">&para;</a></h3>
-<p>$P(|\Delta\mathbf{r}|, \Delta t)$ histogram of displacement magnitudes at
+<p><span class="arithmatex">\(P(|\Delta\mathbf{r}|, \Delta t)\)</span> histogram of displacement magnitudes at
 fixed lag. Saved as one CSV per representative lag
 (<code>van_hove_lag_&lt;L&gt;.csv</code>). Refs: [vanHove1954, Angelini+2011].</p>
 <h3 id="f_sq-lag-self-intermediate-scattering-function"><code>F_s(q*, lag)</code> — self-intermediate scattering function<a class="headerlink" href="#f_sq-lag-self-intermediate-scattering-function" title="Permanent link">&para;</a></h3>
 <p>Rotationally averaged (isotropic) form:</p>
-<p>$$F_s(q, \Delta t) = \big\langle j_0(q \, |\Delta\mathbf{r}_i(\Delta t)|) \big\rangle, \quad j_0(x) = \frac{\sin x}{x}$$</p>
-<p>evaluated at the cage-scale wavevector $q^<em> = 2\pi / d_\text{NN,median}$.
-For 3D Brownian motion this gives $F_s(q^</em>, t) = \exp(-q^{*2} \sigma^2 t / 2)$.
-A plateau in $F_s$ indicates trapping in cages. Refs:
+<div class="arithmatex">\[F_s(q, \Delta t) = \big\langle j_0(q \, |\Delta\mathbf{r}_i(\Delta t)|) \big\rangle, \quad j_0(x) = \frac{\sin x}{x}\]</div>
+<p>evaluated at the cage-scale wavevector <span class="arithmatex">\(q^* = 2\pi / d_\text{NN,median}\)</span>.
+For 3D Brownian motion this gives <span class="arithmatex">\(F_s(q^*, t) = \exp(-q^{*2} \sigma^2 t / 2)\)</span>.
+A plateau in <span class="arithmatex">\(F_s\)</span> indicates trapping in cages. Refs:
 [Berthier+2011, Lacevic+2003].</p>
 <h3 id="tau_alpha_from_fs-tau_alpha_from_q-alpha-relaxation-time"><code>tau_alpha_from_Fs</code>, <code>tau_alpha_from_Q</code> — alpha-relaxation time<a class="headerlink" href="#tau_alpha_from_fs-tau_alpha_from_q-alpha-relaxation-time" title="Permanent link">&para;</a></h3>
-<p>Lag at which $F_s(q^*, \tau_\alpha) = 1/e$ (or $Q(\tau_\alpha) = 1/e$).
+<p>Lag at which <span class="arithmatex">\(F_s(q^*, \tau_\alpha) = 1/e\)</span> (or <span class="arithmatex">\(Q(\tau_\alpha) = 1/e\)</span>).
 Diverges when the tissue jams; large values flag slow, glassy dynamics.
 Ref: [Berthier+2011].</p>
 <h3 id="qa-lag-self-overlap-order-parameter"><code>Q(a, lag)</code> — self-overlap order parameter<a class="headerlink" href="#qa-lag-self-overlap-order-parameter" title="Permanent link">&para;</a></h3>
-<p>$$Q(a, \Delta t) = \big\langle \Theta(a - |\Delta\mathbf{r}_i(\Delta t)|) \big\rangle$$</p>
-<p>Binary indicator: 1 if displacement &lt; cage length $a$, 0 otherwise.
+<div class="arithmatex">\[Q(a, \Delta t) = \big\langle \Theta(a - \|\Delta\mathbf{r}_i(\Delta t)\|) \big\rangle\]</div>
+<p>Binary indicator: 1 if displacement &lt; cage length <span class="arithmatex">\(a\)</span>, 0 otherwise.
 Decays from 1 as cells diffuse out of their cages. Ref: [Lacevic+2003].</p>
 <h3 id="chi4lag-four-point-susceptibility"><code>chi4(lag)</code> — four-point susceptibility<a class="headerlink" href="#chi4lag-four-point-susceptibility" title="Permanent link">&para;</a></h3>
-<p>$$\chi_4(\Delta t) = N \cdot (\langle Q^2 \rangle - \langle Q \rangle^2)$$</p>
+<div class="arithmatex">\[\chi_4(\Delta t) = N \cdot (\langle Q^2 \rangle - \langle Q \rangle^2)\]</div>
 <p>Peaks at the relaxation time; reports the <em>number</em> of cooperatively
 rearranging cells. Ref: [Lacevic+2003].</p>
 <h3 id="g4r-lag-xi4_per_lag-dynamic-heterogeneity-length"><code>G4(r, lag)</code>, <code>xi4_per_lag</code> — dynamic heterogeneity length<a class="headerlink" href="#g4r-lag-xi4_per_lag-dynamic-heterogeneity-length" title="Permanent link">&para;</a></h3>
 <p>Spatial four-point correlator
-$G_4(r, \Delta t) = \langle \delta q_i \, \delta q_j \rangle_{|r_i - r_j| = r}$
-with $\delta q = q - \langle q \rangle$. Fitted to $A \exp(-r/\xi_4)$;
-$\xi_4(\Delta t)$ measures the <em>size</em> of cooperatively rearranging
+<span class="arithmatex">\(G_4(r, \Delta t) = \langle \delta q_i \, \delta q_j \rangle_{\|r_i - r_j\| = r}\)</span>
+with <span class="arithmatex">\(\delta q = q - \langle q \rangle\)</span>. Fitted to <span class="arithmatex">\(A \exp(-r/\xi_4)\)</span>;
+<span class="arithmatex">\(\xi_4(\Delta t)\)</span> measures the <em>size</em> of cooperatively rearranging
 regions. Ref: [Lacevic+2003].</p>
 <hr />
 <h2 id="velocity-field-collective-motion">Velocity field &amp; collective motion<a class="headerlink" href="#velocity-field-collective-motion" title="Permanent link">&para;</a></h2>
 <h3 id="c_vtau-velocity-autocorrelation"><code>C_v(tau)</code> — velocity autocorrelation<a class="headerlink" href="#c_vtau-velocity-autocorrelation" title="Permanent link">&para;</a></h3>
-<p>$$C_v(\tau) = \frac{\langle \mathbf{v}(t) \cdot \mathbf{v}(t+\tau) \rangle}{\langle |\mathbf{v}(t)|^2 \rangle}$$</p>
-<p>Equals 1 at $\tau=0$; decays with the persistence time. Ref: [Selmeczi+2005].</p>
+<div class="arithmatex">\[C_v(\tau) = \frac{\langle \mathbf{v}(t) \cdot \mathbf{v}(t+\tau) \rangle}{\langle |\mathbf{v}(t)|^2 \rangle}\]</div>
+<p>Equals 1 at <span class="arithmatex">\(\tau=0\)</span>; decays with the persistence time. Ref: [Selmeczi+2005].</p>
 <h3 id="persistence_time-persistence_length"><code>persistence_time</code>, <code>persistence_length</code><a class="headerlink" href="#persistence_time-persistence_length" title="Permanent link">&para;</a></h3>
-<p>$$\tau_p = \int_0^{\tau_\text{zero}} C_v(\tau) d\tau, \quad L_p = \langle |\mathbf{v}| \rangle \cdot \tau_p$$</p>
-<p>where $\tau_\text{zero}$ is the first lag at which $C_v$ crosses zero.
+<div class="arithmatex">\[\tau_p = \int_0^{\tau_\text{zero}} C_v(\tau) d\tau, \quad L_p = \langle |\mathbf{v}| \rangle \cdot \tau_p\]</div>
+<p>where <span class="arithmatex">\(\tau_\text{zero}\)</span> is the first lag at which <span class="arithmatex">\(C_v\)</span> crosses zero.
 Refs: [Selmeczi+2005, Wu+2014].</p>
 <h3 id="cvvr-xi_v_correlation_length"><code>Cvv(r)</code>, <code>xi_v_correlation_length</code><a class="headerlink" href="#cvvr-xi_v_correlation_length" title="Permanent link">&para;</a></h3>
-<p>$$C_{vv}(r) = \frac{\langle \mathbf{v}<em>i \cdot \mathbf{v}_j \rangle</em>{|r_i - r_j| = r}}{\langle |\mathbf{v}|^2 \rangle}$$</p>
-<p>Larger <code>xi_v</code> (the distance at which $C_{vv}$ drops below $1/e$) indicates
+<div class="arithmatex">\[C_{vv}(r) = \frac{\langle \mathbf{v}_i \cdot \mathbf{v}_j \rangle_{\|r_i - r_j\| = r}}{\langle |\mathbf{v}|^2 \rangle}\]</div>
+<p>Larger <code>xi_v</code> (the distance at which <span class="arithmatex">\(C_{vv}\)</span> drops below <span class="arithmatex">\(1/e\)</span>) indicates
 longer-ranged coherent flow. Ref: [Angelini+2011].</p>
 <h3 id="polarization"><code>polarization</code><a class="headerlink" href="#polarization" title="Permanent link">&para;</a></h3>
-<p>$$P(t) = \Big| \frac{1}{N_\text{movers}} \sum_i \hat{\mathbf{v}}_i \Big|$$</p>
-<p>Per-frame collective alignment; $P=1$ for perfectly co-aligned flow.
+<div class="arithmatex">\[P(t) = \Big\| \frac{1}{N_\text{movers}} \sum_i \hat{\mathbf{v}}_i \Big\|\]</div>
+<p>Per-frame collective alignment; <span class="arithmatex">\(P=1\)</span> for perfectly co-aligned flow.
 Denominator counts only cells with nonzero velocity (regression for the
 v2.0 fix where stationary cells artificially deflated the order
 parameter). Ref: [Angelini+2011].</p>
 <h3 id="velocity-gradient-diagnostics-strain-rate-vorticity">Velocity-gradient diagnostics — strain rate, vorticity<a class="headerlink" href="#velocity-gradient-diagnostics-strain-rate-vorticity" title="Permanent link">&para;</a></h3>
 <p>For each cell at each frame, fit
-$\mathbf{v}(\mathbf{r}_j) \approx \mathbf{v}_i + L (\mathbf{r}_j - \mathbf{r}_i)$
-by least-squares from $k$ nearest neighbours, then decompose:</p>
-<p>$$D = \tfrac{1}{2}(L + L^\top) \quad \text{(symmetric: strain rate)}$$
-$$W = \tfrac{1}{2}(L - L^\top) \quad \text{(antisymmetric: vorticity)}$$</p>
+<span class="arithmatex">\(\mathbf{v}(\mathbf{r}_j) \approx \mathbf{v}_i + L (\mathbf{r}_j - \mathbf{r}_i)\)</span>
+by least-squares from <span class="arithmatex">\(k\)</span> nearest neighbours, then decompose:</p>
+<div class="arithmatex">\[D = \tfrac{1}{2}(L + L^\top) \quad \text{(symmetric: strain rate)}$$
+$$W = \tfrac{1}{2}(L - L^\top) \quad \text{(antisymmetric: vorticity)}\]</div>
 <ul>
-<li><strong><code>divergence_per_cell</code></strong> = $\text{tr}(D)$ — local expansion / compaction.</li>
-<li><strong><code>shear_rate_per_cell</code></strong> = $|D - \tfrac{1}{3} \text{tr}(D) \cdot I|_F$ — pure shear.</li>
-<li><strong><code>vorticity_magnitude_per_cell</code></strong> = $|W|_F$.</li>
-<li><strong><code>vorticity_z_per_cell</code></strong> = $L_{xy} - L_{yx}$ — signed $z$-component of curl.</li>
+<li><strong><code>divergence_per_cell</code></strong> = <span class="arithmatex">\(\text{tr}(D)\)</span> — local expansion / compaction.</li>
+<li><strong><code>shear_rate_per_cell</code></strong> = <span class="arithmatex">\(\|D - \tfrac{1}{3} \text{tr}(D) \cdot I\|_F\)</span> — pure shear.</li>
+<li><strong><code>vorticity_magnitude_per_cell</code></strong> = <span class="arithmatex">\(\|W\|_F\)</span>.</li>
+<li><strong><code>vorticity_z_per_cell</code></strong> = <span class="arithmatex">\(L_{xy} - L_{yx}\)</span> — signed <span class="arithmatex">\(z\)</span>-component of curl.</li>
 </ul>
 <p>Refs: [Blanchard+2009, Streichan+2018].</p>
 <hr />
 <h2 id="rearrangement">Rearrangement<a class="headerlink" href="#rearrangement" title="Permanent link">&para;</a></h2>
 <h3 id="t1_rate"><code>t1_rate</code><a class="headerlink" href="#t1_rate" title="Permanent link">&para;</a></h3>
-<p>$$\text{T1}(t) = \frac{|E(t) \triangle E(t+1)|}{\max(1, N_\text{present}(t))}$$</p>
+<div class="arithmatex">\[\text{T1}(t) = \frac{|E(t) \triangle E(t+1)|}{\max(1, N_\text{present}(t))}\]</div>
 <p>Symmetric-difference cardinality of the kNN edge sets at consecutive
 frames, normalised by cells present. Spikes mark T1-like topological
 rearrangements. Ref: [Bi+2015].</p>
 <h3 id="neighbour_survivallag"><code>neighbour_survival(lag)</code><a class="headerlink" href="#neighbour_survivallag" title="Permanent link">&para;</a></h3>
-<p>Fraction of $t=0$ edges still present at $t = \Delta t$, averaged over
+<p>Fraction of <span class="arithmatex">\(t=0\)</span> edges still present at <span class="arithmatex">\(t = \Delta t\)</span>, averaged over
 time origins. Decays from 1; the half-life is a coarse rearrangement
 timescale. Ref: [DoliwaHeuer2000].</p>
 <hr />
 <h2 id="vertex-shape-physics">Vertex / shape physics<a class="headerlink" href="#vertex-shape-physics" title="Permanent link">&para;</a></h2>
 <h3 id="shape_index"><code>shape_index</code><a class="headerlink" href="#shape_index" title="Permanent link">&para;</a></h3>
-<p>$$q_i = \frac{\text{SA}_i}{V_i^{2/3}}$$</p>
+<div class="arithmatex">\[q_i = \frac{\text{SA}_i}{V_i^{2/3}}\]</div>
 <p>Per-cell dimensionless shape index from segmented cell masks. Refs:
 [Atia+2018, Park+2015].</p>
 <h3 id="shape_index_std_per_time-shape_index_iqr_per_time"><code>shape_index_std_per_time</code>, <code>shape_index_iqr_per_time</code><a class="headerlink" href="#shape_index_std_per_time-shape_index_iqr_per_time" title="Permanent link">&para;</a></h3>
@@ -2275,38 +2350,38 @@ timescale. Ref: [DoliwaHeuer2000].</p>
 distributions are themselves a fluidization indicator. Ref: [Atia+2018].</p>
 <h3 id="p0_threshold-fraction_above_p0-jamming_classification"><code>p0_threshold</code>, <code>fraction_above_p0</code>, <code>jamming_classification</code><a class="headerlink" href="#p0_threshold-fraction_above_p0-jamming_classification" title="Permanent link">&para;</a></h3>
 <p>3D vertex-model critical shape index from Merkel &amp; Manning (2018):
-$p_0^\text{3D} \approx 5.413$. Cells with $q &gt; p_0$ are predicted fluid-like.
+<span class="arithmatex">\(p_0^\text{3D} \approx 5.413\)</span>. Cells with <span class="arithmatex">\(q &gt; p_0\)</span> are predicted fluid-like.
 The summary reports the fraction above and a heuristic
 <code>jamming_classification ∈ {fluid, solid}</code> based on the mean shape index.
 Ref: [MerkelManning2018].</p>
 <h3 id="aspect_ratio"><code>aspect_ratio</code><a class="headerlink" href="#aspect_ratio" title="Permanent link">&para;</a></h3>
-<p>Per-cell elongation $\text{AR} = \sqrt{\lambda_\max / \lambda_\min}$ from
-PCA on the cell's voxel cloud (in physical units). $\text{AR} = 1$ for
+<p>Per-cell elongation <span class="arithmatex">\(\text{AR} = \sqrt{\lambda_\max / \lambda_\min}\)</span> from
+PCA on the cell's voxel cloud (in physical units). <span class="arithmatex">\(\text{AR} = 1\)</span> for
 isotropic cells. Ref: [Atia+2018].</p>
 <h3 id="nematic_order_s"><code>nematic_order_S</code><a class="headerlink" href="#nematic_order_s" title="Permanent link">&para;</a></h3>
 <p>Leading eigenvalue of the per-frame nematic Q-tensor</p>
-<p>$$Q_{ab} = \big\langle u_a u_b - \tfrac{1}{3}\delta_{ab} \big\rangle$$</p>
-<p>over cell long-axis unit vectors $\mathbf{u}_i$. $S = 0$ isotropic; $S =
-2/3$ perfectly aligned 3D. Refs: [Saw+2017, Duclos+2018].</p>
+<div class="arithmatex">\[Q_{ab} = \big\langle u_a u_b - \tfrac{1}{3}\delta_{ab} \big\rangle\]</div>
+<p>over cell long-axis unit vectors <span class="arithmatex">\(\mathbf{u}_i\)</span>. <span class="arithmatex">\(S = 0\)</span> isotropic; <span class="arithmatex">\(S =
+2/3\)</span> perfectly aligned 3D. Refs: [Saw+2017, Duclos+2018].</p>
 <hr />
 <h2 id="structural-packing">Structural / packing<a class="headerlink" href="#structural-packing" title="Permanent link">&para;</a></h2>
 <h3 id="gr"><code>g(r)</code><a class="headerlink" href="#gr" title="Permanent link">&para;</a></h3>
 <p>Pair correlation function:</p>
-<p>$$g(r) = \frac{V/N^2 \cdot \langle \text{pairs in } [r, r+dr] \rangle}{4\pi r^2 dr}$$</p>
+<div class="arithmatex">\[g(r) = \frac{V/N^2 \cdot \langle \text{pairs in } [r, r+dr] \rangle}{4\pi r^2 dr}\]</div>
 <p>System volume estimated from per-frame bounding box (suitable for confined
 clusters like spheroids). Liquid profiles peak near the nearest-neighbour
 distance and decay to 1; crystalline profiles show multiple sharp peaks.
 Ref: [HansenMcDonald2013].</p>
 <h3 id="q4_per_cell-q6_per_cell-steinhardt-bond-orientational-order"><code>Q4_per_cell</code>, <code>Q6_per_cell</code> — Steinhardt bond-orientational order<a class="headerlink" href="#q4_per_cell-q6_per_cell-steinhardt-bond-orientational-order" title="Permanent link">&para;</a></h3>
-<p>$$Q_l(i) = \sqrt{\frac{4\pi}{2l+1} \sum_{m=-l}^{l} |q_{lm}(i)|^2}$$</p>
-<p>with $q_{lm}(i) = \frac{1}{k} \sum_{j \in \text{kNN}(i)} Y_{lm}(\theta_{ij}, \phi_{ij})$.</p>
+<div class="arithmatex">\[Q_l(i) = \sqrt{\frac{4\pi}{2l+1} \sum_{m=-l}^{l} |q_{lm}(i)|^2}\]</div>
+<p>with <span class="arithmatex">\(q_{lm}(i) = \frac{1}{k} \sum_{j \in \text{kNN}(i)} Y_{lm}(\theta_{ij}, \phi_{ij})\)</span>.</p>
 <p>Reference values for ideal lattices:</p>
 <table>
 <thead>
 <tr>
 <th>Structure</th>
-<th>$Q_4$</th>
-<th>$Q_6$</th>
+<th><span class="arithmatex">\(Q_4\)</span></th>
+<th><span class="arithmatex">\(Q_6\)</span></th>
 </tr>
 </thead>
 <tbody>
@@ -2335,8 +2410,8 @@ Ref: [HansenMcDonald2013].</p>
 <p>Distinguishes crystalline vs amorphous local order. Ref: [Steinhardt+1983].</p>
 <h3 id="local_density"><code>local_density</code><a class="headerlink" href="#local_density" title="Permanent link">&para;</a></h3>
 <p>Per-cell density estimate
-$\rho_i = k / (\tfrac{4}{3}\pi r_k^3)$
-where $r_k$ is the distance from cell $i$ to its $k$-th nearest neighbour.
+<span class="arithmatex">\(\rho_i = k / (\tfrac{4}{3}\pi r_k^3)\)</span>
+where <span class="arithmatex">\(r_k\)</span> is the distance from cell <span class="arithmatex">\(i\)</span> to its <span class="arithmatex">\(k\)</span>-th nearest neighbour.
 Units: cells / µm³. Ref: [HansenMcDonald2013].</p>
 <hr />
 <h2 id="pipeline-metadata">Pipeline metadata<a class="headerlink" href="#pipeline-metadata" title="Permanent link">&para;</a></h2>
@@ -2350,11 +2425,11 @@ Units: cells / µm³. Ref: [HansenMcDonald2013].</p>
 <tbody>
 <tr>
 <td><code>median_nn_distance</code></td>
-<td>Median nearest-neighbour distance across all timepoints (µm). Sets the cage length and $q^*$.</td>
+<td>Median nearest-neighbour distance across all timepoints (µm). Sets the cage length and <span class="arithmatex">\(q^*\)</span>.</td>
 </tr>
 <tr>
 <td><code>a_length_for_Q</code></td>
-<td>Cage length used in $Q$ and $\chi_4$: $a = a_\text{fraction} \cdot d_\text{NN,median}$.</td>
+<td>Cage length used in <span class="arithmatex">\(Q\)</span> and <span class="arithmatex">\(\chi_4\)</span>: <span class="arithmatex">\(a = a_\text{fraction} \cdot d_\text{NN,median}\)</span>.</td>
 </tr>
 <tr>
 <td><code>mean_speed</code></td>
@@ -2374,7 +2449,7 @@ Units: cells / µm³. Ref: [HansenMcDonald2013].</p>
 </tr>
 <tr>
 <td><code>voxel_size_zyx_um</code></td>
-<td>Voxel sizes in micrometers, in $(z, y, x)$ order.</td>
+<td>Voxel sizes in micrometers, in <span class="arithmatex">\((z, y, x)\)</span> order.</td>
 </tr>
 <tr>
 <td><code>backend</code></td>
@@ -2422,11 +2497,11 @@ Units: cells / µm³. Ref: [HansenMcDonald2013].</p>
 </tr>
 <tr>
 <td><code>tables/van_hove_lag_&lt;L&gt;.csv</code></td>
-<td><code>r, P_dr</code> for representative lag $L$.</td>
+<td><code>r, P_dr</code> for representative lag <span class="arithmatex">\(L\)</span>.</td>
 </tr>
 <tr>
 <td><code>tables/g4_lag_&lt;L&gt;.csv</code></td>
-<td><code>r, G4</code> for representative lag $L$.</td>
+<td><code>r, G4</code> for representative lag <span class="arithmatex">\(L\)</span>.</td>
 </tr>
 <tr>
 <td><code>tables/neighbour_survival.csv</code></td>
@@ -2593,6 +2668,10 @@ Units: cells / µm³. Ref: [HansenMcDonald2013].</p>
               
             </div>
           </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../" class="btn btn-neutral float-left" title="Overview"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../spheroid_thickness_metrics/" class="btn btn-neutral float-right" title="Spheroid Thickness Metrics">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
 
   <hr/>
 
@@ -2619,6 +2698,10 @@ Units: cells / µm³. Ref: [HansenMcDonald2013].</p>
         </span>
     
     
+      <span><a href="../" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../spheroid_thickness_metrics/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>
@@ -2626,6 +2709,8 @@ Units: cells / µm³. Ref: [HansenMcDonald2013].</p>
     <script>var base_url = "../..";</script>
     <script src="../../js/theme_extra.js"></script>
     <script src="../../js/theme.js"></script>
+      <script src="../../javascripts/mathjax-config.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       <script src="../../search/main.js"></script>
       <script src="../../js/version-select.js"></script>
     <script>

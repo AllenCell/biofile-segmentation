@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="../../css/theme.css" />
     <link rel="stylesheet" href="../../css/theme_extra.css" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+        <link href="../../stylesheets/extra.css" rel="stylesheet" />
         <link href="../../css/version-select.css" rel="stylesheet" />
     
       <script>
@@ -928,6 +929,78 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../PLUGINS/#architecture-overview">Architecture Overview</a>
     </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" >Plugins</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../../plugins/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/#bundled-plugins">Bundled plugins</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/#column-references">Column references</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/#writing-your-own-plugin">Writing your own plugin</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/">Spheroid Fluidization Metrics</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#how-to-use">How to use</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#kinematics">Kinematics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#glassy-dynamics">Glassy dynamics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#velocity-field-collective-motion">Velocity field &amp; collective motion</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#rearrangement">Rearrangement</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#vertex-shape-physics">Vertex / shape physics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#structural-packing">Structural / packing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#pipeline-metadata">Pipeline metadata</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#output-files">Output files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#worked-example-headless">Worked example (headless)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#references">References</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_fluidization_metrics/#v31-additions-sphere-geometry-drift-modes-geodesic-metrics">v3.1 additions: sphere geometry, drift modes, geodesic metrics</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/">Spheroid Thickness Metrics</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#identification-context">Identification &amp; Context</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#core-geometry-volumes">Core Geometry — Volumes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#core-geometry-equivalent-sphere-diameters">Core Geometry — Equivalent-Sphere Diameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#radial-geometry-measured-diameter-ratio">Radial Geometry — Measured Diameter Ratio</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#principal-axis-diameters-ellipsoid-approximation">Principal-Axis Diameters (Ellipsoid Approximation)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#surface-normal-thickness-primary">Surface-Normal Thickness (Primary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#centroid-ray-radial-thickness-secondary">Centroid-Ray (Radial) Thickness (Secondary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#top-bottom-asymmetry">Top / Bottom Asymmetry</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#cell-based-predictions-optional">Cell-Based Predictions (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#per-cell-multilayering-classification-optional">Per-Cell Multilayering Classification (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../plugins/spheroid_thickness_metrics/#notes">Notes</a>
+    </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -2103,72 +2176,72 @@ Same sigma for Z, Y, X - but with 6:1 anisotropy, Z needs MORE smoothing than XY
 <h2 id="mathematical-foundation">Mathematical Foundation<a class="headerlink" href="#mathematical-foundation" title="Permanent link">&para;</a></h2>
 <h3 id="1-gradient-flow-fields-and-differentiability-requirements">1. Gradient Flow Fields and Differentiability Requirements<a class="headerlink" href="#1-gradient-flow-fields-and-differentiability-requirements" title="Permanent link">&para;</a></h3>
 <p>Cellpose uses a <strong>gradient flow field</strong> approach where each pixel is assigned a vector pointing toward the cell center. The neural network learns to predict these flow vectors:</p>
-<p>$$\mathbf{F}(\mathbf{x}) = \nabla \phi(\mathbf{x})$$</p>
-<p>where $\phi(\mathbf{x})$ is a potential field with minima at cell centers, and $\mathbf{F} = (F_z, F_y, F_x)$ is the 3D flow field.</p>
+<div class="arithmatex">\[\mathbf{F}(\mathbf{x}) = \nabla \phi(\mathbf{x})\]</div>
+<p>where <span class="arithmatex">\(\phi(\mathbf{x})\)</span> is a potential field with minima at cell centers, and <span class="arithmatex">\(\mathbf{F} = (F_z, F_y, F_x)\)</span> is the 3D flow field.</p>
 <p>For gradient-based optimization and Euler integration to converge, the flow field must satisfy <strong>Lipschitz continuity</strong>:</p>
-<p>$$|\mathbf{F}(\mathbf{x}_1) - \mathbf{F}(\mathbf{x}_2)| \leq L |\mathbf{x}_1 - \mathbf{x}_2|$$</p>
-<p>where $L$ is the Lipschitz constant. This ensures the vector field doesn't change "too fast" between adjacent points.</p>
+<div class="arithmatex">\[\|\mathbf{F}(\mathbf{x}_1) - \mathbf{F}(\mathbf{x}_2)\| \leq L \|\mathbf{x}_1 - \mathbf{x}_2\|\]</div>
+<p>where <span class="arithmatex">\(L\)</span> is the Lipschitz constant. This ensures the vector field doesn't change "too fast" between adjacent points.</p>
 <h3 id="2-the-anisotropic-sampling-problem">2. The Anisotropic Sampling Problem<a class="headerlink" href="#2-the-anisotropic-sampling-problem" title="Permanent link">&para;</a></h3>
-<p>In microscopy with anisotropic voxels (e.g., $\Delta z = 2\mu m$, $\Delta_{xy} = 0.325\mu m$, giving ratio $r = \Delta z / \Delta_{xy} \approx 6$), the <strong>effective sampling rate</strong> differs dramatically between axes:</p>
-<p>$$f_z = \frac{1}{\Delta z}, \quad f_{xy} = \frac{1}{\Delta_{xy}}, \quad \frac{f_{xy}}{f_z} = r \approx 6$$</p>
+<p>In microscopy with anisotropic voxels (e.g., <span class="arithmatex">\(\Delta z = 2\mu m\)</span>, <span class="arithmatex">\(\Delta_{xy} = 0.325\mu m\)</span>, giving ratio <span class="arithmatex">\(r = \Delta z / \Delta_{xy} \approx 6\)</span>), the <strong>effective sampling rate</strong> differs dramatically between axes:</p>
+<div class="arithmatex">\[f_z = \frac{1}{\Delta z}, \quad f_{xy} = \frac{1}{\Delta_{xy}}, \quad \frac{f_{xy}}{f_z} = r \approx 6\]</div>
 <p>By the <strong>Nyquist-Shannon theorem</strong>, the maximum frequency that can be faithfully represented is:</p>
-<p>$$f_{max} = \frac{f_s}{2}$$</p>
-<p>This means the Z-axis can only represent frequencies up to $\frac{1}{2\Delta z}$, while XY can represent frequencies up to $\frac{1}{2\Delta_{xy}}$.</p>
+<div class="arithmatex">\[f_{max} = \frac{f_s}{2}\]</div>
+<p>This means the Z-axis can only represent frequencies up to <span class="arithmatex">\(\frac{1}{2\Delta z}\)</span>, while XY can represent frequencies up to <span class="arithmatex">\(\frac{1}{2\Delta_{xy}}\)</span>.</p>
 <h3 id="3-discrete-gradients-and-step-function-discontinuities">3. Discrete Gradients and Step Function Discontinuities<a class="headerlink" href="#3-discrete-gradients-and-step-function-discontinuities" title="Permanent link">&para;</a></h3>
 <p>The neural network predicts flows on a discrete grid. The discrete gradient in Z is computed as:</p>
-<p>$$\frac{\partial \phi}{\partial z}\bigg|<em>i \approx \frac{\phi</em>{i+1} - \phi_{i-1}}{2\Delta z}$$</p>
+<div class="arithmatex">\[\frac{\partial \phi}{\partial z}\bigg|_i \approx \frac{\phi_{i+1} - \phi_{i-1}}{2\Delta z}\]</div>
 <p>With coarse Z sampling, this approximation has <strong>truncation error</strong> proportional to:</p>
-<p>$$\epsilon_z \propto \frac{(\Delta z)^2}{6} \frac{\partial^3 \phi}{\partial z^3}$$</p>
+<div class="arithmatex">\[\epsilon_z \propto \frac{(\Delta z)^2}{6} \frac{\partial^3 \phi}{\partial z^3}\]</div>
 <p>For the same underlying physical gradient, the <strong>relative error</strong> scales as:</p>
-<p>$$\frac{\epsilon_z}{\epsilon_{xy}} \propto \left(\frac{\Delta z}{\Delta_{xy}}\right)^2 = r^2$$</p>
-<p>With $r = 6$, the Z gradient error is <strong>36x larger</strong> than XY gradient error.</p>
+<div class="arithmatex">\[\frac{\epsilon_z}{\epsilon_{xy}} \propto \left(\frac{\Delta z}{\Delta_{xy}}\right)^2 = r^2\]</div>
+<p>With <span class="arithmatex">\(r = 6\)</span>, the Z gradient error is <strong>36x larger</strong> than XY gradient error.</p>
 <h3 id="4-critical-anisotropy-threshold-why-r-3-causes-instability">4. Critical Anisotropy Threshold: Why r &gt; 3 Causes Instability<a class="headerlink" href="#4-critical-anisotropy-threshold-why-r-3-causes-instability" title="Permanent link">&para;</a></h3>
 <p>The Euler integration update rule is:</p>
-<p>$$\mathbf{x}^{(t+1)} = \mathbf{x}^{(t)} + \eta \cdot \mathbf{F}(\mathbf{x}^{(t)})$$</p>
-<p>where $\eta$ is the step size. For convergence, we require:</p>
-<p>$$\eta &lt; \frac{2}{L}$$</p>
-<p>where $L$ is the Lipschitz constant of $\mathbf{F}$.</p>
+<div class="arithmatex">\[\mathbf{x}^{(t+1)} = \mathbf{x}^{(t)} + \eta \cdot \mathbf{F}(\mathbf{x}^{(t)})\]</div>
+<p>where <span class="arithmatex">\(\eta\)</span> is the step size. For convergence, we require:</p>
+<div class="arithmatex">\[\eta &lt; \frac{2}{L}\]</div>
+<p>where <span class="arithmatex">\(L\)</span> is the Lipschitz constant of <span class="arithmatex">\(\mathbf{F}\)</span>.</p>
 <p>In the anisotropic case, the effective Lipschitz constants differ by axis:</p>
-<p>$$L_z \approx \frac{\max|\nabla F_z|}{\Delta z}, \quad L_{xy} \approx \frac{\max|\nabla F_{xy}|}{\Delta_{xy}}$$</p>
+<div class="arithmatex">\[L_z \approx \frac{\max|\nabla F_z|}{\Delta z}, \quad L_{xy} \approx \frac{\max|\nabla F_{xy}|}{\Delta_{xy}}\]</div>
 <p>The ratio of Lipschitz constants is:</p>
-<p>$$\frac{L_z}{L_{xy}} \propto \frac{\Delta_{xy}}{\Delta z} \cdot \frac{\text{noise}<em>z}{\text{noise}</em>{xy}}$$</p>
+<div class="arithmatex">\[\frac{L_z}{L_{xy}} \propto \frac{\Delta_{xy}}{\Delta z} \cdot \frac{\text{noise}_z}{\text{noise}_{xy}}\]</div>
 <p>When the sampling is coarse in Z, the discrete gradients exhibit <strong>step-function behavior</strong> between slices. A step function has <strong>unbounded derivative</strong> at discontinuities:</p>
-<p>$$\frac{d}{dz}[\text{step}(z)] = \delta(z) \rightarrow \infty$$</p>
-<p>This effectively makes $L_z \rightarrow \infty$ at slice boundaries, violating the convergence condition.</p>
-<p><strong>Empirically, instability manifests when $r &gt; 3$</strong> because:
-- At $r = 3$: Z sampling is 3x coarser, gradient error is 9x larger
-- At $r = 6$: Z sampling is 6x coarser, gradient error is 36x larger
+<div class="arithmatex">\[\frac{d}{dz}[\text{step}(z)] = \delta(z) \rightarrow \infty\]</div>
+<p>This effectively makes <span class="arithmatex">\(L_z \rightarrow \infty\)</span> at slice boundaries, violating the convergence condition.</p>
+<p><strong>Empirically, instability manifests when <span class="arithmatex">\(r &gt; 3\)</span></strong> because:
+- At <span class="arithmatex">\(r = 3\)</span>: Z sampling is 3x coarser, gradient error is 9x larger
+- At <span class="arithmatex">\(r = 6\)</span>: Z sampling is 6x coarser, gradient error is 36x larger
 - The discrete Z flow becomes effectively <strong>piecewise constant</strong>, creating non-differentiable transitions</p>
 <h3 id="5-ring-artifact-formation-orbital-dynamics">5. Ring Artifact Formation: Orbital Dynamics<a class="headerlink" href="#5-ring-artifact-formation-orbital-dynamics" title="Permanent link">&para;</a></h3>
-<p>When Z flows are inconsistent between slices, consider a pixel at position $(z_0, y_0, x_0)$ near a cell boundary. The flow field locally becomes:</p>
-<p>$$\mathbf{F} = \begin{pmatrix} F_z + \epsilon_z(z) \ F_y \ F_x \end{pmatrix}$$</p>
-<p>where $\epsilon_z(z)$ is a high-frequency noise term from the discrete Z sampling.</p>
-<p>If $\epsilon_z$ has <strong>opposite sign</strong> on adjacent slices (common with step-function artifacts), the Euler integration creates an <strong>oscillatory trajectory</strong>:</p>
-<p>$$z^{(t+2)} \approx z^{(t)} + \eta(F_z + \epsilon_z) + \eta(F_z - \epsilon_z) = z^{(t)} + 2\eta F_z$$</p>
+<p>When Z flows are inconsistent between slices, consider a pixel at position <span class="arithmatex">\((z_0, y_0, x_0)\)</span> near a cell boundary. The flow field locally becomes:</p>
+<div class="arithmatex">\[\mathbf{F} = \begin{pmatrix} F_z + \epsilon_z(z) \\ F_y \\ F_x \end{pmatrix}\]</div>
+<p>where <span class="arithmatex">\(\epsilon_z(z)\)</span> is a high-frequency noise term from the discrete Z sampling.</p>
+<p>If <span class="arithmatex">\(\epsilon_z\)</span> has <strong>opposite sign</strong> on adjacent slices (common with step-function artifacts), the Euler integration creates an <strong>oscillatory trajectory</strong>:</p>
+<div class="arithmatex">\[z^{(t+2)} \approx z^{(t)} + \eta(F_z + \epsilon_z) + \eta(F_z - \epsilon_z) = z^{(t)} + 2\eta F_z\]</div>
 <p>while the XY components converge normally. The result is that pixels spiral around the true convergence point in the XY plane while oscillating in Z, forming <strong>ring/donut artifacts</strong>.</p>
 <h3 id="6-gaussian-smoothing-as-lipschitz-regularization">6. Gaussian Smoothing as Lipschitz Regularization<a class="headerlink" href="#6-gaussian-smoothing-as-lipschitz-regularization" title="Permanent link">&para;</a></h3>
-<p>Gaussian smoothing with kernel $G_\sigma$ acts as a <strong>low-pass filter</strong> that bounds the Lipschitz constant:</p>
-<p>$$\mathbf{F}<em>{smooth} = G</em>\sigma * \mathbf{F}$$</p>
+<p>Gaussian smoothing with kernel <span class="arithmatex">\(G_\sigma\)</span> acts as a <strong>low-pass filter</strong> that bounds the Lipschitz constant:</p>
+<div class="arithmatex">\[\mathbf{F}_{smooth} = G_\sigma * \mathbf{F}\]</div>
 <p>The smoothed field has bounded derivatives:</p>
-<p>$$|\nabla \mathbf{F}<em>{smooth}| \leq \frac{|\mathbf{F}|</em>{L^2}}{\sigma \sqrt{2\pi}}$$</p>
+<div class="arithmatex">\[\|\nabla \mathbf{F}_{smooth}\| \leq \frac{\|\mathbf{F}\|_{L^2}}{\sigma \sqrt{2\pi}}\]</div>
 <p>The key insight is that the <strong>required smoothing scales with sampling coarseness</strong>:</p>
-<p>$$\sigma_z \propto \Delta z, \quad \sigma_{xy} \propto \Delta_{xy}$$</p>
+<div class="arithmatex">\[\sigma_z \propto \Delta z, \quad \sigma_{xy} \propto \Delta_{xy}\]</div>
 <p>Therefore, for anisotropic data:</p>
-<p>$$\frac{\sigma_z}{\sigma_{xy}} = \frac{\Delta z}{\Delta_{xy}} = r$$</p>
+<div class="arithmatex">\[\frac{\sigma_z}{\sigma_{xy}} = \frac{\Delta z}{\Delta_{xy}} = r\]</div>
 <h3 id="7-the-anisotropic-smoothing-solution">7. The Anisotropic Smoothing Solution<a class="headerlink" href="#7-the-anisotropic-smoothing-solution" title="Permanent link">&para;</a></h3>
-<p>Instead of isotropic smoothing $G_{(\sigma, \sigma, \sigma)}$, we apply <strong>anisotropic</strong> smoothing:</p>
-<p>$$G_{(\sigma_z, \sigma_y, \sigma_x)} \text{ where } \sigma_z = r \cdot \sigma_{xy}$$</p>
+<p>Instead of isotropic smoothing <span class="arithmatex">\(G_{(\sigma, \sigma, \sigma)}\)</span>, we apply <strong>anisotropic</strong> smoothing:</p>
+<div class="arithmatex">\[G_{(\sigma_z, \sigma_y, \sigma_x)} \text{ where } \sigma_z = r \cdot \sigma_{xy}\]</div>
 <p>This achieves:
-1. <strong>Sufficient Z regularization</strong>: $\sigma_z$ is large enough to smooth step-function discontinuities
-2. <strong>Preserved XY resolution</strong>: $\sigma_{xy}$ remains small, preserving boundary precision
-3. <strong>Matched Lipschitz constants</strong>: After smoothing, $L_z \approx L_{xy}$, enabling stable Euler integration</p>
+1. <strong>Sufficient Z regularization</strong>: <span class="arithmatex">\(\sigma_z\)</span> is large enough to smooth step-function discontinuities
+2. <strong>Preserved XY resolution</strong>: <span class="arithmatex">\(\sigma_{xy}\)</span> remains small, preserving boundary precision
+3. <strong>Matched Lipschitz constants</strong>: After smoothing, <span class="arithmatex">\(L_z \approx L_{xy}\)</span>, enabling stable Euler integration</p>
 <h3 id="8-practical-parameter-selection">8. Practical Parameter Selection<a class="headerlink" href="#8-practical-parameter-selection" title="Permanent link">&para;</a></h3>
-<p>For anisotropy ratio $r$ and base smoothing $\sigma_0$:</p>
-<p>$$\sigma_z = \sigma_0 \cdot r, \quad \sigma_{xy} = \sigma_0$$</p>
+<p>For anisotropy ratio <span class="arithmatex">\(r\)</span> and base smoothing <span class="arithmatex">\(\sigma_0\)</span>:</p>
+<div class="arithmatex">\[\sigma_z = \sigma_0 \cdot r, \quad \sigma_{xy} = \sigma_0\]</div>
 <p><strong>Recommended defaults:</strong>
-- For $r \approx 3$: $(\sigma_z, \sigma_{xy}) = (3.0, 1.0)$
-- For $r \approx 6$: $(\sigma_z, \sigma_{xy}) = (3.0, 0.0)$ or $(6.0, 1.0)$</p>
-<p>Setting $\sigma_{xy} = 0$ means no XY smoothing, maximally preserving lateral resolution while still regularizing Z.</p>
+- For <span class="arithmatex">\(r \approx 3\)</span>: <span class="arithmatex">\((\sigma_z, \sigma_{xy}) = (3.0, 1.0)\)</span>
+- For <span class="arithmatex">\(r \approx 6\)</span>: <span class="arithmatex">\((\sigma_z, \sigma_{xy}) = (3.0, 0.0)\)</span> or <span class="arithmatex">\((6.0, 1.0)\)</span></p>
+<p>Setting <span class="arithmatex">\(\sigma_{xy} = 0\)</span> means no XY smoothing, maximally preserving lateral resolution while still regularizing Z.</p>
 <hr />
 <h2 id="summary-table">Summary Table<a class="headerlink" href="#summary-table" title="Permanent link">&para;</a></h2>
 <table>
@@ -2187,18 +2260,18 @@ Same sigma for Z, Y, X - but with 6:1 anisotropy, Z needs MORE smoothing than XY
 </tr>
 <tr>
 <td>Lipschitz violation</td>
-<td>$L_z \gg L_{xy}$ causes Euler divergence</td>
-<td>Anisotropic smoothing equalizes $L_z \approx L_{xy}$</td>
+<td><span class="arithmatex">\(L_z \gg L_{xy}\)</span> causes Euler divergence</td>
+<td>Anisotropic smoothing equalizes <span class="arithmatex">\(L_z \approx L_{xy}\)</span></td>
 </tr>
 <tr>
 <td>Ring artifacts</td>
 <td>Oscillatory Z trajectories</td>
-<td>Damped Z dynamics via increased $\sigma_z$</td>
+<td>Damped Z dynamics via increased <span class="arithmatex">\(\sigma_z\)</span></td>
 </tr>
 <tr>
 <td>XY boundary blur</td>
 <td>Isotropic smoothing over-smooths XY</td>
-<td>Anisotropic: large $\sigma_z$, small $\sigma_{xy}$</td>
+<td>Anisotropic: large <span class="arithmatex">\(\sigma_z\)</span>, small <span class="arithmatex">\(\sigma_{xy}\)</span></td>
 </tr>
 </tbody>
 </table>
@@ -2298,6 +2371,8 @@ patch, BFS will raise a clear error message with instructions.</p>
     <script>var base_url = "../..";</script>
     <script src="../../js/theme_extra.js"></script>
     <script src="../../js/theme.js"></script>
+      <script src="../../javascripts/mathjax-config.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       <script src="../../search/main.js"></script>
       <script src="../../js/version-select.js"></script>
     <script>

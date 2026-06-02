@@ -5,15 +5,16 @@
     <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/dev/plugins/spheroid_thickness_metrics/" />
       <link rel="shortcut icon" href="../../img/favicon.ico" />
-    <title>Spheroid Thickness Metrics — Column Reference - BFS2 Documentation</title>
+    <title>Spheroid Thickness Metrics - BFS2 Documentation</title>
     <link rel="stylesheet" href="../../css/theme.css" />
     <link rel="stylesheet" href="../../css/theme_extra.css" />
         <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+        <link href="../../stylesheets/extra.css" rel="stylesheet" />
         <link href="../../css/version-select.css" rel="stylesheet" />
     
       <script>
         // Current page data
-        var mkdocs_page_name = "Spheroid Thickness Metrics \u2014 Column Reference";
+        var mkdocs_page_name = "Spheroid Thickness Metrics";
         var mkdocs_page_input_path = "plugins/spheroid_thickness_metrics.md";
         var mkdocs_page_url = "/biofile-segmentation/dev/plugins/spheroid_thickness_metrics/";
       </script>
@@ -671,7 +672,7 @@
                   </li>
               </ul>
               <p class="caption"><span class="caption-text">User Guide</span></p>
-              <ul>
+              <ul class="current">
                   <li class="toctree-l1"><a class="reference internal" href="../../BFS2_Parameter_Guide/">Parameter Guide</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
@@ -928,6 +929,78 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../../PLUGINS/#architecture-overview">Architecture Overview</a>
     </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" >Plugins</a>
+    <ul class="current">
+                <li class="toctree-l2"><a class="reference internal" href="../">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../#bundled-plugins">Bundled plugins</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../#column-references">Column references</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../#writing-your-own-plugin">Writing your own plugin</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../spheroid_fluidization_metrics/">Spheroid Fluidization Metrics</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#how-to-use">How to use</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#kinematics">Kinematics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#glassy-dynamics">Glassy dynamics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#velocity-field-collective-motion">Velocity field &amp; collective motion</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#rearrangement">Rearrangement</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#vertex-shape-physics">Vertex / shape physics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#structural-packing">Structural / packing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#pipeline-metadata">Pipeline metadata</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#output-files">Output files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#worked-example-headless">Worked example (headless)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#references">References</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../spheroid_fluidization_metrics/#v31-additions-sphere-geometry-drift-modes-geodesic-metrics">v3.1 additions: sphere geometry, drift modes, geodesic metrics</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2 current"><a class="reference internal current" href="#">Spheroid Thickness Metrics</a>
+    <ul class="current">
+    <li class="toctree-l3"><a class="reference internal" href="#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#identification-context">Identification &amp; Context</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#core-geometry-volumes">Core Geometry — Volumes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#core-geometry-equivalent-sphere-diameters">Core Geometry — Equivalent-Sphere Diameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#radial-geometry-measured-diameter-ratio">Radial Geometry — Measured Diameter Ratio</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#principal-axis-diameters-ellipsoid-approximation">Principal-Axis Diameters (Ellipsoid Approximation)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#surface-normal-thickness-primary">Surface-Normal Thickness (Primary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#centroid-ray-radial-thickness-secondary">Centroid-Ray (Radial) Thickness (Secondary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#top-bottom-asymmetry">Top / Bottom Asymmetry</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#cell-based-predictions-optional">Cell-Based Predictions (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#per-cell-multilayering-classification-optional">Per-Cell Multilayering Classification (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#notes">Notes</a>
+    </li>
+    </ul>
+                </li>
     </ul>
                   </li>
               </ul>
@@ -2079,7 +2152,9 @@
         <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
   <ul class="wy-breadcrumbs">
     <li><a href="../.." class="icon icon-home" aria-label="Docs"></a></li>
-      <li class="breadcrumb-item active">Spheroid Thickness Metrics — Column Reference</li>
+          <li class="breadcrumb-item">User Guide</li>
+          <li class="breadcrumb-item">Plugins</li>
+      <li class="breadcrumb-item active">Spheroid Thickness Metrics</li>
     <li class="wy-breadcrumbs-aside">
           <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/plugins/spheroid_thickness_metrics.md">Edit on BFS</a>
     </li>
@@ -2106,23 +2181,23 @@ unless otherwise stated. Angles follow ISO spherical-coordinate convention:
 </thead>
 <tbody>
 <tr>
-<td>$V_\text{vox}$</td>
-<td>Single-voxel volume: $\Delta z \cdot \Delta y \cdot \Delta x$ (µm³)</td>
+<td><span class="arithmatex">\(V_\text{vox}\)</span></td>
+<td>Single-voxel volume: <span class="arithmatex">\(\Delta z \cdot \Delta y \cdot \Delta x\)</span> (µm³)</td>
 </tr>
 <tr>
-<td>$S$</td>
+<td><span class="arithmatex">\(S\)</span></td>
 <td>Set of shell (colony wall) voxels for one label</td>
 </tr>
 <tr>
-<td>$L$</td>
+<td><span class="arithmatex">\(L\)</span></td>
 <td>Set of lumen (interior cavity) voxels, found by <code>binary_fill_holes(S) \ S</code></td>
 </tr>
 <tr>
-<td>$F = S \cup L$</td>
+<td><span class="arithmatex">\(F = S \cup L\)</span></td>
 <td>Filled solid: shell + lumen</td>
 </tr>
 <tr>
-<td>$\bar{R}<em>\text{in}$, $\bar{R}</em>\text{out}$</td>
+<td><span class="arithmatex">\(\bar{R}_\text{in}\)</span>, <span class="arithmatex">\(\bar{R}_\text{out}\)</span></td>
 <td>Mean inner / outer radial distance from the centroid over all angular bins</td>
 </tr>
 <tr>
@@ -2130,7 +2205,7 @@ unless otherwise stated. Angles follow ISO spherical-coordinate convention:
 <td>Euclidean distance transform</td>
 </tr>
 <tr>
-<td>$N_\theta$, $N_\phi$</td>
+<td><span class="arithmatex">\(N_\theta\)</span>, <span class="arithmatex">\(N_\phi\)</span></td>
 <td>Number of polar / azimuthal bins in the spherical grid</td>
 </tr>
 </tbody>
@@ -2202,27 +2277,27 @@ unless otherwise stated. Angles follow ISO spherical-coordinate convention:
 <tr>
 <td><code>solid_volume_um3</code></td>
 <td>µm³</td>
-<td>Volume of the filled solid (shell + lumen): $V_\text{solid} = |F| \cdot V_\text{vox}$</td>
+<td>Volume of the filled solid (shell + lumen): <span class="arithmatex">\(V_\text{solid} = \|F\| \cdot V_\text{vox}\)</span></td>
 </tr>
 <tr>
 <td><code>lumen_volume_um3</code></td>
 <td>µm³</td>
-<td>Volume of the interior cavity: $V_\text{lumen} = |L| \cdot V_\text{vox}$</td>
+<td>Volume of the interior cavity: <span class="arithmatex">\(V_\text{lumen} = \|L\| \cdot V_\text{vox}\)</span></td>
 </tr>
 <tr>
 <td><code>shell_volume_um3</code></td>
 <td>µm³</td>
-<td>Volume occupied by cell material only: $V_\text{shell} = |S| \cdot V_\text{vox}$</td>
+<td>Volume occupied by cell material only: <span class="arithmatex">\(V_\text{shell} = \|S\| \cdot V_\text{vox}\)</span></td>
 </tr>
 <tr>
 <td><code>occupancy_fraction</code></td>
 <td>dimensionless</td>
-<td>Fraction of the filled solid occupied by cells: $f_\text{occ} = V_\text{shell} / V_\text{solid}$</td>
+<td>Fraction of the filled solid occupied by cells: <span class="arithmatex">\(f_\text{occ} = V_\text{shell} / V_\text{solid}\)</span></td>
 </tr>
 <tr>
 <td><code>lumen_fraction</code></td>
 <td>dimensionless</td>
-<td>Fraction of the filled solid that is lumen: $f_\text{lumen} = V_\text{lumen} / V_\text{solid}$</td>
+<td>Fraction of the filled solid that is lumen: <span class="arithmatex">\(f_\text{lumen} = V_\text{lumen} / V_\text{solid}\)</span></td>
 </tr>
 </tbody>
 </table>
@@ -2242,17 +2317,17 @@ diameter that yields the same volume.</p>
 <tr>
 <td><code>outer_eq_diam_um</code></td>
 <td>µm</td>
-<td>Equivalent-sphere diameter of the filled solid: $d_\text{outer} = 2 \left(\frac{3\,V_\text{solid}}{4\pi}\right)^{1/3}$</td>
+<td>Equivalent-sphere diameter of the filled solid: <span class="arithmatex">\(d_\text{outer} = 2 \left(\frac{3\,V_\text{solid}}{4\pi}\right)^{1/3}\)</span></td>
 </tr>
 <tr>
 <td><code>inner_eq_diam_um</code></td>
 <td>µm</td>
-<td>Equivalent-sphere diameter of the lumen: $d_\text{inner} = 2 \left(\frac{3\,V_\text{lumen}}{4\pi}\right)^{1/3}$</td>
+<td>Equivalent-sphere diameter of the lumen: <span class="arithmatex">\(d_\text{inner} = 2 \left(\frac{3\,V_\text{lumen}}{4\pi}\right)^{1/3}\)</span></td>
 </tr>
 <tr>
 <td><code>equiv_inner_outer_diam_ratio</code></td>
 <td>dimensionless</td>
-<td>Ratio of equivalent-sphere diameters: $d_\text{inner} / d_\text{outer}$. Values near 1 indicate a thin shell; near 0 indicates small or absent lumen.</td>
+<td>Ratio of equivalent-sphere diameters: <span class="arithmatex">\(d_\text{inner} / d_\text{outer}\)</span>. Values near 1 indicate a thin shell; near 0 indicates small or absent lumen.</td>
 </tr>
 </tbody>
 </table>
@@ -2270,14 +2345,14 @@ diameter that yields the same volume.</p>
 <tr>
 <td><code>measured_inner_outer_diam_ratio</code></td>
 <td>dimensionless</td>
-<td>Ratio of the mean inner to mean outer centroid-ray distance: $\bar{R}<em>\text{in} / \bar{R}</em>\text{out}$, where $\bar{R}<em>\text{in}$ and $\bar{R}</em>\text{out}$ are the angular-bin means of the min-R and max-R centroid-ray maps respectively.</td>
+<td>Ratio of the mean inner to mean outer centroid-ray distance: <span class="arithmatex">\(\bar{R}_\text{in} / \bar{R}_\text{out}\)</span>, where <span class="arithmatex">\(\bar{R}_\text{in}\)</span> and <span class="arithmatex">\(\bar{R}_\text{out}\)</span> are the angular-bin means of the min-R and max-R centroid-ray maps respectively.</td>
 </tr>
 </tbody>
 </table>
 <hr />
 <h2 id="principal-axis-diameters-ellipsoid-approximation">Principal-Axis Diameters (Ellipsoid Approximation)<a class="headerlink" href="#principal-axis-diameters-ellipsoid-approximation" title="Permanent link">&para;</a></h2>
 <p>Computed via PCA on the physical-space coordinates of voxels. The three
-axis lengths are $a_k = 2\sqrt{5\,\lambda_k}$ where $\lambda_k$ are the
+axis lengths are <span class="arithmatex">\(a_k = 2\sqrt{5\,\lambda_k}\)</span> where <span class="arithmatex">\(\lambda_k\)</span> are the
 eigenvalues of the covariance matrix, sorted in descending order.</p>
 <table>
 <thead>
@@ -2344,32 +2419,32 @@ inner-boundary voxel samples (not the binned heatmap) to avoid bin-averaging bia
 <tr>
 <td><code>thickness_mean_um</code></td>
 <td>µm</td>
-<td>$\bar{t} = \frac{1}{N}\sum_{i=1}^{N} t_i$ where $t_i$ = DT value at the $i$-th inner-boundary voxel.</td>
+<td><span class="arithmatex">\(\bar{t} = \frac{1}{N}\sum_{i=1}^{N} t_i\)</span> where <span class="arithmatex">\(t_i\)</span> = DT value at the <span class="arithmatex">\(i\)</span>-th inner-boundary voxel.</td>
 </tr>
 <tr>
 <td><code>thickness_std_um</code></td>
 <td>µm</td>
-<td>$\sigma_t = \sqrt{\frac{1}{N}\sum_{i=1}^{N}(t_i - \bar{t})^2}$</td>
+<td><span class="arithmatex">\(\sigma_t = \sqrt{\frac{1}{N}\sum_{i=1}^{N}(t_i - \bar{t})^2}\)</span></td>
 </tr>
 <tr>
 <td><code>thickness_min_um</code></td>
 <td>µm</td>
-<td>$t_\min = \min_i\, t_i$</td>
+<td><span class="arithmatex">\(t_\min = \min_i\, t_i\)</span></td>
 </tr>
 <tr>
 <td><code>thickness_max_um</code></td>
 <td>µm</td>
-<td>$t_\max = \max_i\, t_i$</td>
+<td><span class="arithmatex">\(t_\max = \max_i\, t_i\)</span></td>
 </tr>
 <tr>
 <td><code>thickness_cv</code></td>
 <td>dimensionless</td>
-<td>Coefficient of variation: $\text{CV} = \sigma_t / \bar{t}$. Higher values indicate more uneven wall thickness.</td>
+<td>Coefficient of variation: <span class="arithmatex">\(\text{CV} = \sigma_t / \bar{t}\)</span>. Higher values indicate more uneven wall thickness.</td>
 </tr>
 <tr>
 <td><code>thickness_n_inner_samples</code></td>
 <td>int</td>
-<td>Number of inner-boundary voxels ($N$) over which the above statistics were computed.</td>
+<td>Number of inner-boundary voxels (<span class="arithmatex">\(N\)</span>) over which the above statistics were computed.</td>
 </tr>
 </tbody>
 </table>
@@ -2379,7 +2454,7 @@ inner-boundary voxel samples (not the binned heatmap) to avoid bin-averaging bia
 the lumen (or shell, if no lumen). For each angular bin (θ, φ) in the
 spherical grid, the radial thickness is the difference between the
 outermost and innermost shell voxel distances along that ray:
-$t_\text{radial}(\theta,\phi) = R_\text{outer}(\theta,\phi) - R_\text{inner}(\theta,\phi)$.</p>
+<span class="arithmatex">\(t_\text{radial}(\theta,\phi) = R_\text{outer}(\theta,\phi) - R_\text{inner}(\theta,\phi)\)</span>.</p>
 <table>
 <thead>
 <tr>
@@ -2392,30 +2467,30 @@ $t_\text{radial}(\theta,\phi) = R_\text{outer}(\theta,\phi) - R_\text{inner}(\th
 <tr>
 <td><code>radial_thickness_mean_um</code></td>
 <td>µm</td>
-<td>Mean of $t_\text{radial}$ over all finite angular bins.</td>
+<td>Mean of <span class="arithmatex">\(t_\text{radial}\)</span> over all finite angular bins.</td>
 </tr>
 <tr>
 <td><code>radial_thickness_std_um</code></td>
 <td>µm</td>
-<td>Standard deviation of $t_\text{radial}$ over all finite angular bins.</td>
+<td>Standard deviation of <span class="arithmatex">\(t_\text{radial}\)</span> over all finite angular bins.</td>
 </tr>
 <tr>
 <td><code>radial_thickness_min_um</code></td>
 <td>µm</td>
-<td>Minimum of $t_\text{radial}$ over all finite angular bins.</td>
+<td>Minimum of <span class="arithmatex">\(t_\text{radial}\)</span> over all finite angular bins.</td>
 </tr>
 <tr>
 <td><code>radial_thickness_max_um</code></td>
 <td>µm</td>
-<td>Maximum of $t_\text{radial}$ over all finite angular bins.</td>
+<td>Maximum of <span class="arithmatex">\(t_\text{radial}\)</span> over all finite angular bins.</td>
 </tr>
 </tbody>
 </table>
 <hr />
 <h2 id="top-bottom-asymmetry">Top / Bottom Asymmetry<a class="headerlink" href="#top-bottom-asymmetry" title="Permanent link">&para;</a></h2>
-<p>The surface-normal thickness heatmap $T(\theta,\phi)$ is split at the
-equator ($\theta = \pi/2$). "Top" is the upper hemisphere ($\theta &lt; \pi/2$,
-towards +Z); "Bottom" is the lower hemisphere ($\theta \geq \pi/2$).</p>
+<p>The surface-normal thickness heatmap <span class="arithmatex">\(T(\theta,\phi)\)</span> is split at the
+equator (<span class="arithmatex">\(\theta = \pi/2\)</span>). "Top" is the upper hemisphere (<span class="arithmatex">\(\theta &lt; \pi/2\)</span>,
+towards +Z); "Bottom" is the lower hemisphere (<span class="arithmatex">\(\theta \geq \pi/2\)</span>).</p>
 <table>
 <thead>
 <tr>
@@ -2428,22 +2503,22 @@ towards +Z); "Bottom" is the lower hemisphere ($\theta \geq \pi/2$).</p>
 <tr>
 <td><code>top_mean_thickness_um</code></td>
 <td>µm</td>
-<td>$\bar{T}_\text{top} = \text{mean}\bigl(T(\theta,\phi) \mid \theta &lt; \pi/2\bigr)$</td>
+<td><span class="arithmatex">\(\bar{T}_\text{top} = \text{mean}\bigl(T(\theta,\phi) \mid \theta &lt; \pi/2\bigr)\)</span></td>
 </tr>
 <tr>
 <td><code>bottom_mean_thickness_um</code></td>
 <td>µm</td>
-<td>$\bar{T}_\text{bot} = \text{mean}\bigl(T(\theta,\phi) \mid \theta \geq \pi/2\bigr)$</td>
+<td><span class="arithmatex">\(\bar{T}_\text{bot} = \text{mean}\bigl(T(\theta,\phi) \mid \theta \geq \pi/2\bigr)\)</span></td>
 </tr>
 <tr>
 <td><code>top_minus_bottom_um</code></td>
 <td>µm</td>
-<td>$\Delta T = \bar{T}<em>\text{top} - \bar{T}</em>\text{bot}$. Positive when the top hemisphere is thicker.</td>
+<td><span class="arithmatex">\(\Delta T = \bar{T}_\text{top} - \bar{T}_\text{bot}\)</span>. Positive when the top hemisphere is thicker.</td>
 </tr>
 <tr>
 <td><code>top_div_bottom</code></td>
 <td>dimensionless</td>
-<td>$\bar{T}<em>\text{top} / \bar{T}</em>\text{bot}$. Values &gt; 1 indicate a top-heavy asymmetry.</td>
+<td><span class="arithmatex">\(\bar{T}_\text{top} / \bar{T}_\text{bot}\)</span>. Values &gt; 1 indicate a top-heavy asymmetry.</td>
 </tr>
 </tbody>
 </table>
@@ -2452,9 +2527,9 @@ towards +Z); "Bottom" is the lower hemisphere ($\theta \geq \pi/2$).</p>
 <p>When a features CSV is provided (or auto-detected), these columns use
 the cell count and mean cell volume to predict the inner diameter from
 a volume-conservation constraint.</p>
-<p>The prediction assumes the shell volume equals $N \cdot \bar{V}_\text{cell}$:</p>
-<p>$$R_\text{in,pred} = \left( R_\text{out}^3 - \frac{3\,N\,\bar{V}_\text{cell}}{4\pi} \right)^{1/3}$$</p>
-<p>where $R_\text{out} = d_\text{outer}/2$ and the term under the cube root
+<p>The prediction assumes the shell volume equals <span class="arithmatex">\(N \cdot \bar{V}_\text{cell}\)</span>:</p>
+<div class="arithmatex">\[R_\text{in,pred} = \left( R_\text{out}^3 - \frac{3\,N\,\bar{V}_\text{cell}}{4\pi} \right)^{1/3}\]</div>
+<p>where <span class="arithmatex">\(R_\text{out} = d_\text{outer}/2\)</span> and the term under the cube root
 is clamped to zero if the predicted cell volume exceeds the solid volume.</p>
 <table>
 <thead>
@@ -2468,22 +2543,22 @@ is clamped to zero if the predicted cell volume exceeds the solid volume.</p>
 <tr>
 <td><code>cells_csv_N_cells</code></td>
 <td>count</td>
-<td>$N$ — number of cells for this colony from the features CSV. NaN if unavailable.</td>
+<td><span class="arithmatex">\(N\)</span> — number of cells for this colony from the features CSV. NaN if unavailable.</td>
 </tr>
 <tr>
 <td><code>cells_csv_mean_cell_vol_um3</code></td>
 <td>µm³</td>
-<td>$\bar{V}_\text{cell}$ — mean cell volume from the features CSV. NaN if unavailable.</td>
+<td><span class="arithmatex">\(\bar{V}_\text{cell}\)</span> — mean cell volume from the features CSV. NaN if unavailable.</td>
 </tr>
 <tr>
 <td><code>pred_inner_diam_um_from_cells</code></td>
 <td>µm</td>
-<td>$d_\text{in,pred} = 2\,R_\text{in,pred}$ — predicted inner diameter from cell-volume conservation.</td>
+<td><span class="arithmatex">\(d_\text{in,pred} = 2\,R_\text{in,pred}\)</span> — predicted inner diameter from cell-volume conservation.</td>
 </tr>
 <tr>
 <td><code>pred_vs_meas_inner_diam_resid_um</code></td>
 <td>µm</td>
-<td>Residual: $d_\text{in,meas} - d_\text{in,pred}$. Positive means the measured lumen is larger than predicted (cells are packing less densely than assumed).</td>
+<td>Residual: <span class="arithmatex">\(d_\text{in,meas} - d_\text{in,pred}\)</span>. Positive means the measured lumen is larger than predicted (cells are packing less densely than assumed).</td>
 </tr>
 </tbody>
 </table>
@@ -2532,12 +2607,12 @@ voxels in a band to count as "touching" that surface.</p>
 <tr>
 <td><code>stratification_index</code></td>
 <td>dimensionless</td>
-<td>$\text{SI} = 1 - f_\text{both}$. 0 = perfect monolayer; 1 = no cells span both surfaces.</td>
+<td><span class="arithmatex">\(\text{SI} = 1 - f_\text{both}\)</span>. 0 = perfect monolayer; 1 = no cells span both surfaces.</td>
 </tr>
 <tr>
 <td><code>multilayering_index</code></td>
 <td>dimensionless</td>
-<td>$\text{MI} = f_\text{neither}$. The fraction of cells with no surface contact — the unambiguous multilayering signal.</td>
+<td><span class="arithmatex">\(\text{MI} = f_\text{neither}\)</span>. The fraction of cells with no surface contact — the unambiguous multilayering signal.</td>
 </tr>
 </tbody>
 </table>
@@ -2595,6 +2670,10 @@ each cell is painted with its interface class label:</p>
               
             </div>
           </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../spheroid_fluidization_metrics/" class="btn btn-neutral float-left" title="Spheroid Fluidization Metrics"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../../testing/" class="btn btn-neutral float-right" title="Overview">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
 
   <hr/>
 
@@ -2621,6 +2700,10 @@ each cell is painted with its interface class label:</p>
         </span>
     
     
+      <span><a href="../spheroid_fluidization_metrics/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../../testing/" style="color: #fcfcfc">Next &raquo;</a></span>
     
   </span>
 </div>
@@ -2628,6 +2711,8 @@ each cell is painted with its interface class label:</p>
     <script>var base_url = "../..";</script>
     <script src="../../js/theme_extra.js"></script>
     <script src="../../js/theme.js"></script>
+      <script src="../../javascripts/mathjax-config.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
       <script src="../../search/main.js"></script>
       <script src="../../js/version-select.js"></script>
     <script>

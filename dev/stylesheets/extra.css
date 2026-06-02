@@ -1,0 +1,38 @@
+/* Widen the readthedocs theme content column to match the workflow pages. */
+.wy-nav-content {
+  max-width: none;
+  padding: 1.618em 3.236em;
+}
+
+.wy-nav-content-wrap {
+  margin-left: 300px;
+  background: #fcfcfc;
+}
+
+@media screen and (max-width: 768px) {
+  .wy-nav-content-wrap {
+    margin-left: 0;
+  }
+  .wy-nav-content {
+    padding: 1.618em 1em;
+  }
+}
+
+/* MathJax: inherit surrounding text color and avoid horizontal overflow on
+   long display equations. */
+mjx-container {
+  color: inherit;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+mjx-container[display="true"] {
+  margin: 1em 0;
+}
+
+/* Prevent arithmatex inline math from breaking table cell layout. */
+.wy-table-responsive table td mjx-container,
+.wy-table-responsive table th mjx-container {
+  white-space: nowrap;
+}
