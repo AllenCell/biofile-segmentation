@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>40x 3D spinning-disk confocal — segmentation and tracking</span>
-      <span class="version">v2.10.0</span>
+      <span class="version">v2.13.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · confocal · 3d+t</div>
@@ -79,12 +79,13 @@
 <li><strong>Save Parameters</strong> and run the full timecourse via <code>bfs batch</code>.</li>
 </ol>
 <h2 id="cli-alternative">CLI alternative</h2>
-<pre class="highlight"><code class="language-bash">bfs batch \
-  docs/workflows/training/configs/40x-spinning-disk-seg-track.csv \
-  /path/to/project/paths_csv/file_list.csv \
-  --output-dir /path/to/project \
-  --stages preprocess,segment,features,track \
-  --gpu</code></pre>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>docs/workflows/training/configs/40x-spinning-disk-seg-track.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/file_list.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--output-dir<span class="w"> </span>/path/to/project<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--gpu
+</code></pre></div>
 <h2 id="verification-checklist">Verification checklist</h2>
 <ul>
 <li>[ ] Mask volume per timepoint exists under <code>segmented/Raw_Crop_3d_flows/</code> and opens in napari.</li>

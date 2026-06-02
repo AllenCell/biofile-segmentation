@@ -146,7 +146,7 @@ class LabelClassifier:
             logger.info("Using sklearn CPU backend for classification")
             self._init_sklearn()
         else:
-            raise ImportError("No classification backend available. Install cuml-cu12 (GPU) or scikit-learn (CPU).")
+            raise ImportError("No classification backend available. Install cuml-cu13 (GPU) or scikit-learn (CPU).")
 
     def _init_cuml(self):
         """Initialize cuML GPU model."""

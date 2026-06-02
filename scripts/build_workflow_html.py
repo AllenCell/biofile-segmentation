@@ -297,6 +297,15 @@ def git_changelog(file_path: Path, limit: int = 20) -> list[dict]:
                 "log",
                 f"-{limit}",
                 "--follow",
+                # Pin the short SHA length so `%h` is stable across
+                # environments. Without this, git's `core.abbrev = auto`
+                # picks a length based on local repo state (typically 7
+                # on small repos, 8+ on larger ones) — the GitHub Actions
+                # checkout produced 8-char SHAs while local dev produced
+                # 7, so the embedded last-commit hash in the rendered
+                # HTML drifted between environments and the CI verify
+                # check failed.
+                "--abbrev=7",
                 "--pretty=format:%h|%H|%aI|%s",
                 "--",
                 str(rel),

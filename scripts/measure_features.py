@@ -69,8 +69,8 @@ Examples
 Install
 -------
   uv pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff tqdm psutil
-  # GPU (pick a build matching your CUDA):
-  pip install cupy-cuda12x
+  # GPU (CUDA 13.x — driver R570+ required):
+  pip install cupy-cuda13x>=14.0.0
 
 Example:
 

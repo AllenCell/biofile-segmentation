@@ -486,7 +486,7 @@ def generate_requirements_gpu(opt: dict) -> str:
         "",
         "# GPU-accelerated machine learning (RAPIDS cuML)",
         "--extra-index-url https://pypi.nvidia.com",
-        "cuml-cu12>=24.10.0",
+        "cuml-cu13>=25.10.0",
         "",
         "# Note: PyTorch with CUDA 13.x should be installed via pip:",
         "#   pip3 install torch torchvision --index-url https://download.pytorch.org/whl/cu132",

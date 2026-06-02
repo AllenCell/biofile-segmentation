@@ -170,7 +170,7 @@ For production, run behind nginx or a similar reverse proxy and replace the in-m
 
 ```bash
 curl -s http://localhost:8000/health
-# {"status": "healthy", "version": "2.10.0"}
+# {"status": "healthy", "version": "2.13.0"}
 ```
 
 ### Submit a segmentation job

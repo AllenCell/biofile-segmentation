@@ -57,7 +57,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
       - name: Cache pip
         uses: actions/cache@v5
@@ -70,10 +70,13 @@ jobs:
       - name: Install build deps
         # The full requirements-docs.txt pulls in weasyprint and
         # mkdocs-with-pdf, which need system libraries and aren't required
-        # by scripts/build_workflow_html.py. Install only the four packages
-        # the build script actually imports, at the version floors declared
-        # in pyproject.toml docs extras.
-        run: pip install "Markdown>=3.4" "Jinja2>=3.1" "PyYAML>=6.0" "pymdown-extensions>=10.21"
+        # by scripts/build_workflow_html.py. Install only what the build
+        # script needs, at the version floors declared in pyproject.toml
+        # docs extras. Pygments is a soft-dep of pymdown-extensions used
+        # for fenced-code highlighting; omitting it makes pymdown fall
+        # back to plain `<pre class="highlight">` output, which drifts
+        # from locally-generated HTML and makes --check fail.
+        run: pip install "Markdown>=3.4" "Jinja2>=3.1" "PyYAML>=6.0" "pymdown-extensions>=10.21" "Pygments>=2.20"
 
       - name: Verify HTML matches MD
         run: python scripts/build_workflow_html.py --check
@@ -96,7 +99,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
       - name: Cache pip
         uses: actions/cache@v5
@@ -108,7 +111,7 @@ jobs:
 
       - name: Install build deps
         # See note in the verify job — keep this in sync with that step.
-        run: pip install "Markdown>=3.4" "Jinja2>=3.1" "PyYAML>=6.0" "pymdown-extensions>=10.21"
+        run: pip install "Markdown>=3.4" "Jinja2>=3.1" "PyYAML>=6.0" "pymdown-extensions>=10.21" "Pygments>=2.20"
 
       - name: Regenerate HTML and commit drift
         run: |
