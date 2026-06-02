@@ -5,6 +5,28 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.14.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.14.0...v2.14.1) (2026-05-20)
+
+
+### Fixed
+
+* **ci:** serialize gh-pages pushes between docs.yml and build-versioned-docs ([#294](https://github.com/AllenCell/biofile-segmentation/issues/294)) ([0e3a221](https://github.com/AllenCell/biofile-segmentation/commit/0e3a2215c90c05b33f93390caa739d85513487a1))
+* **features:** validate pre-set CUPY_CACHE_DIR before honoring it ([#298](https://github.com/AllenCell/biofile-segmentation/issues/298)) ([3efc20e](https://github.com/AllenCell/biofile-segmentation/commit/3efc20ebfcc521dee10f4ab162d1d68335663136))
+* improve path entry field UX with better layout and scrolling ([#296](https://github.com/AllenCell/biofile-segmentation/issues/296)) ([4ddd23d](https://github.com/AllenCell/biofile-segmentation/commit/4ddd23df66305c606337c6cb6274c35490ac3238))
+
+
+### Changed
+
+* extract Windows long-path helper to path_utils module ([#299](https://github.com/AllenCell/biofile-segmentation/issues/299)) ([45c2d46](https://github.com/AllenCell/biofile-segmentation/commit/45c2d467aa66b2fc0ead58862b816366ddc57178))
+
+
+### Documentation
+
+* add plugins index, unpin latest alias from dev, fix versioned-docs install ([#297](https://github.com/AllenCell/biofile-segmentation/issues/297)) ([0627818](https://github.com/AllenCell/biofile-segmentation/commit/06278187bda1f6d38277f9026116676e89e43077))
+* add plugins stage to canonical pipeline enumerations ([#292](https://github.com/AllenCell/biofile-segmentation/issues/292)) ([d613ec5](https://github.com/AllenCell/biofile-segmentation/commit/d613ec5ecd0841144c474071623db55930cc5f3e))
+* render LaTeX math via MathJax and widen content column ([#295](https://github.com/AllenCell/biofile-segmentation/issues/295)) ([a2ba8c1](https://github.com/AllenCell/biofile-segmentation/commit/a2ba8c16ca0fe38f27b6d83afb3c4c4f58699a8b))
+* **workflows:** regenerate HTML [skip ci] ([7eaf5ca](https://github.com/AllenCell/biofile-segmentation/commit/7eaf5caa10b7322402193c5918a266c46e4ab523))
+
 ## [2.14.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.13.0...v2.14.0) (2026-05-19)
 
 
