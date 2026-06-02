@@ -128,13 +128,13 @@ track_gap_closing,True,track,Enable gap closing
 track_max_gap,3,track,Maximum gap length
 track_gap_frames,2,track,Max frames to skip when linking
 track_anisotropy,True,track,Enable anisotropy correction
-track_size_weight,0.0,track,Weight for size similarity in cost function
+track_size_weight,0.3,track,Weight for size similarity in cost function
 track_motion_weight,0.0,track,Weight for motion prediction in cost function
-track_global_window,5,track,Global tracking window size
-track_max_jump_factor,1.8,track,Max jump multiplier for search radius
-track_max_z_step,10,track,Max Z movement per frame (µm). Converted to voxels using voxel_z_um.
-track_dist_weight_in_cost,0.03,track,Distance weight in cost function
-track_min_overlap_fraction,0.05,track,Minimum overlap fraction for linking
+track_global_window,6,track,Global tracking window size
+track_max_jump_factor,1.5,track,Max jump multiplier for search radius
+track_max_z_step,5.0,track,Max Z movement per frame (µm). Converted to voxels using voxel_z_um.
+track_dist_weight_in_cost,0.10,track,Distance weight in cost function
+track_min_overlap_fraction,0.03,track,Minimum overlap fraction for linking
 track_split_on_outlier_step,True,track,Split tracks on outlier steps
 track_outlier_k_sigma,3.0,track,Outlier detection threshold (sigma)
 track_allow_division,True,track,Enable tracking of dividing cells

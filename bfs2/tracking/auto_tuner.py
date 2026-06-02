@@ -284,6 +284,32 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
             "track_dist_weight_in_cost": 0.03,
         },
     },
+    "lattice": {
+        "description": "Lattice lightsheet 3D, ~5-min interval, isotropic-after-deskew, oversampled Z (voxel_z ~0.14 um)",
+        "settings": {
+            "track_max_jump_factor": 1.5,
+            "track_dist_weight_in_cost": 0.10,
+            "track_max_z_step": 5.0,
+            "track_size_weight": 0.3,
+            "track_global_window": 6,
+            "track_min_overlap_fraction": 0.03,
+            "track_split_on_outlier_step": True,
+            "track_outlier_k_sigma": 3.0,
+        },
+    },
+    "spinning_disk": {
+        "description": "Spinning-disk confocal 3D, thicker Z slices, typical 2-5 min interval",
+        "settings": {
+            "track_max_jump_factor": 1.8,
+            "track_dist_weight_in_cost": 0.05,
+            "track_max_z_step": 3.0,
+            "track_size_weight": 0.5,
+            "track_global_window": 5,
+            "track_min_overlap_fraction": 0.05,
+            "track_split_on_outlier_step": True,
+            "track_outlier_k_sigma": 3.0,
+        },
+    },
 }
 
 
