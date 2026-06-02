@@ -41,18 +41,35 @@ def _ensure_cupy_cache_dir() -> None:
     We set ``CUPY_CACHE_DIR`` to ``~/.cache/bfs2/cupy_kernels`` before any
     CuPy import so the first JIT compile lands somewhere reliably writable.
     Honors a pre-existing ``CUPY_CACHE_DIR`` so users can still override.
+
+    Falls back to ``tempfile.gettempdir() / bfs2 / cupy_kernels`` when the
+    home path is unusable. We can't just leave ``CUPY_CACHE_DIR`` unset on
+    failure: CuPy's own default is ``~/.cupy/kernel_cache``, so a broken home
+    directory (e.g. ``USERPROFILE`` literally set to ``$env:USERPROFILE`` —
+    WinError 267 ``The directory name is invalid``) breaks both paths and the
+    error surfaces inside whatever GPU code first JIT-compiles a kernel.
     """
     if os.environ.get("CUPY_CACHE_DIR"):
         return
+
+    candidates: list[Path] = []
     try:
-        cache_dir = Path.home() / ".cache" / "bfs2" / "cupy_kernels"
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        os.environ["CUPY_CACHE_DIR"] = str(cache_dir)
-    except (OSError, RuntimeError):
-        # Home unwritable / undeterminable / sandboxed FS — fall back to CuPy
-        # default and let the kernel-compile error surface where it normally
-        # would. RuntimeError covers Path.home() failing to resolve $HOME.
+        candidates.append(Path.home() / ".cache" / "bfs2" / "cupy_kernels")
+    except RuntimeError:
+        # Path.home() raises when $HOME cannot be resolved — skip to fallback.
         pass
+
+    import tempfile
+
+    candidates.append(Path(tempfile.gettempdir()) / "bfs2" / "cupy_kernels")
+
+    for cache_dir in candidates:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            continue
+        os.environ["CUPY_CACHE_DIR"] = str(cache_dir)
+        return
 
 
 _ensure_cupy_cache_dir()
