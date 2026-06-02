@@ -2,12 +2,17 @@
 """Sync dependency files from pyproject.toml (the single source of truth).
 
 Regenerates:
-  - install/environments/environment-bfs2.yml       (CPU conda env)
-  - install/environments/environment-bfs2-gpu.yml    (GPU conda env)
-  - install/environments/environment-cp3.yml         (CP3 denoising env)
+  - install/environments/environment-bfs2.yml          (CPU conda env)
+  - install/environments/environment-bfs2-gpu.yml      (GPU conda env, cu132 default)
+  - install/environments/environment-bfs2-gpu-cu130.yml (GPU conda env, cu130 fallback)
+  - install/environments/environment-cp3.yml           (CP3 denoising env)
   - requirements-dev.txt   (from [project.optional-dependencies.dev])
   - requirements-docs.txt  (from [project.optional-dependencies.docs])
   - requirements-gpu.txt   (from [project.optional-dependencies.gpu])
+
+PyTorch is installed via pip inside each conda env (not via conda), pulling from
+download.pytorch.org wheel indices. PyTorch upstream stopped publishing conda
+packages after 2.5.1; pip-inside-conda is the supported path for torch>=2.6.
 
 NOT regenerated (manually curated):
   - requirements.txt      — pinned lockfile from pip freeze
@@ -81,7 +86,6 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
     name: bfs2
     channels:
       - conda-forge
-      - pytorch
       - defaults
 
     dependencies:
@@ -96,11 +100,6 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
       - scikit-learn{core.get("scikit-learn", "")}
       - matplotlib>=3.10
 
-      # PyTorch (CPU version for Cellpose 4)
-      - pytorch{torch_ver}
-      - torchvision{torchvision_ver}
-      - cpuonly
-
       # Image I/O
       - tifffile{core.get("tifffile", "")}
       - imagecodecs{core.get("imagecodecs", "")}
@@ -111,10 +110,6 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
       - xarray{core.get("xarray", "")}
       - zarr{core.get("zarr", "")}
       - numcodecs>=0.16
-
-      # Visualization
-      - napari{core.get("napari", "")}
-      - pyqt{core.get("pyqt6", "")}
 
       # Utilities
       - tqdm{core.get("tqdm", "")}
@@ -127,6 +122,18 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
       # Pip dependencies
       - pip
       - pip:
+          # PyTorch (CPU build — installed via pip because torch>=2.6 is no
+          # longer published to conda channels)
+          - --extra-index-url https://download.pytorch.org/whl/cpu
+          - torch{torch_ver}
+          - torchvision{torchvision_ver}
+
+          # Napari + PyQt6 — installed via pip because conda-forge's napari
+          # feedstock pins pyqt<6.0 (napari-base 0.7.0 pyhc364b38_1 metadata),
+          # making conda-side pyqt>=6.10 unsatisfiable.
+          - napari{core.get("napari", "")}
+          - PyQt6{core.get("pyqt6", "")}
+
           # Cellpose 4 (for segmentation)
           - cellpose{core.get("cellpose", "")}
 
@@ -179,9 +186,37 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
     return lines
 
 
-def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
-    """Generate GPU-accelerated conda environment YAML."""
-    gpu_deps = deps_dict(opt.get("gpu", []))
+_GPU_CUDA_VARIANTS = {
+    "cu132": {
+        "cuda_tag": "cu132",
+        "env_name": "bfs2-gpu",
+        "dep_group": "gpu",
+        "driver_blurb": "CUDA 13.2 — needs NVIDIA driver R580+",
+        "extra_note": "",
+    },
+    "cu130": {
+        "cuda_tag": "cu130",
+        "env_name": "bfs2-gpu-cu130",
+        "dep_group": "gpu-cu130",
+        "driver_blurb": "CUDA 13.0 fallback for NVIDIA driver R570–R579",
+        "extra_note": (
+            "Torch is one minor behind the cu132 default because PyTorch "
+            "upstream does not ship cp313 wheels for torch 2.12+cu130."
+        ),
+    },
+}
+
+
+def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132") -> str:
+    """Generate GPU-accelerated conda environment YAML for the given CUDA variant."""
+    cfg = _GPU_CUDA_VARIANTS[variant]
+    cuda_tag = cfg["cuda_tag"]
+    env_name = cfg["env_name"]
+    dep_group = cfg["dep_group"]
+    driver_blurb = cfg["driver_blurb"]
+    extra_note = cfg["extra_note"]
+
+    gpu_deps = deps_dict(opt.get(dep_group, []))
     feat_deps = deps_dict(opt.get("features", []))
 
     torch_ver = gpu_deps.get("torch", ">=2.11")
@@ -189,19 +224,23 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
     cupy_ver = gpu_deps.get("cupy-cuda13x", "==14.0.1")
     nvcomp_ver = gpu_deps.get("nvidia-nvcomp-cu13", ">=5.1")
 
+    yaml_filename = f"environment-{env_name}.yml"
+
+    # Indent each note line to match the surrounding f-string block so
+    # textwrap.dedent below still finds a common 4-space prefix.
+    extra_note_block = f"    # Note: {extra_note}\n    #\n" if extra_note else ""
+
     lines = textwrap.dedent(f"""\
-    # BFS2 Main Environment (GPU-accelerated)
+    # BFS2 Main Environment (GPU-accelerated, {driver_blurb})
     # AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
     # Do not edit manually — run: python scripts/sync_deps.py
     #
-    # Install with: conda env create -f install/environments/environment-bfs2-gpu.yml
-    # Activate with: conda activate bfs2-gpu
+{extra_note_block}    # Install with: conda env create -f install/environments/{yaml_filename}
+    # Activate with: conda activate {env_name}
 
-    name: bfs2-gpu
+    name: {env_name}
     channels:
       - conda-forge
-      - pytorch
-      - nvidia
       - defaults
 
     dependencies:
@@ -216,11 +255,6 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
       - scikit-learn{core.get("scikit-learn", "")}
       - matplotlib>=3.10
 
-      # PyTorch (GPU version with CUDA 13.2 — needs NVIDIA driver R580+)
-      - pytorch{torch_ver}
-      - torchvision{torchvision_ver}
-      - pytorch-cuda=13.2
-
       # Image I/O
       - tifffile{core.get("tifffile", "")}
       - imagecodecs{core.get("imagecodecs", "")}
@@ -231,10 +265,6 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
       - xarray{core.get("xarray", "")}
       - zarr{core.get("zarr", "")}
       - numcodecs>=0.16
-
-      # Visualization
-      - napari{core.get("napari", "")}
-      - pyqt{core.get("pyqt6", "")}
 
       # Utilities
       - tqdm{core.get("tqdm", "")}
@@ -247,6 +277,18 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
       # Pip dependencies
       - pip
       - pip:
+          # PyTorch GPU build ({driver_blurb}) — installed via pip because
+          # torch>=2.6 is no longer published to conda channels
+          - --extra-index-url https://download.pytorch.org/whl/{cuda_tag}
+          - torch{torch_ver}
+          - torchvision{torchvision_ver}
+
+          # Napari + PyQt6 — installed via pip because conda-forge's napari
+          # feedstock pins pyqt<6.0 (napari-base 0.7.0 pyhc364b38_1 metadata),
+          # making conda-side pyqt>=6.10 unsatisfiable.
+          - napari{core.get("napari", "")}
+          - PyQt6{core.get("pyqt6", "")}
+
           # GPU acceleration
           - cupy-cuda13x{cupy_ver}
           - nvidia-nvcomp-cu13{nvcomp_ver}
@@ -302,7 +344,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
 
     # GPU Requirements:
     # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-    # - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)
+    # - {driver_blurb}
     # - At least 6GB VRAM recommended for typical datasets
     # - For large 3D volumes, 8GB+ VRAM recommended
     """)
@@ -310,7 +352,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict) -> str:
 
 
 def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
-    """Generate Cellpose 3 denoising conda environment YAML."""
+    """Generate Cellpose 3 denoising conda environment YAML (cu132 default)."""
     gpu_deps = deps_dict(opt.get("gpu", []))
     torch_ver = gpu_deps.get("torch", ">=2.11")
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
@@ -326,8 +368,6 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
     name: bfs2-cp3
     channels:
       - conda-forge
-      - pytorch
-      - nvidia
       - defaults
 
     dependencies:
@@ -339,11 +379,6 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
       - scipy{core.get("scipy", "")}
       - scikit-image{core.get("scikit-image", "")}
 
-      # PyTorch (required for Cellpose 3 denoising; matches main env's CUDA 13.2)
-      - pytorch{torch_ver}
-      - torchvision{torchvision_ver}
-      - pytorch-cuda=13.2
-
       # Image I/O (minimal set for denoising)
       - tifffile{core.get("tifffile", "")}
 
@@ -354,6 +389,12 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
       # Pip dependencies
       - pip
       - pip:
+          # PyTorch GPU build (CUDA 13.2, matches main env) — installed via pip
+          # because torch>=2.6 is no longer published to conda channels
+          - --extra-index-url https://download.pytorch.org/whl/cu132
+          - torch{torch_ver}
+          - torchvision{torchvision_ver}
+
           # Cellpose 3 (pinned to 3.x to avoid conflicts with CP4)
           - cellpose>=3.1,<4.0
 
@@ -535,7 +576,8 @@ def main():
     # Generate conda environment YAMLs
     files = {
         ENV_DIR / "environment-bfs2.yml": generate_env_bfs2_cpu(core, opt_deps),
-        ENV_DIR / "environment-bfs2-gpu.yml": generate_env_bfs2_gpu(core, opt_deps),
+        ENV_DIR / "environment-bfs2-gpu.yml": generate_env_bfs2_gpu(core, opt_deps, "cu132"),
+        ENV_DIR / "environment-bfs2-gpu-cu130.yml": generate_env_bfs2_gpu(core, opt_deps, "cu130"),
         ENV_DIR / "environment-cp3.yml": generate_env_cp3(core, opt_deps),
         REQ_DIR / "requirements-dev.txt": generate_requirements_dev(opt_deps),
         REQ_DIR / "requirements-docs.txt": generate_requirements_docs(opt_deps),

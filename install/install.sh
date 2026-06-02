@@ -697,16 +697,27 @@ if [ "$INSTALL_CP3" = true ]; then
     # reports an older driver, fall back to cu130 (R570+).
     if [ "$INSTALL_GPU" = true ]; then
         echo -e "${BLUE}  Installing PyTorch with CUDA for CP3...${NC}"
+        # cu132 has torch==2.12.0+cu132 for cp313; cu130 only goes up to
+        # torch==2.11.0+cu130 for cp313 (NVIDIA/PyTorch stopped backporting
+        # newer torch to CUDA 13.0 once 13.2 shipped). Drivers < R570 don't
+        # support CUDA 13.x at all — hard-stop those rather than route to a
+        # cu130 wheel that won't run.
         TORCH_INDEX="https://download.pytorch.org/whl/cu132"
+        TORCH_SPEC="torch==2.12.0 torchvision==0.27.0"
         if command -v nvidia-smi >/dev/null 2>&1; then
             DRIVER_VER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1)
             DRIVER_MAJOR=${DRIVER_VER%%.*}
-            if [ -n "$DRIVER_MAJOR" ] && [ "$DRIVER_MAJOR" -lt 580 ] 2>/dev/null; then
-                echo -e "${BLUE}    Driver ${DRIVER_VER} < R580 — using cu130 fallback for CP3${NC}"
+            if [ -n "$DRIVER_MAJOR" ] && [ "$DRIVER_MAJOR" -lt 570 ] 2>/dev/null; then
+                echo -e "${RED}    Driver ${DRIVER_VER} < R570 — CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer.${NC}"
+                exit 1
+            elif [ -n "$DRIVER_MAJOR" ] && [ "$DRIVER_MAJOR" -lt 580 ] 2>/dev/null; then
+                echo -e "${BLUE}    Driver ${DRIVER_VER} < R580 — using cu130 fallback for CP3 (torch 2.11.0)${NC}"
                 TORCH_INDEX="https://download.pytorch.org/whl/cu130"
+                TORCH_SPEC="torch==2.11.0 torchvision==0.26.0"
             fi
         fi
-        uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 --index-url "$TORCH_INDEX"
+        # shellcheck disable=SC2086  # TORCH_SPEC is intentionally word-split
+        uv pip install --python .venv-cp3 $TORCH_SPEC --index-url "$TORCH_INDEX"
     else
         echo -e "${BLUE}  Installing PyTorch CPU-only for CP3...${NC}"
         uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0

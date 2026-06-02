@@ -156,8 +156,14 @@ SAMPLE_CORE = {
 SAMPLE_OPT = {
     "gpu": [
         "cupy-cuda13x>=14.0",
-        "torch>=2.11",
-        "torchvision>=0.26",
+        "torch==2.12.0",
+        "torchvision==0.27.0",
+        "nvidia-nvcomp-cu13>=5.1",
+    ],
+    "gpu-cu130": [
+        "cupy-cuda13x>=14.0",
+        "torch==2.11.0",
+        "torchvision==0.26.0",
         "nvidia-nvcomp-cu13>=5.1",
     ],
     "features": ["centrosome>=1.3", "mahotas>=1.4"],
@@ -191,7 +197,10 @@ class TestGenerators:
         data = yaml.safe_load(output)
         assert data["name"] == "bfs2"
         assert "conda-forge" in data["channels"]
-        assert any("cpuonly" in str(d) for d in data["dependencies"])
+        # Torch is installed via pip from the CPU wheel index, not via the
+        # conda `cpuonly` metapackage — see scripts/sync_deps.py for why.
+        assert "https://download.pytorch.org/whl/cpu" in output
+        assert "torch>=2.11" in output or "torch==" in output
 
     @pytest.mark.unit
     def test_cpu_env_has_cellpose_version(self):
@@ -205,7 +214,24 @@ class TestGenerators:
         output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
         data = yaml.safe_load(output)
         assert data["name"] == "bfs2-gpu"
-        assert "nvidia" in data["channels"]
+        # Torch is installed via pip from the cu132 wheel index; the conda
+        # channel list no longer needs `nvidia` or `pytorch`.
+        assert "https://download.pytorch.org/whl/cu132" in output
+
+    @pytest.mark.unit
+    def test_gpu_cu130_env_uses_cu130_index_and_pinned_torch(self):
+        import yaml
+
+        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT, variant="cu130")
+        data = yaml.safe_load(output)
+        assert data["name"] == "bfs2-gpu-cu130"
+        # Upstream cp313 wheels for torch 2.12+cu130 do not exist; the fallback
+        # YAML must use the cu130 wheel index and pin the exact torch / vision
+        # versions from SAMPLE_OPT's gpu-cu130 group. A loose >= match would
+        # silently re-accept an unsupported torch 2.12+cu130 combination.
+        assert "https://download.pytorch.org/whl/cu130" in output
+        assert "torch==2.11.0" in output
+        assert "torchvision==0.26.0" in output
 
     @pytest.mark.unit
     def test_gpu_env_has_nvcomp(self):
