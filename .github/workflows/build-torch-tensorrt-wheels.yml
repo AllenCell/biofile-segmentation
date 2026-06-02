@@ -120,7 +120,7 @@ jobs:
             git curl ca-certificates build-essential cmake ninja-build \
             unzip xz-utils patchelf libssl-dev pkg-config
 
-      - name: Redirect Bazel cache + uv cache onto the /mnt disk
+      - name: Redirect Bazel cache onto the /mnt disk
         run: |
           set -eux
           df -h / /mnt || true
@@ -135,13 +135,27 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@v4
         with:
-          # CRITICAL: setup-uv sets UV_CACHE_DIR (via GITHUB_ENV) to a path on
-          # the cramped root disk when caching is enabled, which OVERRIDES the
-          # job-level UV_CACHE_DIR=/mnt/uvcache. That made uv cache ~2.5GB of
-          # unpacked CUDA wheels on the 14GB root disk and fill it (the build
-          # then died on a trivial `echo >> $GITHUB_ENV` with an I/O error).
-          # Disable it so our /mnt cache dir takes effect.
           enable-cache: false
+
+      - name: Force uv cache onto /mnt (override setup-uv)
+        run: |
+          set -eux
+          # setup-uv ALWAYS exports UV_CACHE_DIR=$RUNNER_TEMP/setup-uv-cache (on
+          # the cramped ~14GB root disk) to $GITHUB_ENV — even with
+          # enable-cache:false — and because that write happens AFTER the
+          # job-level env:, it overrode our UV_CACHE_DIR=/mnt/uvcache. uv then
+          # unpacked ~2.5GB of CUDA wheels onto root and filled it (the build
+          # died on the next `echo >> $GITHUB_ENV` with an I/O error).
+          # Re-export here, AFTER setup-uv, so we are the last writer and win.
+          mkdir -p /mnt/uvcache
+          echo "UV_CACHE_DIR=/mnt/uvcache" >> "$GITHUB_ENV"
+          # Belt-and-suspenders: also symlink setup-uv's default cache path onto
+          # /mnt in case anything reads it directly rather than via the env var.
+          rm -rf "$RUNNER_TEMP/setup-uv-cache"
+          ln -sfn /mnt/uvcache "$RUNNER_TEMP/setup-uv-cache"
+          # ($GITHUB_ENV only affects later steps, so export inline to verify now.)
+          export UV_CACHE_DIR=/mnt/uvcache
+          test "$(uv cache dir)" = "/mnt/uvcache"
 
       - name: Install Python ${{ matrix.abi }}
         run: |
