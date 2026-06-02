@@ -89,7 +89,10 @@ jobs:
         run: |
           set -euxo pipefail
           uv python install "${{ matrix.uvpy }}"
-          echo "PY=$(uv python find ${{ matrix.uvpy }})" >> "$GITHUB_ENV"
+          # The uv-managed standalone Python is externally-managed (PEP 668), so
+          # `python -m pip` is refused — build inside a uv venv and use `uv pip`.
+          uv venv --python "${{ matrix.uvpy }}" "$RUNNER_TEMP/bvenv"
+          echo "PY=$RUNNER_TEMP/bvenv/bin/python" >> "$GITHUB_ENV"
 
       - name: bazelisk -> bazel 8.4.2 (pinned by .bazelversion)
         run: |
@@ -104,10 +107,10 @@ jobs:
         run: |
           set -euxo pipefail
           cd "$GITHUB_WORKSPACE/tt"
-          "$PY" -m pip install -U pip "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
+          uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
           TORCH=$(grep "^torch>" py/requirements.txt)
           # cp314t REQUIRES a cp314t+cu132 torch wheel to exist; this fails loudly if not.
-          "$PY" -m pip install --force-reinstall --pre "${TORCH}" \
+          uv pip install --python "$PY" --reinstall --prerelease=allow "${TORCH}" \
             --index-url "https://download.pytorch.org/whl/${CHANNEL}/${CU_VERSION}" \
             --extra-index-url https://pypi.org/simple
           echo "TORCH_INSTALL_PATH=$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__))')" >> "$GITHUB_ENV"
@@ -135,7 +138,7 @@ jobs:
         run: |
           set -euxo pipefail
           cd "$GITHUB_WORKSPACE/tt"
-          "$PY" -m pip install "auditwheel>=6" patchelf
+          uv pip install --python "$PY" "auditwheel>=6" patchelf
           mkdir -p "$GITHUB_WORKSPACE/dist"
           "$PY" -m auditwheel repair dist/torch_tensorrt-*.whl --plat manylinux_2_28_x86_64 -w "$GITHUB_WORKSPACE/dist" \
             --exclude 'libtorch*.so*' --exclude 'libc10*.so*' --exclude 'libcaffe2*.so*' \
@@ -185,7 +188,9 @@ jobs:
         shell: bash
         run: |
           uv python install "${{ matrix.uvpy }}"
-          echo "PY=$(uv python find ${{ matrix.uvpy }})" >> "$GITHUB_ENV"
+          # uv-managed Python is externally-managed (PEP 668); build in a uv venv.
+          uv venv --python "${{ matrix.uvpy }}" "$RUNNER_TEMP/bvenv"
+          echo "PY=$RUNNER_TEMP/bvenv/Scripts/python.exe" >> "$GITHUB_ENV"
 
       - name: Install CUDA Toolkit 13
         uses: Jimver/cuda-toolkit@v0.2.30
@@ -202,9 +207,9 @@ jobs:
           set -euxo pipefail
           git clone --recursive --branch "$TORCHTRT_TAG" --depth 1 https://github.com/pytorch/TensorRT tt
           cd tt
-          "$PY" -m pip install -U pip "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
+          uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
           TORCH=$(grep "^torch>" py/requirements.txt)
-          "$PY" -m pip install --force-reinstall --pre "${TORCH}" \
+          uv pip install --python "$PY" --reinstall --prerelease=allow "${TORCH}" \
             --index-url "https://download.pytorch.org/whl/${CHANNEL}/${CU_VERSION}" --extra-index-url https://pypi.org/simple
           export TORCH_INSTALL_PATH="$("$PY" -c 'import torch,os;print(os.path.dirname(torch.__file__))')"
           export BUILD_VERSION CUDA_HOME CU_VERSION CU_UPPERBOUND
