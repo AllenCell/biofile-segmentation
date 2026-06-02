@@ -70,7 +70,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential
 
-      - uses: astral-sh/setup-uv@v4
+      - uses: astral-sh/setup-uv@v7
 
       - name: Build cp314t wheel from unmodified source
         run: |
@@ -147,7 +147,7 @@ jobs:
       PKG: ${{ matrix.pkg }}
       VER: ${{ matrix.version }}
     steps:
-      - uses: astral-sh/setup-uv@v4
+      - uses: astral-sh/setup-uv@v7
 
       - name: Build cp314t wheel from unmodified source (MSVC on windows-latest)
         shell: bash
