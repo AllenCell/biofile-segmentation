@@ -66,7 +66,15 @@ jobs:
     # matches the BFS Docker base (Dockerfile: nvidia/cuda:13.2.0-*-ubuntu24.04),
     # so the resulting manylinux_2_39 wheel is compatible with Docker/Beaker runs.
     # The image is barebones, so build tooling is apt-installed below.
-    container: nvidia/cuda:13.2.0-devel-ubuntu24.04
+    container:
+      image: nvidia/cuda:13.2.0-devel-ubuntu24.04
+      # Mount the runner's large ephemeral disk (/mnt, ~70GB) into the container.
+      # The container's / (and /github/home, /__w) all sit on the host's ~14GB
+      # root disk — far too small for Bazel's TensorRT GA fetch (~7.5GB tarball +
+      # extract) plus the torch install. Bazel's cache and the build venv are
+      # redirected onto /mnt below so the big artifacts land on the 70GB disk.
+      volumes:
+        - /mnt:/mnt
     strategy:
       fail-fast: false
       matrix:
@@ -93,6 +101,8 @@ jobs:
       TRT_GA_VER: ${{ inputs.trt_ga_version }}
       PYBIND11_VERSION: ${{ inputs.pybind11_version }}
       TORCHTRT_TAG: ${{ inputs.tag }}
+      # uv's wheel cache (torch is ~2.5GB) onto the big disk too.
+      UV_CACHE_DIR: /mnt/uvcache
     steps:
       # nvidia/cuda:*-devel-ubuntu24.04 ships only the CUDA toolchain — no git,
       # curl, compiler, or unzip. Install the host build tooling before anything
@@ -107,6 +117,18 @@ jobs:
             git curl ca-certificates build-essential cmake ninja-build \
             unzip xz-utils patchelf libssl-dev pkg-config
 
+      - name: Redirect Bazel cache + uv cache onto the /mnt disk
+        run: |
+          set -eux
+          df -h / /mnt || true
+          mkdir -p /mnt/uvcache /mnt/bazelroot
+          # Bazel uses $HOME/.cache/bazel by default (HOME=/github/home here, on
+          # the ~14GB root disk). Symlink that onto /mnt so the TensorRT GA
+          # archive (~7.5GB) and the build tree land on the 70GB disk instead.
+          mkdir -p /github/home/.cache
+          rm -rf /github/home/.cache/bazel
+          ln -sfn /mnt/bazelroot /github/home/.cache/bazel
+
       - uses: astral-sh/setup-uv@v4
 
       - name: Install Python ${{ matrix.abi }}
@@ -115,8 +137,9 @@ jobs:
           uv python install "${{ matrix.uvpy }}"
           # The uv-managed standalone Python is externally-managed (PEP 668), so
           # `python -m pip` is refused — build inside a uv venv and use `uv pip`.
-          uv venv --python "${{ matrix.uvpy }}" "$RUNNER_TEMP/bvenv"
-          echo "PY=$RUNNER_TEMP/bvenv/bin/python" >> "$GITHUB_ENV"
+          # Put the venv on /mnt (torch site-packages is ~2.5GB) to spare root disk.
+          uv venv --python "${{ matrix.uvpy }}" /mnt/bvenv
+          echo "PY=/mnt/bvenv/bin/python" >> "$GITHUB_ENV"
 
       - name: bazelisk -> bazel 8.4.2 (pinned by .bazelversion)
         run: |
