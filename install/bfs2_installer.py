@@ -248,6 +248,26 @@ MAHOTAS_SHA256: dict[str, dict[str, str]] = {
     "cp314t": {"win_amd64": "d0f5747eea68fbcf5029afe0d5eefff90950a6f85e1c114cecfbc9f7ba10906d"},
 }
 
+# Free-threaded (cp314t) prebuilt wheels for compiled deps that PyPI does NOT
+# yet ship a cp314t wheel for (audited 2026-05-31: each tops out at cp314 GIL or
+# cp313, with no cp314t and no abi3 fallback, so 3.14t would source-build them
+# and need a C/C++ compiler). Built UNMODIFIED from PyPI source in CI by
+# .github/workflows/build-freethreaded-wheels.yml and published to a BFS
+# release. Linux wheels carry the manylinux_2_39 tag (ubuntu24.04 == glibc 2.39,
+# matching the BFS Docker base); Windows is win_amd64.
+#
+# Schema per package: version + per-platform SHA256 ({} platform => skip, uv
+# source-builds where a compiler exists). Drop a package (and clear its pin) as
+# soon as PyPI ships its cp314t wheel — then 3.14t resolves it directly.
+FREETHREADED_WHEELS_RELEASE = "https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1"
+FREETHREADED_LINUX_PLATFORM_TAG = "manylinux_2_39_x86_64"
+FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
+    "zstandard": {"version": "0.25.0", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
+    "duckdb": {"version": "1.5.3", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
+    "numcodecs": {"version": "0.16.5", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
+    "centrosome": {"version": "1.3.3", "sha256": {"manylinux_2_39_x86_64": "", "win_amd64": ""}},
+}
+
 # TensorRT optimization stack — onnx + tensorrt + torch-tensorrt. Always
 # installed on GPU installs by _install_tensorrt_stack (see pyproject [tensorrt]
 # for the version pins and rationale). NVIDIA's pip packages live on this index;
@@ -1073,6 +1093,10 @@ class BFS2Installer:
         # mahotas (cp_measure transitive) has no cp313/cp314 win_amd64 wheel on
         # PyPI; pre-install a prebuilt one so Windows doesn't need a C++ compiler.
         self._preinstall_mahotas(venv_dir, bfs_dir)
+        # Free-threaded (cp314t) gaps: zstandard/duckdb/numcodecs/centrosome have
+        # no cp314t wheel on PyPI; pre-install prebuilt ones so 3.14t doesn't need
+        # a compiler. No-op on every other ABI.
+        self._preinstall_freethreaded(venv_dir, bfs_dir)
 
         # Always install the headless processing bundle (see BASE_INSTALL_EXTRAS).
         extras = list(BASE_INSTALL_EXTRAS)
@@ -1962,6 +1986,64 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"mahotas {abi_tag} pip install failed: {result.stderr}")
+
+    def _preinstall_freethreaded(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Pre-install prebuilt cp314t wheels for compiled deps PyPI lacks.
+
+        On free-threaded CPython 3.14t, several compiled deps (zstandard,
+        duckdb, numcodecs, centrosome) have no cp314t wheel and no abi3
+        fallback on PyPI, so uv would source-build them — needing a C/C++
+        compiler the typical workstation doesn't have. We pre-install wheels
+        built once in CI (see .github/workflows/build-freethreaded-wheels.yml)
+        from UNMODIFIED source. 3.14 (GIL) and 3.13 get upstream wheels, so this
+        is cp314t-only.
+
+        Like mahotas, an unpinned/empty SHA does NOT hard-fail: uv can still
+        source-build where a compiler exists, so we log and fall through. Pin the
+        SHA in FREETHREADED_WHEELS to make the install compiler-free. Drop a
+        package once PyPI ships its cp314t wheel.
+        """
+        if self._detect_venv_python_minor(venv_dir) != "3.14t":
+            return  # only the free-threaded ABI lacks these wheels
+
+        if IS_WINDOWS and IS_X86_64:
+            platform_tag = "win_amd64"
+        elif IS_LINUX and IS_X86_64:
+            platform_tag = FREETHREADED_LINUX_PLATFORM_TAG
+        else:
+            return  # macOS/arm get upstream wheels or ship a compiler
+
+        for pkg, cfg in FREETHREADED_WHEELS.items():
+            version = cfg["version"]
+            sha_map = cfg["sha256"]
+            expected_sha = sha_map.get(platform_tag) if isinstance(sha_map, dict) else None
+            if not expected_sha:
+                self.log(
+                    f"  No prebuilt {pkg} cp314t wheel pinned for '{platform_tag}'; uv will "
+                    f"source-build {pkg} (needs a C/C++ compiler). Build + publish via "
+                    ".github/workflows/build-freethreaded-wheels.yml and pin its SHA256 in "
+                    "FREETHREADED_WHEELS to make this compiler-free."
+                )
+                continue
+
+            # PEP 427: dist name normalizes '-' to '_'. Python tag is cp314 for
+            # the free-threaded ABI (cp314t), e.g. duckdb-1.5.3-cp314-cp314t-<plat>.whl
+            dist = pkg.replace("-", "_")
+            wheel_filename = f"{dist}-{version}-cp314-cp314t-{platform_tag}.whl"
+            wheel_url = f"{FREETHREADED_WHEELS_RELEASE}/{wheel_filename}"
+            self.log(f"  Pre-installing {pkg} {version} prebuilt cp314t wheel ({platform_tag})...")
+            try:
+                self._install_fork_wheel(
+                    venv_dir,
+                    bfs_dir,
+                    label=pkg,
+                    wheel_url=wheel_url,
+                    expected_sha=expected_sha,
+                )
+            except RuntimeError as e:
+                # Non-fatal: uv can still source-build downstream where a
+                # compiler exists. Warn and continue with the next package.
+                self.log(f"  WARNING: {pkg} cp314t wheel pre-install failed (non-fatal): {e}")
 
     def _install_tensorrt_stack(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Always-install the TensorRT optimization stack (onnx, tensorrt, torch-tensorrt).
