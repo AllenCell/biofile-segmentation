@@ -114,42 +114,49 @@ AICSPYLIBCZI_CP314T_SHA256: dict[str, str] = {
     "macosx_11_0_arm64": "47bb47520472015f13928ae9103c01d2a7bacb05be46732fcc1a1d48f7cadd4c",
 }
 
-# BFS2's [gpu] extra pins cupy-cuda13x==14.0.1. Upstream PyPI publishes
-# cp310-cp314 (GIL) wheels at that version, including cp314 — so non-free-
-# threaded 3.14 installs resolve from PyPI without any pre-install. The
-# missing variant is cp314t (free-threaded); see cupy/cupy#8998. Without a
-# pre-installed cp314t wheel, 3.14t installs fall back to a 30-60 min source
-# build needing CUDA Toolkit + MSVC on the user's machine.
+# BFS2's [gpu] extra pins cupy-cuda13x>=14.0.1,<15. cp314t wheel availability
+# on PyPI is platform-asymmetric as of 14.1.0:
+#   - Linux x86_64: cp314t wheel SHIPS upstream
+#     (cupy_cuda13x-14.1.0-cp314-cp314t-manylinux2014_x86_64.whl).
+#     Linux 3.14t installs resolve from PyPI directly — no pre-install needed.
+#   - Windows x86_64: NO cp314t wheel exists at any version (tracking:
+#     cupy/cupy#8998 follow-up). Windows 3.14t still needs the fork wheel
+#     at v14.0.1+py314 which IS cp314t-tagged and loads cleanly.
 #
-# Unlike PyTorch, CuPy publishes a single `cupy-cuda13x` binary that's
-# forward-compatible across all CUDA 13.x drivers — so one fork wheel per
-# (OS, ABI) covers all users on a given platform regardless of whether
-# they're on a cu130 (R570) or cu132 (R580+) driver. Remove this whole
-# block once CuPy publishes cp314t wheels on PyPI. Tag contains '+' (PEP
-# 440 local version); GitHub requires it percent-encoded in the download
-# URL path but the asset filenames themselves keep the literal '+'.
+# So _preinstall_cupy_py314 is Windows-only now. The relaxed pin lets uv
+# pick 14.1.0 on Linux while accepting the 14.0.1+py314.fork local-version
+# on Windows (PEP 440 ignores local segments in spec matching).
+#
+# Tag contains '+' (PEP 440 local version); GitHub requires it
+# percent-encoded in the download URL path but the asset filenames
+# themselves keep the literal '+'.
 CUPY_CP314_RELEASE = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314"
 CUPY_CP314T_VERSION = "14.0.1+py314.fork"
 CUPY_CP314T_SHA256: dict[str, str] = {
     "win_amd64": "59e8e85f3edc0df544d73e268d1914a16164360c2144a7802fd4fd9e750f3e06",
-    "manylinux_2_39_x86_64": "",
+    # No manylinux entry — Linux resolves cupy-cuda13x 14.1.0 cp314t
+    # directly from PyPI.
 }
 
-# fastrlock is a cupy runtime dep (cupy.cuda.Stream uses FastRLock for
-# thread-safe stream management). PyPI has no cp314t wheel for
-# fastrlock 0.8.3, so without this pre-install uv falls back to a source
-# build that fails with __pyx_vectorcallfunc errors — fastrlock 0.8.3's
-# setup.py imports Cython.Distutils.build_ext to detect Cython, but that
-# module was reorganized in Cython 3.x, so detection silently fails and a
-# stale pre-generated rlock.c (incompatible with cp314t) is used. We
-# host a fork-built wheel in the same v14.0.1+py314 release as cupy and
-# pre-install it just before cupy. Remove this block once fastrlock
-# publishes cp314t wheels on PyPI.
+# fastrlock was a cupy 14.0.x runtime dep (cupy.cuda.Stream used FastRLock),
+# but cupy 14.1.0 DROPPED the fastrlock requirement entirely as part of its
+# free-threading work. So:
+#   - Linux 3.14t installs cupy 14.1.0 → no fastrlock needed at all
+#   - Windows 3.14t installs cupy 14.0.1+py314.fork (our fork wheel, since
+#     PyPI has no Windows cp314t) → metadata still says Requires-Dist:
+#     fastrlock>=0.5, so we still pre-install the cp314t fastrlock wheel.
+# PyPI has no cp314t fastrlock wheel for any version; the upstream
+# fastrlock 0.8.3 setup.py imports Cython.Distutils.build_ext which was
+# reorganized in Cython 3.x, so source builds silently fall back to a
+# stale pre-generated rlock.c that fails to compile under cp314t.
+#
+# This whole block can be removed once Windows gets a cupy 14.1+ cp314t
+# wheel on PyPI (at which point the Linux pattern applies to Windows too).
 FASTRLOCK_CP314_RELEASE = CUPY_CP314_RELEASE  # shared release with cupy
 FASTRLOCK_CP314T_VERSION = "0.8.3"
 FASTRLOCK_CP314T_SHA256: dict[str, str] = {
     "win_amd64": "c89b8c5bf2fd371fd47a50390a0bed921bffdb063f8d84954065033c551e6e25",
-    "manylinux_2_39_x86_64": "",
+    # No manylinux entry — Linux's cupy 14.1.0 doesn't require fastrlock.
 }
 
 # opencv-python-headless 4.13.x ships only an abi3 wheel
@@ -422,29 +429,36 @@ class BFS2Installer:
                 f"{AICSPYLIBCZI_CP314_VERSION} from derekthirstrup fork releases."
             )
         if self.python_version == "3.14t":
-            # Six packages have no cp314t wheels on PyPI; the installer
-            # pre-installs all of them from derekthirstrup fork releases
+            # cp314t wheel coverage on PyPI is platform-asymmetric. The
+            # installer fills the gaps from derekthirstrup fork releases
             # before uv's main resolve runs:
-            #   - pylibCZIrw, aicspylibczi (CZI deps, Cython source-built)
-            #   - cupy-cuda13x, fastrlock (Cython source-built with cp314t Cython)
-            #   - opencv-python-headless (rebuilt with PR #1051's patch)
-            #   - pywin32, PyQt6 (per-version Windows wheels, retagged)
-            # All wheels load on cp314t. Note that several of them
-            # (cupy, opencv, PyQt6, pywin32) aren't yet declared
-            # free-threading-safe by their upstream maintainers, so
-            # CPython will auto-re-enable the GIL when they import.
-            # BFS2's own code still benefits from free-threading;
-            # only those C extension imports trigger the GIL.
+            #
+            # All platforms (Linux + Windows):
+            #   - pylibCZIrw, aicspylibczi  (CZI deps, Cython source-built)
+            #   - opencv-python-headless     (rebuilt with PR #1051's patch)
+            #
+            # Windows-only (Linux has these on PyPI as of cupy 14.1.0):
+            #   - cupy-cuda13x  (14.0.1+py314.fork wheel; PyPI lacks
+            #                    cp314t for Windows at any version)
+            #   - fastrlock     (only needed because the Windows cupy
+            #                    fork wheel is 14.0.x which still
+            #                    requires it; cupy 14.1.0 dropped the dep)
+            #   - pywin32, PyQt6  (Windows-specific deps, retagged wheels)
+            #
+            # Some packages (cupy, opencv, PyQt6, pywin32) aren't yet
+            # declared free-threading-safe upstream, so CPython will
+            # auto-re-enable the GIL when they import. BFS2's own code
+            # still benefits from free-threading until that point.
             self.log(
-                "  NOTE: Python 3.14t (free-threaded) selected. Seven "
-                "packages without PyPI cp314t wheels (pylibCZIrw, "
-                "aicspylibczi, cupy-cuda13x, fastrlock, "
-                "opencv-python-headless, pywin32, PyQt6) will be "
-                "pre-installed from derekthirstrup fork releases. "
-                "Torch 2.12.0 has upstream cp314t wheels and installs "
-                "normally. Some packages haven't declared free-threading "
-                "safety yet, so CPython will auto-re-enable the GIL when "
-                "they're imported."
+                "  NOTE: Python 3.14t (free-threaded) selected. Fork "
+                "wheels for cp314t-missing deps will be pre-installed: "
+                "pylibCZIrw + aicspylibczi + opencv-python-headless on "
+                "all platforms; cupy-cuda13x + fastrlock + pywin32 + "
+                "PyQt6 on Windows only (Linux gets cupy 14.1.0 from "
+                "PyPI). Torch 2.12.0 has upstream cp314t wheels and "
+                "installs normally. Some packages haven't declared "
+                "free-threading safety yet, so CPython will auto-re-enable "
+                "the GIL when they're imported."
             )
 
     def _step_install_uv(self):
@@ -1493,19 +1507,25 @@ class BFS2Installer:
                 raise RuntimeError(f"opencv-python-headless {abi_tag} pip install failed: {result.stderr}")
 
     def _preinstall_fastrlock_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install fastrlock cp314t wheel from the cupy fork release.
+        """Install fastrlock cp314t wheel from the cupy fork release (Windows-only).
 
-        fastrlock 0.8.3 is a runtime dep of cupy-cuda13x — used by
+        fastrlock was a hard runtime dep of cupy 14.0.x — used by
         cupy.cuda.Stream for thread-safe stream/event management. PyPI
-        has no cp314t wheel for it; uv source builds fail with
+        has no cp314t wheel for fastrlock; uv source builds fail with
         __pyx_vectorcallfunc errors because fastrlock's setup.py can't
         detect Cython 3.x and falls back to a stale pre-generated .c.
 
-        Pre-installing satisfies cupy's Requires-Dist: fastrlock>=0.5
-        before uv's main resolve runs, so uv won't try to source-build
-        it during the bfs2[gpu] install. Wheel lives in the same
-        v14.0.1+py314 release as cupy. Remove this method once
-        fastrlock publishes cp314t wheels on PyPI.
+        cupy 14.1.0 DROPPED the fastrlock requirement entirely, so:
+          - Linux 3.14t installs cupy 14.1.0 from PyPI → no fastrlock
+            needed at all → this pre-install is irrelevant.
+          - Windows 3.14t installs cupy 14.0.1+py314.fork (the fork wheel,
+            since no Windows cp314t wheel exists on PyPI at any version)
+            → cupy 14.0.1's metadata still requires fastrlock → we
+            pre-install the cp314t fastrlock wheel to satisfy it.
+
+        Remove this method when Windows gets a cupy 14.1+ cp314t wheel on
+        PyPI (whichever happens first: Windows wheel or fastrlock's own
+        upstream cp314t support).
         """
         if not self.gpu:
             return
@@ -1514,19 +1534,12 @@ class BFS2Installer:
         if venv_py_minor != "3.14t":
             return
 
-        abi_tag = "cp314t"
-
-        if IS_WINDOWS and IS_X86_64:
-            platform_tag = "win_amd64"
-        elif IS_LINUX and IS_X86_64:
-            platform_tag = "manylinux_2_39_x86_64"
-        else:
-            self.log(
-                f"  Skipping fastrlock {abi_tag} pre-install: no wheel for "
-                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
-                "source build."
-            )
+        # Skip everything that isn't Windows x86_64 — see docstring.
+        if not (IS_WINDOWS and IS_X86_64):
             return
+
+        abi_tag = "cp314t"
+        platform_tag = "win_amd64"
 
         expected_sha = FASTRLOCK_CP314T_SHA256.get(platform_tag)
         if not expected_sha:
@@ -1578,50 +1591,38 @@ class BFS2Installer:
                 raise RuntimeError(f"fastrlock {abi_tag} pip install failed: {result.stderr}")
 
     def _preinstall_cupy_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install cupy-cuda13x cp314t wheel from a fork release.
+        """Install cupy-cuda13x cp314t wheel from a fork release (Windows-only).
 
-        Upstream PyPI ships cp310-cp314 (GIL) wheels for cupy-cuda13x==14.0.1,
-        including cp314 — so non-free-threaded 3.14 installs resolve from
-        PyPI without any help. The missing ABI is cp314t (free-threaded);
-        see cupy/cupy#8998. Without this pre-install, 3.14t installs fall
-        back to a 30-60 min source build requiring CUDA Toolkit + MSVC on
-        the user's machine. Pre-installing a fork-built cp314t wheel
-        satisfies the [gpu] extra's `cupy-cuda13x==14.0.1` pin before uv's
-        main resolve runs (PEP 440 ignores local-version segments in spec
-        matching, so 14.0.1+py314.fork == 14.0.1 for the resolver).
+        cp314t wheel availability on PyPI is platform-asymmetric:
+          - Linux x86_64: upstream cupy 14.1.0 ships a real cp314t manylinux
+            wheel. uv resolves it directly; no pre-install needed.
+          - Windows x86_64: no cp314t wheel exists at any version on PyPI.
+            We pre-install the v14.0.1+py314.fork wheel (real cp314t-tagged
+            binary built with Cython 3.1) to satisfy the [gpu] extra's
+            ``cupy-cuda13x>=14.0.1,<15`` pin (PEP 440 ignores local-version
+            segments in spec matching).
 
-        The fork release publishes 2 cp314t wheels — one each for
-        (win_amd64, manylinux_2_39_x86_64). Unlike PyTorch, cupy ships a
-        single cupy-cuda13x binary that's forward-compatible across all
-        CUDA 13.x drivers, so no per-driver split is needed. SHA256
-        pinned per asset, hard fail on hash mismatch. Remove this method
-        once CuPy publishes cp314t wheels on PyPI.
+        So this method is Windows-only; non-Windows platforms fall through
+        to uv's regular PyPI resolve. SHA256 pinned per asset, hard fail
+        on hash mismatch. Remove this method once Windows gets a cupy
+        14.1+ cp314t wheel on PyPI.
         """
         # cupy is in the [gpu] extra only — non-GPU installs don't pull it in.
         if not self.gpu:
             return
 
-        # Only cp314t needs the fork wheel. cp314 (GIL) is on upstream PyPI;
-        # 3.13 and earlier are not affected.
+        # Only cp314t needs the fork wheel. cp314 (GIL) and 3.13 are on PyPI.
         venv_py_minor = self._detect_venv_python_minor(venv_dir)
         if venv_py_minor != "3.14t":
             return
 
-        abi_tag = "cp314t"
-
-        # No macOS row — CUDA isn't available on macOS, so the fork workflow
-        # doesn't build a wheel for it.
-        if IS_WINDOWS and IS_X86_64:
-            platform_tag = "win_amd64"
-        elif IS_LINUX and IS_X86_64:
-            platform_tag = "manylinux_2_39_x86_64"
-        else:
-            self.log(
-                f"  Skipping cupy-cuda13x {abi_tag} pre-install: no wheel for "
-                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
-                "30-60 min source build."
-            )
+        # Linux cp314t lands on PyPI as of cupy 14.1.0 — uv handles it. macOS
+        # has no CUDA. Skip everything that isn't Windows x86_64.
+        if not (IS_WINDOWS and IS_X86_64):
             return
+
+        abi_tag = "cp314t"
+        platform_tag = "win_amd64"
 
         expected_sha = CUPY_CP314T_SHA256.get(platform_tag)
         if not expected_sha:
@@ -1630,7 +1631,7 @@ class BFS2Installer:
                 f"Build the wheel, publish it to {CUPY_CP314_RELEASE}, and add "
                 "the SHA256 to CUPY_CP314T_SHA256 in bfs2_installer.py. Until "
                 "then, Python 3.14t installs cannot satisfy "
-                "cupy-cuda13x==14.0.1 without a 30-60 min local CUDA Toolkit "
+                "cupy-cuda13x>=14.0.1,<15 without a 30-60 min local CUDA Toolkit "
                 "source build."
             )
 

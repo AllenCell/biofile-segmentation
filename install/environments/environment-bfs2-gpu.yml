@@ -57,7 +57,7 @@ dependencies:
       - PyQt6>=6.10
 
       # GPU acceleration
-      - cupy-cuda13x==14.0.1
+      - cupy-cuda13x>=14.0.1,<15
       - nvidia-nvcomp-cu13>=5.1
 
       # Cellpose 4 (for segmentation, will use GPU automatically)
