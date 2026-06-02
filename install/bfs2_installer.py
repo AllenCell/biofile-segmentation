@@ -307,6 +307,21 @@ def _uv_install_url() -> str:
     return "https://astral.sh/uv/install.sh"
 
 
+def _uv_dir_env(bfs_dir: Path) -> dict[str, str]:
+    """Env vars that pin uv's Python installs, cache, and scratch/temp into
+    the install dir instead of AppData (blocked by group policy on locked-down
+    domains; os error 1260). Mirrors install.sh / install.ps1."""
+    return {
+        "UV_PYTHON_INSTALL_DIR": str(bfs_dir / ".uv-python"),
+        "UV_CACHE_DIR": str(bfs_dir / ".uv-cache"),
+        # Move both uv build scratch and Python tempfile.TemporaryDirectory
+        # (wheel downloads, model staging) off AppData\Local\Temp too.
+        "TMP": str(bfs_dir / ".uv-tmp"),
+        "TEMP": str(bfs_dir / ".uv-tmp"),
+        "TMPDIR": str(bfs_dir / ".uv-tmp"),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Core installer logic
 # ---------------------------------------------------------------------------
@@ -386,8 +401,24 @@ class BFS2Installer:
 
     # -- Steps ---------------------------------------------------------------
 
+    def _redirect_uv_dirs_into_install_path(self) -> None:
+        bfs_dir = self.install_dir / "BFS"
+        env = _uv_dir_env(bfs_dir)
+        for value in {env["UV_PYTHON_INSTALL_DIR"], env["UV_CACHE_DIR"], env["TMP"]}:
+            Path(value).mkdir(parents=True, exist_ok=True)
+        os.environ.update(env)
+        self.log(f"  Redirecting uv Python/cache/temp into {bfs_dir} (avoids AppData group-policy block)")
+        self.log(f"    UV_PYTHON_INSTALL_DIR = {env['UV_PYTHON_INSTALL_DIR']}")
+        self.log(f"    UV_CACHE_DIR          = {env['UV_CACHE_DIR']}")
+        self.log(f"    TMP/TEMP              = {env['TMP']}")
+
     def run_all(self) -> bool:
         """Execute the full installation. Returns True on success."""
+        try:
+            self._redirect_uv_dirs_into_install_path()
+        except OSError as e:
+            self.log(f"\nERROR while configuring uv directories: {e}")
+            return False
         steps = [
             ("Checking/installing uv", self._step_install_uv),
             ("Cloning BFS2 repository", self._step_clone_repo),
