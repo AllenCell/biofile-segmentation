@@ -234,8 +234,11 @@ Miniconda3-latest-Linux-x86_64.sh
 # Runtime state files
 .last_project_root
 
-# Serena local project overrides (per-developer, not shared)
-.serena/
+# Serena: ignore per-developer local state only, so a shared
+# .serena/project.yml can still be committed if the team wants one.
+.serena/project.local.yml
+.serena/cache/
+.serena/memories/
 
 # Claude Code scheduled-task lock (runtime)
 .claude/scheduled_tasks.lock
