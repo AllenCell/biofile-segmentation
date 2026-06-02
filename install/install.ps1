@@ -856,6 +856,56 @@ if ($actualPyMinor -eq "3.14" -and $is64BitOS -and $archAMD64) {
     Write-Host "  Skipping pylibCZIrw cp314 pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
 }
 
+# Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
+# ships only cp39–cp313 wheels for 3.3.1. Fill in $aicspylibcziExpectedSha
+# once a fork cp314 wheel is published — until then, supported cp314 installs
+# fail fast here rather than falling through to a source build (which would
+# fail without MSVC + cmake).
+# Remove this block once AICS publishes cp314 wheels on PyPI.
+$aicspylibcziExpectedSha = "5d7d24a4da67888dffa6d55dc80ea32af6345f73bb37a326b6e88ae34e3941c8"
+if ($actualPyMinor -eq "3.14" -and $is64BitOS -and $archAMD64) {
+    if ([string]::IsNullOrWhiteSpace($aicspylibcziExpectedSha)) {
+        Write-Host "  ERROR: No SHA256 pinned for aicspylibczi cp314 / win_amd64." -ForegroundColor Red
+        Write-Host "    Build the cp314 wheel, publish it under" -ForegroundColor Red
+        Write-Host "    https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/" -ForegroundColor Red
+        Write-Host "    and set `$aicspylibcziExpectedSha in install.ps1." -ForegroundColor Red
+        Write-Host "    Refusing to fall back to a source build of aicspylibczi (needs MSVC + cmake)." -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "aicspylibczi cp314 fork-wheel SHA256 not pinned"
+    } else {
+        $aicspylibcziWheel = "https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/aicspylibczi-3.3.1+py314.fork-cp314-cp314-win_amd64.whl"
+        Write-Host "  Pre-installing aicspylibczi 3.3.1+py314.fork (cp314 wheel from fork)..." -ForegroundColor Cyan
+        $tmpWheel = Join-Path $env:TEMP "aicspylibczi-3.3.1+py314.fork-cp314-cp314-win_amd64.whl"
+        try {
+            Invoke-WebRequest -Uri $aicspylibcziWheel -OutFile $tmpWheel -UseBasicParsing
+        } catch {
+            Write-Host "  ERROR: aicspylibczi cp314 wheel download failed: $_" -ForegroundColor Red
+            $ErrorActionPreference = $oldErrorAction
+            throw "aicspylibczi cp314 download failed (url: $aicspylibcziWheel)"
+        }
+        $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+        if ($actualSha -ne $aicspylibcziExpectedSha) {
+            Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+            Write-Host "  ERROR: aicspylibczi cp314 wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+            Write-Host "    Expected: $aicspylibcziExpectedSha" -ForegroundColor Red
+            Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+            $ErrorActionPreference = $oldErrorAction
+            throw "aicspylibczi cp314 SHA256 mismatch"
+        }
+        Write-Host "  SHA256 verified" -ForegroundColor Green
+        & uv pip install $tmpWheel 2>&1 | Write-Host
+        $installRC = $LASTEXITCODE
+        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        if ($installRC -ne 0) {
+            Write-Host "  ERROR: aicspylibczi cp314 pre-install failed" -ForegroundColor Red
+            $ErrorActionPreference = $oldErrorAction
+            throw "aicspylibczi cp314 pre-install failed"
+        }
+    }
+} elseif ($PythonVersion -eq "3.14") {
+    Write-Host "  Skipping aicspylibczi cp314 pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
+}
+
 if ($extras.Count -gt 0) {
     $extrasStr = $extras -join ","
     Write-Host "  Installing with extras: [$extrasStr]" -ForegroundColor Cyan
