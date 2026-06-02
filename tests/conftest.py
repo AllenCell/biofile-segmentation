@@ -16,6 +16,7 @@ import tifffile
 # Synthetic Data Fixtures
 # ============================================================================
 
+
 @pytest.fixture
 def synthetic_3d_volume() -> np.ndarray:
     """Generate small synthetic 3D volume for testing.
@@ -36,7 +37,7 @@ def synthetic_3d_volume() -> np.ndarray:
         for y in range(30, 70):
             for x in range(30, 70):
                 # Distance from center
-                dist = ((z - z_center)**2 + (y - y_center)**2 + (x - x_center)**2) ** 0.5
+                dist = ((z - z_center) ** 2 + (y - y_center) ** 2 + (x - x_center) ** 2) ** 0.5
                 if dist < 25:
                     volume[z, y, x] = np.uint16(min(5000 + np.random.randint(0, 1000), 65535))
     return volume
@@ -61,7 +62,7 @@ def synthetic_4d_volume() -> np.ndarray:
     for z in range(5, 15):
         for y in range(30, 70):
             for x in range(30, 70):
-                dist = ((z - z_center)**2 + (y - y_center)**2 + (x - x_center)**2) ** 0.5
+                dist = ((z - z_center) ** 2 + (y - y_center) ** 2 + (x - x_center) ** 2) ** 0.5
                 if dist < 25:
                     for c in range(2):
                         volume[z, c, y, x] = np.uint16(min(5000 + np.random.randint(0, 1000), 65535))
@@ -129,14 +130,14 @@ def synthetic_nuclei_series() -> tuple[np.ndarray, np.ndarray]:
         # Nucleus 1: moves from left to right
         x1 = 30 + t * 10
         y1 = 35
-        mask[3:7, y1-10:y1+10, x1-10:x1+10] = 1
-        img[3:7, y1-10:y1+10, x1-10:x1+10] += 500
+        mask[3:7, y1 - 10 : y1 + 10, x1 - 10 : x1 + 10] = 1
+        img[3:7, y1 - 10 : y1 + 10, x1 - 10 : x1 + 10] += 500
 
         # Nucleus 2: stays relatively still
         x2 = 65
         y2 = 65
-        mask[3:7, y2-10:y2+10, x2-10:x2+10] = 2
-        img[3:7, y2-10:y2+10, x2-10:x2+10] += 500
+        mask[3:7, y2 - 10 : y2 + 10, x2 - 10 : x2 + 10] = 2
+        img[3:7, y2 - 10 : y2 + 10, x2 - 10 : x2 + 10] += 500
 
         images.append(img)
         masks.append(mask)
@@ -147,6 +148,7 @@ def synthetic_nuclei_series() -> tuple[np.ndarray, np.ndarray]:
 # ============================================================================
 # File System Fixtures
 # ============================================================================
+
 
 @pytest.fixture
 def temp_output_dir():
@@ -222,6 +224,7 @@ def test_data_dir():
 # Parameter Fixtures
 # ============================================================================
 
+
 @pytest.fixture
 def sample_parameters() -> dict[str, Any]:
     """Provide default test parameters for BFS2 pipeline.
@@ -233,30 +236,26 @@ def sample_parameters() -> dict[str, Any]:
     """
     return {
         # Tracking parameters
-        'track_max_distance': 50.0,
-        'track_z_scale': 3.125,
-        'track_gap_frames': 2,
-        'track_min_track_length': 3,
-
+        "track_max_distance": 50.0,
+        "track_z_scale": 3.125,
+        "track_gap_frames": 2,
+        "track_min_track_length": 3,
         # Segmentation parameters
-        'seg_flow_threshold': 0.4,
-        'seg_cellprob_threshold': 0.0,
-        'seg_min_size': 200,
-        'anisotropy_ratio': 3.125,
-
+        "seg_flow_threshold": 0.4,
+        "seg_cellprob_threshold": 0.0,
+        "seg_min_size": 200,
+        "anisotropy_ratio": 3.125,
         # Crop parameters
-        'crop_percentage': 20,
-        'crop_xy_only': True,
-
+        "crop_percentage": 115,
+        "crop_xy_only": True,
         # Preprocessing parameters
-        'denoise_enabled': False,
-        'blackref_enabled': False,
-        'zatt_enabled': False,
-
+        "denoise_enabled": False,
+        "blackref_enabled": False,
+        "zatt_enabled": False,
         # File paths
-        'project_root': 'project/',
-        'nuclei_channel_index': 0,
-        'cyto_channel_index': 1,
+        "project_root": "project/",
+        "nuclei_channel_index": 0,
+        "cyto_channel_index": 1,
     }
 
 
@@ -270,15 +269,16 @@ def minimal_parameters() -> dict[str, str]:
         Minimal parameter dictionary
     """
     return {
-        'Parameter': 'Value',
-        'project_root': 'test_project',
-        'crop_enabled': 'False',
+        "Parameter": "Value",
+        "project_root": "test_project",
+        "crop_enabled": "False",
     }
 
 
 # ============================================================================
 # Mock Fixtures
 # ============================================================================
+
 
 @pytest.fixture
 def mock_streamlit_session():
@@ -290,15 +290,16 @@ def mock_streamlit_session():
         Mock session state dictionary
     """
     return {
-        'parameters': {},
-        'selected_file': None,
-        'processing_stage': 'load_data',
+        "parameters": {},
+        "selected_file": None,
+        "processing_stage": "load_data",
     }
 
 
 # ============================================================================
 # Utility Functions
 # ============================================================================
+
 
 def assert_volume_properties(volume: np.ndarray, expected_shape: tuple, expected_dtype: np.dtype):
     """Assert volume has expected properties.
@@ -362,6 +363,7 @@ def assert_labels():
 # GPU/CuPy Fixtures
 # ============================================================================
 
+
 @pytest.fixture
 def gpu_available():
     """Check if GPU/CuPy is available.
@@ -373,6 +375,7 @@ def gpu_available():
     """
     try:
         import cupy as cp
+
         # Try to allocate small array to verify GPU works
         _ = cp.zeros((10, 10))
         return True

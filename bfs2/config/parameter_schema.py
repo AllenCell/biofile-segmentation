@@ -230,7 +230,7 @@ class CropParameters:
     crop_enabled: bool = False
 
     # Crop percentage (% of detected ROI to keep)
-    crop_percentage: int = 20
+    crop_percentage: int = 115
 
     # Crop mode
     crop_xy_only: bool = True  # Only crop XY, keep full Z
