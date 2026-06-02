@@ -2029,7 +2029,7 @@ DEFAULT_PARAMS = [
     # Tracking - Cost Weights (live params used by orchestrator)
     {
         "Parameter": "track_size_weight",
-        "Value": "0.0",
+        "Value": "0.3",
         "Stage": "track",
         "Description": "Weight for size similarity in cost function",
     },
@@ -2039,28 +2039,28 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Weight for motion prediction in cost function",
     },
-    {"Parameter": "track_global_window", "Value": "5", "Stage": "track", "Description": "Global tracking window size"},
+    {"Parameter": "track_global_window", "Value": "6", "Stage": "track", "Description": "Global tracking window size"},
     {
         "Parameter": "track_max_jump_factor",
-        "Value": "1.8",
+        "Value": "1.5",
         "Stage": "track",
         "Description": "Max jump multiplier for search radius",
     },
     {
         "Parameter": "track_max_z_step",
-        "Value": "10",
+        "Value": "5.0",
         "Stage": "track",
         "Description": "Max Z movement per frame (µm). Converted to voxels using voxel_z_um.",
     },
     {
         "Parameter": "track_dist_weight_in_cost",
-        "Value": "0.03",
+        "Value": "0.10",
         "Stage": "track",
         "Description": "Distance weight in cost function",
     },
     {
         "Parameter": "track_min_overlap_fraction",
-        "Value": "0.05",
+        "Value": "0.03",
         "Stage": "track",
         "Description": "Minimum overlap fraction for linking",
     },

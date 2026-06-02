@@ -1758,6 +1758,23 @@ def render_cost_weights_tab(params: dict):
         else:
             st.warning("Z-Scale not set — load an image to populate from metadata.")
 
+    st.divider()
+    st.markdown("### Matcher Strategy")
+
+    sm.number_input(
+        "Global Window Size",
+        "track_global_window",
+        default=5,
+        min_value=0,
+        max_value=20,
+        step=1,
+        help=(
+            "Sliding-window optimizer length (frames). 0 = local greedy matching "
+            "only. Larger values let the matcher revise recent assignments using "
+            "future evidence, which helps when nuclei briefly disappear or jump."
+        ),
+    )
+
 
 def render_division_merge_tab(params: dict):
     """Render division (mitosis) handling tab."""
@@ -1887,6 +1904,40 @@ def render_postfilter_tab(params: dict):
             "track_remove_div_artifacts",
             default=True,
             help="Remove very short daughter tracks",
+        )
+
+    st.divider()
+    st.markdown("### Outlier Step Splitting")
+    st.caption(
+        "Splits a track at any frame where the inter-frame step exceeds "
+        "k_sigma × the track's own median step. Useful for catching ID swaps "
+        "that survived the cost-function gates."
+    )
+
+    col7, col8 = st.columns(2)
+
+    with col7:
+        sm.checkbox(
+            "Split Tracks on Outlier Step",
+            "track_split_on_outlier_step",
+            default=True,
+            help="Run a post-tracking pass that splits tracks at anomalous jumps.",
+        )
+
+    with col8:
+        sm.number_input(
+            "Outlier k-Sigma Threshold",
+            "track_outlier_k_sigma",
+            default=3.0,
+            min_value=1.0,
+            max_value=10.0,
+            step=0.5,
+            help=(
+                "Step is flagged as an outlier when it exceeds k_sigma × "
+                "median-absolute-deviation of the track's own steps. Lower = "
+                "more aggressive splitting."
+            ),
+            disabled=not sm.get("track_split_on_outlier_step"),
         )
 
 
