@@ -149,29 +149,33 @@ jobs:
     steps:
       - uses: astral-sh/setup-uv@v4
 
-      - name: Workaround scikit-build python314.lib name on cp314t
-        shell: bash
-        run: |
-          set -eux
-          # cp314t ships libs/python314t.lib, but scikit-build/CMake's MSVC link
-          # step asks for python314.lib (the GIL-enabled name) -> LNK1104 "cannot
-          # open file 'python314.lib'". Copy it under the expected name and add
-          # the dir to LIB so the linker finds it. The two .lib files export the
-          # same C API; only GIL handling differs. (Same fix as the opencv fork.)
-          uv python install cpython-3.14t
-          PYEXE="$(uv python find cpython-3.14t)"
-          LIBS="$(dirname "$PYEXE")/libs"
-          ls "$LIBS" || true
-          if [ -f "$LIBS/python314t.lib" ] && [ ! -f "$LIBS/python314.lib" ]; then
-            cp "$LIBS/python314t.lib" "$LIBS/python314.lib"
-          fi
-          # GITHUB_ENV uses native (backslash) paths on Windows; LIB is ';'-sep.
-          echo "LIB=$(cygpath -w "$LIBS");${LIB:-}" >> "$GITHUB_ENV"
-
       - name: Build cp314t wheel from unmodified source (MSVC on windows-latest)
         shell: bash
         run: |
           set -eux
+          # cp314t ships libs/python314t.lib, but scikit-build/CMake's MSVC link
+          # asks for python314.lib (the GIL name) -> LNK1104. The copy+LIB alone
+          # is NOT enough (CMake's FindPython resolves the lib elsewhere), so we
+          # ALSO pass the lib path explicitly via CMAKE_ARGS -DPython3_LIBRARY,
+          # the way the opencv fork workflow proved works. Belt-and-suspenders:
+          # copy python314t.lib -> python314.lib and prepend its dir to LIB too.
+          uv python install cpython-3.14t
+          PYEXE="$(uv python find cpython-3.14t)"
+          PYHOME="$(dirname "$PYEXE")"
+          LIBS="$PYHOME/libs"
+          ls "$LIBS" || true
+          if [ -f "$LIBS/python314t.lib" ] && [ ! -f "$LIBS/python314.lib" ]; then
+            cp "$LIBS/python314t.lib" "$LIBS/python314.lib"
+          fi
+          # Forward-slash paths for CMake/Starlark; backslash invalid as escape.
+          PYLIB="$(cygpath -m "$LIBS/python314t.lib")"
+          PYINC="$(cygpath -m "$PYHOME/Include")"
+          export LIB="$(cygpath -w "$LIBS");${LIB:-}"
+          export CMAKE_ARGS="-DPython3_LIBRARY=${PYLIB} -DPython3_LIBRARIES=${PYLIB} -DPython_LIBRARY=${PYLIB} -DPYTHON_LIBRARY=${PYLIB} -DPython3_INCLUDE_DIR=${PYINC}"
+
+          # CMAKE_ARGS and LIB are environment variables, so they propagate into
+          # pip's isolated build subprocess — no need to disable build isolation
+          # (which would be fragile across 4 packages with different backends).
           uv venv --python cpython-3.14t "$RUNNER_TEMP/bvenv"
           PY="$RUNNER_TEMP/bvenv/Scripts/python.exe"
           uv pip install --python "$PY" pip "setuptools>=77" wheel build cython "numpy>=2.4"
