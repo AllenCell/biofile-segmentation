@@ -498,3 +498,222 @@ class TestPreinstallAicspylibcziPy314Cp314t:
             installer._preinstall_aicspylibczi_py314(tmp_path, tmp_path)
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("Skipping aicspylibczi cp314t" in m for m in log_messages)
+
+
+# ---------------------------------------------------------------------------
+# _preinstall_pylibczirw_py314 tests — bioio-czi pulls in pylibCZIrw but
+# Zeiss ships no cp314/cp314t wheels, so the installer pre-installs the right
+# ABI wheel from the derekthirstrup fork release v6.0.1+py314.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallPylibczirwPy314Cp314:
+    """Test the pylibCZIrw cp314 (regular) fork-wheel pre-install path."""
+
+    def test_preinstall_pylibczirw_py314_skips_when_minor_is_3_13(self, tmp_path):
+        """Non-3.14 interpreters skip the pre-install entirely."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing pylibCZIrw" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_pylibczirw_cp314_skips_when_platform_unsupported(self, tmp_path):
+        """Platforms without a fork wheel (e.g. Windows ARM64) log and return."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", False),
+            patch.object(inst_mod, "IS_ARM64", False),
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Skipping pylibCZIrw cp314" in m for m in log_messages)
+
+    def test_preinstall_pylibczirw_cp314_raises_when_sha_unpinned(self, tmp_path):
+        """Empty SHA dict on a supported platform raises with a pointer to the constants block."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYLIBCZIRW_CP314_SHA256", {}),
+            pytest.raises(RuntimeError, match=r"No SHA256 pinned for pylibCZIrw cp314.*PYLIBCZIRW_CP314_SHA256"),
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+
+    def test_preinstall_pylibczirw_cp314_installs_when_sha_matches(self, tmp_path):
+        """Supported cp314 platform installs the wheel when pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-cp314-wheel-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYLIBCZIRW_CP314_SHA256", {"win_amd64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        assert called_cmd[-1].endswith("pylibczirw-6.0.1+py314.fork-cp314-cp314-win_amd64.whl")
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("cp314 wheel for win_amd64" in m for m in log_messages)
+        assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_preinstall_pylibczirw_cp314_raises_on_sha_mismatch(self, tmp_path):
+        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYLIBCZIRW_CP314_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(RuntimeError, match="cp314 wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+
+
+@pytest.mark.unit
+class TestPreinstallPylibczirwPy314Cp314t:
+    """Test the pylibCZIrw cp314t (free-threaded) fork-wheel pre-install path."""
+
+    def test_preinstall_pylibczirw_cp314t_installs_when_sha_matches(self, tmp_path):
+        """Free-threaded 3.14t venv pulls the cp314t-tagged wheel and installs it."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-cp314t-wheel-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        captured_urls: list[str] = []
+
+        def fake_urlretrieve(url, dest):
+            captured_urls.append(str(url))
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYLIBCZIRW_CP314T_SHA256", {"manylinux_2_39_x86_64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        assert called_cmd[-1].endswith("pylibczirw-6.0.1+py314.fork-cp314-cp314t-manylinux_2_39_x86_64.whl")
+        assert captured_urls and "cp314-cp314t-manylinux_2_39_x86_64" in captured_urls[0]
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("cp314t wheel for manylinux_2_39_x86_64" in m for m in log_messages)
+
+    def test_preinstall_pylibczirw_cp314t_raises_when_sha_unpinned(self, tmp_path):
+        """3.14t on a supported platform with no cp314t SHA pinned points at the cp314t dict."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYLIBCZIRW_CP314T_SHA256", {}),
+            pytest.raises(
+                RuntimeError,
+                match=r"No SHA256 pinned for pylibCZIrw cp314t.*PYLIBCZIRW_CP314T_SHA256",
+            ),
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+
+    def test_preinstall_pylibczirw_cp314t_raises_on_sha_mismatch(self, tmp_path):
+        """cp314t wheel whose SHA doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-cp314t-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYLIBCZIRW_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(RuntimeError, match="cp314t wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+
+    def test_preinstall_pylibczirw_cp314t_skips_when_platform_unsupported(self, tmp_path):
+        """Unsupported platform under 3.14t logs the cp314t-tagged skip message."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", False),
+            patch.object(inst_mod, "IS_ARM64", False),
+        ):
+            installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Skipping pylibCZIrw cp314t" in m for m in log_messages)

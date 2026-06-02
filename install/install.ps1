@@ -789,10 +789,10 @@ if ($Dev) {
 $oldErrorAction = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
 
-# Python 3.14: pre-install pylibCZIrw 6.0.1 from a fork release because
-# Zeiss/pylibCZIrw has no cp314 wheels on PyPI yet. bioio-czi will then
-# resolve its transitive dep as already satisfied. Remove once upstream
-# ships cp314 wheels.
+# Python 3.14 / 3.14t: pre-install pylibCZIrw 6.0.1+py314.fork from the
+# derekthirstrup fork release because Zeiss/pylibCZIrw has no cp314 or
+# cp314t wheels on PyPI yet. bioio-czi will then resolve its transitive
+# dep as already satisfied. Remove once upstream ships cp314/cp314t.
 #
 # Gate on the venv's *actual* interpreter, not $PythonVersion. The earlier
 # bootstrap may fall back to a system Python (3.13/3.12) when 3.14 isn't
@@ -819,41 +819,48 @@ if (Test-Path $venvPython) {
 $is64BitOS = [Environment]::Is64BitOperatingSystem
 $procArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $archAMD64 = ($procArch -eq "AMD64") -or ($procArch -eq "x86_64")
-if ($actualPyMinor -eq "3.14" -and $is64BitOS -and $archAMD64) {
-    $pylibczirwWheel = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1-cp314/pylibczirw-6.0.1-cp314-cp314-win_amd64.whl"
-    $expectedSha = "d5e6a3d3a52b48c82e391c2e75f4c7ec441fb25a4d406d0494d97bcb936380d4"
-    Write-Host "  Pre-installing pylibCZIrw 6.0.1 (cp314 wheel from fork)..." -ForegroundColor Cyan
-    $tmpWheel = Join-Path $env:TEMP "pylibczirw-6.0.1-cp314-cp314-win_amd64.whl"
+if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $is64BitOS -and $archAMD64) {
+    if ($actualPyMinor -eq "3.14t") {
+        $pylibczirwAbi = "cp314t"
+        $expectedSha = "c8ab9d1a4de4af507be41b9c9b64a51c02f68af62b25df551ae59cd86ab4baf7"
+    } else {
+        $pylibczirwAbi = "cp314"
+        $expectedSha = "d966a571b9a19bbb4a2ad1ff8a730d8264fddf315a9009ae4fbe482ef9022337"
+    }
+    $pylibczirwWheelName = "pylibczirw-6.0.1+py314.fork-cp314-${pylibczirwAbi}-win_amd64.whl"
+    $pylibczirwWheel = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314/$pylibczirwWheelName"
+    Write-Host "  Pre-installing pylibCZIrw 6.0.1+py314.fork ($pylibczirwAbi wheel from fork)..." -ForegroundColor Cyan
+    $tmpWheel = Join-Path $env:TEMP $pylibczirwWheelName
     try {
         Invoke-WebRequest -Uri $pylibczirwWheel -OutFile $tmpWheel -UseBasicParsing
     } catch {
-        Write-Host "  ERROR: pylibCZIrw cp314 wheel download failed: $_" -ForegroundColor Red
+        Write-Host "  ERROR: pylibCZIrw $pylibczirwAbi wheel download failed: $_" -ForegroundColor Red
         $ErrorActionPreference = $oldErrorAction
-        throw "pylibCZIrw cp314 download failed (url: $pylibczirwWheel)"
+        throw "pylibCZIrw $pylibczirwAbi download failed (url: $pylibczirwWheel)"
     }
     $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
     if ($actualSha -ne $expectedSha) {
         Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-        Write-Host "  ERROR: pylibCZIrw cp314 wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+        Write-Host "  ERROR: pylibCZIrw $pylibczirwAbi wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
         Write-Host "    Expected: $expectedSha" -ForegroundColor Red
         Write-Host "    Actual:   $actualSha" -ForegroundColor Red
         $ErrorActionPreference = $oldErrorAction
-        throw "pylibCZIrw cp314 SHA256 mismatch"
+        throw "pylibCZIrw $pylibczirwAbi SHA256 mismatch"
     }
     Write-Host "  SHA256 verified" -ForegroundColor Green
     & uv pip install $tmpWheel 2>&1 | Write-Host
     $installRC = $LASTEXITCODE
     Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
     if ($installRC -ne 0) {
-        Write-Host "  ERROR: pylibCZIrw cp314 pre-install failed" -ForegroundColor Red
+        Write-Host "  ERROR: pylibCZIrw $pylibczirwAbi pre-install failed" -ForegroundColor Red
         $ErrorActionPreference = $oldErrorAction
-        throw "pylibCZIrw cp314 pre-install failed"
+        throw "pylibCZIrw $pylibczirwAbi pre-install failed"
     }
-} elseif ($PythonVersion -eq "3.14") {
-    # User asked for 3.14 but either the venv interpreter didn't match or the
-    # architecture isn't covered. Continue without pre-install — pip will try
-    # a source build (likely to fail without MSVC).
-    Write-Host "  Skipping pylibCZIrw cp314 pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
+} elseif ($PythonVersion -eq "3.14" -or $PythonVersion -eq "3.14t") {
+    # User asked for 3.14 / 3.14t but either the venv interpreter didn't match
+    # or the architecture isn't covered. Continue without pre-install — pip
+    # will try a source build (likely to fail without MSVC).
+    Write-Host "  Skipping pylibCZIrw pre-install: venv Python is '$actualPyMinor' / arch '$env:PROCESSOR_ARCHITECTURE'. Pip may attempt a source build." -ForegroundColor Yellow
 }
 
 # Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS

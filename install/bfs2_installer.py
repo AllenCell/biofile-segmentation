@@ -63,17 +63,29 @@ PYTORCH_PINS_BY_INDEX = {
     PYTORCH_CU130_INDEX: ("torch==2.11.0", "torchvision==0.26.0"),
 }
 
-# Upstream pylibCZIrw on PyPI does not yet ship cp314 wheels. Until they do,
-# Python 3.14 installs pull the wheel from a fork release that builds the
-# same 6.0.1 source against 3.14. SHA256s pinned per asset — the installer
-# refuses to use any wheel whose hash doesn't match. Remove this whole
-# block once Zeiss/pylibCZIrw publishes cp314 wheels on PyPI.
-PYLIBCZIRW_CP314_RELEASE = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1-cp314"
-PYLIBCZIRW_CP314_VERSION = "6.0.1"
-PYLIBCZIRW_CP314_SHA256 = {
-    "win_amd64": "d5e6a3d3a52b48c82e391c2e75f4c7ec441fb25a4d406d0494d97bcb936380d4",
-    "linux_x86_64": "e2cb092fe40ede879d2040fa3dd0d21460e8852e31a5e13a8377db1b6058c89e",
-    "macosx_11_0_arm64": "52e3d6c6292b8f6f65eae0ae39b2ba00b94dc3474c0b9d7e60308451d43fc001",
+# Upstream pylibCZIrw on PyPI does not yet ship cp314 / cp314t wheels. The
+# derekthirstrup/pylibczirw v6.0.1+py314 fork release publishes both ABIs for
+# all three supported platforms; the installer picks one based on the venv
+# interpreter's free-threaded build. SHA256s pinned per asset — the installer
+# refuses to use any wheel whose hash doesn't match. Remove this whole block
+# once Zeiss/pylibCZIrw publishes cp314/cp314t wheels on PyPI.
+# Tag contains '+' (PEP 440 local version); GitHub requires it percent-encoded
+# in the download URL path but the asset filenames themselves keep the literal
+# '+'.
+PYLIBCZIRW_CP314_RELEASE = "https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314"
+PYLIBCZIRW_CP314_VERSION = "6.0.1+py314.fork"
+PYLIBCZIRW_CP314_SHA256: dict[str, str] = {
+    "win_amd64": "d966a571b9a19bbb4a2ad1ff8a730d8264fddf315a9009ae4fbe482ef9022337",
+    "manylinux_2_39_x86_64": "c605f3a40880cdafa7b2d3d2762e0be2065eff470918947f6fef4f536997dd5b",
+    "macosx_11_0_arm64": "c96ce9b19d5c6ff74ff6260d8098bab49105f10cb3ffedd1e5a9cf6658372b14",
+}
+# Free-threaded (cp314t) wheels live in the same fork release as cp314, just
+# with a different ABI tag in the filename. Keep dicts separate so a future
+# rebuild of one ABI doesn't require touching the other's hashes.
+PYLIBCZIRW_CP314T_SHA256: dict[str, str] = {
+    "win_amd64": "c8ab9d1a4de4af507be41b9c9b64a51c02f68af62b25df551ae59cd86ab4baf7",
+    "manylinux_2_39_x86_64": "1d6470cadebc747a3de371308cd27f26fcd1f7d2df0c4c84af2df44b9cae453a",
+    "macosx_11_0_arm64": "8ea9b1b857cd5810dc40dc820a8239dc9fdf95fbfc8aae765f57c59fefde365a",
 }
 
 # Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
@@ -312,27 +324,25 @@ class BFS2Installer:
                 f"{AICSPYLIBCZI_CP314_VERSION} from derekthirstrup fork releases."
             )
         if self.python_version == "3.14t":
-            # aicspylibczi cp314t wheels exist in the same fork release as cp314
-            # and are pre-installed below. cupy-cuda13x 14.0.1 still ships no
-            # cp314t wheel (tracking: cupy/cupy#8998), and pylibCZIrw has no
-            # cp314t wheel anywhere yet (upstream or fork). Two install paths
-            # for those two:
-            #   (a) If the user has CUDA Toolkit + a C++ compiler, pip falls back
-            #       to building cupy and pylibCZIrw from source. Expect ~30–60
-            #       minutes on first build.
+            # aicspylibczi and pylibCZIrw cp314t wheels live in the same fork
+            # releases as their cp314 counterparts and are pre-installed below.
+            # cupy-cuda13x 14.0.1 still ships no cp314t wheel (tracking:
+            # cupy/cupy#8998), so cupy will fall back to a source build on the
+            # GPU path. Two install paths for cupy:
+            #   (a) If the user has CUDA Toolkit + a C++ compiler, pip builds
+            #       cupy from source. Expect ~30–60 minutes on first build.
             #   (b) If no toolkit/compiler, the build fails. The user can skip
             #       the GPU extra (CPU-only) or fall back to Python 3.14.
-            # A future GHA that pre-builds cp314t pylibCZIrw wheels would let us
-            # point at stable URLs and skip its source build entirely.
             self.log(
                 "  NOTE: Python 3.14t (free-threaded) selected. aicspylibczi "
-                f"{AICSPYLIBCZI_CP314_VERSION} cp314t will be pre-installed from "
-                "the derekthirstrup fork. cupy-cuda13x and pylibCZIrw still have "
-                "no cp314t wheels (cupy/cupy#8998 and Zeiss upstream); pip will "
-                "attempt to build them from source — requires CUDA Toolkit + C++ "
-                "compiler; first build takes ~30–60 min. Torch 2.12.0 has cp314t "
-                "wheels and will install normally. If the source builds fail, "
-                "re-run without the GPU extra or downgrade to Python 3.14."
+                f"{AICSPYLIBCZI_CP314_VERSION} and pylibCZIrw "
+                f"{PYLIBCZIRW_CP314_VERSION} cp314t will be pre-installed from "
+                "the derekthirstrup forks. cupy-cuda13x still has no cp314t wheel "
+                "(cupy/cupy#8998); pip will attempt to build it from source — requires "
+                "CUDA Toolkit + C++ compiler; first build takes ~30–60 min. "
+                "Torch 2.12.0 has cp314t wheels and will install normally. If the "
+                "source build fails, re-run without the GPU extra or downgrade "
+                "to Python 3.14."
             )
 
     def _step_install_uv(self):
@@ -810,12 +820,13 @@ class BFS2Installer:
         bfs_dir = self.install_dir / "BFS"
         venv_dir = bfs_dir / ".venv"
 
-        # Pre-install cp314 wheels for CZI deps that lack upstream cp314 wheels.
-        # Both pylibCZIrw (Zeiss) and aicspylibczi (AICS) are pulled in by
-        # bioio-czi, and neither publishes cp314 wheels on PyPI yet. Must run
-        # before bioio-czi's transitive dep resolution so it sees them as
-        # already satisfied and doesn't attempt source builds.
-        self._preinstall_pylibczirw_cp314(venv_dir, bfs_dir)
+        # Pre-install fork wheels for CZI deps that lack upstream Python 3.14
+        # wheels (covers both regular cp314 and free-threaded cp314t). Both
+        # pylibCZIrw (Zeiss) and aicspylibczi (AICS) are pulled in by bioio-czi,
+        # and neither publishes 3.14 wheels on PyPI yet. Must run before
+        # bioio-czi's transitive dep resolution so it sees them as already
+        # satisfied and doesn't attempt source builds.
+        self._preinstall_pylibczirw_py314(venv_dir, bfs_dir)
         self._preinstall_aicspylibczi_py314(venv_dir, bfs_dir)
 
         extras = ["label-free"]
@@ -924,62 +935,79 @@ class BFS2Installer:
             return None
         return (result.stdout or "").strip() or None
 
-    def _preinstall_pylibczirw_cp314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install pylibCZIrw from a fork release wheel when the venv is cp314.
+    def _preinstall_pylibczirw_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install pylibCZIrw from a fork release wheel for Python 3.14 / 3.14t.
 
-        Upstream Zeiss/pylibCZIrw ships no cp314 wheels on PyPI yet, so bioio-czi's
-        transitive resolution would fall back to a source build (requiring MSVC on
-        Windows). Pre-installing satisfies bioio-czi's dep before its own install
-        runs. The wheel is downloaded, its SHA256 verified against
-        PYLIBCZIRW_CP314_SHA256, and installed from the local path — refusing to
-        proceed on hash mismatch. Remove once Zeiss publishes cp314 wheels.
+        Upstream Zeiss/pylibCZIrw ships no cp314 or cp314t wheels on PyPI yet,
+        so bioio-czi's transitive resolution would fall back to a source build
+        (requiring MSVC on Windows). Pre-installing satisfies bioio-czi's dep
+        before its own install runs.
+
+        The fork release publishes both ABIs (cp314 and cp314t) for the same
+        three platforms; selection is driven by the venv interpreter's
+        ``Py_GIL_DISABLED`` probe via ``_detect_venv_python_minor``. SHA256
+        pinned per asset, hard fail on hash mismatch. Remove this method once
+        Zeiss publishes cp314/cp314t wheels.
         """
         # Gate on the venv's REAL interpreter, not the requested string. uv may
         # have fallen back to a different system Python during venv creation.
         venv_py_minor = self._detect_venv_python_minor(venv_dir)
-        if venv_py_minor != "3.14":
+        if venv_py_minor not in ("3.14", "3.14t"):
             return
+
+        # ABI tag and matching SHA dict are picked by the venv's free-threaded
+        # vs regular build. The wheel filename embeds python_tag=cp314 for both
+        # (both compile against the 3.14 series); only the abi_tag differs.
+        if venv_py_minor == "3.14":
+            abi_tag = "cp314"
+            sha_dict = PYLIBCZIRW_CP314_SHA256
+            sha_dict_name = "PYLIBCZIRW_CP314_SHA256"
+        else:
+            abi_tag = "cp314t"
+            sha_dict = PYLIBCZIRW_CP314T_SHA256
+            sha_dict_name = "PYLIBCZIRW_CP314T_SHA256"
 
         # Gate on OS *and* CPU architecture. Hardcoding by OS alone would send
         # a Windows-ARM64 user the win_amd64 wheel and fail at import.
         if IS_WINDOWS and IS_X86_64:
             platform_tag = "win_amd64"
         elif IS_LINUX and IS_X86_64:
-            platform_tag = "linux_x86_64"
+            platform_tag = "manylinux_2_39_x86_64"
         elif IS_MACOS and IS_ARM64:
             platform_tag = "macosx_11_0_arm64"
         else:
             self.log(
-                f"  Skipping pylibCZIrw cp314 pre-install: no cp314 wheel for "
+                f"  Skipping pylibCZIrw {abi_tag} pre-install: no wheel for "
                 f"{platform.system()}-{platform.machine()}. Pip may attempt a "
                 "source build."
             )
             return
 
-        wheel_filename = f"pylibczirw-{PYLIBCZIRW_CP314_VERSION}-cp314-cp314-{platform_tag}.whl"
-        wheel_url = f"{PYLIBCZIRW_CP314_RELEASE}/{wheel_filename}"
-        expected_sha = PYLIBCZIRW_CP314_SHA256.get(platform_tag)
+        expected_sha = sha_dict.get(platform_tag)
         if not expected_sha:
             raise RuntimeError(
-                f"No SHA256 pinned for platform tag '{platform_tag}'. "
-                f"Update PYLIBCZIRW_CP314_SHA256 in bfs2_installer.py."
+                f"No SHA256 pinned for pylibCZIrw {abi_tag} / '{platform_tag}'. "
+                f"Update {sha_dict_name} in bfs2_installer.py."
             )
+
+        wheel_filename = f"pylibczirw-{PYLIBCZIRW_CP314_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{PYLIBCZIRW_CP314_RELEASE}/{wheel_filename}"
 
         self.log(
             f"  Pre-installing pylibCZIrw {PYLIBCZIRW_CP314_VERSION} from fork "
-            f"release (cp314 wheel for {platform_tag})..."
+            f"release ({abi_tag} wheel for {platform_tag})..."
         )
 
         # Download to a temp file, verify SHA256, install from local path.
         # Aborting on hash mismatch protects against a compromised/replaced
         # release asset on the fork.
-        with tempfile.TemporaryDirectory(prefix="pylibczirw_cp314_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix=f"pylibczirw_{abi_tag}_") as tmpdir:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
                 urllib.request.urlretrieve(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"pylibCZIrw cp314 wheel download failed: {e}\n  URL: {wheel_url}") from e
+                raise RuntimeError(f"pylibCZIrw {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
 
             hasher = hashlib.sha256()
             with local_path.open("rb") as fh:
@@ -988,12 +1016,12 @@ class BFS2Installer:
             actual_sha = hasher.hexdigest()
             if actual_sha != expected_sha:
                 raise RuntimeError(
-                    "pylibCZIrw cp314 wheel SHA256 mismatch — refusing to install.\n"
+                    f"pylibCZIrw {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
                     f"  URL:      {wheel_url}\n"
                     f"  Expected: {expected_sha}\n"
                     f"  Actual:   {actual_sha}\n"
                     "If you trust a new fork release, update "
-                    "PYLIBCZIRW_CP314_SHA256 in bfs2_installer.py."
+                    f"{sha_dict_name} in bfs2_installer.py."
                 )
             self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
 
@@ -1003,7 +1031,7 @@ class BFS2Installer:
                 log_fn=self.log,
             )
             if result.returncode != 0:
-                raise RuntimeError(f"pylibCZIrw cp314 pip install failed: {result.stderr}")
+                raise RuntimeError(f"pylibCZIrw {abi_tag} pip install failed: {result.stderr}")
 
     def _preinstall_aicspylibczi_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install aicspylibczi from a fork release wheel for Python 3.14 / 3.14t.
