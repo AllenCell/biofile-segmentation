@@ -1894,7 +1894,10 @@ class TestPreinstallFreethreaded:
     def test_freethreaded_config_covers_the_four_audited_gaps(self):
         assert set(inst_mod.FREETHREADED_WHEELS) == {"zstandard", "duckdb", "numcodecs", "centrosome"}
         for cfg in inst_mod.FREETHREADED_WHEELS.values():
-            assert set(cfg["sha256"]) == {"manylinux_2_39_x86_64", "win_amd64"}
+            # Each package declares its own Linux platform tag + version, and its
+            # SHA dict is keyed by exactly that linux_tag and win_amd64.
+            assert "version" in cfg and "linux_tag" in cfg
+            assert set(cfg["sha256"]) == {cfg["linux_tag"], "win_amd64"}
 
     def test_skips_entirely_on_non_freethreaded(self, tmp_path):
         """3.14 (GIL) / 3.13 get upstream wheels — this step must be a no-op."""
@@ -1909,7 +1912,7 @@ class TestPreinstallFreethreaded:
     def test_unpinned_skips_with_warning_never_raises(self, tmp_path):
         """Empty SHA => warn + fall through (uv source-builds), never raise."""
         installer = self._make()
-        empty = {"zstandard": {"version": "0.25.0", "sha256": {}}}
+        empty = {"zstandard": {"version": "0.25.0", "linux_tag": "manylinux_2_39_x86_64", "sha256": {}}}
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
             patch.object(inst_mod, "IS_WINDOWS", False),
@@ -1923,9 +1926,10 @@ class TestPreinstallFreethreaded:
         assert any("source-build zstandard" in str(c) for c in installer.log.call_args_list)
 
     def test_pinned_installs_expected_linux_wheel(self, tmp_path):
-        """Pinned SHA => install the cp314-cp314t-manylinux_2_39 wheel."""
+        """Pinned SHA => install the cp314-cp314t wheel with the package's linux_tag."""
         installer = self._make()
-        cfg = {"duckdb": {"version": "1.5.3", "sha256": {"manylinux_2_39_x86_64": "a" * 64}}}
+        tag = "manylinux_2_34_x86_64.manylinux_2_39_x86_64"
+        cfg = {"zstandard": {"version": "0.25.0", "linux_tag": tag, "sha256": {tag: "a" * 64}}}
         captured = {}
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
@@ -1940,12 +1944,18 @@ class TestPreinstallFreethreaded:
             ),
         ):
             installer._preinstall_freethreaded(tmp_path, tmp_path)
-        assert captured["wheel_url"].endswith("duckdb-1.5.3-cp314-cp314t-manylinux_2_39_x86_64.whl")
+        assert captured["wheel_url"].endswith(f"zstandard-0.25.0-cp314-cp314t-{tag}.whl")
         assert captured["expected_sha"] == "a" * 64
 
     def test_pinned_installs_expected_windows_wheel(self, tmp_path):
         installer = self._make()
-        cfg = {"zstandard": {"version": "0.25.0", "sha256": {"win_amd64": "b" * 64}}}
+        cfg = {
+            "zstandard": {
+                "version": "0.25.0",
+                "linux_tag": "manylinux_2_39_x86_64",
+                "sha256": {"win_amd64": "b" * 64},
+            }
+        }
         captured = {}
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
@@ -1965,7 +1975,13 @@ class TestPreinstallFreethreaded:
     def test_install_failure_is_non_fatal(self, tmp_path):
         """A failed wheel install warns and continues (uv can source-build)."""
         installer = self._make()
-        cfg = {"duckdb": {"version": "1.5.3", "sha256": {"manylinux_2_39_x86_64": "a" * 64}}}
+        cfg = {
+            "duckdb": {
+                "version": "1.5.3",
+                "linux_tag": "manylinux_2_39_x86_64",
+                "sha256": {"manylinux_2_39_x86_64": "a" * 64},
+            }
+        }
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
             patch.object(inst_mod, "IS_WINDOWS", False),

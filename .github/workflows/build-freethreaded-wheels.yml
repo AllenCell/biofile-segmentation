@@ -105,6 +105,10 @@ jobs:
           uv venv --python cpython-3.14t /tmp/smoke
           uv pip install --python /tmp/smoke/bin/python "numpy>=2.4"
           uv pip install --python /tmp/smoke/bin/python /tmp/dist/*.whl
+          # centrosome imports `six` at runtime but doesn't declare it as a dep
+          # (upstream packaging quirk) — install it so the smoke import resolves.
+          # Unrelated to the compiled extension, which loads fine.
+          [ "$PKG" = "centrosome" ] && uv pip install --python /tmp/smoke/bin/python six || true
           # import name differs from dist name for a couple of these.
           case "$PKG" in
             zstandard) mod=zstandard ;;
@@ -170,6 +174,8 @@ jobs:
           SMOKE="$RUNNER_TEMP/smoke/Scripts/python.exe"
           uv pip install --python "$SMOKE" "numpy>=2.4"
           uv pip install --python "$SMOKE" "$GITHUB_WORKSPACE"/dist/*.whl
+          # centrosome under-declares its `six` runtime import (upstream quirk).
+          [ "$PKG" = "centrosome" ] && uv pip install --python "$SMOKE" six || true
           case "$PKG" in
             zstandard) mod=zstandard ;;
             duckdb)    mod=duckdb ;;
