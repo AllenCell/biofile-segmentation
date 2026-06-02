@@ -8,6 +8,7 @@ Covers:
 
 from __future__ import annotations
 
+import hashlib
 import io
 import subprocess
 import sys
@@ -1668,3 +1669,187 @@ class TestPreinstallMahotas:
             pytest.raises(RuntimeError, match="mahotas cp313 wheel SHA256 mismatch"),
         ):
             installer._preinstall_mahotas(tmp_path, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# _install_tensorrt_stack tests — TensorRT optimization stack is always
+# installed on GPU installs via a dedicated post-resolve step (onnx + tensorrt
+# + torch-tensorrt). NVIDIA's sdist-stub packaging keeps it out of the locked
+# core deps, so it is installed like torch with its own indices.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestInstallTensorrtStack:
+    """Test the always-install TensorRT stack step."""
+
+    def _make(self, *, gpu: bool):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer.gpu = gpu
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        installer._select_torch_index = lambda: inst_mod.PYTORCH_CU132_INDEX  # type: ignore[method-assign]
+        return installer
+
+    def test_install_tensorrt_stack_cpu_install_skipped(self, tmp_path):
+        """CPU-only installs never install the (CUDA-only) TensorRT stack."""
+        installer = self._make(gpu=False)
+        with patch.object(inst_mod, "_run") as mock_run:
+            installer._install_tensorrt_stack(tmp_path, tmp_path)
+        mock_run.assert_not_called()
+
+    def test_install_tensorrt_stack_py313_uses_nvidia_and_torch_indices(self, tmp_path):
+        """py3.13 installs the full stack from PyPI + pypi.nvidia.com + torch index."""
+        installer = self._make(gpu=True)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._install_tensorrt_stack(tmp_path, tmp_path)
+        cmd = mock_run.call_args.args[0]
+        assert cmd[:3] == ["uv", "pip", "install"]
+        assert inst_mod.NVIDIA_PYPI_INDEX in cmd
+        assert inst_mod.PYTORCH_CU132_INDEX in cmd
+        assert "unsafe-best-match" in cmd
+        # falls back to pinned specs when BFS2_OPTIONAL_DEPS is unpopulated (dev run)
+        assert any("torch-tensorrt" in c for c in cmd)
+        assert any(c.startswith("tensorrt>=10.16.1") for c in cmd)
+
+    def test_install_tensorrt_stack_py313_failure_non_fatal(self, tmp_path):
+        """A failed TRT install logs a warning and does NOT raise (graceful fallback)."""
+        installer = self._make(gpu=True)
+        fail = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="boom")
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(inst_mod, "_run", return_value=fail),
+        ):
+            installer._install_tensorrt_stack(tmp_path, tmp_path)  # must not raise
+        assert any("TensorRT stack install failed" in str(c) for c in installer.log.call_args_list)
+
+    def test_install_tensorrt_stack_py314_routes_onnx_and_fork_preinstalls(self, tmp_path):
+        """py3.14 installs onnx from PyPI, then defers bindings + torch-tensorrt to fork steps."""
+        installer = self._make(gpu=True)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+            patch.object(installer, "_preinstall_tensorrt_py314") as mock_bind,
+            patch.object(installer, "_preinstall_torchtensorrt_py314") as mock_trt,
+        ):
+            installer._install_tensorrt_stack(tmp_path, tmp_path)
+        # the only direct uv install on the 3.14 path is onnx
+        onnx_cmd = mock_run.call_args.args[0]
+        assert any(c.startswith("onnx") for c in onnx_cmd)
+        assert inst_mod.NVIDIA_PYPI_INDEX not in onnx_cmd
+        mock_bind.assert_called_once()
+        mock_trt.assert_called_once()
+
+
+@pytest.mark.unit
+class TestPreinstallTensorrtForkPy314:
+    """Test the py3.14/3.14t fork-wheel pre-install steps for the TRT stack."""
+
+    def _make(self):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        return installer
+
+    def test_tensorrt_cp314_sha_dict_prepopulated_both_platforms(self):
+        """The cp314 (GIL) prebuilt wheels are SHA-pinned for both platforms."""
+        assert set(inst_mod.TENSORRT_CP314_SHA256) == {"linux_x86_64", "win_amd64"}
+        assert all(len(v) == 64 for v in inst_mod.TENSORRT_CP314_SHA256.values())
+
+    def test_preinstall_tensorrt_py314_cp314t_unpinned_skips_with_warning(self, tmp_path):
+        """cp314t has no prebuilt wheel => skip with a NOTE, never raise."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TENSORRT_CP314T_SHA256", {}),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14t")
+        mock_run.assert_not_called()
+        assert any("no prebuilt tensorrt wheel for cp314t/linux_x86_64" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_tensorrt_py314_cp314_installs_with_nvidia_index(self, tmp_path):
+        """cp314 (GIL) installs the prebuilt wheel + adds the NVIDIA index for tensorrt-cu13-libs."""
+        installer = self._make()
+        wheel_bytes = b"fake-tensorrt-wheel"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TENSORRT_CP314_SHA256", {"linux_x86_64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")
+        cmd = mock_run.call_args.args[0]
+        assert cmd[:3] == ["uv", "pip", "install"]
+        assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
+        assert any(c.endswith("tensorrt-10.16.1.11-cp314-cp314-linux_x86_64.whl") for c in cmd)
+        assert any("SHA256 verified" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_tensorrt_py314_cp314_sha_mismatch_non_fatal(self, tmp_path):
+        """A SHA mismatch warns but does not raise (optional perf dep)."""
+        installer = self._make()
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TENSORRT_CP314_SHA256", {"win_amd64": "de" * 32}),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(b"tampered")),
+        ):
+            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")  # must not raise
+        assert any("non-fatal" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_torchtensorrt_py314_unpinned_skips_with_warning(self, tmp_path):
+        """No pinned SHA => skip with a NOTE pointing at the build workflow, never raise."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TORCH_TENSORRT_SHA256", {"cp314": {}, "cp314t": {}}),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14")
+        mock_run.assert_not_called()
+        assert any(
+            "no torch-tensorrt wheel for cp314/manylinux_2_28_x86_64" in str(c) for c in installer.log.call_args_list
+        )
+
+    def test_preinstall_torchtensorrt_py314_installs_no_deps_manylinux_2_28(self, tmp_path):
+        """Pinned SHA installs the manylinux_2_28 wheel with --no-deps + NVIDIA index."""
+        installer = self._make()
+        wheel_bytes = b"fake-torchtrt-wheel"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(
+                inst_mod,
+                "TORCH_TENSORRT_SHA256",
+                {"cp314": {"manylinux_2_28_x86_64": expected_sha}, "cp314t": {}},
+            ),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(wheel_bytes)),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_torchtensorrt_py314(tmp_path, tmp_path, "3.14")
+        cmd = mock_run.call_args.args[0]
+        assert "--no-deps" in cmd
+        assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
+        assert any(c.endswith("torch_tensorrt-2.12.0-cp314-cp314-manylinux_2_28_x86_64.whl") for c in cmd)

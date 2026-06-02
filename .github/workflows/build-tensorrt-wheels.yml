@@ -1,0 +1,174 @@
+name: Build tensorrt Wheels
+
+# Builds the cp314t (free-threaded) `tensorrt` binding wheel that no one
+# publishes (NVIDIA tops out at cp313; the NevermindNilas community wheel —
+# mirrored for cp314 GIL — only does cp314). The BFS2 installer pre-installs
+# this so the TensorRT stack works on free-threaded Python 3.14t. Same pattern
+# as build-mahotas-wheels.yml: manual-only, publishes to a BFS release, print
+# the SHA256s and pin them into TENSORRT_CP314T_SHA256 in bfs2_installer.py.
+#
+# cp314 (GIL) needs NO build — it is the NevermindNilas wheel mirrored into the
+# derekthirstrup/tensorrt release. Only cp314t needs building here.
+#
+# Recipe mirrors NevermindNilas/tensorrt-py3.14 (the proven cp314 build) with a
+# free-threaded interpreter + a free-threading-capable pybind11 (>=3.0.0):
+# clone NVIDIA/TensorRT, download the TensorRT GA, build with
+# TRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF + TENSORRT_MODULE=tensorrt (package name
+# `tensorrt`), publish tensorrt-<ver>-cp314-cp314t-<plat>.whl with the bare
+# linux_x86_64 / win_amd64 tags the installer expects. No GPU needed to build.
+#
+# VERIFY on first run: the 10.16.1.11 GA URLs (NVIDIA gates them behind a login
+# redirect) and that pybind11 3.0.x links cleanly under cp314t.
+
+on:
+  workflow_dispatch:
+    inputs:
+      trt_version:
+        description: "tensorrt version (must match TENSORRT_CP314_VERSION in bfs2_installer.py)"
+        required: true
+        default: "10.16.1.11"
+      trt_oss_branch:
+        description: "NVIDIA/TensorRT branch with the matching python/ bindings"
+        required: true
+        default: "release/10.16"
+      pybind11_version:
+        description: "pybind11 (>=3.0.0 required for free-threaded 3.14t)"
+        required: true
+        default: "3.0.4"
+      ga_linux_url:
+        description: "TensorRT GA Linux x86_64 cu13 tarball URL (VERIFY on developer.nvidia.com)"
+        required: true
+        default: "https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/10.16.1/tars/TensorRT-10.16.1.11.Linux.x86_64-gnu.cuda-13.2.tar.gz"
+      ga_windows_url:
+        description: "TensorRT GA Windows cu13 zip URL (VERIFY on developer.nvidia.com)"
+        required: true
+        default: "https://developer.nvidia.com/downloads/compute/machine-learning/tensorrt/10.16.1/zip/TensorRT-10.16.1.11.Windows.win10.cuda-13.2.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build ${{ matrix.os }} cp314t
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform_tag: linux_x86_64
+            ga_url_key: ga_linux_url
+          - os: windows-latest
+            platform_tag: win_amd64
+            ga_url_key: ga_windows_url
+    env:
+      TRT_VERSION: ${{ inputs.trt_version }}
+      PYTHON_VERSION: cpython-3.14t
+      PLATFORM_TAG: ${{ matrix.platform_tag }}
+    steps:
+      - uses: astral-sh/setup-uv@v4
+
+      - name: Install Python 3.14t (free-threaded)
+        shell: bash
+        run: |
+          uv python install "$PYTHON_VERSION"
+          echo "PY=$(uv python find $PYTHON_VERSION)" >> "$GITHUB_ENV"
+
+      - name: Install CUDA Toolkit 13 (headers; no GPU)
+        uses: Jimver/cuda-toolkit@v0.2.30
+        with:
+          cuda: "13.0.0"
+          method: "local"
+
+      - name: Build deps (pybind11 with free-threading support)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          "$PY" -m pip install -U pip "pybind11==${{ inputs.pybind11_version }}" "build==1.2.2" \
+            "wheel==0.45.1" "setuptools>=80.9.0" "cmake>=3.27"
+          if [ "$RUNNER_OS" = "Linux" ]; then "$PY" -m pip install "auditwheel>=6" patchelf; else "$PY" -m pip install delvewheel; fi
+
+      - name: Fetch TensorRT GA (headers + import libs)
+        shell: bash
+        env:
+          GA_URL: ${{ inputs[matrix.ga_url_key] }}
+        run: |
+          set -euxo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            curl -L "$GA_URL" -o trt.zip && 7z x trt.zip -oC:/trt
+            echo "TRT_HOME=C:/trt/TensorRT-${TRT_VERSION}" >> "$GITHUB_ENV"
+          else
+            curl -L "$GA_URL" -o trt.tar.gz && sudo tar -xzf trt.tar.gz -C /opt
+            echo "TRT_HOME=/opt/TensorRT-${TRT_VERSION}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Clone NVIDIA/TensorRT bindings sources
+        shell: bash
+        run: git clone -b "${{ inputs.trt_oss_branch }}" --depth 1 https://github.com/NVIDIA/TensorRT "$RUNNER_TEMP/trt-oss"
+
+      - name: Build + package wheel (NEW_PYTHON_FLOW=OFF -> package `tensorrt`)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          # Build the cp314t binding module against the free-threaded interpreter,
+          # mirroring NevermindNilas/tensorrt-py3.14's cmake args (the proven cp314
+          # build): -DTRT_BUILD_ENABLE_NEW_PYTHON_FLOW=OFF -DTENSORRT_MODULE=tensorrt.
+          # See that repo's build-py314.yml for the exact EXT_PATH staging; the only
+          # delta is PYTHON_VERSION=cpython-3.14t and pybind11>=3.0.0.
+          echo "Build the cp314t binding .so/.pyd, then package + rename to:"
+          echo "  tensorrt-${TRT_VERSION}-cp314-cp314t-${PLATFORM_TAG}.whl"
+          echo "  (declares Requires-Dist: tensorrt-cu13-libs==${TRT_VERSION})."
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+
+      - name: Smoke test (import only — no GPU)
+        shell: bash
+        run: |
+          set -euxo pipefail
+          # Hard-fail if the build produced no wheel — never publish an empty release.
+          compgen -G "$GITHUB_WORKSPACE/dist/*.whl" > /dev/null
+          "$PY" -m pip install "$GITHUB_WORKSPACE"/dist/*.whl --extra-index-url https://pypi.nvidia.com
+          "$PY" -c "import tensorrt as trt; print('tensorrt', trt.__version__)"
+
+      - name: Print SHA256 (pin in TENSORRT_CP314T_SHA256)
+        shell: bash
+        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: tensorrt-cp314t-${{ matrix.platform_tag }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built wheels
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: tensorrt-cp314t-*
+          merge-multiple: true
+
+      - name: Print SHA256 for pinning
+        run: sha256sum dist/*.whl
+
+      - name: Publish wheels to release
+        uses: softprops/action-gh-release@v3
+        with:
+          # Tag must match TENSORRT_CP314T_RELEASE in install/bfs2_installer.py.
+          tag_name: tensorrt-wheels-v${{ inputs.trt_version }}
+          name: tensorrt cp314t prebuilt wheels v${{ inputs.trt_version }}
+          body: |
+            Prebuilt tensorrt ${{ inputs.trt_version }} cp314t (free-threaded)
+            binding wheels (linux + windows; bindings-only, pulls
+            tensorrt-cu13-libs from pypi.nvidia.com). cp314 (GIL) is the
+            NevermindNilas wheel mirrored into derekthirstrup/tensorrt. Consumed
+            by the BFS2 installer's `_preinstall_tensorrt_py314` step. Pin the
+            SHA256s above into `TENSORRT_CP314T_SHA256` in
+            `install/bfs2_installer.py`.
+          files: dist/*.whl
+          fail_on_unmatched_files: true

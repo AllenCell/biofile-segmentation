@@ -54,8 +54,12 @@ REQ_DIR = REPO / "install" / "requirements"
 LOCKED_DIR = REQ_DIR / "locked"
 
 # Extras included in the resolved production lockfiles. Excludes dev/docs/gui/
-# beaker/installer (build-time only) and tensorrt (prerelease). Matches the
-# functional surface the historical pip-freeze requirements.txt covered.
+# beaker/installer (build-time only). Also excludes `tensorrt`: NVIDIA ships
+# tensorrt-cu13/-libs as sdist download-stubs that fail to build under
+# `uv pip compile`, so the TRT stack is installed by a dedicated installer step
+# (bfs2_installer.py:_install_tensorrt_stack), not the locked resolve — adding
+# it here would break lock regeneration on every target. Matches the functional
+# surface the historical pip-freeze requirements.txt covered.
 LOCK_EXTRAS = [
     "gpu",
     "label-free",
