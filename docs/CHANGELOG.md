@@ -5,6 +5,32 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.16.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.15.1...v2.16.0) (2026-05-27)
+
+
+### Added
+
+* **deps:** auto-generate platform/python lockfiles via uv pip compile ([#314](https://github.com/AllenCell/biofile-segmentation/issues/314)) ([9340f41](https://github.com/AllenCell/biofile-segmentation/commit/9340f41b7209be76c567e64203702623e8ad5794))
+* **installer:** use upstream cupy 14.1.0 cp314t wheel on Linux ([#312](https://github.com/AllenCell/biofile-segmentation/issues/312)) ([d8516dd](https://github.com/AllenCell/biofile-segmentation/commit/d8516dd5bb7572c62dad5d3c2e0389263547d2a6))
+* **segmentation:** add nuclei-only fragment-merge CLI ([#315](https://github.com/AllenCell/biofile-segmentation/issues/315)) ([c355ec9](https://github.com/AllenCell/biofile-segmentation/commit/c355ec9b00554a71158ef9447ff141a2d6727787))
+
+
+### Fixed
+
+* **ci:** defensive token wiring for release-please downstream jobs ([#306](https://github.com/AllenCell/biofile-segmentation/issues/306)) ([cf93ef0](https://github.com/AllenCell/biofile-segmentation/commit/cf93ef0dc842fe2edeac0592e4c6489932ff6107))
+* **deps:** bump pytorch group to torch 2.12 / torchvision 0.27 ([#310](https://github.com/AllenCell/biofile-segmentation/issues/310)) ([ccffc2a](https://github.com/AllenCell/biofile-segmentation/commit/ccffc2a042eeeb7f347c0e6c334a274853128500))
+* handle sparse missing timepoints in denoise parallel processing ([#316](https://github.com/AllenCell/biofile-segmentation/issues/316)) ([1a76f71](https://github.com/AllenCell/biofile-segmentation/commit/1a76f71b06f4dbaec63240c1312fc6899b279a08))
+
+
+### Performance
+
+* GPU-accelerated per-file stats and histogram computation ([#302](https://github.com/AllenCell/biofile-segmentation/issues/302)) ([8881ae0](https://github.com/AllenCell/biofile-segmentation/commit/8881ae0d5c3263be41f938cb0ce2db527118bb0b))
+
+
+### CI/CD
+
+* bump mamba-org/setup-micromamba from 2 to 3 ([#309](https://github.com/AllenCell/biofile-segmentation/issues/309)) ([04e176e](https://github.com/AllenCell/biofile-segmentation/commit/04e176e7844769668b8035d1995038fd7309a991))
+
 ## [2.15.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.15.0...v2.15.1) (2026-05-24)
 
 
