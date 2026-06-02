@@ -149,6 +149,25 @@ jobs:
     steps:
       - uses: astral-sh/setup-uv@v4
 
+      - name: Workaround scikit-build python314.lib name on cp314t
+        shell: bash
+        run: |
+          set -eux
+          # cp314t ships libs/python314t.lib, but scikit-build/CMake's MSVC link
+          # step asks for python314.lib (the GIL-enabled name) -> LNK1104 "cannot
+          # open file 'python314.lib'". Copy it under the expected name and add
+          # the dir to LIB so the linker finds it. The two .lib files export the
+          # same C API; only GIL handling differs. (Same fix as the opencv fork.)
+          uv python install cpython-3.14t
+          PYEXE="$(uv python find cpython-3.14t)"
+          LIBS="$(dirname "$PYEXE")/libs"
+          ls "$LIBS" || true
+          if [ -f "$LIBS/python314t.lib" ] && [ ! -f "$LIBS/python314.lib" ]; then
+            cp "$LIBS/python314t.lib" "$LIBS/python314.lib"
+          fi
+          # GITHUB_ENV uses native (backslash) paths on Windows; LIB is ';'-sep.
+          echo "LIB=$(cygpath -w "$LIBS");${LIB:-}" >> "$GITHUB_ENV"
+
       - name: Build cp314t wheel from unmodified source (MSVC on windows-latest)
         shell: bash
         run: |
