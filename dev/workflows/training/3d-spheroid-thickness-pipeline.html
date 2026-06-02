@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>3D spheroid thickness pipeline with VAST export</span>
-      <span class="version">v2.13.0</span>
+      <span class="version">v2.14.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · spheroid · plugin</div>
@@ -30,7 +30,7 @@ VAST network share for downstream analysis.
     </div>
     
 
-    <p>A full pipeline for 3D spheroid and organoid imaging: segment nuclei, extract cell features, run the <a href="../../plugins/spheroid_thickness_metrics/"><code>spheroid_thickness_metrics</code></a> postprocess plugin to compute shell-vs-lumen geometry and per-cell monolayer/multilayer classification, then convert the volume to OME-Zarr and copy the result to a VAST network share for downstream analysis.</p>
+    <p>A full pipeline for 3D spheroid and organoid imaging: segment nuclei and cell compartments, extract nuclei and cell features, run the <a href="../../plugins/spheroid_thickness_metrics/"><code>spheroid_thickness_metrics</code></a> postprocess plugin to compute shell-vs-lumen geometry and per-cell monolayer/multilayer classification, then convert the volume to OME-Zarr and copy the result to a VAST network share for downstream analysis.</p>
 <h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
 <ul>
 <li>A per-spheroid metrics CSV (<code>&lt;scene&gt;_spheroid_metrics.csv</code>) with the ~40 columns documented in the <a href="../../plugins/spheroid_thickness_metrics/">spheroid_thickness_metrics column reference</a>: solid / lumen / shell volumes, equivalent-sphere diameters, principal-axis diameters, and surface-normal thickness statistics.</li>
@@ -53,11 +53,11 @@ VAST network share for downstream analysis.
 </tr>
 <tr>
 <td>Voxel size</td>
-<td>0.27 µm XY × 0.5 µm Z typical (auto-detected from OME metadata)</td>
+<td>0.1625 µm XY (40x WI) × 0.5-1.0 µm Z typical (auto-detected from ND2,CZI, or OME metadata)</td>
 </tr>
 <tr>
 <td>Channels</td>
-<td>At least one nuclear marker; membrane / phenotype channels optional</td>
+<td>At least one nuclear marker; membrane / protein channels optional</td>
 </tr>
 <tr>
 <td>Sample geometry</td>
@@ -80,15 +80,66 @@ VAST network share for downstream analysis.
 <p>Open the CSV in a spreadsheet to tune <code>theta_bins</code> / <code>phi_bins</code> for higher angular resolution (cost: longer runtime and larger PNG outputs), or <code>min_cell_contact_voxels</code> to change how aggressive the monolayer / multilayer classifier is.</p>
 <h2 id="gui-walkthrough">GUI walkthrough</h2>
 <ol>
-<li><strong>Project Root</strong> — point at the project directory; the GUI seeds <code>configs/processing_parameters.csv</code> from the bundled CSV.</li>
-<li><strong>Load Data</strong> — pick the spheroid file, set voxel sizes (auto-detected from OME-TIFF when present; override <code>voxel_xy_um</code> / <code>voxel_z_um</code> if metadata is missing), and mark the nuclear channel.</li>
-<li><strong>Preprocess</strong> — leave <code>blackref_enabled = True</code> and the rest at defaults; spheroid acquisitions don't usually need denoise or z-attenuation.</li>
-<li><strong>Segment</strong> — Cellpose 4 (<code>cpsam</code>), 3D method, diameter 28, <code>seg_min_size = 150</code>. Run on a single timepoint and verify the shell is recovered before scaling up.</li>
-<li><strong>Features</strong> — enable intensity, shape and texture features; texture matters for picking out membrane vs cytoplasm signal in the per-cell metrics.</li>
+<li><strong>Set Project Root Path</strong> — point at the project directory; the GUI seeds <code>configs/processing_parameters.csv</code> from the bundled CSV. Enter the name of the project root which will be the output path for the BFS processing steps.
+<strong>Load Data</strong> — pick a spheroid file path from the list of files that need to be processed, copy the path to the black reference image into the path widget below the input path, set voxel sizes (auto-detected from ND2, CZI, OME-ZARR, and OME-TIFF when metadata tags are present; override <code>voxel_xy_um</code> / <code>voxel_z_um</code> if metadata is missing), and set the nuclear and/or cell wavelength channels. Also set the timepoint range and channels to process. Check Enable 3D Bounding Box Cropping. Set Crop % to 115 and Min Component Size to 30. Set ROI Detection Channel to the cell channel and Z Detection Channel to both the cell and nuclei channels. Check Use Specific Timepoint and set it to the last timepoint to determine the 3D bounding box crop regions from that frame. Click Calculate All Scenes; once it finishes click Save &amp; Mark Complete. Also click the Save CSV button so the file list (now including the detected 3D bounding box crop region per scene) is written out.</li>
+</ol>
+<p><img alt="Load Data page — 25 scenes calculated, 488/640 channels selected, 3D bounding box cropping enabled, spheroid preview rendered" src="assets/3d-spheroid-thickness-pipeline/1.png" /></p>
+<ol start="2">
+<li><strong>Preprocess</strong> — apply black-reference subtraction, z-attenuation correction, and Cellpose 3 denoising. Leave Save Raw TIFFs, Skip if exists, and Debug Mode checked at the top of the page. The page has four tabs: Black Reference, Z-Attenuation, Denoise, Performance. Configure each in order, then click Save Parameters at the bottom.</li>
+</ol>
+<p><strong>Black Reference tab.</strong> Check Enable Black Reference Correction and set Correction Mode = Image Subtraction (<code>blackref_enabled = True</code>). Under Channels to Correct check only the fluorescence channels (488 and 640 here; leave Dummy and TL unchecked). The Black Reference path itself comes from the Load Data page — the panel links back there if it isn't set. Check Save BR Projections (QC) so you get diagnostic projections per scene.</p>
+<p><img alt="Preprocess → Black Reference tab — Image Subtraction mode, 488 and 640 selected for correction" src="assets/3d-spheroid-thickness-pipeline/2a.png" /></p>
+<p><strong>Z-Attenuation tab.</strong> Check Enable Z-Attenuation Correction. Set Input Source = Black Ref Subtracted so it consumes the previous step's output (<code>auto</code> also works if the chain is well-defined). Channels to Correct: the fluorescence channels (488, 640). Under Z-Axis Correction set Z Model = <code>exp</code>, Z Boost Min Auto = <code>fit_start</code>, Z Fit Auto = <code>max_hi</code>, Target Percentile = 99.00. Under Time-Axis Correction (Photobleaching) set Time Model = <code>auto</code>, Max Gain = 50.00, Time Window = 7, and check Boost Only (no attenuation). In Advanced Settings keep Apply Gain Correction, Boost Only Z, and Boost Only Time checked; leave Z Chunk Size = 32, XY Stride = 16, and Fast Prepass on. Under Diagnostics &amp; Output keep Save Diagnostic Plots, Save Time Fit Data, Save Z Fit Data, and Use GPU all checked.</p>
+<p><img alt="Preprocess → Z-Attenuation tab — exp model, target percentile 99, max gain 50, photobleaching boost-only mode" src="assets/3d-spheroid-thickness-pipeline/2b.png" /></p>
+<p><strong>Denoise tab.</strong> Check Enable Denoising. Set Denoise Model = <code>denoise_cyto3</code>, Rescaling Method = Dynamic Rescaling, and Input Source = Black Ref + Attenuation (consumes the z-attenuation output). Channels to Denoise: the fluorescence channels (488, 640). Leave the Advanced Denoise Settings and Cellpose 3 Environment sections at defaults unless you have a specialized denoise model.</p>
+<p><img alt="Preprocess → Denoise tab — Cellpose 3 denoise_cyto3 model, Dynamic Rescaling, consumes Black Ref + Attenuation" src="assets/3d-spheroid-thickness-pipeline/2c.png" /></p>
+<p><strong>Performance tab.</strong> Under Thread Pools set I/O Workers in the 8–16 range, CPU Workers = 16, GPU Workers = 8 (slider range 1–64). Under Multi-GPU Scheduler select the available GPUs (GPU 0 and GPU 1 on dual-GPU workstations) and set GPU Slots Per Device to 7–8 depending on stack size and workstation resources; leave Auto-Tune GPU Slots checked. Under Stage Parallelism set Parallel Scenes to 1–4. Click Save Parameters to persist the widget settings to the parameter CSV.</p>
+<p><img alt="Preprocess → Performance tab — I/O 16 workers, CPU 16, GPU 8, 2 GPU devices × 8 slots, 4 parallel scenes" src="assets/3d-spheroid-thickness-pipeline/2d.png" /></p>
+<ol start="3">
+<li><strong>Segment</strong> — segment nuclei and cell compartments with Cellpose. Leave Debug Mode and Skip if Exists checked at the top of the page. The page has four tabs: Input &amp; Model, ROI Detection, Preprocessing, Performance.</li>
+</ol>
+<p><strong>Input &amp; Model tab.</strong> Set both Nuclei Input Source and Cell Input Source to the same preprocess output — typically <code>Black Ref + Attenuation + Denoised</code> when all three preprocess stages are enabled; the Load Data 3D bounding box crop is honored automatically via the <code>*_Crop</code> folders. Check Run nuclei segmentation and Run cell segmentation.</p>
+<p><em>Model selection.</em> Set Nuclei Model and Cell Model — point at your fine-tuned models if you have them under <code>models/cellpose/nuclei</code> and <code>models/cellpose/cell</code>, otherwise the default built-in Cellpose 4 <code>cpsam</code> (shown as <code>(built-in nuclei: cpsam)</code> / <code>(built-in cell: cpsam)</code>) is a sensible starting point. Set Nuclei Segmentation Method and Cell Segmentation Method to <code>3d_flows</code> for both compartments.</p>
+<p><em>Nuclei Cellpose parameters.</em> Set Nuclei Flow Threshold = 0.0, Nuclei Cell Probability Threshold = 0.0, Nuclei Flow 3D Smooth Z = 2.0, Nuclei Flow 3D Smooth XY = 0.0, Nuclei Min Size (voxels) = 1000, Nuclei Stitch Threshold = 0, Nuclei niter = 0, and check Nuclei Cellpose Normalize.</p>
+<p><em>Cell Cellpose parameters.</em> Set Cell Flow Threshold = 0.0, Cell Probability Threshold = -3.0, Cell Flow 3D Smooth Z = 2.0, Cell Flow 3D Smooth XY = 0.0, Cell Min Size (voxels) = 2000, Cell Stitch Threshold = 0, Cell niter = 0, and check Cell Cellpose Normalize.</p>
+<p><em>Mask harmonization.</em> In Nuclei/Cell Mask Harmonization leave Object ID Alignment at "Relabel cells by nuclei (default)", Nuclei Boundary Handling at "No boundary adjustment", and Ensure Sequential Labels checked; leave Load from Saved Masks (Skip Cellpose) and Keep Unmatched Cells unchecked.</p>
+<p><em>Disconnected fragment fixing.</em> Leave both "Fix before harmonization" and "Fix after harmonization" unchecked for typical spheroid acquisitions — bump them on with Fragment max % = 10 only if QC overlays show fragmented cells from Cellpose flow artifacts.</p>
+<p><em>Shared settings (anisotropy, workers, batch size).</em> The Anisotropy Ratio (Z/XY) field is read-only and auto-detected from the file (3.077 here); check Override anisotropy and set Explicit Anisotropy Value = 1.0 — Cellpose otherwise generates synthetic Z slices whenever anisotropy &gt; 1, which slows processing for minimal downstream segmentation benefit. Set Parallel Workers = 1, Batch Size = 32, and Downsample Factor = 2; leave ROI Detection and GPU ROI Detection checked. The UI flags potential double-cropping because Load Data 3D bbox cropping is already on, but the per-timepoint ROI detected here is meaningfully tighter than the static Load Data bbox and worth keeping. Leave Merged Nuclei Detection unchecked.</p>
+<p><img alt="Segment → Input &amp; Model tab — both compartments use cpsam + 3d_flows, mask harmonization defaults, anisotropy overridden to 1.0" src="assets/3d-spheroid-thickness-pipeline/3a.png" /></p>
+<p><strong>ROI Detection tab.</strong> Set ROI Detection Channel to the cell channel (<code>C0: 488</code> in this dataset), ROI Threshold Method = <code>robust</code>, Top Z Include Margin = 5, ROI Viz Every N = 10, ROI Timeout (s) = 300, ROI Padding (z,y,x) = <code>5,8,8</code>, ROI Min Size = 1000, ROI Percentile Value = 85.00 (works well for AICS193; for other lines start at 80–90% and adjust based on the ROI overlay), and check Skip ROI if Slow. Check Save ROI Visualization while you are tuning the ROI bounding box crop; uncheck it once stable.</p>
+<p><img alt="Segment → ROI Detection tab — channel C0:488, robust threshold, padding 5,8,8, percentile 85" src="assets/3d-spheroid-thickness-pipeline/3b.png" /></p>
+<p><strong>Preprocessing tab.</strong> For both Nuclei Preprocessing (3D Flows) and Cell Preprocessing (3D Flows) set Contrast Stretch Method = Percentile Stretch, Percentile Low = 1.00, Percentile High = 99.00, check Norm 3D, leave Auto Noise Floor and Invert unchecked, and leave Smooth Radius, Sharpen Radius, Tile Norm Blocksize, and Tile Norm Smooth 3D at 0.</p>
+<p><img alt="Segment → Preprocessing tab — Percentile Stretch 1.00/99.00 with Norm 3D for both nuclei and cell compartments" src="assets/3d-spheroid-thickness-pipeline/3c.png" /></p>
+<p><strong>Performance tab.</strong> Check Use GPU for Segmentation, select 1 or 2 GPU devices (both GPU 0 and GPU 1 on dual-GPU workstations), set GPU Slots Per Device = 2, and check all tuning options below: Auto-Tune GPU Slots, Use BFloat16 Model Weights, Use TensorRT Optimization, Compile Model (<code>torch.compile</code>), and Generate Performance Report. Set Resize Method = <code>nearest</code> and I/O Max Workers = 4. Check Save 3D Masks and Async Write; leave Save Individual Slices unchecked. Click Save Parameters. Then run on a single timepoint and a few scenes (set the Load Data timepoint range to one frame, click Save &amp; Mark Complete, then Save &amp; Run Segmentation) to verify segmentation quality before scaling to the full dataset.</p>
+<p><img alt="Segment → Performance tab — 2 GPU devices, 2 slots each, BFloat16 + TensorRT + torch.compile all enabled" src="assets/3d-spheroid-thickness-pipeline/3d.png" /></p>
+<ol start="4">
+<li><strong>Features</strong> — extract per-object metrics from the segmentation masks. The page shows a warning until segmentation has run; click <strong>Scan Project for Existing Data</strong> if you already have masks from a prior run. The page has five tabs: Measurements, Channels, Timepoint Range, Output Settings, Performance.</li>
+</ol>
+<p><strong>Measurements tab.</strong> Check Enable GPU Basic Measurements and accept the defaults (Intensity Statistics: <code>voxels</code>, <code>int_mean</code>, <code>int_std</code>; Position Metrics: <code>centroid</code>, <code>bbox</code>). Check Enable CellProfiler Measurements and Use GPU Acceleration (CuPy).</p>
+<p><em>CellProfiler measurement categories.</em> Under Intensity Measurements check Intensity Statistics (leave Radial Distribution off). Under Size &amp; Shape Measurements check Size &amp; Shape (leave Zernike Moments, Feret Diameter, and Radial Zernikes off). Under Texture Measurements check Haralick Texture (GLCM) (leave Granularity Spectrum off).</p>
+<p><em>Neighbors &amp; spatial measurements.</em> Check Neighbors (Touching), set Neighbor Detection Mask = Cell and Neighbor Distance Method = Adjacent (touching); leave Object Overlap off.</p>
+<p><em>Colocalization metrics.</em> Leave all colocalization metrics (Pearson, Manders M1/M2, Costes, RWC) unchecked unless you specifically need cross-channel correlation.</p>
+<p><em>Advanced CP parameters.</em> Set Texture Scales (comma-separated) = <code>3</code>, Gray Levels = 256, and check both Calculate Advanced Moments and Include cp_measure New Features.</p>
+<p><img alt="Features → Measurements tab — GPU basic measures + CellProfiler intensity/shape/Haralick/neighbors; advanced CP texture scales=3, gray levels=256" src="assets/3d-spheroid-thickness-pipeline/4a.png" /></p>
+<p><strong>Channels tab.</strong> Set Feature Extraction Input Source to one of the preprocessing outputs (typically <code>Black Ref + Attenuation + Denoised</code>). If you select multiple feature extraction input sources they save out as separate feature tables — useful for comparing the effect of denoising vs. raw input on downstream metrics. Set Segmentation Masks to Measure to both the nuclei masks and cell masks produced in Segment. Set Channel Selection to the two fluorescence channels (488 and 640). Uncheck Normalize per Channel.</p>
+<p><img alt="Features → Channels tab — input source set, both nuclei and cell masks selected, 488/640 channels checked, normalize-per-channel off" src="assets/3d-spheroid-thickness-pipeline/4b.png" /></p>
+<p><strong>Timepoint Range tab.</strong> Only appears for timelapse data; set the range you want features computed over.</p>
+<p><img alt="Features → Timepoint Range tab — single-timepoint dataset, no range selection needed" src="assets/3d-spheroid-thickness-pipeline/4c.png" /></p>
+<p><strong>Output Settings tab.</strong> Choose CSV initially so you can spot-check the features in Excel for a new dataset type; switch to Parquet for the full production run.</p>
+<p><img alt="Features → Output Settings tab — output format, multi-compartment output options, physical calibration" src="assets/3d-spheroid-thickness-pipeline/4d.png" /></p>
+<p><strong>Performance tab.</strong> Set GPU Devices to the number of GPUs available on the workstation; the remaining settings can stay at defaults.</p>
+<p><img alt="Features → Performance tab — GPU 0 + GPU 1, 2 slots per device, batch size 10000, 4 I/O workers, 8 compute workers" src="assets/3d-spheroid-thickness-pipeline/4e.png" /></p>
+<ol start="5">
 <li><strong>Classify</strong> — skip unless you have a trained classifier; the bundled CSV ships with <code>class_enabled = False</code>. To enable, set <code>class_enabled = True</code> and point <code>class_model</code> at your model.</li>
 <li><strong>Track</strong> — skip for single-timepoint acquisitions. For 3D + time, set <code>track_enabled = True</code> and consult the <a href="40x-spinning-disk-seg-track.html">40x spinning-disk recipe</a> for tracking parameters.</li>
 <li><strong>Plugins</strong> — enable <code>spheroid_thickness</code>. Confirm the auto-detected voxel spacing in the plugin sidebar matches your file. Leave the angular-bin defaults unless your samples need very high curvature resolution.</li>
+</ol>
+<p><img alt="Plugins page — spheroid_thickness enabled with voxel-aware geometry settings, theta/phi bins, advanced binning options" src="assets/3d-spheroid-thickness-pipeline/7.png" /></p>
+<ol start="8">
 <li><strong>Postprocess</strong> — set <code>post_network_base</code> to your VAST UNC (e.g. <code>\\vast.example.com\share\zarr_outputs</code>). The postprocess stage runs OME-Zarr conversion locally, then <code>copy_to_network()</code> mirrors the result to the share with a manifest YAML.</li>
+</ol>
+<p><img alt="Postprocess page — OME-Zarr conversion settings + Network Copy &amp; Manifest Generation panel with VAST destination path" src="assets/3d-spheroid-thickness-pipeline/8.png" /></p>
+<ol start="9">
 <li><strong>Save Parameters</strong> and run the rest of the dataset via <code>bfs batch</code>.</li>
 </ol>
 <h2 id="cli-alternative">CLI alternative</h2>
@@ -133,6 +184,18 @@ VAST network share for downstream analysis.
         <tbody>
           
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/722105cbb4e5fcf07a322dc212c6a6d071facd3d">722105c</a></td>
+            <td class="when">2026-05-19</td>
+            <td>docs(workflows): restructure 3D spheroid guide + add lightbox image viewer (#290)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/19d0ab374340e128581f24f1e69b12d225349d14">19d0ab3</a></td>
+            <td class="when">2026-05-19</td>
+            <td>docs(workflows): spheroid recipe walkthrough + 4K-fluid layout (#289)</td>
+          </tr>
+          
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8019f4062e5c78f70c9d929d20c4ec02a43c453f">8019f40</a></td>
             <td class="when">2026-05-10</td>
             <td>feat(workflows): add 3D spheroid thickness training recipe + scaffolding docs (#235)</td>
@@ -148,11 +211,11 @@ VAST network share for downstream analysis.
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=8019f4062e5c78f70c9d929d20c4ec02a43c453f" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=722105cbb4e5fcf07a322dc212c6a6d071facd3d" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/8019f4062e5c78f70c9d929d20c4ec02a43c453f"><code>8019f40</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/722105cbb4e5fcf07a322dc212c6a6d071facd3d"><code>722105c</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 
@@ -161,6 +224,67 @@ VAST network share for downstream analysis.
 
   
 </div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
+  <button type="button" class="close" id="lightbox-close" aria-label="Close image viewer">Close ✕</button>
+  <img id="lightbox-img" alt="">
+</div>
+<script>
+(function () {
+  const lb = document.getElementById('lightbox');
+  if (!lb) return;
+  const lbImg = document.getElementById('lightbox-img');
+  const closeBtn = document.getElementById('lightbox-close');
+  let lastActive = null;
+  let prevOverflow = '';
+  function open(src, alt) {
+    lastActive = document.activeElement;
+    prevOverflow = document.body.style.overflow;
+    lbImg.src = src;
+    lbImg.alt = alt || '';
+    lb.hidden = false;
+    lb.classList.add('on');
+    document.body.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+  function close() {
+    lb.classList.remove('on');
+    lb.hidden = true;
+    lbImg.removeAttribute('src');
+    document.body.style.overflow = prevOverflow;
+    if (lastActive && typeof lastActive.focus === 'function') lastActive.focus();
+  }
+  document.querySelectorAll('.page main img').forEach(img => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    if (!img.getAttribute('aria-label')) {
+      img.setAttribute('aria-label', img.alt ? `Open image: ${img.alt}` : 'Open image');
+    }
+    img.addEventListener('click', () => open(img.currentSrc || img.src, img.alt));
+    img.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(img.currentSrc || img.src, img.alt);
+      }
+    });
+  });
+  lb.addEventListener('click', e => { if (e.target === lb) close(); });
+  closeBtn.addEventListener('click', close);
+  document.addEventListener('keydown', e => {
+    if (lb.hidden) return;
+    if (e.key === 'Escape') {
+      close();
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Only one focusable element inside the lightbox (the close button),
+      // so the trap collapses to "keep focus on close".
+      e.preventDefault();
+      closeBtn.focus();
+    }
+  });
+})();
+</script>
 
 
 </body>
