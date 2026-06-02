@@ -183,7 +183,7 @@ jobs:
         run: |
           set -eux
           cd "$GITHUB_WORKSPACE/tt"
-          echo "UV_CACHE_DIR=$UV_CACHE_DIR  TMPDIR=$TMPDIR"; uv cache dir
+          echo "UV_CACHE_DIR=$UV_CACHE_DIR"; uv cache dir
           df -h / || true
           uv pip install --python "$PY" "setuptools>=77" wheel ninja pyyaml cffi "pybind11==${PYBIND11_VERSION}"
           TORCH=$(grep "^torch>" py/requirements.txt)
