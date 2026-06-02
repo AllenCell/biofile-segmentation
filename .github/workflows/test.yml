@@ -49,7 +49,13 @@ jobs:
 
     - name: Verify dependency files are in sync
       run: |
-        python scripts/sync_deps.py --check
+        # --skip-locks excludes install/requirements/locked/*.txt from the
+        # check. Those are uv-pip-compile output that depends on live PyPI
+        # state + the installed uv version, so a CI re-resolve would flag
+        # spurious drift any time a transitive dep got a new release between
+        # the developer's local regen and CI. Lockfiles are regenerated
+        # manually (or by a scheduled job) — see scripts/sync_deps.py.
+        python scripts/sync_deps.py --check --skip-locks
 
     - name: Run ruff linter
       run: ruff check bfs2/ --output-format=github
