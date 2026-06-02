@@ -121,7 +121,7 @@ contourpy==1.3.3
     # via matplotlib
 cp-measure==0.1.19
     # via bfs2 (pyproject.toml)
-cuda-bindings==13.2.0
+cuda-bindings==13.3.0
     # via torch
 cuda-pathfinder==1.5.5
     # via
@@ -811,7 +811,7 @@ torchvision==0.27.0+cu132
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
-tornado==6.5.5
+tornado==6.5.6
     # via
     #   distributed
     #   ipykernel
@@ -833,7 +833,7 @@ triangle==20250106
     # via napari
 triton==3.7.0
     # via torch
-typer==0.26.1
+typer==0.26.2
     # via npe2
 typing-extensions==4.15.0
     # via
