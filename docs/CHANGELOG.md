@@ -5,6 +5,56 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.19.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.18.0...v2.19.0) (2026-06-02)
+
+
+### Added
+
+* add TensorRT stack support for Python 3.14/3.14t ([#335](https://github.com/AllenCell/biofile-segmentation/issues/335)) ([26e92ee](https://github.com/AllenCell/biofile-segmentation/commit/26e92eec88f2f59f98f948307a4dd8ae9201b255))
+* **ci:** add Linux cp314t opencv-python-headless wheel build ([#346](https://github.com/AllenCell/biofile-segmentation/issues/346)) ([174068c](https://github.com/AllenCell/biofile-segmentation/commit/174068c429596c3d9714da8569f6a2e29bd0bef4))
+* **installer:** always install the headless bundle (analytics/features/logging) ([#345](https://github.com/AllenCell/biofile-segmentation/issues/345)) ([ca6358c](https://github.com/AllenCell/biofile-segmentation/commit/ca6358cc871e6a0d95e3483a1507ea52dd020e41))
+* **installer:** pin 7 of 8 cp314t freethreaded wheels (re-build digests) ([#362](https://github.com/AllenCell/biofile-segmentation/issues/362)) ([20e0352](https://github.com/AllenCell/biofile-segmentation/commit/20e035201ac9bf111940610ee746d853200d4a12))
+* **installer:** pin published cp314t wheel SHAs + per-package linux tag ([#359](https://github.com/AllenCell/biofile-segmentation/issues/359)) ([ffdd819](https://github.com/AllenCell/biofile-segmentation/commit/ffdd8194d7c12e6773c08c3cab66a356f407d8ca))
+* **installer:** pin tensorrt cp314t wheel SHA256s ([#357](https://github.com/AllenCell/biofile-segmentation/issues/357)) ([b5743e6](https://github.com/AllenCell/biofile-segmentation/commit/b5743e6a03c6875a4c4908395193201fa97276e2))
+* **installer:** pin torch-tensorrt 3.14 wheel SHA256s + match published filenames ([#356](https://github.com/AllenCell/biofile-segmentation/issues/356)) ([dd74568](https://github.com/AllenCell/biofile-segmentation/commit/dd7456833fe274df2f4531bbc143beebb484257b))
+* **installer:** prebuilt cp314t wheels for zstandard/duckdb/numcodecs/centrosome ([#358](https://github.com/AllenCell/biofile-segmentation/issues/358)) ([7c6d534](https://github.com/AllenCell/biofile-segmentation/commit/7c6d53454c004feabb195f7820baa2586c58ea5c))
+* pre-install mahotas wheel on Windows Python 3.13/3.14 ([#333](https://github.com/AllenCell/biofile-segmentation/issues/333)) ([82d72b8](https://github.com/AllenCell/biofile-segmentation/commit/82d72b8011452c7e4b9dbfa96771b7fcf02988ac))
+* **ui:** tracking-profile dropdown surfaces lattice/spinning_disk presets ([#373](https://github.com/AllenCell/biofile-segmentation/issues/373)) ([d898576](https://github.com/AllenCell/biofile-segmentation/commit/d89857627f90bed9086b0c275045266f324c6e54))
+
+
+### Fixed
+
+* **ci:** align torch-tensorrt build to cu132 (drop bogus release/ channel) ([#343](https://github.com/AllenCell/biofile-segmentation/issues/343)) ([a366d33](https://github.com/AllenCell/biofile-segmentation/commit/a366d3320a9ca44afc2383d79444444ede95caef))
+* **ci:** duckdb win cp314t — copy python314.lib into the venv's real lib dirs ([#363](https://github.com/AllenCell/biofile-segmentation/issues/363)) ([09cad78](https://github.com/AllenCell/biofile-segmentation/commit/09cad78cb08ccfc1736d8fc419ddf69ea23e6021))
+* **ci:** duckdb win cp314t — inject /LIBPATH via LINK env (MSBuild ignores LIB) ([#365](https://github.com/AllenCell/biofile-segmentation/issues/365)) ([9ef6ba1](https://github.com/AllenCell/biofile-segmentation/commit/9ef6ba113df3d1fbee8ac62ba1de38af744bff79))
+* **ci:** duckdb windows cp314t import segfault — compile with Py_GIL_DISABLED ([#376](https://github.com/AllenCell/biofile-segmentation/issues/376)) ([d386207](https://github.com/AllenCell/biofile-segmentation/commit/d3862079c1c87f3bc035db6613d4d308e2412b98))
+* **ci:** freethreaded windows — copy python314t.lib -&gt; python314.lib (LNK1104) ([#360](https://github.com/AllenCell/biofile-segmentation/issues/360)) ([5deaf29](https://github.com/AllenCell/biofile-segmentation/commit/5deaf29b3e2b92d786400eea0590b6d38f80167c))
+* **ci:** freethreaded windows — pass python314t.lib to CMake via CMAKE_ARGS ([#361](https://github.com/AllenCell/biofile-segmentation/issues/361)) ([4ee7400](https://github.com/AllenCell/biofile-segmentation/commit/4ee7400f36dd87c2a905c941f720d69ca5973b9a))
+* **ci:** make the TensorRT wheel-build workflows actually build ([#336](https://github.com/AllenCell/biofile-segmentation/issues/336)) ([98170cb](https://github.com/AllenCell/biofile-segmentation/commit/98170cb7539ce21e97eaee61739bfcce36fde1f8))
+* **ci:** publish wheels even if one OS leg fails (if: always) ([#342](https://github.com/AllenCell/biofile-segmentation/issues/342)) ([3c46cf2](https://github.com/AllenCell/biofile-segmentation/commit/3c46cf27fdfd053b660fc232ad48dd01d877a0d8))
+* **ci:** tensorrt Linux pyconfig.h staging (self-include recursion) ([#341](https://github.com/AllenCell/biofile-segmentation/issues/341)) ([15c6fa6](https://github.com/AllenCell/biofile-segmentation/commit/15c6fa636b1df2521995e1935bf5cccfeeaa8160))
+* **ci:** TensorRT wheel-build first-run blockers (disk + Windows CUDA) ([#337](https://github.com/AllenCell/biofile-segmentation/issues/337)) ([429e0b2](https://github.com/AllenCell/biofile-segmentation/commit/429e0b24cb04bf4ec50f2af23bcb9adb2ad4679f))
+* **ci:** tensorrt Windows packaging — find tensorrt.dll + use make_wheel.ps1 ([#339](https://github.com/AllenCell/biofile-segmentation/issues/339)) ([2161af3](https://github.com/AllenCell/biofile-segmentation/commit/2161af36fd1368d4f2ff9c1af2e0072eba3ad183))
+* **ci:** torch-tensorrt Linux — drop dangling $TMPDIR from diagnostic echo ([#353](https://github.com/AllenCell/biofile-segmentation/issues/353)) ([ad2079a](https://github.com/AllenCell/biofile-segmentation/commit/ad2079a7ce4360eae72d9c6ced1c5d60b06a8ca9))
+* **ci:** torch-tensorrt Linux — free host disk, drop bogus /mnt assumption ([#352](https://github.com/AllenCell/biofile-segmentation/issues/352)) ([c30ccf9](https://github.com/AllenCell/biofile-segmentation/commit/c30ccf91de8a96c4f21ea00eccb5541a2341a984))
+* **ci:** torch-tensorrt Linux — install python3 for rules_pkg build_tar ([#355](https://github.com/AllenCell/biofile-segmentation/issues/355)) ([79a1025](https://github.com/AllenCell/biofile-segmentation/commit/79a1025093f65b336f226110c9b80d24c638d2cf))
+* **ci:** torch-tensorrt Linux — keep uv cache off the root disk ([#349](https://github.com/AllenCell/biofile-segmentation/issues/349)) ([6b56812](https://github.com/AllenCell/biofile-segmentation/commit/6b56812c45317f9eff9fd74b8e484f458c050287))
+* **ci:** torch-tensorrt Linux — move uv TMPDIR to /mnt + add disk diagnostics ([#351](https://github.com/AllenCell/biofile-segmentation/issues/351)) ([b571c98](https://github.com/AllenCell/biofile-segmentation/commit/b571c989ca45ed67e9d7a7379196fadcfb8920a9))
+* **ci:** torch-tensorrt Linux — put Bazel/uv/venv on /mnt (disk space) ([#348](https://github.com/AllenCell/biofile-segmentation/issues/348)) ([e7f474a](https://github.com/AllenCell/biofile-segmentation/commit/e7f474af8ee825d3380ec4cd1dc982a086d5cb70))
+* **ci:** torch-tensorrt Linux — re-export UV_CACHE_DIR after setup-uv ([#350](https://github.com/AllenCell/biofile-segmentation/issues/350)) ([10d2575](https://github.com/AllenCell/biofile-segmentation/commit/10d25752b818bfe54981396f28942e68ac27974f))
+* **ci:** torch-tensorrt Linux — rewrite hardcoded CUDA path in MODULE.bazel ([#354](https://github.com/AllenCell/biofile-segmentation/issues/354)) ([a20e4a1](https://github.com/AllenCell/biofile-segmentation/commit/a20e4a1e3dce1ecfe846d324da6137f6d9d1ce5f))
+* **ci:** torch-tensorrt Linux build in smaller CUDA image (fix disk exhaustion) ([#344](https://github.com/AllenCell/biofile-segmentation/issues/344)) ([3f84580](https://github.com/AllenCell/biofile-segmentation/commit/3f84580d84d1fd4d42ecd73c5c1b8bf4ff565eba))
+* **ci:** torch-tensorrt Linux steps use sh-compatible 'set -eux' ([#347](https://github.com/AllenCell/biofile-segmentation/issues/347)) ([e9908ea](https://github.com/AllenCell/biofile-segmentation/commit/e9908ea01568de964eacee41334bd36c127fc066))
+* **ci:** torch-tensorrt Windows GA URL 404 (win10 → amd64) ([#338](https://github.com/AllenCell/biofile-segmentation/issues/338)) ([5e65603](https://github.com/AllenCell/biofile-segmentation/commit/5e65603132a06af9297899d67bfcd194a7c72d65))
+* **ci:** wheel-build round — tensorrt disk(.a)/win packaging, torchtrt win Bazel platform ([#340](https://github.com/AllenCell/biofile-segmentation/issues/340)) ([8a64fd6](https://github.com/AllenCell/biofile-segmentation/commit/8a64fd6587ea479f52d8d18746f2e4cbdd00a75c))
+* **features:** make spheroid fluidization plugin usable on real data ([#368](https://github.com/AllenCell/biofile-segmentation/issues/368)) ([7cb47a3](https://github.com/AllenCell/biofile-segmentation/commit/7cb47a33521c68b55c9752a11fe670177cc8ea91))
+
+
+### CI/CD
+
+* bump astral-sh/setup-uv from 4 to 7 ([#369](https://github.com/AllenCell/biofile-segmentation/issues/369)) ([a7af378](https://github.com/AllenCell/biofile-segmentation/commit/a7af378cb74173e8d16370ea20f1df93fb1dabc4))
+* diagnose duckdb win cp314t import segfault (faulthandler + GIL-on probe) ([#371](https://github.com/AllenCell/biofile-segmentation/issues/371)) ([2a7159d](https://github.com/AllenCell/biofile-segmentation/commit/2a7159d7c30ef5fa26712118b888d968be03f4d0))
+
 ## [2.18.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.17.0...v2.18.0) (2026-05-29)
 
 
