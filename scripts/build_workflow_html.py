@@ -590,10 +590,24 @@ def main() -> int:
     # commit — so it always drifts by one entry until the post-merge
     # auto-commit on main catches up. The body content (everything else)
     # must match.
+    #
+    # Also elide the <section class="feedback">…</section> block for the
+    # same reason: it embeds last_commit_sha / last_commit_full from the
+    # per-file changelog into the Suggest-changes URL and the "built from"
+    # hint. `git log --follow` can return a different first-touch commit
+    # in CI vs locally when the runner checks out the PR's synthetic merge
+    # ref (refs/pull/N/merge) instead of the head ref — the static text
+    # is unchanged but the embedded SHA strings flip. We want CI to fail
+    # on real body drift, not on auto-derived commit-hash differences.
+    # The static template text for both sections is reviewed by the template
+    # author when workflow.html.j2 itself is edited.
     changelog_re = re.compile(r'<section class="changelog">.*?</section>', re.DOTALL)
+    feedback_re = re.compile(r'<section class="feedback">.*?</section>', re.DOTALL)
 
     def stable_body(s: str) -> str:
-        return changelog_re.sub("<!-- changelog elided for diff -->", s)
+        s = changelog_re.sub("<!-- changelog elided for diff -->", s)
+        s = feedback_re.sub("<!-- feedback elided for diff -->", s)
+        return s
 
     failed = []
     for out_path, html in targets:
@@ -603,7 +617,7 @@ def main() -> int:
             continue
         if args.check:
             if existing is not None and stable_body(existing) == stable_body(html):
-                print(f"changelog-only drift (ignored): {out_path.relative_to(REPO_ROOT)}")
+                print(f"commit-sha drift (ignored): {out_path.relative_to(REPO_ROOT)}")
                 continue
             failed.append(out_path)
             continue
