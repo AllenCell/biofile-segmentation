@@ -153,32 +153,38 @@ jobs:
         shell: bash
         run: |
           set -eux
-          # cp314t ships libs/python314t.lib, but scikit-build/CMake's MSVC link
-          # asks for python314.lib (the GIL name) -> LNK1104. The copy+LIB alone
-          # is NOT enough (CMake's FindPython resolves the lib elsewhere), so we
-          # ALSO pass the lib path explicitly via CMAKE_ARGS -DPython3_LIBRARY,
-          # the way the opencv fork workflow proved works. Belt-and-suspenders:
-          # copy python314t.lib -> python314.lib and prepend its dir to LIB too.
-          uv python install cpython-3.14t
-          PYEXE="$(uv python find cpython-3.14t)"
-          PYHOME="$(dirname "$PYEXE")"
-          LIBS="$PYHOME/libs"
-          ls "$LIBS" || true
-          if [ -f "$LIBS/python314t.lib" ] && [ ! -f "$LIBS/python314.lib" ]; then
-            cp "$LIBS/python314t.lib" "$LIBS/python314.lib"
-          fi
-          # Forward-slash paths for CMake/Starlark; backslash invalid as escape.
-          PYLIB="$(cygpath -m "$LIBS/python314t.lib")"
-          PYINC="$(cygpath -m "$PYHOME/Include")"
-          export LIB="$(cygpath -w "$LIBS");${LIB:-}"
-          export CMAKE_ARGS="-DPython3_LIBRARY=${PYLIB} -DPython3_LIBRARIES=${PYLIB} -DPython_LIBRARY=${PYLIB} -DPYTHON_LIBRARY=${PYLIB} -DPython3_INCLUDE_DIR=${PYINC}"
-
-          # CMAKE_ARGS and LIB are environment variables, so they propagate into
-          # pip's isolated build subprocess — no need to disable build isolation
-          # (which would be fragile across 4 packages with different backends).
           uv venv --python cpython-3.14t "$RUNNER_TEMP/bvenv"
           PY="$RUNNER_TEMP/bvenv/Scripts/python.exe"
           uv pip install --python "$PY" pip "setuptools>=77" wheel build cython "numpy>=2.4"
+
+          # cp314t ships libs/python314t.lib, but the MSVC link step asks for
+          # python314.lib (the GIL name) -> LNK1104. duckdb uses setuptools + a
+          # CUSTOM cmake call (NOT scikit-build-core), so CMAKE_ARGS is ignored —
+          # the only reliable lever is making a file literally named python314.lib
+          # exist where the linker searches. Ask the BUILD venv's own Python for
+          # its authoritative lib dirs (base_prefix + prefix + installed_base),
+          # copy python314t.lib -> python314.lib into each, and add them to LIB.
+          # Fail loudly if we can't produce the file, so a silent miss can't
+          # recur. Belt-and-suspenders CMAKE_ARGS stays for scikit-build packages.
+          LIBDIRS="$("$PY" -c 'import sys,sysconfig,os; d={os.path.join(sys.base_prefix,"libs"),os.path.join(sys.prefix,"libs"),os.path.join(sysconfig.get_config_var("installed_base") or sys.base_prefix,"libs")}; print("\n".join(p for p in d if os.path.isdir(p)))')"
+          FOUND=""
+          while IFS= read -r d; do
+            [ -z "$d" ] && continue
+            ud="$(cygpath -u "$d")"
+            ls "$ud" || true
+            if [ -f "$ud/python314t.lib" ]; then
+              cp -f "$ud/python314t.lib" "$ud/python314.lib"
+              FOUND="$ud"
+            fi
+          done <<< "$LIBDIRS"
+          if [ -z "$FOUND" ]; then
+            echo "ERROR: python314t.lib not found in any reported lib dir"; exit 1
+          fi
+          test -f "$FOUND/python314.lib"   # prove the GIL-named copy exists
+          PYLIB="$(cygpath -m "$FOUND/python314t.lib")"
+          export LIB="$(cygpath -w "$FOUND");${LIB:-}"
+          export CMAKE_ARGS="-DPython3_LIBRARY=${PYLIB} -DPython_LIBRARY=${PYLIB} -DPYTHON_LIBRARY=${PYLIB}"
+
           mkdir -p "$GITHUB_WORKSPACE/dist"
           "$PY" -m pip wheel "${PKG}==${VER}" --no-deps --no-binary "${PKG}" -w "$GITHUB_WORKSPACE/dist"
           ls -la "$GITHUB_WORKSPACE/dist"
