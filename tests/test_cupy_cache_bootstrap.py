@@ -51,7 +51,7 @@ def test_ensure_cupy_cache_dir_respects_user_override(monkeypatch, tmp_path):
 
 @pytest.mark.unit
 def test_ensure_cupy_cache_dir_swallows_oserror(monkeypatch):
-    """If mkdir fails, the bootstrap leaves CUPY_CACHE_DIR unset and does not raise."""
+    """If every candidate mkdir fails, the bootstrap leaves CUPY_CACHE_DIR unset and does not raise."""
     monkeypatch.delenv("CUPY_CACHE_DIR", raising=False)
     monkeypatch.setattr(Path, "home", lambda: Path("/this/path/does/not/exist"))
 
@@ -66,21 +66,64 @@ def test_ensure_cupy_cache_dir_swallows_oserror(monkeypatch):
 
 
 @pytest.mark.unit
-def test_ensure_cupy_cache_dir_swallows_runtime_error(monkeypatch):
+def test_ensure_cupy_cache_dir_swallows_runtime_error(monkeypatch, tmp_path):
     """If Path.home() fails to resolve $HOME, the bootstrap must not raise.
 
     Path.home() raises RuntimeError when the home directory can't be determined.
     Because the bootstrap runs at import time, an uncaught RuntimeError would
     prevent ``import bfs2`` entirely — strictly worse than the PermissionError
-    we're trying to dodge.
+    we're trying to dodge. The bootstrap should still fall back to a tempdir
+    so CuPy gets a usable cache.
     """
+    import tempfile
+
     monkeypatch.delenv("CUPY_CACHE_DIR", raising=False)
 
     def _raise() -> Path:
         raise RuntimeError("Could not determine home directory.")
 
     monkeypatch.setattr(Path, "home", _raise)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
 
     _ensure_cupy_cache_dir()  # must not raise
 
-    assert "CUPY_CACHE_DIR" not in os.environ
+    assigned = os.environ.get("CUPY_CACHE_DIR")
+    assert assigned == str(tmp_path / "bfs2" / "cupy_kernels")
+    assert Path(assigned).exists()
+
+
+@pytest.mark.unit
+def test_ensure_cupy_cache_dir_falls_back_to_tempdir_on_invalid_home(monkeypatch, tmp_path):
+    """If Path.home() returns an unusable path, the bootstrap falls back to tempdir.
+
+    On Windows we have seen USERPROFILE somehow set to the literal
+    ``$env:USERPROFILE`` (an unexpanded PowerShell variable). Path.home()
+    returns that path without raising, but mkdir on it fails with
+    ``WinError 267: The directory name is invalid``. Without the fallback,
+    CUPY_CACHE_DIR stays unset and CuPy's own default
+    (``~/.cupy/kernel_cache``) hits the exact same broken USERPROFILE,
+    raising the error at first JIT compile inside whatever GPU code runs
+    first (e.g. _compute_robust_threshold_cp).
+    """
+    import tempfile
+
+    monkeypatch.delenv("CUPY_CACHE_DIR", raising=False)
+    bad_home = Path("$env:USERPROFILE")
+    monkeypatch.setattr(Path, "home", lambda: bad_home)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+
+    real_mkdir = Path.mkdir
+
+    def _mkdir(self: Path, *args, **kwargs):
+        # Simulate WinError 267 only for paths under the broken home.
+        if str(self).startswith(str(bad_home)):
+            raise OSError(267, "The directory name is invalid", str(bad_home))
+        return real_mkdir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", _mkdir)
+
+    _ensure_cupy_cache_dir()  # must not raise
+
+    assigned = os.environ.get("CUPY_CACHE_DIR")
+    assert assigned == str(tmp_path / "bfs2" / "cupy_kernels")
+    assert Path(assigned).exists()
