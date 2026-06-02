@@ -5,6 +5,21 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.18.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.17.0...v2.18.0) (2026-05-29)
+
+
+### Added
+
+* **preprocessing:** LLS-aware z-attenuation + decay-only time fit ([#329](https://github.com/AllenCell/biofile-segmentation/issues/329)) ([8a08ab4](https://github.com/AllenCell/biofile-segmentation/commit/8a08ab44a81b06225639b826c565ec89a24f9a40))
+
+
+### Documentation
+
+* add update-training-recipe command documentation ([#330](https://github.com/AllenCell/biofile-segmentation/issues/330)) ([537973f](https://github.com/AllenCell/biofile-segmentation/commit/537973f2ff85dfd6db20b7de174c084a227140e4))
+* flag under-resolution screenshots in update-training-recipe ([#332](https://github.com/AllenCell/biofile-segmentation/issues/332)) ([9bd9044](https://github.com/AllenCell/biofile-segmentation/commit/9bd9044c003095b1d29f8eb60694bd239f7da3f3))
+* restore uncompressed PNG screenshots for 3d-spheroid-thickness-pipeline ([e9d13a1](https://github.com/AllenCell/biofile-segmentation/commit/e9d13a1719cb22fa4ae6f3165502fd6a200098fa))
+* **workflows:** regenerate HTML [skip ci] ([533cbc8](https://github.com/AllenCell/biofile-segmentation/commit/533cbc87e69aa66c3695f76c5d37cfb17e315647))
+
 ## [2.17.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.16.2...v2.17.0) (2026-05-28)
 
 
