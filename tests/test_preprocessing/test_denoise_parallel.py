@@ -255,6 +255,124 @@ def test_denoise_cp3_parallel_resolves_venv_by_env_name_for_windows_installer(tm
 
 
 @pytest.mark.unit
+@pytest.mark.unit
+def test_denoise_all_channels_task_forwards_perf_flags(tmp_path, monkeypatch):
+    """New perf flags (cudnn_benchmark, use_bfloat16, compile_model, save_queue_depth)
+    must reach the subprocess via the CLI argv."""
+
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+    out_dir = tmp_path / "out"
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(out_dir),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        save_queue_depth=32,
+        cudnn_benchmark=False,
+        use_bfloat16=True,
+        compile_model=True,
+    )
+
+    argv = captured["args"]
+    # cudnn_benchmark is always present (string-valued so 'false' is explicit)
+    assert "--cudnn_benchmark" in argv
+    assert argv[argv.index("--cudnn_benchmark") + 1] == "false"
+    # use_bfloat16 / compile_model are bare flags (only present when True)
+    assert "--use_bfloat16" in argv
+    assert "--compile_model" in argv
+    # save_queue_depth flows through only when > 0
+    assert "--save_queue_depth" in argv
+    assert argv[argv.index("--save_queue_depth") + 1] == "32"
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_omits_perf_flags_when_default(tmp_path, monkeypatch):
+    """Default perf flag values should not pollute the CLI:
+    use_bfloat16=False and compile_model=False are bare flags, omitted when False;
+    save_queue_depth=0 means 'auto' and should not be forwarded.
+    cudnn_benchmark, being string-valued, is always present."""
+
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+    out_dir = tmp_path / "out"
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(out_dir),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+    )
+
+    argv = captured["args"]
+    assert "--use_bfloat16" not in argv
+    assert "--compile_model" not in argv
+    assert "--save_queue_depth" not in argv
+    assert "--cudnn_benchmark" in argv
+    assert argv[argv.index("--cudnn_benchmark") + 1] == "true"
+
+
 def test_denoise_all_channels_task_merges_stderr_to_avoid_pipe_deadlock(tmp_path, monkeypatch):
     """Subprocess stderr must be merged so runner cannot block on a full stderr pipe."""
 

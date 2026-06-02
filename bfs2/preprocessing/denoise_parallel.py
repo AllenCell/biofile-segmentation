@@ -14,7 +14,11 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from .denoise import check_denoise_output_exists, parse_timepoint_range, resolve_cp3_python_from_params
+from .denoise import (
+    enumerate_existing_denoise_outputs,
+    parse_timepoint_range,
+    resolve_cp3_python_from_params,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +227,10 @@ def denoise_all_channels_task(
     gpu_slots: int = 1,
     compression: str = "zstd",
     max_inflight: int = 0,
+    save_queue_depth: int = 0,
+    cudnn_benchmark: bool = True,
+    use_bfloat16: bool = False,
+    compile_model: bool = False,
     tp_stride: int = 1,
     tp_offset: int = 0,
     task_id: str = "all_channels",
@@ -339,6 +347,13 @@ def denoise_all_channels_task(
         base_args.append("--save_raw")
     if max_inflight and int(max_inflight) > 0:
         base_args.extend(["--max_inflight", str(int(max_inflight))])
+    if save_queue_depth and int(save_queue_depth) > 0:
+        base_args.extend(["--save_queue_depth", str(int(save_queue_depth))])
+    base_args.extend(["--cudnn_benchmark", "true" if cudnn_benchmark else "false"])
+    if use_bfloat16:
+        base_args.append("--use_bfloat16")
+    if compile_model:
+        base_args.append("--compile_model")
 
     if mode == "constant":
         base_args.extend(["--mode", "constant"])
@@ -825,18 +840,20 @@ def denoise_cp3_parallel(
     # This is more memory efficient: each subprocess loads the model ONCE and reuses it
     total_timepoints = len(channels) * len(timepoints)
 
-    # For each channel, determine which timepoints need processing
+    # For each channel, determine which timepoints need processing.
+    # One directory scan instead of N per-(channel, tp) globs — turns a slow-share
+    # pre-flight from O(N) round-trips into O(1).
     channel_tasks = {}  # channel -> list of timepoints to process
     skipped_count = 0
+    existing_outputs = enumerate_existing_denoise_outputs(output_dir_path, list(channels))
+    logger.info(
+        f"[Parallel Denoise] Pre-flight scan: {len(existing_outputs)} TIFF(s) already present "
+        f"under {output_dir_path.resolve()}"
+    )
 
     for ch in channels:
-        tps_to_process = []
-        for tp in timepoints:
-            task_range = (tp, tp)
-            if check_denoise_output_exists(output_dir_path, str(ch), task_range):
-                skipped_count += 1
-            else:
-                tps_to_process.append(tp)
+        tps_to_process = [tp for tp in timepoints if (ch, tp) not in existing_outputs]
+        skipped_count += len(timepoints) - len(tps_to_process)
         if tps_to_process:
             channel_tasks[ch] = tps_to_process
 
@@ -891,10 +908,16 @@ def denoise_cp3_parallel(
     eval_mode = str(params.get("denoise_eval_mode", "3d")).lower()
     compression = str(params.get("denoise_compression", "zstd"))
     max_inflight = int(params.get("denoise_max_inflight", 0) or 0)
+    save_queue_depth = int(params.get("denoise_save_queue_depth", 0) or 0)
+    cudnn_benchmark = str(params.get("denoise_cudnn_benchmark", "true")).lower() in ("true", "1", "yes")
+    use_bfloat16 = str(params.get("denoise_use_bfloat16", "false")).lower() in ("true", "1", "yes")
+    compile_model = str(params.get("denoise_compile_model", "false")).lower() in ("true", "1", "yes")
     logger.info(
         f"[Parallel Denoise] Runtime config pass-through: eval_mode={eval_mode}, "
         f"gpu_workers={threaded_workers}, file_workers={file_workers}, "
-        f"gpu_slots_per_device={gpu_slots}, compression={compression}, max_inflight={max_inflight or 'auto'}"
+        f"gpu_slots_per_device={gpu_slots}, compression={compression}, "
+        f"max_inflight={max_inflight or 'auto'}, save_queue_depth={save_queue_depth or 'auto'}, "
+        f"cudnn_benchmark={cudnn_benchmark}, use_bfloat16={use_bfloat16}, compile_model={compile_model}"
     )
 
     # Get global timepoint range across all channels
@@ -924,6 +947,10 @@ def denoise_cp3_parallel(
         "gpu_slots": gpu_slots,
         "compression": compression,
         "max_inflight": max_inflight,
+        "save_queue_depth": save_queue_depth,
+        "cudnn_benchmark": cudnn_benchmark,
+        "use_bfloat16": use_bfloat16,
+        "compile_model": compile_model,
     }
 
     n_gpus = len(gpu_devices) if gpu_devices else 1

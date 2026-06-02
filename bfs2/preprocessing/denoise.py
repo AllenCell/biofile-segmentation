@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -435,6 +436,63 @@ def check_denoise_output_exists(
 
     logger.info(f"[denoise] Skip-if-exists NOT triggered: no directory under {abs_output} had all {expected_label}")
     return False
+
+
+_DENOISE_OUTPUT_FILENAME_RE = re.compile(r"_C(\d+)_T(\d+)\.(?:ome\.)?tiff?$", re.IGNORECASE)
+
+
+def enumerate_existing_denoise_outputs(
+    output_dir: Path,
+    channels: list[int],
+) -> set[tuple[int, int]]:
+    """Return the set of ``(channel, timepoint)`` pairs already on disk.
+
+    Replaces N per-(channel, timepoint) globs with one directory scan per
+    candidate folder. On a slow share (e.g. SMB-mounted F:\\) this turns the
+    pre-flight from O(N) network round-trips into O(1).
+
+    Scans ``output_dir`` and ``output_dir / "Denoised"`` once each via
+    ``Path.iterdir``, parses ``_C<ch>_T<tp>.tif`` (and the ``_T<tp>.ome.tif``
+    variant for single-channel OME-TIFFs) from filenames, and returns the
+    union restricted to ``channels``.
+
+    Parameters
+    ----------
+    output_dir : Path
+        Denoise output directory (typically the per-scene out-root).
+    channels : list[int]
+        Channels the caller is about to process. Pairs from other channels
+        on disk are dropped from the returned set so the caller's
+        membership test doesn't accidentally mark un-requested channels as
+        "already done".
+    """
+    if not channels:
+        return set()
+    requested = set(channels)
+    dirs_to_check = [output_dir, output_dir / "Denoised"]
+    found: set[tuple[int, int]] = set()
+    for check_dir in dirs_to_check:
+        if not check_dir.exists():
+            continue
+        try:
+            entries = list(check_dir.iterdir())
+        except OSError as exc:
+            logger.warning(f"[denoise] enumerate failed for {check_dir}: {exc}")
+            continue
+        for entry in entries:
+            if not entry.is_file():
+                continue
+            m = _DENOISE_OUTPUT_FILENAME_RE.search(entry.name)
+            if not m:
+                continue
+            try:
+                ch = int(m.group(1))
+                tp = int(m.group(2))
+            except ValueError:
+                continue
+            if ch in requested:
+                found.add((ch, tp))
+    return found
 
 
 def parse_channel_selection(channels_str: str) -> list[int | str]:
