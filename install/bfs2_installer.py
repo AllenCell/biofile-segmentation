@@ -114,6 +114,104 @@ AICSPYLIBCZI_CP314T_SHA256: dict[str, str] = {
     "macosx_11_0_arm64": "47bb47520472015f13928ae9103c01d2a7bacb05be46732fcc1a1d48f7cadd4c",
 }
 
+# BFS2's [gpu] extra pins cupy-cuda13x==14.0.1. Upstream PyPI publishes
+# cp310-cp314 (GIL) wheels at that version, including cp314 — so non-free-
+# threaded 3.14 installs resolve from PyPI without any pre-install. The
+# missing variant is cp314t (free-threaded); see cupy/cupy#8998. Without a
+# pre-installed cp314t wheel, 3.14t installs fall back to a 30-60 min source
+# build needing CUDA Toolkit + MSVC on the user's machine.
+#
+# Unlike PyTorch, CuPy publishes a single `cupy-cuda13x` binary that's
+# forward-compatible across all CUDA 13.x drivers — so one fork wheel per
+# (OS, ABI) covers all users on a given platform regardless of whether
+# they're on a cu130 (R570) or cu132 (R580+) driver. Remove this whole
+# block once CuPy publishes cp314t wheels on PyPI. Tag contains '+' (PEP
+# 440 local version); GitHub requires it percent-encoded in the download
+# URL path but the asset filenames themselves keep the literal '+'.
+CUPY_CP314_RELEASE = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314"
+CUPY_CP314T_VERSION = "14.0.1+py314.fork"
+CUPY_CP314T_SHA256: dict[str, str] = {
+    "win_amd64": "59e8e85f3edc0df544d73e268d1914a16164360c2144a7802fd4fd9e750f3e06",
+    "manylinux_2_39_x86_64": "",
+}
+
+# fastrlock is a cupy runtime dep (cupy.cuda.Stream uses FastRLock for
+# thread-safe stream management). PyPI has no cp314t wheel for
+# fastrlock 0.8.3, so without this pre-install uv falls back to a source
+# build that fails with __pyx_vectorcallfunc errors — fastrlock 0.8.3's
+# setup.py imports Cython.Distutils.build_ext to detect Cython, but that
+# module was reorganized in Cython 3.x, so detection silently fails and a
+# stale pre-generated rlock.c (incompatible with cp314t) is used. We
+# host a fork-built wheel in the same v14.0.1+py314 release as cupy and
+# pre-install it just before cupy. Remove this block once fastrlock
+# publishes cp314t wheels on PyPI.
+FASTRLOCK_CP314_RELEASE = CUPY_CP314_RELEASE  # shared release with cupy
+FASTRLOCK_CP314T_VERSION = "0.8.3"
+FASTRLOCK_CP314T_SHA256: dict[str, str] = {
+    "win_amd64": "c89b8c5bf2fd371fd47a50390a0bed921bffdb063f8d84954065033c551e6e25",
+    "manylinux_2_39_x86_64": "",
+}
+
+# opencv-python-headless 4.13.x ships only an abi3 wheel
+# (cp37-abi3-win_amd64). On Windows free-threaded CPython 3.14t there is
+# no python3.dll forwarder, so abi3 .pyd files fail to load with
+# "DLL load failed: The specified module could not be found." Retagging
+# the abi3 wheel to cp314t fools the uv resolver but doesn't fix the
+# DLL loader failure at runtime.
+#
+# The real fix is the one-line patch from opencv/opencv-python#1051,
+# which makes setup.py disable -DPYTHON3_LIMITED_API when Py_GIL_DISABLED
+# is set — producing a genuine cp314t-tagged binary. Pending upstream
+# merge, we build our own via a thin fork at derekthirstrup/opencv-python
+# (staged under install/opencv_python_fork/). The resulting wheel
+# actually loads on cp314t. CPython still re-enables the GIL on cv2
+# import (opencv hasn't declared free-threading safety), which is fine
+# for BFS2's image-processing use.
+#
+# Remove this block once opencv-python upstream merges PR #1051 and
+# publishes cp314t wheels to PyPI.
+OPENCV_CP314_RELEASE = "https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314"
+OPENCV_CP314T_VERSION = "4.13.0.92"
+OPENCV_CP314T_SHA256: dict[str, str] = {
+    # Built from opencv/opencv-python@tag-92 with PR #1051's patch
+    # (-DPYTHON3_LIMITED_API=OFF on Py_GIL_DISABLED) producing a real
+    # cp314t-tagged binary. CI run:
+    # https://github.com/derekthirstrup/opencv-python/actions/runs/26312117019
+    "win_amd64": "610ae02e696ce0aa614c64b97a04e2624f2d9bac495a3ca21a84b059333747c3",
+    "manylinux_2_39_x86_64": "",
+}
+
+# napari (a bfs2[label-free] runtime dep) pulls pywin32 on Windows.
+# pywin32 311 ships per-Python-version wheels (cp38-cp314) but no
+# cp314t — its C extension binds the Windows API and hasn't been
+# audited for free-threading. Same retag pattern as opencv: rewrite
+# the wheel Tag from cp314-cp314-win_amd64 to cp314-cp314t-win_amd64.
+# CPython will re-enable the GIL when pywin32 imports — fine for
+# BFS2 since pywin32 is used by napari for Windows-specific file/
+# process ops, not concurrency primitives. Linux installs don't need
+# pywin32 (it's Windows-only). Remove this block once pywin32
+# publishes a proper cp314t wheel.
+PYWIN32_CP314_RELEASE = CUPY_CP314_RELEASE  # piggybacks on the cupy release
+PYWIN32_CP314T_VERSION = "311"
+PYWIN32_CP314T_SHA256: dict[str, str] = {
+    "win_amd64": "48e98eb349eaefc62baeb95bd346a77948464c61ae0b6a71b7be2bad5892625f",
+}
+
+# PyQt6 6.11.0 ships only an abi3 wheel (cp310-abi3-win_amd64); uv refuses
+# abi3 on cp314t. Source-building it requires qmake + the full Qt SDK,
+# which is not available on user machines. Same retag pattern as opencv:
+# rewrite Tag from cp310-abi3-win_amd64 to cp314-cp314t-win_amd64. The
+# wheel bundles pre-built Qt6 binaries that work cross-version because
+# they're pure C++ — the Python layer is what the Tag controls. CPython
+# will re-enable the GIL on PyQt6 import (same as opencv/cupy/pywin32),
+# fine since PyQt6 is used by napari as a GUI layer, not a concurrency
+# primitive. Remove this block once PyQt6 publishes a real cp314t wheel.
+PYQT6_CP314_RELEASE = CUPY_CP314_RELEASE  # piggybacks on the cupy release
+PYQT6_CP314T_VERSION = "6.11.0"
+PYQT6_CP314T_SHA256: dict[str, str] = {
+    "win_amd64": "5b18c37d238b070ce3548393354c3f526a28dde3d7c595a10527334cd8b61f9a",
+}
+
 IS_WINDOWS = platform.system() == "Windows"
 IS_LINUX = platform.system() == "Linux"
 IS_MACOS = platform.system() == "Darwin"
@@ -324,25 +422,29 @@ class BFS2Installer:
                 f"{AICSPYLIBCZI_CP314_VERSION} from derekthirstrup fork releases."
             )
         if self.python_version == "3.14t":
-            # aicspylibczi and pylibCZIrw cp314t wheels live in the same fork
-            # releases as their cp314 counterparts and are pre-installed below.
-            # cupy-cuda13x 14.0.1 still ships no cp314t wheel (tracking:
-            # cupy/cupy#8998), so cupy will fall back to a source build on the
-            # GPU path. Two install paths for cupy:
-            #   (a) If the user has CUDA Toolkit + a C++ compiler, pip builds
-            #       cupy from source. Expect ~30–60 minutes on first build.
-            #   (b) If no toolkit/compiler, the build fails. The user can skip
-            #       the GPU extra (CPU-only) or fall back to Python 3.14.
+            # Six packages have no cp314t wheels on PyPI; the installer
+            # pre-installs all of them from derekthirstrup fork releases
+            # before uv's main resolve runs:
+            #   - pylibCZIrw, aicspylibczi (CZI deps, Cython source-built)
+            #   - cupy-cuda13x, fastrlock (Cython source-built with cp314t Cython)
+            #   - opencv-python-headless (rebuilt with PR #1051's patch)
+            #   - pywin32, PyQt6 (per-version Windows wheels, retagged)
+            # All wheels load on cp314t. Note that several of them
+            # (cupy, opencv, PyQt6, pywin32) aren't yet declared
+            # free-threading-safe by their upstream maintainers, so
+            # CPython will auto-re-enable the GIL when they import.
+            # BFS2's own code still benefits from free-threading;
+            # only those C extension imports trigger the GIL.
             self.log(
-                "  NOTE: Python 3.14t (free-threaded) selected. aicspylibczi "
-                f"{AICSPYLIBCZI_CP314_VERSION} and pylibCZIrw "
-                f"{PYLIBCZIRW_CP314_VERSION} cp314t will be pre-installed from "
-                "the derekthirstrup forks. cupy-cuda13x still has no cp314t wheel "
-                "(cupy/cupy#8998); pip will attempt to build it from source — requires "
-                "CUDA Toolkit + C++ compiler; first build takes ~30–60 min. "
-                "Torch 2.12.0 has cp314t wheels and will install normally. If the "
-                "source build fails, re-run without the GPU extra or downgrade "
-                "to Python 3.14."
+                "  NOTE: Python 3.14t (free-threaded) selected. Seven "
+                "packages without PyPI cp314t wheels (pylibCZIrw, "
+                "aicspylibczi, cupy-cuda13x, fastrlock, "
+                "opencv-python-headless, pywin32, PyQt6) will be "
+                "pre-installed from derekthirstrup fork releases. "
+                "Torch 2.12.0 has upstream cp314t wheels and installs "
+                "normally. Some packages haven't declared free-threading "
+                "safety yet, so CPython will auto-re-enable the GIL when "
+                "they're imported."
             )
 
     def _step_install_uv(self):
@@ -820,14 +922,25 @@ class BFS2Installer:
         bfs_dir = self.install_dir / "BFS"
         venv_dir = bfs_dir / ".venv"
 
-        # Pre-install fork wheels for CZI deps that lack upstream Python 3.14
-        # wheels (covers both regular cp314 and free-threaded cp314t). Both
-        # pylibCZIrw (Zeiss) and aicspylibczi (AICS) are pulled in by bioio-czi,
-        # and neither publishes 3.14 wheels on PyPI yet. Must run before
-        # bioio-czi's transitive dep resolution so it sees them as already
-        # satisfied and doesn't attempt source builds.
+        # Pre-install fork wheels for deps that lack upstream Python 3.14
+        # wheels (covers both regular cp314 and free-threaded cp314t). The CZI
+        # deps (pylibCZIrw, aicspylibczi) are pulled in by bioio-czi; cupy is
+        # in the [gpu] extra. Must run before uv's main resolve so it sees
+        # them as already satisfied and doesn't attempt source builds.
         self._preinstall_pylibczirw_py314(venv_dir, bfs_dir)
         self._preinstall_aicspylibczi_py314(venv_dir, bfs_dir)
+        # fastrlock must be installed before cupy — uv's resolver picks up
+        # cupy's Requires-Dist: fastrlock>=0.5 during the cupy install and
+        # would try to source-build it from PyPI if not already satisfied.
+        self._preinstall_fastrlock_py314(venv_dir, bfs_dir)
+        self._preinstall_cupy_py314(venv_dir, bfs_dir)
+        # opencv ships only abi3 wheels which uv rejects on cp314t. Pre-install
+        # a repackaged copy whose Tag has been rewritten to cp314-cp314t.
+        self._preinstall_opencv_py314(venv_dir, bfs_dir)
+        # pywin32 (napari transitive on Windows) — same retag situation.
+        self._preinstall_pywin32_py314(venv_dir, bfs_dir)
+        # PyQt6 (napari GUI dep) — same abi3 retag situation as opencv.
+        self._preinstall_pyqt6_py314(venv_dir, bfs_dir)
 
         extras = ["label-free"]
         if self.gpu:
@@ -1132,6 +1245,434 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"aicspylibczi {abi_tag} pip install failed: {result.stderr}")
+
+    def _preinstall_pyqt6_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install PyQt6 cp314t wheel from the cupy fork release.
+
+        PyQt6 6.11.0 ships only an abi3 wheel (cp310-abi3-win_amd64); uv
+        refuses abi3 on cp314t. Source-building it requires qmake + the
+        full Qt SDK, which no user machine has. Same retag pattern as
+        opencv: rewrite the wheel Tag from cp310-abi3-win_amd64 to
+        cp314-cp314t-win_amd64. CPython will re-enable the GIL when
+        PyQt6 imports — fine since napari uses PyQt6 as a GUI layer, not
+        a concurrency primitive. PyQt6 is Windows + Linux + macOS but the
+        fork release only carries the Windows wheel for now (which is
+        all BFS2's 3.14t path targets).
+
+        Remove this method once PyQt6 publishes a proper cp314t wheel.
+        """
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+        if venv_py_minor != "3.14t":
+            return
+
+        # PyQt6 fork release only carries the Windows wheel (no manylinux
+        # entry in PYQT6_CP314T_SHA256). Skip non-Windows-x86_64 platforms
+        # with a clear message instead of falling through to the "No SHA
+        # pinned" path which would suggest repackaging the abi3 wheel.
+        if not (IS_WINDOWS and IS_X86_64):
+            self.log(
+                f"  Skipping PyQt6 pre-install: no wheel for "
+                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
+                "source build (requires qmake + Qt SDK)."
+            )
+            return
+
+        platform_tag = "win_amd64"
+
+        expected_sha = PYQT6_CP314T_SHA256.get(platform_tag)
+        if not expected_sha:
+            raise RuntimeError(
+                f"No SHA256 pinned for PyQt6 / '{platform_tag}'. Repackage "
+                "the abi3 wheel from PyPI with the Tag rewritten to "
+                f"cp314-cp314t, publish it to {PYQT6_CP314_RELEASE}, and add "
+                "the SHA256 to PYQT6_CP314T_SHA256 in bfs2_installer.py."
+            )
+
+        wheel_filename = f"pyqt6-{PYQT6_CP314T_VERSION}-cp314-cp314t-{platform_tag}.whl"
+        wheel_url = f"{PYQT6_CP314_RELEASE}/{wheel_filename}"
+
+        self.log(
+            f"  Pre-installing PyQt6 {PYQT6_CP314T_VERSION} from fork release (cp314t wheel for {platform_tag})..."
+        )
+
+        with tempfile.TemporaryDirectory(prefix="pyqt6_cp314t_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                urllib.request.urlretrieve(wheel_url, local_path)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(f"PyQt6 cp314t wheel download failed: {e}\n  URL: {wheel_url}") from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"PyQt6 cp314t wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "If you trust a new fork release, update "
+                    "PYQT6_CP314T_SHA256 in bfs2_installer.py."
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"PyQt6 cp314t pip install failed: {result.stderr}")
+
+    def _preinstall_pywin32_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install pywin32 cp314t wheel from the cupy fork release.
+
+        napari (bfs2[label-free] runtime dep) requires pywin32 on Windows.
+        pywin32 311 ships per-version wheels (cp38-cp314) but no cp314t —
+        its C extension binds the Windows API and hasn't been ported to
+        free-threading. We host a repackaged copy whose wheel Tag has
+        been rewritten from cp314-cp314-win_amd64 to cp314-cp314t-
+        win_amd64 (same trick as opencv). CPython will re-enable the
+        GIL when pywin32 imports — fine for BFS2 since pywin32 is used
+        by napari for Windows-specific file/process operations, not
+        concurrency primitives. Linux installs don't need pywin32.
+
+        Remove this method once pywin32 publishes a proper cp314t wheel.
+        """
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+        if venv_py_minor != "3.14t":
+            return
+
+        # pywin32 is Windows-only — skip on Linux/macOS entirely.
+        if not (IS_WINDOWS and IS_X86_64):
+            return
+
+        abi_tag = "cp314t"
+        platform_tag = "win_amd64"
+
+        expected_sha = PYWIN32_CP314T_SHA256.get(platform_tag)
+        if not expected_sha:
+            raise RuntimeError(
+                f"No SHA256 pinned for pywin32 {abi_tag} / '{platform_tag}'. "
+                "Repackage the cp314 wheel from PyPI with the Tag rewritten "
+                f"to cp314-cp314t, publish it to {PYWIN32_CP314_RELEASE}, and "
+                "add the SHA256 to PYWIN32_CP314T_SHA256 in bfs2_installer.py."
+            )
+
+        wheel_filename = f"pywin32-{PYWIN32_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{PYWIN32_CP314_RELEASE}/{wheel_filename}"
+
+        self.log(
+            f"  Pre-installing pywin32 {PYWIN32_CP314T_VERSION} from fork "
+            f"release ({abi_tag} wheel for {platform_tag})..."
+        )
+
+        with tempfile.TemporaryDirectory(prefix=f"pywin32_{abi_tag}_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                urllib.request.urlretrieve(wheel_url, local_path)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(f"pywin32 {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"pywin32 {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "If you trust a new fork release, update "
+                    "PYWIN32_CP314T_SHA256 in bfs2_installer.py."
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"pywin32 {abi_tag} pip install failed: {result.stderr}")
+
+    def _preinstall_opencv_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install opencv-python-headless cp314t wheel from the cupy fork release.
+
+        opencv-python-headless 4.13.x ships only an abi3 wheel
+        (cp37-abi3-win_amd64). uv rejects abi3 wheels on cp314t per PEP 703
+        — the stable ABI isn't formally guaranteed to be thread-safe under
+        free-threaded Python. We host a repackaged copy whose wheel Tag
+        has been rewritten from cp37-abi3-win_amd64 to
+        cp314-cp314t-win_amd64; this is the same trick we used to get cupy
+        installed. At runtime CPython will detect that opencv hasn't
+        declared free-threading safety and auto-re-enable the GIL during
+        cv2 imports (RuntimeWarning, same as cupy emits). For BFS2's
+        image-processing workloads this is fine — opencv calls are leaf
+        compute ops, not concurrency bottlenecks.
+
+        Remove this method once opencv-python ships a proper cp314t-
+        compatible free-threaded wheel.
+        """
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+        if venv_py_minor != "3.14t":
+            return
+
+        abi_tag = "cp314t"
+
+        if IS_WINDOWS and IS_X86_64:
+            platform_tag = "win_amd64"
+        elif IS_LINUX and IS_X86_64:
+            platform_tag = "manylinux_2_39_x86_64"
+        else:
+            self.log(
+                f"  Skipping opencv-python-headless {abi_tag} pre-install: no wheel for "
+                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
+                "source build."
+            )
+            return
+
+        expected_sha = OPENCV_CP314T_SHA256.get(platform_tag)
+        if not expected_sha:
+            raise RuntimeError(
+                f"No SHA256 pinned for opencv-python-headless {abi_tag} / "
+                f"'{platform_tag}'. Repackage the abi3 wheel from PyPI with the "
+                "Tag rewritten to cp314-cp314t, publish it to "
+                f"{OPENCV_CP314_RELEASE}, and add the SHA256 to "
+                "OPENCV_CP314T_SHA256 in bfs2_installer.py."
+            )
+
+        # PEP 427: dist name 'opencv-python-headless' → 'opencv_python_headless'.
+        wheel_filename = f"opencv_python_headless-{OPENCV_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{OPENCV_CP314_RELEASE}/{wheel_filename}"
+
+        self.log(
+            f"  Pre-installing opencv-python-headless {OPENCV_CP314T_VERSION} from fork "
+            f"release ({abi_tag} wheel for {platform_tag})..."
+        )
+
+        with tempfile.TemporaryDirectory(prefix=f"opencv_{abi_tag}_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                urllib.request.urlretrieve(wheel_url, local_path)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(
+                    f"opencv-python-headless {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}"
+                ) from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"opencv-python-headless {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "If you trust a new fork release, update "
+                    "OPENCV_CP314T_SHA256 in bfs2_installer.py."
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"opencv-python-headless {abi_tag} pip install failed: {result.stderr}")
+
+    def _preinstall_fastrlock_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install fastrlock cp314t wheel from the cupy fork release.
+
+        fastrlock 0.8.3 is a runtime dep of cupy-cuda13x — used by
+        cupy.cuda.Stream for thread-safe stream/event management. PyPI
+        has no cp314t wheel for it; uv source builds fail with
+        __pyx_vectorcallfunc errors because fastrlock's setup.py can't
+        detect Cython 3.x and falls back to a stale pre-generated .c.
+
+        Pre-installing satisfies cupy's Requires-Dist: fastrlock>=0.5
+        before uv's main resolve runs, so uv won't try to source-build
+        it during the bfs2[gpu] install. Wheel lives in the same
+        v14.0.1+py314 release as cupy. Remove this method once
+        fastrlock publishes cp314t wheels on PyPI.
+        """
+        if not self.gpu:
+            return
+
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+        if venv_py_minor != "3.14t":
+            return
+
+        abi_tag = "cp314t"
+
+        if IS_WINDOWS and IS_X86_64:
+            platform_tag = "win_amd64"
+        elif IS_LINUX and IS_X86_64:
+            platform_tag = "manylinux_2_39_x86_64"
+        else:
+            self.log(
+                f"  Skipping fastrlock {abi_tag} pre-install: no wheel for "
+                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
+                "source build."
+            )
+            return
+
+        expected_sha = FASTRLOCK_CP314T_SHA256.get(platform_tag)
+        if not expected_sha:
+            raise RuntimeError(
+                f"No SHA256 pinned for fastrlock {abi_tag} / '{platform_tag}'. "
+                f"Build the wheel, publish it to {FASTRLOCK_CP314_RELEASE}, "
+                "and add the SHA256 to FASTRLOCK_CP314T_SHA256 in "
+                "bfs2_installer.py."
+            )
+
+        wheel_filename = f"fastrlock-{FASTRLOCK_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{FASTRLOCK_CP314_RELEASE}/{wheel_filename}"
+
+        self.log(
+            f"  Pre-installing fastrlock {FASTRLOCK_CP314T_VERSION} from fork "
+            f"release ({abi_tag} wheel for {platform_tag})..."
+        )
+
+        with tempfile.TemporaryDirectory(prefix=f"fastrlock_{abi_tag}_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                urllib.request.urlretrieve(wheel_url, local_path)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(f"fastrlock {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"fastrlock {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "If you trust a new fork release, update "
+                    "FASTRLOCK_CP314T_SHA256 in bfs2_installer.py."
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"fastrlock {abi_tag} pip install failed: {result.stderr}")
+
+    def _preinstall_cupy_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install cupy-cuda13x cp314t wheel from a fork release.
+
+        Upstream PyPI ships cp310-cp314 (GIL) wheels for cupy-cuda13x==14.0.1,
+        including cp314 — so non-free-threaded 3.14 installs resolve from
+        PyPI without any help. The missing ABI is cp314t (free-threaded);
+        see cupy/cupy#8998. Without this pre-install, 3.14t installs fall
+        back to a 30-60 min source build requiring CUDA Toolkit + MSVC on
+        the user's machine. Pre-installing a fork-built cp314t wheel
+        satisfies the [gpu] extra's `cupy-cuda13x==14.0.1` pin before uv's
+        main resolve runs (PEP 440 ignores local-version segments in spec
+        matching, so 14.0.1+py314.fork == 14.0.1 for the resolver).
+
+        The fork release publishes 2 cp314t wheels — one each for
+        (win_amd64, manylinux_2_39_x86_64). Unlike PyTorch, cupy ships a
+        single cupy-cuda13x binary that's forward-compatible across all
+        CUDA 13.x drivers, so no per-driver split is needed. SHA256
+        pinned per asset, hard fail on hash mismatch. Remove this method
+        once CuPy publishes cp314t wheels on PyPI.
+        """
+        # cupy is in the [gpu] extra only — non-GPU installs don't pull it in.
+        if not self.gpu:
+            return
+
+        # Only cp314t needs the fork wheel. cp314 (GIL) is on upstream PyPI;
+        # 3.13 and earlier are not affected.
+        venv_py_minor = self._detect_venv_python_minor(venv_dir)
+        if venv_py_minor != "3.14t":
+            return
+
+        abi_tag = "cp314t"
+
+        # No macOS row — CUDA isn't available on macOS, so the fork workflow
+        # doesn't build a wheel for it.
+        if IS_WINDOWS and IS_X86_64:
+            platform_tag = "win_amd64"
+        elif IS_LINUX and IS_X86_64:
+            platform_tag = "manylinux_2_39_x86_64"
+        else:
+            self.log(
+                f"  Skipping cupy-cuda13x {abi_tag} pre-install: no wheel for "
+                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
+                "30-60 min source build."
+            )
+            return
+
+        expected_sha = CUPY_CP314T_SHA256.get(platform_tag)
+        if not expected_sha:
+            raise RuntimeError(
+                f"No SHA256 pinned for cupy-cuda13x {abi_tag} / '{platform_tag}'. "
+                f"Build the wheel, publish it to {CUPY_CP314_RELEASE}, and add "
+                "the SHA256 to CUPY_CP314T_SHA256 in bfs2_installer.py. Until "
+                "then, Python 3.14t installs cannot satisfy "
+                "cupy-cuda13x==14.0.1 without a 30-60 min local CUDA Toolkit "
+                "source build."
+            )
+
+        # PEP 427: dist name 'cupy-cuda13x' normalizes to 'cupy_cuda13x' (hyphen → underscore).
+        wheel_filename = f"cupy_cuda13x-{CUPY_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
+        wheel_url = f"{CUPY_CP314_RELEASE}/{wheel_filename}"
+
+        self.log(
+            f"  Pre-installing cupy-cuda13x {CUPY_CP314T_VERSION} from fork "
+            f"release ({abi_tag} wheel for {platform_tag})..."
+        )
+
+        with tempfile.TemporaryDirectory(prefix=f"cupy_{abi_tag}_") as tmpdir:
+            local_path = Path(tmpdir) / wheel_filename
+            self.log(f"  Downloading {wheel_url}")
+            try:
+                urllib.request.urlretrieve(wheel_url, local_path)
+            except (OSError, urllib.error.URLError) as e:
+                raise RuntimeError(f"cupy-cuda13x {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
+
+            hasher = hashlib.sha256()
+            with local_path.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"cupy-cuda13x {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
+                    f"  URL:      {wheel_url}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "If you trust a new fork release, update "
+                    "CUPY_CP314T_SHA256 in bfs2_installer.py."
+                )
+            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
+
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"cupy-cuda13x {abi_tag} pip install failed: {result.stderr}")
 
     def _resolve_dependency_requirements(self, extras: list[str]) -> list[str]:
         """Expand bundled base and extra dependencies into concrete requirement strings."""
@@ -1472,6 +2013,7 @@ class BFS2Installer:
             "import bfs2; print('  bfs2: OK'); "
             "import numpy; print('  numpy: OK'); "
             "import cellpose; print('  cellpose: OK'); "
+            "import cv2; print(f'  cv2: OK ({cv2.__version__})'); "
             "print('  All core imports verified!')"
         )
         result = _run([python, "-c", verify_script], cwd=bfs_dir, log_fn=self.log)

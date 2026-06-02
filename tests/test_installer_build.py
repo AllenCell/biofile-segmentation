@@ -720,6 +720,618 @@ class TestPreinstallPylibczirwPy314Cp314t:
 
 
 # ---------------------------------------------------------------------------
+# _preinstall_fastrlock_py314 tests — fastrlock is a cupy runtime dep, ships
+# no cp314t wheels on PyPI. We host one in the same v14.0.1+py314 release as
+# cupy and pre-install it before cupy so uv's resolver sees it as satisfied.
+# Only fires for 3.14t and only when gpu=True (cupy is gpu-only).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallFastrlockPy314:
+    """Test the fastrlock cp314t fork-wheel pre-install path."""
+
+    def test_preinstall_fastrlock_skips_when_gpu_disabled(self, tmp_path):
+        """CPU-only install (gpu=False) skips fastrlock; cupy isn't pulled in."""
+        installer = _make_installer()
+        installer.gpu = False
+        installer.log = MagicMock()
+        installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_fastrlock_skips_when_minor_is_3_13(self, tmp_path):
+        """Non-3.14t interpreters skip the pre-install entirely."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
+            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing fastrlock" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_fastrlock_skips_when_platform_unsupported(self, tmp_path):
+        """Platforms without a fork wheel log and return."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", False),
+            patch.object(inst_mod, "IS_ARM64", False),
+        ):
+            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Skipping fastrlock cp314t" in m for m in log_messages)
+
+    def test_preinstall_fastrlock_raises_when_sha_unpinned(self, tmp_path):
+        """Supported platform with no pinned SHA raises pointing at the constants."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {}),
+            pytest.raises(
+                RuntimeError,
+                match=r"No SHA256 pinned for fastrlock cp314t.*FASTRLOCK_CP314T_SHA256",
+            ),
+        ):
+            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
+
+    def test_preinstall_fastrlock_installs_when_sha_matches(self, tmp_path):
+        """Supported cp314t platform installs the wheel when pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-fastrlock-cp314t-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {"win_amd64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        assert called_cmd[-1].endswith(f"fastrlock-{inst_mod.FASTRLOCK_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Pre-installing fastrlock" in m for m in log_messages)
+        assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_preinstall_fastrlock_raises_on_sha_mismatch(self, tmp_path):
+        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-fastrlock-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(RuntimeError, match="fastrlock cp314t wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# _preinstall_cupy_py314 tests — cupy-cuda13x ships no cp314t wheel
+# (cupy/cupy#8998). We host a Cython-rebuilt cp314t wheel in the
+# derekthirstrup/cupy fork and pre-install it. GPU extra only.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallCupyPy314:
+    """Test the cupy-cuda13x cp314t fork-wheel pre-install path."""
+
+    def test_preinstall_cupy_skips_when_gpu_disabled(self, tmp_path):
+        """CPU-only install (gpu=False) skips cupy entirely."""
+        installer = _make_installer()
+        installer.gpu = False
+        installer.log = MagicMock()
+        installer._preinstall_cupy_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_cupy_skips_when_minor_is_3_13(self, tmp_path):
+        """Non-3.14t interpreters skip the pre-install entirely."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
+            installer._preinstall_cupy_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing cupy-cuda13x" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_cupy_skips_when_platform_unsupported(self, tmp_path):
+        """Platforms without a fork wheel log and return."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", False),
+            patch.object(inst_mod, "IS_ARM64", False),
+        ):
+            installer._preinstall_cupy_py314(tmp_path, tmp_path)
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Skipping cupy-cuda13x cp314t" in m for m in log_messages)
+
+    def test_preinstall_cupy_raises_when_sha_unpinned(self, tmp_path):
+        """Supported platform with no pinned SHA raises pointing at the constants."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "CUPY_CP314T_SHA256", {}),
+            pytest.raises(
+                RuntimeError,
+                match=r"No SHA256 pinned for cupy-cuda13x cp314t.*CUPY_CP314T_SHA256",
+            ),
+        ):
+            installer._preinstall_cupy_py314(tmp_path, tmp_path)
+
+    def test_preinstall_cupy_installs_when_sha_matches(self, tmp_path):
+        """Supported cp314t platform installs the wheel when pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-cupy-cuda13x-cp314t-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "CUPY_CP314T_SHA256", {"win_amd64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_cupy_py314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        # PEP 427: dist name 'cupy-cuda13x' normalizes to 'cupy_cuda13x'
+        assert called_cmd[-1].endswith(f"cupy_cuda13x-{inst_mod.CUPY_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Pre-installing cupy-cuda13x" in m for m in log_messages)
+        assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_preinstall_cupy_raises_on_sha_mismatch(self, tmp_path):
+        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-cupy-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "CUPY_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(RuntimeError, match="cupy-cuda13x cp314t wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_cupy_py314(tmp_path, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# _preinstall_opencv_py314 tests — opencv-python-headless 4.13.x ships only
+# abi3 wheels, which fail to load under cp314t (no python3.dll forwarder on
+# Windows free-threaded). We host a real cp314t-tagged build (PR #1051 patch)
+# at derekthirstrup/opencv-python and pre-install it before uv's resolver runs.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallOpencvPy314:
+    """Test the opencv-python-headless cp314t fork-wheel pre-install path."""
+
+    def test_preinstall_opencv_skips_when_minor_is_3_13(self, tmp_path):
+        """Non-3.14t interpreters skip — upstream PyPI wheels work for 3.13."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing opencv-python-headless" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_opencv_skips_when_platform_unsupported(self, tmp_path):
+        """Platforms without a fork wheel log and return."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", False),
+            patch.object(inst_mod, "IS_ARM64", False),
+        ):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Skipping opencv-python-headless cp314t" in m for m in log_messages)
+
+    def test_preinstall_opencv_raises_when_sha_unpinned(self, tmp_path):
+        """Supported platform with no pinned SHA raises pointing at the constants."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "OPENCV_CP314T_SHA256", {}),
+            pytest.raises(
+                RuntimeError,
+                match=r"No SHA256 pinned for opencv-python-headless cp314t.*OPENCV_CP314T_SHA256",
+            ),
+        ):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)
+
+    def test_preinstall_opencv_installs_when_sha_matches(self, tmp_path):
+        """Supported cp314t platform installs the wheel when pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-opencv-cp314t-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "OPENCV_CP314T_SHA256", {"win_amd64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        # PEP 427: dist name 'opencv-python-headless' → 'opencv_python_headless'
+        assert called_cmd[-1].endswith(
+            f"opencv_python_headless-{inst_mod.OPENCV_CP314T_VERSION}-cp314-cp314t-win_amd64.whl"
+        )
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Pre-installing opencv-python-headless" in m for m in log_messages)
+        assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_preinstall_opencv_raises_on_sha_mismatch(self, tmp_path):
+        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-opencv-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "OPENCV_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(
+                RuntimeError,
+                match="opencv-python-headless cp314t wheel SHA256 mismatch",
+            ),
+        ):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# _preinstall_pywin32_py314 tests — pywin32 ships cp314 but not cp314t. We
+# repackage the cp314 wheel as cp314t (the C extension is GIL-compatible
+# under free-threaded Python; only the wheel Tag string differs). Windows-only.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallPywin32Py314:
+    """Test the pywin32 cp314t fork-wheel pre-install path (Windows-only)."""
+
+    def test_preinstall_pywin32_skips_when_minor_is_3_13(self, tmp_path):
+        """Non-3.14t interpreters skip — upstream PyPI ships matching wheels."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
+            installer._preinstall_pywin32_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing pywin32" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_pywin32_skips_silently_on_non_windows(self, tmp_path):
+        """pywin32 is Windows-only — Linux/macOS skip silently (no log)."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+        ):
+            installer._preinstall_pywin32_py314(tmp_path, tmp_path)
+        # No "Pre-installing pywin32" log — silent return on non-Windows.
+        assert not any("Pre-installing pywin32" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_pywin32_raises_when_sha_unpinned(self, tmp_path):
+        """3.14t on Windows with no SHA pinned raises pointing at the constants."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYWIN32_CP314T_SHA256", {}),
+            pytest.raises(
+                RuntimeError,
+                match=r"No SHA256 pinned for pywin32 cp314t.*PYWIN32_CP314T_SHA256",
+            ),
+        ):
+            installer._preinstall_pywin32_py314(tmp_path, tmp_path)
+
+    def test_preinstall_pywin32_installs_when_sha_matches(self, tmp_path):
+        """Windows cp314t installs the repackaged wheel when pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-pywin32-cp314t-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYWIN32_CP314T_SHA256", {"win_amd64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_pywin32_py314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        assert called_cmd[-1].endswith(f"pywin32-{inst_mod.PYWIN32_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Pre-installing pywin32" in m for m in log_messages)
+        assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_preinstall_pywin32_raises_on_sha_mismatch(self, tmp_path):
+        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-pywin32-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYWIN32_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(RuntimeError, match="pywin32 cp314t wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_pywin32_py314(tmp_path, tmp_path)
+
+
+# ---------------------------------------------------------------------------
+# _preinstall_pyqt6_py314 tests — PyQt6 ships abi3 wheels which fail to load
+# under cp314t on Windows. We repackage the cp310-abi3 wheel as cp314-cp314t
+# so uv accepts it; runtime behavior is fine since Qt is GIL-naive anyway.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestPreinstallPyqt6Py314:
+    """Test the PyQt6 cp314t fork-wheel pre-install path."""
+
+    def test_preinstall_pyqt6_skips_when_minor_is_3_13(self, tmp_path):
+        """Non-3.14t interpreters skip — upstream PyPI wheels work for 3.13."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with patch.object(installer, "_detect_venv_python_minor", return_value="3.13"):
+            installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
+        assert not any("Pre-installing PyQt6" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_pyqt6_skips_when_platform_unsupported(self, tmp_path):
+        """Platforms without a fork wheel log and return."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", False),
+            patch.object(inst_mod, "IS_ARM64", False),
+        ):
+            installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Skipping PyQt6 pre-install" in m for m in log_messages)
+
+    def test_preinstall_pyqt6_raises_when_sha_unpinned(self, tmp_path):
+        """Supported platform with no pinned SHA raises pointing at the constants."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYQT6_CP314T_SHA256", {}),
+            pytest.raises(
+                RuntimeError,
+                match=r"No SHA256 pinned for PyQt6.*PYQT6_CP314T_SHA256",
+            ),
+        ):
+            installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
+
+    def test_preinstall_pyqt6_installs_when_sha_matches(self, tmp_path):
+        """Supported cp314t platform installs the wheel when pinned SHA matches."""
+        import hashlib
+
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"fake-pyqt6-cp314t-bytes"
+        expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYQT6_CP314T_SHA256", {"win_amd64": expected_sha}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
+
+        assert mock_run.call_count == 1
+        called_cmd = mock_run.call_args.args[0]
+        assert called_cmd[:3] == ["uv", "pip", "install"]
+        assert called_cmd[-1].endswith(f"pyqt6-{inst_mod.PYQT6_CP314T_VERSION}-cp314-cp314t-win_amd64.whl")
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Pre-installing PyQt6" in m for m in log_messages)
+        assert any("SHA256 verified" in m for m in log_messages)
+
+    def test_preinstall_pyqt6_raises_on_sha_mismatch(self, tmp_path):
+        """Wheel whose SHA256 doesn't match the pinned value is rejected."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        wheel_bytes = b"not-a-real-pyqt6-wheel"
+
+        def fake_urlretrieve(_url, dest):
+            Path(dest).write_bytes(wheel_bytes)
+
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "PYQT6_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
+            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            pytest.raises(RuntimeError, match="PyQt6 cp314t wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
+
+
+# ---------------------------------------------------------------------------
 # Path-entry helpers — keep the leading characters of long paths (e.g. the
 # ``\\`` of a UNC share) visible after paste / browse instead of letting the
 # entry scroll to the cursor.
