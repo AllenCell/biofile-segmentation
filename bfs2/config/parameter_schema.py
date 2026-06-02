@@ -216,15 +216,19 @@ class BleachParameters:
 
     enable_time_correction: bool = True
 
-    # Fitting model
-    time_model: Literal["exp", "linear", "auto"] = "exp"
+    # Fitting model — values match the widget options and the runtime
+    # strings accepted by _run_z_normalization (z_attenuation.py).
+    time_model: Literal["exp", "ma", "auto", "none"] = "auto"
 
     # Auto-detection parameters
     time_edge_trim: int = 3  # Exclude first/last N timepoints from fit
     time_auto_exp_margin: float = 0.98  # Exponential vs linear threshold
 
-    # Boost mode (apply gain only, don't normalize)
-    boost_only_t: bool = True
+    # Boost mode: True only boosts (legacy), False also attenuates,
+    # "auto" picks True for falling stats_model (photobleach) and False
+    # for rising/mixed series. Matches the selectbox in pages/preprocessing
+    # and the runtime resolver _resolve_boost_only_t.
+    boost_only_t: bool | Literal["auto"] = "auto"
 
     # Reuse previous fits (for batch processing)
     reuse_time_params: str | None = None  # Path to time_model_params.csv

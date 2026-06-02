@@ -431,6 +431,441 @@ def _rmse_log(a, b):
     return float(np.sqrt(np.mean((a - b) ** 2)))
 
 
+def _resolve_boost_only_t(value, stats_model: np.ndarray, channel_label: str | None = None) -> bool:
+    """Resolve a boost_only_t setting into a bool, honouring ``"auto"``.
+
+    ``value`` may be a real bool, the string ``"auto"`` (case-insensitive),
+    or the strings ``"True"`` / ``"False"`` (as produced by the selectbox
+    widget). ``"auto"`` inspects the sign of the stats_model trend and
+    picks True for falling (photobleach) and False for rising/mixed (so
+    non-bleaching datasets actually get attenuation correction).
+    """
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s == "auto":
+            arr = np.asarray(stats_model, dtype=np.float64)
+            if arr.size >= 2:
+                trend = float(arr[-1] - arr[0])
+                result = trend < 0.0
+            else:
+                trend = 0.0
+                result = True
+            if channel_label is not None:
+                logging.info(
+                    f"  [Ch{channel_label}] boost_only_t='auto' resolved to {result} (stats trend Δ={trend:+.3g})"
+                )
+            return result
+        if s in {"true", "1", "yes"}:
+            return True
+        if s in {"false", "0", "no"}:
+            return False
+    return bool(value)
+
+
+def _parse_optional_int(v) -> int | None:
+    """Convert a CSV cell into an int when meaningful, else None.
+
+    Treats empty strings, ``"None"``, ``"null"``, and NaN as None so that
+    a blank entry in the parameters CSV means "use the auto-detected
+    default" rather than zero.
+    """
+    if v is None:
+        return None
+    if isinstance(v, str):
+        s = v.strip()
+        if s == "" or s.lower() in {"none", "null", "nan"}:
+            return None
+        try:
+            return int(float(s))
+        except ValueError:
+            return None
+    try:
+        if isinstance(v, float) and np.isnan(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def detect_nuclei_z_range(
+    hi: np.ndarray,
+    hi_frac: float = 0.5,
+    smooth_w: int = 5,
+) -> tuple[int, int]:
+    """Locate the contiguous z-range containing bright signal (nuclei).
+
+    Designed for lattice lightsheet datasets that have been deskewed and
+    bounding-box cropped: the lattice zero-fill is already gone, but the
+    crop still leaves dim background slabs above/below the nuclei. Fitting
+    a z-attenuation exponential across those dim slabs drags the slope
+    toward zero and produces a flat fit. Restricting the fit to the
+    bright-signal range fixes this.
+
+    Uses the per-z 99.5th percentile (already computed by
+    ``_percentiles_multi_chunked``) — nuclei are much brighter than
+    background so a simple intensity threshold delineates the active range.
+
+    Returns ``(z_lo, z_hi)`` inclusive. Falls back to ``(0, Z-1)`` when the
+    heuristic fails (e.g. uniformly-bright volume).
+    """
+    Z = int(len(hi))
+    if Z < 3:
+        return 0, max(0, Z - 1)
+    smooth_w = max(1, min(int(smooth_w), Z))
+    if smooth_w >= 3:
+        k = max(1, smooth_w // 2)
+        ker = np.ones(2 * k + 1, np.float32) / (2 * k + 1)
+        h = np.convolve(np.pad(hi.astype(np.float32), (k, k), mode="reflect"), ker, mode="valid")
+    else:
+        h = hi.astype(np.float32)
+    h_max = float(np.max(h))
+    h_min = float(np.min(h))
+    if h_max <= 0 or h_max - h_min < 1e-6:
+        return 0, Z - 1
+    thr = h_min + float(hi_frac) * (h_max - h_min)
+    above = h > thr
+    if not above.any():
+        return 0, Z - 1
+    # Largest contiguous run above threshold
+    idx = np.where(above)[0]
+    splits = np.where(np.diff(idx) > 1)[0]
+    runs = np.split(idx, splits + 1) if len(splits) else [idx]
+    best = max(runs, key=len)
+    return int(best[0]), int(best[-1])
+
+
+def estimate_lattice_tilt(
+    arr3d,
+    z_lo: int,
+    z_hi: int,
+    use_gpu: bool = False,
+    bright_pct: float = 95.0,
+    xy_stride: int = 4,
+    min_bright_voxels: int = 50,
+) -> tuple[float, float, float]:
+    """Estimate the lattice illumination axis tilt from bright-voxel centroids.
+
+    For each z-slice in ``(z_lo, z_hi)``, finds the centroid of voxels above
+    the ``bright_pct`` percentile (presumed nuclei) and fits a line through
+    those centroids vs z. The slopes ``(m_x, m_y)`` give the lattice beam
+    direction in voxel-index coordinates of the deskewed volume.
+
+    Returns ``(m_x, m_y, angle_deg)``. ``angle_deg`` is the equivalent tilt
+    angle in voxel-index space (``arctan(sqrt(m_x^2 + m_y^2))``). For typical
+    LLS (~30° physical, ~2.5x z/x voxel ratio) ``angle_deg`` lands around
+    50–60° because index-space differs from physical space — that's fine,
+    the slopes are what apply() needs.
+
+    Falls back to ``(0.0, 0.0, 0.0)`` when too few bright voxels are
+    available (e.g. sparse or uniform volume).
+    """
+    Z = int(arr3d.shape[0])
+    z_lo = max(0, int(z_lo))
+    z_hi = min(Z - 1, int(z_hi))
+    if z_hi - z_lo < 3:
+        return 0.0, 0.0, 0.0
+    stride = max(1, int(xy_stride))
+    zs: list[float] = []
+    cxs: list[float] = []
+    cys: list[float] = []
+    for z in range(z_lo, z_hi + 1):
+        if use_gpu and _HAVE_CUPY:
+            sl = cp.asarray(arr3d[z, ::stride, ::stride], dtype=cp.float32)
+            thr = float(cp.percentile(sl, float(bright_pct)))
+            mask = sl > thr
+            if int(mask.sum()) < min_bright_voxels:
+                continue
+            ys_g, xs_g = cp.where(mask)
+            cx = float(cp.mean(xs_g)) * stride
+            cy = float(cp.mean(ys_g)) * stride
+        else:
+            sl = np.asarray(arr3d[z, ::stride, ::stride], dtype=np.float32)
+            thr = float(np.percentile(sl, float(bright_pct)))
+            mask = sl > thr
+            if int(mask.sum()) < min_bright_voxels:
+                continue
+            ys, xs = np.where(mask)
+            cx = float(np.mean(xs)) * stride
+            cy = float(np.mean(ys)) * stride
+        zs.append(float(z))
+        cxs.append(cx)
+        cys.append(cy)
+    if len(zs) < 3:
+        return 0.0, 0.0, 0.0
+    zs_a = np.asarray(zs, dtype=np.float64)
+    m_x, _ = np.polyfit(zs_a, np.asarray(cxs, dtype=np.float64), 1)
+    m_y, _ = np.polyfit(zs_a, np.asarray(cys, dtype=np.float64), 1)
+    angle_deg = float(np.degrees(np.arctan(np.sqrt(m_x * m_x + m_y * m_y))))
+    return float(m_x), float(m_y), angle_deg
+
+
+def _oblique_t_coords(Z: int, H: int, W: int, m_x: float, m_y: float) -> tuple[np.ndarray, float, float]:
+    """Min/max of t = m_x*x + m_y*y + z across a (Z,H,W) volume; return bounds + range."""
+    t_min = min(0.0, m_x * (W - 1)) + min(0.0, m_y * (H - 1))
+    t_max = max(0.0, m_x * (W - 1)) + max(0.0, m_y * (H - 1)) + (Z - 1)
+    return np.asarray([t_min, t_max]), float(t_min), float(t_max)
+
+
+def compute_oblique_z_gain(
+    arr3d,
+    q_bg: float,
+    q_hi: float,
+    max_gain: float,
+    use_gpu: bool,
+    m_x: float,
+    m_y: float,
+    boost_only_z: bool = True,
+    target_percentile: float = 60.0,
+    n_t_bins: int = 64,
+    xy_stride: int = 1,
+    nuclei_hi_frac: float = 0.5,
+    snr_lo_q: float = 16.0,
+    snr_hi_q: float = 84.0,
+) -> tuple[dict[str, np.ndarray], float]:
+    """Lattice-aware z-attenuation fit and gain field along the oblique beam axis.
+
+    Builds a 1D intensity profile vs the oblique coordinate
+    ``t(x, y, z) = m_x*x + m_y*y + z`` by binning voxels into ``n_t_bins``
+    along ``t`` and computing percentiles per bin, then fits an exponential
+    on the bright (nuclei) portion of the profile.
+
+    Returns ``info`` dict with the same keys the z-axis path uses
+    (``bg``, ``hi``, ``stat``, ``stat_model``, ``noise_sigma``, ``snr_pre``)
+    re-indexed over ``t`` bins, plus oblique-specific fields
+    (``oblique_alpha``, ``oblique_beta``, ``oblique_m_x``, ``oblique_m_y``,
+    ``t_centers``, ``t_lo``, ``t_hi``).
+
+    Gain at apply time: ``gain(x, y, z) = clip(exp(α·t + β), 1.0|1/max, max)``
+    which is **separable** into three 1D exponentials over x, y, z — apply
+    is a fast outer-product broadcast.
+    """
+    Z = int(arr3d.shape[0])
+    H = int(arr3d.shape[1])
+    W = int(arr3d.shape[2])
+    stride = max(1, int(xy_stride))
+    # t at every voxel of the (sub-sampled) grid
+    if use_gpu and _HAVE_CUPY:
+        xp_mod = cp
+        a = cp.asarray(arr3d[:, ::stride, ::stride], dtype=cp.float32)
+    else:
+        xp_mod = np
+        a = np.asarray(arr3d[:, ::stride, ::stride], dtype=np.float32)
+    Zs, Hs, Ws = a.shape
+    zz = xp_mod.arange(Zs, dtype=xp_mod.float32)
+    yy = xp_mod.arange(Hs, dtype=xp_mod.float32) * stride
+    xx = xp_mod.arange(Ws, dtype=xp_mod.float32) * stride
+    # broadcast t = m_x*x + m_y*y + z (z in original voxel units, i.e. row index)
+    t = m_x * xx[None, None, :] + m_y * yy[None, :, None] + zz[:, None, None]
+    t_min = float(t.min())
+    t_max = float(t.max())
+    if t_max - t_min < 1e-6:
+        t_max = t_min + 1.0
+    edges = xp_mod.linspace(t_min, t_max, int(n_t_bins) + 1, dtype=xp_mod.float32)
+    centers = (0.5 * (edges[:-1] + edges[1:])).astype(xp_mod.float32)
+    # Vectorised per-bin percentile via bin assignment + argsort would be heavy.
+    # Use a simple loop over bins on the flat arrays — n_t_bins is small (~64).
+    t_flat = t.reshape(-1)
+    a_flat = a.reshape(-1)
+    bin_idx = xp_mod.clip(
+        ((t_flat - t_min) / (t_max - t_min) * int(n_t_bins)).astype(xp_mod.int32), 0, int(n_t_bins) - 1
+    )
+    bg_b = xp_mod.zeros(int(n_t_bins), dtype=xp_mod.float32)
+    hi_b = xp_mod.zeros(int(n_t_bins), dtype=xp_mod.float32)
+    qlo_b = xp_mod.zeros(int(n_t_bins), dtype=xp_mod.float32)
+    qhi_b = xp_mod.zeros(int(n_t_bins), dtype=xp_mod.float32)
+    counts = xp_mod.zeros(int(n_t_bins), dtype=xp_mod.int64)
+    for b in range(int(n_t_bins)):
+        sel = a_flat[bin_idx == b]
+        c = int(sel.size)
+        counts[b] = c
+        if c < 32:
+            bg_b[b] = xp_mod.nan if hasattr(xp_mod, "nan") else 0.0
+            hi_b[b] = xp_mod.nan if hasattr(xp_mod, "nan") else 0.0
+            qlo_b[b] = xp_mod.nan if hasattr(xp_mod, "nan") else 0.0
+            qhi_b[b] = xp_mod.nan if hasattr(xp_mod, "nan") else 0.0
+            continue
+        qs = xp_mod.asarray([float(q_bg), float(q_hi), float(snr_lo_q), float(snr_hi_q)], dtype=xp_mod.float32)
+        try:
+            pp = xp_mod.percentile(sel, qs)
+        except TypeError:
+            pp = xp_mod.percentile(sel, [float(q_bg), float(q_hi), float(snr_lo_q), float(snr_hi_q)])
+        bg_b[b] = pp[0]
+        hi_b[b] = pp[1]
+        qlo_b[b] = pp[2]
+        qhi_b[b] = pp[3]
+
+    # bring back to numpy
+    if use_gpu and _HAVE_CUPY:
+        bg = cp.asnumpy(bg_b).astype(np.float32)
+        hi = cp.asnumpy(hi_b).astype(np.float32)
+        qlo = cp.asnumpy(qlo_b).astype(np.float32)
+        qhi = cp.asnumpy(qhi_b).astype(np.float32)
+        centers_np = cp.asnumpy(centers).astype(np.float32)
+        counts_np = cp.asnumpy(counts).astype(np.int64)
+    else:
+        bg = np.asarray(bg_b, dtype=np.float32)
+        hi = np.asarray(hi_b, dtype=np.float32)
+        qlo = np.asarray(qlo_b, dtype=np.float32)
+        qhi = np.asarray(qhi_b, dtype=np.float32)
+        centers_np = np.asarray(centers, dtype=np.float32)
+        counts_np = np.asarray(counts, dtype=np.int64)
+
+    # Replace NaN with neighbour values so we keep arrays uniform shape
+    valid = np.isfinite(hi) & (counts_np >= 32)
+    if not valid.any():
+        # Degenerate — no valid bins; fall back to identity gain.
+        # Downstream code in _run_z_normalization indexes these arrays per-z
+        # (info["bg"][zi] for zi in range(Z)), so they must be Z-sized — not
+        # n_t_bins-sized — even when the fit failed.
+        z_size = int(Z)
+        ones_z = np.ones(z_size, dtype=np.float32)
+        zeros_z = np.zeros(z_size, dtype=np.float32)
+        info = {
+            "bg": zeros_z.copy(),
+            "hi": ones_z.copy(),
+            "stat": ones_z.copy(),
+            "stat_model": ones_z.copy(),
+            "gain_z_raw": ones_z.copy(),
+            "gain_z": ones_z.copy(),
+            "noise_sigma": ones_z.copy(),
+            "snr_pre": ones_z.copy(),
+            "z_fit_start": 0,
+            "z_exp_a": float("nan"),
+            "z_exp_b": float("nan"),
+            "z_model_used": "oblique_none",
+            "oblique_alpha": 0.0,
+            "oblique_beta": 0.0,
+            "oblique_m_x": float(m_x),
+            "oblique_m_y": float(m_y),
+            "oblique_target": 1.0,
+            "oblique_max_gain": float(max_gain),
+            "oblique_boost_only_z": bool(boost_only_z),
+            # Per-t-bin diagnostics still preserved for the QC PDF.
+            "t_centers": centers_np,
+            "t_lo": float(t_min),
+            "t_hi": float(t_max),
+            "t_counts": counts_np,
+        }
+        return info, 1.0
+    stat = np.clip(hi - bg, 1e-6, None).astype(np.float32)
+    noise_sigma = 0.5 * np.clip(qhi - qlo, 1e-6, None).astype(np.float32)
+    snr_pre = (stat / noise_sigma).astype(np.float32)
+    # Find bright (nuclei) t-range
+    t_lo_bin, t_hi_bin = detect_nuclei_z_range(hi, hi_frac=nuclei_hi_frac, smooth_w=5)
+    # Fit exp on bright range
+    fit_idx = np.arange(t_lo_bin, t_hi_bin + 1, dtype=np.float32)
+    if len(fit_idx) >= 3:
+        # t in original coords for the fit:
+        t_fit = centers_np[t_lo_bin : t_hi_bin + 1]
+        y_fit = np.log(np.clip(stat[t_lo_bin : t_hi_bin + 1], 1e-9, None))
+        oblique_alpha, oblique_beta = np.polyfit(t_fit, y_fit, 1)
+        stat_model = np.exp(oblique_beta + oblique_alpha * centers_np).astype(np.float32)
+    else:
+        oblique_alpha = 0.0
+        oblique_beta = float(np.log(np.clip(np.median(stat), 1e-9, None)))
+        stat_model = np.full_like(stat, np.exp(oblique_beta), dtype=np.float32)
+    target = float(np.percentile(stat[t_lo_bin : t_hi_bin + 1], float(target_percentile)))
+    if not np.isfinite(target) or target <= 0:
+        target = float(np.median(stat))
+    gain_raw = target / np.clip(stat_model, 1e-6, None)
+    gain = np.clip(gain_raw, (1.0 if boost_only_z else 1.0 / max_gain), max_gain).astype(np.float32)
+    # Provide a per-z proxy of the analytical gain field (averaged over
+    # x, y at frame centre) so downstream CSV/QC code that expects
+    # ``info["gain_z"]`` indexed by z still works.
+    z_idx_full = np.arange(Z, dtype=np.float32)
+    x_centre = float(W) / 2.0
+    y_centre = float(H) / 2.0
+    g_per_z_raw = target * np.exp(
+        -(float(oblique_alpha) * (float(m_x) * x_centre + float(m_y) * y_centre + z_idx_full) + float(oblique_beta))
+    ).astype(np.float32)
+    g_per_z = np.clip(g_per_z_raw, (1.0 if boost_only_z else 1.0 / max_gain), max_gain).astype(np.float32)
+    bg_per_z = np.full_like(g_per_z, float(np.nanmedian(bg[np.isfinite(bg)])) if np.any(np.isfinite(bg)) else 0.0)
+    hi_per_z = np.full_like(g_per_z, float(np.nanmedian(hi[np.isfinite(hi)])) if np.any(np.isfinite(hi)) else 0.0)
+    stat_per_z = np.maximum(hi_per_z - bg_per_z, 1e-6).astype(np.float32)
+    stat_model_per_z = target / np.clip(g_per_z_raw, 1e-6, None)
+    info = {
+        # Per-z arrays for compatibility with the existing CSV writers
+        # and apply paths. The QC PDF reads the oblique_* keys for the
+        # axis-overlay and beam-tilt panels.
+        "bg": bg_per_z.astype(np.float32),
+        "hi": hi_per_z.astype(np.float32),
+        "stat": stat_per_z,
+        "stat_model": stat_model_per_z.astype(np.float32),
+        "gain_z_raw": g_per_z_raw.astype(np.float32),
+        "gain_z": g_per_z,
+        "noise_sigma": np.full_like(g_per_z, float(np.nanmedian(noise_sigma)) if noise_sigma.size else 1.0),
+        "snr_pre": np.full_like(g_per_z, float(np.nanmedian(snr_pre)) if snr_pre.size else 1.0),
+        "z_fit_start": int(t_lo_bin),
+        "z_exp_a": float(oblique_beta),
+        "z_exp_b": float(oblique_alpha),
+        "z_model_used": "oblique_exp",
+        # Oblique-specific fields used by apply_and_write_oblique_full
+        "oblique_alpha": float(oblique_alpha),
+        "oblique_beta": float(oblique_beta),
+        "oblique_m_x": float(m_x),
+        "oblique_m_y": float(m_y),
+        "oblique_target": float(target),
+        "oblique_max_gain": float(max_gain),
+        "oblique_boost_only_z": bool(boost_only_z),
+        # Per-t-bin profile for QC plotting
+        "t_centers": centers_np,
+        "t_lo": float(t_min),
+        "t_hi": float(t_max),
+        "t_counts": counts_np,
+        "t_lo_bin": int(t_lo_bin),
+        "t_hi_bin": int(t_hi_bin),
+        "t_bg": bg,
+        "t_hi_profile": hi,
+        "t_stat": stat,
+        "t_stat_model": stat_model,
+        "t_gain": gain,
+        "t_gain_raw": gain_raw.astype(np.float32),
+    }
+    return info, target
+
+
+def apply_oblique_gain(
+    vol3d: np.ndarray,
+    info: dict,
+    t_gain: float,
+    max_gain: float,
+    safety_headroom: float = 0.98,
+    boost_only_z: bool = True,
+) -> np.ndarray:
+    """Apply an oblique exponential gain field to a 3D volume.
+
+    The gain is ``exp(α·t + β)`` where ``t = m_x·x + m_y·y + z`` — separable
+    into three 1D exponentials, so we compute G_x[W], G_y[H], G_z[Z] once
+    and broadcast.
+    """
+    Z, H, W = vol3d.shape
+    alpha = float(info["oblique_alpha"])
+    beta = float(info["oblique_beta"])
+    m_x = float(info["oblique_m_x"])
+    m_y = float(info["oblique_m_y"])
+    target = float(np.percentile(info["stat"], 60.0)) if "stat" in info else 1.0
+    if alpha == 0.0 and beta == 0.0:
+        return vol3d.astype(np.float32, copy=False)
+    # gain(t) = clip(target / stat_model, ...). stat_model(t) = exp(beta + alpha*t).
+    # So gain(t) = clip(target * exp(-(beta + alpha*t)), lower, max).
+    # Decompose into separable factors and CLIP at the end after broadcast.
+    z_idx = np.arange(Z, dtype=np.float32)
+    y_idx = np.arange(H, dtype=np.float32)
+    x_idx = np.arange(W, dtype=np.float32)
+    g_z = np.exp(-alpha * z_idx - beta) * float(target)
+    g_y = np.exp(-alpha * m_y * y_idx)
+    g_x = np.exp(-alpha * m_x * x_idx)
+    # Outer product to full 3D gain — could be chunked but for typical sizes this is fine
+    gain_3d = g_z[:, None, None] * g_y[None, :, None] * g_x[None, None, :]
+    lower = 1.0 if boost_only_z else 1.0 / float(max_gain)
+    gain_3d = np.clip(gain_3d, lower, float(max_gain)).astype(np.float32)
+    out = (vol3d.astype(np.float32, copy=False) * gain_3d * float(t_gain) * float(safety_headroom)).astype(np.float32)
+    return out
+
+
 # ---------------- Z gain (fit OR reuse) ----------------
 def compute_z_gain(
     arr3d,
@@ -455,6 +890,13 @@ def compute_z_gain(
     # SNR
     snr_lo_q: float = 16.0,
     snr_hi_q: float = 84.0,
+    # Restrict the exp fit to the bright-nuclei z-range to avoid the
+    # dim-background slabs dragging the slope toward zero (deskewed LLS data
+    # has wide dim regions outside the imaging wedge — fitting through them
+    # produces a near-flat exp). z_lo, z_hi are inclusive; defaults to the
+    # full range.
+    nuclei_z_lo: int | None = None,
+    nuclei_z_hi: int | None = None,
 ) -> tuple[dict[str, np.ndarray], float]:
     """
     Compute per-slice stats and gains.
@@ -541,21 +983,34 @@ def compute_z_gain(
         z_fit_start = int(np.argmax(stat))
         z_fit_start = int(np.clip(z_fit_start, 0, max(0, Z - 3)))
 
+    # Restrict the fit to the bright-nuclei z-range when provided. This is
+    # how lattice lightsheet datasets avoid the dim background slabs above
+    # and below the nuclei dragging the exp slope toward zero.
+    eff_z_lo = max(0, int(nuclei_z_lo)) if nuclei_z_lo is not None else 0
+    eff_z_hi = min(Z - 1, int(nuclei_z_hi)) if nuclei_z_hi is not None else (Z - 1)
+    fit_lo = max(z_fit_start, eff_z_lo)
+    fit_hi = eff_z_hi
+
     # model along z
     if z_model == "exp":
-        idx_tail = np.arange(z_fit_start, Z, dtype=np.float32)
-        y_tail = np.log(np.clip(stat[z_fit_start:], 1e-9, None))
+        idx_tail = np.arange(fit_lo, fit_hi + 1, dtype=np.float32)
+        y_tail = np.log(np.clip(stat[fit_lo : fit_hi + 1], 1e-9, None))
         if len(idx_tail) < 3:
             stat_model = _smooth_1d(stat, model="ma", window=5)
             z_exp_a = np.nan
             z_exp_b = np.nan
             z_model_used = "ma"
         else:
-            z_exp_b, z_exp_a = np.polyfit(idx_tail - float(z_fit_start), y_tail, 1)
-            tail = np.exp(z_exp_a + z_exp_b * (idx_tail - float(z_fit_start))).astype(np.float32)
+            z_exp_b, z_exp_a = np.polyfit(idx_tail - float(fit_lo), y_tail, 1)
             stat_model = np.empty_like(stat, dtype=np.float32)
-            stat_model[z_fit_start:] = tail
-            stat_model[:z_fit_start] = float(tail[0])
+            full_idx = np.arange(Z, dtype=np.float32)
+            stat_model[:] = np.exp(z_exp_a + z_exp_b * (full_idx - float(fit_lo))).astype(np.float32)
+            # Pin background slabs outside the nuclei z-range to the model
+            # value at the edge so the gain is identity there.
+            if eff_z_lo > 0:
+                stat_model[:eff_z_lo] = float(stat_model[eff_z_lo])
+            if eff_z_hi < Z - 1:
+                stat_model[eff_z_hi + 1 :] = float(stat_model[eff_z_hi])
             z_model_used = "exp"
     else:
         stat_model = _smooth_1d(stat, model=z_model, window=9)
@@ -563,7 +1018,10 @@ def compute_z_gain(
         z_exp_b = np.nan
         z_model_used = z_model
 
-    target = float(xp_percentile(stat, float(target_percentile)))
+    # Target percentile computed on the bright-nuclei range only when it
+    # was restricted — using the full stack would average background in.
+    target_src = stat[eff_z_lo : eff_z_hi + 1] if (eff_z_lo > 0 or eff_z_hi < Z - 1) else stat
+    target = float(xp_percentile(target_src, float(target_percentile)))
     gain_z_raw = target / np.clip(stat_model, 1e-6, None)
     gain_z = np.clip(gain_z_raw, (1.0 if boost_only_z else 1.0 / max_gain), max_gain).astype(np.float32)
 
@@ -587,6 +1045,13 @@ def compute_z_gain(
         else:
             gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
 
+    # Outside the nuclei z-range, pin gain to identity so we don't try to
+    # amplify the dim background slabs of an LLS deskewed volume.
+    if eff_z_lo > 0:
+        gain_z[:eff_z_lo] = 1.0
+    if eff_z_hi < Z - 1:
+        gain_z[eff_z_hi + 1 :] = 1.0
+
     info = {
         "bg": bg.astype(np.float32),
         "hi": hi.astype(np.float32),
@@ -600,6 +1065,8 @@ def compute_z_gain(
         "z_exp_a": float(z_exp_a),
         "z_exp_b": float(z_exp_b),
         "z_model_used": z_model_used,
+        "nuclei_z_lo": int(eff_z_lo),
+        "nuclei_z_hi": int(eff_z_hi),
     }
     return info, target
 
@@ -757,6 +1224,80 @@ def apply_and_write_full_async(
     saver.save_async(out_path, out_np, compress, photometric=photometric)
 
 
+def apply_and_write_oblique_full(
+    vol3d,
+    info,
+    t_gain: float,
+    scale_factor: float,
+    out_path: Path,
+    compress: bool,
+    photometric: str = "minisblack",
+):
+    """Apply a per-voxel oblique-axis gain field and write the volume.
+
+    Used for lattice lightsheet datasets where the illumination axis is
+    tilted relative to the deskewed z-axis. The gain is
+    ``g(x, y, z) = clip(target * exp(-(α·(m_x·x + m_y·y + z) + β)), lower, max)``
+    which is separable into three 1D exponentials over x, y, z so we
+    compute G_x[W], G_y[H], G_z[Z] once and apply z-slice by z-slice.
+    """
+    dtype = vol3d.dtype
+    dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
+    Z, H, W = vol3d.shape
+    alpha = float(info["oblique_alpha"])
+    beta = float(info["oblique_beta"])
+    m_x = float(info["oblique_m_x"])
+    m_y = float(info["oblique_m_y"])
+    target = float(info.get("oblique_target", 1.0))
+    max_gain = float(info.get("oblique_max_gain", 10.0))
+    boost_only_z = bool(info.get("oblique_boost_only_z", True))
+    bg_arr = np.asarray(info["bg"], dtype=np.float64)
+    bg_scalar = float(np.nanmedian(bg_arr[np.isfinite(bg_arr)])) if np.any(np.isfinite(bg_arr)) else 0.0
+
+    z_idx = np.arange(Z, dtype=np.float32)
+    y_idx = np.arange(H, dtype=np.float32)
+    x_idx = np.arange(W, dtype=np.float32)
+    g_z_factor = (float(target) * np.exp(-(alpha * z_idx + beta))).astype(np.float32)
+    g_y = np.exp(-alpha * m_y * y_idx).astype(np.float32)
+    g_x = np.exp(-alpha * m_x * x_idx).astype(np.float32)
+    yx_gain = (g_y[:, None] * g_x[None, :]).astype(np.float32)
+    lower = 1.0 if boost_only_z else 1.0 / float(max_gain)
+
+    out_np = np.empty(vol3d.shape, dtype=dtype)
+    a = vol3d.astype(np.float32, copy=False)
+    # NaN/inf in the fit (degenerate volume) becomes identity gain so the
+    # apply step can't poison the output with NaNs propagated through clip.
+    if not np.isfinite(g_z_factor).all():
+        g_z_factor = np.where(np.isfinite(g_z_factor), g_z_factor, 1.0).astype(np.float32)
+    if not np.isfinite(yx_gain).all():
+        yx_gain = np.where(np.isfinite(yx_gain), yx_gain, 1.0).astype(np.float32)
+    for z in range(Z):
+        slice_gain = g_z_factor[z] * yx_gain
+        np.clip(slice_gain, lower, float(max_gain), out=slice_gain)
+        tmp = (a[z] - bg_scalar) * slice_gain * float(t_gain) * float(scale_factor)
+        if dtype_max_val is not None:
+            out_np[z] = np.clip(tmp, 0, dtype_max_val).astype(dtype, copy=False)
+        else:
+            out_np[z] = np.maximum(tmp, 0).astype(dtype, copy=False)
+
+    out_np = np.squeeze(out_np)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if compress:
+        try:
+            imwrite(
+                str(out_path),
+                out_np,
+                photometric=photometric,
+                compression="zstd",
+                compressionargs={"level": 3},
+                metadata={"axes": "ZYX"},
+            )
+        except TypeError:
+            imwrite(str(out_path), out_np, photometric=photometric, compression="zstd", metadata={"axes": "ZYX"})
+    else:
+        imwrite(str(out_path), out_np, photometric=photometric, metadata={"axes": "ZYX"})
+
+
 # ---------------- time stat & model chooser ----------------
 def estimate_time_stat(
     arr,
@@ -828,38 +1369,78 @@ def estimate_time_stat(
 
 
 def choose_time_model(
-    stats_t: np.ndarray, time_window: int, time_edge_trim: int = 3, auto_exp_margin: float = 0.98
-) -> tuple[str, np.ndarray, np.ndarray, float, float, float, float]:
-    """Return (model_name, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b).
+    stats_t: np.ndarray,
+    time_window: int,
+    time_edge_trim: int = 3,
+    auto_exp_margin: float = 0.98,
+    time_fit_auto: str = "max",
+) -> tuple[str, np.ndarray, np.ndarray, float, float, float, float, int]:
+    """Return (model_name, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b, t_peak).
 
-    - Exponential fit is computed on a lightly smoothed and edge-trimmed series to
-      better follow trends and reduce endpoint influence.
-    - Moving average uses reflect padding to avoid sharp end slopes.
+    - When ``time_fit_auto == "max"`` the exp is fit on the decay tail
+      starting from the smoothed-series peak. For ``t < t_peak`` the exp
+      model is held constant at the peak value (so gain ~ 1 during a
+      rising ramp). This mirrors the existing ``z_fit_auto="max_hi"``
+      behaviour for the z-axis and is the right thing to do for series
+      that start flat then ramp up before decaying.
+    - When ``time_fit_auto == "none"`` the exp is fit over the full series
+      (minus edge trim) — the legacy behaviour.
+    - The monotonicity reject that previously forced "ma" on rising
+      exponentials is dropped — once the fit is constrained to the decay
+      tail, the exp is monotonic by construction (and if not, the RMSE
+      comparison alone still picks "ma" for noisy tails).
     """
     n = len(stats_t)
     idx_full = np.arange(n, dtype=np.float32)
     # Smooth series for robust exponential fitting
     smooth_w = max(3, min(time_window, max(3, n // 3)))
     s_for_fit = _smooth_1d(stats_t, model="ma", window=int(smooth_w))
+
+    if time_fit_auto == "max" and n >= 5:
+        t_peak = int(np.argmax(s_for_fit))
+        # If peak is too close to the end, fall back to full-series fit
+        # (insufficient decay points to be meaningful).
+        if (n - t_peak) < 4:
+            t_peak = 0
+    else:
+        t_peak = 0
+
     et = int(max(0, min(time_edge_trim, max(0, (n - 3) // 2))))
-    if n - 2 * et < 3:
-        et = 0
-    idx = np.arange(et, n - et, dtype=np.float32)
-    y = np.log(np.clip(s_for_fit[et : n - et], 1e-9, None)) if et > 0 else np.log(np.clip(s_for_fit, 1e-9, None))
+    if t_peak > 0:
+        # Fit on the decay tail only; ignore edge_trim on the start side.
+        fit_lo, fit_hi = t_peak, n - et if (n - et - t_peak) >= 3 else n
+    else:
+        if n - 2 * et < 3:
+            et = 0
+        fit_lo, fit_hi = et, n - et
+    idx = np.arange(fit_lo, fit_hi, dtype=np.float32)
+    y = np.log(np.clip(s_for_fit[fit_lo:fit_hi], 1e-9, None))
     if len(idx) == 0:
         idx = idx_full
         y = np.log(np.clip(s_for_fit, 1e-9, None))
     b, a = np.polyfit(idx, y, 1)
     model_exp = np.exp(a + b * idx_full).astype(np.float32)
+    if t_peak > 0:
+        # Hold the exp model constant at the peak value for t < t_peak so
+        # the rising ramp doesn't get a spurious upward extrapolation.
+        model_exp[:t_peak] = float(model_exp[t_peak])
     model_ma = _smooth_1d(stats_t, model="ma", window=time_window)
     # RMSE calculation: Use smoothed data for exp (since fit was on smoothed data)
     # This ensures RMSE reflects actual fit quality, not mismatch with noisy raw data.
     # For MA, use raw data since MA inherently handles noise.
     rmse_exp = _rmse_log(s_for_fit, model_exp)  # Compare smoothed to smoothed-fit
     rmse_ma = _rmse_log(stats_t, model_ma)  # Compare raw to MA (which is itself a smoother)
-    is_monotone = np.all(np.diff(model_exp) <= 1e-12)
-    use_exp = (rmse_exp <= float(auto_exp_margin) * rmse_ma) and is_monotone
-    return ("exp" if use_exp else "ma", model_exp, model_ma, rmse_exp, rmse_ma, float(a), float(b))
+    use_exp = rmse_exp <= float(auto_exp_margin) * rmse_ma
+    return (
+        "exp" if use_exp else "ma",
+        model_exp,
+        model_ma,
+        rmse_exp,
+        rmse_ma,
+        float(a),
+        float(b),
+        int(t_peak),
+    )
 
 
 def _release_gpu_pools(devices):
@@ -990,8 +1571,25 @@ def _run_z_normalization(
     full_xy_stride: int = 2,
     # Boost & targets
     boost_only_z: bool = True,
-    boost_only_t: bool = True,
+    # Accept "auto" sentinel — see _run_z_normalization body for the
+    # detection rule (falling stats_model -> True, rising/mixed -> False).
+    boost_only_t: bool | str = "auto",
     target_percentile: float = 60.0,
+    # Time-axis exp fit window: "max" restricts the fit to the decay tail
+    # starting at the smoothed peak; "none" fits the full series.
+    time_fit_auto: str = "max",
+    # Nuclei z-range detection for restricting the z-axis exp fit.
+    # When auto, computes a bright-signal range from the per-z hi profile.
+    # When manual, both z_lo and z_hi must be provided.
+    nuclei_zrange_auto: bool = True,
+    nuclei_hi_frac: float = 0.5,
+    nuclei_z_lo: int | None = None,
+    nuclei_z_hi: int | None = None,
+    # Lattice lightsheet oblique-axis correction. When dataset_modality
+    # is "lattice_lightsheet" the attenuation is fit and applied along the
+    # auto-estimated oblique beam axis instead of the z-axis.
+    dataset_modality: str = "epifluorescence",
+    lattice_n_t_bins: int = 64,
     # Z threshold boosting
     z_boost_min_index: int | None = None,
     z_boost_min_frac: float | None = None,
@@ -1314,7 +1912,8 @@ def _run_z_normalization(
     # ---------- TIME fits: reuse or compute ----------
     time_gain_by_file: dict[Path, float] = {}
     time_gain_raw_by_file: dict[Path, float] = {}
-    diag = {}  # per-channel diagnostics
+    boost_only_t_by_ch: dict[str, bool] = {}
+    diag: dict = {}  # per-channel diagnostics
 
     if reuse_time_params or reuse_time_series:
         params_df = pd.read_csv(reuse_time_params) if reuse_time_params else None
@@ -1350,10 +1949,16 @@ def _run_z_normalization(
                 baseline = float(ssub["baseline"].iloc[0]) if "baseline" in ssub else float(stats_model[0])
 
             gains_t_raw = baseline / np.clip(stats_model, 1e-6, None)
+            # Resolve boost_only_t for the REUSE path the same way as the
+            # compute path (auto -> direction of stats_model).
+            effective_boost_only_t = _resolve_boost_only_t(boost_only_t, stats_model)
+            boost_only_t_by_ch[ch] = effective_boost_only_t
             # Time gains are not independently clamped to max_gain; the total
             # product (z × t) is clamped in the per-file processing step.
             gains_t = (
-                np.clip(gains_t_raw, 1.0, None).astype(np.float32) if boost_only_t else gains_t_raw.astype(np.float32)
+                np.clip(gains_t_raw, 1.0, None).astype(np.float32)
+                if effective_boost_only_t
+                else gains_t_raw.astype(np.float32)
             )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
@@ -1368,9 +1973,14 @@ def _run_z_normalization(
                 "stats_model": stats_model,
                 "baseline": baseline,
                 "gains_t": gains_t,
+                "gains_t_raw": gains_t_raw.astype(np.float32),
                 "exp_a": float(a),
                 "exp_b": float(b),
                 "snr_t": None,
+                "t_peak": 0,
+                "time_model_requested": model_used,
+                "fallback_reason": "reused",
+                "effective_boost_only_t": bool(effective_boost_only_t),
             }
         logging.info("Reused TIME fits from CSV; skipped time prepass.")
     else:
@@ -1383,6 +1993,7 @@ def _run_z_normalization(
                 for pth in lst:
                     time_gain_raw_by_file[pth] = 1.0
                     time_gain_by_file[pth] = 1.0
+                boost_only_t_by_ch[ch] = True
                 diag[ch] = {
                     "stats_t": np.ones(1, dtype=np.float32),
                     "model_exp": np.ones(1, dtype=np.float32),
@@ -1393,10 +2004,15 @@ def _run_z_normalization(
                     "stats_model": np.ones(1, dtype=np.float32),
                     "baseline": 1.0,
                     "gains_t": np.ones(1, dtype=np.float32),
+                    "gains_t_raw": np.ones(1, dtype=np.float32),
                     "exp_a": 0.0,
                     "exp_b": 0.0,
                     "snr_t": np.ones(1, dtype=np.float32),
                     "z_indices": None,
+                    "t_peak": 0,
+                    "time_model_requested": time_model,
+                    "fallback_reason": "single timepoint",
+                    "effective_boost_only_t": True,
                 }
                 continue
 
@@ -1428,22 +2044,47 @@ def _run_z_normalization(
                 del arr
             stats_t = np.asarray(stats_t, dtype=np.float32)
             snr_t = np.asarray(snr_t, dtype=np.float32)
+            fallback_reason = ""
             if time_model == "auto":
-                chosen, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b = choose_time_model(
-                    stats_t, time_window, time_edge_trim, time_auto_exp_margin
+                (
+                    chosen,
+                    model_exp,
+                    model_ma,
+                    rmse_exp,
+                    rmse_ma,
+                    exp_a,
+                    exp_b,
+                    t_peak,
+                ) = choose_time_model(
+                    stats_t, time_window, time_edge_trim, time_auto_exp_margin, time_fit_auto=time_fit_auto
                 )
                 stats_model = model_exp if chosen == "exp" else model_ma
+                if chosen == "ma":
+                    fallback_reason = "auto: ma beat exp on RMSE"
             elif time_model in ("exp", "ma", "none"):
                 chosen = time_model
                 # Always compute both for plotting
-                _, model_exp, model_ma, rmse_exp, rmse_ma, exp_a, exp_b = choose_time_model(
-                    stats_t, time_window, time_edge_trim, time_auto_exp_margin
+                (
+                    _,
+                    model_exp,
+                    model_ma,
+                    rmse_exp,
+                    rmse_ma,
+                    exp_a,
+                    exp_b,
+                    t_peak,
+                ) = choose_time_model(
+                    stats_t, time_window, time_edge_trim, time_auto_exp_margin, time_fit_auto=time_fit_auto
                 )
                 rmse_exp = _rmse_log(stats_t, model_exp)
                 rmse_ma = _rmse_log(stats_t, model_ma)
                 stats_model = model_exp if chosen == "exp" else model_ma
             else:
                 raise ValueError("--time_model must be 'exp'|'ma'|'auto'|'none'")
+            logging.info(
+                f"  [Ch{ch}] time_model requested={time_model!r} -> used={chosen!r}; "
+                f"time_fit_auto={time_fit_auto!r}, t_peak={t_peak} (n={len(stats_t)})"
+            )
 
             if time_anchor_index is not None:
                 time_indices = [parse_channel_time(pp.name)[1] for pp in lst]
@@ -1459,10 +2100,14 @@ def _run_z_normalization(
                 baseline = float(stats_model[0]) if len(stats_model) else 1.0
 
             gains_t_raw = baseline / np.clip(stats_model, 1e-6, None)
+            effective_boost_only_t = _resolve_boost_only_t(boost_only_t, stats_model, channel_label=ch)
+            boost_only_t_by_ch[ch] = effective_boost_only_t
             # Time gains are not independently clamped to max_gain; the total
             # product (z × t) is clamped in the per-file processing step.
             gains_t = (
-                np.clip(gains_t_raw, 1.0, None).astype(np.float32) if boost_only_t else gains_t_raw.astype(np.float32)
+                np.clip(gains_t_raw, 1.0, None).astype(np.float32)
+                if effective_boost_only_t
+                else gains_t_raw.astype(np.float32)
             )
             for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
                 time_gain_raw_by_file[pth] = float(g_raw)
@@ -1477,10 +2122,15 @@ def _run_z_normalization(
                 "stats_model": stats_model,
                 "baseline": baseline,
                 "gains_t": gains_t,
+                "gains_t_raw": gains_t_raw.astype(np.float32),
                 "exp_a": float(exp_a),
                 "exp_b": float(exp_b),
                 "snr_t": snr_t,
                 "z_indices": z_indices_cache,
+                "t_peak": int(t_peak),
+                "time_model_requested": time_model,
+                "fallback_reason": fallback_reason,
+                "effective_boost_only_t": bool(effective_boost_only_t),
             }
         if save_fits:
             params_rows, series_rows = [], []
@@ -1495,6 +2145,10 @@ def _run_z_normalization(
                     {
                         "channel": ch,
                         "time_model_used": d["chosen"],
+                        "time_model_requested": d.get("time_model_requested", ""),
+                        "fallback_reason": d.get("fallback_reason", ""),
+                        "t_peak": int(d.get("t_peak", 0)),
+                        "effective_boost_only_t": bool(d.get("effective_boost_only_t", False)),
                         "exp_a": d.get("exp_a", np.nan),
                         "exp_b": d.get("exp_b", np.nan),
                         "half_life_frames": hl,
@@ -1538,12 +2192,21 @@ def _run_z_normalization(
     rows: list[dict[str, object]] = []
     z_overlays: dict[tuple[str, int], dict[str, np.ndarray]] = {}
     z_fit_rows: list[dict[str, object]] = []
+    # Lattice-lightsheet tilt caches (only populated when dataset_modality
+    # is "lattice_lightsheet"). The illumination axis is fixed for a
+    # timelapse so we estimate once per channel from the first volume and
+    # reuse the (m_x, m_y) slopes for all timepoints.
+    lattice_tilt_cache: dict[str, tuple[float, float, float, int, int]] = {}
+    lattice_first_arr_cache: dict[str, dict[str, np.ndarray | float | int]] = {}
+    is_lattice_global = str(dataset_modality).lower() == "lattice_lightsheet"
 
     # Initialize async saver for pipelined I/O (overlaps writes with compute)
     saver: PipelinedTiffSaver | None = None
-    if async_write and write_images and not stream_write:
+    if async_write and write_images and not stream_write and not is_lattice_global:
         saver = PipelinedTiffSaver(max_pending=4)
         logging.info("Using pipelined async writes for improved throughput")
+    elif is_lattice_global:
+        logging.info("Lattice modality detected — using synchronous writes for oblique-axis apply")
 
     def _process_file(p: Path):
         ch, t = parse_channel_time(p.name)
@@ -1566,33 +2229,120 @@ def _run_z_normalization(
                 )
 
         def _handle(vol3d, c_label: str):
-            info, target_val = compute_z_gain(
-                vol3d,
-                q_bg,
-                q_hi,
-                z_model,
-                max_gain,
-                use_gpu,
-                xy_stride=full_xy_stride,
-                z_chunk=z_chunk,
-                boost_only_z=boost_only_z,
-                target_percentile=target_percentile,
-                z_boost_min_index=z_boost_min_index,
-                z_boost_min_frac=z_boost_min_frac,
-                z_boost_min_auto=z_boost_min_auto,
-                z_fit_auto=z_fit_auto,
-                z_fit_min_index=z_fit_min_index,
-                reuse_params=rparams,
-                snr_lo_q=snr_lo_q,
-                snr_hi_q=snr_hi_q,
-            )
+            # Lattice lightsheet path: estimate the oblique beam axis from
+            # bright-nuclei centroids and fit/apply the gain along that axis.
+            # Reuses the previously-detected angle so all timepoints share
+            # the same axis (axis is fixed for a timelapse).
+            is_lattice = str(dataset_modality).lower() == "lattice_lightsheet"
+            if is_lattice and rparams is None:
+                # First need a coarse nuclei z-range to seed tilt estimation.
+                qs_seed = [q_hi]
+                P_seed = _percentiles_multi_chunked(vol3d, qs_seed, use_gpu, xy_stride=full_xy_stride, z_chunk=z_chunk)
+                hi_seed = P_seed[0]
+                if nuclei_zrange_auto and (nuclei_z_lo is None or nuclei_z_hi is None):
+                    nz_lo, nz_hi = detect_nuclei_z_range(hi_seed, hi_frac=float(nuclei_hi_frac))
+                else:
+                    nz_lo = int(nuclei_z_lo) if nuclei_z_lo is not None else 0
+                    nz_hi = int(nuclei_z_hi) if nuclei_z_hi is not None else int(vol3d.shape[0]) - 1
+                # Reuse pre-detected tilt for this channel when available.
+                tilt = lattice_tilt_cache.get(c_label)
+                if tilt is None:
+                    m_x, m_y, angle_deg = estimate_lattice_tilt(
+                        vol3d, nz_lo, nz_hi, use_gpu=use_gpu, xy_stride=max(2, full_xy_stride)
+                    )
+                    lattice_tilt_cache[c_label] = (m_x, m_y, angle_deg, nz_lo, nz_hi)
+                    if c_label not in lattice_first_arr_cache:
+                        # Keep a single z-projection (max along y) of the first
+                        # volume per channel for the QC PDF axis overlay.
+                        a = np.asarray(vol3d, dtype=np.float32)
+                        lattice_first_arr_cache[c_label] = {
+                            "xz_mip": a.max(axis=1).astype(np.float32),
+                            "yz_mip": a.max(axis=2).astype(np.float32),
+                            "m_x": float(m_x),
+                            "m_y": float(m_y),
+                            "angle_deg": float(angle_deg),
+                            "nz_lo": int(nz_lo),
+                            "nz_hi": int(nz_hi),
+                        }
+                    logging.info(
+                        f"  [{c_label}] LLS tilt estimate: m_x={m_x:.3f} m_y={m_y:.3f} "
+                        f"angle={angle_deg:.2f}° (z range {nz_lo}-{nz_hi})"
+                    )
+                else:
+                    m_x, m_y, angle_deg, nz_lo, nz_hi = tilt
+                info, target_val = compute_oblique_z_gain(
+                    vol3d,
+                    q_bg,
+                    q_hi,
+                    max_gain,
+                    use_gpu,
+                    m_x=float(m_x),
+                    m_y=float(m_y),
+                    boost_only_z=boost_only_z,
+                    target_percentile=target_percentile,
+                    n_t_bins=int(lattice_n_t_bins),
+                    xy_stride=max(2, full_xy_stride),
+                    nuclei_hi_frac=float(nuclei_hi_frac),
+                    snr_lo_q=snr_lo_q,
+                    snr_hi_q=snr_hi_q,
+                )
+                info["nuclei_z_lo"] = int(nz_lo)
+                info["nuclei_z_hi"] = int(nz_hi)
+                # Stash the per-channel angle on info so QC can label plots.
+                info["lattice_angle_deg"] = float(angle_deg)
+                # Backfill the cache (used by the tilt-validation PDF page)
+                # with the fitted oblique alpha so the QC arrow can point in
+                # the direction of *increasing* gain (sign(-alpha) along +t).
+                if c_label in lattice_first_arr_cache and "oblique_alpha" not in lattice_first_arr_cache[c_label]:
+                    lattice_first_arr_cache[c_label]["oblique_alpha"] = float(info.get("oblique_alpha", 0.0))
+            else:
+                # Epifluorescence (or LLS reuse): z-axis fit, optionally
+                # restricted to the bright-nuclei z-range.
+                eff_nz_lo: int | None = None
+                eff_nz_hi: int | None = None
+                if rparams is None and nuclei_zrange_auto and (nuclei_z_lo is None or nuclei_z_hi is None):
+                    qs_seed = [q_hi]
+                    P_seed = _percentiles_multi_chunked(
+                        vol3d, qs_seed, use_gpu, xy_stride=full_xy_stride, z_chunk=z_chunk
+                    )
+                    hi_seed = P_seed[0]
+                    eff_nz_lo, eff_nz_hi = detect_nuclei_z_range(hi_seed, hi_frac=float(nuclei_hi_frac))
+                elif nuclei_z_lo is not None and nuclei_z_hi is not None:
+                    eff_nz_lo = int(nuclei_z_lo)
+                    eff_nz_hi = int(nuclei_z_hi)
+                info, target_val = compute_z_gain(
+                    vol3d,
+                    q_bg,
+                    q_hi,
+                    z_model,
+                    max_gain,
+                    use_gpu,
+                    xy_stride=full_xy_stride,
+                    z_chunk=z_chunk,
+                    boost_only_z=boost_only_z,
+                    target_percentile=target_percentile,
+                    z_boost_min_index=z_boost_min_index,
+                    z_boost_min_frac=z_boost_min_frac,
+                    z_boost_min_auto=z_boost_min_auto,
+                    z_fit_auto=z_fit_auto,
+                    z_fit_min_index=z_fit_min_index,
+                    reuse_params=rparams,
+                    snr_lo_q=snr_lo_q,
+                    snr_hi_q=snr_hi_q,
+                    nuclei_z_lo=eff_nz_lo,
+                    nuclei_z_hi=eff_nz_hi,
+                )
 
             # Clamp total gain (z × t) to max_gain so the widget controls the
             # actual maximum multiplicative correction applied to any pixel.
-            total_gain = info["gain_z"] * float(t_gain)
-            if float(t_gain) > 1.0:
-                clamped_total = np.clip(total_gain, None, max_gain)
-                info["gain_z"] = (clamped_total / float(t_gain)).astype(np.float32)
+            # For oblique mode the clamp is baked into the per-voxel apply
+            # so skip the proxy-array rescale here (would also be incorrect
+            # because gain_z is a per-z proxy of an x,y,z field).
+            if not is_lattice:
+                total_gain = info["gain_z"] * float(t_gain)
+                if float(t_gain) > 1.0:
+                    clamped_total = np.clip(total_gain, None, max_gain)
+                    info["gain_z"] = (clamped_total / float(t_gain)).astype(np.float32)
 
             # Uniform anti-clip scale factor from modeled Δ
             dtype = vol3d.dtype
@@ -1603,7 +2353,10 @@ def _run_z_normalization(
 
             # Write output image unless skip_write is set (output already exists)
             if write_images and not skip_write:
-                if stream_write:
+                if is_lattice:
+                    # Oblique path is synchronous-only in this PR.
+                    apply_and_write_oblique_full(vol3d, info, t_gain, scale_factor, out_path, tiff_compress)
+                elif stream_write:
                     apply_and_write_streaming(
                         vol3d, info, t_gain, use_gpu, z_apply_chunk, scale_factor, out_path, tiff_compress
                     )
@@ -1693,6 +2446,27 @@ def _run_z_normalization(
             "reused": reused_z,
             "snr_pre_z": snr_pre_z,
             "snr_post_z": snr_post_z,
+            # Surface the gain clamp in the PDF: gain_z_raw vs gain_z lets
+            # the user see immediately when max_gain (or boost_only) is
+            # clipping the correction.
+            "gain_z_raw": info.get("gain_z_raw"),
+            "gain_z": info["gain_z"],
+            "max_gain_used": float(max_gain),
+            # Nuclei range so the QC PDF can show the fit-window bounds.
+            "nuclei_z_lo": int(info.get("nuclei_z_lo", 0)),
+            "nuclei_z_hi": int(info.get("nuclei_z_hi", len(info["stat_model"]) - 1)),
+            # Oblique-axis fields (None when not lattice).
+            "is_oblique": bool(info.get("z_model_used", "") == "oblique_exp"),
+            "t_centers": info.get("t_centers"),
+            "t_stat": info.get("t_stat"),
+            "t_stat_model": info.get("t_stat_model"),
+            "t_gain": info.get("t_gain"),
+            "t_gain_raw": info.get("t_gain_raw"),
+            "t_lo_bin": info.get("t_lo_bin"),
+            "t_hi_bin": info.get("t_hi_bin"),
+            "lattice_angle_deg": info.get("lattice_angle_deg"),
+            "oblique_m_x": info.get("oblique_m_x"),
+            "oblique_m_y": info.get("oblique_m_y"),
         }
         if (not reused_z) and save_z_fits and info.get("z_model_used", "exp") == "exp":
             z_fit_rows.append(
@@ -1798,7 +2572,7 @@ def _run_z_normalization(
     if save_plots:
         pdf_path = out_dir / plots_pdf_name
         with PdfPages(pdf_path) as pdf:
-            # Time curves per channel
+            # ---- Time curves per channel (2-panel: stats + time-gain) ----
             for ch, _lst in by_chan.items():
                 d = diag[ch]
                 stats_t = d["stats_t"]
@@ -1806,9 +2580,13 @@ def _run_z_normalization(
                 rmse_exp, rmse_ma, chosen = d["rmse_exp"], d["rmse_ma"], d["chosen"]
                 a = float(d.get("exp_a", np.nan))
                 b = float(d.get("exp_b", np.nan))
+                t_peak = int(d.get("t_peak", 0))
+                fallback_reason = str(d.get("fallback_reason", ""))
+                t_requested = str(d.get("time_model_requested", "")) or "?"
+                eff_bt = bool(d.get("effective_boost_only_t", False))
+                gains_t = d.get("gains_t", np.ones(len(stats_t), np.float32))
+                gains_t_raw = d.get("gains_t_raw", gains_t)
                 t = np.arange(len(stats_t))
-                fig, ax1 = plt.subplots(figsize=(7.2, 4.5))
-                # Add z-plane info to title if available
                 z_idx = d.get("z_indices")
                 z_info = ""
                 if z_idx is not None:
@@ -1816,19 +2594,25 @@ def _run_z_normalization(
                         z_info = f" | z-planes: {z_idx.tolist()}"
                     else:
                         z_info = f" | z-planes: [{z_idx[0]}..{z_idx[-1]}] (n={len(z_idx)})"
-                ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}{z_info}")
-                ax1.plot(t, stats_t, marker="o", linestyle="", label="M_t data")
+                title_extra = f" | requested={t_requested}"
+                if fallback_reason:
+                    title_extra += f" | {fallback_reason}"
+                fig, (ax1, axg) = plt.subplots(
+                    2, 1, figsize=(7.2, 6.0), sharex=True, gridspec_kw={"height_ratios": [3, 1]}
+                )
+                ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}{title_extra}{z_info}")
+                ax1.plot(t, stats_t, marker="o", linestyle="", label="M_t data", markersize=3)
                 ax1.plot(t, mexp, label="exp fit")
                 ax1.plot(t, mma, label="MA fit")
-                ax1.set_xlabel("time index")
+                # t_peak marker — shows the decay-tail start used by time_fit_auto="max"
+                if 0 < t_peak < len(stats_t) - 1:
+                    ax1.axvline(t_peak, color="k", linestyle=":", linewidth=1, label=f"t_peak={t_peak}")
                 ax1.set_ylabel("median_z(Δ̂_z)")
-                # Right axis for SNR if available
                 snr_t = d.get("snr_t", None)
                 ax2 = ax1.twinx()
                 if snr_t is not None and not (isinstance(snr_t, float) and np.isnan(snr_t)):
-                    ax2.plot(t, snr_t, color="purple", linestyle="--", label="SNR")
+                    ax2.plot(t, snr_t, color="purple", linestyle="--", alpha=0.8, label="SNR")
                     ax2.set_ylabel("SNR (median_z)")
-                # Compose equation text
                 exp_txt = (
                     f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}"
                     if np.isfinite(a) and np.isfinite(b)
@@ -1855,17 +2639,135 @@ def _run_z_normalization(
                     fontsize=8,
                     bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
                 )
-                # Unified legend
                 lines1, labels1 = ax1.get_legend_handles_labels()
                 lines2, labels2 = ax2.get_legend_handles_labels()
-                ax1.legend(lines1 + lines2, labels1 + labels2, loc="best")
+                ax1.legend(lines1 + lines2, labels1 + labels2, loc="best", fontsize=8)
+
+                # Bottom panel: time_gain_raw vs clamped time_gain
+                axg.plot(t, np.asarray(gains_t_raw, dtype=np.float32), label="time_gain_raw", color="#888")
+                axg.plot(t, np.asarray(gains_t, dtype=np.float32), label="time_gain (applied)", color="#1f77b4")
+                axg.axhline(1.0, color="k", linestyle=":", linewidth=0.8)
+                if 0 < t_peak < len(stats_t) - 1:
+                    axg.axvline(t_peak, color="k", linestyle=":", linewidth=1)
+                axg.set_xlabel("time index")
+                axg.set_ylabel("gain")
+                axg.set_title(f"boost_only_t={eff_bt}", fontsize=9)
+                axg.legend(loc="best", fontsize=8)
                 fig.tight_layout()
                 pdf.savefig(fig)
                 plt.close(fig)
 
-            # Z overlays (Δ_z raw + fitted + post) for first/last time of each channel
+            # ---- Lattice tilt overlay (one page per channel, first timepoint only) ----
+            if lattice_first_arr_cache:
+                for ch_lab, cache in lattice_first_arr_cache.items():
+                    xz = np.asarray(cache["xz_mip"], dtype=np.float32)
+                    yz = np.asarray(cache["yz_mip"], dtype=np.float32)
+                    m_x = float(cache["m_x"])
+                    m_y = float(cache["m_y"])
+                    angle_deg = float(cache["angle_deg"])
+                    nz_lo = int(cache["nz_lo"])
+                    nz_hi = int(cache["nz_hi"])
+                    Zc, Wc = xz.shape
+                    Zc2, Hc = yz.shape
+                    # The arrow points along the +t direction (beam axis)
+                    # if and only if alpha < 0 (the typical decay case where
+                    # gain grows along +t). For a rising signal (alpha > 0)
+                    # the gain falls along +t, so we flip the arrow to point
+                    # toward the high-gain end.
+                    alpha = float(cache.get("oblique_alpha", -1.0))
+                    arrow_sign = -1.0 if alpha > 0 else 1.0  # +1 = head at high-z end
+                    fig3, (axxz, axyz) = plt.subplots(1, 2, figsize=(10.0, 5.0))
+                    # ---- XZ MIP (max-projection orthogonal to beam in y) ----
+                    vmax_xz = float(np.percentile(xz, 99.5)) if xz.size else 1.0
+                    axxz.imshow(xz, cmap="gray", origin="upper", aspect="auto", vmax=vmax_xz)
+                    axxz.set_title(f"XZ MIP (max along y) — m_x={m_x:.3f}")
+                    axxz.set_xlabel("x")
+                    axxz.set_ylabel("z")
+                    x_centre = Wc / 2.0
+                    # The two endpoints of the beam axis through the frame centre.
+                    z_top, z_bot = 0.0, float(Zc - 1)
+                    x_top = x_centre + m_x * (z_top - Zc / 2.0)
+                    x_bot = x_centre + m_x * (z_bot - Zc / 2.0)
+                    if arrow_sign > 0:
+                        start_xz, end_xz = (x_top, z_top), (x_bot, z_bot)
+                    else:
+                        start_xz, end_xz = (x_bot, z_bot), (x_top, z_top)
+                    axxz.annotate(
+                        "",
+                        xy=end_xz,
+                        xytext=start_xz,
+                        arrowprops={
+                            "arrowstyle": "-|>",
+                            "color": "red",
+                            "lw": 2.0,
+                            "mutation_scale": 20,
+                        },
+                    )
+                    # Label sitting near the arrow head
+                    axxz.text(
+                        end_xz[0],
+                        end_xz[1],
+                        "  beam axis →\n  (gain ↑ this way)",
+                        color="red",
+                        fontsize=8,
+                        va="center",
+                        ha="left",
+                        bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.7, "edgecolor": "red"},
+                    )
+                    axxz.axhline(nz_lo, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_lo={nz_lo}")
+                    axxz.axhline(nz_hi, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_hi={nz_hi}")
+                    axxz.legend(loc="lower right", fontsize=8)
+
+                    # ---- YZ MIP (max-projection orthogonal to beam in x) ----
+                    vmax_yz = float(np.percentile(yz, 99.5)) if yz.size else 1.0
+                    axyz.imshow(yz, cmap="gray", origin="upper", aspect="auto", vmax=vmax_yz)
+                    axyz.set_title(f"YZ MIP (max along x) — m_y={m_y:.3f}")
+                    axyz.set_xlabel("y")
+                    axyz.set_ylabel("z")
+                    y_centre = Hc / 2.0
+                    y_top = y_centre + m_y * (z_top - Zc2 / 2.0)
+                    y_bot = y_centre + m_y * (z_bot - Zc2 / 2.0)
+                    if arrow_sign > 0:
+                        start_yz, end_yz = (y_top, z_top), (y_bot, z_bot)
+                    else:
+                        start_yz, end_yz = (y_bot, z_bot), (y_top, z_top)
+                    axyz.annotate(
+                        "",
+                        xy=end_yz,
+                        xytext=start_yz,
+                        arrowprops={
+                            "arrowstyle": "-|>",
+                            "color": "red",
+                            "lw": 2.0,
+                            "mutation_scale": 20,
+                        },
+                    )
+                    axyz.text(
+                        end_yz[0],
+                        end_yz[1],
+                        "  beam axis →\n  (gain ↑ this way)",
+                        color="red",
+                        fontsize=8,
+                        va="center",
+                        ha="left",
+                        bbox={"boxstyle": "round", "facecolor": "white", "alpha": 0.7, "edgecolor": "red"},
+                    )
+                    axyz.axhline(nz_lo, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_lo={nz_lo}")
+                    axyz.axhline(nz_hi, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_hi={nz_hi}")
+                    axyz.legend(loc="lower right", fontsize=8)
+                    fig3.suptitle(
+                        (
+                            f"Lattice tilt validation (ch {ch_lab}) — angle≈{angle_deg:.1f}° "
+                            f"(voxel-index)  |  α={alpha:+.3g}  arrow → direction of increasing z-attenuation gain"
+                        ),
+                        fontsize=10,
+                    )
+                    fig3.tight_layout()
+                    pdf.savefig(fig3)
+                    plt.close(fig3)
+
+            # ---- Z overlays (Δ_z raw + fitted + post + gain_z) for first/last time ----
             df = pd.DataFrame(rows)
-            # Skip plotting if DataFrame is empty or missing channel column
             if df.empty or "channel" not in df.columns:
                 logging.warning("Skipping Z overlay plots: DataFrame missing 'channel' column")
             else:
@@ -1875,9 +2777,17 @@ def _run_z_normalization(
                         zz = z_overlays.get((ch, t_pick))
                         if zz is None:
                             continue
+                        is_obl = bool(zz.get("is_oblique", False))
                         z = np.arange(len(zz["stat_model"]))
-                        fig2, axz = plt.subplots(figsize=(7.2, 4.5))
-                        title = f"Z overlays (ch {ch}, T{t_pick:02d}) — z_fit_start={int(zz['z_fit_start'])}"
+                        max_gain_used = float(zz.get("max_gain_used", max_gain))
+                        nz_lo = int(zz.get("nuclei_z_lo", 0))
+                        nz_hi = int(zz.get("nuclei_z_hi", len(z) - 1))
+                        # Two-panel: stats + gain
+                        fig2, (axz, axgz) = plt.subplots(
+                            2, 1, figsize=(7.2, 6.0), sharex=True, gridspec_kw={"height_ratios": [3, 1]}
+                        )
+                        tag = " [oblique]" if is_obl else ""
+                        title = f"Z overlays (ch {ch}, T{t_pick:02d}){tag} — fit_start={int(zz['z_fit_start'])}"
                         if zz.get("reused"):
                             title += " (reuse)"
                         axz.set_title(title)
@@ -1888,23 +2798,104 @@ def _run_z_normalization(
                         axz.plot(z, zz["stat_model"], label="Δ̂_z (fit)")
                         axz.plot(z, zz["post"], label="Δ̂_z * z_gain (post)")
                         axz.axvline(int(zz["z_fit_start"]), color="k", linestyle=":", linewidth=1)
-                        axz.set_xlabel("z index")
+                        if nz_lo > 0:
+                            axz.axvline(
+                                nz_lo, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_lo={nz_lo}"
+                            )
+                        if nz_hi < len(z) - 1:
+                            axz.axvline(
+                                nz_hi, color="cyan", linestyle="--", linewidth=0.8, label=f"nuclei z_hi={nz_hi}"
+                            )
                         axz.set_ylabel("Δ")
-                        # SNR pre/post on twin axis
                         axsnr = axz.twinx()
                         if "snr_pre_z" in zz and "snr_post_z" in zz:
                             axsnr.plot(z, zz["snr_pre_z"], color="purple", linestyle="--", alpha=0.8, label="SNR pre")
                             axsnr.plot(z, zz["snr_post_z"], color="green", linestyle=":", alpha=0.8, label="SNR post")
                             axsnr.set_ylabel("SNR (per z)")
-                            # Build combined legend
                             lines1, labels1 = axz.get_legend_handles_labels()
                             lines2, labels2 = axsnr.get_legend_handles_labels()
-                            axz.legend(lines1 + lines2, labels1 + labels2, loc="best")
+                            axz.legend(lines1 + lines2, labels1 + labels2, loc="best", fontsize=8)
                         else:
-                            axz.legend(loc="best")
+                            axz.legend(loc="best", fontsize=8)
+
+                        # Bottom panel: gain_z_raw vs clamped gain_z + max_gain line
+                        g_raw = zz.get("gain_z_raw")
+                        g_clamp = zz.get("gain_z")
+                        if g_raw is not None and g_clamp is not None:
+                            axgz.plot(z, np.asarray(g_raw, dtype=np.float32), color="#888", label="gain_z_raw")
+                            axgz.plot(
+                                z, np.asarray(g_clamp, dtype=np.float32), color="#1f77b4", label="gain_z (applied)"
+                            )
+                            axgz.axhline(
+                                max_gain_used,
+                                color="r",
+                                linestyle=":",
+                                linewidth=0.8,
+                                label=f"max_gain={max_gain_used:.1f}",
+                            )
+                            axgz.axhline(1.0, color="k", linestyle=":", linewidth=0.6)
+                            n_clamped = int(np.sum(np.asarray(g_raw) > max_gain_used + 1e-3))
+                            axgz.set_title(f"z-gain clamp: {n_clamped} z-slice(s) at max_gain", fontsize=9)
+                        axgz.set_xlabel("z index")
+                        axgz.set_ylabel("gain")
+                        axgz.legend(loc="best", fontsize=8)
                         fig2.tight_layout()
                         pdf.savefig(fig2)
                         plt.close(fig2)
+
+                        # If oblique, also show the t-axis (along-beam) profile
+                        if is_obl and zz.get("t_centers") is not None:
+                            tc = np.asarray(zz["t_centers"], dtype=np.float32)
+                            ts = np.asarray(zz.get("t_stat", np.zeros_like(tc)), dtype=np.float32)
+                            tm = np.asarray(zz.get("t_stat_model", np.zeros_like(tc)), dtype=np.float32)
+                            tg = np.asarray(zz.get("t_gain", np.zeros_like(tc)), dtype=np.float32)
+                            tgr = np.asarray(zz.get("t_gain_raw", np.zeros_like(tc)), dtype=np.float32)
+                            t_lo_bin = int(zz.get("t_lo_bin", 0))
+                            t_hi_bin = int(zz.get("t_hi_bin", len(tc) - 1))
+                            angle = zz.get("lattice_angle_deg")
+                            fig4, (axt, axtg) = plt.subplots(
+                                2, 1, figsize=(7.2, 6.0), sharex=True, gridspec_kw={"height_ratios": [3, 1]}
+                            )
+                            ttl = f"Along-beam profile (ch {ch}, T{t_pick:02d})"
+                            if angle is not None:
+                                ttl += f" — tilt≈{float(angle):.1f}°"
+                            axt.set_title(ttl)
+                            axt.plot(tc, ts, marker=".", linestyle="", label="Δ_t (raw bin)")
+                            axt.plot(tc, tm, label="Δ̂_t (fit)")
+                            if 0 <= t_lo_bin < len(tc):
+                                axt.axvline(
+                                    float(tc[t_lo_bin]),
+                                    color="cyan",
+                                    linestyle="--",
+                                    linewidth=0.8,
+                                    label="nuclei t_lo",
+                                )
+                            if 0 <= t_hi_bin < len(tc):
+                                axt.axvline(
+                                    float(tc[t_hi_bin]),
+                                    color="cyan",
+                                    linestyle="--",
+                                    linewidth=0.8,
+                                    label="nuclei t_hi",
+                                )
+                            axt.set_ylabel("Δ along beam")
+                            axt.legend(loc="best", fontsize=8)
+                            axtg.plot(tc, tgr, color="#888", label="gain_raw")
+                            axtg.plot(tc, tg, color="#1f77b4", label="gain (applied)")
+                            axtg.axhline(
+                                max_gain_used,
+                                color="r",
+                                linestyle=":",
+                                linewidth=0.8,
+                                label=f"max_gain={max_gain_used:.1f}",
+                            )
+                            axtg.axhline(1.0, color="k", linestyle=":", linewidth=0.6)
+                            axtg.set_xlabel("t (along beam, voxel units)")
+                            axtg.set_ylabel("gain")
+                            axtg.legend(loc="best", fontsize=8)
+                            fig4.tight_layout()
+                            pdf.savefig(fig4)
+                            plt.close(fig4)
         logging.info(f"QC plots -> {pdf_path}")
 
 
@@ -1924,7 +2915,7 @@ def run_z_attenuation_correction(
     time_auto_exp_margin: float = 0.98,
     max_gain: float = 10.0,
     boost_only_z: bool = True,
-    boost_only_t: bool = True,
+    boost_only_t: bool | str = "auto",
     target_percentile: float = 60.0,
     workers: int = 2,
     z_chunk: int = 32,
@@ -1941,6 +2932,14 @@ def run_z_attenuation_correction(
     gpu_devices: list[int] | str | None = "auto",
     slots_per_gpu: int | None = None,
     vram_per_slot_gb: float = 3.0,
+    # LLS/oblique and fit-window controls
+    time_fit_auto: str = "max",
+    nuclei_zrange_auto: bool = True,
+    nuclei_hi_frac: float = 0.5,
+    nuclei_z_lo: int | None = None,
+    nuclei_z_hi: int | None = None,
+    dataset_modality: str = "epifluorescence",
+    lattice_n_t_bins: int = 64,
     **kwargs,
 ) -> str:
     """Run z-attenuation and photobleaching correction.
@@ -2129,6 +3128,13 @@ def run_z_attenuation_correction(
         "boost_only_z": boost_only_z,
         "boost_only_t": boost_only_t,
         "target_percentile": target_percentile,
+        "time_fit_auto": time_fit_auto,
+        "nuclei_zrange_auto": nuclei_zrange_auto,
+        "nuclei_hi_frac": nuclei_hi_frac,
+        "nuclei_z_lo": nuclei_z_lo,
+        "nuclei_z_hi": nuclei_z_hi,
+        "dataset_modality": dataset_modality,
+        "lattice_n_t_bins": lattice_n_t_bins,
         "workers": workers,
         "z_chunk": z_chunk,
         "prepass_fast": prepass_fast,
@@ -2372,7 +3378,7 @@ def z_atten_batch_from_csv(
             time_auto_exp_margin=float(params.get("zatt_time_auto_exp_margin", 0.98)),
             max_gain=float(params.get("zatt_max_gain", 10.0)),
             boost_only_z=params.get("zatt_boost_only_z", True),
-            boost_only_t=params.get("zatt_boost_only_t", True),
+            boost_only_t=params.get("zatt_boost_only_t", "auto"),
             target_percentile=float(params.get("zatt_target_percentile", 60.0)),
             workers=int(params.get("cpu_workers", 8)),
             z_chunk=int(params.get("zatt_z_chunk", 32)),
@@ -2381,6 +3387,13 @@ def z_atten_batch_from_csv(
             save_plots=params.get("zatt_save_plots", True),
             save_fits=params.get("zatt_save_fits", True),
             save_z_fits=params.get("zatt_save_z_fits", True),
+            time_fit_auto=str(params.get("zatt_time_fit_auto", "max")),
+            nuclei_zrange_auto=bool(params.get("zatt_nuclei_zrange_auto", True)),
+            nuclei_hi_frac=float(params.get("zatt_nuclei_hi_frac", 0.5)),
+            nuclei_z_lo=_parse_optional_int(params.get("zatt_nuclei_z_lo")),
+            nuclei_z_hi=_parse_optional_int(params.get("zatt_nuclei_z_hi")),
+            dataset_modality=str(params.get("dataset_modality", "epifluorescence")),
+            lattice_n_t_bins=int(params.get("zatt_lattice_n_t_bins", 64)),
             channels_to_process=channels_to_process,
             params_dict=params,
         )
