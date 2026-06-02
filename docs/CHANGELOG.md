@@ -5,6 +5,13 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.14.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.14.1...v2.14.2) (2026-05-22)
+
+
+### Fixed
+
+* route BFS2 file I/O through win_safe_path for Windows long-path support ([#300](https://github.com/AllenCell/biofile-segmentation/issues/300)) ([4895a68](https://github.com/AllenCell/biofile-segmentation/commit/4895a680e5255c7ffa7ac2117d03b60313e8cf0c))
+
 ## [2.14.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.14.0...v2.14.1) (2026-05-20)
 
 
