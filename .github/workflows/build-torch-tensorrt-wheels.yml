@@ -103,6 +103,9 @@ jobs:
       TORCHTRT_TAG: ${{ inputs.tag }}
       # uv's wheel cache (torch is ~2.5GB) onto the big disk too.
       UV_CACHE_DIR: /mnt/uvcache
+      # /mnt is a bind-mount, so uv can't hardlink cache->venv across it; copy
+      # explicitly (silences the warning and avoids the failed-hardlink retry).
+      UV_LINK_MODE: copy
     steps:
       # nvidia/cuda:*-devel-ubuntu24.04 ships only the CUDA toolchain — no git,
       # curl, compiler, or unzip. Install the host build tooling before anything
@@ -129,7 +132,16 @@ jobs:
           rm -rf /github/home/.cache/bazel
           ln -sfn /mnt/bazelroot /github/home/.cache/bazel
 
-      - uses: astral-sh/setup-uv@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          # CRITICAL: setup-uv sets UV_CACHE_DIR (via GITHUB_ENV) to a path on
+          # the cramped root disk when caching is enabled, which OVERRIDES the
+          # job-level UV_CACHE_DIR=/mnt/uvcache. That made uv cache ~2.5GB of
+          # unpacked CUDA wheels on the 14GB root disk and fill it (the build
+          # then died on a trivial `echo >> $GITHUB_ENV` with an I/O error).
+          # Disable it so our /mnt cache dir takes effect.
+          enable-cache: false
 
       - name: Install Python ${{ matrix.abi }}
         run: |
