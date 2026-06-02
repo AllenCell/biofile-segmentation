@@ -1,0 +1,64 @@
+name: Conda Solve Check
+
+# Non-blocking sanity check that the generated conda environment YAMLs are
+# actually solvable. PyTorch dropped conda packaging after 2.5.1, and
+# bleeding-edge pins (numpy/dask/xarray 2026.x) can drift ahead of conda-forge
+# builds — both will surface here as a `mamba env create --dry-run` failure
+# before users hit them at install time. See AllenCell/biofile-segmentation#5.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'install/environments/**'
+      - 'pyproject.toml'
+      - 'scripts/sync_deps.py'
+      - '.github/workflows/conda-solve.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  solve:
+    name: ${{ matrix.env }} dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Non-blocking: a flaky conda-forge index, an upstream wheel hiccup, or a
+    # transient nvidia-channel outage shouldn't wedge unrelated PRs. Promote
+    # to required after we have a stretch of green runs.
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        env:
+          - environment-bfs2.yml
+          - environment-bfs2-gpu.yml
+          - environment-bfs2-gpu-cu130.yml
+          - environment-cp3.yml
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set up micromamba
+        uses: mamba-org/setup-micromamba@v2
+        with:
+          micromamba-version: latest
+          init-shell: bash
+          cache-environment: false
+          generate-run-shell: false
+
+      - name: Dry-run solve ${{ matrix.env }}
+        shell: bash -el {0}
+        run: |
+          set -euxo pipefail
+          micromamba create \
+            --dry-run \
+            --yes \
+            --name solve-probe \
+            --file install/environments/${{ matrix.env }}

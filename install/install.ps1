@@ -977,9 +977,15 @@ if ($InstallCp3) {
         # nvidia-smi reports an older driver, fall back to cu130 (R570+).
         if ($InstallGpu) {
             Write-Host "  Installing PyTorch with CUDA for CP3..." -ForegroundColor Cyan
+            # cu132 has torch==2.12.0+cu132 for cp313; cu130 only goes up to
+            # torch==2.11.0+cu130 for cp313 (NVIDIA/PyTorch stopped backporting
+            # newer torch to CUDA 13.0 once 13.2 shipped).
             $TorchIndex = "https://download.pytorch.org/whl/cu132"
+            $TorchPkg = "torch==2.12.0"
+            $TorchvisionPkg = "torchvision==0.27.0"
             $nvSmi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
             if ($nvSmi) {
+                $unsupportedDriverMarker = "Unsupported NVIDIA driver for GPU install"
                 try {
                     $driverLine = (& nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>$null | Select-Object -First 1)
                     if ($driverLine) {
@@ -987,17 +993,25 @@ if ($InstallCp3) {
                         $driverMajor = [int]($driverVer -split '\.')[0]
                         if ($driverMajor -lt 570) {
                             Write-Host "    Driver $driverVer < R570 - CUDA 13.x is unsupported. Please upgrade your NVIDIA driver to R570 or newer." -ForegroundColor Red
-                            throw "Unsupported NVIDIA driver for GPU install (requires R570+)."
+                            throw "$unsupportedDriverMarker (requires R570+)."
                         } elseif ($driverMajor -lt 580) {
-                            Write-Host "    Driver $driverVer < R580 - using cu130 fallback for CP3" -ForegroundColor Cyan
+                            Write-Host "    Driver $driverVer < R580 - using cu130 fallback for CP3 (torch 2.11.0)" -ForegroundColor Cyan
                             $TorchIndex = "https://download.pytorch.org/whl/cu130"
+                            $TorchPkg = "torch==2.11.0"
+                            $TorchvisionPkg = "torchvision==0.26.0"
                         }
                     }
                 } catch {
+                    # The unsupported-driver throw above is fatal — rethrow so
+                    # callers (and CI) see the failure. The broad catch is only
+                    # meant to swallow nvidia-smi parse / IO errors, not policy.
+                    if ($_.Exception.Message -like "*$unsupportedDriverMarker*") {
+                        throw
+                    }
                     Write-Host "    WARNING: Could not parse NVIDIA driver version ($($_.Exception.Message)); defaulting to cu132." -ForegroundColor Yellow
                 }
             }
-            & uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 --index-url $TorchIndex 2>&1 | Write-Host
+            & uv pip install --python .venv-cp3 $TorchPkg $TorchvisionPkg --index-url $TorchIndex 2>&1 | Write-Host
         } else {
             Write-Host "  Installing PyTorch CPU-only for CP3..." -ForegroundColor Cyan
             & uv pip install --python .venv-cp3 torch==2.12.0 torchvision==0.27.0 2>&1 | Write-Host

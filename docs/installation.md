@@ -149,7 +149,12 @@ pytest -m "unit and not slow" -v
 
 ## Alternative: Conda Installation
 
-For labs already standardized on conda/mamba. Conda provides platform-specific packages (PyTorch, CUDA, PyQt). All other Python dependencies are installed from `pyproject.toml` via `pip install -e ".[extras]"`, ensuring versions always match the installer and other install routes.
+For labs already standardized on conda/mamba. Conda provides platform-specific packages (PyQt, NumPy with optimized BLAS). All other Python dependencies — including **PyTorch** — are installed via `pip` inside the conda environment, because PyTorch upstream dropped conda packaging after 2.5.1 and only ships newer builds (≥2.6) to its own wheel index. Don't be alarmed when `conda list` shows no `pytorch`; check `pip list` instead.
+
+Two GPU YAMLs are provided:
+
+- `environment-bfs2-gpu.yml` — **default**, CUDA 13.2 + torch 2.12.0, requires NVIDIA driver R580+
+- `environment-bfs2-gpu-cu130.yml` — fallback for R570–R579 drivers, CUDA 13.0 + torch 2.11.0 (one minor behind because upstream does not ship cp313 wheels for torch 2.12+cu130)
 
 ### Step 1: Install Conda/Mamba
 
@@ -176,10 +181,16 @@ cd BFS
 
 ### Step 3: Create Environments
 
-**Main BFS2 environment (GPU-enabled):**
+**Main BFS2 environment (GPU-enabled, CUDA 13.2 — driver R580+):**
 ```bash
 conda env create -f install/environments/environment-bfs2-gpu.yml
 conda activate bfs2-gpu
+```
+
+**OR Main BFS2 environment (GPU, CUDA 13.0 fallback — driver R570–R579):**
+```bash
+conda env create -f install/environments/environment-bfs2-gpu-cu130.yml
+conda activate bfs2-gpu-cu130
 ```
 
 **OR Main BFS2 environment (CPU-only):**
@@ -251,11 +262,16 @@ python -c "import cellpose; print(cellpose.__version__)"
 # Ensure CUDA 13.x drivers are installed
 nvidia-smi
 
-# Create GPU environment
+# Create GPU environment (CUDA 13.2 default — needs driver R580+)
 conda env create -f install/environments/environment-bfs2-gpu.yml
 
-# Activate
+# OR for driver R570–R579 (CUDA 13.0 fallback, torch 2.11.0):
+# conda env create -f install/environments/environment-bfs2-gpu-cu130.yml
+
+# Activate (use the env name that matches the YAML you created)
 conda activate bfs2-gpu
+# OR for the fallback:
+# conda activate bfs2-gpu-cu130
 
 # Verify GPU
 python -c "import torch; print(torch.cuda.is_available())"
@@ -290,13 +306,15 @@ If you need to customize the installation:
 conda create -n bfs2 python=3.13 -y
 conda activate bfs2
 
-# Install PyTorch (CPU)
-conda install pytorch torchvision cpuonly -c pytorch
+# Install PyTorch — via pip (PyTorch dropped conda packaging after 2.5.1).
+# CPU build:
+pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cpu
 
-# OR PyTorch (GPU with CUDA 13.2 — default, needs NVIDIA driver R580+)
+# OR GPU build (CUDA 13.2 — default, needs NVIDIA driver R580+)
 pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
-# Fallback (CUDA 13.0, R570+ drivers):
-# pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+# Fallback (CUDA 13.0, R570–R579 drivers — torch one minor behind because
+# upstream does not ship cp313 wheels for torch 2.12+cu130):
+# pip3 install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu130
 
 # Install uv for fast package management
 pip install uv

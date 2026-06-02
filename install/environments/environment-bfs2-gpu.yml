@@ -1,4 +1,4 @@
-# BFS2 Main Environment (GPU-accelerated)
+# BFS2 Main Environment (GPU-accelerated, CUDA 13.2 — needs NVIDIA driver R580+)
 # AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
 # Do not edit manually — run: python scripts/sync_deps.py
 #
@@ -8,8 +8,6 @@
 name: bfs2-gpu
 channels:
   - conda-forge
-  - pytorch
-  - nvidia
   - defaults
 
 dependencies:
@@ -24,11 +22,6 @@ dependencies:
   - scikit-learn>=1.8
   - matplotlib>=3.10
 
-  # PyTorch (GPU version with CUDA 13.2 — needs NVIDIA driver R580+)
-  - pytorch==2.12.0
-  - torchvision==0.27.0
-  - pytorch-cuda=13.2
-
   # Image I/O
   - tifffile>=2026.2
   - imagecodecs>=2026.1
@@ -39,10 +32,6 @@ dependencies:
   - xarray>=2026.2
   - zarr>=3.1
   - numcodecs>=0.16
-
-  # Visualization
-  - napari>=0.7.0
-  - pyqt>=6.10
 
   # Utilities
   - tqdm>=4.67
@@ -55,6 +44,18 @@ dependencies:
   # Pip dependencies
   - pip
   - pip:
+      # PyTorch GPU build (CUDA 13.2 — needs NVIDIA driver R580+) — installed via pip because
+      # torch>=2.6 is no longer published to conda channels
+      - --extra-index-url https://download.pytorch.org/whl/cu132
+      - torch==2.12.0
+      - torchvision==0.27.0
+
+      # Napari + PyQt6 — installed via pip because conda-forge's napari
+      # feedstock pins pyqt<6.0 (napari-base 0.7.0 pyhc364b38_1 metadata),
+      # making conda-side pyqt>=6.10 unsatisfiable.
+      - napari>=0.7.0
+      - PyQt6>=6.10
+
       # GPU acceleration
       - cupy-cuda13x==14.0.1
       - nvidia-nvcomp-cu13>=5.1
@@ -110,6 +111,6 @@ dependencies:
 
 # GPU Requirements:
 # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)
-# - NVIDIA driver R570 or newer (R580+ for CUDA 13.2 default; R570-R579 uses CUDA 13.0 fallback)
+# - CUDA 13.2 — needs NVIDIA driver R580+
 # - At least 6GB VRAM recommended for typical datasets
 # - For large 3D volumes, 8GB+ VRAM recommended

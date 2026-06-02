@@ -124,13 +124,15 @@ gpu = [
 # Alternative: GPU acceleration (CUDA 13.0 — for users on NVIDIA driver R570
 # who can't yet upgrade to R580). Cellpose 4 Blackwell optimizations still
 # work; some kernel improvements only present in cu132 are not available.
-# Same torch version as the cu132 default; only the CUDA runtime differs.
+# Torch is pinned one minor behind the cu132 default because PyTorch upstream
+# stopped shipping cu130 wheels for cp313 after 2.11.0 — torch==2.12.0+cu130
+# exists for cp310–cp312 but not cp313 (BFS2's default Python).
 # Install torch wheels via: --index-url https://download.pytorch.org/whl/cu130
 gpu-cu130 = [
     "cupy-cuda13x==14.0.1",
     "cuda-pathfinder>=1.5",
-    "torch==2.12.0",
-    "torchvision==0.27.0",
+    "torch==2.11.0",
+    "torchvision==0.26.0",
     "nvidia-nvcomp-cu13>=5.1",
 ]
 

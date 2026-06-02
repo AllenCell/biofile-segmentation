@@ -55,6 +55,14 @@ PYTORCH_CUDA13_EXTRA_INDEX = PYTORCH_CU132_INDEX  # kept as fallback constant
 CU132_MIN_DRIVER_MAJOR = 580
 PYTORCH_PACKAGES = ("torch", "torchvision")
 
+# Torch wheel pins per CUDA variant. cu130 is one minor behind cu132 because
+# PyTorch upstream stopped shipping cp313 wheels for torch 2.12+cu130; the
+# highest 2.12 cu130 build is for cp310–cp312 only.
+PYTORCH_PINS_BY_INDEX = {
+    PYTORCH_CU132_INDEX: ("torch==2.12.0", "torchvision==0.27.0"),
+    PYTORCH_CU130_INDEX: ("torch==2.11.0", "torchvision==0.26.0"),
+}
+
 # Upstream pylibCZIrw on PyPI does not yet ship cp314 wheels. Until they do,
 # Python 3.14 installs pull the wheel from a fork release that builds the
 # same 6.0.1 source against 3.14. SHA256s pinned per asset — the installer
@@ -825,8 +833,12 @@ class BFS2Installer:
                         "--reinstall",
                     ]
                     if self.gpu:
+                        torch_index = self._select_torch_index()
+                        # Override the pyproject [gpu] pin when cu130 is selected:
+                        # torch==2.12.0+cu130 has no cp313 wheel upstream.
+                        pytorch_requirements = self._torch_specs_for_index(torch_index)
                         self.log("  Installing PyTorch CUDA packages with uv...")
-                        torch_cmd += ["--index-url", self._select_torch_index()]
+                        torch_cmd += ["--index-url", torch_index]
                     else:
                         self.log("  Installing PyTorch CPU-only packages with uv...")
                     result = _run(
@@ -1000,6 +1012,18 @@ class BFS2Installer:
                 base_requirements.append(requirement)
         return base_requirements, pytorch_requirements
 
+    def _torch_specs_for_index(self, index_url: str) -> list[str]:
+        """Return the torch/torchvision pip specs that match the chosen index.
+
+        The pyproject [gpu] group pins torch==2.12.0, but cu130 has no cp313
+        wheel for 2.12, so this helper rewrites the pins when the cu130 fallback
+        index is selected.
+        """
+        torch_spec, torchvision_spec = PYTORCH_PINS_BY_INDEX.get(
+            index_url, PYTORCH_PINS_BY_INDEX[PYTORCH_CU132_INDEX]
+        )
+        return [torch_spec, torchvision_spec]
+
     def _remove_pytorch_packages(self, venv_dir: Path, cwd: Path):
         """Remove torch packages that may have been pulled in transitively as CPU wheels."""
         result = _run(
@@ -1086,7 +1110,9 @@ class BFS2Installer:
         if result.returncode != 0:
             self.log(f"  WARNING: CP3 base install failed: {result.stderr}")
 
-        # Install PyTorch in CP3
+        # Install PyTorch in CP3. When GPU is selected, the index URL is chosen
+        # based on the detected NVIDIA driver — and the torch version follows
+        # from the index (cu130 caps at torch 2.11.0 for cp313).
         torch_cmd = [
             self._uv,
             "pip",
@@ -1094,17 +1120,17 @@ class BFS2Installer:
             "--python",
             self._venv_python(cp3_dir),
             "--reinstall",
-            "torch==2.12.0",
-            "torchvision==0.27.0",
         ]
         if self.gpu:
             self.log("  Removing any preinstalled CPU PyTorch packages from CP3...")
             self._remove_pytorch_packages(cp3_dir, bfs_dir)
             self.log("  Installing PyTorch with CUDA for CP3...")
-            # CP3 uses the same index as the main env (cu132 default with cu130 fallback).
-            torch_cmd.extend(["--index-url", self._select_torch_index()])
+            torch_index = self._select_torch_index()
+            torch_cmd.extend(self._torch_specs_for_index(torch_index))
+            torch_cmd.extend(["--index-url", torch_index])
         else:
             self.log("  Installing PyTorch CPU-only for CP3...")
+            torch_cmd.extend(self._torch_specs_for_index(PYTORCH_CU132_INDEX))
 
         result = _run(torch_cmd, cwd=bfs_dir, log_fn=self.log)
         if result.returncode != 0:
