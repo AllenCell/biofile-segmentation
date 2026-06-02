@@ -5,6 +5,32 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.13.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.12.0...v2.13.0) (2026-05-15)
+
+
+### Added
+
+* **batch-sync:** mirror release-please tags + GitHub Releases to AllenCell ([#269](https://github.com/AllenCell/biofile-segmentation/issues/269)) ([e5e7426](https://github.com/AllenCell/biofile-segmentation/commit/e5e742686698caf6d47a1e994abd6bdf559c5547))
+* **installer:** enable Python 3.14 on Windows via fork pylibCZIrw wheel ([#261](https://github.com/AllenCell/biofile-segmentation/issues/261)) ([a527eee](https://github.com/AllenCell/biofile-segmentation/commit/a527eeee64ea4dee66c1f5c6ad6338d8aae14455))
+* **mirror:** add reverse-sync workflows (AllenCell -&gt; personal) ([#273](https://github.com/AllenCell/biofile-segmentation/issues/273)) ([736c5da](https://github.com/AllenCell/biofile-segmentation/commit/736c5da9cc0b74ae2ffcb2706072d65d703d8d7a))
+* **mirror:** disable AllenCell-side automation, prep reverse-sync namespace ([#271](https://github.com/AllenCell/biofile-segmentation/issues/271)) ([13dbc4c](https://github.com/AllenCell/biofile-segmentation/commit/13dbc4c00d8d8cf2227b5f920fc9c772077bf556))
+* **release:** allow workflow_dispatch to rebuild versioned docs for an existing tag ([#270](https://github.com/AllenCell/biofile-segmentation/issues/270)) ([d79e789](https://github.com/AllenCell/biofile-segmentation/commit/d79e7898a8ae7739ef9f1abd4d8619e1831ee542))
+* **sync:** full-history bootstrap + lossless comment preservation ([#266](https://github.com/AllenCell/biofile-segmentation/issues/266)) ([18658c3](https://github.com/AllenCell/biofile-segmentation/commit/18658c36ffb660bf9493d5034d79649cb0deb691))
+
+
+### Fixed
+
+* **batch-sync:** full-history sync — tree-replacement, auto-merge, LFS bypass, RUNNER_TEMP scratch ([#268](https://github.com/AllenCell/biofile-segmentation/issues/268)) ([dea089c](https://github.com/AllenCell/biofile-segmentation/commit/dea089ceea7e45fff534dfb5cd326a74e1c8930a))
+* **batch-sync:** skip PRs not merged to main + graceful SHA-missing handling ([#267](https://github.com/AllenCell/biofile-segmentation/issues/267)) ([102bff0](https://github.com/AllenCell/biofile-segmentation/commit/102bff00c6da6a38894f4967570a89a7895a2113))
+* **sync:** cache rewriter script + truncate long PR bodies for AllenCell sync ([#265](https://github.com/AllenCell/biofile-segmentation/issues/265)) ([0afafa7](https://github.com/AllenCell/biofile-segmentation/commit/0afafa7eae8c1bcfd6751e412072849d6ab90cba))
+* **workflows:** drop GITHUB_TOKEN extraheader before AllenCell git ops ([#263](https://github.com/AllenCell/biofile-segmentation/issues/263)) ([8693124](https://github.com/AllenCell/biofile-segmentation/commit/8693124e00e45cc29e5662c79655e6a861df01a9))
+* **workflows:** set persist-credentials:false on AllenCell checkouts ([#264](https://github.com/AllenCell/biofile-segmentation/issues/264)) ([8d7b52f](https://github.com/AllenCell/biofile-segmentation/commit/8d7b52faeccfd7d86976a86a6f1685a1bc28822e))
+
+
+### Documentation
+
+* bidirectional AllenCell sync rules in CLAUDE.md ([#274](https://github.com/AllenCell/biofile-segmentation/issues/274)) ([8298d3e](https://github.com/AllenCell/biofile-segmentation/commit/8298d3e83380655f43d11f9a9ffed0db9fb90f03))
+
 ## [2.12.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.11.0...v2.12.0) (2026-05-15)
 
 
