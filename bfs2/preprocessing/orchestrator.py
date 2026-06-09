@@ -151,6 +151,32 @@ def _parse_lf_tuning_params(params: dict) -> dict:
     return kwargs
 
 
+def _skipped_enabled_stages(expected: list[str], stages_run: list[str]) -> list[str]:
+    """Return enabled stages that never executed (Issue #234).
+
+    The batch path used to report ``success=True`` unconditionally; an enabled
+    stage (notably ``label_free_prediction``) could be silently skipped while the
+    return still claimed success. Comparing the expected enabled stages against
+    the stages that actually ran surfaces that gap honestly.
+    """
+    ran = set(stages_run)
+    return [stage for stage in expected if stage not in ran]
+
+
+def _batch_success(stages_to_run: list[str], label_free_enabled: bool, stages_run: list[str]) -> tuple[bool, list[str]]:
+    """(success, skipped_stages) for the batch path (Issue #234).
+
+    ``success`` is False when any enabled stage (including ``label_free_prediction``
+    when label-free is enabled) did not run, so a silently-skipped stage is no
+    longer reported as a clean success.
+    """
+    expected = list(stages_to_run)
+    if label_free_enabled:
+        expected.append("label_free_prediction")
+    skipped = _skipped_enabled_stages(expected, stages_run)
+    return (not skipped), skipped
+
+
 def is_raw_format(path: Path | str) -> bool:
     """Check if path is a raw image format that needs BioIO extraction."""
     path_str = str(path).lower()
@@ -2500,11 +2526,21 @@ def _process_csv_batch(
 
         final_output = output_dir / final_folder
 
+        # Issue #234: don't claim success if an enabled stage never ran. The
+        # batch path previously hard-coded success=True, so a silently-skipped
+        # stage (notably label_free_prediction) was reported as a clean run.
+        success, skipped = _batch_success(stages_to_run, label_free_enabled, stages_run)  # pragma: no cover
+        if skipped:  # pragma: no cover - only on a real failing batch run
+            logger.error(
+                f"Preprocessing reported incomplete: enabled stage(s) {skipped} did not run "
+                f"(stages_run={stages_run}). Check the logs above for the failing stage."
+            )
+
         return {
             "output_dir": final_output,
             "stages_run": stages_run,
             "channels_processed": [],
-            "success": True,
+            "success": success,
             "files_processed": len(df),
         }
 

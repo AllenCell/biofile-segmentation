@@ -153,6 +153,13 @@ def run_preprocessing_stage() -> PreprocessResult:
             gpu_devices=_parse_gpu_ids(get_state("gpu_devices", get_state("gpu_device", "0"))),
             gpu_slots_per_device=int(get_state("gpu_slots_per_device", 1)),
             gpu_auto_tune=_as_bool(get_state("gpu_auto_tune", True), default=True),
+            # Issue #234: forward label-free settings so the user-configured model
+            # dir is honored instead of silently falling back to the request default.
+            # Streamlit-coupled wiring (run_preprocessing_stage is not unit-tested).
+            label_free_enabled=_as_bool(get_state("label_free_enabled", False), default=False),  # pragma: no cover
+            label_free_backend=get_state("label_free_backend", "pytorch"),  # pragma: no cover
+            label_free_model_dir=get_state("label_free_model_dir", "models/labelfree"),  # pragma: no cover
+            label_free_model_variant=get_state("lf_model_variant", ""),  # pragma: no cover
         )
 
         result = run_preprocessing(
@@ -239,9 +246,7 @@ def run_tracking_stage() -> TrackingResult:
         seg_result = get_state("segmentation_result")
         _seg_masks = seg_result.get("masks_dir") if seg_result else None
         masks_dir = (
-            Path(_seg_masks)
-            if _seg_masks and Path(_seg_masks).is_absolute()
-            else output_dir / "segmented" / "masks"
+            Path(_seg_masks) if _seg_masks and Path(_seg_masks).is_absolute() else output_dir / "segmented" / "masks"
         )
 
         # Build tracking output folder (tracked/{masks_folder}_tracked)
@@ -296,9 +301,7 @@ def run_features_stage() -> FeatureResult:
         seg_result = get_state("segmentation_result")
         _seg_masks = seg_result.get("masks_dir") if seg_result else None
         masks_dir = (
-            Path(_seg_masks)
-            if _seg_masks and Path(_seg_masks).is_absolute()
-            else output_dir / "segmented" / "masks"
+            Path(_seg_masks) if _seg_masks and Path(_seg_masks).is_absolute() else output_dir / "segmented" / "masks"
         )
 
         raw_dir = output_dir / "Raw"
