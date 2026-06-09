@@ -154,7 +154,7 @@ Every BFS2 release automatically builds and pushes a Docker image to GitHub Cont
 docker pull ghcr.io/allencell/bfs2-gpu:latest
 
 # Specific version
-docker pull ghcr.io/allencell/bfs2-gpu:2.1.5
+docker pull ghcr.io/allencell/bfs2-gpu:2.22.0
 
 # Specific commit
 docker pull ghcr.io/allencell/bfs2-gpu:abc1234
@@ -251,7 +251,7 @@ bundled models are found with zero extra configuration.
 
 ```bash
 # Pull the self-contained image (code + models)
-docker pull ghcr.io/allencell/bfs2-gpu-full:v1
+docker pull ghcr.io/allencell/bfs2-gpu-full:v3
 
 # Run a batch job — note: NO -v ...:/app/models mount needed
 docker run --rm --gpus all \
@@ -259,13 +259,13 @@ docker run --rm --gpus all \
     -v ./project:/output \
     -v ./processing_parameters.csv:/config/params.csv:ro \
     -v ./dataset.csv:/config/dataset.csv:ro \
-    ghcr.io/allencell/bfs2-gpu-full:v1 \
+    ghcr.io/allencell/bfs2-gpu-full:v3 \
     batch /config/params.csv /config/dataset.csv \
         --stages preprocess,segment --output-dir /output
 
 # Confirm the baked bundle resolves (canonical folder names)
 docker run --rm --entrypoint /app/.venv/bin/python \
-    ghcr.io/allencell/bfs2-gpu-full:v1 -c "\
+    ghcr.io/allencell/bfs2-gpu-full:v3 -c "\
 from bfs2.ui.streamlit_app.model_discovery import discover_cellpose_variants
 print('cellpose variants:', discover_cellpose_variants('models/segmentation_models'))"
 ```
@@ -525,11 +525,11 @@ docker build -f Dockerfile --build-arg PYTHON_VERSION=3.13 \
 docker build -f Dockerfile.full \
     --build-arg BFS2_IMAGE=ghcr.io/allencell/bfs2-gpu:v1 \
     --build-arg MODELS_IMAGE=ghcr.io/allencell/bfs2-models:v1 \
-    -t ghcr.io/allencell/bfs2-gpu-full:v1 .
+    -t ghcr.io/allencell/bfs2-gpu-full:v3 .
 
 # 4. Push (any/all of the three). Log in once with a PAT that has write:packages.
 docker login ghcr.io -u derekthirstrup
-docker push ghcr.io/allencell/bfs2-gpu-full:v1
+docker push ghcr.io/allencell/bfs2-gpu-full:v3
 ```
 
 **podman/buildah note.** podman won't resolve the Dockerfile's short
@@ -551,7 +551,7 @@ separate models image), re-include `models/` in your local
 
 ```bash
 docker build --build-arg MODELS_SRC=./models \
-    -t ghcr.io/allencell/bfs2-gpu-full:v1 .
+    -t ghcr.io/allencell/bfs2-gpu-full:v3 .
 ```
 
 Either way, keeps CI bandwidth at zero for the full image. Loses
@@ -630,12 +630,12 @@ ghcr read on the private package) or transfer it from the podman box:
 ```bash
 # Option 1: pull directly (read:packages token, SSO-authorized for the org)
 echo "$GHCR_TOKEN" | docker login ghcr.io -u <user> --password-stdin
-docker pull ghcr.io/allencell/bfs2-gpu-full:v2
+docker pull ghcr.io/allencell/bfs2-gpu-full:v3
 
 # Option 2: export from the podman box, copy over, load on the Docker host
-podman save ghcr.io/allencell/bfs2-gpu-full:v2 -o bfs2-full-v2.tar
-scp bfs2-full-v2.tar <docker-host>:                 # then, on the Docker host:
-docker load -i bfs2-full-v2.tar                     # -> ghcr.io/allencell/bfs2-gpu-full:v2
+podman save ghcr.io/allencell/bfs2-gpu-full:v3 -o bfs2-full-v3.tar
+scp bfs2-full-v3.tar <docker-host>:                 # then, on the Docker host:
+docker load -i bfs2-full-v3.tar                     # -> ghcr.io/allencell/bfs2-gpu-full:v3
 ```
 
 **3. Upload it into Beaker** (one-time per image build). The first argument is
@@ -643,8 +643,8 @@ the local Docker image as Docker sees it; upload it into the **same
 workspace** you'll run in (or one the cluster can read):
 
 ```bash
-beaker image create ghcr.io/allencell/bfs2-gpu-full:v2 \
-  --name bfs2-gpu-full-v2 \
+beaker image create ghcr.io/allencell/bfs2-gpu-full:v3 \
+  --name bfs2-gpu-full-v3 \
   --workspace ai2/<ws>
 ```
 
@@ -652,7 +652,7 @@ The ~18 GB upload takes a while. (Run `beaker image create --help` to confirm
 flag names for your CLI version.)
 
 **4. Note the Beaker image reference.** The create output prints the image's
-full name `<username>/bfs2-gpu-full-v2` and an ID; list them anytime with
+full name `<username>/bfs2-gpu-full-v3` and an ID; list them anytime with
 `beaker image list`. Use either form in the spec.
 
 **5. Generate the spec** with `--beaker-image` (emits `image: {beaker: …}`,
@@ -660,7 +660,7 @@ overrides `--docker-image`):
 
 ```bash
 bfs beaker spec ai2/<config> ai2/<config> \
-  --beaker-image <username>/bfs2-gpu-full-v2 \
+  --beaker-image <username>/bfs2-gpu-full-v3 \
   --cluster ai2/jupiter-cirrascale-2 --gpu-count 8 --gpu-type h100 \
   --input-data <dataset> --input-mount /data \
   --stages preprocess,segment,features,track \
@@ -693,7 +693,7 @@ action, not a per-spec field**, so:
 1. **Mint a read token:** a classic PAT with **`read:packages`**, SSO-authorized
    for the org that owns the package (e.g. AllenCell). Test it:
    `echo $TOKEN | docker login ghcr.io -u <user> --password-stdin` then
-   `docker pull ghcr.io/<org>/bfs2-gpu-full:v2`.
+   `docker pull ghcr.io/<org>/bfs2-gpu-full:v3`.
 2. **Register it with Beaker:** ask the **AI2 Beaker team** how registry
    pull credentials are attached to your workspace/cluster (it's typically an
    image pull secret installed on the cluster namespace, or a workspace-level
@@ -701,7 +701,7 @@ action, not a per-spec field**, so:
    is **not** something `bfs beaker spec` can emit — confirm the exact CLI
    with them.
 3. **Reference the image normally:** once the cluster can authenticate,
-   `--docker-image ghcr.io/<org>/bfs2-gpu-full:v2` works as-is.
+   `--docker-image ghcr.io/<org>/bfs2-gpu-full:v3` works as-is.
 
 If you can't get registry credentials onto the cluster, fall back to
 **Option A** — uploading to Beaker sidesteps the pull-secret requirement
@@ -754,7 +754,7 @@ BFS_OUTPUT_DIR=/mnt/nas/results
 BFS_PARAMS=./processing_parameters.csv
 BFS_DATASET=./file_list.csv
 BFS_STAGES=preprocess,segment,features,track
-BFS_IMAGE=ghcr.io/allencell/bfs2-gpu:2.1.5
+BFS_IMAGE=ghcr.io/allencell/bfs2-gpu:2.22.0
 ```
 
 ### S3 / Cloud Data
@@ -808,6 +808,79 @@ beaker configure  # Enter your token when prompted
 beaker account whoami
 ```
 
+### Tester quick-start — full image + public EMT example (copy/paste)
+
+> **Use the `bfs2-gpu-full` image, not the slim `bfs2-gpu`.** The *full* image bakes the
+> Cellpose + label-free models in at `/app/models`, so there is **no `--models-source` /
+> DataMount to add and nothing to download** — `BFS2_MODELS_DIR=/app/models` is already set and
+> the config's model paths resolve as-is. The slim `bfs2-gpu` image is only for runtime-mounted
+> models and is **not** what testers should use.
+
+**Image to test:** `ghcr.io/allencell/bfs2-gpu-full:v3` (rebuilt from current `main` — same
+code as the latest slim `bfs2-gpu:latest`; the AllenCell mirror copy is
+`ghcr.io/allencell/bfs2-gpu-full:v3`). This runs the **validated EMT timelapse** end-to-end,
+streaming the **public** AllenCell OME-Zarr straight from S3 — no data upload, no private bucket,
+no models mount. The only values you fill in are the three `<...>` Beaker account fields.
+
+**Step 1 — make the config dataset.** Create a folder with exactly two files (the spec mounts the
+dataset at `/config` and the container reads `/config/params.csv` + `/config/dataset.csv`, so the
+filenames must match):
+
+```bash
+mkdir bfs2-emt-config
+
+# dataset.csv — the public EMT OME-Zarr, streamed straight from S3:
+cat > bfs2-emt-config/dataset.csv <<'CSV'
+path
+https://allencell.s3.amazonaws.com/aics/emt/3500006256_19_raw_converted.ome.zarr
+CSV
+
+# params.csv — the validated EMT config (see the Worked Example in pipeline-tuning.md).
+# Copy the repo's validated config and rename it to params.csv:
+cp project/configs/processing_parameters.csv bfs2-emt-config/params.csv
+```
+
+The validated config (nuclei = ch1 mEGFP, anisotropy ≈ 10.63, crop + black-ref + denoise +
+label-free on) references the **baked** model paths that exist inside the full image —
+`seg_model_nuc=/app/models/segmentation_models/nuclei/cpsam_20250926_160202` and
+`cp3_python=/app/.venv-cp3/bin/python` — so no edits are needed. See
+[Worked example — EMT timelapse from public S3](pipeline-tuning.md#worked-example--emt-timelapse-from-public-s3).
+
+Upload it as a Beaker dataset:
+
+```bash
+beaker dataset create --name bfs2-emt-config ./bfs2-emt-config/
+```
+
+**Step 2 — generate + submit the Beaker job** (full image; **no** `--models-source`). Replace only
+`<WORKSPACE>` (e.g. `ai2/your-workspace`), `<CLUSTER>` (e.g. `ai2/jupiter-cirrascale-2`), and
+`<BUDGET>` (e.g. `ai2/your-budget`):
+
+```bash
+bfs beaker spec <WORKSPACE>/bfs2-emt-config <WORKSPACE>/bfs2-emt-config \
+  --docker-image ghcr.io/allencell/bfs2-gpu-full:v3 \
+  --cluster <CLUSTER> \
+  --budget <BUDGET> \
+  --gpu-count 1 \
+  --gpu-type h100 \
+  --memory 64GiB \
+  --stages preprocess,segment,features,postprocess \
+  --description "BFS2 full-image smoke test — public EMT timelapse"
+
+beaker experiment create beaker-spec.yaml --workspace <WORKSPACE>
+```
+
+> If your cluster can't pull from GHCR (private image), first `beaker image create` the full image
+> and pass `--beaker-image <user>/bfs2-gpu-full-v3` instead of `--docker-image` — see
+> [Private images on Beaker](#private-images-on-beaker).
+
+**Expected output** under `/results`: `preprocessed/` (`Raw_Crop`,
+`FixedOffsetCorrected[_Denoised]_Crop`, `LabelFree_Crop`), `segmented/` masks,
+`features/*.parquet`, and `ome_zarr/` + `manifests/`. A clean run with non-empty masks and a
+populated `features/` parquet means the full image + baked models are working end-to-end.
+
+---
+
 ### Single-Node Job
 
 **Step 1: Upload config files as Beaker datasets**
@@ -822,7 +895,7 @@ beaker dataset create --name my-exp-config ./config/
 
 ```bash
 bfs beaker spec my-workspace/my-exp-config my-workspace/my-exp-config \
-  --docker-image ghcr.io/allencell/bfs2-gpu:2.1.5 \
+  --docker-image ghcr.io/allencell/bfs2-gpu:2.22.0 \
   --cluster ai2/jupiter-cirrascale-2 \
   --gpu-count 8 \
   --gpu-type h100 \
@@ -841,7 +914,7 @@ budget: ai2/my-budget
 tasks:
 - name: bfs2-batch
   image:
-    docker: ghcr.io/allencell/bfs2-gpu:2.1.5
+    docker: ghcr.io/allencell/bfs2-gpu:2.22.0
   command: [bfs]
   arguments:
   - batch
@@ -886,7 +959,7 @@ For large datasets, split processing across multiple nodes. Each node automatica
 
 ```bash
 bfs beaker spec my-workspace/config my-workspace/config \
-  --docker-image ghcr.io/allencell/bfs2-gpu:2.1.5 \
+  --docker-image ghcr.io/allencell/bfs2-gpu:2.22.0 \
   --cluster ai2/jupiter-cirrascale-2 \
   --gpu-count 8 --gpu-type h100 \
   --num-nodes 4 \
@@ -919,7 +992,7 @@ Run at low priority to use idle cluster capacity. Jobs can be preempted (killed)
 
 ```bash
 bfs beaker spec my-workspace/config my-workspace/config \
-  --docker-image ghcr.io/allencell/bfs2-gpu:2.1.5 \
+  --docker-image ghcr.io/allencell/bfs2-gpu:2.22.0 \
   --cluster ai2/jupiter-cirrascale-2 \
   --gpu-count 8 --gpu-type h100 \
   --num-nodes 4 \
@@ -1169,7 +1242,7 @@ Push to main → Release Please → Creates release PR
 | Tag | When | Example |
 |-----|------|---------|
 | `latest` | Every release | `ghcr.io/allencell/bfs2-gpu:latest` |
-| `{version}` | Every release | `ghcr.io/allencell/bfs2-gpu:2.1.5` |
+| `{version}` | Every release | `ghcr.io/allencell/bfs2-gpu:2.22.0` |
 | `{major}.{minor}` | Every release | `ghcr.io/allencell/bfs2-gpu:2.1` |
 | `{sha}` | Every build | `ghcr.io/allencell/bfs2-gpu:abc1234` |
 
@@ -1182,7 +1255,7 @@ Push to main → Release Please → Creates release PR
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--docker-image` | `ghcr.io/allencell/bfs2-gpu:latest` | Docker image tag (registry pull) |
-| `--beaker-image` | (none) | Beaker-hosted image (e.g. `user/bfs2-gpu-full-v2` from `beaker image create`). Emits `image: {beaker: …}` instead of a registry pull. Takes precedence over `--docker-image`. See [Private images on Beaker](#private-images-on-beaker). |
+| `--beaker-image` | (none) | Beaker-hosted image (e.g. `user/bfs2-gpu-full-v3` from `beaker image create`). Emits `image: {beaker: …}` instead of a registry pull. Takes precedence over `--docker-image`. See [Private images on Beaker](#private-images-on-beaker). |
 | `--cluster` | (any) | Beaker cluster name |
 | `--budget` | (none) | Beaker budget account |
 | `--gpu-count` | 8 | GPUs per node |
