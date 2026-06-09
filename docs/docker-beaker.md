@@ -601,21 +601,33 @@ The generator emits a `datasets:` entry mounting `--models-source` at
 mounted bundle without any CSV edits. If you omit `--models-source` the
 spec assumes models are baked into `--docker-image` (the full-image path).
 
-### Private images: upload to Beaker
+### Private images on Beaker
 
-If the image is private and the cluster can't pull it from an external
-registry — e.g. an org whose policy disables `internal` package
-visibility and bars public release — upload it **into Beaker's own image
-store** instead. Beaker can always access its own images, so there's no
-registry credential, pull secret, or SSO involved:
+A Beaker experiment spec's `ImageSource` carries only one of two fields —
+`image: {docker: <tag>}` (pull from a registry) or `image: {beaker: <id>}`
+(a Beaker-hosted image). **There is no inline registry-credential field in
+the spec.** So there are two ways to run a private image:
+
+#### Option A — Upload into Beaker's image store (recommended, no secret)
+
+Beaker can always access images stored in Beaker itself, so this needs **no
+registry credential, pull secret, or SSO**. Use this when the image is
+private and an org policy blocks both public release and `internal`
+visibility (the AllenCell case).
 
 ```bash
-# On a host with docker + the beaker CLI (load the image there first):
+# On a host with docker + the beaker CLI (this repo's dev box is podman-only,
+# so transfer the image there first):
+#   docker pull ghcr.io/allencell/bfs2-gpu-full:v2          # if you have ghcr read, OR
+#   podman save ghcr.io/allencell/bfs2-gpu-full:v2 -o img.tar && scp img.tar <host>:
+#   docker load -i img.tar                                  # on the docker host
+
+# Upload it into Beaker (one-time per image build):
 beaker image create bfs2-gpu-full:v2 --name bfs2-gpu-full-v2 --workspace ai2/<ws>
 ```
 
-Then point the spec at the Beaker image with `--beaker-image` (it emits
-`image: {beaker: …}` and overrides `--docker-image`):
+Then reference the Beaker image with `--beaker-image` (emits
+`image: {beaker: …}`, overrides `--docker-image`):
 
 ```bash
 bfs beaker spec ai2/config ai2/config \
@@ -624,8 +636,31 @@ bfs beaker spec ai2/config ai2/config \
   --input-data <dataset> --input-mount /data
 ```
 
-This is the most robust path for private deployments — it sidesteps
-ghcr visibility/pull-secret/SSO entirely.
+#### Option B — Pull a private external image (needs a registry pull secret)
+
+To keep the image on `ghcr.io/<org>/…` and have the cluster pull it
+directly, the **cluster/workspace must be configured with ghcr credentials**
+— the underlying Kubernetes mechanism is a `kubernetes.io/dockerconfigjson`
+image pull secret (a `~/.docker/config.json` with a `read:packages` token
+for the registry). On AI2's shared clusters this is a **platform/admin
+action, not a per-spec field**, so:
+
+1. **Mint a read token:** a classic PAT with **`read:packages`**, SSO-authorized
+   for the org that owns the package (e.g. AllenCell). Test it:
+   `echo $TOKEN | docker login ghcr.io -u <user> --password-stdin` then
+   `docker pull ghcr.io/<org>/bfs2-gpu-full:v2`.
+2. **Register it with Beaker:** ask the **AI2 Beaker team** how registry
+   pull credentials are attached to your workspace/cluster (it's typically an
+   image pull secret installed on the cluster namespace, or a workspace-level
+   registry credential). This step is gated behind Beaker's SSO-only docs and
+   is **not** something `bfs beaker spec` can emit — confirm the exact CLI
+   with them.
+3. **Reference the image normally:** once the cluster can authenticate,
+   `--docker-image ghcr.io/<org>/bfs2-gpu-full:v2` works as-is.
+
+If you can't get registry credentials onto the cluster, fall back to
+**Option A** — uploading to Beaker sidesteps the pull-secret requirement
+entirely and is the more reliable path for private deployments.
 
 ---
 
@@ -1102,7 +1137,7 @@ Push to main → Release Please → Creates release PR
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--docker-image` | `ghcr.io/allencell/bfs2-gpu:latest` | Docker image tag (registry pull) |
-| `--beaker-image` | (none) | Beaker-hosted image (e.g. `user/bfs2-gpu-full-v2` from `beaker image create`). Emits `image: {beaker: …}` instead of a registry pull. Takes precedence over `--docker-image`. See [Private images: upload to Beaker](#private-images-upload-to-beaker). |
+| `--beaker-image` | (none) | Beaker-hosted image (e.g. `user/bfs2-gpu-full-v2` from `beaker image create`). Emits `image: {beaker: …}` instead of a registry pull. Takes precedence over `--docker-image`. See [Private images on Beaker](#private-images-on-beaker). |
 | `--cluster` | (any) | Beaker cluster name |
 | `--budget` | (none) | Beaker budget account |
 | `--gpu-count` | 8 | GPUs per node |
