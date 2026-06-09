@@ -2,10 +2,16 @@
 Tests for BFS2 Logging and Context Modules.
 """
 
+import io
+import logging
 import tempfile
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import pytest
+
+import bfs2.utils.logging_setup as logging_setup
+from bfs2.utils.logging_setup import HAS_STRUCTLOG, configure_logging
 
 
 class TestLoggingSetup:
@@ -28,9 +34,9 @@ class TestLoggingSetup:
         logger = get_logger("test_module")
         assert logger is not None
         # Should have standard logging methods
-        assert hasattr(logger, 'info')
-        assert hasattr(logger, 'error')
-        assert hasattr(logger, 'warning')
+        assert hasattr(logger, "info")
+        assert hasattr(logger, "error")
+        assert hasattr(logger, "warning")
 
     def test_json_logging_format(self, tmp_path):
         """Test JSON logging format."""
@@ -219,3 +225,110 @@ class TestPerformanceTimerFailurePath:
         with pytest.raises(RuntimeError, match="boom"):
             with performance_timer("crash_op"):
                 raise RuntimeError("boom")
+
+
+@pytest.mark.unit
+class TestConsoleHandlerSetup:
+    """Console handler + idempotency regression tests for configure_logging."""
+
+    def setup_method(self):
+        """Snapshot and clear root logger state so each test starts clean."""
+        self._root = logging.getLogger()
+        self._saved_handlers = list(self._root.handlers)
+        self._saved_level = self._root.level
+        self._root.handlers.clear()
+        logging_setup._configured = False
+        logging_setup._log_file_path = None
+
+    def teardown_method(self):
+        """Restore the root logger handlers/level captured in setup_method."""
+        for handler in list(self._root.handlers):
+            try:
+                handler.close()
+            finally:
+                self._root.removeHandler(handler)
+        self._root.handlers.extend(self._saved_handlers)
+        self._root.setLevel(self._saved_level)
+        logging_setup._configured = False
+        logging_setup._log_file_path = None
+
+    @staticmethod
+    def _bfs2_handlers():
+        """Return root handlers tagged as installed by configure_logging."""
+        return [h for h in logging.getLogger().handlers if getattr(h, logging_setup._BFS2_HANDLER_ATTR, False)]
+
+    @staticmethod
+    def _console_handlers():
+        """Return BFS2 console StreamHandlers (excluding the file handler)."""
+        return [
+            h
+            for h in TestConsoleHandlerSetup._bfs2_handlers()
+            if isinstance(h, logging.StreamHandler) and not isinstance(h, logging.FileHandler)
+        ]
+
+    @pytest.mark.skipif(not HAS_STRUCTLOG, reason="structlog required")
+    def test_configure_logging_adds_console_handler(self, tmp_path):
+        """console_output=True attaches exactly one console StreamHandler (colored path)."""
+        # The colored ConsoleRenderer triggers colorama on Windows, which wraps
+        # the stream; redirect_stdout to a throwaway buffer so the wrapping can't
+        # touch the test runner's stdout, and assert on handler presence only
+        # (the stream identity is not stable once colorama wraps it).
+        with redirect_stdout(io.StringIO()):
+            configure_logging(log_dir=tmp_path / "logs", console_output=True)
+            assert len(self._console_handlers()) == 1
+
+    @pytest.mark.skipif(not HAS_STRUCTLOG, reason="structlog required")
+    def test_console_handler_uses_json_when_colors_disabled(self, tmp_path):
+        """console_colors=False binds the console handler to stdout and emits JSON."""
+        # No colored renderer => no colorama wrapping => handler binds to buf directly.
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            configure_logging(log_dir=tmp_path / "logs", console_output=True, console_colors=False)
+            consoles = self._console_handlers()
+            assert len(consoles) == 1
+            assert consoles[0].stream is buf
+            logging.getLogger("bfs2.test.json_console").warning("json-console-xyz")
+        out = buf.getvalue()
+        assert "json-console-xyz" in out
+        assert out.lstrip().startswith("{")
+
+    @pytest.mark.skipif(not HAS_STRUCTLOG, reason="structlog required")
+    def test_no_console_handler_when_disabled(self, tmp_path):
+        """console_output=False attaches no console StreamHandler (file only)."""
+        configure_logging(log_dir=tmp_path / "logs", console_output=False)
+
+        assert self._console_handlers() == []
+
+    @pytest.mark.skipif(not HAS_STRUCTLOG, reason="structlog required")
+    def test_stdlib_logger_propagates_to_console(self, tmp_path):
+        """A stdlib getLogger(__name__) record reaches the console handler."""
+        # console_colors=False keeps output plain JSON (no colorama interception).
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            configure_logging(log_dir=tmp_path / "logs", console_output=True, console_colors=False)
+            logging.getLogger("bfs2.test.console").warning("hello-console-xyz")
+
+        assert "hello-console-xyz" in buf.getvalue()
+
+    @pytest.mark.skipif(not HAS_STRUCTLOG, reason="structlog required")
+    def test_configure_logging_idempotent_no_duplicate_handlers(self, tmp_path):
+        """Repeated calls (Streamlit reruns) do not stack handlers."""
+        configure_logging(log_dir=tmp_path / "logs", console_output=True)
+        first = len(self._bfs2_handlers())
+        assert first > 0, "Expected BFS2-managed handlers after initial configure_logging()"
+
+        for _ in range(5):
+            configure_logging(log_dir=tmp_path / "logs", console_output=True)
+
+        assert len(self._bfs2_handlers()) == first
+
+    @pytest.mark.skipif(not HAS_STRUCTLOG, reason="structlog required")
+    def test_idempotent_does_not_touch_foreign_handlers(self, tmp_path):
+        """Re-running configure_logging leaves non-BFS2 handlers intact."""
+        foreign = logging.NullHandler()
+        logging.getLogger().addHandler(foreign)
+
+        configure_logging(log_dir=tmp_path / "logs", console_output=True)
+        configure_logging(log_dir=tmp_path / "logs", console_output=True)
+
+        assert foreign in logging.getLogger().handlers

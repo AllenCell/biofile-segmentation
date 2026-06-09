@@ -645,7 +645,7 @@ def main():
         from bfs2.utils.logging_setup import configure_logging
 
         project_root = Path(get_state("project_root", "project"))
-        configure_logging(log_dir=project_root / "logs", console_output=False)
+        configure_logging(log_dir=project_root / "logs")
     except Exception:
         pass
 
