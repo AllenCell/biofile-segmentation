@@ -4059,7 +4059,11 @@ class TuneCommands:
         """
         from .tuning.analyze import analyze_params
 
-        stage_list = [s.strip() for s in stages.split(",") if s.strip()]
+        # Fire parses `--stages a,b,c` into a tuple; accept str or list/tuple.
+        if isinstance(stages, (list, tuple)):
+            stage_list = [str(s).strip() for s in stages if str(s).strip()]
+        else:
+            stage_list = [s.strip() for s in str(stages).split(",") if s.strip()]
         findings = analyze_params(
             params_csv,
             stages=stage_list,

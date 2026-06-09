@@ -88,3 +88,30 @@ class TestAnalyzeParams:
         monkeypatch.setattr("bfs2.io.metadata_extractor.extract_metadata", lambda *_a, **_k: _Meta())
         findings = analyze_params(p, stages=["segment"], dataset_csv=ds)
         assert any(f.category == "channel" and f.severity == "ERROR" for f in findings)
+
+
+@pytest.mark.unit
+class TestFallbackAndTupleStages:
+    def test_or_fallback_required_is_conditional(self):
+        # `x = optional_param("alt") or require_param("b")` → b only needed when
+        # alt is unset, so it must be classified conditional (not an ERROR), even
+        # at the stage block's base indent.
+        src = (
+            'def _run_batch_pipeline(self):\n'
+            '        if "segment" in stages:\n'
+            '            x = optional_param("seg_nuclei_method") or require_param("seg_method")\n'
+            '            y = require_param("always_key")\n'
+        )
+        req = discover_required_params(source=src)
+        assert req["segment"]["seg_method"] is False  # fallback → conditional
+        assert req["segment"]["always_key"] is True
+
+    def test_analyze_cli_accepts_tuple_stages(self, tmp_path):
+        # Fire parses `--stages a,b` into a tuple; analyze must not do
+        # tuple.split(",") (regression for "'tuple' object has no attribute 'split'").
+        from bfs2.cli import TuneCommands
+
+        p = tmp_path / "params.csv"
+        _write_params(p, {"feat_input_source": "x", "feat_selected_channels": "1"})
+        rc = TuneCommands().analyze(str(p), stages=("features",))  # tuple, like Fire
+        assert rc in (0, 1)

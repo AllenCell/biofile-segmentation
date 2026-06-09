@@ -433,6 +433,43 @@ bfs info
 bfs query project/ --sql "SELECT * FROM features LIMIT 10"
 ```
 
+### Tune Parameters & Run Tuned Pipelines (`bfs tune` + Claude skills)
+
+Beyond the GUI, BFS2 ships a grid-search tuning engine and two Claude Code skills that
+cover the whole lifecycle — **build → tune → validate → run on new data** — all driven by
+the same `processing_parameters.csv`. Full guide: [docs/pipeline-tuning.md](docs/pipeline-tuning.md).
+
+**1. Tune a config (find good parameter values).** Sweep *any* parameter(s) across a stage,
+score by a quality metric read from the outputs, and write the winning values back:
+
+```bash
+bfs tune grid configs/processing_parameters.csv file_list.csv --stage segment \
+  --grid "seg_nuclei_cellprob_threshold=-2,0,2; seg_nuclei_min_size=50,150" \
+  --metric num_objects --reuse-preprocess project/preprocessed \
+  --out tune_segment.csv --write-best configs/processing_parameters.csv
+```
+
+**2. Validate a config** against your data before a real run (catches missing required
+values, anisotropy/channel mismatches, and — with `--project-root` — empty/zero-object outputs):
+
+```bash
+bfs tune analyze configs/processing_parameters.csv file_list.csv \
+  --stages preprocess,segment,features,track,postprocess --project-root project/
+```
+
+**3. Run a *tuned* config on new data** — exactly the GUI/`bfs batch` command above; the tuned
+CSV is portable across the GUI, `bfs batch`, and Beaker.
+
+**From Claude Code (conversational):**
+
+| Skill | Use it to |
+|-------|-----------|
+| **`/tune-pipeline`** | Set up a brand-new dataset (metadata-seeded config) and grid-search-tune it. Modes: `new`, `tune`, `analyze`. |
+| **`/run-pipeline`** | Run an **already-tuned** `processing_parameters.csv` on a **new** filelist — validates, then runs local / Beaker / GUI. Use this for routine batches. |
+
+`/tune-pipeline` builds and optimizes a config; `/run-pipeline` runs a proven one on new
+data. Both wrap the same `bfs tune` / `bfs batch` / `bfs beaker` commands shown above.
+
 See [CLI Reference](docs/cli.md) for the full CLI reference.
 
 ### Plugins (Custom Postprocessing)

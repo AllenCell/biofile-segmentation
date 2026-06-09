@@ -6,9 +6,9 @@ outputs, and rank them. Because tuning reuses the shared
 `processing_parameters.csv` contract, a tuned CSV runs identically via the
 Streamlit GUI, local `bfs batch`, and Beaker.
 
-> **Status:** `bfs tune grid` (this page) is the first piece. A conversational
-> setup guide, `bfs tune analyze` (results/omission checks), and a GUI-watch
-> mode are planned follow-ups.
+> **What's here:** the `bfs tune grid` (sweep) and `bfs tune analyze` (validation)
+> engine, plus the `/tune-pipeline` and `/run-pipeline` Claude skills and a
+> GUI-watch workflow — covered below.
 
 ## `bfs tune grid`
 
@@ -82,16 +82,22 @@ It flags, with concrete fixes:
 
 Exit code is non-zero if any ERROR — wire it into CI or a pre-run gate.
 
-## Guided workflow — the `/tune-pipeline` skill
+## Guided workflow — the `/tune-pipeline` and `/run-pipeline` skills
 
-Inside Claude Code, `/tune-pipeline` drives all of the above conversationally:
+Inside Claude Code, two skills cover the lifecycle conversationally:
+
+**`/tune-pipeline`** — *build and optimize* a config:
 - `/tune-pipeline new` — guided setup for a new dataset: it reads the file metadata to seed
   `anisotropy_ratio`/channels, builds a params CSV, and validates it with `bfs tune analyze`
-  until clean before running.
+  until clean.
 - `/tune-pipeline tune` — proposes and runs `bfs tune grid` sweeps per stage, confirms winners.
-- `/tune-pipeline batch` — run an already-tuned/standardized CSV on **new** data (new filelist).
-- It then asks **where to run** — local `bfs batch`, **Beaker** (`bfs beaker spec`/`submit`,
-  `--beaker-image`), or the **GUI live** view — and always finishes with `bfs tune analyze`.
+- `/tune-pipeline analyze` — validate a config / inspect a project's outputs.
+
+**`/run-pipeline`** — *run a tuned config on new data*: take an already-tuned
+`processing_parameters.csv` + a **new** filelist, validate it against the new data, then run.
+
+Both ask **where to run** — local `bfs batch`, **Beaker** (`bfs beaker spec`/`submit`,
+`--beaker-image`), or the **GUI live** view — and finish with `bfs tune analyze`.
 
 ## Watching live in the GUI
 
