@@ -499,3 +499,116 @@ class TestOrchestratorTiffRouting:
                 denoise=False,
                 denoise_model="",
             )
+
+
+@pytest.mark.unit
+class TestCsvBatchContinuesOnFileError:
+    """The multi-file sequential batch must not abort when one file fails."""
+
+    def _write_csv(self, tmp_path: Path) -> Path:
+        """Write a two-row CSV of distinct source files (sequential per-file path)."""
+        # Two distinct source files → sequential per-file path (not stage-by-stage).
+        df = pd.DataFrame(
+            {
+                "path": [str(tmp_path / "file_a.ome.zarr"), str(tmp_path / "file_b.ome.zarr")],
+                "selected": [True, True],
+            }
+        )
+        csv_path = tmp_path / "file_list.csv"
+        df.to_csv(csv_path, index=False)
+        return csv_path
+
+    def _common_kwargs(self, output_dir: Path) -> dict:
+        """Shared `_process_csv_batch` kwargs with denoise enabled (the failing stage)."""
+        return {
+            "output_dir": output_dir,
+            "params": {},
+            "black_reference": False,
+            "black_reference_mode": "offset",
+            "black_reference_offset": 0,
+            "black_reference_path": None,
+            "z_attenuation": False,
+            "z_attenuation_model": "exp",
+            "denoise": True,
+            "denoise_model": "denoise_cyto3",
+        }
+
+    def test_first_file_failure_does_not_skip_second_file(self, tmp_path: Path, monkeypatch):
+        """A RuntimeError on the first row (e.g. missing CP3 env) must still let row 2 run."""
+        import bfs2.preprocessing.orchestrator as orch
+
+        # Keep the test CPU-only and deterministic.
+        monkeypatch.setattr(orch, "resolve_gpu_devices", lambda *a, **k: [])
+
+        processed: list[str] = []
+
+        def _fake_row(row, path_col, **kwargs):
+            file_path = row[path_col]
+            processed.append(file_path)
+            if file_path.endswith("file_a.ome.zarr"):
+                raise RuntimeError("Denoising failed for file_a (exit_code=1)")
+            return {"success": True, "output_dir": tmp_path / "out", "stages_run": ["save_raw"]}
+
+        monkeypatch.setattr(orch, "_process_csv_row", _fake_row)
+
+        result = orch._process_csv_batch(
+            csv_path=self._write_csv(tmp_path),
+            **self._common_kwargs(tmp_path / "out"),
+        )
+
+        # Both files were attempted despite the first raising.
+        assert len(processed) == 2
+        assert processed[0].endswith("file_a.ome.zarr")
+        assert processed[1].endswith("file_b.ome.zarr")
+        # Batch reports partial success: one processed, one failure recorded.
+        assert result["success"] is True
+        assert result["files_processed"] == 1
+        assert len(result["failed_files"]) == 1
+        assert result["failed_files"][0][0].endswith("file_a.ome.zarr")
+
+    def test_returned_failure_is_recorded_without_raising(self, tmp_path: Path, monkeypatch):
+        """A row that returns success=False (no exception) is recorded in failed_files."""
+        import bfs2.preprocessing.orchestrator as orch
+
+        monkeypatch.setattr(orch, "resolve_gpu_devices", lambda *a, **k: [])
+
+        def _fake_row(row, path_col, **kwargs):
+            file_path = row[path_col]
+            if file_path.endswith("file_a.ome.zarr"):
+                return {"success": False, "error": "denoise produced no output"}
+            return {"success": True, "output_dir": tmp_path / "out", "stages_run": ["save_raw"]}
+
+        monkeypatch.setattr(orch, "_process_csv_row", _fake_row)
+
+        result = orch._process_csv_batch(
+            csv_path=self._write_csv(tmp_path),
+            **self._common_kwargs(tmp_path / "out"),
+        )
+
+        assert result["success"] is True
+        assert result["files_processed"] == 1
+        assert len(result["failed_files"]) == 1
+        assert result["failed_files"][0] == (
+            str(tmp_path / "file_a.ome.zarr"),
+            "denoise produced no output",
+        )
+
+    def test_all_files_failing_reports_unsuccessful(self, tmp_path: Path, monkeypatch):
+        """When every file fails, the batch result is success=False (not silently True)."""
+        import bfs2.preprocessing.orchestrator as orch
+
+        monkeypatch.setattr(orch, "resolve_gpu_devices", lambda *a, **k: [])
+
+        def _always_fail(row, path_col, **kwargs):
+            raise RuntimeError("Denoising failed")
+
+        monkeypatch.setattr(orch, "_process_csv_row", _always_fail)
+
+        result = orch._process_csv_batch(
+            csv_path=self._write_csv(tmp_path),
+            **self._common_kwargs(tmp_path / "out"),
+        )
+
+        assert result["success"] is False
+        assert result["files_processed"] == 0
+        assert len(result["failed_files"]) == 2
