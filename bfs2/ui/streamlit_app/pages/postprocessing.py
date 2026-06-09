@@ -82,16 +82,6 @@ class TiffTarget(TypedDict):
     file_count: int
 
 
-class _DirInfo(TypedDict):
-    """Internal helper struct used while expanding TIFF targets."""
-
-    dir_path: Path
-    rel_path: str
-    direct_tif_count: int
-    descendant_tif_count: int
-    has_child_tiff_dirs: bool
-
-
 class ChannelOption(TypedDict):
     """Channel index + friendly name surfaced by ``_discover_channel_indices``."""
 
@@ -237,89 +227,28 @@ def _discover_tiff_folders(project_root: Path) -> list[TiffFolder]:
 
 
 def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
-    """Expand top-level TIFF folders into recursive selectable conversion targets."""
-    targets: list[TiffTarget] = []
+    """Build one selectable conversion target per discovered TIFF folder.
 
-    for folder in tiff_folders:
-        folder_path = Path(folder["path"])
-        dir_infos: list[_DirInfo] = []
-
-        _skip_folders = {"sensorqc", "preprocesscrops", "roi_viz", "qc", "thumbnails", "preview", "__pycache__"}
-        for dir_path in [folder_path, *sorted(p for p in folder_path.rglob("*") if p.is_dir())]:
-            rel_path = dir_path.relative_to(folder_path)
-            if any(part.startswith(".") or part.lower() in _skip_folders for part in rel_path.parts):
-                continue
-            direct_tif_count = sum(
-                1 for f in dir_path.glob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-            )
-            descendant_tif_count = sum(
-                1 for f in dir_path.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-            )
-            if descendant_tif_count == 0:
-                continue
-
-            child_dirs_with_tifs = []
-            for child in sorted(dir_path.iterdir()):
-                if not child.is_dir():
-                    continue
-                child_tif_count = sum(
-                    1 for f in child.rglob("*") if f.is_file() and f.suffix.lower() in (".tif", ".tiff")
-                )
-                if child_tif_count > 0:
-                    child_dirs_with_tifs.append(child)
-
-            dir_infos.append(
-                {
-                    "dir_path": dir_path,
-                    "rel_path": "." if rel_path == Path(".") else str(rel_path),
-                    "direct_tif_count": direct_tif_count,
-                    "descendant_tif_count": descendant_tif_count,
-                    "has_child_tiff_dirs": bool(child_dirs_with_tifs),
-                }
-            )
-
-        # Add aggregate top-level target first
-        targets.append(
-            {
-                "label": f"{folder['name']}/*",
-                "folder_name": folder["name"],
-                "folder_path": folder["path"],
-                "folder_type": folder["folder_type"],
-                "target_path": folder["path"],
-                "target_rel_path": ".",
-                "output_rel_dir": folder["name"],
-                "mode": "all",
-                "file_count": folder["file_count"],
-            }
-        )
-
-        for info in dir_infos:
-            if info["rel_path"] == ".":
-                continue
-
-            rel_path_obj = Path(info["rel_path"])
-            if info["has_child_tiff_dirs"]:
-                output_rel_dir = Path(folder["name"]) / rel_path_obj
-            elif len(rel_path_obj.parts) <= 1:
-                output_rel_dir = Path(folder["name"]) / rel_path_obj
-            else:
-                output_rel_dir = Path(folder["name"]) / rel_path_obj.parent
-
-            targets.append(
-                {
-                    "label": f"{folder['name']}/{info['rel_path']}",
-                    "folder_name": folder["name"],
-                    "folder_path": folder["path"],
-                    "folder_type": folder["folder_type"],
-                    "target_path": str(info["dir_path"]),
-                    "target_rel_path": info["rel_path"],
-                    "output_rel_dir": str(output_rel_dir),
-                    "mode": "branch" if info["has_child_tiff_dirs"] else "leaf",
-                    "file_count": info["descendant_tif_count"],
-                }
-            )
-
-    return targets
+    Each folder converts as a whole (recursively, ``mode="all"``), so the
+    multiselect lists a single entry per dataset folder — e.g. ``Preprocessed``,
+    ``Segmented``, ``plugin_output/<plugin>/images`` — rather than every nested
+    subfolder level. Listing the parent folder *and* each of its subfolders
+    cluttered the picker with duplicated branches/leaves.
+    """
+    return [
+        {
+            "label": f"{folder['name']}/*",
+            "folder_name": folder["name"],
+            "folder_path": folder["path"],
+            "folder_type": folder["folder_type"],
+            "target_path": folder["path"],
+            "target_rel_path": ".",
+            "output_rel_dir": folder["name"],
+            "mode": "all",
+            "file_count": folder["file_count"],
+        }
+        for folder in tiff_folders
+    ]
 
 
 def _discover_channel_indices(
@@ -788,27 +717,32 @@ def render_postprocessing_page():
             default_labels = [label for label in saved_labels if label in available_target_labels]
         else:
             default_labels = available_target_labels
-        # Always prune stale entries not in current options to prevent InvalidOptionValue crashes.
+        # Seed defaults only on first render. Afterwards, prune stale entries
+        # (options that no longer exist) but otherwise respect the user's
+        # selection — including an intentionally empty one. Re-seeding empty
+        # back to default_labels made "Clear all" instantly repopulate every
+        # option; empty already means "all in checked categories" downstream.
         if "post_selected_tiff_targets" not in st.session_state:
             st.session_state["post_selected_tiff_targets"] = default_labels
         else:
             current_selection = st.session_state.get("post_selected_tiff_targets") or []
-            pruned = [label for label in current_selection if label in available_target_labels]
-            st.session_state["post_selected_tiff_targets"] = pruned if pruned else default_labels
+            st.session_state["post_selected_tiff_targets"] = [
+                label for label in current_selection if label in available_target_labels
+            ]
         st.multiselect(
-            "Select folders or subfolders to convert (leave empty for all)",
+            "Select folders to convert (leave empty for all)",
             options=available_target_labels,
             key="post_selected_tiff_targets",
             on_change=_on_change_pipe_delimited("post_selected_tiff_targets", "post_selected_tiff_targets"),
             help=(
-                "Empty selection means every TIFF folder whose category (image/mask) is checked above. "
-                "Select an entire top-level folder (`*`) to include all first-level TIFF subfolders, "
-                "or select any recursive subfolder branch/leaf containing TIFFs."
+                "One entry per dataset folder (e.g. Preprocessed, Segmented, "
+                "plugin_output/<plugin>/images). Each converts every TIFF beneath it. "
+                "Empty selection means every folder whose category (image/mask) is checked above."
             ),
         )
 
         if tiff_targets:
-            st.caption("Selecting `folder/*` expands to all first-level TIFF-bearing subfolders under that folder.")
+            st.caption("Each `folder/*` entry converts all TIFFs beneath that folder, preserving subfolder structure.")
 
         # --- Conversion Parameters ---
         st.markdown("**Conversion Parameters**")
