@@ -156,6 +156,20 @@ def _looks_like_absolute_path(path_str: str) -> bool:
     return False
 
 
+def _coerce_input_path(input_path: str) -> str | Path:
+    """Return a remote URL unchanged (as a string) or a local path as a ``Path``.
+
+    ``PreprocessRequest.input_path`` is typed ``Path | str`` so cloud inputs can
+    pass through verbatim. Wrapping a URL in ``Path()`` collapses the ``//``
+    (``https://…`` → ``https:/…``), which then fails ``is_url_path`` and the
+    downstream existence check — silently breaking every http/https/s3/gs input
+    in batch mode.
+    """
+    from .utils.path_utils import is_url_path
+
+    return input_path if is_url_path(input_path) else Path(input_path)
+
+
 def _resolve_tracking_masks_dir(
     project_root: Path,
     params: dict[str, Any],
@@ -2312,7 +2326,7 @@ class BFS2CLI:
             _lf_enabled = optional_param_bool("label_free_enabled", default=False)
             _br_path_raw = optional_param("br_path", default="") or ""
             request = PreprocessRequest(
-                input_path=Path(input_path),
+                input_path=_coerce_input_path(input_path),
                 output_dir=output_path,
                 scenes=self._parse_scene_indices(optional_param("scene")),
                 denoise=require_param_bool("denoise_enabled"),
