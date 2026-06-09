@@ -3149,6 +3149,17 @@ def run_segmentation_action(params: dict):
         st.error("No segmentation inputs found. Ensure preprocessing has been run and input files exist.")
         return
 
+    # Fail fast on static (scene-independent) misconfiguration ONCE here, before
+    # the per-timepoint dispatch — otherwise the same config error is re-raised
+    # for every work item (Issue #241).
+    from bfs2.segmentation.orchestrator import validate_segmentation_config
+
+    try:
+        validate_segmentation_config(params, all_work_items[0][2].parent)
+    except ValueError as cfg_err:
+        st.error(str(cfg_err))
+        return
+
     # Cap workers to total GPU slots: each worker needs a model from the
     # pool, so more workers than slots just blocks on _borrow_model_from_pool.
     n_gpus = len(gpu_devices_resolved) if use_gpu else 1
