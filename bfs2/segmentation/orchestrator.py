@@ -897,16 +897,31 @@ def upsample_masks(masks: np.ndarray, target_shape: tuple, factor: int) -> np.nd
         if HAS_CUPY:
             import cupy as cp
 
-            masks_gpu = cp.asarray(masks)
-            upsampled = cp.repeat(cp.repeat(cp.repeat(masks_gpu, factor, axis=0), factor, axis=1), factor, axis=2)
-            upsampled = upsampled[: target_shape[0], : target_shape[1], : target_shape[2]]
-            result = cp.asnumpy(upsampled)
-            del masks_gpu, upsampled
-            cp.get_default_memory_pool().free_all_blocks()
-            logger.info(f"Upsampled masks by {factor}x: {masks.shape} -> {result.shape}")
-            return result
+            masks_gpu = None  # pragma: no cover
+            upsampled = None  # pragma: no cover
+            try:  # pragma: no cover
+                masks_gpu = cp.asarray(masks)
+                upsampled = cp.repeat(cp.repeat(cp.repeat(masks_gpu, factor, axis=0), factor, axis=1), factor, axis=2)
+                upsampled = upsampled[: target_shape[0], : target_shape[1], : target_shape[2]]
+                result = cp.asnumpy(upsampled)
+                logger.info(f"Upsampled masks by {factor}x: {masks.shape} -> {result.shape}")
+                return result
+            finally:  # pragma: no cover
+                # Issue #235: free CuPy buffers even if a runtime error fires
+                # mid-allocation, so repeated failures don't ratchet up VRAM.
+                # Best-effort: on a truly broken runtime the pool call may also
+                # fail, and it must not mask the original error / CPU fallback.
+                del masks_gpu, upsampled
+                try:
+                    cp.get_default_memory_pool().free_all_blocks()
+                except Exception:
+                    logger.debug("CuPy memory-pool free skipped (runtime unavailable)")
     except ImportError:
         pass
+    except Exception as _e:
+        # Issue #235: a CuPy RUNTIME error (e.g. "Failed to auto-detect CUDA root
+        # directory") must not abort segmentation — fall through to the CPU branch.
+        logger.warning(f"GPU upsample failed ({_e}); falling back to CPU")
 
     # CPU fallback
     upsampled = np.repeat(np.repeat(np.repeat(masks, factor, axis=0), factor, axis=1), factor, axis=2)
@@ -954,53 +969,7 @@ def compute_overlap_matrix_gpu(
 
     start_time = time.time()
 
-    if gpu_available:
-        import cupy as cp
-
-        logger.info("Computing overlap matrix on GPU...")
-
-        # Transfer to GPU
-        nuc_gpu = cp.asarray(nuclei_masks)
-        cyto_gpu = cp.asarray(cyto_masks)
-
-        # Get unique IDs
-        nuc_ids = cp.unique(nuc_gpu)
-        nuc_ids = nuc_ids[nuc_ids > 0]
-        cyto_ids = cp.unique(cyto_gpu)
-        cyto_ids = cyto_ids[cyto_ids > 0]
-
-        # Compute sizes using bincount (much faster than per-ID comparison)
-        max_nuc = int(nuc_gpu.max()) + 1
-        max_cyto = int(cyto_gpu.max()) + 1
-
-        nuc_sizes_arr = cp.bincount(nuc_gpu.ravel(), minlength=max_nuc)
-        cyto_sizes_arr = cp.bincount(cyto_gpu.ravel(), minlength=max_cyto)
-
-        # Compute overlap matrix using a combined key approach
-        # For each voxel where both masks are non-zero, create a combined key
-        mask = (nuc_gpu > 0) & (cyto_gpu > 0)
-        nuc_at_overlap = nuc_gpu[mask]
-        cyto_at_overlap = cyto_gpu[mask]
-
-        # Create combined key: nuc_id * max_cyto + cyto_id
-        combined_keys = nuc_at_overlap.astype(cp.int64) * max_cyto + cyto_at_overlap.astype(cp.int64)
-
-        # Count occurrences of each key
-        unique_keys, counts = cp.unique(combined_keys, return_counts=True)
-
-        # Transfer results back to CPU
-        unique_keys = cp.asnumpy(unique_keys)
-        counts = cp.asnumpy(counts)
-        nuc_sizes_arr = cp.asnumpy(nuc_sizes_arr)
-        cyto_sizes_arr = cp.asnumpy(cyto_sizes_arr)
-        nuc_ids = cp.asnumpy(nuc_ids)
-        cyto_ids = cp.asnumpy(cyto_ids)
-
-        # Free GPU memory
-        del nuc_gpu, cyto_gpu, mask, nuc_at_overlap, cyto_at_overlap, combined_keys
-        cp.get_default_memory_pool().free_all_blocks()
-
-    else:
+    def _compute_on_cpu() -> tuple:
         logger.info("Computing overlap matrix on CPU...")
 
         # Get unique IDs
@@ -1023,6 +992,58 @@ def compute_overlap_matrix_gpu(
 
         combined_keys = nuc_at_overlap.astype(np.int64) * max_cyto + cyto_at_overlap.astype(np.int64)
         unique_keys, counts = np.unique(combined_keys, return_counts=True)
+        return unique_keys, counts, nuc_sizes_arr, cyto_sizes_arr, nuc_ids, cyto_ids, max_cyto
+
+    if gpu_available:
+        import cupy as cp  # pragma: no cover
+
+        # Issue #235: pre-init GPU temporaries so the finally can always free them.
+        nuc_gpu = cyto_gpu = mask = nuc_at_overlap = cyto_at_overlap = combined_keys = None  # pragma: no cover
+        try:  # pragma: no cover
+            logger.info("Computing overlap matrix on GPU...")
+            nuc_gpu = cp.asarray(nuclei_masks)
+            cyto_gpu = cp.asarray(cyto_masks)
+
+            nuc_ids = cp.unique(nuc_gpu)
+            nuc_ids = nuc_ids[nuc_ids > 0]
+            cyto_ids = cp.unique(cyto_gpu)
+            cyto_ids = cyto_ids[cyto_ids > 0]
+
+            max_nuc = int(nuc_gpu.max()) + 1
+            max_cyto = int(cyto_gpu.max()) + 1
+            nuc_sizes_arr = cp.bincount(nuc_gpu.ravel(), minlength=max_nuc)
+            cyto_sizes_arr = cp.bincount(cyto_gpu.ravel(), minlength=max_cyto)
+
+            # Combined key nuc_id * max_cyto + cyto_id over voxels in both masks.
+            mask = (nuc_gpu > 0) & (cyto_gpu > 0)
+            nuc_at_overlap = nuc_gpu[mask]
+            cyto_at_overlap = cyto_gpu[mask]
+            combined_keys = nuc_at_overlap.astype(cp.int64) * max_cyto + cyto_at_overlap.astype(cp.int64)
+            unique_keys, counts = cp.unique(combined_keys, return_counts=True)
+
+            # Transfer results back to CPU.
+            unique_keys = cp.asnumpy(unique_keys)
+            counts = cp.asnumpy(counts)
+            nuc_sizes_arr = cp.asnumpy(nuc_sizes_arr)
+            cyto_sizes_arr = cp.asnumpy(cyto_sizes_arr)
+            nuc_ids = cp.asnumpy(nuc_ids)
+            cyto_ids = cp.asnumpy(cyto_ids)
+        except Exception as _e:  # pragma: no cover
+            # Issue #235: a CuPy RUNTIME error (e.g. "Failed to auto-detect CUDA
+            # root directory") must not abort segmentation — fall back to CPU.
+            logger.warning(f"GPU overlap matrix failed ({_e}); falling back to CPU")
+            unique_keys, counts, nuc_sizes_arr, cyto_sizes_arr, nuc_ids, cyto_ids, max_cyto = _compute_on_cpu()
+        finally:  # pragma: no cover
+            # Free GPU temporaries even on mid-computation failure so repeated
+            # runtime errors don't ratchet up VRAM. Best-effort: a broken runtime
+            # may also fail the pool call, which must not mask the CPU fallback.
+            del nuc_gpu, cyto_gpu, mask, nuc_at_overlap, cyto_at_overlap, combined_keys
+            try:
+                cp.get_default_memory_pool().free_all_blocks()
+            except Exception:
+                logger.debug("CuPy memory-pool free skipped (runtime unavailable)")
+    else:
+        unique_keys, counts, nuc_sizes_arr, cyto_sizes_arr, nuc_ids, cyto_ids, max_cyto = _compute_on_cpu()
 
     # Convert to dictionaries
     overlap_counts = {}
