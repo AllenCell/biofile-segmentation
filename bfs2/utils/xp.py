@@ -27,9 +27,12 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Literal, TypeVar, Union
 
 import numpy as np
+
+_logger = logging.getLogger(__name__)
 
 __all__ = [
     "HAS_CUPY",
@@ -93,6 +96,29 @@ def _ensure_cuda_path_for_wsl() -> None:
 
 _ensure_cuda_path_for_wsl()
 
+
+def _probe_cupy_runtime(cp_module: Any) -> Exception | None:
+    """Run a cheap GPU op to confirm the CUDA runtime is actually usable.
+
+    Importing ``cupy`` succeeds even when the standalone CUDA runtime wheels are
+    missing (e.g. Windows without the CUDA Toolkit — AllenCell issue #236); the
+    failure ("Failed to auto-detect CUDA root directory") only surfaces on the
+    first kernel launch. This probe forces that failure up front so the process
+    can degrade to CPU instead of crashing mid-run.
+
+    Args:
+        cp_module: The imported ``cupy`` module.
+
+    Returns:
+        ``None`` if the probe ran successfully; otherwise the raised exception.
+    """
+    try:
+        cp_module.asarray([1]).sum()  # pragma: no cover - needs GPU
+        return None  # pragma: no cover - needs GPU
+    except Exception as exc:
+        return exc
+
+
 # Check for CuPy availability
 try:
     import cupy as cp
@@ -111,6 +137,25 @@ except Exception as _exc:
     _pinned_mempool = None
 else:
     _cupy_import_error = None
+
+# CuPy imports fine even without the standalone CUDA runtime wheels; the real
+# failure only shows up on the first kernel launch. Probe now so the whole
+# process degrades to CPU gracefully instead of crashing mid-run (issue #236).
+if HAS_CUPY:
+    _probe_error = _probe_cupy_runtime(cp)
+    if _probe_error is not None:  # pragma: no cover - needs GPU
+        _logger.warning(
+            "CuPy imported but the CUDA runtime is unusable (%s: %s); "
+            "falling back to CPU (NumPy) for this process. On Windows without "
+            "a system CUDA Toolkit, install the nvidia-*-cu13 runtime wheels.",
+            type(_probe_error).__name__,
+            _probe_error,
+        )
+        _cupy_import_error = _probe_error
+        cp = None  # type: ignore
+        HAS_CUPY = False
+        _mempool = None
+        _pinned_mempool = None
 
 # Type alias that works with or without cupy
 if HAS_CUPY:
