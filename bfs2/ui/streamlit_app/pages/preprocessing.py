@@ -85,6 +85,8 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "denoise_cudnn_benchmark",
     "denoise_use_bfloat16",
     "denoise_compile_model",
+    "denoise_use_tensorrt",
+    "denoise_trt_cache_dir",
     "cp3_env_type",
     "cp3_env_name",
     "cp3_env_path",
@@ -1837,7 +1839,28 @@ def render_denoise_tab(params: dict):
                 default=False,
                 help=(
                     "Wrap the denoise net with torch.compile(mode='max-autotune'). "
-                    "Pays ~30-60s warmup per slot, then faster steady-state inference."
+                    "Pays ~30-60s warmup per slot, then faster steady-state inference. "
+                    "Requires Triton — not available on Windows; prefer TensorRT there."
+                ),
+            )
+            sm.checkbox(
+                "Use TensorRT (ONNX→.plan)",
+                "denoise_use_tensorrt",
+                default=False,
+                help=(
+                    "Build an ONNX→TensorRT engine for the denoise net and cache it as a .plan "
+                    "(built once ~2 min, loaded instantly thereafter). Takes priority over "
+                    "torch.compile and needs no Triton, so it is the accelerator that works on "
+                    "Windows. Requires 'tensorrt' installed in the Cellpose 3 environment."
+                ),
+            )
+            sm.text_input(
+                "TensorRT Cache Directory (optional)",
+                "denoise_trt_cache_dir",
+                default="",
+                help=(
+                    "Override where TensorRT .plan engines are cached. Leave blank to use the "
+                    "default (<preprocessed>/trt_cache), which is shared across scenes and runs."
                 ),
             )
 

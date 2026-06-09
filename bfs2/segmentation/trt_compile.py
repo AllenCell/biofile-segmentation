@@ -34,9 +34,11 @@ _compile_locks: dict[str, threading.Lock] = {}
 _compile_locks_dict_lock = threading.Lock()
 
 
-def _lock_for_compile(engine_dir: Path, model_name: str, batch_size: int, bsize: int) -> threading.Lock:
-    """Return the lock for a (model, batch_size, bsize) build, creating it on first use."""
-    key = f"{engine_dir}|{model_name}|b{batch_size}|s{bsize}"
+def _lock_for_compile(
+    engine_dir: Path, model_name: str, batch_size: int, bsize: int, in_channels: int = 3
+) -> threading.Lock:
+    """Return the lock for a (model, in_channels, batch_size, bsize) build, creating it on first use."""
+    key = f"{engine_dir}|{model_name}|c{in_channels}|b{batch_size}|s{bsize}"
     with _compile_locks_dict_lock:
         lock = _compile_locks.get(key)
         if lock is None:
@@ -60,10 +62,18 @@ def _gpu_cache_subdir(device_id: int = 0) -> str:
         return "trt_engines_unknown"
 
 
-def _plan_filename(batch_size: int, bsize: int, use_bfloat16: bool, model_name: str = "cpsam") -> str:
-    """Build a unique .plan filename encoding the engine configuration."""
+def _plan_filename(
+    batch_size: int, bsize: int, use_bfloat16: bool, model_name: str = "cpsam", in_channels: int = 3
+) -> str:
+    """Build a unique .plan filename encoding the engine configuration.
+
+    ``in_channels`` is appended only when it differs from the cpsam default (3)
+    so existing 3-channel segmentation engine caches keep their filenames (no
+    needless rebuild), while single-channel denoise engines get a distinct key.
+    """
     precision = "bf16" if use_bfloat16 else "fp16"
-    return f"{model_name}_b{batch_size}_{bsize}x{bsize}_{precision}.plan"
+    chan = "" if in_channels == 3 else f"_c{in_channels}"
+    return f"{model_name}{chan}_b{batch_size}_{bsize}x{bsize}_{precision}.plan"
 
 
 class _CPNetWrapper(nn.Module):
@@ -185,11 +195,17 @@ def _export_onnx(
     bsize: int,
     device: torch.device,
     dtype: torch.dtype,
+    in_channels: int = 3,
 ) -> None:
-    """Export Cellpose net to ONNX with dynamic batch axis."""
+    """Export Cellpose net to ONNX with dynamic batch axis.
+
+    ``in_channels`` is 3 for the segmentation cpsam net and 1 for the
+    Cellpose 3 denoise net (``DenoiseModel(nchan=1)``); both share the same
+    ``(y, style)`` output interface so the rest of the pipeline is identical.
+    """
     # Cast model to export dtype (float32) to avoid mismatch when weights are bf16
     wrapper = _CPNetWrapper(net).to(device=device, dtype=dtype).eval()
-    dummy = torch.randn(batch_size, 3, bsize, bsize, device=device, dtype=dtype)
+    dummy = torch.randn(batch_size, in_channels, bsize, bsize, device=device, dtype=dtype)
 
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     with torch.no_grad():
@@ -279,6 +295,7 @@ def compile_model_trt(
     batch_size: int = 64,
     bsize: int = 256,
     model_name: str = "cpsam",
+    in_channels: int = 3,
 ) -> Any:
     """Build or load a TRT engine and replace ``model.net``.
 
@@ -300,6 +317,9 @@ def compile_model_trt(
         Maximum batch size for the TRT engine (dynamic range [1, batch_size]).
     bsize : int
         Tile size (spatial dimensions are fixed at bsize × bsize).
+    in_channels : int
+        Input channels for the ONNX dummy input (3 for cpsam, 1 for
+        Cellpose 3 denoise). The cache key is disambiguated by ``model_name``.
     """
     try:
         import tensorrt as trt  # noqa: F401
@@ -321,12 +341,12 @@ def compile_model_trt(
         # Build cache path — check both bf16 and fp16 plan files (bf16 may have
         # fallen back to fp16 on a previous run due to unsupported ops)
         engine_dir = cache_dir / _gpu_cache_subdir(device_id)
-        plan_name = _plan_filename(batch_size, bsize, use_bfloat16, model_name)
+        plan_name = _plan_filename(batch_size, bsize, use_bfloat16, model_name, in_channels)
         plan_path = engine_dir / plan_name
 
         # Check for fp16 fallback cache when bf16 was requested
         if not plan_path.exists() and use_bfloat16:
-            fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name)
+            fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name, in_channels)
             if fp16_plan.exists():
                 logger.info(f"bf16 engine not found but fp16 fallback exists — using {fp16_plan}")
                 plan_path = fp16_plan
@@ -334,11 +354,11 @@ def compile_model_trt(
         if plan_path.exists():
             logger.info(f"Loading cached TRT engine: {plan_path}")
         else:
-            with _lock_for_compile(engine_dir, model_name, batch_size, bsize):
+            with _lock_for_compile(engine_dir, model_name, batch_size, bsize, in_channels):
                 # Re-check both precision variants — another thread may have built
                 # one while we were waiting on the lock.
                 if not plan_path.exists() and use_bfloat16:
-                    fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name)
+                    fp16_plan = engine_dir / _plan_filename(batch_size, bsize, False, model_name, in_channels)
                     if fp16_plan.exists():
                         logger.info(f"TRT engine built by another thread (fp16): {fp16_plan}")
                         plan_path = fp16_plan
@@ -350,7 +370,7 @@ def compile_model_trt(
                     onnx_path = engine_dir / plan_name.replace(".plan", ".onnx")
 
                     # Step 1: Export ONNX (use float32 for max compatibility; TRT handles precision)
-                    _export_onnx(model.net, onnx_path, batch_size, bsize, device, torch.float32)
+                    _export_onnx(model.net, onnx_path, batch_size, bsize, device, torch.float32, in_channels)
 
                     # Step 2: Build TRT engine (try bf16, auto-fallback to fp16)
                     build_bf16 = use_bfloat16
@@ -362,7 +382,9 @@ def compile_model_trt(
                                 "TRT bf16 build failed (GPU may lack bf16 ConvTranspose support), retrying with fp16..."
                             )
                             build_bf16 = False
-                            plan_path = engine_dir / _plan_filename(batch_size, bsize, build_bf16, model_name)
+                            plan_path = engine_dir / _plan_filename(
+                                batch_size, bsize, build_bf16, model_name, in_channels
+                            )
                             _build_trt_engine(onnx_path, plan_path, batch_size, bsize, build_bf16)
                         else:
                             raise

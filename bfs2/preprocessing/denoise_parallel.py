@@ -231,6 +231,8 @@ def denoise_all_channels_task(
     cudnn_benchmark: bool = True,
     use_bfloat16: bool = False,
     compile_model: bool = False,
+    use_tensorrt: bool = False,
+    trt_cache_dir: str | None = None,
     tp_stride: int = 1,
     tp_offset: int = 0,
     task_id: str = "all_channels",
@@ -382,6 +384,10 @@ def denoise_all_channels_task(
         base_args.append("--use_bfloat16")
     if compile_model:
         base_args.append("--compile_model")
+    if use_tensorrt:  # pragma: no cover - subprocess CLI assembly, exercised on GPU
+        base_args.append("--use_tensorrt")
+        if trt_cache_dir:
+            base_args.extend(["--trt_cache_dir", str(trt_cache_dir)])
 
     if mode == "constant":
         base_args.extend(["--mode", "constant"])
@@ -974,12 +980,20 @@ def denoise_cp3_parallel(
     cudnn_benchmark = str(params.get("denoise_cudnn_benchmark", "true")).lower() in ("true", "1", "yes")
     use_bfloat16 = str(params.get("denoise_use_bfloat16", "false")).lower() in ("true", "1", "yes")
     compile_model = str(params.get("denoise_compile_model", "false")).lower() in ("true", "1", "yes")
+    use_tensorrt = str(params.get("denoise_use_tensorrt", "false")).lower() in ("true", "1", "yes")
+    # TRT engines are GPU/model-specific, not scene-specific, so cache them above
+    # the per-scene output dir (shared across scenes/files/runs). An explicit
+    # denoise_trt_cache_dir param overrides this default.
+    trt_cache_dir = str(params.get("denoise_trt_cache_dir", "") or "")
+    if use_tensorrt and not trt_cache_dir:  # pragma: no cover - GPU-only TRT default path
+        trt_cache_dir = str(Path(output_dir).parent / "trt_cache")
     logger.info(
         f"[Parallel Denoise] Runtime config pass-through: eval_mode={eval_mode}, "
         f"gpu_workers={threaded_workers}, file_workers={file_workers}, "
         f"gpu_slots_per_device={gpu_slots}, compression={compression}, "
         f"max_inflight={max_inflight or 'auto'}, save_queue_depth={save_queue_depth or 'auto'}, "
-        f"cudnn_benchmark={cudnn_benchmark}, use_bfloat16={use_bfloat16}, compile_model={compile_model}"
+        f"cudnn_benchmark={cudnn_benchmark}, use_bfloat16={use_bfloat16}, compile_model={compile_model}, "
+        f"use_tensorrt={use_tensorrt}" + (f", trt_cache_dir={trt_cache_dir}" if use_tensorrt else "")
     )
 
     # Preserve the user-requested range so a partial completion at the tail
@@ -1026,6 +1040,8 @@ def denoise_cp3_parallel(
         "cudnn_benchmark": cudnn_benchmark,
         "use_bfloat16": use_bfloat16,
         "compile_model": compile_model,
+        "use_tensorrt": use_tensorrt,
+        "trt_cache_dir": trt_cache_dir,
     }
 
     n_gpus = len(gpu_devices) if gpu_devices else 1

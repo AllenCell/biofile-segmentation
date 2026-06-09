@@ -117,6 +117,12 @@ class DenoiseParameters:
     denoise_cudnn_benchmark: bool = True
     denoise_use_bfloat16: bool = False
     denoise_compile_model: bool = False
+    # ONNX→TensorRT engine for the denoise net (cached .plan, built once). Takes
+    # priority over denoise_compile_model and, unlike torch.compile, needs no
+    # Triton — so it is the accelerator that actually works on Windows.
+    denoise_use_tensorrt: bool = False
+    # Optional override for the .plan cache location (default: <preprocessed>/trt_cache).
+    denoise_trt_cache_dir: str = ""
 
 
 # ============================================================================

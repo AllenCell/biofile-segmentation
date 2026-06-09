@@ -25,6 +25,13 @@ psutil>=7.2
 torch==2.12.0
 torchvision==0.27.0
 
+# TensorRT for the optional ONNX→.plan denoise engine (denoise_use_tensorrt).
+# The denoise CP3 runner builds/loads the cached engine here, so tensorrt must
+# live in THIS env (not just the main bfs2 env). Pins match the main env's
+# `tensorrt` extra in pyproject.toml so both envs build identical engines.
+onnx>=1.17
+tensorrt>=10.16.1,<11.1
+
 # Cellpose 3 denoising + BioIO readers
 cellpose>=3.1,<4.0
 bioio>=3.2

@@ -452,6 +452,8 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "denoise_cudnn_benchmark",
         "denoise_use_bfloat16",
         "denoise_compile_model",
+        "denoise_use_tensorrt",
+        "denoise_trt_cache_dir",
         # Denoise per-channel constant rescaling
         "const_ch0_raw_max",
         "const_ch0_out_min",
