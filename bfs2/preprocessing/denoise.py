@@ -595,6 +595,134 @@ def get_scene_indices(scene_sel: str, filepath: str) -> list[int]:
     return [0]
 
 
+def _denoise_source_folders(denoise_input_source: str) -> list[str] | None:
+    """Map a denoise input source selection to the folder names to search.
+
+    Returns the ordered list of base folder names (without crop suffix) to try,
+    or ``None`` if the source is unrecognized.
+    """
+    source_to_folder = {
+        # New specific options (param values)
+        "raw": "Raw",
+        "fixedoffset_corrected": "FixedOffsetCorrected",
+        "br_corrected": "BROffsetCorrected",
+        "fixedoffset_attenuationcorrected": "FixedOffsetCorrected_AttenuationCorrected",
+        "br_attenuationcorrected": "BROffsetCorrected_AttenuationCorrected",
+        "raw_attenuationcorrected": "Raw_AttenuationCorrected",
+        # Legacy display labels (for backward compatibility)
+        "Raw (no preprocessing)": "Raw",
+        "Fixed Offset Corrected": "FixedOffsetCorrected",
+        "BR Offset Corrected": "BROffsetCorrected",
+        "Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
+        "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
+        "BR Offset + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
+        "Raw + Attenuation Corrected": "Raw_AttenuationCorrected",
+    }
+
+    if denoise_input_source in ("auto", "Auto (use preprocessing chain)"):
+        # Auto mode - try folders in order of preference (most processed first)
+        return [
+            # Z-attenuation outputs (new naming convention)
+            "FixedOffsetCorrected_AttenuationCorrected",
+            "BROffsetCorrected_AttenuationCorrected",
+            "Raw_AttenuationCorrected",
+            # Legacy z-attenuation naming
+            "AttenuationCorrected",
+            # Black reference outputs
+            "FixedOffsetCorrected",
+            "BROffsetCorrected",
+            # Raw
+            "Raw",
+        ]
+    if denoise_input_source in source_to_folder:
+        return [source_to_folder[denoise_input_source]]
+    return None
+
+
+def _denoise_filename_stem(raw_filepath: str) -> str:
+    """Return the raw filename with its known image extension stripped.
+
+    Strips only recognized image extensions (e.g. ``.nd2``, ``.ome.zarr``);
+    inner dots (such as decimal stage coordinates ``25.23_40.6``) are preserved
+    so the stem matches the scene folders written by earlier stages.
+    """
+    filename_stem = Path(raw_filepath).name
+    for ext in [".ome.zarr", ".zarr", ".ome.tiff", ".ome.tif", ".nd2", ".czi"]:
+        if filename_stem.lower().endswith(ext):
+            return filename_stem[: -len(ext)]
+    return filename_stem
+
+
+def _denoise_crop_suffix(params: dict[str, Any]) -> str:
+    """Resolve the crop suffix ('_Crop' or '') for preprocessed folder names."""
+    try:
+        from .crop import get_crop_suffix
+
+        return get_crop_suffix(params)
+    except ImportError:
+        return "_Crop" if str(params.get("crop_enabled", "")).lower() in ("true", "1", "yes") else ""
+
+
+def discover_preprocessed_scene_indices(
+    raw_filepath: str, project_root: Path, denoise_input_source: str, params: dict[str, Any]
+) -> list[int]:
+    """Return scene indices that have an existing preprocessed input folder.
+
+    Scans the preprocessed source directories for ``{stem}_S<n>`` folders that
+    contain TIFFs so the denoise loop can reconcile against what actually exists
+    on disk, rather than trusting only the raw file's scene-count metadata.
+    Raw metadata can under-report the scene count, which silently truncates
+    high-numbered scenes from ``range(scene_count)``; this lets the batch
+    recover them. Returns a sorted list of 0-based scene indices (empty if none
+    found). Scans every candidate source folder (a scene may live only in a
+    lower-priority folder) and treats an unreadable folder as empty so this
+    additive step never aborts the run.
+    """
+    folders = _denoise_source_folders(denoise_input_source)
+    if not folders:
+        return []
+
+    crop_suffix = _denoise_crop_suffix(params)
+    stem = _denoise_filename_stem(raw_filepath)
+    scene_re = re.compile(rf"^{re.escape(stem)}_S(\d+)$")
+
+    found: set[int] = set()
+    for folder_name in folders:
+        base_dir = project_root / f"{folder_name}{crop_suffix}"
+        if not base_dir.is_dir():
+            continue
+        try:
+            children = list(base_dir.iterdir())
+        except OSError as exc:
+            logger.warning("[denoise] Could not scan %s for scenes: %s", base_dir, exc)
+            continue
+        for child in children:
+            if not child.is_dir():
+                continue
+            m = scene_re.match(child.name)
+            if m and (list(child.glob("*.tif")) or list(child.glob("*.tiff"))):
+                found.add(int(m.group(1)))
+    return sorted(found)
+
+
+def summarize_missing_scenes(scene_outcomes: list[tuple[str, int, str, str]]) -> str:
+    """Build a summary of scenes that produced no denoised output.
+
+    ``scene_outcomes`` is a list of ``(filepath, scene_idx, status, reason)``.
+    Returns a multi-line warning string listing every scene whose status is not
+    ``"success"``, or ``""`` when every scene succeeded.
+    """
+    missing = [entry for entry in scene_outcomes if entry[2] != "success"]
+    if not missing:
+        return ""
+
+    lines = [f"[Batch Denoise] WARNING: {len(missing)} scene(s) produced no denoised output:"]
+    for filepath, scene_idx, status, reason in missing:
+        detail = f" ({reason})" if reason else ""
+        lines.append(f"  - {Path(filepath).name} scene S{scene_idx}: {status}{detail}")
+    return "\n".join(lines)
+
+
 def resolve_denoise_input_path(
     raw_filepath: str, project_root: Path, denoise_input_source: str, scene_idx: int, params: dict[str, Any]
 ) -> Path | None:
@@ -622,62 +750,16 @@ def resolve_denoise_input_path(
     """
 
     # Get crop suffix from params
-    try:
-        from .crop import get_crop_suffix
+    crop_suffix = _denoise_crop_suffix(params)
 
-        crop_suffix = get_crop_suffix(params)
-    except ImportError:
-        crop_suffix = "_Crop" if params.get("crop_enabled", "").lower() in ("true", "1", "yes") else ""
-
-    # Map input source selection to specific folder name
-    source_to_folder = {
-        # New specific options (param values)
-        "raw": "Raw",
-        "fixedoffset_corrected": "FixedOffsetCorrected",
-        "br_corrected": "BROffsetCorrected",
-        "fixedoffset_attenuationcorrected": "FixedOffsetCorrected_AttenuationCorrected",
-        "br_attenuationcorrected": "BROffsetCorrected_AttenuationCorrected",
-        "raw_attenuationcorrected": "Raw_AttenuationCorrected",
-        # Legacy display labels (for backward compatibility)
-        "Raw (no preprocessing)": "Raw",
-        "Fixed Offset Corrected": "FixedOffsetCorrected",
-        "BR Offset Corrected": "BROffsetCorrected",
-        "Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
-        "Fixed Offset + Attenuation Corrected": "FixedOffsetCorrected_AttenuationCorrected",
-        "BR Offset + Attenuation Corrected": "BROffsetCorrected_AttenuationCorrected",
-        "Raw + Attenuation Corrected": "Raw_AttenuationCorrected",
-    }
-
-    # Determine folder name
-    if denoise_input_source in ("auto", "Auto (use preprocessing chain)"):
-        # Auto mode - try folders in order of preference (most processed first)
-        folders_to_try = [
-            # Z-attenuation outputs (new naming convention)
-            "FixedOffsetCorrected_AttenuationCorrected",
-            "BROffsetCorrected_AttenuationCorrected",
-            "Raw_AttenuationCorrected",
-            # Legacy z-attenuation naming
-            "AttenuationCorrected",
-            # Black reference outputs
-            "FixedOffsetCorrected",
-            "BROffsetCorrected",
-            # Raw
-            "Raw",
-        ]
-    elif denoise_input_source in source_to_folder:
-        folders_to_try = [source_to_folder[denoise_input_source]]
-    else:
+    # Determine folder name(s) to search for this input source
+    folders_to_try = _denoise_source_folders(denoise_input_source)
+    if folders_to_try is None:
         logger.warning(f"Unknown denoise_input_source: {denoise_input_source}")
         return None
 
-    # Extract filename stem from raw path
-    raw_path = Path(raw_filepath)
-    filename_stem = raw_path.name
-    # Strip common extensions
-    for ext in [".ome.zarr", ".zarr", ".ome.tiff", ".ome.tif", ".nd2", ".czi"]:
-        if filename_stem.lower().endswith(ext):
-            filename_stem = filename_stem[: -len(ext)]
-            break
+    # Extract filename stem from raw path (preserves inner dots / decimal coords)
+    filename_stem = _denoise_filename_stem(raw_filepath)
 
     # Search for preprocessed directory
     for folder_name in folders_to_try:
@@ -1296,11 +1378,17 @@ def denoise_batch_from_csv(
         output_callback(f"[Batch Denoise] Using {batch_workers} parallel workers")
 
     # Helper function to process a single file
-    def _process_single_file(idx: int, row) -> tuple[int, str, bool, str, str | None]:
+    def _process_single_file(idx: int, row) -> tuple[int, str, bool, str, str | None, list[tuple[int, str, str]]]:
         """
-        Process a single file. Returns (idx, filepath, success, message, output_dir).
+        Process a single file.
+
+        Returns ``(idx, filepath, success, message, output_dir, scene_outcomes)``
+        where ``scene_outcomes`` is a list of ``(scene_idx, status, reason)`` for
+        every scene attempted (status is ``"success"``, ``"missing_input"`` or
+        ``"failed"``).
         """
         filepath = row.path
+        scene_outcomes: list[tuple[int, str, str]] = []
 
         # Create per-file params by copying global params
         file_params = params.copy()
@@ -1336,6 +1424,36 @@ def denoise_batch_from_csv(
         # Get scene indices from CSV or file metadata
         scene_indices = get_scene_indices(file_scene_sel, filepath)
 
+        # Get denoise input source from params
+        denoise_input_source = file_params.get("denoise_input_source", "Auto (use preprocessing chain)")
+
+        # Reconcile an "all" selection against the scenes that actually exist on
+        # disk. Raw metadata can under-report the scene count, which silently
+        # truncates high-numbered scenes from range(scene_count); merging in the
+        # discovered folders recovers them (only ever adds scenes, never removes).
+        is_all_scenes = not file_scene_sel or str(file_scene_sel).strip().lower() == "all"
+        if is_all_scenes:
+            discovered = discover_preprocessed_scene_indices(
+                filepath, output_base_dir.parent, denoise_input_source, file_params
+            )
+            merged = sorted(set(scene_indices) | set(discovered))
+            if merged != sorted(scene_indices):
+                extra = sorted(set(merged) - set(scene_indices))
+                logger.warning(
+                    "Scene reconciliation for %s: metadata reported %s but found preprocessed "
+                    "input for %s on disk; adding %s",
+                    Path(filepath).name,
+                    sorted(scene_indices),
+                    discovered,
+                    extra,
+                )
+                if output_callback:
+                    output_callback(
+                        f"  [reconcile] Metadata reported scenes {sorted(scene_indices)}; "
+                        f"found input for {discovered} on disk -> adding {extra}"
+                    )
+                scene_indices = merged
+
         if progress_callback:
             progress_callback(idx, total_files, filepath)
 
@@ -1350,9 +1468,6 @@ def denoise_batch_from_csv(
             all_success = True
             last_output_dir = None
             failed_scenes = []
-
-            # Get denoise input source from params
-            denoise_input_source = file_params.get("denoise_input_source", "Auto (use preprocessing chain)")
 
             if output_callback:
                 output_callback(f"  Denoise input source: {denoise_input_source}")
@@ -1380,6 +1495,7 @@ def denoise_batch_from_csv(
                         )
                     all_success = False
                     failed_scenes.append(scene_idx)
+                    scene_outcomes.append((scene_idx, "missing_input", "no preprocessed input found"))
                     continue
 
                 if output_callback:
@@ -1411,9 +1527,11 @@ def denoise_batch_from_csv(
                     if output_callback:
                         output_callback(f"  [OK] Scene {scene_idx} success")
                     last_output_dir = str(denoised_dir)
+                    scene_outcomes.append((scene_idx, "success", ""))
                 else:
                     all_success = False
                     failed_scenes.append(scene_idx)
+                    scene_outcomes.append((scene_idx, "failed", f"exit code {exit_code}"))
                     if output_callback:
                         output_callback(f"  [X] Scene {scene_idx} failed (exit code {exit_code})")
 
@@ -1421,17 +1539,20 @@ def denoise_batch_from_csv(
             if all_success:
                 if output_callback:
                     output_callback(f"  [OK] All {len(scene_indices)} scene(s) completed successfully: {filepath}")
-                return (idx, filepath, True, "success", last_output_dir)
+                return (idx, filepath, True, "success", last_output_dir, scene_outcomes)
             else:
                 msg = f"Failed scenes: {failed_scenes}"
                 if output_callback:
                     output_callback(f"  [X] {msg}: {filepath}")
-                return (idx, filepath, False, msg, last_output_dir)
+                return (idx, filepath, False, msg, last_output_dir, scene_outcomes)
 
         except Exception as e:
             if output_callback:
                 output_callback(f"  [X] Error: {e}")
-            return (idx, filepath, False, str(e), None)
+            return (idx, filepath, False, str(e), None, scene_outcomes)
+
+    # Track per-scene outcomes across all files for an end-of-run reconciliation
+    all_scene_outcomes: list[tuple[str, int, str, str]] = []
 
     # Process files (parallel or sequential based on batch_workers)
     if batch_workers > 1:
@@ -1445,7 +1566,8 @@ def denoise_batch_from_csv(
 
             # Collect results as they complete
             for future in as_completed(futures):
-                idx, filepath, success, message, output_dir = future.result()
+                idx, filepath, success, message, output_dir, scene_outcomes = future.result()
+                all_scene_outcomes.extend((filepath, s, st, r) for s, st, r in scene_outcomes)
 
                 if success:
                     logger_obj.add_record(filepath=filepath, status="success", step="denoise", output_dir=output_dir)
@@ -1454,7 +1576,8 @@ def denoise_batch_from_csv(
     else:
         # Sequential processing (original behavior when batch_workers=1)
         for idx, row in enumerate(valid_paths.itertuples(), start=1):
-            idx, filepath, success, message, output_dir = _process_single_file(idx, row)
+            idx, filepath, success, message, output_dir, scene_outcomes = _process_single_file(idx, row)
+            all_scene_outcomes.extend((filepath, s, st, r) for s, st, r in scene_outcomes)
 
             if success:
                 logger_obj.add_record(filepath=filepath, status="success", step="denoise", output_dir=output_dir)
@@ -1463,6 +1586,14 @@ def denoise_batch_from_csv(
 
     # Save batch processing log
     logger_obj.save_to_csv()
+
+    # Loudly surface any scene that produced no denoised output so partial
+    # results don't slip through unnoticed.
+    missing_summary = summarize_missing_scenes(all_scene_outcomes)
+    if missing_summary:
+        logger.warning(missing_summary)
+        if output_callback:
+            output_callback(f"\n{missing_summary}")
 
     if output_callback:
         output_callback(f"\n{logger_obj.get_summary()}")
