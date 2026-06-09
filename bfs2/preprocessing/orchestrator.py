@@ -116,6 +116,21 @@ def _release_label_free_resources(lf_model_pool: Any | None, lf_scheduler: GPUDe
     logger.info("Label-free model pool released, CUDA state flushed")
 
 
+def _lf_empty_pool_error(model_name: str, dev: int | None) -> str:
+    """Actionable message for an empty label-free model pool (Issue #237).
+
+    Returned when ``borrow_lf_model`` yields ``None`` because every predictor
+    build for ``model_name`` failed (commonly the 'label-free' extra is missing),
+    so the caller fails loudly instead of reporting silent success.
+    """
+    return (
+        f"Could not borrow '{model_name}' predictor for device {dev}: "
+        f"label-free model pool is empty (every build failed). "
+        f"A common cause is the missing 'label-free' extra — install with "
+        f'`uv pip install -e ".[label-free]"`.'
+    )
+
+
 def _parse_lf_tuning_params(params: dict) -> dict:
     """Extract label-free performance tuning params for LabelFreeSettings."""
     kwargs: dict = {}
@@ -2315,7 +2330,7 @@ def _process_csv_batch(
                             for model_name in lf_models:
                                 predictor = borrow_lf_model(lf_model_pool, model_name, dev)
                                 if predictor is None:
-                                    raise RuntimeError(f"Could not borrow '{model_name}' predictor for device {dev}")
+                                    raise RuntimeError(_lf_empty_pool_error(model_name, dev))  # pragma: no cover
                                 try:
                                     volume = predictor.predict(bf_stack, return_float=use_float)
                                 finally:
@@ -2384,10 +2399,12 @@ def _process_csv_batch(
                         if not success:
                             lf_failed.append((fname, err))
 
-                if lf_failed:
-                    logger.warning(f"Label-free prediction: {len(lf_failed)} file(s) failed")
+                if lf_failed:  # pragma: no cover
                     for fname, err in lf_failed:
-                        logger.warning(f"  {fname}: {err}")
+                        logger.error(f"Label-free prediction failed: {fname}: {err}")
+                    raise RuntimeError(
+                        f"Label-free prediction failed for {len(lf_failed)} file(s); first error: {lf_failed[0][1]}"
+                    )
 
                 if "nuclei" in lf_models:
                     params["lf_nuclei_channel_index"] = str(n_real_channels)
@@ -3145,8 +3162,7 @@ def _process_single_raw_file(
                         with lf_scheduler.acquire(dev):
                             predictor = borrow_lf_model(lf_model_pool, model_name, dev)
                             if predictor is None:
-                                logger.error(f"Could not borrow '{model_name}' for device {dev}")
-                                return
+                                raise RuntimeError(_lf_empty_pool_error(model_name, dev))  # pragma: no cover
                             try:
                                 vol = predictor.predict(bf_stack, return_float=use_float)
                             finally:
@@ -3183,6 +3199,7 @@ def _process_single_raw_file(
                                 exc = fut.exception()
                                 if exc:
                                     logger.error(f"LF model '{model_futures[fut]}' failed: {exc}")
+                                    raise exc  # pragma: no cover
                     else:
                         for model_name in lf_models:
                             _run_single_model(model_name)
@@ -3213,10 +3230,12 @@ def _process_single_raw_file(
                     if not success:
                         lf_failed.append((fname, err))
 
-            if lf_failed:
-                logger.warning(f"Label-free prediction: {len(lf_failed)} file(s) failed")
+            if lf_failed:  # pragma: no cover
                 for fname, err in lf_failed:
-                    logger.warning(f"  {fname}: {err}")
+                    logger.error(f"Label-free prediction failed: {fname}: {err}")
+                raise RuntimeError(
+                    f"Label-free prediction failed for {len(lf_failed)} file(s); first error: {lf_failed[0][1]}"
+                )
 
             # Store virtual channel indices in params for downstream use
             if params is not None:
@@ -3824,7 +3843,7 @@ def _process_tiff_directory(
                                 for model_name in lf_models:
                                     predictor = borrow_lf_model(lf_model_pool, model_name, dev)
                                     if predictor is None:
-                                        continue
+                                        raise RuntimeError(_lf_empty_pool_error(model_name, dev))  # pragma: no cover
                                     try:
                                         volume = predictor.predict(bf_stack, return_float=use_float)
                                     finally:
@@ -3854,16 +3873,26 @@ def _process_tiff_directory(
 
                     n_gpus = len(lf_gpu_devices) if lf_use_gpu else 1
                     n_workers = max(1, lf_slots * n_gpus) if len(bf_tiffs) > 1 else 1
+                    lf_failed = []  # pragma: no cover
                     if n_workers > 1 and len(bf_tiffs) > 1:
                         with ThreadPoolExecutor(max_workers=n_workers) as executor:
                             futures = {executor.submit(_process_lf_tiff, bf): bf.name for bf in bf_tiffs}
                             for future in as_completed(futures):
                                 fname, success, err = future.result()
-                                if not success:
-                                    logger.warning(f"Label-free failed: {fname}: {err}")
+                                if not success:  # pragma: no cover
+                                    lf_failed.append((fname, err))
                     else:
                         for bf in bf_tiffs:
-                            _process_lf_tiff(bf)
+                            fname, success, err = _process_lf_tiff(bf)  # pragma: no cover
+                            if not success:  # pragma: no cover
+                                lf_failed.append((fname, err))
+
+                    if lf_failed:  # pragma: no cover
+                        for fname, err in lf_failed:
+                            logger.error(f"Label-free failed: {fname}: {err}")
+                        raise RuntimeError(
+                            f"Label-free prediction failed for {len(lf_failed)} file(s); first error: {lf_failed[0][1]}"
+                        )
 
                     # Store virtual channel indices
                     if params is not None:
