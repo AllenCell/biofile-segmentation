@@ -32,7 +32,7 @@ aioitertools==0.13.0
     # via aiobotocore
 aiosignal==1.4.0
     # via aiohttp
-altair==6.1.0
+altair==6.2.1
     # via streamlit
 annotated-doc==0.0.4
     # via
@@ -251,7 +251,7 @@ ipykernel==6.31.0
     # via
     #   napari-console
     #   qtconsole
-ipython==9.14.0
+ipython==9.14.1
     # via
     #   ipykernel
     #   napari-console
@@ -283,7 +283,7 @@ jsonschema==4.26.0
     #   napari
 jsonschema-specifications==2025.9.1
     # via jsonschema
-jupyter-client==8.8.0
+jupyter-client==8.9.0
     # via
     #   ipykernel
     #   qtconsole
@@ -369,7 +369,7 @@ napari-plugin-manager==0.1.11
     # via napari
 napari-svg==0.2.1
     # via napari
-narwhals==2.22.0
+narwhals==2.22.1
     # via
     #   altair
     #   scikit-learn
@@ -822,7 +822,7 @@ tornado==6.5.6
     #   distributed
     #   ipykernel
     #   jupyter-client
-tqdm==4.67.3
+tqdm==4.68.1
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
@@ -848,6 +848,7 @@ typing-extensions==4.15.0
     #   fastapi
     #   flexcache
     #   flexparser
+    #   jupyter-client
     #   magicgui
     #   napari
     #   napari-metadata
@@ -890,7 +891,7 @@ vispy==0.16.2
     #   napari-svg
 watchdog==6.0.0
     # via streamlit
-wcwidth==0.7.0
+wcwidth==0.8.0
     # via prompt-toolkit
 webencodings==0.5.1
     # via tinycss2

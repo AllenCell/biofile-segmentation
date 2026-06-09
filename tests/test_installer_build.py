@@ -1992,3 +1992,102 @@ class TestPreinstallFreethreaded:
         ):
             installer._preinstall_freethreaded(tmp_path, tmp_path)  # must not raise
         assert any("non-fatal" in str(c) for c in installer.log.call_args_list)
+
+
+@pytest.mark.unit
+class TestFindBundledPrebuiltWheel:
+    """Test BFS2Installer._find_bundled_prebuilt_wheel bundle lookup."""
+
+    def test_find_bundled_prebuilt_wheel_returns_none_when_not_frozen(self):
+        """Running from the repo (no _MEIPASS) returns None."""
+        installer = _make_installer()
+        with patch.object(inst_mod.sys, "_MEIPASS", None, create=True):
+            assert installer._find_bundled_prebuilt_wheel("mahotas-1.4.18-cp313-cp313-win_amd64.whl") is None
+
+    def test_find_bundled_prebuilt_wheel_finds_bundled_file(self, tmp_path):
+        """A bundled wheel under _MEIPASS/bundled_wheels is returned."""
+        installer = _make_installer()
+        wheel_dir = tmp_path / "bundled_wheels"
+        wheel_dir.mkdir()
+        name = "mahotas-1.4.18-cp313-cp313-win_amd64.whl"
+        (wheel_dir / name).write_bytes(b"wheel")
+        with patch.object(inst_mod.sys, "_MEIPASS", str(tmp_path), create=True):
+            found = installer._find_bundled_prebuilt_wheel(name)
+        assert found is not None
+        assert found.name == name
+
+    def test_find_bundled_prebuilt_wheel_missing_file_returns_none(self, tmp_path):
+        """A frozen install without the requested wheel returns None."""
+        installer = _make_installer()
+        (tmp_path / "bundled_wheels").mkdir()
+        with patch.object(inst_mod.sys, "_MEIPASS", str(tmp_path), create=True):
+            assert installer._find_bundled_prebuilt_wheel("mahotas-1.4.18-cp313-cp313-win_amd64.whl") is None
+
+
+@pytest.mark.unit
+class TestPreinstallMahotas:
+    """Test the mahotas prebuilt-wheel pre-install path."""
+
+    def test_preinstall_mahotas_skips_on_non_windows(self, tmp_path):
+        """Linux/macOS get upstream wheels or ship a compiler — skip entirely."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)
+        assert not any("mahotas" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_mahotas_prefers_bundled_wheel(self, tmp_path):
+        """A bundled wheel is installed directly — no network download attempted."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        bundled = tmp_path / "mahotas-1.4.18-cp313-cp313-win_amd64.whl"
+        bundled.write_bytes(b"wheel")
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=bundled),
+            patch.object(inst_mod.urllib.request, "urlopen") as mock_urlopen,
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)
+
+        mock_urlopen.assert_not_called()
+        assert mock_run.call_count == 1
+        assert str(bundled) == mock_run.call_args.args[0][-1]
+        assert any("bundled mahotas wheel" in str(c) for c in installer.log.call_args_list)
+
+    def test_preinstall_mahotas_download_failure_is_non_fatal(self, tmp_path):
+        """With no bundled wheel and an unreachable host, log and fall through (no raise)."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=None),
+            patch.object(inst_mod, "MAHOTAS_SHA256", {"cp313": {"win_amd64": "a" * 64}}),
+            patch.object(
+                inst_mod.urllib.request,
+                "urlopen",
+                side_effect=inst_mod.urllib.error.URLError("HTTP Error 404: Not Found"),
+            ),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            installer._preinstall_mahotas(tmp_path, tmp_path)  # must not raise
+
+        mock_run.assert_not_called()
+        assert any("download failed" in str(c) for c in installer.log.call_args_list)
