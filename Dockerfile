@@ -93,9 +93,17 @@ RUN uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
 # Create Cellpose 3 environment for denoising (separate venv because CP3 and
 # CP4 are incompatible — different Python API, different dependency pins).
 # Same --python discipline as above.
+# `packaging` is required by cellpose's denoise import — uv does not pull it in
+# transitively here, and without it `from cellpose import denoise` fails with
+# "No module named 'packaging'", silently disabling ALL denoising in the
+# container. The verify step below imports denoise so a future regression fails
+# the build instead of surfacing only at runtime.
 RUN uv venv .venv-cp3 --python ${PYTHON_VERSION} --relocatable && \
-    uv pip install --no-cache --python /app/.venv-cp3/bin/python "cellpose>=3.0,<4.0" numpy scipy && \
-    /app/.venv-cp3/bin/python -c "import cellpose; assert cellpose.version.startswith('3'), f'FATAL: cp3 venv got cellpose {cellpose.version}, expected 3.x'; print(f'[OK] cp3 venv: cellpose {cellpose.version}')"
+    uv pip install --no-cache --python /app/.venv-cp3/bin/python \
+        --extra-index-url https://download.pytorch.org/whl/cu132 \
+        --index-strategy unsafe-best-match \
+        "cellpose>=3.0,<4.0" numpy scipy packaging && \
+    /app/.venv-cp3/bin/python -c "import cellpose; from cellpose import denoise; assert cellpose.version.startswith('3'), f'FATAL: cp3 venv got cellpose {cellpose.version}, expected 3.x'; print(f'[OK] cp3 venv: cellpose {cellpose.version} (+denoise import)')"
 
 # Aggressive cleanup of both venvs before the multi-stage COPY.
 #
