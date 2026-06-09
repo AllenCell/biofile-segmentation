@@ -371,6 +371,14 @@ def run_nellie_segmentation(
         tifffile.imwrite(win_safe_path(organelle_path), organelle_labels, metadata={"axes": organelle_axes})
         tifffile.imwrite(win_safe_path(branch_path), branch_labels, metadata={"axes": branch_axes})
 
+        # Unified structure-mask output following the BFS segmentation convention
+        # (co-located with nuclei/cell masks, measured per compartment by features).
+        # Contains the selected label level's instance labels.
+        nellie_masks_path = output_dir / f"{stem}_nellie_masks.tif"
+        selected_labels = organelle_labels if label_level == "organelle" else branch_labels
+        selected_axes = organelle_axes if label_level == "organelle" else branch_axes
+        tifffile.imwrite(win_safe_path(nellie_masks_path), selected_labels, metadata={"axes": selected_axes})
+
         if staged_input_path is not None:
             try:
                 staged_input_path.unlink(missing_ok=True)
@@ -387,6 +395,7 @@ def run_nellie_segmentation(
     paths = {
         "organelle": organelle_path,
         "branch": branch_path,
+        "masks": nellie_masks_path,
     }
     paths["selected"] = paths[label_level]
     return paths

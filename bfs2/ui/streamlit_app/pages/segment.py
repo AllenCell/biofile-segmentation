@@ -1757,6 +1757,19 @@ def render_structure_segmentation_settings(params: dict):
     if not sm.get("seg_structure_enable"):
         return
 
+    sm.selectbox(
+        "Structure Segmentation Model",
+        "seg_structure_model",
+        options=["nellie", "megaseg"],
+        default="nellie",
+        help=(
+            "nellie: Frangi multi-scale organelle/branch segmentation. "
+            "megaseg: CytoDL semantic structure segmentation — saves a binary structure "
+            "mask under a synthetic channel index (after real + label-free channels), "
+            "which the features step measures within each cell and nucleus."
+        ),
+    )
+
     # Input source selection
     input_sources = [
         "Raw (no preprocessing)",
@@ -1781,49 +1794,111 @@ def render_structure_segmentation_settings(params: dict):
         help="Select which preprocessed images to use for structure segmentation",
     )
 
-    channel_options: list[int] = []
-    channel_labels: dict[int, str] = {}
-    try:
-        n_real_channels = int(get_param(params, "channel_count", 1))
-    except (TypeError, ValueError):
-        n_real_channels = 1
+    from bfs2.segmentation.structure_segmentation import channel_name_maps, parse_structure_channels
 
-    for idx in range(max(0, n_real_channels)):
-        ch_name = get_param(params, f"ch{idx}_name", f"C{idx}") or f"C{idx}"
-        channel_options.append(idx)
-        channel_labels[idx] = f"{idx}: {ch_name}"
+    idx_to_name, _ = channel_name_maps(params)
+    channel_options = sorted(idx_to_name) or [0]
+    for c in channel_options:
+        idx_to_name.setdefault(c, f"C{c}")
 
-    for raw_idx, fallback_name in (
-        (get_param(params, "lf_nuclei_channel_index", None), "LF Nuclei"),
-        (get_param(params, "lf_cell_channel_index", None), "LF Cell"),
-    ):
-        if raw_idx in (None, ""):
-            continue
-        try:
-            idx = int(raw_idx)
-        except (TypeError, ValueError):
-            continue
-        if idx not in channel_options:
-            channel_options.append(idx)
-        channel_labels[idx] = channel_labels.get(idx, f"{idx}: {fallback_name}")
+    # Multiselect displays channel NAMES. Disambiguate any duplicate names with a
+    # "(C<idx>)" suffix so each option is unique and resolvable back to an index.
+    _seen: dict[str, int] = {}
+    name_by_idx: dict[int, str] = {}
+    for c in channel_options:
+        nm = idx_to_name[c]
+        if nm in _seen:
+            nm = f"{nm} (C{c})"
+        _seen[idx_to_name[c]] = c
+        name_by_idx[c] = nm
+    name_options = [name_by_idx[c] for c in channel_options]
 
-    channel_options = sorted(set(channel_options)) or [0]
-    current_structure_channel = get_param(params, "seg_structure_channel_index", channel_options[0])
-    try:
-        current_structure_channel = int(current_structure_channel)
-    except (TypeError, ValueError):
-        current_structure_channel = channel_options[0]
-    if current_structure_channel not in channel_options:
-        current_structure_channel = channel_options[0]
+    current_channels = [c for c in parse_structure_channels(params) if c in channel_options]
+    if not current_channels:
+        current_channels = [channel_options[0]]
+    current_names = [name_by_idx[c] for c in current_channels]
 
-    sm.selectbox(
-        "Structure Channel",
-        "seg_structure_channel_index",
-        options=channel_options,
-        format_func=lambda idx: channel_labels.get(idx, f"{idx}: C{idx}"),
-        default=current_structure_channel,
-        help="Only this channel is used for Nellie structure segmentation.",
+    sm.multiselect(
+        "Structure Channels",
+        "seg_structure_channels",
+        options=name_options,
+        default=current_names,
+        help="Select one or more FL channels by name — one structure mask is produced per channel.",
     )
+
+    # ---- MegaSeg-specific settings (alternative engine) ----
+    if (sm.get("seg_structure_model") or "nellie") == "megaseg":
+        with st.expander("MegaSeg Settings", expanded=True):
+            sm.text_input(
+                "MegaSeg Model Path",
+                "megaseg_model_path",
+                default="models/megaseg",
+                help="Directory containing the MegaSeg CytoDL checkpoint (last.ckpt) or a direct .ckpt path.",
+            )
+            sm.number_input(
+                "Structure Probability Threshold",
+                "megaseg_threshold",
+                default=0.5,
+                min_value=0.0,
+                max_value=1.0,
+                step=0.05,
+                format="%.2f",
+                help="Sigmoid probability cutoff for the binary structure mask.",
+            )
+            sm.selectbox(
+                "MegaSeg Device",
+                "seg_nellie_device",
+                options=["auto", "cpu", "gpu"],
+                default="auto",
+                help="Execution device for MegaSeg inference (shares the structure-segmentation device setting).",
+            )
+            sm.number_input(
+                "Sliding Window Overlap",
+                "megaseg_overlap",
+                default=0.25,
+                min_value=0.0,
+                max_value=0.5,
+                step=0.05,
+                format="%.2f",
+                help="Overlap ratio between inference tiles (higher = smoother but slower).",
+            )
+            sm.number_input(
+                "Sliding Window Batch Size",
+                "megaseg_sw_batch_size",
+                default=1,
+                min_value=1,
+                max_value=16,
+                step=1,
+                help="Number of tiles processed per forward pass.",
+            )
+            sm.text_input(
+                "ROI Size Override (Z,Y,X)",
+                "megaseg_roi_size",
+                default="",
+                help="Optional patch size override, e.g. '32,128,128'. Blank uses the checkpoint value.",
+            )
+        try:
+            _n_real = int(get_param(params, "channel_count", 1))
+        except (TypeError, ValueError):
+            _n_real = 1
+        st.info(
+            "MegaSeg produces a binary structure mask saved to the segmentation mask folder "
+            f"under a synthetic channel index (after the {_n_real} real channel(s), and after any "
+            "label-free virtual channels). The features step measures this structure mask within "
+            "each cell and nucleus compartment."
+        )
+        if st.button("Run Structure Segmentation", key="run_structure_seg", type="primary"):
+            from bfs2.utils.stop_flag import clear_stop
+
+            from ..params import batch_update_params
+            from ..widget_collectors import collect_segment_widgets
+
+            _project_root = Path(get_state("project_root", "project"))
+            widget_values = collect_segment_widgets()
+            batch_update_params(widget_values, save=True, backup=True)
+            clear_stop(_project_root)
+            run_structure_segmentation_action(params)
+        return
 
     label_levels = ["organelle", "branch"]
     sm.selectbox(
@@ -2046,29 +2121,31 @@ def render_structure_segmentation_settings(params: dict):
 
 
 def run_structure_segmentation_action(params: dict):
-    """Run ONLY Nellie structure segmentation (skip Cellpose).
+    """Run ONLY structure segmentation (Nellie / MegaSeg), skipping Cellpose.
 
-    Handles both single-file layout (project_root/preprocessed/...) and
-    batch layout (project_root/{file_stem}/preprocessed/...).
+    Multi-channel, co-located with the existing nuclei/cell masks, and (for
+    MegaSeg) round-robin across all selected GPUs.
     """
-    from bfs2.segmentation.nellie_wrapper import run_nellie_segmentation
+    from bfs2.segmentation.structure_segmentation import (
+        parse_structure_channels,
+        run_structure_segmentation_batch,
+    )
+    from bfs2.utils.gpu_scheduler import resolve_gpu_devices
 
     params = get_params()
     project_root = Path(get_state("project_root", "project"))
-    (project_root / "segmented" / "structure").mkdir(parents=True, exist_ok=True)
-    label_level = get_param(params, "seg_nellie_label_level", "organelle")
-    try:
-        structure_channel_idx = int(get_param(params, "seg_structure_channel_index", 0))
-    except (TypeError, ValueError):
-        structure_channel_idx = 0
-    structure_channel_pattern = f"_C{structure_channel_idx}_"
+    structure_model = (get_param(params, "seg_structure_model", "nellie") or "nellie").strip().lower()
+    channels = parse_structure_channels(params)
+    if not channels:
+        st.error("No structure channels selected. Choose one or more FL channels in the Structure tab.")
+        return
 
     # Resolve structure input folder name
     structure_source = get_param(params, "seg_structure_input_source", "Raw (no preprocessing)")
     folder_map = {
         "Raw (no preprocessing)": "Raw",
         "Raw Denoised": "Raw_Denoised",
-        "Label Free": "LabelFree",  # legacy: older CSVs may use space variant
+        "Label Free": "LabelFree",
         "Label-Free": "LabelFree",
         "Fixed Offset Corrected": "FixedOffsetCorrected",
         "Fixed Offset Corrected Denoised": "FixedOffsetCorrected_Denoised",
@@ -2076,27 +2153,18 @@ def run_structure_segmentation_action(params: dict):
         "Black Ref Subtracted Denoised": "BROffsetCorrected_Denoised",
     }
     structure_folder = folder_map.get(structure_source, "Raw")
-
     crop_enabled = str(get_param(params, "crop_enabled", "false")).lower() == "true"
-    seg_use_cropped = str(get_param(params, "seg_use_cropped", "false")).lower() == "true"
-    use_cropped = seg_use_cropped or crop_enabled
-
+    use_cropped = str(get_param(params, "seg_use_cropped", "false")).lower() == "true" or crop_enabled
     folder_name = f"{structure_folder}_Crop" if use_cropped else structure_folder
 
-    # Collect all input directories — handles both single-file and batch layouts.
-    # Single-file: project_root/preprocessed/{folder_name}/
-    # Batch: project_root/{file_stem}/preprocessed/{folder_name}/
-    input_dirs: list[tuple[Path, Path]] = []  # (input_dir, output_dir)
-
-    # Try single-file layout first
+    # Collect structure input roots (single-file and batch layouts) + project roots.
+    input_roots: list[tuple[Path, Path]] = []  # (structure_input_root, project_root)
     single_dir = project_root / "preprocessed" / folder_name
     if not single_dir.exists() and use_cropped:
         single_dir = project_root / "preprocessed" / structure_folder
     if single_dir.exists():
-        out_dir = project_root / "segmented" / "structure"
-        input_dirs.append((single_dir, out_dir))
+        input_roots.append((single_dir, project_root))
     else:
-        # Batch layout: scan per-file subdirectories
         for file_dir in sorted(project_root.iterdir()):
             if not file_dir.is_dir() or file_dir.name.startswith((".", "_")):
                 continue
@@ -2104,98 +2172,73 @@ def run_structure_segmentation_action(params: dict):
             if not candidate.exists() and use_cropped:
                 candidate = file_dir / "preprocessed" / structure_folder
             if candidate.exists():
-                out_dir = file_dir / "segmented" / "structure"
-                input_dirs.append((candidate, out_dir))
+                input_roots.append((candidate, file_dir))
 
-    if not input_dirs:
+    if not input_roots:
         st.error(f"Structure input not found: preprocessed/{folder_name}")
         return
 
-    total_processed = 0
-    total_failed = 0
+    use_gpu = str(get_param(params, "seg_use_gpu", "true")).lower() == "true"
+    gpu_devices = resolve_gpu_devices(
+        get_param(params, "seg_gpu_devices", "auto") or "auto", fallback=0, use_gpu=use_gpu
+    )
+    try:
+        slots = int(get_param(params, "seg_gpu_slots_per_device", 1) or 1)
+    except (TypeError, ValueError):
+        slots = 1
+    megaseg_model_path = get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg"
+
+    def _coloc_output(proj_root: Path, scene_name: str) -> Path:
+        """Prefer the existing Cellpose seg scene folder (co-location standard)."""
+        seg_root = proj_root / "segmented"
+        if seg_root.is_dir():
+            for sub in sorted(seg_root.iterdir()):
+                if not sub.is_dir() or sub.name == "structure":
+                    continue
+                cand = sub / scene_name
+                if cand.is_dir() and (
+                    any(cand.glob("*_cp_masks*.tif")) or any(cand.glob("*_tracked*.tif")) or any(cand.glob("*.tif"))
+                ):
+                    return cand
+        return seg_root / "structure" / scene_name
+
+    # Build per-scene jobs.
+    jobs: list[tuple[Path, Path, str]] = []  # (scene_input_dir, output_dir, label)
+    for in_root, proj_root in input_roots:
+        scene_dirs = sorted(d for d in in_root.iterdir() if d.is_dir()) or [in_root]
+        for scene_dir in scene_dirs:
+            scene_name = scene_dir.name if scene_dir != in_root else "default"
+            jobs.append((scene_dir, _coloc_output(proj_root, scene_name), f"{proj_root.name}/{scene_name}"))
 
     progress = st.progress(0, text="Running structure segmentation...")
-    work_items: list[tuple[Path, Path, str]] = []  # (tiff, output_dir, label)
-
-    for input_dir, output_dir in input_dirs:
-        # Find scene subdirs or process flat
-        scene_dirs = sorted(d for d in input_dir.iterdir() if d.is_dir())
-        if not scene_dirs:
-            scene_dirs = [input_dir]
-
-        for scene_dir in scene_dirs:
-            tiff_files = sorted(scene_dir.glob("*.tif")) + sorted(scene_dir.glob("*.tiff"))
-            tiff_files = [f for f in tiff_files if structure_channel_pattern in f.name] or [
-                f for f in tiff_files if structure_channel_pattern.lower() in f.name.lower()
-            ]
-            scene_name = scene_dir.name if scene_dir != input_dir else "default"
-            scene_output = output_dir / scene_name
-            if not tiff_files:
-                st.warning(f"  {scene_name}: No files matching structure channel pattern '{structure_channel_pattern}'")
-                continue
-            for tiff_file in tiff_files:
-                work_items.append((tiff_file, scene_output, f"{input_dir.parent.parent.name}/{scene_name}"))
-
-    if not work_items:
-        st.error(f"No TIFF files found for structure segmentation on channel pattern '{structure_channel_pattern}'")
-        return
-
-    for i, (tiff_file, scene_output, label) in enumerate(work_items):
-        scene_output.mkdir(parents=True, exist_ok=True)
+    total_processed = 0
+    total_failed = 0
+    for j, (scene_dir, out_dir, label) in enumerate(jobs):
+        st.caption(f"  {label}: {structure_model} on channels {channels} -> {out_dir}")
         try:
-            nellie_runtime = _resolve_nellie_runtime_params(params)
-            st.caption(f"  Processing: {label}/{tiff_file.name}")
-            if i == 0:
-                st.caption(
-                    "  Nellie physical metadata: "
-                    f"voxel_xy_um={nellie_runtime['voxel_xy_um']} (source={nellie_runtime['voxel_xy_source']}), "
-                    f"voxel_z_um={nellie_runtime['voxel_z_um']} (source={nellie_runtime['voxel_z_source']})"
-                )
-                st.caption(
-                    "  Nellie tuning: "
-                    f"device={nellie_runtime['device']} (source={nellie_runtime['device_source']}), "
-                    f"low_memory={nellie_runtime['low_memory']} (source={nellie_runtime['low_memory_source']}), "
-                    f"max_chunk_voxels={nellie_runtime['max_chunk_voxels']} "
-                    f"(source={nellie_runtime['max_chunk_voxels_source']})"
-                )
-            run_nellie_segmentation(
-                intensity_tiff_path=tiff_file,
-                output_dir=scene_output,
-                label_level=label_level,
-                voxel_xy_um=nellie_runtime["voxel_xy_um"],
-                voxel_z_um=nellie_runtime["voxel_z_um"],
-                device=nellie_runtime["device"],
-                low_memory=nellie_runtime["low_memory"],
-                max_chunk_voxels=nellie_runtime["max_chunk_voxels"],
-                filter_remove_edges=nellie_runtime["filter_remove_edges"],
-                filter_min_radius_um=nellie_runtime["filter_min_radius_um"],
-                filter_max_radius_um=nellie_runtime["filter_max_radius_um"],
-                filter_alpha_sq=nellie_runtime["filter_alpha_sq"],
-                filter_beta_sq=nellie_runtime["filter_beta_sq"],
-                filter_frob_thresh=nellie_runtime["filter_frob_thresh"],
-                filter_frob_thresh_division=nellie_runtime["filter_frob_thresh_division"],
-                filter_max_threshold_samples=nellie_runtime["filter_max_threshold_samples"],
-                label_threshold=nellie_runtime["label_threshold"],
-                label_otsu_thresh_intensity=nellie_runtime["label_otsu_thresh_intensity"],
-                label_chunk_z=nellie_runtime["label_chunk_z"],
-                label_flush_interval=nellie_runtime["label_flush_interval"],
-                label_min_radius_um=nellie_runtime["label_min_radius_um"],
-                label_threshold_sampling_pixels=nellie_runtime["label_threshold_sampling_pixels"],
-                label_histogram_nbins=nellie_runtime["label_histogram_nbins"],
-                network_min_radius_um=nellie_runtime["network_min_radius_um"],
-                network_max_radius_um=nellie_runtime["network_max_radius_um"],
+            res = run_structure_segmentation_batch(
+                structure_input_dir=scene_dir,
+                output_dir=out_dir,
+                method=structure_model,
+                channels=channels,
+                params=params,
+                gpu_devices=gpu_devices,
+                slots_per_device=slots,
+                use_gpu=use_gpu,
+                megaseg_model_path=megaseg_model_path,
             )
-            total_processed += 1
+            total_processed += res["processed"]
+            total_failed += res["failed"]
         except Exception as e:
-            st.warning(f"  Failed: {tiff_file.name}: {e}")
             total_failed += 1
-        progress.progress((i + 1) / len(work_items), text=f"File {i + 1}/{len(work_items)}")
+            st.warning(f"  Failed: {label}: {e}")
+        progress.progress((j + 1) / len(jobs), text=f"Scene {j + 1}/{len(jobs)}")
 
     progress.empty()
     if total_processed > 0:
-        st.success(f"Structure segmentation complete: {total_processed} files processed, {total_failed} failed")
+        st.success(f"Structure segmentation complete: {total_processed} mask(s), {total_failed} failed")
     else:
-        st.error("No files processed for structure segmentation")
+        st.error("No masks produced for structure segmentation")
 
 
 def run_segmentation_action(params: dict):
@@ -2688,6 +2731,13 @@ def run_segmentation_action(params: dict):
     # Read structure segmentation settings
     seg_structure_enable = get_param(params, "seg_structure_enable", False)
     seg_nellie_label_level = get_param(params, "seg_nellie_label_level", "organelle")
+    seg_structure_model = (get_param(params, "seg_structure_model", "nellie") or "nellie").strip().lower()
+    from bfs2.segmentation.structure_segmentation import parse_structure_channels
+
+    structure_channels = parse_structure_channels(params)
+    # Collected during the per-scene loop; structure seg runs as a co-located
+    # batch (multi-channel, round-robin GPU) after Cellpose completes.
+    structure_jobs: dict[str, tuple[Path, Path]] = {}
     nellie_runtime = _resolve_nellie_runtime_params(params)
     try:
         seg_structure_channel_idx = int(get_param(params, "seg_structure_channel_index", 0))
@@ -2764,8 +2814,14 @@ def run_segmentation_action(params: dict):
                 input_path=proc_path,
                 channel=channel,
                 output_dir=scene_output_dir,
-                # Structure segmentation (Nellie)
+                # Structure segmentation (Nellie / MegaSeg)
                 seg_structure_enable=seg_structure_enable and structure_input_file is not None,
+                seg_structure_model=seg_structure_model,
+                megaseg_model_path=get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg",
+                megaseg_threshold=float(get_param(params, "megaseg_threshold", 0.5) or 0.5),
+                megaseg_overlap=float(get_param(params, "megaseg_overlap", 0.25) or 0.25),
+                megaseg_sw_batch_size=int(get_param(params, "megaseg_sw_batch_size", 1) or 1),
+                megaseg_roi_size=str(get_param(params, "megaseg_roi_size", "") or ""),
                 nellie_label_level=seg_nellie_label_level,
                 nellie_device=nellie_runtime["device"],
                 nellie_low_memory=nellie_runtime["low_memory"],
@@ -3023,6 +3079,19 @@ def run_segmentation_action(params: dict):
 
         scene_output_dir.mkdir(parents=True, exist_ok=True)
 
+        # Record the per-scene structure job (input scene dir -> co-located output).
+        if seg_structure_enable and structure_channels and structure_input_path:
+            _struct_scene_dir = None
+            if structure_scene_folders:
+                for ssf in structure_scene_folders:
+                    if ssf.name == scene_name:
+                        _struct_scene_dir = ssf
+                        break
+            else:
+                _struct_scene_dir = structure_input_path
+            if _struct_scene_dir is not None:
+                structure_jobs[str(scene_output_dir)] = (Path(_struct_scene_dir), scene_output_dir)
+
         # Build file pairs and add to flattened work item list
         _skipped_count = 0
         for file_idx, nuclei_input_file in enumerate(channel_files):
@@ -3154,6 +3223,29 @@ def run_segmentation_action(params: dict):
                         st.caption(f"      Error: {error_msg}")
 
     progress_bar.progress(1.0, text="Fluorescent segmentation complete")
+
+    # ---- Structure segmentation (Nellie / MegaSeg): co-located per-scene batch ----
+    if seg_structure_enable and structure_channels and structure_jobs:
+        from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
+
+        _megaseg_model_path = get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg"
+        st.caption(f"Structure segmentation ({seg_structure_model}) on channels {structure_channels}...")
+        for _sin, _sout in structure_jobs.values():
+            try:
+                _sres = run_structure_segmentation_batch(
+                    structure_input_dir=_sin,
+                    output_dir=_sout,
+                    method=seg_structure_model,
+                    channels=structure_channels,
+                    params=params,
+                    gpu_devices=gpu_devices_resolved,
+                    slots_per_device=slots_per_device,
+                    use_gpu=use_gpu,
+                    megaseg_model_path=_megaseg_model_path,
+                )
+                st.caption(f"  {_sout.name}: {_sres['processed']} structure mask(s), {_sres['failed']} failed")
+            except Exception as _serr:
+                st.warning(f"  Structure segmentation failed for {_sout}: {_serr}")
 
     # Summary
     if failed_scenes:

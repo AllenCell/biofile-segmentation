@@ -195,8 +195,19 @@ class SegmentationRequest(BaseRequest):
     scenes: list[int] | None = None
     timepoints: list[int] | None = None
 
-    # Structure segmentation (Nellie) — runs alongside Cellpose
+    # Structure segmentation — runs alongside Cellpose.
+    # ``seg_structure_model`` selects the engine: "nellie" (Frangi/organelle)
+    # or "megaseg" (CytoDL semantic structure segmentation).
     seg_structure_enable: bool = False
+    seg_structure_model: Literal["nellie", "megaseg"] = "nellie"
+    # MegaSeg (CytoDL DynUNet) structure segmentation
+    megaseg_model_path: str = "models/megaseg"
+    megaseg_threshold: float = 0.5
+    megaseg_overlap: float = 0.25
+    megaseg_sw_batch_size: int = 1
+    megaseg_roi_size: str = ""  # optional "Z,Y,X" override; blank -> checkpoint value
+    # Selected real FL channels for structure segmentation (one mask per channel).
+    seg_structure_channels: str = ""  # comma list, e.g. "2,3"
     nellie_label_level: Literal["organelle", "branch"] = "organelle"
     nellie_device: Literal["auto", "cpu", "gpu"] = "auto"
     nellie_low_memory: bool = False
@@ -531,6 +542,13 @@ class FeatureRequest(BaseRequest):
     raw_dir: Path = field(default_factory=Path)
     channels: list[str] = field(default_factory=list)
     compartments: list = field(default_factory=lambda: ["nuclei"])
+
+    # Structure-mask (megaseg/nellie) per-compartment feature toggles. The masks
+    # are auto-discovered co-located with the compartment masks by their
+    # ``_megaseg_masks``/``_nellie_masks`` suffix and the real FL channel.
+    struct_volume_per_compartment: bool = True
+    struct_intensity_stats: bool = True
+    struct_instance_counts: bool = True
 
     # Mask patterns for each compartment type
     mask_pattern_nuclei: str = "*_tracked.tif"

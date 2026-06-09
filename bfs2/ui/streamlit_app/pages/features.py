@@ -1994,6 +1994,12 @@ def run_features_action(params: dict):
         total_jobs = len(source_jobs)
         any_failed = False
         last_result = None
+
+        # Structure-mask (megaseg/nellie) per-compartment feature toggles.
+        _struct_volume = str(get_param(params, "feat_struct_volume", "true")).lower() in ("true", "1", "yes")
+        _struct_intensity = str(get_param(params, "feat_struct_intensity", "true")).lower() in ("true", "1", "yes")
+        _struct_instances = str(get_param(params, "feat_struct_instances", "true")).lower() in ("true", "1", "yes")
+
         for job_idx, (src_name, src_raw_dir) in enumerate(source_jobs, start=1):
             job_header = f"[{job_idx}/{total_jobs}] {src_name}" if total_jobs > 1 else src_name
             status_text.markdown(f"**Starting feature extraction for `{job_header}`...**")
@@ -2004,6 +2010,9 @@ def run_features_action(params: dict):
                 raw_dir=src_raw_dir,  # Use selected input source
                 channels=channels,
                 output_dir=project_root,
+                struct_volume_per_compartment=_struct_volume,
+                struct_intensity_stats=_struct_intensity,
+                struct_instance_counts=_struct_instances,
                 measurements=measurements,
                 gpu_basic_enabled=get_param(params, "feat_gpu_basic_enabled", True),
                 # Store selected masks info for multi-compartment processing
