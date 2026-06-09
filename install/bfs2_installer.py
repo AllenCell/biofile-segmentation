@@ -55,7 +55,21 @@ BASE_INSTALL_EXTRAS = ["label-free", "logging", "features", "analytics"]
 
 ALL_PYTHON_VERSIONS = ["3.13", "3.14", "3.14t"]
 DEFAULT_PYTHON = "3.13"
-CP3_PYTHON = "3.13"
+# CP3 runs on Python 3.12, NOT the main env's 3.13. cellpose 3.x pins
+# numpy<2.1 (its published metadata: "numpy>=1.20.0,<2.1"), and numpy never
+# shipped a Windows cp313 wheel below 2.1 — 2.0.2's wheels stop at cp312, and
+# 3.13 support first landed in numpy 2.1.0. So on Python 3.13 the cellpose
+# numpy cap is satisfiable only by compiling numpy 2.0.2 from source (which
+# fails on a stock MSVC toolchain). On 3.12 the same 2.0.2 cap resolves to a
+# prebuilt cp312 wheel — no compiler needed.
+CP3_PYTHON = "3.12"
+# Belt-and-suspenders: force wheels for the compiled scientific libs so a
+# missing wheel surfaces as a fast, clear resolution error instead of a slow
+# from-source build. With CP3 on 3.12 every pinned version has a wheel, so
+# this never blocks a valid install; it only guards against a future drift
+# back into source compilation.
+CP3_ONLY_BINARY_PACKAGES = "numpy,scipy,scikit-image,numba"
+CP3_ONLY_BINARY_ARGS = ["--only-binary", CP3_ONLY_BINARY_PACKAGES]
 # Default torch wheel index (CUDA 13.2 — needs NVIDIA driver R580+).
 # Installer detects driver at install time and substitutes cu130 if R570.
 PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
@@ -2532,7 +2546,10 @@ class BFS2Installer:
         self._validate_venv_python(cp3_dir)
         self._warn_if_venv_variant_mismatch(cp3_dir, cp3_python_version)
 
-        # Install CP3 packages
+        # Install CP3 packages. The env is on Python 3.12 (see CP3_PYTHON) so
+        # cellpose 3's numpy<2.1 cap resolves to a prebuilt cp312 wheel. The
+        # --only-binary guard keeps the compiled libs wheel-only so any future
+        # drift can't silently fall back to a from-source numpy build.
         self.log("  Installing Cellpose 3 in CP3 environment...")
         cp3_packages = [
             "cellpose>=3.1,<4.0",
@@ -2547,7 +2564,7 @@ class BFS2Installer:
             "psutil>=7.2",
         ]
         result = _run(
-            [self._uv, "pip", "install", "--python", self._venv_python(cp3_dir)] + cp3_packages,
+            [self._uv, "pip", "install", "--python", self._venv_python(cp3_dir)] + CP3_ONLY_BINARY_ARGS + cp3_packages,
             cwd=bfs_dir,
             log_fn=self.log,
         )
@@ -2580,8 +2597,128 @@ class BFS2Installer:
         if result.returncode != 0:
             self.log(f"  WARNING: PyTorch install in CP3 failed: {result.stderr}")
 
+        # The base/torch installs above only WARN on failure so the rest of the
+        # install can finish, but a CP3 env missing core packages denoises
+        # nothing — the failure otherwise stays hidden until a denoise run
+        # subprocesses this env and crashes with ModuleNotFoundError (e.g.
+        # `tifffile`). `uv pip install` resolves its batch atomically, so a
+        # single unresolvable package leaves the whole batch — tifffile
+        # included — uninstalled. Probe the critical imports here so a broken
+        # CP3 env fails the install loudly instead of at denoise time.
+        self._verify_cp3_env(cp3_dir)
+
+        # Check the torch *build* after import verification, unconditionally for
+        # GPU installs — not just when the torch install command succeeded. A
+        # failed/no-op GPU torch install only WARNs above, and _verify_cp3_env
+        # passes on any importable torch (CPU included), so the CUDA-vs-CPU
+        # check must run regardless to surface a silent GPU->CPU degrade.
+        if self.gpu:
+            self._verify_cp3_torch_is_cuda(cp3_dir, torch_index)
+
         # Update config with CP3 paths
         self._update_cp3_config(bfs_dir, cp3_dir)
+
+    def _verify_cp3_torch_is_cuda(self, cp3_dir: Path, torch_index: str) -> None:
+        """Warn loudly if the CP3 torch is a CPU build when GPU was requested.
+
+        The CP3 base install pulls torch in transitively as a CPU wheel; the
+        GPU step is supposed to replace it from the CUDA index. If that replace
+        silently no-ops (e.g. an install run without --reinstall, so the CPU
+        ``2.12.0`` already satisfies the pin), denoising falls back to CPU with
+        no error. ``torch.version.cuda`` is non-None for any CUDA wheel — even
+        with no GPU physically present — so it cleanly distinguishes a CPU
+        build from a CUDA build. Probe it and surface the exact reinstall
+        command on a CPU build.
+        """
+        python = self._venv_python(cp3_dir)
+        probe = "import torch, sys; sys.stdout.write(torch.version.cuda or '')"
+        result = _run([python, "-c", probe], log_fn=lambda _msg: None)
+        cuda_tag = (result.stdout or "").strip()
+        if result.returncode == 0 and cuda_tag:
+            self.log(f"  CP3 PyTorch is a CUDA build (cuda {cuda_tag}).")
+            return
+
+        torch_spec, torchvision_spec = self._torch_specs_for_index(torch_index)
+        self.log(
+            "  WARNING: CP3 PyTorch is a CPU-only build, but GPU was requested — "
+            "denoising will run on CPU. The CUDA wheel did not replace the "
+            "transitively-installed CPU torch. Reinstall it (note --reinstall, "
+            "which the bare `uv pip install torch==...` omits, so the CPU build "
+            "is otherwise kept):\n"
+            f'    "{self._uv}" pip install --python "{python}" --reinstall '
+            f"--index-url {torch_index} {torch_spec} {torchvision_spec}"
+        )
+
+    def _verify_cp3_env(self, cp3_dir: Path, *, repair: bool = True) -> None:
+        """Verify the CP3 env can import the packages denoising depends on.
+
+        If a probe import fails and ``repair`` is set, reinstall the core CP3
+        packages individually (so an unresolvable heavy package can't
+        atomically strand the lightweight I/O deps such as ``tifffile``) and
+        re-verify once. Raises RuntimeError with an actionable message — and
+        the exact reinstall command — only if the env is still incomplete
+        after the repair attempt.
+        """
+        python = self._venv_python(cp3_dir)
+        probe = "import tifffile, numpy, cellpose, torch"
+        result = _run([python, "-c", probe], log_fn=lambda _msg: None)
+        if result.returncode == 0:
+            self.log("  CP3 environment verified (tifffile, numpy, cellpose, torch).")
+            return
+
+        if repair:
+            self.log("  CP3 env incomplete — reinstalling core CP3 packages individually...")
+            self._reinstall_cp3_core_packages(cp3_dir)
+            self._verify_cp3_env(cp3_dir, repair=False)
+            return
+
+        captured = ((result.stderr or "") + (result.stdout or "")).strip() or "(no output)"
+        specs = '"tifffile>=2026.2" "numpy>=2.0" "cellpose>=3.1,<4.0"'
+        # The probe also imports torch; if that's the failing module, point at
+        # the CUDA-indexed reinstall (a bare PyPI `torch` would land a CPU
+        # build) rather than omitting it from the fix command entirely.
+        if "torch" in captured:
+            specs += (
+                ' "torch>=2.11" "torchvision>=0.26" '
+                "(use --index-url https://download.pytorch.org/whl/cu132 for the GPU build)"
+            )
+        reinstall = f'"{python}" -m pip install {specs}'
+        raise RuntimeError(
+            "CP3 denoising environment is incomplete — a core package failed to "
+            "import even after a repair attempt.\n"
+            f"Interpreter: {python}\n"
+            f"Probe output:\n{captured}\n\n"
+            "Fix it by reinstalling the CP3 packages, then re-run the installer "
+            "(or just the denoise step):\n"
+            f"  {reinstall}"
+        )
+
+    def _reinstall_cp3_core_packages(self, cp3_dir: Path) -> None:
+        """Reinstall the import-critical CP3 packages, one command each.
+
+        ``uv pip install`` resolves a multi-package batch atomically, so a
+        single unresolvable package (e.g. a bioio reader) leaves the entire
+        batch — ``tifffile`` included — uninstalled. Installing each package in
+        its own command isolates failures so the lightweight deps the denoise
+        runner imports at module load still land. Torch is intentionally left
+        to its dedicated, index-aware install step.
+        """
+        python = self._venv_python(cp3_dir)
+        core_packages = [
+            "tifffile>=2026.2",
+            "numpy>=2.0",
+            "scipy>=1.17",
+            "scikit-image>=0.26",
+            "psutil>=7.2",
+            "cellpose>=3.1,<4.0",
+        ]
+        for spec in core_packages:
+            result = _run(
+                [self._uv, "pip", "install", "--python", python] + CP3_ONLY_BINARY_ARGS + [spec],
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                self.log(f"  WARNING: CP3 reinstall of '{spec}' failed: {result.stderr}")
 
     def _update_cp3_config(self, bfs_dir: Path, cp3_dir: Path):
         config_file = self._find_installed_config_file(bfs_dir)

@@ -2,9 +2,12 @@
 # Install into current uv-managed venv with:
 #   uv pip install -r requirements-cp3.txt
 #
-# NOTE: This environment uses Python 3.13 and Cellpose 3.x
-# because Cellpose 3 and 4 have conflicting dependencies.
-# Last updated: 2026-05-14 (torch 2.12.0 + CUDA 13.2 default; CP3 matches main env)
+# NOTE: This environment uses Python 3.12 (NOT the main env's 3.13) and
+# Cellpose 3.x. Cellpose 3 pins numpy<2.1, and numpy<2.1 has no Windows
+# cp313 wheel (2.0.2 stops at cp312; 3.13 support starts at numpy 2.1.0), so
+# on 3.13 the cap can only be met by compiling numpy from source. On 3.12 it
+# resolves to a prebuilt wheel. Create with: uv venv --python 3.12 .venv-cp3
+# Last updated: 2026-06-09 (CP3 pinned to Python 3.12 for cellpose numpy<2.1)
 
 # CP3 defaults to cu132 (matches main env). The bfs2_installer.py detects
 # the NVIDIA driver version at install time and substitutes the cu130 index

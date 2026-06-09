@@ -2091,3 +2091,188 @@ class TestPreinstallMahotas:
 
         mock_run.assert_not_called()
         assert any("download failed" in str(c) for c in installer.log.call_args_list)
+
+
+@pytest.mark.unit
+class TestVerifyCp3Env:
+    """Test BFS2Installer._verify_cp3_env probes critical CP3 imports."""
+
+    def test_verify_cp3_env_all_imports_present_returns_none(self, tmp_path):
+        """A CP3 env where the probe imports succeed passes without raising."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._verify_cp3_env(tmp_path)  # must not raise
+
+        probe = mock_run.call_args.args[0]
+        assert "import tifffile, numpy, cellpose, torch" in probe
+        assert any("verified" in str(c) for c in installer.log.call_args_list)
+
+    def test_verify_cp3_env_missing_then_repaired_does_not_raise(self, tmp_path):
+        """A failed probe triggers a reinstall; a passing re-probe clears it."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+        installer._reinstall_cp3_core_packages = MagicMock()  # type: ignore[method-assign]
+
+        fail = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="No module named 'tifffile'")
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        # First probe fails, repair runs, second probe succeeds.
+        with patch.object(inst_mod, "_run", side_effect=[fail, ok]):
+            installer._verify_cp3_env(tmp_path)  # must not raise
+
+        installer._reinstall_cp3_core_packages.assert_called_once_with(tmp_path)
+
+    def test_verify_cp3_env_still_broken_after_repair_raises(self, tmp_path):
+        """If the env is still broken after repair, raise with the fix command."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+        installer._reinstall_cp3_core_packages = MagicMock()  # type: ignore[method-assign]
+
+        fail = subprocess.CompletedProcess(
+            args=[],
+            returncode=1,
+            stdout="",
+            stderr="ModuleNotFoundError: No module named 'tifffile'",
+        )
+        with patch.object(inst_mod, "_run", return_value=fail):
+            with pytest.raises(RuntimeError) as exc_info:
+                installer._verify_cp3_env(tmp_path)
+
+        installer._reinstall_cp3_core_packages.assert_called_once_with(tmp_path)
+        msg = str(exc_info.value)
+        assert "tifffile" in msg
+        assert "cp3-python" in msg
+        assert "pip install" in msg
+
+    def test_reinstall_cp3_core_packages_installs_each_individually(self, tmp_path):
+        """Core packages install one-per-command so a failure can't strand others."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._reinstall_cp3_core_packages(tmp_path)
+
+        specs = [c.args[0][-1] for c in mock_run.call_args_list]
+        assert any(s.startswith("tifffile") for s in specs)
+        assert any(s.startswith("cellpose") for s in specs)
+        # Each package is its own install command (no atomic multi-package batch).
+        assert mock_run.call_count == len(specs)
+        for call in mock_run.call_args_list:
+            cmd = call.args[0]
+            assert "torch" not in cmd[-1]
+            # Compiled libs are forced to wheels so uv can't build from source.
+            assert "--only-binary" in cmd
+
+
+@pytest.mark.unit
+def test_cp3_python_is_312_for_cellpose_numpy_cap():
+    """CP3 must run on 3.12: cellpose 3 pins numpy<2.1, which has no cp313 wheel.
+
+    On Python 3.13 the only way to satisfy cellpose's numpy<2.1 cap is to
+    compile numpy 2.0.2 from source (no cp313 wheel exists below numpy 2.1),
+    which fails on a stock MSVC toolchain. Pinning the CP3 env to 3.12 lets
+    the cap resolve to a prebuilt cp312 wheel. Guard against reverting to 3.13.
+    """
+    assert inst_mod.CP3_PYTHON == "3.12"
+
+
+@pytest.mark.unit
+class TestVerifyCp3TorchIsCuda:
+    """Test BFS2Installer._verify_cp3_torch_is_cuda detects CPU vs CUDA builds."""
+
+    def test_cuda_build_logs_ok_no_warning(self, tmp_path):
+        """A torch reporting a cuda tag is accepted without a CPU warning."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+
+        cuda = subprocess.CompletedProcess(args=[], returncode=0, stdout="13.2", stderr="")
+        with patch.object(inst_mod, "_run", return_value=cuda):
+            installer._verify_cp3_torch_is_cuda(tmp_path, inst_mod.PYTORCH_CU132_INDEX)
+
+        logs = [str(c) for c in installer.log.call_args_list]
+        assert any("CUDA build" in m for m in logs)
+        assert not any("CPU-only" in m for m in logs)
+
+    def test_cpu_build_warns_with_reinstall_command(self, tmp_path):
+        """An empty cuda tag (CPU wheel) warns with a --reinstall fix command."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+
+        cpu = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=cpu):
+            installer._verify_cp3_torch_is_cuda(tmp_path, inst_mod.PYTORCH_CU132_INDEX)
+
+        msg = " ".join(str(c) for c in installer.log.call_args_list)
+        assert "CPU-only" in msg
+        assert "--reinstall" in msg
+        assert "--index-url" in msg
+        assert inst_mod.PYTORCH_CU132_INDEX in msg
+
+
+@pytest.mark.unit
+def test_step_create_cp3_env_runs_cuda_check_even_when_torch_install_fails(tmp_path):
+    """A failed GPU torch install must NOT skip the CUDA-build check.
+
+    The torch install only WARNs on failure and _verify_cp3_env passes on any
+    importable torch (CPU included), so _verify_cp3_torch_is_cuda has to run
+    unconditionally for GPU installs to surface a silent GPU->CPU degrade.
+    """
+    installer = _make_installer()
+    installer.log = MagicMock()
+    installer._uv = "uv"
+    installer.install_dir = tmp_path
+    installer.gpu = True
+    installer.python_version = "3.12"
+    installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+    installer._resolve_uv_python_path = lambda _v: None  # type: ignore[method-assign]
+    installer._validate_venv_python = MagicMock()  # type: ignore[method-assign]
+    installer._warn_if_venv_variant_mismatch = MagicMock()  # type: ignore[method-assign]
+    installer._remove_pytorch_packages = MagicMock()  # type: ignore[method-assign]
+    installer._select_torch_index = lambda: inst_mod.PYTORCH_CU132_INDEX  # type: ignore[method-assign]
+    installer._verify_cp3_env = MagicMock()  # type: ignore[method-assign]
+    installer._verify_cp3_torch_is_cuda = MagicMock()  # type: ignore[method-assign]
+    installer._update_cp3_config = MagicMock()  # type: ignore[method-assign]
+
+    def fake_run(cmd, *a, **k):
+        joined = " ".join(str(x) for x in cmd)
+        # Make only the torch install command fail; everything else succeeds.
+        rc = 1 if "torchvision" in joined else 0
+        return subprocess.CompletedProcess(args=cmd, returncode=rc, stdout="", stderr="boom")
+
+    with patch.object(inst_mod, "_run", side_effect=fake_run):
+        installer._step_create_cp3_env()
+
+    installer._verify_cp3_torch_is_cuda.assert_called_once()
+
+
+@pytest.mark.unit
+def test_verify_cp3_env_torch_failure_suggests_torch_reinstall(tmp_path):
+    """When torch is the failing import, the raised fix command includes torch."""
+    installer = _make_installer()
+    installer.log = MagicMock()
+    installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+    installer._reinstall_cp3_core_packages = MagicMock()  # type: ignore[method-assign]
+
+    fail = subprocess.CompletedProcess(
+        args=[], returncode=1, stdout="", stderr="ModuleNotFoundError: No module named 'torch'"
+    )
+    with patch.object(inst_mod, "_run", return_value=fail):
+        with pytest.raises(RuntimeError) as exc_info:
+            installer._verify_cp3_env(tmp_path)
+
+    msg = str(exc_info.value)
+    assert "torch" in msg
+    assert "torchvision" in msg
+    assert "cu132" in msg
