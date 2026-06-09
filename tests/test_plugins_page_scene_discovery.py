@@ -12,6 +12,8 @@ from __future__ import annotations
 import pytest
 
 from bfs2.ui.streamlit_app.pages.plugins import (
+    _gpu_labels_and_id_map,
+    _parse_range_value,
     _scene_subfolders,
     _serialize_plugin_params_for_save,
 )
@@ -98,3 +100,38 @@ class TestSceneSubfolders:
 
         # Depth-1 walk cannot reach the file four levels down.
         assert _scene_subfolders(tracked, max_depth=1) == []
+
+
+@pytest.mark.unit
+class TestParseRangeValue:
+    def test_csv_string(self):
+        assert _parse_range_value("3,8", 0, 10, (0, 10)) == (3, 8)
+
+    def test_tuple(self):
+        assert _parse_range_value((3, 8), 0, 10, (0, 10)) == (3, 8)
+
+    def test_clamps_to_bounds(self):
+        assert _parse_range_value("-5,99", 2, 20, (2, 20)) == (2, 20)
+
+    def test_orders_low_high(self):
+        assert _parse_range_value("8,3", 0, 10, (0, 10)) == (3, 8)
+
+    def test_blank_falls_back_to_default(self):
+        assert _parse_range_value("", 0, 10, (1, 4)) == (1, 4)
+        assert _parse_range_value(None, 0, 10, (1, 4)) == (1, 4)
+
+    def test_partial_falls_back_to_default(self):
+        assert _parse_range_value("5", 0, 10, (1, 4)) == (1, 4)
+
+
+@pytest.mark.unit
+class TestGpuLabelsAndIdMap:
+    def test_labels_and_mapping(self):
+        detected = [(0, "RTX 6000", 48 * 1024**3), (1, "A100", 80 * 1024**3)]
+        labels, id_by_label = _gpu_labels_and_id_map(detected)
+        assert labels == ["GPU 0: RTX 6000 (48 GB)", "GPU 1: A100 (80 GB)"]
+        assert id_by_label["GPU 0: RTX 6000 (48 GB)"] == 0
+        assert id_by_label["GPU 1: A100 (80 GB)"] == 1
+
+    def test_empty(self):
+        assert _gpu_labels_and_id_map([]) == ([], {})

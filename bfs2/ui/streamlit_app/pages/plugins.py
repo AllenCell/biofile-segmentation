@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import streamlit as st
 
-from ..params import get_params
+from ..params import get_params, set_param
 from ..state import get_state, set_state
 from ..state_manager import sm
 
@@ -57,6 +57,56 @@ def _coerce_numeric_widget_args(
     return cast(default), cast(min_value), cast(max_value), cast(step)
 
 
+def _parse_range_value(
+    raw: Any,
+    min_value: int,
+    max_value: int,
+    default: tuple[int, int],
+) -> tuple[int, int]:
+    """Parse a stored ``"lo,hi"`` range into a clamped, ordered ``(lo, hi)``.
+
+    Accepts the comma-joined string a ``range_slider`` persists, a ``(lo, hi)``
+    tuple/list, or ``None``/blank (falls back to ``default``). Values are
+    clamped to ``[min_value, max_value]`` and ordered ``lo <= hi`` so a stale
+    CSV value or shifted bounds can't crash ``st.slider``.
+    """
+    if isinstance(raw, (tuple, list)):
+        parts: list[Any] = list(raw)
+    elif raw is None:
+        parts = []
+    else:
+        parts = [p for p in str(raw).split(",") if str(p).strip() != ""]
+    parsed: list[int] = []
+    for p in parts:
+        try:
+            parsed.append(int(float(p)))
+        except (TypeError, ValueError):
+            continue
+    if len(parsed) < 2:
+        parsed = [int(default[0]), int(default[1])]
+    lo, hi = parsed[0], parsed[1]
+    if lo > hi:
+        lo, hi = hi, lo
+    lo = max(min_value, min(lo, max_value))
+    hi = max(min_value, min(hi, max_value))
+    return lo, hi
+
+
+def _gpu_labels_and_id_map(
+    detected: list[tuple[int, str, int]],
+) -> tuple[list[str], dict[str, int]]:
+    """Build performance-tab-style GPU labels and a ``label -> id`` map.
+
+    ``detected`` is the ``detect_gpus()`` output of ``(id, name, mem_bytes)``
+    tuples. Returns the display labels (``"GPU 0: <name> (<GB> GB)"``) and a
+    mapping from each label back to its integer device id, mirroring the
+    segmentation/postprocessing GPU multiselect.
+    """
+    labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in detected]
+    id_by_label = {label: gid for label, (gid, _, _) in zip(labels, detected)}
+    return labels, id_by_label
+
+
 def _render_plugin_widget(widget: PluginWidget, plugin: BFS2Plugin, params: dict[str, str]) -> Any:
     """Render a single PluginWidget as a Streamlit widget and return its value.
 
@@ -86,8 +136,87 @@ def _render_plugin_widget(widget: PluginWidget, plugin: BFS2Plugin, params: dict
             min_value=min_value,
             max_value=max_value,
             step=step,
+            format=widget.format,
             help=widget.help,
         )
+    elif widget.widget_type == "range_slider":
+        min_v = int(widget.min_value if widget.min_value is not None else 0)
+        max_v = int(widget.max_value if widget.max_value is not None else 1)
+        if max_v < min_v:
+            max_v = min_v
+        if isinstance(widget.default, (tuple, list)) and len(widget.default) == 2:
+            default_tuple = (int(widget.default[0]), int(widget.default[1]))
+        else:
+            default_tuple = (min_v, max_v)
+        current = _parse_range_value(params.get(csv_key), min_v, max_v, default_tuple)
+        # Bind the clamped tuple so a stale/out-of-range session value can't
+        # raise StreamlitValueError when the bounds shift between renders.
+        st.session_state[csv_key] = current
+
+        def _on_range_change(_key: str = csv_key) -> None:
+            val = st.session_state.get(_key)
+            if isinstance(val, (tuple, list)) and len(val) == 2:
+                set_param(_key, f"{int(val[0])},{int(val[1])}", save=True)
+
+        st.slider(
+            widget.label,
+            min_value=min_v,
+            max_value=max_v,
+            step=int(widget.step) if widget.step else 1,
+            key=csv_key,
+            on_change=_on_range_change,
+            help=widget.help,
+        )
+        sel = st.session_state.get(csv_key, current)
+        return tuple(int(v) for v in sel) if isinstance(sel, (tuple, list)) else current
+    elif widget.widget_type == "gpu_multiselect":
+        try:
+            from bfs2.utils.gpu_scheduler import detect_gpus  # noqa: PLC0415
+
+            detected = detect_gpus()
+        except Exception:  # pragma: no cover - GPU detection is environment-specific
+            detected = []
+        if not detected:
+            suffix = "(no GPU detected; enter device ids, e.g. '0,1')"
+            sm.text_input(
+                widget.label,
+                csv_key,
+                default=str(widget.default) if widget.default else "auto",
+                help=f"{widget.help} {suffix}" if widget.help else suffix,
+            )
+            return sm.get(csv_key, widget.default)
+        labels, id_by_label = _gpu_labels_and_id_map(detected)
+        saved_ids = {int(x) for x in str(params.get(csv_key, "") or "").split(",") if x.strip().isdigit()}
+        default_labels = [lbl for lbl, gid in id_by_label.items() if gid in saved_ids]
+        if not default_labels:
+            default_labels = list(labels)  # default to ALL detected GPUs
+        sel_key = f"{csv_key}_select"
+        # Delete the bound key before re-creating so the explicit default can
+        # apply, but carry forward any still-valid prior selection.
+        if sel_key in st.session_state:
+            prev = st.session_state[sel_key]
+            if isinstance(prev, list):
+                kept = [v for v in prev if v in labels]
+                if kept:
+                    default_labels = kept
+            del st.session_state[sel_key]
+
+        def _on_gpu_change(_sel: str = sel_key, _csv: str = csv_key, _map: dict[str, int] = id_by_label) -> None:
+            chosen = st.session_state.get(_sel, [])
+            ids = sorted(_map[lbl] for lbl in chosen if lbl in _map)
+            set_param(_csv, ",".join(str(i) for i in ids), save=True)
+
+        st.multiselect(
+            widget.label,
+            options=labels,
+            default=default_labels,
+            key=sel_key,
+            on_change=_on_gpu_change,
+            help=widget.help,
+        )
+        chosen = st.session_state.get(sel_key, default_labels)
+        ids = sorted(id_by_label[lbl] for lbl in chosen if lbl in id_by_label)
+        return ",".join(str(i) for i in ids) if ids else "auto"
     elif widget.widget_type == "slider":
         default, min_value, max_value, step = _coerce_numeric_widget_args(
             widget.default,
