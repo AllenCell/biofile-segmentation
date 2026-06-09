@@ -36,6 +36,7 @@ import json
 import logging
 import os
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -2437,10 +2438,13 @@ def _run_fluidization_analysis(
 
             # Spherical flow field: regrid + Helmholtz decomposition.
             sff = spherical_flow_field(pos_per_t, vel_per_t, centres_per_t, n_lat=18, n_lon=36)
-            # Per-frame flow fields for the streamline animation.
+            # Per-frame flow fields for the streamline animation. Each frame
+            # holds only the cells present at that timepoint, so a coarser grid
+            # (9 x 18) keeps enough cells per bin to avoid a sparse, gap-riddled
+            # field; empty bins are interpolated at render time.
             sff_per_frame: list[dict[str, np.ndarray]] = []
             for X_t, V_t, C_t in zip(pos_per_t, vel_per_t, centres_per_t, strict=False):
-                sff_per_frame.append(spherical_flow_field([X_t], [V_t], [C_t], n_lat=18, n_lon=36))
+                sff_per_frame.append(spherical_flow_field([X_t], [V_t], [C_t], n_lat=9, n_lon=18))
             sff_long = []
             for i, lat in enumerate(sff["lats"]):
                 for j, lon in enumerate(sff["lons"]):
@@ -2604,9 +2608,13 @@ def _run_fluidization_analysis(
         "total_tracks": int(df_vel["track_id"].nunique()),
         "voxel_size_zyx_um": list(voxel_zyx),
         "frame_interval_min": _safe_float(float(frame_interval_min)),
-        "velocity_units": "um/min" if dt != 1.0 else "um/frame",
-        "time_units": "min" if dt != 1.0 else "frames",
-        "diffusion_units": "um^2/min" if dt != 1.0 else "um^2/frame",
+        # Positions are scaled to micrometers in _load_tracks_json and velocities
+        # are divided by dt (= frame_interval_min, in minutes), so speeds are
+        # always um/min -- including the common 1-minute interval, which the old
+        # ``dt != 1.0`` heuristic mislabelled as um/frame.
+        "velocity_units": "um/min",
+        "time_units": "min",
+        "diffusion_units": "um^2/min",
     }
     summary_json_path = metadata_dir / "metrics_summary.json"
 
@@ -2947,6 +2955,16 @@ def _generate_all_figures(
             _safe_savefig(fig, p, dpi=dpi, bbox_inches="tight")
             plt.close(fig)
             paths["velocity_pdf_plot"] = p
+            # Per-timepoint animation: speeds drift over a timelapse, so overlay
+            # the distribution frame-by-frame as a GIF (same gif toggle).
+            if (video_options or {"gif": True}).get("gif", True):
+                try:
+                    tracks_csv = output_dir.parent / "tables" / "tracks_corrected_with_velocities.csv"
+                    gif = _render_velocity_pdf_animation(tracks_csv, output_dir, units=speed_units, dpi=dpi)
+                    if gif is not None:
+                        paths["velocity_pdf_gif"] = gif
+                except Exception as exc:
+                    logger.warning("Velocity PDF animation failed: %s", exc)
         except Exception:
             pass
 
@@ -3165,6 +3183,55 @@ def _generate_all_figures(
 # ---------------------------------------------------------------------------
 
 
+def _fill_latlon_gaps(field: np.ndarray, n_iter: int = 64) -> np.ndarray:
+    """Fill empty (NaN) cells of a ``(lat, lon)`` field by iterative neighbour
+    averaging so per-frame maps read as a continuous surface instead of a
+    sparse, blocky scatter.
+
+    Longitude (axis 1) is periodic and wraps around the seam; latitude
+    (axis 0) does not. Holes are filled only where at least one finite
+    neighbour exists, diffusing inward over ``n_iter`` passes. An all-NaN
+    field (no cells anywhere) is returned unchanged.
+    """
+    out = np.asarray(field, dtype=float).copy()
+    if not np.isfinite(out).any():
+        return out
+    for _ in range(n_iter):
+        holes = ~np.isfinite(out)
+        if not holes.any():
+            break
+        up = np.roll(out, 1, axis=0)
+        up[0, :] = np.nan
+        down = np.roll(out, -1, axis=0)
+        down[-1, :] = np.nan
+        left = np.roll(out, 1, axis=1)  # longitude wraps
+        right = np.roll(out, -1, axis=1)
+        neigh = np.stack([up, down, left, right], axis=0)
+        with warnings.catch_warnings():
+            # All-NaN neighbour stacks (interior of a large hole) yield NaN here;
+            # they get filled on a later pass, so the empty-slice warning is noise.
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            avg = np.nanmean(neigh, axis=0)
+        fillable = holes & np.isfinite(avg)
+        out[fillable] = avg[fillable]
+    return out
+
+
+def _filled_flow_for_render(sff: dict[str, np.ndarray]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Gap-filled ``(v_lon, v_lat, magnitude)`` ready for streamplot / pcolormesh.
+
+    Returns the longitude (x) and latitude (y) tangent components with empty
+    bins interpolated via :func:`_fill_latlon_gaps`, plus the magnitude
+    recomputed from the filled components so the underlay stays consistent
+    with the streamlines drawn on top.
+    """
+    v_lat = _fill_latlon_gaps(sff["v_lat_mean"])
+    v_lon = _fill_latlon_gaps(sff["v_lon_mean"])
+    mag = np.sqrt(np.nan_to_num(v_lat) ** 2 + np.nan_to_num(v_lon) ** 2)
+    mag = np.where(np.isfinite(v_lat) | np.isfinite(v_lon), mag, np.nan)
+    return v_lon, v_lat, mag
+
+
 def _render_streamline_videos(
     sff_per_frame: list[dict[str, np.ndarray]],
     times_for_frames: list[int],
@@ -3210,24 +3277,32 @@ def _render_streamline_videos(
     frame_pngs: list[bytes] = []
     for sff, t in zip(sff_per_frame, times_for_frames or range(len(sff_per_frame)), strict=False):
         fig, ax = plt.subplots(figsize=(8, 4))
-        # Magnitude underlay.
+        # Gap-fill the sparse per-frame field so the magnitude underlay and the
+        # streamlines form a continuous surface instead of blocky islands.
+        U, V, mag = _filled_flow_for_render(sff)
+        # Magnitude underlay (gouraud shading smooths the coarse grid).
         im = ax.pcolormesh(
             lons,
             lats,
-            sff["magnitude"],
+            mag,
             cmap="magma",
-            shading="auto",
+            shading="gouraud",
             vmin=0.0,
             vmax=vmax,
         )
-        # Streamlines from v_lon (x-component) and v_lat (y-component).
-        U = np.nan_to_num(sff["v_lon_mean"], nan=0.0)
-        V = np.nan_to_num(sff["v_lat_mean"], nan=0.0)
+        # Streamlines from v_lon (x-component) and v_lat (y-component); colour
+        # the lines by local speed so direction and magnitude read together.
+        U = np.nan_to_num(U, nan=0.0)
+        V = np.nan_to_num(V, nan=0.0)
+        speed = np.sqrt(U * U + V * V)
         try:
-            ax.streamplot(LON, LAT, U, V, color="white", density=1.2, linewidth=0.7)
+            lw = 0.6 + 1.4 * (speed / vmax)
+            ax.streamplot(LON, LAT, U, V, color="white", density=1.4, linewidth=lw, arrowsize=0.9)
         except Exception:
             # Streamplot can fail on near-zero fields; fall back to quiver.
             ax.quiver(LON[::2, ::2], LAT[::2, ::2], U[::2, ::2], V[::2, ::2], color="white")
+        ax.set_xlim(lons.min(), lons.max())
+        ax.set_ylim(lats.min(), lats.max())
         ax.set_xlabel("longitude (deg)")
         ax.set_ylabel("latitude (deg)")
         ax.set_title(f"Tangent flow streamlines, t = {int(t)}")
@@ -3290,6 +3365,17 @@ def _render_streamline_videos(
                 except Exception as exc2:
                     logger.warning("GIF fallback also failed: %s", exc2)
 
+    # Animated spherical flow field (magnitude + direction per timepoint). The
+    # static time-averaged PNG remains the report summary; this GIF lets the
+    # scientist watch the field evolve over the timelapse.
+    if want_gif:
+        try:
+            ff_path = _render_flow_field_animation(sff_per_frame, times_for_frames, output_dir, dpi=dpi)
+            if ff_path is not None:
+                out_paths["spherical_flow_field_gif"] = ff_path
+        except Exception as exc:
+            logger.warning("Flow-field animation render failed: %s", exc)
+
     # 3D rotating sphere render.
     if want_sphere3d:
         try:
@@ -3300,6 +3386,165 @@ def _render_streamline_videos(
             logger.warning("3D sphere render failed: %s", exc)
 
     return out_paths
+
+
+def _render_flow_field_animation(
+    sff_per_frame: list[dict[str, np.ndarray]],
+    times_for_frames: list[int],
+    output_dir: Path,
+    dpi: int = 100,
+) -> Path | None:
+    """Per-timepoint spherical flow field animated into ``spherical_flow_field.gif``.
+
+    Mirrors the static two-panel summary (tangent-flow magnitude + HSV
+    direction with a quiver overlay) but one frame per timepoint, with empty
+    bins gap-filled so each frame reads as a continuous surface.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from io import BytesIO
+
+    import matplotlib.pyplot as plt
+
+    if not sff_per_frame:
+        return None
+
+    lats = sff_per_frame[0]["lats"]
+    lons = sff_per_frame[0]["lons"]
+    all_mags = np.concatenate([sff["magnitude"][np.isfinite(sff["magnitude"])] for sff in sff_per_frame])
+    vmax = float(np.nanmax(all_mags)) if all_mags.size else 1.0
+    vmax = max(vmax, 1e-12)
+    step = max(1, len(lats) // 12)
+    lons2d, lats2d = np.meshgrid(lons[::step], lats[::step])
+
+    frame_pngs: list[bytes] = []
+    for sff, t in zip(sff_per_frame, times_for_frames or range(len(sff_per_frame)), strict=False):
+        U, V, mag = _filled_flow_for_render(sff)
+        angle = np.arctan2(V, U) % (2 * np.pi)
+        fig, axes = plt.subplots(1, 2, figsize=(12, 4))
+        im = axes[0].pcolormesh(lons, lats, mag, cmap="magma", shading="gouraud", vmin=0.0, vmax=vmax)
+        axes[0].set_xlabel("longitude (deg)")
+        axes[0].set_ylabel("latitude (deg)")
+        axes[0].set_title("Tangent-flow magnitude")
+        fig.colorbar(im, ax=axes[0])
+        im2 = axes[1].pcolormesh(lons, lats, angle, cmap="hsv", shading="gouraud", vmin=0.0, vmax=2 * np.pi)
+        axes[1].quiver(
+            lons2d,
+            lats2d,
+            np.nan_to_num(U[::step, ::step]),
+            np.nan_to_num(V[::step, ::step]),
+            color="white",
+            pivot="middle",
+        )
+        axes[1].set_xlabel("longitude (deg)")
+        axes[1].set_ylabel("latitude (deg)")
+        axes[1].set_title("Tangent-flow direction (HSV) + quiver")
+        fig.colorbar(im2, ax=axes[1])
+        fig.suptitle(f"Spherical velocity field, t = {int(t)}")
+        fig.tight_layout()
+        buf = BytesIO()
+        _safe_savefig(fig, buf, format="png", dpi=dpi)
+        plt.close(fig)
+        buf.seek(0)
+        frame_pngs.append(buf.read())
+
+    return _stitch_gif(frame_pngs, output_dir / "spherical_flow_field.gif")
+
+
+def _stitch_gif(frame_pngs: list[bytes], gif_path: Path) -> Path | None:
+    """Stitch a list of in-memory PNG frames into an animated GIF.
+
+    Tries imageio first, then falls back to Pillow. Returns the written path,
+    or ``None`` if neither backend is available.
+    """
+    from io import BytesIO
+
+    if not frame_pngs:
+        return None
+    try:
+        import imageio.v3 as iio
+
+        frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
+        iio.imwrite(gif_path, frames, duration=300, loop=0)
+        return gif_path
+    except Exception:
+        try:
+            from PIL import Image
+
+            imgs = [Image.open(BytesIO(b)).convert("RGB") for b in frame_pngs]
+            imgs[0].save(gif_path, save_all=True, append_images=imgs[1:], duration=300, loop=0)
+            return gif_path
+        except Exception as exc:
+            logger.warning("GIF stitch failed for %s: %s", gif_path.name, exc)
+            return None
+
+
+def _render_velocity_pdf_animation(
+    tracks_csv: Path,
+    output_dir: Path,
+    units: str = "um/min",
+    dpi: int = 100,
+) -> Path | None:
+    """Animate the per-timepoint speed distribution into ``velocity_pdf.gif``.
+
+    Cell speeds drift over a timelapse, so a single time-pooled histogram hides
+    real changes. This reads ``tracks_corrected_with_velocities.csv`` (column
+    ``v``, in ``units``), histograms each timepoint on shared bins and a shared
+    y-axis, and stitches the frames into a GIF. Returns the path or ``None`` if
+    the data / plotting backends are unavailable.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from io import BytesIO
+
+    import matplotlib.pyplot as plt
+    import pandas as pd
+
+    if not tracks_csv.exists():
+        return None
+    df = pd.read_csv(tracks_csv)
+    if "v" not in df.columns or "timepoint" not in df.columns or df.empty:
+        return None
+
+    speeds_all = pd.to_numeric(df["v"], errors="coerce").to_numpy()
+    speeds_all = speeds_all[np.isfinite(speeds_all) & (speeds_all >= 0)]
+    if speeds_all.size == 0:
+        return None
+    hi = float(np.nanpercentile(speeds_all, 99.5))
+    hi = max(hi, 1e-9)
+    bins = np.linspace(0.0, hi, 41)
+    centres = 0.5 * (bins[:-1] + bins[1:])
+
+    times = sorted(int(t) for t in df["timepoint"].dropna().unique())
+    # Shared y-axis: max density across all frames so heights are comparable.
+    ymax = 1e-9
+    per_frame_density: list[np.ndarray] = []
+    for t in times:
+        sp = pd.to_numeric(df.loc[df["timepoint"] == t, "v"], errors="coerce").to_numpy()
+        sp = sp[np.isfinite(sp) & (sp >= 0)]
+        dens, _ = np.histogram(sp, bins=bins, density=True) if sp.size else (np.zeros(len(centres)), None)
+        per_frame_density.append(dens)
+        ymax = max(ymax, float(dens.max()) if dens.size else 0.0)
+
+    frame_pngs: list[bytes] = []
+    for t, dens in zip(times, per_frame_density, strict=False):
+        fig, ax = plt.subplots()
+        ax.plot(centres, dens, marker="o")
+        ax.set_xlim(0.0, hi)
+        ax.set_ylim(0.0, ymax * 1.05)
+        ax.set_xlabel(f"speed ({units})")
+        ax.set_ylabel("density")
+        ax.set_title(f"Velocity PDF, t = {int(t)}")
+        fig.tight_layout()
+        buf = BytesIO()
+        _safe_savefig(fig, buf, format="png", dpi=dpi)
+        plt.close(fig)
+        buf.seek(0)
+        frame_pngs.append(buf.read())
+
+    return _stitch_gif(frame_pngs, output_dir / "velocity_pdf.gif")
 
 
 def _render_sphere3d_streamlines(
@@ -3353,33 +3598,59 @@ def _render_sphere3d_streamlines(
 
     e_lat_xyz, e_lon_xyz = _tangent_xyz(v_, u)
 
+    from matplotlib import colormaps
+    from matplotlib.colors import Normalize
+
     all_mags = np.concatenate([sff["magnitude"][np.isfinite(sff["magnitude"])] for sff in sff_per_frame])
-    scale = 0.15 / max(float(np.nanmax(all_mags)), 1e-12)
+    vmax = max(float(np.nanmax(all_mags)), 1e-12)
+    # Fixed visible arrow length so vectors read as arrows, not pixels.
+    arrow_len = 0.28
+    norm = Normalize(vmin=0.0, vmax=vmax)
+    cmap = colormaps["turbo"]
 
     frame_pngs: list[bytes] = []
     n_frames = len(sff_per_frame)
+    s = 1  # arrow stride (9 x 18 grid is already coarse)
     for idx, (sff, t) in enumerate(zip(sff_per_frame, times_for_frames or range(n_frames), strict=False)):
-        v_lat = np.nan_to_num(sff["v_lat_mean"], nan=0.0)
-        v_lon = np.nan_to_num(sff["v_lon_mean"], nan=0.0)
+        # Gap-fill so arrows cover the surface rather than a sparse scatter.
+        v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]), nan=0.0)
+        v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]), nan=0.0)
+        mag = np.sqrt(v_lat**2 + v_lon**2)
+        # Cartesian tangent vectors, normalised to a uniform visible length and
+        # tinted by speed so direction is legible everywhere data exists.
         Vx = v_lat * e_lat_xyz[..., 0] + v_lon * e_lon_xyz[..., 0]
         Vy = v_lat * e_lat_xyz[..., 1] + v_lon * e_lon_xyz[..., 1]
         Vz = v_lat * e_lat_xyz[..., 2] + v_lon * e_lon_xyz[..., 2]
+        safe_mag = np.where(mag > 1e-12, mag, 1.0)
+        Vx = arrow_len * Vx / safe_mag
+        Vy = arrow_len * Vy / safe_mag
+        Vz = arrow_len * Vz / safe_mag
         fig = plt.figure(figsize=(6, 6))
         ax = fig.add_subplot(111, projection="3d")
-        ax.plot_wireframe(sphere_x, sphere_y, sphere_z, color="lightgrey", alpha=0.3, linewidth=0.5)
-        # Subsample for arrow density.
-        s = 2
+        # Shaded sphere surface gives the arrows a body to sit on.
+        ax.plot_surface(
+            sphere_x, sphere_y, sphere_z, color="0.15", alpha=0.25, linewidth=0, antialiased=True, shade=False
+        )
+        xs = sphere_x[::s, ::s].ravel()
+        ys = sphere_y[::s, ::s].ravel()
+        zs = sphere_z[::s, ::s].ravel()
+        us = Vx[::s, ::s].ravel()
+        vs = Vy[::s, ::s].ravel()
+        ws = Vz[::s, ::s].ravel()
+        mags = mag[::s, ::s].ravel()
+        keep = mags > (0.02 * vmax)  # drop essentially-still bins
+        colors = cmap(norm(mags[keep]))
         ax.quiver(
-            sphere_x[::s, ::s],
-            sphere_y[::s, ::s],
-            sphere_z[::s, ::s],
-            Vx[::s, ::s],
-            Vy[::s, ::s],
-            Vz[::s, ::s],
-            length=scale,
+            xs[keep],
+            ys[keep],
+            zs[keep],
+            us[keep],
+            vs[keep],
+            ws[keep],
+            length=1.0,
             normalize=False,
-            color="C0",
-            linewidth=0.5,
+            colors=colors,
+            linewidth=1.4,
         )
         ax.set_xlim(-1.2, 1.2)
         ax.set_ylim(-1.2, 1.2)
@@ -3523,6 +3794,165 @@ _PLOT_INTERPRETATIONS: dict[str, str] = {
 }
 
 
+def _finite(v: Any) -> float | None:
+    """Coerce ``v`` to a finite float, or ``None`` if missing / non-finite."""
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if np.isfinite(f) else None
+
+
+def _classify_alpha(alpha: float | None) -> str:
+    """Map an MSD scaling exponent to a motion regime phrase."""
+    if alpha is None:
+        return "indeterminate"
+    if alpha < 0.85:
+        return "sub-diffusive (caged / jammed)"
+    if alpha <= 1.15:
+        return "diffusive (fluid-like)"
+    if alpha < 1.85:
+        return "super-diffusive (persistent, directed)"
+    return "ballistic (strongly directed)"
+
+
+def _build_findings(summary: dict[str, Any]) -> list[str]:
+    """Turn the computed summary scalars into plain-language conclusions.
+
+    Each returned string is a self-contained finding ("the data says X")
+    rather than a description of what a plot type means. Only findings whose
+    underlying number is present and finite are emitted.
+    """
+    units = summary.get("velocity_units", "um/min")
+    findings: list[str] = []
+
+    alpha = _finite(summary.get("alpha_from_MSD"))
+    if alpha is not None:
+        findings.append(
+            f"Motion is {_classify_alpha(alpha)}: the MSD scaling exponent alpha = {alpha:.2f} "
+            f"({'jammed/solid-like' if alpha < 0.85 else 'fluid-like or flowing' if alpha >= 0.85 else ''})."
+        )
+
+    mean_speed = _finite(summary.get("mean_speed"))
+    if mean_speed is not None:
+        findings.append(f"Typical cell speed is {mean_speed:.3g} {units}.")
+
+    xi_v = _finite(summary.get("xi_v_correlation_length"))
+    nn = _finite(summary.get("median_nn_distance"))
+    if xi_v is not None:
+        if nn is not None and nn > 0:
+            ratio = xi_v / nn
+            scale = "many cell diameters" if ratio >= 3 else "a few cells" if ratio >= 1.2 else "sub-cellular"
+            findings.append(
+                f"Coordinated motion spans {xi_v:.3g} um (~{ratio:.1f}x the {nn:.2g} um median "
+                f"cell spacing) -- collective over {scale}."
+            )
+        else:
+            findings.append(f"Velocity correlation length xi_v = {xi_v:.3g} um.")
+
+    p_time = _finite(summary.get("persistence_time"))
+    p_len = _finite(summary.get("persistence_length"))
+    if p_time is not None or p_len is not None:
+        bits = []
+        if p_time is not None:
+            bits.append(f"{p_time:.3g} {summary.get('time_units', 'min')}")
+        if p_len is not None:
+            bits.append(f"{p_len:.3g} um")
+        findings.append("Directional persistence: " + " / ".join(bits) + " before cells reorient.")
+
+    si = _finite(summary.get("mean_shape_index"))
+    p0 = _finite(summary.get("p0_threshold"))
+    cls = summary.get("jamming_classification")
+    if si is not None and p0 is not None:
+        findings.append(
+            f"Mean cell shape index p0 = {si:.3f} vs the {p0:.2f} fluid/solid threshold -> "
+            f"vertex-model prediction: {cls or ('fluid' if si >= p0 else 'solid')}."
+        )
+
+    drift = _finite(summary.get("mean_apparent_drift_fraction"))
+    if drift is not None:
+        mode = "mostly rigid body motion" if drift > 0.5 else "mostly genuine internal rearrangement"
+        findings.append(f"{drift * 100:.0f}% of motion is bulk translation/rotation -> {mode}.")
+
+    curl = _finite(summary.get("tangent_curl_rms"))
+    div = _finite(summary.get("tangent_divergence_rms"))
+    if curl is not None and div is not None:
+        dom = "rotational (surface vortices)" if curl > div else "expansive/contractile (growth or collapse)"
+        findings.append(f"Surface flow is predominantly {dom}: RMS curl = {curl:.2g} vs RMS divergence = {div:.2g}.")
+
+    ecc = _finite(summary.get("mean_eccentricity"))
+    if ecc is not None:
+        shape = "near-spherical" if ecc < 0.3 else "moderately elongated" if ecc < 0.6 else "strongly elongated"
+        findings.append(f"The cell cloud is {shape} (mean PCA eccentricity {ecc:.2f}).")
+
+    rep_a2 = summary.get("representative_alpha2") or {}
+    a2_vals = [f for f in (_finite(v) for v in rep_a2.values()) if f is not None]
+    if a2_vals:
+        peak = max(a2_vals)
+        het = (
+            "marked dynamical heterogeneity"
+            if peak > 0.5
+            else "modest heterogeneity"
+            if peak > 0.1
+            else "near-homogeneous dynamics"
+        )
+        findings.append(f"Non-Gaussian parameter peaks at alpha2 = {peak:.2f} -> {het}.")
+
+    return findings
+
+
+def _dynamic_plot_notes(summary: dict[str, Any]) -> dict[str, str]:
+    """Per-figure 'this run' data lines keyed by figure filename.
+
+    Complements the static :data:`_PLOT_INTERPRETATIONS` descriptions with the
+    actual numbers this run produced, so the report interprets the data rather
+    than only explaining the plot type.
+    """
+    units = summary.get("velocity_units", "um/min")
+    notes: dict[str, str] = {}
+
+    alpha = _finite(summary.get("alpha_from_MSD"))
+    if alpha is not None:
+        notes["msd.png"] = f"This run: alpha = {alpha:.2f} -> {_classify_alpha(alpha)}."
+
+    mean_speed = _finite(summary.get("mean_speed"))
+    if mean_speed is not None:
+        notes["velocity_pdf.png"] = f"This run: mean cell speed = {mean_speed:.3g} {units}."
+
+    xi_v = _finite(summary.get("xi_v_correlation_length"))
+    if xi_v is not None:
+        notes["spatial_vel_corr.png"] = f"This run: correlation length xi_v = {xi_v:.3g} um."
+
+    si = _finite(summary.get("mean_shape_index"))
+    p0 = _finite(summary.get("p0_threshold"))
+    if si is not None and p0 is not None:
+        notes["shape_index_over_time.png"] = (
+            f"This run: mean p0 = {si:.3f} vs {p0:.2f} threshold -> "
+            f"{summary.get('jamming_classification') or ('fluid' if si >= p0 else 'solid')}."
+        )
+
+    curl = _finite(summary.get("tangent_curl_rms"))
+    div = _finite(summary.get("tangent_divergence_rms"))
+    if curl is not None and div is not None:
+        dom = "rotation-dominated" if curl > div else "divergence-dominated"
+        notes["helmholtz_decomposition.png"] = f"This run: RMS curl = {curl:.2g}, RMS divergence = {div:.2g} -> {dom}."
+
+    drift = _finite(summary.get("mean_apparent_drift_fraction"))
+    if drift is not None:
+        notes["apparent_drift_fraction.png"] = f"This run: {drift * 100:.0f}% of motion is bulk translation."
+
+    ecc = _finite(summary.get("mean_eccentricity"))
+    if ecc is not None:
+        notes["spheroid_eccentricity.png"] = f"This run: mean eccentricity = {ecc:.2f}."
+
+    rep_a2 = summary.get("representative_alpha2") or {}
+    a2_vals = [f for f in (_finite(v) for v in rep_a2.values()) if f is not None]
+    if a2_vals:
+        notes["alpha2.png"] = f"This run: peak alpha2 = {max(a2_vals):.2f}."
+
+    return notes
+
+
 def _generate_reports(
     plots_dir: Path,
     tables_dir: Path | None = None,
@@ -3581,6 +4011,15 @@ def _generate_reports(
         parts.append("</ul></li>")
     parts.append("</ul>")
 
+    # Data-driven interpretation: state what the numbers mean, not just what the
+    # plots are.
+    findings = _build_findings(summary)
+    if findings:
+        parts.append("<h2>Key Findings</h2><ul>")
+        for f in findings:
+            parts.append(f"<li>{f}</li>")
+        parts.append("</ul>")
+
     csvs = [
         "tracks_corrected_with_velocities.csv",
         "polarization_timeseries.csv",
@@ -3597,22 +4036,28 @@ def _generate_reports(
             parts.append(f"<li><a href='{href}' download>{c}</a></li>")
         parts.append("</ul>")
 
+    dynamic_notes = _dynamic_plot_notes(summary)
+
     parts.append("<h2>Figures</h2>")
     parts.append(
         "<p style='color:#555'>Each figure below includes a short interpretation: "
-        "what it shows and what to conclude.</p>"
+        "what it shows and what this run's numbers indicate.</p>"
     )
     for p in plots:
         img_path = plots_dir / p
         interp = _PLOT_INTERPRETATIONS.get(p, "")
+        note = dynamic_notes.get(p, "")
         try:
             b64 = base64.b64encode(img_path.read_bytes()).decode("ascii")
+            note_html = f"<p style='color:#1a5; font-weight:bold; margin:4px 0'>{note}</p>" if note else ""
             interp_html = (
                 f"<p style='color:#333;background:#f6f6f6;padding:8px;border-left:3px solid #888'>{interp}</p>"
                 if interp
                 else ""
             )
-            parts.append(f"<div><h3>{p}</h3>{interp_html}<img src='data:image/png;base64,{b64}' alt='{p}'/></div>")
+            parts.append(
+                f"<div><h3>{p}</h3>{interp_html}{note_html}<img src='data:image/png;base64,{b64}' alt='{p}'/></div>"
+            )
         except Exception as e:
             parts.append(f"<p>Could not embed {p}: {e}</p>")
     parts.append("</body></html>")
@@ -3647,6 +4092,19 @@ def _generate_reports(
                 # the whole block is already guarded for PermissionError below.
                 pdf.savefig(fig, bbox_inches="tight")
                 plt.close(fig)
+
+                # Key Findings page: the data-driven conclusions for this run.
+                findings = _build_findings(summary)
+                if findings:
+                    fig, ax = plt.subplots()
+                    ax.axis("off")
+                    ax.text(0.05, 0.97, "Key Findings", va="top", ha="left", fontsize=12, fontweight="bold")
+                    body = "\n".join(f"• {f}" for f in findings)
+                    ax.text(0.05, 0.90, body, va="top", ha="left", fontsize=8, wrap=True)
+                    pdf.savefig(fig, bbox_inches="tight")
+                    plt.close(fig)
+
+                dynamic_notes = _dynamic_plot_notes(summary)
                 for p in plots:
                     try:
                         img = mpimg.imread(str(plots_dir / p))
@@ -3655,8 +4113,10 @@ def _generate_reports(
                         ax.axis("off")
                         ax.set_title(p)
                         interp = _PLOT_INTERPRETATIONS.get(p, "")
-                        if interp:
-                            fig.text(0.5, 0.02, interp, ha="center", va="bottom", fontsize=7, wrap=True)
+                        note = dynamic_notes.get(p, "")
+                        caption = "\n".join(t for t in (note, interp) if t)
+                        if caption:
+                            fig.text(0.5, 0.02, caption, ha="center", va="bottom", fontsize=7, wrap=True)
                         pdf.savefig(fig, bbox_inches="tight")
                         plt.close(fig)
                     except Exception:
