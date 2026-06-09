@@ -943,8 +943,10 @@ class TestEndToEndAnalysis:
         base = self._run(pos, dir_a, frame_interval_min=1.0)
         scaled = self._run(pos, dir_b, frame_interval_min=5.0)
 
-        assert base["summary"]["velocity_units"] == "um/frame"
-        assert base["summary"]["time_units"] == "frames"
+        # Velocities are always um/min: positions are scaled to um and divided
+        # by dt (= frame_interval_min, in minutes), including the 1-minute case.
+        assert base["summary"]["velocity_units"] == "um/min"
+        assert base["summary"]["time_units"] == "min"
         assert scaled["summary"]["velocity_units"] == "um/min"
         assert scaled["summary"]["time_units"] == "min"
 
@@ -2287,3 +2289,221 @@ class TestMetricReferenceCoverage:
         d = pd.read_csv(csv)
         assert list(d.columns) == ["timepoint", "angle_deg", "axis_z", "axis_y", "axis_x"]
         assert d["angle_deg"].mean() > 0  # genuine rotation detected
+
+
+def _fake_sff(scale: float = 0.2, n_lat: int = 9, n_lon: int = 18, seed: int = 0):
+    """Build a per-frame spherical_flow_field dict with some empty (NaN) bins.
+
+    Mimics the output of ``spherical_flow_field`` for a single timepoint so the
+    render/gap-fill helpers can be exercised without a full pipeline run.
+
+    Args:
+        scale: Mean of the (Gaussian) tangent velocity components.
+        n_lat: Number of latitude bins (grid rows).
+        n_lon: Number of longitude bins (grid columns).
+        seed: Seed for the random generator (deterministic output).
+
+    Returns:
+        dict with numpy.ndarray values:
+          * ``lats``: shape ``(n_lat,)``, latitude bin centres in degrees.
+          * ``lons``: shape ``(n_lon,)``, longitude bin centres in degrees.
+          * ``v_lat_mean`` / ``v_lon_mean``: shape ``(n_lat, n_lon)`` tangent
+            velocity components; the top two latitude rows are NaN to mimic
+            sparse polar coverage.
+          * ``magnitude``: shape ``(n_lat, n_lon)``, speed (NaN where the
+            components are NaN).
+          * ``angle_rad``: shape ``(n_lat, n_lon)``, flow direction in radians
+            in ``[0, 2*pi)``.
+    """
+    rng = np.random.default_rng(seed)
+    lats = np.linspace(-80.0, 80.0, n_lat)
+    lons = np.linspace(-170.0, 170.0, n_lon)
+    v_lat = rng.normal(scale, 0.1, (n_lat, n_lon))
+    v_lon = rng.normal(scale, 0.1, (n_lat, n_lon))
+    # Empty top two latitude rows to mimic sparse polar coverage.
+    v_lat[:2, :] = np.nan
+    v_lon[:2, :] = np.nan
+    mag = np.sqrt(np.nan_to_num(v_lat) ** 2 + np.nan_to_num(v_lon) ** 2)
+    mag = np.where(np.isfinite(v_lat), mag, np.nan)
+    angle = np.arctan2(v_lat, v_lon) % (2 * np.pi)
+    return {
+        "lats": lats,
+        "lons": lons,
+        "v_lat_mean": v_lat,
+        "v_lon_mean": v_lon,
+        "magnitude": mag,
+        "angle_rad": angle,
+    }
+
+
+@pytest.mark.unit
+class TestFillLatLonGaps:
+    """Gap-filling makes sparse per-frame fields continuous (Fix: blocky streamlines)."""
+
+    def test_fills_interior_holes(self):
+        """Sparse holes get filled so no NaNs remain when finite data exists."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _fill_latlon_gaps
+
+        f = np.full((4, 6), np.nan)
+        f[0, 0] = 1.0
+        f[3, 5] = 2.0
+        out = _fill_latlon_gaps(f)
+        assert np.isfinite(out).all()
+
+    def test_all_nan_preserved(self):
+        """An all-NaN field (no cells anywhere) is returned untouched."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _fill_latlon_gaps
+
+        out = _fill_latlon_gaps(np.full((3, 3), np.nan))
+        assert not np.isfinite(out).any()
+
+    def test_no_holes_unchanged(self):
+        """A field with no NaNs is returned unchanged."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _fill_latlon_gaps
+
+        f = np.arange(12, dtype=float).reshape(3, 4)
+        np.testing.assert_array_equal(_fill_latlon_gaps(f), f)
+
+    def test_longitude_wraps(self):
+        """A finite value diffuses across the periodic longitude seam."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _fill_latlon_gaps
+
+        # A single finite value should diffuse across the lon seam (axis 1).
+        f = np.full((1, 4), np.nan)
+        f[0, 0] = 5.0
+        out = _fill_latlon_gaps(f)
+        assert np.isfinite(out[0, -1])  # wrapped neighbour got filled
+
+    def test_filled_flow_for_render_recomputes_magnitude(self):
+        """Filled components have no polar gaps and magnitude is recomputed from them."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _filled_flow_for_render
+
+        sff = _fake_sff()
+        u, v, mag = _filled_flow_for_render(sff)
+        assert u.shape == sff["v_lon_mean"].shape
+        # Previously-empty polar rows are now finite.
+        assert np.isfinite(mag[:2, :]).all()
+        np.testing.assert_allclose(mag, np.sqrt(np.nan_to_num(u) ** 2 + np.nan_to_num(v) ** 2))
+
+
+@pytest.mark.unit
+class TestDataDrivenInterpretation:
+    """Report interprets the actual numbers, not just plot descriptions (Fix D)."""
+
+    _SUMMARY = {
+        "alpha_from_MSD": 1.4,
+        "mean_speed": 0.25,
+        "velocity_units": "um/min",
+        "time_units": "min",
+        "xi_v_correlation_length": 30.0,
+        "median_nn_distance": 10.0,
+        "persistence_time": 5.0,
+        "persistence_length": 2.0,
+        "mean_shape_index": 3.9,
+        "p0_threshold": 3.81,
+        "jamming_classification": "fluid",
+        "mean_apparent_drift_fraction": 0.7,
+        "tangent_curl_rms": 0.5,
+        "tangent_divergence_rms": 0.2,
+        "mean_eccentricity": 0.4,
+        "representative_alpha2": {"lag1": 0.6},
+    }
+
+    def test_classify_alpha_regimes(self):
+        """MSD exponent maps to the expected motion-regime phrases."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _classify_alpha
+
+        assert "jammed" in _classify_alpha(0.5)
+        assert "fluid" in _classify_alpha(1.0)
+        assert "directed" in _classify_alpha(1.5)
+        assert "ballistic" in _classify_alpha(2.0)
+        assert _classify_alpha(None) == "indeterminate"
+
+    def test_build_findings_uses_numbers(self):
+        """Findings quote the run's actual metric values."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _build_findings
+
+        findings = _build_findings(self._SUMMARY)
+        text = " ".join(findings)
+        assert "1.40" in text  # actual alpha value
+        assert "0.25 um/min" in text  # actual speed
+        assert "fluid" in text  # jamming verdict
+        assert len(findings) >= 6
+
+    def test_build_findings_skips_missing(self):
+        """An empty summary yields no fabricated findings."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _build_findings
+
+        # Empty summary -> no fabricated conclusions.
+        assert _build_findings({}) == []
+
+    def test_dynamic_notes_keyed_by_figure(self):
+        """Per-figure notes are keyed by filename and quote the numbers."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _dynamic_plot_notes
+
+        notes = _dynamic_plot_notes(self._SUMMARY)
+        assert "1.40" in notes["msd.png"]
+        assert "0.25" in notes["velocity_pdf.png"]
+        assert "helmholtz_decomposition.png" in notes
+
+    def test_report_html_embeds_findings(self, tmp_path):
+        """The HTML report embeds the Key Findings section."""
+        import json
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _generate_reports
+
+        (tmp_path / "msd.png").write_bytes(b"\x89PNG\r\nfake")
+        (tmp_path / "metrics_summary.json").write_text(json.dumps(self._SUMMARY))
+        out = _generate_reports(tmp_path)
+        html = out["report_html"].read_text()
+        assert "Key Findings" in html
+        assert "alpha = 1.40" in html
+
+
+@pytest.mark.integration
+class TestStreamlineAndPdfAnimations:
+    """New animations render to GIF (Fixes: flow-field gif, sphere arrows, velocity gif)."""
+
+    def test_flow_field_animation_writes_gif(self, tmp_path):
+        """The per-timepoint flow field renders to spherical_flow_field.gif."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _render_flow_field_animation
+
+        frames = [_fake_sff(0.2, seed=0), _fake_sff(0.3, seed=1)]
+        out = _render_flow_field_animation(frames, [0, 1], tmp_path)
+        assert out is not None and out.name == "spherical_flow_field.gif"
+        assert out.exists() and out.stat().st_size > 0
+
+    def test_streamline_videos_emit_flow_and_sphere(self, tmp_path):
+        """Streamline rendering emits the streamline, flow-field, and sphere outputs."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _render_streamline_videos
+
+        frames = [_fake_sff(0.2, seed=0), _fake_sff(0.3, seed=1), _fake_sff(0.25, seed=2)]
+        paths = _render_streamline_videos(
+            frames, [0, 1, 2], tmp_path, want_gif=True, want_mp4=False, want_sphere3d=True
+        )
+        assert (tmp_path / "streamlines.gif").exists()
+        assert (tmp_path / "spherical_flow_field.gif").exists()
+        assert any("sphere" in k for k in paths)
+
+    def test_velocity_pdf_animation_writes_gif(self, tmp_path):
+        """Per-timepoint speed distributions render to velocity_pdf.gif."""
+        import pandas as pd
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _render_velocity_pdf_animation
+
+        rng = np.random.default_rng(1)
+        rows = []
+        for t in range(4):
+            for n in range(40):
+                rows.append({"timepoint": t, "track_id": n, "v": abs(rng.normal(0.2 + 0.05 * t, 0.1))})
+        csv = tmp_path / "tracks_corrected_with_velocities.csv"
+        pd.DataFrame(rows).to_csv(csv, index=False)
+        out = _render_velocity_pdf_animation(csv, tmp_path, units="um/min")
+        assert out is not None and out.name == "velocity_pdf.gif"
+        assert out.exists() and out.stat().st_size > 0
+
+    def test_velocity_pdf_animation_missing_csv_returns_none(self, tmp_path):
+        """A missing tracks CSV yields no animation (returns None)."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _render_velocity_pdf_animation
+
+        assert _render_velocity_pdf_animation(tmp_path / "nope.csv", tmp_path) is None
