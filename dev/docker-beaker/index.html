@@ -2877,18 +2877,68 @@ reproducibility unless you pin the source state (tag the repo, record
 <code>BFS2_MODELS_DIR=&lt;mount-path&gt;</code> so the in-container discovery picks up the
 mounted bundle without any CSV edits. If you omit <code>--models-source</code> the
 spec assumes models are baked into <code>--docker-image</code> (the full-image path).</p>
+<h3 id="private-images-on-beaker">Private images on Beaker<a class="headerlink" href="#private-images-on-beaker" title="Permanent link">&para;</a></h3>
+<p>A Beaker experiment spec's <code>ImageSource</code> carries only one of two fields —
+<code>image: {docker: &lt;tag&gt;}</code> (pull from a registry) or <code>image: {beaker: &lt;id&gt;}</code>
+(a Beaker-hosted image). <strong>There is no inline registry-credential field in
+the spec.</strong> So there are two ways to run a private image:</p>
+<h4 id="option-a-upload-into-beakers-image-store-recommended-no-secret">Option A — Upload into Beaker's image store (recommended, no secret)<a class="headerlink" href="#option-a-upload-into-beakers-image-store-recommended-no-secret" title="Permanent link">&para;</a></h4>
+<p>Beaker can always access images stored in Beaker itself, so this needs <strong>no
+registry credential, pull secret, or SSO</strong>. Use this when the image is
+private and an org policy blocks both public release and <code>internal</code>
+visibility (the AllenCell case).</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># On a host with docker + the beaker CLI (this repo&#39;s dev box is podman-only,</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="c1"># so transfer the image there first):</span>
+<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="c1">#   docker pull ghcr.io/allencell/bfs2-gpu-full:v2          # if you have ghcr read, OR</span>
+<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="c1">#   podman save ghcr.io/allencell/bfs2-gpu-full:v2 -o img.tar &amp;&amp; scp img.tar &lt;host&gt;:</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="c1">#   docker load -i img.tar                                  # on the docker host</span>
+<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="c1"># Upload it into Beaker (one-time per image build):</span>
+<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a>beaker<span class="w"> </span>image<span class="w"> </span>create<span class="w"> </span>bfs2-gpu-full:v2<span class="w"> </span>--name<span class="w"> </span>bfs2-gpu-full-v2<span class="w"> </span>--workspace<span class="w"> </span>ai2/&lt;ws&gt;
+</code></pre></div>
+<p>Then reference the Beaker image with <code>--beaker-image</code> (emits
+<code>image: {beaker: …}</code>, overrides <code>--docker-image</code>):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="w">  </span>--beaker-image<span class="w"> </span>&lt;username&gt;/bfs2-gpu-full-v2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="w">  </span>--input-data<span class="w"> </span>&lt;dataset&gt;<span class="w"> </span>--input-mount<span class="w"> </span>/data
+</code></pre></div>
+<h4 id="option-b-pull-a-private-external-image-needs-a-registry-pull-secret">Option B — Pull a private external image (needs a registry pull secret)<a class="headerlink" href="#option-b-pull-a-private-external-image-needs-a-registry-pull-secret" title="Permanent link">&para;</a></h4>
+<p>To keep the image on <code>ghcr.io/&lt;org&gt;/…</code> and have the cluster pull it
+directly, the <strong>cluster/workspace must be configured with ghcr credentials</strong>
+— the underlying Kubernetes mechanism is a <code>kubernetes.io/dockerconfigjson</code>
+image pull secret (a <code>~/.docker/config.json</code> with a <code>read:packages</code> token
+for the registry). On AI2's shared clusters this is a <strong>platform/admin
+action, not a per-spec field</strong>, so:</p>
+<ol>
+<li><strong>Mint a read token:</strong> a classic PAT with <strong><code>read:packages</code></strong>, SSO-authorized
+   for the org that owns the package (e.g. AllenCell). Test it:
+   <code>echo $TOKEN | docker login ghcr.io -u &lt;user&gt; --password-stdin</code> then
+   <code>docker pull ghcr.io/&lt;org&gt;/bfs2-gpu-full:v2</code>.</li>
+<li><strong>Register it with Beaker:</strong> ask the <strong>AI2 Beaker team</strong> how registry
+   pull credentials are attached to your workspace/cluster (it's typically an
+   image pull secret installed on the cluster namespace, or a workspace-level
+   registry credential). This step is gated behind Beaker's SSO-only docs and
+   is <strong>not</strong> something <code>bfs beaker spec</code> can emit — confirm the exact CLI
+   with them.</li>
+<li><strong>Reference the image normally:</strong> once the cluster can authenticate,
+   <code>--docker-image ghcr.io/&lt;org&gt;/bfs2-gpu-full:v2</code> works as-is.</li>
+</ol>
+<p>If you can't get registry credentials onto the cluster, fall back to
+<strong>Option A</strong> — uploading to Beaker sidesteps the pull-secret requirement
+entirely and is the more reliable path for private deployments.</p>
 <hr />
 <h2 id="running-locally-with-docker">Running Locally with Docker<a class="headerlink" href="#running-locally-with-docker" title="Permanent link">&para;</a></h2>
 <h3 id="quick-start">Quick Start<a class="headerlink" href="#quick-start" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># Run a batch job with all GPUs</span>
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/params.csv:/config/params.csv:ro<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/dataset.csv:/config/dataset.csv:ro<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/data:/data:ro<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/output:/output<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="w">    </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="w">    </span>--output-dir<span class="w"> </span>/output<span class="w"> </span>--gpu
+<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="c1"># Run a batch job with all GPUs</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/params.csv:/config/params.csv:ro<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/dataset.csv:/config/dataset.csv:ro<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/data:/data:ro<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a><span class="w">  </span>-v<span class="w"> </span>/path/to/output:/output<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a><span class="w">    </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a><span class="w">    </span>--output-dir<span class="w"> </span>/output<span class="w"> </span>--gpu
 </code></pre></div>
 <p><strong>What the arguments mean:</strong>
 - <code>--gpus all</code> — Give the container access to all NVIDIA GPUs
@@ -2898,129 +2948,129 @@ spec assumes models are baked into <code>--docker-image</code> (the full-image p
 - <code>--output-dir</code> — Where to write results (mapped to host via volume)</p>
 <h3 id="docker-compose">Docker Compose<a class="headerlink" href="#docker-compose" title="Permanent link">&para;</a></h3>
 <p>For convenience, use the included <code>docker-compose.yml</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1"># Set paths via environment variables</span>
-<a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_DATA_DIR</span><span class="o">=</span>/mnt/nas/microscopy
-<a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_OUTPUT_DIR</span><span class="o">=</span>/mnt/nas/results
-<a id="__codelineno-21-4" name="__codelineno-21-4" href="#__codelineno-21-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_PARAMS</span><span class="o">=</span>/mnt/nas/configs/processing_parameters.csv
-<a id="__codelineno-21-5" name="__codelineno-21-5" href="#__codelineno-21-5"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_DATASET</span><span class="o">=</span>/mnt/nas/configs/file_list.csv
-<a id="__codelineno-21-6" name="__codelineno-21-6" href="#__codelineno-21-6"></a>
-<a id="__codelineno-21-7" name="__codelineno-21-7" href="#__codelineno-21-7"></a><span class="c1"># Run</span>
-<a id="__codelineno-21-8" name="__codelineno-21-8" href="#__codelineno-21-8"></a>docker<span class="w"> </span>compose<span class="w"> </span>run<span class="w"> </span>bfs-batch
+<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="c1"># Set paths via environment variables</span>
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_DATA_DIR</span><span class="o">=</span>/mnt/nas/microscopy
+<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_OUTPUT_DIR</span><span class="o">=</span>/mnt/nas/results
+<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_PARAMS</span><span class="o">=</span>/mnt/nas/configs/processing_parameters.csv
+<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_DATASET</span><span class="o">=</span>/mnt/nas/configs/file_list.csv
+<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a>
+<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a><span class="c1"># Run</span>
+<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a>docker<span class="w"> </span>compose<span class="w"> </span>run<span class="w"> </span>bfs-batch
 </code></pre></div>
 <p>Or configure in a <code>.env</code> file:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="na">BFS_DATA_DIR</span><span class="o">=</span><span class="s">/mnt/nas/microscopy</span>
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="na">BFS_OUTPUT_DIR</span><span class="o">=</span><span class="s">/mnt/nas/results</span>
-<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="na">BFS_PARAMS</span><span class="o">=</span><span class="s">./processing_parameters.csv</span>
-<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="na">BFS_DATASET</span><span class="o">=</span><span class="s">./file_list.csv</span>
-<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="na">BFS_STAGES</span><span class="o">=</span><span class="s">preprocess,segment,features,track</span>
-<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a><span class="na">BFS_IMAGE</span><span class="o">=</span><span class="s">ghcr.io/allencell/bfs2-gpu:2.1.5</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="na">BFS_DATA_DIR</span><span class="o">=</span><span class="s">/mnt/nas/microscopy</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="na">BFS_OUTPUT_DIR</span><span class="o">=</span><span class="s">/mnt/nas/results</span>
+<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="na">BFS_PARAMS</span><span class="o">=</span><span class="s">./processing_parameters.csv</span>
+<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a><span class="na">BFS_DATASET</span><span class="o">=</span><span class="s">./file_list.csv</span>
+<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a><span class="na">BFS_STAGES</span><span class="o">=</span><span class="s">preprocess,segment,features,track</span>
+<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="na">BFS_IMAGE</span><span class="o">=</span><span class="s">ghcr.io/allencell/bfs2-gpu:2.1.5</span>
 </code></pre></div></p>
 <h3 id="s3-cloud-data">S3 / Cloud Data<a class="headerlink" href="#s3-cloud-data" title="Permanent link">&para;</a></h3>
 <p>BFS2 natively supports S3 paths via fsspec — no data download needed:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="c1"># Dataset CSV contains S3 paths like: s3://bucket/experiment/file_001.nd2</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">AWS_ACCESS_KEY_ID</span><span class="o">=</span><span class="nv">$AWS_ACCESS_KEY_ID</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">AWS_SECRET_ACCESS_KEY</span><span class="o">=</span><span class="nv">$AWS_SECRET_ACCESS_KEY</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">AWS_DEFAULT_REGION</span><span class="o">=</span>us-west-2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-6" name="__codelineno-23-6" href="#__codelineno-23-6"></a><span class="w">  </span>-v<span class="w"> </span>./config:/config:ro<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-7" name="__codelineno-23-7" href="#__codelineno-23-7"></a><span class="w">  </span>-v<span class="w"> </span>./output:/output<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-8" name="__codelineno-23-8" href="#__codelineno-23-8"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-23-9" name="__codelineno-23-9" href="#__codelineno-23-9"></a><span class="w">    </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>/output
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="c1"># Dataset CSV contains S3 paths like: s3://bucket/experiment/file_001.nd2</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">AWS_ACCESS_KEY_ID</span><span class="o">=</span><span class="nv">$AWS_ACCESS_KEY_ID</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">AWS_SECRET_ACCESS_KEY</span><span class="o">=</span><span class="nv">$AWS_SECRET_ACCESS_KEY</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a><span class="w">  </span>-e<span class="w"> </span><span class="nv">AWS_DEFAULT_REGION</span><span class="o">=</span>us-west-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a><span class="w">  </span>-v<span class="w"> </span>./config:/config:ro<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="w">  </span>-v<span class="w"> </span>./output:/output<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-25-9" name="__codelineno-25-9" href="#__codelineno-25-9"></a><span class="w">    </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>/output
 </code></pre></div>
 <p>Supported remote path formats:
 - <code>s3://bucket/path/file.nd2</code> — Amazon S3
 - <code>gs://bucket/path/file.nd2</code> — Google Cloud Storage
 - <code>https://server.com/path/file.nd2</code> — HTTP(S)</p>
 <h3 id="gpu-selection">GPU Selection<a class="headerlink" href="#gpu-selection" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="c1"># Use only GPUs 0 and 1</span>
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span><span class="s1">&#39;&quot;device=0,1&quot;&#39;</span><span class="w"> </span>...
-<a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a>
-<a id="__codelineno-24-4" name="__codelineno-24-4" href="#__codelineno-24-4"></a><span class="c1"># Use 2 GPUs (Docker picks which ones)</span>
-<a id="__codelineno-24-5" name="__codelineno-24-5" href="#__codelineno-24-5"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span><span class="m">2</span><span class="w"> </span>...
-<a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a>
-<a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="c1"># Via environment variable</span>
-<a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>-e<span class="w"> </span><span class="nv">CUDA_VISIBLE_DEVICES</span><span class="o">=</span><span class="m">0</span>,2,4,6<span class="w"> </span>...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="c1"># Use only GPUs 0 and 1</span>
+<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span><span class="s1">&#39;&quot;device=0,1&quot;&#39;</span><span class="w"> </span>...
+<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a>
+<a id="__codelineno-26-4" name="__codelineno-26-4" href="#__codelineno-26-4"></a><span class="c1"># Use 2 GPUs (Docker picks which ones)</span>
+<a id="__codelineno-26-5" name="__codelineno-26-5" href="#__codelineno-26-5"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span><span class="m">2</span><span class="w"> </span>...
+<a id="__codelineno-26-6" name="__codelineno-26-6" href="#__codelineno-26-6"></a>
+<a id="__codelineno-26-7" name="__codelineno-26-7" href="#__codelineno-26-7"></a><span class="c1"># Via environment variable</span>
+<a id="__codelineno-26-8" name="__codelineno-26-8" href="#__codelineno-26-8"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>-e<span class="w"> </span><span class="nv">CUDA_VISIBLE_DEVICES</span><span class="o">=</span><span class="m">0</span>,2,4,6<span class="w"> </span>...
 </code></pre></div>
 <hr />
 <h2 id="running-on-beaker">Running on Beaker<a class="headerlink" href="#running-on-beaker" title="Permanent link">&para;</a></h2>
 <h3 id="beaker-setup">Beaker Setup<a class="headerlink" href="#beaker-setup" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="c1"># Install Beaker CLI</span>
-<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>pip<span class="w"> </span>install<span class="w"> </span>beaker-py
-<a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>
-<a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="c1"># Configure authentication</span>
-<a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a>beaker<span class="w"> </span>configure<span class="w">  </span><span class="c1"># Enter your token when prompted</span>
-<a id="__codelineno-25-6" name="__codelineno-25-6" href="#__codelineno-25-6"></a>
-<a id="__codelineno-25-7" name="__codelineno-25-7" href="#__codelineno-25-7"></a><span class="c1"># Verify</span>
-<a id="__codelineno-25-8" name="__codelineno-25-8" href="#__codelineno-25-8"></a>beaker<span class="w"> </span>account<span class="w"> </span>whoami
+<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a><span class="c1"># Install Beaker CLI</span>
+<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a>pip<span class="w"> </span>install<span class="w"> </span>beaker-py
+<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a>
+<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="c1"># Configure authentication</span>
+<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a>beaker<span class="w"> </span>configure<span class="w">  </span><span class="c1"># Enter your token when prompted</span>
+<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a>
+<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a><span class="c1"># Verify</span>
+<a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a>beaker<span class="w"> </span>account<span class="w"> </span>whoami
 </code></pre></div>
 <h3 id="single-node-job">Single-Node Job<a class="headerlink" href="#single-node-job" title="Permanent link">&para;</a></h3>
 <p><strong>Step 1: Upload config files as Beaker datasets</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="c1"># Upload your processing parameters and dataset CSV</span>
-<a id="__codelineno-26-2" name="__codelineno-26-2" href="#__codelineno-26-2"></a>beaker<span class="w"> </span>dataset<span class="w"> </span>create<span class="w"> </span>--name<span class="w"> </span>my-exp-config<span class="w"> </span>./config/
-<a id="__codelineno-26-3" name="__codelineno-26-3" href="#__codelineno-26-3"></a><span class="c1"># This creates a dataset containing params.csv and dataset.csv</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="c1"># Upload your processing parameters and dataset CSV</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>beaker<span class="w"> </span>dataset<span class="w"> </span>create<span class="w"> </span>--name<span class="w"> </span>my-exp-config<span class="w"> </span>./config/
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="c1"># This creates a dataset containing params.csv and dataset.csv</span>
 </code></pre></div>
 <p><strong>Step 2: Generate experiment spec</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-27-1" name="__codelineno-27-1" href="#__codelineno-27-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/my-exp-config<span class="w"> </span>my-workspace/my-exp-config<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-2" name="__codelineno-27-2" href="#__codelineno-27-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.1.5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-3" name="__codelineno-27-3" href="#__codelineno-27-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-4" name="__codelineno-27-4" href="#__codelineno-27-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-5" name="__codelineno-27-5" href="#__codelineno-27-5"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-6" name="__codelineno-27-6" href="#__codelineno-27-6"></a><span class="w">  </span>--memory<span class="w"> </span>64GiB<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a><span class="w">  </span>--budget<span class="w"> </span>ai2/my-budget<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-27-9" name="__codelineno-27-9" href="#__codelineno-27-9"></a><span class="w">  </span>--description<span class="w"> </span><span class="s2">&quot;Experiment 001: 48 files, full pipeline&quot;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/my-exp-config<span class="w"> </span>my-workspace/my-exp-config<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.1.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="w">  </span>--memory<span class="w"> </span>64GiB<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a><span class="w">  </span>--budget<span class="w"> </span>ai2/my-budget<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-29-9" name="__codelineno-29-9" href="#__codelineno-29-9"></a><span class="w">  </span>--description<span class="w"> </span><span class="s2">&quot;Experiment 001: 48 files, full pipeline&quot;</span>
 </code></pre></div>
 <p>This creates <code>beaker-spec.yaml</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="nt">version</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v2</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a><span class="nt">description</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;Experiment</span><span class="nv"> </span><span class="s">001:</span><span class="nv"> </span><span class="s">48</span><span class="nv"> </span><span class="s">files,</span><span class="nv"> </span><span class="s">full</span><span class="nv"> </span><span class="s">pipeline&#39;</span>
-<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a><span class="nt">budget</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ai2/my-budget</span>
-<a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a><span class="nt">tasks</span><span class="p">:</span>
-<a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bfs2-batch</span>
-<a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a><span class="w">  </span><span class="nt">image</span><span class="p">:</span>
-<a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a><span class="w">    </span><span class="nt">docker</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ghcr.io/allencell/bfs2-gpu:2.1.5</span>
-<a id="__codelineno-28-8" name="__codelineno-28-8" href="#__codelineno-28-8"></a><span class="w">  </span><span class="nt">command</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">bfs</span><span class="p p-Indicator">]</span>
-<a id="__codelineno-28-9" name="__codelineno-28-9" href="#__codelineno-28-9"></a><span class="w">  </span><span class="nt">arguments</span><span class="p">:</span>
-<a id="__codelineno-28-10" name="__codelineno-28-10" href="#__codelineno-28-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">batch</span>
-<a id="__codelineno-28-11" name="__codelineno-28-11" href="#__codelineno-28-11"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/config/params.csv</span>
-<a id="__codelineno-28-12" name="__codelineno-28-12" href="#__codelineno-28-12"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/config/dataset.csv</span>
-<a id="__codelineno-28-13" name="__codelineno-28-13" href="#__codelineno-28-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--stages</span>
-<a id="__codelineno-28-14" name="__codelineno-28-14" href="#__codelineno-28-14"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">preprocess,segment,features,track</span>
-<a id="__codelineno-28-15" name="__codelineno-28-15" href="#__codelineno-28-15"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--output-dir</span>
-<a id="__codelineno-28-16" name="__codelineno-28-16" href="#__codelineno-28-16"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/results</span>
-<a id="__codelineno-28-17" name="__codelineno-28-17" href="#__codelineno-28-17"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--gpu</span>
-<a id="__codelineno-28-18" name="__codelineno-28-18" href="#__codelineno-28-18"></a><span class="w">  </span><span class="nt">result</span><span class="p">:</span>
-<a id="__codelineno-28-19" name="__codelineno-28-19" href="#__codelineno-28-19"></a><span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/results</span>
-<a id="__codelineno-28-20" name="__codelineno-28-20" href="#__codelineno-28-20"></a><span class="w">  </span><span class="nt">resources</span><span class="p">:</span>
-<a id="__codelineno-28-21" name="__codelineno-28-21" href="#__codelineno-28-21"></a><span class="w">    </span><span class="nt">gpu_count</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span>
-<a id="__codelineno-28-22" name="__codelineno-28-22" href="#__codelineno-28-22"></a><span class="w">    </span><span class="nt">memory</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">64GiB</span>
-<a id="__codelineno-28-23" name="__codelineno-28-23" href="#__codelineno-28-23"></a><span class="w">    </span><span class="nt">shared_memory</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">16GiB</span>
-<a id="__codelineno-28-24" name="__codelineno-28-24" href="#__codelineno-28-24"></a><span class="w">    </span><span class="nt">cpu_count</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">32.0</span>
-<a id="__codelineno-28-25" name="__codelineno-28-25" href="#__codelineno-28-25"></a><span class="w">  </span><span class="nt">context</span><span class="p">:</span>
-<a id="__codelineno-28-26" name="__codelineno-28-26" href="#__codelineno-28-26"></a><span class="w">    </span><span class="nt">priority</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">normal</span>
-<a id="__codelineno-28-27" name="__codelineno-28-27" href="#__codelineno-28-27"></a><span class="w">  </span><span class="nt">constraints</span><span class="p">:</span>
-<a id="__codelineno-28-28" name="__codelineno-28-28" href="#__codelineno-28-28"></a><span class="w">    </span><span class="nt">cluster</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">ai2/jupiter-cirrascale-2</span><span class="p p-Indicator">]</span>
-<a id="__codelineno-28-29" name="__codelineno-28-29" href="#__codelineno-28-29"></a><span class="w">  </span><span class="nt">datasets</span><span class="p">:</span>
-<a id="__codelineno-28-30" name="__codelineno-28-30" href="#__codelineno-28-30"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">beaker</span><span class="p">:</span><span class="w"> </span><span class="nv">my-workspace/my-exp-config</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-28-31" name="__codelineno-28-31" href="#__codelineno-28-31"></a><span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/config</span>
-<a id="__codelineno-28-32" name="__codelineno-28-32" href="#__codelineno-28-32"></a><span class="w">  </span><span class="nt">env_vars</span><span class="p">:</span>
-<a id="__codelineno-28-33" name="__codelineno-28-33" href="#__codelineno-28-33"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">NVIDIA_VISIBLE_DEVICES</span><span class="p p-Indicator">,</span><span class="nt"> value</span><span class="p">:</span><span class="w"> </span><span class="nv">all</span><span class="p p-Indicator">}</span>
-<a id="__codelineno-28-34" name="__codelineno-28-34" href="#__codelineno-28-34"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">BFS_LOG_LEVEL</span><span class="p p-Indicator">,</span><span class="nt"> value</span><span class="p">:</span><span class="w"> </span><span class="nv">INFO</span><span class="p p-Indicator">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nt">version</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">v2</span>
+<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="nt">description</span><span class="p">:</span><span class="w"> </span><span class="s">&#39;Experiment</span><span class="nv"> </span><span class="s">001:</span><span class="nv"> </span><span class="s">48</span><span class="nv"> </span><span class="s">files,</span><span class="nv"> </span><span class="s">full</span><span class="nv"> </span><span class="s">pipeline&#39;</span>
+<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="nt">budget</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ai2/my-budget</span>
+<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="nt">tasks</span><span class="p">:</span>
+<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bfs2-batch</span>
+<a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a><span class="w">  </span><span class="nt">image</span><span class="p">:</span>
+<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a><span class="w">    </span><span class="nt">docker</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ghcr.io/allencell/bfs2-gpu:2.1.5</span>
+<a id="__codelineno-30-8" name="__codelineno-30-8" href="#__codelineno-30-8"></a><span class="w">  </span><span class="nt">command</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">bfs</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-30-9" name="__codelineno-30-9" href="#__codelineno-30-9"></a><span class="w">  </span><span class="nt">arguments</span><span class="p">:</span>
+<a id="__codelineno-30-10" name="__codelineno-30-10" href="#__codelineno-30-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">batch</span>
+<a id="__codelineno-30-11" name="__codelineno-30-11" href="#__codelineno-30-11"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/config/params.csv</span>
+<a id="__codelineno-30-12" name="__codelineno-30-12" href="#__codelineno-30-12"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/config/dataset.csv</span>
+<a id="__codelineno-30-13" name="__codelineno-30-13" href="#__codelineno-30-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--stages</span>
+<a id="__codelineno-30-14" name="__codelineno-30-14" href="#__codelineno-30-14"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">preprocess,segment,features,track</span>
+<a id="__codelineno-30-15" name="__codelineno-30-15" href="#__codelineno-30-15"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--output-dir</span>
+<a id="__codelineno-30-16" name="__codelineno-30-16" href="#__codelineno-30-16"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/results</span>
+<a id="__codelineno-30-17" name="__codelineno-30-17" href="#__codelineno-30-17"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--gpu</span>
+<a id="__codelineno-30-18" name="__codelineno-30-18" href="#__codelineno-30-18"></a><span class="w">  </span><span class="nt">result</span><span class="p">:</span>
+<a id="__codelineno-30-19" name="__codelineno-30-19" href="#__codelineno-30-19"></a><span class="w">    </span><span class="nt">path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/results</span>
+<a id="__codelineno-30-20" name="__codelineno-30-20" href="#__codelineno-30-20"></a><span class="w">  </span><span class="nt">resources</span><span class="p">:</span>
+<a id="__codelineno-30-21" name="__codelineno-30-21" href="#__codelineno-30-21"></a><span class="w">    </span><span class="nt">gpu_count</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">8</span>
+<a id="__codelineno-30-22" name="__codelineno-30-22" href="#__codelineno-30-22"></a><span class="w">    </span><span class="nt">memory</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">64GiB</span>
+<a id="__codelineno-30-23" name="__codelineno-30-23" href="#__codelineno-30-23"></a><span class="w">    </span><span class="nt">shared_memory</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">16GiB</span>
+<a id="__codelineno-30-24" name="__codelineno-30-24" href="#__codelineno-30-24"></a><span class="w">    </span><span class="nt">cpu_count</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">32.0</span>
+<a id="__codelineno-30-25" name="__codelineno-30-25" href="#__codelineno-30-25"></a><span class="w">  </span><span class="nt">context</span><span class="p">:</span>
+<a id="__codelineno-30-26" name="__codelineno-30-26" href="#__codelineno-30-26"></a><span class="w">    </span><span class="nt">priority</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">normal</span>
+<a id="__codelineno-30-27" name="__codelineno-30-27" href="#__codelineno-30-27"></a><span class="w">  </span><span class="nt">constraints</span><span class="p">:</span>
+<a id="__codelineno-30-28" name="__codelineno-30-28" href="#__codelineno-30-28"></a><span class="w">    </span><span class="nt">cluster</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">ai2/jupiter-cirrascale-2</span><span class="p p-Indicator">]</span>
+<a id="__codelineno-30-29" name="__codelineno-30-29" href="#__codelineno-30-29"></a><span class="w">  </span><span class="nt">datasets</span><span class="p">:</span>
+<a id="__codelineno-30-30" name="__codelineno-30-30" href="#__codelineno-30-30"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">source</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">beaker</span><span class="p">:</span><span class="w"> </span><span class="nv">my-workspace/my-exp-config</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-30-31" name="__codelineno-30-31" href="#__codelineno-30-31"></a><span class="w">    </span><span class="nt">mount_path</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">/config</span>
+<a id="__codelineno-30-32" name="__codelineno-30-32" href="#__codelineno-30-32"></a><span class="w">  </span><span class="nt">env_vars</span><span class="p">:</span>
+<a id="__codelineno-30-33" name="__codelineno-30-33" href="#__codelineno-30-33"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">NVIDIA_VISIBLE_DEVICES</span><span class="p p-Indicator">,</span><span class="nt"> value</span><span class="p">:</span><span class="w"> </span><span class="nv">all</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-30-34" name="__codelineno-30-34" href="#__codelineno-30-34"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">BFS_LOG_LEVEL</span><span class="p p-Indicator">,</span><span class="nt"> value</span><span class="p">:</span><span class="w"> </span><span class="nv">INFO</span><span class="p p-Indicator">}</span>
 </code></pre></div>
 <p><strong>Step 3: Submit</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>beaker-spec.yaml<span class="w"> </span>--workspace<span class="w"> </span>ai2/my-workspace
-<a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>
-<a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="c1"># Or directly with beaker CLI</span>
-<a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>create<span class="w"> </span>beaker-spec.yaml<span class="w"> </span>--workspace<span class="w"> </span>ai2/my-workspace
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>beaker-spec.yaml<span class="w"> </span>--workspace<span class="w"> </span>ai2/my-workspace
+<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>
+<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="c1"># Or directly with beaker CLI</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>create<span class="w"> </span>beaker-spec.yaml<span class="w"> </span>--workspace<span class="w"> </span>ai2/my-workspace
 </code></pre></div>
 <h3 id="multi-node-jobs-dataset-sharding">Multi-Node Jobs (Dataset Sharding)<a class="headerlink" href="#multi-node-jobs-dataset-sharding" title="Permanent link">&para;</a></h3>
 <p>For large datasets, split processing across multiple nodes. Each node automatically processes a disjoint subset of files:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/config<span class="w"> </span>my-workspace/config<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.1.5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a><span class="w">  </span>--budget<span class="w"> </span>ai2/my-budget
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/config<span class="w"> </span>my-workspace/config<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.1.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a><span class="w">  </span>--stages<span class="w"> </span>preprocess,segment,features,track<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a><span class="w">  </span>--budget<span class="w"> </span>ai2/my-budget
 </code></pre></div>
 <p><strong>How sharding works:</strong>
 - Beaker creates 4 replicas (nodes), each with <code>BEAKER_REPLICA_RANK=0..3</code>
@@ -3028,25 +3078,25 @@ spec assumes models are baked into <code>--docker-image</code> (the full-image p
 - Each node processes files at indices <code>rank, rank+N, rank+2N, ...</code> (interleaved)
 - Example: 48 files, 4 nodes → each node processes 12 files
 - Each node uses all 8 GPUs internally via <code>GPUDeviceScheduler</code></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a>Node 0 (rank=0): files 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44
-<a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>Node 1 (rank=1): files 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45
-<a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a>Node 2 (rank=2): files 2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46
-<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a>Node 3 (rank=3): files 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 47
+<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>Node 0 (rank=0): files 0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44
+<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a>Node 1 (rank=1): files 1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 41, 45
+<a id="__codelineno-33-3" name="__codelineno-33-3" href="#__codelineno-33-3"></a>Node 2 (rank=2): files 2, 6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46
+<a id="__codelineno-33-4" name="__codelineno-33-4" href="#__codelineno-33-4"></a>Node 3 (rank=3): files 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 43, 47
 </code></pre></div>
 <p>You can also shard manually (without Beaker):
-<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">0</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/results
+<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a>bfs<span class="w"> </span>batch<span class="w"> </span>params.csv<span class="w"> </span>dataset.csv<span class="w"> </span>--shard-index<span class="w"> </span><span class="m">0</span><span class="w"> </span>--num-shards<span class="w"> </span><span class="m">4</span><span class="w"> </span>--output-dir<span class="w"> </span>/results
 </code></pre></div></p>
 <h3 id="preemptible-jobs-low-priority">Preemptible Jobs (Low Priority)<a class="headerlink" href="#preemptible-jobs-low-priority" title="Permanent link">&para;</a></h3>
 <p>Run at low priority to use idle cluster capacity. Jobs can be preempted (killed) when higher-priority work arrives, then automatically restarted:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/config<span class="w"> </span>my-workspace/config<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.1.5<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-3" name="__codelineno-33-3" href="#__codelineno-33-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-4" name="__codelineno-33-4" href="#__codelineno-33-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-5" name="__codelineno-33-5" href="#__codelineno-33-5"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-6" name="__codelineno-33-6" href="#__codelineno-33-6"></a><span class="w">  </span>--preemptible<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-7" name="__codelineno-33-7" href="#__codelineno-33-7"></a><span class="w">  </span>--max-retries<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-8" name="__codelineno-33-8" href="#__codelineno-33-8"></a><span class="w">  </span>--priority<span class="w"> </span>low<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-33-9" name="__codelineno-33-9" href="#__codelineno-33-9"></a><span class="w">  </span>--budget<span class="w"> </span>ai2/my-budget
+<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>my-workspace/config<span class="w"> </span>my-workspace/config<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:2.1.5<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-3" name="__codelineno-35-3" href="#__codelineno-35-3"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-4" name="__codelineno-35-4" href="#__codelineno-35-4"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-5" name="__codelineno-35-5" href="#__codelineno-35-5"></a><span class="w">  </span>--num-nodes<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-6" name="__codelineno-35-6" href="#__codelineno-35-6"></a><span class="w">  </span>--preemptible<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-7" name="__codelineno-35-7" href="#__codelineno-35-7"></a><span class="w">  </span>--max-retries<span class="w"> </span><span class="m">3</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-8" name="__codelineno-35-8" href="#__codelineno-35-8"></a><span class="w">  </span>--priority<span class="w"> </span>low<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-35-9" name="__codelineno-35-9" href="#__codelineno-35-9"></a><span class="w">  </span>--budget<span class="w"> </span>ai2/my-budget
 </code></pre></div>
 <p><strong>What happens on preemption:</strong>
 1. Beaker kills the job
@@ -3082,83 +3132,123 @@ spec assumes models are baked into <code>--docker-image</code> (the full-image p
 </tr>
 </tbody>
 </table>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-34-1" name="__codelineno-34-1" href="#__codelineno-34-1"></a><span class="c1"># Beaker dataset</span>
-<a id="__codelineno-34-2" name="__codelineno-34-2" href="#__codelineno-34-2"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span>--input-data<span class="w"> </span>ai2/raw-images
-<a id="__codelineno-34-3" name="__codelineno-34-3" href="#__codelineno-34-3"></a>
-<a id="__codelineno-34-4" name="__codelineno-34-4" href="#__codelineno-34-4"></a><span class="c1"># Weka filesystem</span>
-<a id="__codelineno-34-5" name="__codelineno-34-5" href="#__codelineno-34-5"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span>--input-data<span class="w"> </span>weka://microscopy<span class="w"> </span>--input-mount<span class="w"> </span>/data
-<a id="__codelineno-34-6" name="__codelineno-34-6" href="#__codelineno-34-6"></a>
-<a id="__codelineno-34-7" name="__codelineno-34-7" href="#__codelineno-34-7"></a><span class="c1"># Host path (on-premise NFS)</span>
-<a id="__codelineno-34-8" name="__codelineno-34-8" href="#__codelineno-34-8"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span>--input-data<span class="w"> </span>/net/nfs/microscopy
+<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="c1"># Beaker dataset</span>
+<a id="__codelineno-36-2" name="__codelineno-36-2" href="#__codelineno-36-2"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span>--input-data<span class="w"> </span>ai2/raw-images
+<a id="__codelineno-36-3" name="__codelineno-36-3" href="#__codelineno-36-3"></a>
+<a id="__codelineno-36-4" name="__codelineno-36-4" href="#__codelineno-36-4"></a><span class="c1"># Weka filesystem</span>
+<a id="__codelineno-36-5" name="__codelineno-36-5" href="#__codelineno-36-5"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span>--input-data<span class="w"> </span>weka://microscopy<span class="w"> </span>--input-mount<span class="w"> </span>/data
+<a id="__codelineno-36-6" name="__codelineno-36-6" href="#__codelineno-36-6"></a>
+<a id="__codelineno-36-7" name="__codelineno-36-7" href="#__codelineno-36-7"></a><span class="c1"># Host path (on-premise NFS)</span>
+<a id="__codelineno-36-8" name="__codelineno-36-8" href="#__codelineno-36-8"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span>--input-data<span class="w"> </span>/net/nfs/microscopy
 </code></pre></div>
 <p><strong>When your dataset CSV contains S3 paths</strong>, you don't need to mount input data at all — BFS2 reads directly from S3 via fsspec:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-35-2" name="__codelineno-35-2" href="#__codelineno-35-2"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100
-<a id="__codelineno-35-3" name="__codelineno-35-3" href="#__codelineno-35-3"></a><span class="c1"># No --input-data needed; S3 paths in the CSV work directly</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100
+<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a><span class="c1"># No --input-data needed; S3 paths in the CSV work directly</span>
 </code></pre></div></p>
+<h4 id="s3-credentials-on-beaker-private-buckets">S3 credentials on Beaker (private buckets)<a class="headerlink" href="#s3-credentials-on-beaker-private-buckets" title="Permanent link">&para;</a></h4>
+<p>A local <code>docker run</code> can forward <code>-e AWS_ACCESS_KEY_ID=…</code> (see
+<a href="#s3--cloud-data">S3 / Cloud Data</a>), but a Beaker job spec has no
+host environment to inherit from. Inject credentials through
+<strong>Beaker workspace secrets</strong> with <code>--env-secrets</code>, which maps an
+environment variable name to the name of a secret stored in the
+workspace:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a><span class="c1"># 1. Store the credentials as workspace secrets (once per workspace)</span>
+<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>beaker<span class="w"> </span>secret<span class="w"> </span>write<span class="w"> </span>--workspace<span class="w"> </span>ai2/my-workspace<span class="w"> </span>AWS_KEY<span class="w">    </span><span class="s2">&quot;</span><span class="nv">$AWS_ACCESS_KEY_ID</span><span class="s2">&quot;</span>
+<a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a>beaker<span class="w"> </span>secret<span class="w"> </span>write<span class="w"> </span>--workspace<span class="w"> </span>ai2/my-workspace<span class="w"> </span>AWS_SECRET<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$AWS_SECRET_ACCESS_KEY</span><span class="s2">&quot;</span>
+<a id="__codelineno-38-4" name="__codelineno-38-4" href="#__codelineno-38-4"></a>
+<a id="__codelineno-38-5" name="__codelineno-38-5" href="#__codelineno-38-5"></a><span class="c1"># 2. Reference them by name when generating the spec</span>
+<a id="__codelineno-38-6" name="__codelineno-38-6" href="#__codelineno-38-6"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>spec<span class="w"> </span>ai2/config<span class="w"> </span>ai2/config<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-7" name="__codelineno-38-7" href="#__codelineno-38-7"></a><span class="w">  </span>--gpu-count<span class="w"> </span><span class="m">8</span><span class="w"> </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-38-8" name="__codelineno-38-8" href="#__codelineno-38-8"></a><span class="w">  </span>--env-secrets<span class="w"> </span><span class="s1">&#39;{&quot;AWS_ACCESS_KEY_ID&quot;: &quot;AWS_KEY&quot;, &quot;AWS_SECRET_ACCESS_KEY&quot;: &quot;AWS_SECRET&quot;}&#39;</span>
+</code></pre></div>
+<p>This emits secret-backed <code>env_vars</code> in the spec — the values never
+appear in the YAML:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a><span class="w">  </span><span class="nt">env_vars</span><span class="p">:</span>
+<a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">AWS_ACCESS_KEY_ID</span><span class="p p-Indicator">,</span><span class="nt"> secret</span><span class="p">:</span><span class="w"> </span><span class="nv">AWS_KEY</span><span class="p p-Indicator">}</span>
+<a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="p p-Indicator">{</span><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="nv">AWS_SECRET_ACCESS_KEY</span><span class="p p-Indicator">,</span><span class="nt"> secret</span><span class="p">:</span><span class="w"> </span><span class="nv">AWS_SECRET</span><span class="p p-Indicator">}</span>
+</code></pre></div>
+<p><strong>What the credentials reach.</strong> The fsspec-based readers (CZI,
+OME-Zarr, and ND2 <em>metadata</em>) use the standard AWS credential chain
+when credentials are present — so injected secrets are honored — and
+fall back to anonymous access only for public buckets
+(<code>bfs2/io/remote_file_utils.py::_s3_storage_options</code>).</p>
+<blockquote>
+<p><strong>⚠️ Private-S3 ND2: mount, don't stream.</strong> ND2 <strong>pixel/frame</strong>
+reads use unsigned HTTP byte-range requests and therefore support
+only <strong>public</strong> <code>http(s)://</code> URLs — they cannot authenticate to a
+private bucket (an <code>s3://</code> or signed-HTTPS frame path is not yet
+implemented). For a <strong>private</strong> ND2 on Beaker, <strong>mount the data</strong> as
+a Beaker dataset / Weka / host path (<code>--input-data …</code>, see
+<a href="#data-sources">Data Sources</a>) so the container reads it as a local
+file via the fast local path — no S3 streaming, no credentials in the
+read path. Reserve <code>--env-secrets</code> for the CZI / OME-Zarr / metadata
+paths and for any tooling in the job that needs AWS creds. Validate
+against your bucket's access policy before a large H100 run.</p>
+</blockquote>
 <h3 id="monitoring-jobs">Monitoring Jobs<a class="headerlink" href="#monitoring-jobs" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="c1"># Check status</span>
-<a id="__codelineno-36-2" name="__codelineno-36-2" href="#__codelineno-36-2"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>&lt;experiment-id&gt;
-<a id="__codelineno-36-3" name="__codelineno-36-3" href="#__codelineno-36-3"></a>
-<a id="__codelineno-36-4" name="__codelineno-36-4" href="#__codelineno-36-4"></a><span class="c1"># Or use beaker CLI directly</span>
-<a id="__codelineno-36-5" name="__codelineno-36-5" href="#__codelineno-36-5"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>get<span class="w"> </span>&lt;experiment-id&gt;
-<a id="__codelineno-36-6" name="__codelineno-36-6" href="#__codelineno-36-6"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;
-<a id="__codelineno-36-7" name="__codelineno-36-7" href="#__codelineno-36-7"></a>
-<a id="__codelineno-36-8" name="__codelineno-36-8" href="#__codelineno-36-8"></a><span class="c1"># Stream logs in real-time</span>
-<a id="__codelineno-36-9" name="__codelineno-36-9" href="#__codelineno-36-9"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;<span class="w"> </span>--follow
+<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="c1"># Check status</span>
+<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>status<span class="w"> </span>&lt;experiment-id&gt;
+<a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a>
+<a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a><span class="c1"># Or use beaker CLI directly</span>
+<a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>get<span class="w"> </span>&lt;experiment-id&gt;
+<a id="__codelineno-40-6" name="__codelineno-40-6" href="#__codelineno-40-6"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;
+<a id="__codelineno-40-7" name="__codelineno-40-7" href="#__codelineno-40-7"></a>
+<a id="__codelineno-40-8" name="__codelineno-40-8" href="#__codelineno-40-8"></a><span class="c1"># Stream logs in real-time</span>
+<a id="__codelineno-40-9" name="__codelineno-40-9" href="#__codelineno-40-9"></a>beaker<span class="w"> </span>experiment<span class="w"> </span>logs<span class="w"> </span>&lt;experiment-id&gt;<span class="w"> </span>--follow
 </code></pre></div>
 <hr />
 <h2 id="checkpoint-resume-system">Checkpoint &amp; Resume System<a class="headerlink" href="#checkpoint-resume-system" title="Permanent link">&para;</a></h2>
 <h3 id="how-it-works">How It Works<a class="headerlink" href="#how-it-works" title="Permanent link">&para;</a></h3>
 <p>BFS2 writes atomic completion markers after each file+stage succeeds. If a job is killed and restarted, it checks for these markers and skips completed work:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a>{output_dir}/.checkpoints/
-<a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a>├── preprocess/
-<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a>│   ├── file_001.done    ← JSON: {success: true, completed_at: ..., duration: ...}
-<a id="__codelineno-37-4" name="__codelineno-37-4" href="#__codelineno-37-4"></a>│   ├── file_002.done
-<a id="__codelineno-37-5" name="__codelineno-37-5" href="#__codelineno-37-5"></a>│   └── file_003.done
-<a id="__codelineno-37-6" name="__codelineno-37-6" href="#__codelineno-37-6"></a>├── segment/
-<a id="__codelineno-37-7" name="__codelineno-37-7" href="#__codelineno-37-7"></a>│   ├── file_001.done
-<a id="__codelineno-37-8" name="__codelineno-37-8" href="#__codelineno-37-8"></a>│   └── file_002.done    ← file_003 was processing when killed → not checkpointed
-<a id="__codelineno-37-9" name="__codelineno-37-9" href="#__codelineno-37-9"></a>├── features/
-<a id="__codelineno-37-10" name="__codelineno-37-10" href="#__codelineno-37-10"></a>└── track/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>{output_dir}/.checkpoints/
+<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a>├── preprocess/
+<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a>│   ├── file_001.done    ← JSON: {success: true, completed_at: ..., duration: ...}
+<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a>│   ├── file_002.done
+<a id="__codelineno-41-5" name="__codelineno-41-5" href="#__codelineno-41-5"></a>│   └── file_003.done
+<a id="__codelineno-41-6" name="__codelineno-41-6" href="#__codelineno-41-6"></a>├── segment/
+<a id="__codelineno-41-7" name="__codelineno-41-7" href="#__codelineno-41-7"></a>│   ├── file_001.done
+<a id="__codelineno-41-8" name="__codelineno-41-8" href="#__codelineno-41-8"></a>│   └── file_002.done    ← file_003 was processing when killed → not checkpointed
+<a id="__codelineno-41-9" name="__codelineno-41-9" href="#__codelineno-41-9"></a>├── features/
+<a id="__codelineno-41-10" name="__codelineno-41-10" href="#__codelineno-41-10"></a>└── track/
 </code></pre></div>
 <p><strong>Atomicity guarantee:</strong> Checkpoints are written via <code>tempfile → os.replace()</code>. A crash during the write never leaves a corrupt <code>.done</code> file. On restart, corrupt or missing checkpoints cause the file to be reprocessed.</p>
 <h3 id="resume-after-crash-or-preemption">Resume After Crash or Preemption<a class="headerlink" href="#resume-after-crash-or-preemption" title="Permanent link">&para;</a></h3>
 <p>On restart, BFS2 prints what it's resuming from:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a>Loading parameters from: /config/params.csv
-<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>Loading dataset from: /config/dataset.csv
-<a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a>
-<a id="__codelineno-38-4" name="__codelineno-38-4" href="#__codelineno-38-4"></a>  Resuming from checkpoints:
-<a id="__codelineno-38-5" name="__codelineno-38-5" href="#__codelineno-38-5"></a>    preprocess: 48 files already done
-<a id="__codelineno-38-6" name="__codelineno-38-6" href="#__codelineno-38-6"></a>    segment: 23 files already done
-<a id="__codelineno-38-7" name="__codelineno-38-7" href="#__codelineno-38-7"></a>
-<a id="__codelineno-38-8" name="__codelineno-38-8" href="#__codelineno-38-8"></a>Batch Processing Configuration:
-<a id="__codelineno-38-9" name="__codelineno-38-9" href="#__codelineno-38-9"></a>  Parameters: 190 settings
-<a id="__codelineno-38-10" name="__codelineno-38-10" href="#__codelineno-38-10"></a>  Files: 48
-<a id="__codelineno-38-11" name="__codelineno-38-11" href="#__codelineno-38-11"></a>  Stages: preprocess, segment, features, track
-<a id="__codelineno-38-12" name="__codelineno-38-12" href="#__codelineno-38-12"></a>  GPU: True
-<a id="__codelineno-38-13" name="__codelineno-38-13" href="#__codelineno-38-13"></a>
-<a id="__codelineno-38-14" name="__codelineno-38-14" href="#__codelineno-38-14"></a>============================================================
-<a id="__codelineno-38-15" name="__codelineno-38-15" href="#__codelineno-38-15"></a>Stage: preprocess (0 remaining, 48 checkpointed)
-<a id="__codelineno-38-16" name="__codelineno-38-16" href="#__codelineno-38-16"></a>============================================================
-<a id="__codelineno-38-17" name="__codelineno-38-17" href="#__codelineno-38-17"></a>
-<a id="__codelineno-38-18" name="__codelineno-38-18" href="#__codelineno-38-18"></a>============================================================
-<a id="__codelineno-38-19" name="__codelineno-38-19" href="#__codelineno-38-19"></a>Stage: segment (25 remaining, 23 checkpointed)
-<a id="__codelineno-38-20" name="__codelineno-38-20" href="#__codelineno-38-20"></a>============================================================
-<a id="__codelineno-38-21" name="__codelineno-38-21" href="#__codelineno-38-21"></a>
-<a id="__codelineno-38-22" name="__codelineno-38-22" href="#__codelineno-38-22"></a>  [24/48] segment: file_024
-<a id="__codelineno-38-23" name="__codelineno-38-23" href="#__codelineno-38-23"></a>  ...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>Loading parameters from: /config/params.csv
+<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>Loading dataset from: /config/dataset.csv
+<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>
+<a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a>  Resuming from checkpoints:
+<a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a>    preprocess: 48 files already done
+<a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a>    segment: 23 files already done
+<a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a>
+<a id="__codelineno-42-8" name="__codelineno-42-8" href="#__codelineno-42-8"></a>Batch Processing Configuration:
+<a id="__codelineno-42-9" name="__codelineno-42-9" href="#__codelineno-42-9"></a>  Parameters: 190 settings
+<a id="__codelineno-42-10" name="__codelineno-42-10" href="#__codelineno-42-10"></a>  Files: 48
+<a id="__codelineno-42-11" name="__codelineno-42-11" href="#__codelineno-42-11"></a>  Stages: preprocess, segment, features, track
+<a id="__codelineno-42-12" name="__codelineno-42-12" href="#__codelineno-42-12"></a>  GPU: True
+<a id="__codelineno-42-13" name="__codelineno-42-13" href="#__codelineno-42-13"></a>
+<a id="__codelineno-42-14" name="__codelineno-42-14" href="#__codelineno-42-14"></a>============================================================
+<a id="__codelineno-42-15" name="__codelineno-42-15" href="#__codelineno-42-15"></a>Stage: preprocess (0 remaining, 48 checkpointed)
+<a id="__codelineno-42-16" name="__codelineno-42-16" href="#__codelineno-42-16"></a>============================================================
+<a id="__codelineno-42-17" name="__codelineno-42-17" href="#__codelineno-42-17"></a>
+<a id="__codelineno-42-18" name="__codelineno-42-18" href="#__codelineno-42-18"></a>============================================================
+<a id="__codelineno-42-19" name="__codelineno-42-19" href="#__codelineno-42-19"></a>Stage: segment (25 remaining, 23 checkpointed)
+<a id="__codelineno-42-20" name="__codelineno-42-20" href="#__codelineno-42-20"></a>============================================================
+<a id="__codelineno-42-21" name="__codelineno-42-21" href="#__codelineno-42-21"></a>
+<a id="__codelineno-42-22" name="__codelineno-42-22" href="#__codelineno-42-22"></a>  [24/48] segment: file_024
+<a id="__codelineno-42-23" name="__codelineno-42-23" href="#__codelineno-42-23"></a>  ...
 </code></pre></div>
 <h3 id="checkpoint-files">Checkpoint Files<a class="headerlink" href="#checkpoint-files" title="Permanent link">&para;</a></h3>
 <p>Each <code>.done</code> file is a small JSON:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-39-1" name="__codelineno-39-1" href="#__codelineno-39-1"></a><span class="p">{</span>
-<a id="__codelineno-39-2" name="__codelineno-39-2" href="#__codelineno-39-2"></a><span class="w">  </span><span class="nt">&quot;success&quot;</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
-<a id="__codelineno-39-3" name="__codelineno-39-3" href="#__codelineno-39-3"></a><span class="w">  </span><span class="nt">&quot;stage&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;segment&quot;</span><span class="p">,</span>
-<a id="__codelineno-39-4" name="__codelineno-39-4" href="#__codelineno-39-4"></a><span class="w">  </span><span class="nt">&quot;file_stem&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;file_024&quot;</span><span class="p">,</span>
-<a id="__codelineno-39-5" name="__codelineno-39-5" href="#__codelineno-39-5"></a><span class="w">  </span><span class="nt">&quot;config_hash&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&quot;</span><span class="p">,</span>
-<a id="__codelineno-39-6" name="__codelineno-39-6" href="#__codelineno-39-6"></a><span class="w">  </span><span class="nt">&quot;duration_seconds&quot;</span><span class="p">:</span><span class="w"> </span><span class="mf">142.7</span><span class="p">,</span>
-<a id="__codelineno-39-7" name="__codelineno-39-7" href="#__codelineno-39-7"></a><span class="w">  </span><span class="nt">&quot;completed_at&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;2026-04-09T14:32:01&quot;</span>
-<a id="__codelineno-39-8" name="__codelineno-39-8" href="#__codelineno-39-8"></a><span class="p">}</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a><span class="p">{</span>
+<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a><span class="w">  </span><span class="nt">&quot;success&quot;</span><span class="p">:</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a><span class="w">  </span><span class="nt">&quot;stage&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;segment&quot;</span><span class="p">,</span>
+<a id="__codelineno-43-4" name="__codelineno-43-4" href="#__codelineno-43-4"></a><span class="w">  </span><span class="nt">&quot;file_stem&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;file_024&quot;</span><span class="p">,</span>
+<a id="__codelineno-43-5" name="__codelineno-43-5" href="#__codelineno-43-5"></a><span class="w">  </span><span class="nt">&quot;config_hash&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;&quot;</span><span class="p">,</span>
+<a id="__codelineno-43-6" name="__codelineno-43-6" href="#__codelineno-43-6"></a><span class="w">  </span><span class="nt">&quot;duration_seconds&quot;</span><span class="p">:</span><span class="w"> </span><span class="mf">142.7</span><span class="p">,</span>
+<a id="__codelineno-43-7" name="__codelineno-43-7" href="#__codelineno-43-7"></a><span class="w">  </span><span class="nt">&quot;completed_at&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;2026-04-09T14:32:01&quot;</span>
+<a id="__codelineno-43-8" name="__codelineno-43-8" href="#__codelineno-43-8"></a><span class="p">}</span>
 </code></pre></div></p>
 <p>A checkpoint is only considered valid if:
 1. The <code>.done</code> file exists
@@ -3166,32 +3256,32 @@ spec assumes models are baked into <code>--docker-image</code> (the full-image p
 3. The <code>success</code> field is <code>true</code></p>
 <h3 id="clearing-checkpoints">Clearing Checkpoints<a class="headerlink" href="#clearing-checkpoints" title="Permanent link">&para;</a></h3>
 <p>To reprocess everything from scratch:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a><span class="c1"># Remove all checkpoints</span>
-<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/
-<a id="__codelineno-40-3" name="__codelineno-40-3" href="#__codelineno-40-3"></a>
-<a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a><span class="c1"># Or remove checkpoints for a specific stage</span>
-<a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/segment/
+<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a><span class="c1"># Remove all checkpoints</span>
+<a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/
+<a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a>
+<a id="__codelineno-44-4" name="__codelineno-44-4" href="#__codelineno-44-4"></a><span class="c1"># Or remove checkpoints for a specific stage</span>
+<a id="__codelineno-44-5" name="__codelineno-44-5" href="#__codelineno-44-5"></a>rm<span class="w"> </span>-rf<span class="w"> </span>/output/.checkpoints/segment/
 </code></pre></div></p>
 <hr />
 <h2 id="using-gantry-quick-iteration">Using Gantry (Quick Iteration)<a class="headerlink" href="#using-gantry-quick-iteration" title="Permanent link">&para;</a></h2>
 <p>For rapid development without rebuilding Docker images:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>pip<span class="w"> </span>install<span class="w"> </span>beaker-gantry
-<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a>
-<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a><span class="c1"># Run directly from your local code</span>
-<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-5" name="__codelineno-41-5" href="#__codelineno-41-5"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-6" name="__codelineno-41-6" href="#__codelineno-41-6"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-7" name="__codelineno-41-7" href="#__codelineno-41-7"></a><span class="w">  </span>--dataset<span class="w"> </span><span class="s1">&#39;my-workspace/my-config:/config&#39;</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-8" name="__codelineno-41-8" href="#__codelineno-41-8"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-9" name="__codelineno-41-9" href="#__codelineno-41-9"></a><span class="w">     </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>/results
-<a id="__codelineno-41-10" name="__codelineno-41-10" href="#__codelineno-41-10"></a>
-<a id="__codelineno-41-11" name="__codelineno-41-11" href="#__codelineno-41-11"></a><span class="c1"># With custom Docker base image</span>
-<a id="__codelineno-41-12" name="__codelineno-41-12" href="#__codelineno-41-12"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-13" name="__codelineno-41-13" href="#__codelineno-41-13"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:latest<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-14" name="__codelineno-41-14" href="#__codelineno-41-14"></a><span class="w">  </span>--system-python<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-15" name="__codelineno-41-15" href="#__codelineno-41-15"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-16" name="__codelineno-41-16" href="#__codelineno-41-16"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-41-17" name="__codelineno-41-17" href="#__codelineno-41-17"></a><span class="w">     </span>--output-dir<span class="w"> </span>/results
+<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>pip<span class="w"> </span>install<span class="w"> </span>beaker-gantry
+<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>
+<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a><span class="c1"># Run directly from your local code</span>
+<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-6" name="__codelineno-45-6" href="#__codelineno-45-6"></a><span class="w">  </span>--cluster<span class="w"> </span>ai2/jupiter-cirrascale-2<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-7" name="__codelineno-45-7" href="#__codelineno-45-7"></a><span class="w">  </span>--dataset<span class="w"> </span><span class="s1">&#39;my-workspace/my-config:/config&#39;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-8" name="__codelineno-45-8" href="#__codelineno-45-8"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-9" name="__codelineno-45-9" href="#__codelineno-45-9"></a><span class="w">     </span>--stages<span class="w"> </span>preprocess,segment<span class="w"> </span>--output-dir<span class="w"> </span>/results
+<a id="__codelineno-45-10" name="__codelineno-45-10" href="#__codelineno-45-10"></a>
+<a id="__codelineno-45-11" name="__codelineno-45-11" href="#__codelineno-45-11"></a><span class="c1"># With custom Docker base image</span>
+<a id="__codelineno-45-12" name="__codelineno-45-12" href="#__codelineno-45-12"></a>gantry<span class="w"> </span>run<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-13" name="__codelineno-45-13" href="#__codelineno-45-13"></a><span class="w">  </span>--docker-image<span class="w"> </span>ghcr.io/allencell/bfs2-gpu:latest<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-14" name="__codelineno-45-14" href="#__codelineno-45-14"></a><span class="w">  </span>--system-python<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-15" name="__codelineno-45-15" href="#__codelineno-45-15"></a><span class="w">  </span>--gpu-type<span class="w"> </span>h100<span class="w"> </span>--gpus<span class="w"> </span><span class="m">8</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-16" name="__codelineno-45-16" href="#__codelineno-45-16"></a><span class="w">  </span>--<span class="w"> </span>bfs<span class="w"> </span>batch<span class="w"> </span>/config/params.csv<span class="w"> </span>/config/dataset.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-45-17" name="__codelineno-45-17" href="#__codelineno-45-17"></a><span class="w">     </span>--output-dir<span class="w"> </span>/results
 </code></pre></div>
 <p><strong>When to use Gantry vs Docker:</strong>
 - <strong>Gantry</strong>: Iterating on parameters, testing pipeline changes, small experiments
@@ -3199,18 +3289,18 @@ spec assumes models are baked into <code>--docker-image</code> (the full-image p
 <hr />
 <h2 id="cicd-automated-docker-builds">CI/CD: Automated Docker Builds<a class="headerlink" href="#cicd-automated-docker-builds" title="Permanent link">&para;</a></h2>
 <p>Docker images are built automatically as part of the BFS2 release pipeline:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>Push to main → Release Please → Creates release PR
-<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>                                       ↓
-<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>                              Merge release PR
-<a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a>                                       ↓
-<a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a>                              Release created (v2.1.5)
-<a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a>                                       ↓
-<a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a>                    ┌──────────────────┼──────────────────┐
-<a id="__codelineno-42-8" name="__codelineno-42-8" href="#__codelineno-42-8"></a>                    ↓                  ↓                  ↓
-<a id="__codelineno-42-9" name="__codelineno-42-9" href="#__codelineno-42-9"></a>            Build Installers    Build Docker Image   (other jobs)
-<a id="__codelineno-42-10" name="__codelineno-42-10" href="#__codelineno-42-10"></a>            (Windows + Linux)   (GHCR push)
-<a id="__codelineno-42-11" name="__codelineno-42-11" href="#__codelineno-42-11"></a>                    ↓                  ↓
-<a id="__codelineno-42-12" name="__codelineno-42-12" href="#__codelineno-42-12"></a>            Upload to release   Tags: 2.1.5, 2.1, latest, &lt;sha&gt;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>Push to main → Release Please → Creates release PR
+<a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>                                       ↓
+<a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>                              Merge release PR
+<a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a>                                       ↓
+<a id="__codelineno-46-5" name="__codelineno-46-5" href="#__codelineno-46-5"></a>                              Release created (v2.1.5)
+<a id="__codelineno-46-6" name="__codelineno-46-6" href="#__codelineno-46-6"></a>                                       ↓
+<a id="__codelineno-46-7" name="__codelineno-46-7" href="#__codelineno-46-7"></a>                    ┌──────────────────┼──────────────────┐
+<a id="__codelineno-46-8" name="__codelineno-46-8" href="#__codelineno-46-8"></a>                    ↓                  ↓                  ↓
+<a id="__codelineno-46-9" name="__codelineno-46-9" href="#__codelineno-46-9"></a>            Build Installers    Build Docker Image   (other jobs)
+<a id="__codelineno-46-10" name="__codelineno-46-10" href="#__codelineno-46-10"></a>            (Windows + Linux)   (GHCR push)
+<a id="__codelineno-46-11" name="__codelineno-46-11" href="#__codelineno-46-11"></a>                    ↓                  ↓
+<a id="__codelineno-46-12" name="__codelineno-46-12" href="#__codelineno-46-12"></a>            Upload to release   Tags: 2.1.5, 2.1, latest, &lt;sha&gt;
 </code></pre></div>
 <p><strong>Triggered by:</strong>
 - <strong>Release tags</strong> (<code>v*</code>): Pushed to GHCR with version tags
@@ -3238,7 +3328,12 @@ spec assumes models are baked into <code>--docker-image</code> (the full-image p
 <tr>
 <td><code>--docker-image</code></td>
 <td><code>ghcr.io/allencell/bfs2-gpu:latest</code></td>
-<td>Docker image tag</td>
+<td>Docker image tag (registry pull)</td>
+</tr>
+<tr>
+<td><code>--beaker-image</code></td>
+<td>(none)</td>
+<td>Beaker-hosted image (e.g. <code>user/bfs2-gpu-full-v2</code> from <code>beaker image create</code>). Emits <code>image: {beaker: …}</code> instead of a registry pull. Takes precedence over <code>--docker-image</code>. See <a href="#private-images-on-beaker">Private images on Beaker</a>.</td>
 </tr>
 <tr>
 <td><code>--cluster</code></td>
@@ -3330,6 +3425,11 @@ spec assumes models are baked into <code>--docker-image</code> (the full-image p
 <td>0 (none)</td>
 <td>Max runtime per node</td>
 </tr>
+<tr>
+<td><code>--env-secrets</code></td>
+<td>(none)</td>
+<td>JSON map of env-var name → Beaker secret name, e.g. <code>'{"AWS_ACCESS_KEY_ID": "AWS_KEY"}'</code>. Injects credentials (e.g. for private S3) without writing values into the spec. See <a href="#s3-credentials-on-beaker-private-buckets">S3 credentials on Beaker</a>.</td>
+</tr>
 </tbody>
 </table>
 <h3 id="bfs-batch-sharding-options"><code>bfs batch</code> Sharding Options<a class="headerlink" href="#bfs-batch-sharding-options" title="Permanent link">&para;</a></h3>
@@ -3413,17 +3513,17 @@ not change the Compose bind source.</p>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="docker-gpu-not-available">Docker: GPU not available<a class="headerlink" href="#docker-gpu-not-available" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a><span class="c1"># Verify NVIDIA runtime is configured</span>
-<a id="__codelineno-43-2" name="__codelineno-43-2" href="#__codelineno-43-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>nvidia/cuda:13.2.0-base-ubuntu24.04<span class="w"> </span>nvidia-smi
-<a id="__codelineno-43-3" name="__codelineno-43-3" href="#__codelineno-43-3"></a>
-<a id="__codelineno-43-4" name="__codelineno-43-4" href="#__codelineno-43-4"></a><span class="c1"># If &quot;could not select device driver&quot;, install nvidia-container-toolkit:</span>
-<a id="__codelineno-43-5" name="__codelineno-43-5" href="#__codelineno-43-5"></a>sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>nvidia-container-toolkit
-<a id="__codelineno-43-6" name="__codelineno-43-6" href="#__codelineno-43-6"></a>sudo<span class="w"> </span>nvidia-ctk<span class="w"> </span>runtime<span class="w"> </span>configure<span class="w"> </span>--runtime<span class="o">=</span>docker
-<a id="__codelineno-43-7" name="__codelineno-43-7" href="#__codelineno-43-7"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>docker
+<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a><span class="c1"># Verify NVIDIA runtime is configured</span>
+<a id="__codelineno-47-2" name="__codelineno-47-2" href="#__codelineno-47-2"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>nvidia/cuda:13.2.0-base-ubuntu24.04<span class="w"> </span>nvidia-smi
+<a id="__codelineno-47-3" name="__codelineno-47-3" href="#__codelineno-47-3"></a>
+<a id="__codelineno-47-4" name="__codelineno-47-4" href="#__codelineno-47-4"></a><span class="c1"># If &quot;could not select device driver&quot;, install nvidia-container-toolkit:</span>
+<a id="__codelineno-47-5" name="__codelineno-47-5" href="#__codelineno-47-5"></a>sudo<span class="w"> </span>apt-get<span class="w"> </span>install<span class="w"> </span>-y<span class="w"> </span>nvidia-container-toolkit
+<a id="__codelineno-47-6" name="__codelineno-47-6" href="#__codelineno-47-6"></a>sudo<span class="w"> </span>nvidia-ctk<span class="w"> </span>runtime<span class="w"> </span>configure<span class="w"> </span>--runtime<span class="o">=</span>docker
+<a id="__codelineno-47-7" name="__codelineno-47-7" href="#__codelineno-47-7"></a>sudo<span class="w"> </span>systemctl<span class="w"> </span>restart<span class="w"> </span>docker
 </code></pre></div>
 <h3 id="docker-out-of-shared-memory">Docker: Out of shared memory<a class="headerlink" href="#docker-out-of-shared-memory" title="Permanent link">&para;</a></h3>
 <p>Cellpose and PyTorch use shared memory for data loading. Increase it:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>--shm-size<span class="o">=</span>16g<span class="w"> </span>...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span>--shm-size<span class="o">=</span>16g<span class="w"> </span>...
 </code></pre></div>
 The <code>docker-compose.yml</code> already sets <code>shm_size: "16gb"</code>.</p>
 <h3 id="beaker-job-stuck-in-pending">Beaker: Job stuck in "pending"<a class="headerlink" href="#beaker-job-stuck-in-pending" title="Permanent link">&para;</a></h3>
@@ -3440,17 +3540,17 @@ The <code>docker-compose.yml</code> already sets <code>shm_size: "16gb"</code>.<
 </ul>
 <h3 id="checkpoint-want-to-reprocess-a-specific-file">Checkpoint: Want to reprocess a specific file<a class="headerlink" href="#checkpoint-want-to-reprocess-a-specific-file" title="Permanent link">&para;</a></h3>
 <p>Delete its checkpoint:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a>rm<span class="w"> </span>/output/.checkpoints/segment/file_042.done
-<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a><span class="c1"># Next run will reprocess file_042 for the segment stage</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>rm<span class="w"> </span>/output/.checkpoints/segment/file_042.done
+<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a><span class="c1"># Next run will reprocess file_042 for the segment stage</span>
 </code></pre></div></p>
 <h3 id="s3-authentication-errors">S3: Authentication errors<a class="headerlink" href="#s3-authentication-errors" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="c1"># Verify AWS credentials are set</span>
-<a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>aws<span class="w"> </span>sts<span class="w"> </span>get-caller-identity
-<a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a>
-<a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a><span class="c1"># Pass them to Docker</span>
-<a id="__codelineno-46-5" name="__codelineno-46-5" href="#__codelineno-46-5"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-46-6" name="__codelineno-46-6" href="#__codelineno-46-6"></a><span class="w">  </span>-e<span class="w"> </span>AWS_ACCESS_KEY_ID<span class="w"> </span>-e<span class="w"> </span>AWS_SECRET_ACCESS_KEY<span class="w"> </span>-e<span class="w"> </span>AWS_DEFAULT_REGION<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-46-7" name="__codelineno-46-7" href="#__codelineno-46-7"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>...
+<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="c1"># Verify AWS credentials are set</span>
+<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>aws<span class="w"> </span>sts<span class="w"> </span>get-caller-identity
+<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a>
+<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="c1"># Pass them to Docker</span>
+<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a>docker<span class="w"> </span>run<span class="w"> </span>--gpus<span class="w"> </span>all<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a><span class="w">  </span>-e<span class="w"> </span>AWS_ACCESS_KEY_ID<span class="w"> </span>-e<span class="w"> </span>AWS_SECRET_ACCESS_KEY<span class="w"> </span>-e<span class="w"> </span>AWS_DEFAULT_REGION<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a><span class="w">  </span>bfs2-gpu<span class="w"> </span>batch<span class="w"> </span>...
 </code></pre></div>
               
             </div>
