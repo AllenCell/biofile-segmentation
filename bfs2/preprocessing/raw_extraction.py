@@ -20,6 +20,7 @@ from bioio import BioImage
 
 from bfs2.io.czi_reader import CZIReader
 from bfs2.io.remote_file_utils import RemoteND2Reader, get_bioimage_kwargs, get_file_extension
+from bfs2.utils.memory import get_available_memory
 
 # Import cross-platform path utilities
 from bfs2.utils.path_utils import (
@@ -49,6 +50,102 @@ def cache_metadata(file_path: str, metadata: dict[str, Any]) -> None:
 def clear_metadata_cache() -> None:
     """Clear the metadata cache."""
     _METADATA_CACHE.clear()
+
+
+def _auto_tune_extraction_concurrency(
+    read_workers: int,
+    reader_threads: int,
+    write_buffer: int,
+    *,
+    height: int,
+    width: int,
+    num_z: int,
+    num_channels: int,
+    itemsize: int,
+    available_bytes: int,
+    concurrent_extractions: int = 1,
+    safe_fraction: float = 0.6,
+) -> tuple[int, int, int]:
+    """Reduce extraction concurrency so projected peak RAM fits available memory.
+
+    The defaults assume a single large-RAM workstation. In headless batch mode
+    multiple files extract concurrently, each with its own read workers and
+    multi-GB write buffer, so the aggregate peak can exceed physical RAM and
+    trigger MemoryError. This caps the per-file read workers, inner threads, and
+    write buffer to fit a safe fraction of currently-available memory, divided by
+    the number of files running at once.
+
+    Only ever *reduces* the inputs; floors at read_workers>=1, reader_threads>=1,
+    write_buffer>=1. Returns inputs unchanged when memory cannot be determined or
+    dimensions are unusable.
+
+    Returns:
+        (read_workers, reader_threads, write_buffer) — possibly reduced.
+    """
+    single_channel_zstack = height * width * num_z * itemsize
+    if available_bytes <= 0 or single_channel_zstack <= 0:
+        return read_workers, reader_threads, write_buffer
+
+    # Multichannel read pre-allocates one output array per channel for all Z.
+    per_read_worker = single_channel_zstack * max(num_channels, 1)
+    budget = int(available_bytes * safe_fraction / max(concurrent_extractions, 1))
+
+    # Cap the write buffer to roughly half the budget (each buffered item is a
+    # single-channel z-stack), then spend the remainder on read workers.
+    tuned_write_buffer = max(1, min(write_buffer, (budget // 2) // single_channel_zstack))
+    remaining = budget - tuned_write_buffer * single_channel_zstack
+    tuned_read_workers = max(1, min(read_workers, remaining // per_read_worker))
+
+    # Keep inner threads consistent with the (possibly reduced) worker count,
+    # never exceeding the caller's value.
+    tuned_reader_threads = min(reader_threads, min(8, max(1, 96 // tuned_read_workers)))
+
+    return tuned_read_workers, tuned_reader_threads, tuned_write_buffer
+
+
+def _tune_extraction_for_dims(
+    dims: Any,
+    *,
+    num_z: int,
+    num_channels: int,
+    read_workers: int,
+    reader_threads: int,
+    write_buffer: int,
+    concurrent_extractions: int = 1,
+) -> tuple[int, int, int]:
+    """Resolve RAM-aware extraction concurrency for a file's dimensions.
+
+    Reads frame size from ``dims`` (supports both ``SimpleDims`` with .Y/.X and
+    BioImage-style dims), queries currently-available system memory, and returns
+    the possibly-reduced ``(read_workers, reader_threads, write_buffer)``. Logs an
+    INFO line when it down-tunes so the slowdown is visible.
+    """
+    itemsize = int(getattr(dims, "itemsize", 2)) or 2  # ND2/CZI are uint16 -> 2 bytes
+    height = int(getattr(dims, "Y", 0)) or int(getattr(dims, "height", 0))
+    width = int(getattr(dims, "X", 0)) or int(getattr(dims, "width", 0))
+    available_bytes = get_available_memory(gpu=False)
+
+    tuned = _auto_tune_extraction_concurrency(
+        read_workers,
+        reader_threads,
+        write_buffer,
+        height=height,
+        width=width,
+        num_z=num_z,
+        num_channels=num_channels,
+        itemsize=itemsize,
+        available_bytes=available_bytes,
+        concurrent_extractions=concurrent_extractions,
+    )
+    if tuned != (read_workers, reader_threads, write_buffer):
+        logger.info(
+            "Auto-tuned extraction concurrency to fit RAM "
+            f"(avail={available_bytes / 1024**3:.0f} GB, concurrent_files={concurrent_extractions}): "
+            f"read_workers {read_workers}->{tuned[0]}, "
+            f"reader_threads {reader_threads}->{tuned[1]}, "
+            f"write_buffer {write_buffer}->{tuned[2]}"
+        )
+    return tuned
 
 
 # Import debug utilities
@@ -1399,6 +1496,26 @@ def extract_scenes_to_tiff(
         multi_tasks = None
         if is_nd2 and use_nd2_reader_local and len(channels) == 1:
             logger.info("[PERF] Single channel - multi-channel batching not applicable")
+
+    # Auto-tune extraction concurrency to available RAM. In headless batch mode the
+    # orchestrator runs up to `concurrent_extractions` extractions at once (see
+    # _process_csv_batch), each with its own read workers and multi-GB write buffer,
+    # so the aggregate peak can exceed physical RAM. Reduce (never increase) per-file
+    # concurrency to fit a safe fraction of currently-available memory. Budget against
+    # the channels each task actually holds resident: the multichannel path reads all
+    # selected channels per frame, the single-channel path one at a time.
+    channels_per_read = len(channels) if use_multichannel_batch else 1
+    extraction_read_workers, nd2_reader_threads, extraction_write_buffer = _tune_extraction_for_dims(
+        dims,
+        num_z=num_z,
+        num_channels=channels_per_read,
+        read_workers=extraction_read_workers,
+        reader_threads=nd2_reader_threads,
+        write_buffer=extraction_write_buffer,
+        concurrent_extractions=int(params.get("concurrent_extractions", 1)),
+    )
+    if use_parallel_reader:
+        max_workers = extraction_read_workers
 
     # Process tasks in parallel using producer-consumer pattern:
     # - Read pool: reads Z-stacks from ND2 (network I/O bound)
