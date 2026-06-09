@@ -2480,42 +2480,61 @@ def _process_csv_batch(
             "files_processed": len(df),
         }
 
-    # Sequential processing for different source files (original behavior)
+    # Sequential processing for different source files (original behavior).
+    # Each file is independent, so one file's failure (e.g. a missing CP3 denoise
+    # environment) must not abort the remaining files. This mirrors the resilient
+    # stage-by-stage path above, which already logs per-row errors and continues.
+    failed_files: list[tuple[str, str]] = []
     for idx, row in df.iterrows():
         file_path = row[path_col]
 
         if progress_callback:
             progress_callback("preprocessing", idx, len(df), f"Processing {Path(str(file_path)).name}")
 
-        result = _process_csv_row(
-            row=row,
-            path_col=path_col,
-            output_dir=output_dir,
-            params=params,
-            black_reference=black_reference,
-            black_reference_mode=black_reference_mode,
-            black_reference_offset=black_reference_offset,
-            black_reference_path=black_reference_path,
-            z_attenuation=z_attenuation,
-            z_attenuation_model=z_attenuation_model,
-            denoise=denoise,
-            denoise_model=denoise_model,
-            label_free_enabled=label_free_enabled,
-            label_free_backend=label_free_backend,
-            label_free_model_dir=label_free_model_dir,
-            label_free_model_variant=label_free_model_variant,
-        )
+        try:
+            result = _process_csv_row(
+                row=row,
+                path_col=path_col,
+                output_dir=output_dir,
+                params=params,
+                black_reference=black_reference,
+                black_reference_mode=black_reference_mode,
+                black_reference_offset=black_reference_offset,
+                black_reference_path=black_reference_path,
+                z_attenuation=z_attenuation,
+                z_attenuation_model=z_attenuation_model,
+                denoise=denoise,
+                denoise_model=denoise_model,
+                label_free_enabled=label_free_enabled,
+                label_free_backend=label_free_backend,
+                label_free_model_dir=label_free_model_dir,
+                label_free_model_variant=label_free_model_variant,
+            )
+        except Exception as e:
+            logger.error(
+                f"File failed, continuing with remaining files ({idx + 1}/{len(df)}): {Path(str(file_path)).name}: {e}"
+            )
+            failed_files.append((str(file_path), str(e)))
+            continue
 
         if result.get("success"):
             all_outputs.append(result.get("output_dir"))
             stages_run = result.get("stages_run", [])
+        else:
+            failed_files.append((str(file_path), str(result.get("error", "unknown error"))))
+
+    if failed_files:
+        logger.warning(f"{len(failed_files)} of {len(df)} file(s) failed during preprocessing:")
+        for fp, err in failed_files:
+            logger.warning(f"  {Path(fp).name}: {err}")
 
     return {
         "output_dir": output_dir,
         "stages_run": stages_run,
         "channels_processed": [],
-        "success": True,
+        "success": len(all_outputs) > 0,
         "files_processed": len(all_outputs),
+        "failed_files": failed_files,
     }
 
 
