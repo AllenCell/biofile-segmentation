@@ -29,6 +29,22 @@ DENOISE_METHOD_DISPLAY = {"dynamic": "Dynamic Rescaling", "constant": "Constant 
 
 _PARAM_DEFAULTS = {entry["Parameter"]: entry["Value"] for entry in DEFAULT_PARAMS}
 
+
+def build_label_free_request_kwargs(params: dict) -> dict:
+    """Map params to the label-free PreprocessRequest fields (Issue #234).
+
+    Previously the request omitted ``label_free_model_dir``, so a user-configured
+    CSV path was silently dropped and the request default ``models/labelfree`` was
+    always used. Centralizing the mapping keeps the model dir wired through.
+    """
+    return {
+        "label_free_enabled": get_param(params, "label_free_enabled", False),
+        "label_free_backend": get_param(params, "label_free_backend", "pytorch"),
+        "label_free_model_dir": get_param(params, "label_free_model_dir", "models/labelfree"),
+        "label_free_model_variant": get_param(params, "lf_model_variant", ""),
+    }
+
+
 _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "save_raw",
     "raw_skip_if_exists",
@@ -2749,9 +2765,7 @@ def run_preprocessing_action(params: dict):
                 gpu_devices=_parse_gpu_ids(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0"))),
                 gpu_slots_per_device=int(get_param(params, "gpu_slots_per_device", 1)),
                 gpu_auto_tune=get_param(params, "gpu_auto_tune", True),
-                label_free_enabled=get_param(params, "label_free_enabled", False),
-                label_free_backend=get_param(params, "label_free_backend", "pytorch"),
-                label_free_model_variant=get_param(params, "lf_model_variant", ""),
+                **build_label_free_request_kwargs(params),
                 # Pass full params dict for channel metadata (channel_count, ch*_name)
                 extra_params=params,
             )
