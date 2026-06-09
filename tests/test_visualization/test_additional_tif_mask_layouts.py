@@ -27,8 +27,8 @@ class _RecordingViewer:
     def __init__(self) -> None:
         self.layers: list[dict[str, Any]] = []
 
-    def add_labels(self, data, *, name: str, scale: tuple, blending: str) -> None:
-        self.layers.append({"name": name, "shape": data.shape, "scale": scale, "blending": blending})
+    def add_labels(self, data, *, name: str, scale: tuple, blending: str, cache: bool = False) -> None:
+        self.layers.append({"name": name, "shape": data.shape, "scale": scale, "blending": blending, "cache": cache})
 
 
 def _write_mask(path: Path, shape: tuple = (2, 4, 4)) -> Path:
@@ -176,9 +176,15 @@ class _RecordingImageViewer:
     def __init__(self) -> None:
         self.layers: list[dict[str, Any]] = []
 
-    def add_image(self, data, *, name, scale, blending, colormap, contrast_limits=None):
+    def add_image(self, data, *, name, scale, blending, colormap, contrast_limits=None, cache=False):
         self.layers.append(
-            {"name": name, "shape": data.shape, "colormap": colormap, "contrast_limits": contrast_limits}
+            {
+                "name": name,
+                "shape": data.shape,
+                "colormap": colormap,
+                "contrast_limits": contrast_limits,
+                "cache": cache,
+            }
         )
 
 
@@ -310,10 +316,12 @@ class TestSpheroidFluidizationImageOverlay:
                 )
 
         captured: list = []
+        cache_flags: list = []
 
         class _CaptureViewer:
             def add_image(self, data, **kwargs):
                 captured.append(data)
+                cache_flags.append(kwargs.get("cache"))
 
         _load_additional_tif_image(_CaptureViewer(), str(images_dir), scene, (0.5, 0.16, 0.16))
 
@@ -321,3 +329,5 @@ class TestSpheroidFluidizationImageOverlay:
         assert all(isinstance(d, da.Array) for d in captured)
         # No timepoint has been materialised yet (truly lazy).
         assert all(d.shape[0] == 3 for d in captured)
+        # cache=True is required for napari 3D-mode support with lazy Dask arrays.
+        assert all(flag is True for flag in cache_flags)
