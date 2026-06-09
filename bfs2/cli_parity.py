@@ -188,6 +188,9 @@ class CSVParityBFS2CLI:
         """Create a composed legacy CLI instance for shared helper delegation."""
         self._base = _BaseBFS2CLI()
         self.beaker = self._base.beaker
+        # Expose subcommand groups explicitly so Fire lists them (the __getattr__
+        # fallback alone keeps them out of `bfs --help`).
+        self.tune = self._base.tune
 
     def __getattr__(self, name: str) -> Any:
         """Delegate unimplemented legacy commands such as ``info`` and ``version``."""

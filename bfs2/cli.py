@@ -461,6 +461,7 @@ class BFS2CLI:
     def __init__(self):
         self.beaker = BeakerCommands()
         self.analytics = AnalyticsCommands()
+        self.tune = TuneCommands()
 
     @staticmethod
     def _write_simple_processing_log(
@@ -3899,6 +3900,139 @@ class BeakerCommands:
                     print(f"  Completed: {status['completed']}")
             except (json.JSONDecodeError, KeyError):
                 print(result.stdout)
+
+
+class TuneCommands:
+    """Grid-search tuning of pipeline parameters.
+
+    Sweep any processing parameter(s) across a stage, run that stage headless
+    per combination, score each by a quality metric read from the outputs, and
+    rank them. Reuses the shared processing_parameters.csv so a tuned CSV runs
+    identically via the GUI, ``bfs batch``, and Beaker.
+
+    Examples:
+        bfs tune grid params.csv dataset.csv --stage segment \\
+            --grid "seg_nuclei_flow_threshold=0,0.4; seg_nuclei_min_size=50,150" \\
+            --metric num_objects --reuse-preprocess project/preprocessed \\
+            --write-best params_tuned.csv
+    """
+
+    def grid(
+        self,
+        params_csv: str,
+        dataset_csv: str,
+        stage: str,
+        grid: str,
+        metric: str = "",
+        maximize: bool = True,
+        reuse_preprocess: str = "",
+        scratch: str = "",
+        out: str = "tune_report.csv",
+        write_best: str = "",
+        gpu: bool = True,
+        max_combos: int = 64,
+        timeout: float = 0.0,
+    ) -> int:
+        """Run a grid sweep of one stage and rank parameter combinations.
+
+        Args:
+            params_csv: Base processing_parameters.csv (must already be valid for the stage).
+            dataset_csv: Dataset/filelist CSV (path/scene_path column).
+            stage: Stage to tune (currently 'segment' or 'features').
+            grid: Sweep spec, e.g. "param_a=1,2; param_b=3,4".
+            metric: Quality metric to optimize (default: stage's default, e.g. num_objects).
+            maximize: Maximize the metric (set False to minimize).
+            reuse_preprocess: Existing preprocessed dir to symlink in so only the tuned
+                stage reruns (e.g. project/preprocessed or a single source subfolder).
+            scratch: Scratch root for per-combo outputs (default: <out dir>/.tune/<stage>).
+            out: Path to write the ranked report (.csv or .parquet).
+            write_best: If set, write the winning values into this params CSV.
+            gpu: Use GPU.
+            max_combos: Safety cap on combinations (logged if exceeded, never silent).
+
+        Returns:
+            0 if at least one combo succeeded, else 1.
+        """
+        import pandas as pd
+
+        from .config._default_params import DEFAULT_PARAMS
+        from .tuning import GridSpecError, expand_grid, parse_grid_spec
+        from .tuning.metrics import STAGE_METRICS, available_metrics
+        from .tuning.runner import derive_params_csv, rank_results, results_to_rows, run_grid
+
+        # Fail fast on an unsupported stage or unknown metric — before running
+        # (and scoring) every expensive combo.
+        if stage not in STAGE_METRICS:
+            print(f"Error: tuning is not supported for stage {stage!r}. Supported: {sorted(STAGE_METRICS)}.")
+            return 1
+        if metric and metric not in available_metrics(stage):
+            print(f"Error: unknown metric {metric!r} for stage {stage!r}. Available: {available_metrics(stage)}.")
+            return 1
+
+        # Allowed param names: union of canonical defaults and the base CSV's own keys.
+        try:
+            base_df = pd.read_csv(
+                params_csv, header=None, names=["Parameter", "Value", "Stage", "Description"], dtype=str
+            )
+            csv_keys = set(base_df["Parameter"].dropna())
+        except Exception as exc:  # noqa: BLE001
+            print(f"Error: could not read params CSV {params_csv}: {exc}")
+            return 1
+        allowed = {row["Parameter"] for row in DEFAULT_PARAMS} | csv_keys
+
+        try:
+            parsed = parse_grid_spec(grid, valid_params=allowed)
+        except GridSpecError as exc:
+            print(f"Error: {exc}")
+            return 1
+        combos = expand_grid(parsed)
+        print(f"Tuning '{stage}': {len(combos)} combination(s) over {list(parsed)} (metric={metric or 'default'}).")
+
+        scratch_root = scratch or str(Path(out).resolve().parent / ".tune" / stage)
+        results = run_grid(
+            base_params_csv=params_csv,
+            dataset_csv=dataset_csv,
+            stage=stage,
+            combos=combos,
+            metric=metric or None,
+            scratch_root=scratch_root,
+            reuse_preprocess=reuse_preprocess or None,
+            gpu=gpu,
+            max_combos=max_combos,
+            timeout=timeout or None,
+        )
+        ranked = rank_results(results, maximize=maximize)
+
+        rows = results_to_rows(ranked)
+        out_path = Path(out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        report_df = pd.DataFrame(rows)
+        if out_path.suffix == ".parquet":
+            report_df.to_parquet(out_path, index=False)
+        else:
+            report_df.to_csv(out_path, index=False)
+
+        n_ok = sum(1 for r in ranked if r.ok)
+        print(f"\nResults ({n_ok}/{len(ranked)} succeeded) — report: {out_path}")
+        for r in ranked[:10]:
+            if r.ok:
+                print(f"  #{r.index}: {metric or 'metric'}={r.metric:.4g}  {r.overrides}  ({r.elapsed_s:.0f}s)")
+            else:
+                print(f"  #{r.index}: FAILED  {r.overrides}  ({r.error.splitlines()[-1] if r.error else 'error'})")
+
+        if n_ok == 0:
+            print(
+                "No combination produced a scorable result. "
+                f"Available metrics for '{stage}': {available_metrics(stage)}."
+            )
+            return 1
+
+        best = ranked[0]
+        print(f"\nBest: {best.overrides}  ({metric or 'metric'}={best.metric:.4g})")
+        if write_best:
+            derive_params_csv(params_csv, best.overrides, write_best)
+            print(f"Wrote tuned params to: {write_best}")
+        return 0
 
 
 def _install_signal_handlers():
