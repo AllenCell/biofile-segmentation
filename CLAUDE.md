@@ -204,6 +204,12 @@ When implementing detection logic (e.g., checking if a library supports a featur
 - **Free blocks are stream-bound.** A block freed on one stream/worker-thread is not reusable by another, so a per-timepoint `cp.asarray` can OOM even when `pool=N GB, used=0`. Call `free_all_blocks()` (no stream arg) right before the large transfer to return blocks to the driver.
 - GPU-only lines can't run on CI (no GPU) → mark them `# pragma: no cover` or `codecov/patch` fails.
 
+### Napari Layer Loading (Visualization) — Lazy Dask, not eager (CRITICAL - OOM)
+This only surfaces by launching napari on a real (large/multi-overlay) dataset; unit tests use tiny arrays and won't catch the OOM. **File**: `bfs2/visualization/widgets.py`.
+- **Load additional layers lazily, like the primary path.** The primary image/mask layers stream via `create_lazy_stack` (Dask — one timepoint read on demand), but the *additional-layer* loaders `_load_additional_tif_image` / `_load_additional_tif_mask` originally read every timepoint eagerly with `tifffile.imread` + `np.stack`. A plugin emitting several overlay kinds (spheroid_fluidization: streamlines/flow_arrows/vorticity) then loaded *all* kinds' full time-series into RAM at once → napari hung on launch and ate all system memory. Always use `create_lazy_stack([str(f) for f in files])` for additional TIF layers too (PR #415).
+- **Pass `cache=True` to `add_image`/`add_labels` for Dask arrays.** Required for correct 3D-mode support and to avoid re-reading chunks on every slice — the primary path's `add_*_layer` in `napari_viewer.py` already does this; the additional-layer calls must match (PR #417).
+- **Never materialize a lazy stack to compute stats/contrast.** Percentiles over `stack[stack>0]`, or an `np.asarray(stack)` fallback, load ALL timepoints and reintroduce the OOM. Sample one timepoint (`stack[stack.shape[0]//2]`, fall back to `stack[0]` — never the whole stack). **File**: `_add_overlay_image_layer` (PR #417).
+
 ### Docker Image Builds (CRITICAL)
 These bugs only surface by running the built image (not unit tests). Test with `podman run … bfs batch …` on a GPU before publishing.
 - **Never delete `testing/` dirs in the site-packages cleanup.** `testing` is a public, runtime-imported submodule in several packages — `xarray/__init__.py` does `from xarray import … testing`, and numpy/cupy expose `.testing` — so removing it breaks `import xarray` (hence ALL preprocessing) with a misleading "partially initialized module / circular import" error. The cleanup `find` must match only `tests`/`test`, NOT `testing`. The old per-package `-not -path` exclude list (torch, numpy, then cupy) was whack-a-mole and still missed xarray. **File**: `Dockerfile` (the `find "$VENV/lib" -type d` cleanup step).
@@ -216,6 +222,11 @@ These bugs only surface by running the built image (not unit tests). Test with `
 - **Never use `st.multiselect` with `max_selections=1`** — use `st.selectbox` instead. Multiselect produces an ambiguous empty-list `[]` state that doesn't survive `sync_widget_state_from_params` resets, causing widgets to silently revert to stale CSV values
 - When adding new widgets with `key=`, ensure the pre-seed logic handles BOTH missing keys AND out-of-range values
 - The `sync_widget_state_from_params` function deletes all `*_sel` keys periodically — widget code must be resilient to this
+
+### Postprocess Folder Picker — separate DISPLAY from CONVERSION (CRITICAL)
+**File**: `bfs2/ui/streamlit_app/pages/postprocessing.py`. These bugs pass CI (unit tests covered the wrong shape) and only break on a real project, especially nested/crop layouts.
+- **Decluttering the picker must not change what gets converted.** `_discover_tiff_targets` feeds BOTH the multiselect display AND the OME-Zarr conversion. Collapsing it to one aggregate `folder/*` per folder (just to shorten the list) silently broke conversion for nested datasets: `convert_folder` only treats *immediate* children of `input_dir` as positions, so an aggregate `input_dir=preprocessed` over `preprocessed/Raw_Crop/S0/*.tif` (crop outputs) found zero positions and converted nothing. Keep the full nested target set for conversion; filter only the *displayed* labels via `_aggregate_target_labels` (`mode=="all"`). (#416 broke it, #417 fixed it.)
+- **"Clear all" must stick.** Re-seeding an empty multiselect to `default_labels` on every rerun (`pruned if pruned else default_labels`) made Clear-all instantly repopulate every option. Seed defaults only on first render (`if key not in st.session_state`); afterward prune stale options but respect an intentionally empty selection — empty already means "all in checked categories" downstream (PR #416). The sibling zarr-dir/artifact multiselects already did this correctly; copy that pattern.
 
 ### Test Coverage (CI Requirement)
 - **All new functions MUST have tests** — Codecov CI will fail if coverage drops
