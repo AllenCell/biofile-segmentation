@@ -5050,6 +5050,136 @@ def segment_batch_from_csv(
     return logger_obj
 
 
+# ==================== STATIC CONFIG VALIDATION ====================
+
+# Built-in Cellpose model ids that are valid without a path on disk.
+_BUILTIN_SEG_MODELS = frozenset({"cpsam", "nuclei", "cyto", "cyto2", "cyto3"})
+
+
+def _validate_seg_model(role: str, model: str, problems: list[str]) -> None:
+    """Append a problem string if ``model`` is neither a built-in id nor an
+    existing path. Empty collapses to ``cpsam`` (built-in) per the
+    ``preload_segmentation_models`` convention, so it is always valid.
+    """
+    resolved = (model or "").strip() or "cpsam"
+    # A bare built-in id (no separator, no suffix) is accepted as-is.
+    if resolved.lower() in _BUILTIN_SEG_MODELS:
+        return
+    p = Path(resolved)
+    has_separator = os.sep in resolved or (os.altsep is not None and os.altsep in resolved)
+    if not has_separator and not p.suffix:
+        # Unknown bare id — Cellpose treats it as a built-in name; let it
+        # through here (resolution happens at load) but flag obviously wrong
+        # entries only when they look like a path.
+        return
+    if not safe_path_exists(p):
+        problems.append(
+            f"{role} model not found: '{resolved}'. "
+            f"Provide an existing .pth/.pt weights file (or directory), or a "
+            f"built-in name ({', '.join(sorted(_BUILTIN_SEG_MODELS))}); leave blank for cpsam."
+        )
+        return
+    # The path exists but may still be an ambiguous custom dir that only fails at
+    # load — resolve it now so the error is aggregated here, not raised per-timepoint.
+    try:
+        _resolve_model_path(resolved)
+    except ValueError as e:
+        problems.append(f"{role} model configuration is invalid: {e}")
+
+
+def validate_segmentation_config(params: dict[str, Any], input_dir: str | Path | None) -> None:
+    """Validate static segmentation config ONCE before the per-timepoint loop.
+
+    Aggregates all configuration problems and raises a single ``ValueError``
+    so a misconfigured run fails fast with one clear message instead of
+    re-raising the same error on every timepoint (Issue #241).
+
+    Validates:
+
+    - ``seg_run_nuclei`` + ``seg_model_nuc`` resolvable (existing path or
+      built-in id; empty -> ``cpsam``).
+    - ``seg_run_cyto`` + ``seg_model_cyto`` likewise.
+    - ``input_dir`` exists and contains at least one TIFF.
+    - ROI source channel index is a plausible (non-negative) integer when
+      channel-based ROI detection is enabled.
+    - Label-free model dir/variant exist when label-free input is used.
+
+    Raises
+    ------
+    ValueError
+        If any problem is found. The message lists every problem.
+    """
+    problems: list[str] = []
+
+    run_nuclei = str(params.get("seg_run_nuclei", "True")).lower() == "true"
+    # Default matches runtime parsing (seg_run_cyto defaults True), so a missing
+    # cyto config is validated here rather than failing later per-timepoint.
+    run_cyto = str(params.get("seg_run_cyto", "True")).lower() == "true"
+
+    if not run_nuclei and not run_cyto:
+        problems.append("No segmentation target enabled: set seg_run_nuclei and/or seg_run_cyto to True.")
+
+    if run_nuclei:
+        _validate_seg_model("nuclei", str(params.get("seg_model_nuc", "")), problems)
+    if run_cyto:
+        _validate_seg_model("cell", str(params.get("seg_model_cyto", "")), problems)
+
+    # Input directory must exist and hold at least one TIFF.
+    if input_dir is None:
+        problems.append("Input directory not provided for segmentation.")
+    else:
+        in_path = Path(input_dir)
+        if not safe_path_exists(in_path):
+            problems.append(
+                f"Input directory not found: '{in_path}'. Ensure preprocessing has completed and produced output."
+            )
+        elif not in_path.is_dir():
+            problems.append(f"Input path is not a directory: '{in_path}'.")
+        elif not any(p.suffix.lower() in (".tif", ".tiff") for p in in_path.rglob("*")):
+            # Recursive + case-insensitive: TIFFs may live in scene subfolders
+            # and on case-sensitive filesystems may use uppercase extensions.
+            problems.append(
+                f"No TIFF images found in input directory: '{in_path}'. Expected .tif/.tiff files from preprocessing."
+            )
+
+    # ROI source channel index plausibility (channel-based ROI only).
+    if (
+        str(params.get("seg_roi_enable", "True")).lower() == "true"
+        and str(params.get("seg_roi_source", "channel")).lower() == "channel"
+    ):
+        raw_idx = params.get("seg_roi_source_channel_index", "0")
+        try:
+            roi_idx = int(raw_idx)
+        except (TypeError, ValueError):
+            problems.append(f"ROI source channel index must be an integer, got '{raw_idx}'.")
+        else:
+            if roi_idx < 0:
+                problems.append(f"ROI source channel index must be >= 0, got {roi_idx}.")
+
+    # Label-free model dir/variant must exist when label-free is in use.
+    lf_enabled = str(params.get("label_free_enabled", "False")).lower() == "true"
+    if lf_enabled:
+        lf_dir = str(params.get("label_free_model_dir", "")).strip()
+        if not lf_dir:
+            problems.append(
+                "Label-free enabled but label_free_model_dir is empty. "
+                "Set it to the directory containing the label-free model."
+            )
+        elif not safe_path_exists(Path(lf_dir)):
+            problems.append(
+                f"Label-free model directory not found: '{lf_dir}'. Set label_free_model_dir to an existing directory."
+            )
+        else:
+            variant = str(params.get("label_free_model_variant", "")).strip()
+            if variant and not safe_path_exists(Path(lf_dir) / variant):
+                problems.append(f"Label-free model variant '{variant}' not found under '{lf_dir}'.")
+
+    if problems:
+        raise ValueError(
+            "Segmentation configuration is invalid (fix these before running):\n  - " + "\n  - ".join(problems)
+        )
+
+
 # ==================== MODEL POOL ====================
 
 

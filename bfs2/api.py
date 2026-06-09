@@ -759,6 +759,14 @@ def run_segmentation(
                         merged_params.update(seg_params)
                         seg_params = merged_params
 
+                    # Fail fast on static config problems ONCE before the
+                    # orchestrator's per-timepoint loop (Issue #241).
+                    from .segmentation.orchestrator import (
+                        validate_segmentation_config,
+                    )
+
+                    validate_segmentation_config(seg_params, request.input_path)
+
                     # The existing run_segmentation_pipeline function
                     seg_result = _run_segmentation(
                         input_path=request.input_path,
