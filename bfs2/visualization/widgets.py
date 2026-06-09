@@ -964,7 +964,8 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
             full_scale = _full_scale_for_4d(masks_stack, scale)
             layer_name = f"{scene_id} {layer_name_base} C{channel}"
             try:
-                viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
+                # cache=True is required for proper 3D-mode support with lazy Dask arrays.
+                viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive", cache=True)
                 print(f"[INFO] Added mask layer: {layer_name} with shape {masks_stack.shape}")
             except Exception as e:
                 print(f"[WARN] Could not add mask layer {layer_name} (shape {masks_stack.shape}): {e}")
@@ -990,7 +991,8 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
             full_scale = _full_scale_for_4d(masks_stack, scale)
             layer_name = f"{scene_id} {layer_name_base} {kind_name}".strip()
             try:
-                viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
+                # cache=True is required for proper 3D-mode support with lazy Dask arrays.
+                viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive", cache=True)
                 print(f"[INFO] Added plugin mask layer: {layer_name} with shape {masks_stack.shape}")
             except Exception as e:
                 print(f"[WARN] Could not add mask layer {layer_name} (shape {masks_stack.shape}): {e}")
@@ -1067,12 +1069,19 @@ def _add_overlay_image_layer(
         meta = {}
     # Derive contrast limits from a single representative timepoint so a lazy
     # Dask stack is not fully materialised (which would re-introduce the OOM
-    # this lazy path is meant to avoid). stack is 4D (T, Z, Y, X).
+    # this lazy path is meant to avoid). stack is 4D (T, Z, Y, X). Fall back to
+    # the first timepoint, never to the whole stack — np.asarray(stack) would
+    # load every timepoint into RAM and defeat the purpose of lazy loading.
     try:
         sample = np.asarray(stack[stack.shape[0] // 2])
-    except Exception:
-        sample = np.asarray(stack)
-    nz = sample[sample > 0]
+    except (IndexError, TypeError, AttributeError, ValueError) as e:
+        print(f"[WARN] Could not sample middle timepoint for contrast ({e}); using first timepoint")
+        try:
+            sample = np.asarray(stack[0])
+        except Exception as e2:  # noqa: BLE001 - degrade to default contrast, never load full stack
+            print(f"[WARN] Could not sample first timepoint ({e2}); using default contrast")
+            sample = None
+    nz = sample[sample > 0] if sample is not None else np.array([])
     if "offset" in meta:  # diverging (signed) overlay, e.g. vorticity
         off = float(meta["offset"])
         cmap = meta.get("colormap", "RdBu")
@@ -1083,7 +1092,8 @@ def _add_overlay_image_layer(
         cmap = meta.get("colormap", "turbo")
         if nz.size:
             contrast = (1.0, max(float(np.percentile(nz, 99)), 2.0))
-    kwargs = {"name": layer_name, "scale": full_scale, "blending": "additive"}
+    # cache=True is required for proper 3D-mode support with lazy Dask arrays.
+    kwargs = {"name": layer_name, "scale": full_scale, "blending": "additive", "cache": True}
     if contrast is not None:
         kwargs["contrast_limits"] = contrast
     try:
@@ -1165,6 +1175,7 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
                 scale=full_scale,
                 colormap="gray",
                 blending="additive",
+                cache=True,  # required for proper 3D-mode support with lazy Dask arrays
             )
             print(f"[INFO] Added image layer: {layer_name} with shape {images_stack.shape}")
 

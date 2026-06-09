@@ -459,60 +459,60 @@ def test_resolve_tiff_targets_unknown_labels_filtered_out():
 
 
 # =============================================================================
-# _discover_tiff_targets: one folder-level entry, no nested subfolder clutter
+# Conversion picker: show one aggregate per folder, but keep nested targets
+# so convert_folder can reach positions nested under an intermediate folder.
 # =============================================================================
 
 
 @pytest.mark.unit
-def test_discover_tiff_targets_one_entry_per_folder():
-    """Each folder yields exactly one aggregate target — not one per subfolder.
+def test_aggregate_target_labels_one_entry_per_folder():
+    """The picker shows a single ``folder/*`` aggregate per folder.
 
-    Previously the picker listed the parent folder AND every nested
-    TIFF-bearing subfolder (e.g. Raw/*, Raw/Crop, Raw/Crop/S0), cluttering
-    the multiselect. Now a folder maps to a single `folder/*` entry that
-    converts everything beneath it.
+    Previously it listed the parent folder AND every nested TIFF-bearing
+    subfolder (e.g. Raw/*, Raw/Crop, Raw/Crop/S0), cluttering the multiselect.
     """
-    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets
+    from bfs2.ui.streamlit_app.pages.postprocessing import _aggregate_target_labels
 
-    folders = [
-        {"name": "preprocessed", "path": "/proj/preprocessed", "file_count": 12, "folder_type": "image"},
-        {"name": "segmented", "path": "/proj/segmented", "file_count": 8, "folder_type": "mask"},
-        {
-            "name": "plugin_output/spheroid_fluidization/images",
-            "path": "/proj/plugin_output/spheroid_fluidization/images",
-            "file_count": 30,
-            "folder_type": "image",
-        },
+    targets = [
+        {"label": "preprocessed/*", "mode": "all"},
+        {"label": "preprocessed/Raw_Crop", "mode": "branch"},
+        {"label": "preprocessed/Raw_Crop/S0", "mode": "leaf"},
+        {"label": "segmented/*", "mode": "all"},
     ]
-    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
-
-    assert [t["label"] for t in targets] == [
-        "preprocessed/*",
-        "segmented/*",
-        "plugin_output/spheroid_fluidization/images/*",
-    ]
-    # Each entry converts the whole folder (recursive), preserving downstream behaviour.
-    assert all(t["mode"] == "all" for t in targets)
-    assert all(t["target_rel_path"] == "." for t in targets)
-    assert {t["folder_type"] for t in targets} == {"image", "mask"}
+    assert _aggregate_target_labels(targets) == ["preprocessed/*", "segmented/*"]  # type: ignore[arg-type]
 
 
 @pytest.mark.unit
-def test_discover_tiff_targets_does_not_expand_subfolders(tmp_path):
-    """A real nested TIFF tree still yields a single target for its folder."""
+def test_discover_tiff_targets_keeps_nested_targets_for_conversion(tmp_path):
+    """Nested TIFF trees must still yield a sub-target pointing at the
+    intermediate folder.
+
+    ``convert_folder`` only treats *immediate* children of its input dir as
+    positions, so a dataset like ``Raw/Raw_Crop/S0/*.tif`` needs a target whose
+    ``target_path`` is ``Raw/Raw_Crop`` (its children S0/S1 are the positions).
+    The aggregate alone (input dir ``Raw``) would find no positions and convert
+    nothing.
+    """
     import numpy as np
     import tifffile
 
-    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets
+    from bfs2.ui.streamlit_app.pages.postprocessing import _aggregate_target_labels, _discover_tiff_targets
 
-    scene = tmp_path / "Raw" / "Crop" / "S0"
-    scene.mkdir(parents=True)
-    tifffile.imwrite(scene / "img_T000.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+    for scene in ("S0", "S1"):
+        scene_dir = tmp_path / "Raw" / "Raw_Crop" / scene
+        scene_dir.mkdir(parents=True)
+        tifffile.imwrite(scene_dir / f"img_{scene}_T000.tif", np.zeros((2, 4, 4), dtype=np.uint16))
 
-    folders = [{"name": "Raw", "path": str(tmp_path / "Raw"), "file_count": 1, "folder_type": "image"}]
+    folders = [{"name": "Raw", "path": str(tmp_path / "Raw"), "file_count": 2, "folder_type": "image"}]
     targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
 
-    assert [t["label"] for t in targets] == ["Raw/*"]
+    # Picker stays decluttered…
+    assert _aggregate_target_labels(targets) == ["Raw/*"]
+    # …but a nested target points convert_folder at the intermediate folder.
+    # Compare as Path so the OS-native separator (Raw\Raw_Crop on Windows) matches.
+    raw_crop = next(t for t in targets if t["target_rel_path"] == "Raw_Crop")
+    assert Path(raw_crop["target_path"]) == tmp_path / "Raw" / "Raw_Crop"
+    assert Path(raw_crop["output_rel_dir"]) == Path("Raw/Raw_Crop")
 
 
 # =============================================================================
