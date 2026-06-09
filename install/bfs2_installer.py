@@ -2858,7 +2858,7 @@ class InstallerGUI:
             self._set_path_var(self.dir_var, self.dir_entry, d)
 
     def _browse_models_dir(self):
-        d = filedialog.askdirectory(title="Select Models Folder (contains models/cellpose/, models/labelfree/, ...)")
+        d = filedialog.askdirectory(title="Select Models Folder (contains models/segmentation_models/, models/labelfree/, ...)")
         if d:
             self._set_path_var(self.models_var, self.models_entry, d)
 

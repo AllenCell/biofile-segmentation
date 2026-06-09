@@ -51,7 +51,7 @@ def _resolve_models_root(models_dir: str | Path) -> Path:
     picks up the mounted bundle without needing every config to be rewritten.
     """
     raw = str(models_dir) if models_dir else ""
-    # CSV configs round-trip through Windows and can arrive as ``models\cellpose``.
+    # CSV configs round-trip through Windows and can arrive as ``models\segmentation_models``.
     # Normalize to forward slashes so the ``models/`` rebase and Path resolution
     # behave consistently on Linux/macOS (Path already accepts either on Windows).
     normalized = raw.replace("\\", "/")
@@ -60,11 +60,42 @@ def _resolve_models_root(models_dir: str | Path) -> Path:
     env_root = os.environ.get("BFS2_MODELS_DIR", "").strip()
     if env_root and not path.is_absolute() and normalized.lower().startswith("models/"):
         remainder = normalized[len("models/") :]
-        return Path(env_root) / remainder if remainder else Path(env_root)
+        resolved = Path(env_root) / remainder if remainder else Path(env_root)
+    elif not path.is_absolute():
+        resolved = Path.cwd() / path
+    else:
+        resolved = path
+    return _apply_legacy_cellpose_alias(resolved)
 
-    if not path.is_absolute():
-        path = Path.cwd() / path
-    return path
+
+#: The Cellpose tree was renamed ``cellpose`` -> ``segmentation_models`` (commit
+#: 62d0ec30). Bundles built before that — and the installer/Docker bundles users
+#: still carry — ship the tree under the old name.
+_CANONICAL_CELLPOSE_DIRNAME = "segmentation_models"
+_LEGACY_CELLPOSE_DIRNAME = "cellpose"
+
+
+def _apply_legacy_cellpose_alias(resolved: Path) -> Path:
+    """Fall back to a legacy ``cellpose/`` folder when ``segmentation_models/`` is absent.
+
+    Only kicks in when the configured dir is the canonical
+    ``segmentation_models`` name, that folder does not exist, and a sibling
+    ``cellpose`` folder does. The fallback is logged at WARNING so it is never
+    silent — a stale bundle surfaces loudly rather than corrupting discovery.
+    """
+    if resolved.name != _CANONICAL_CELLPOSE_DIRNAME or resolved.exists():
+        return resolved
+    legacy = resolved.with_name(_LEGACY_CELLPOSE_DIRNAME)
+    if legacy.is_dir():
+        logger.warning(
+            "Cellpose models not found at %s, falling back to legacy folder %s. "
+            "Rename it to '%s' (or set cellpose_model_dir) to silence this warning.",
+            resolved,
+            legacy,
+            _CANONICAL_CELLPOSE_DIRNAME,
+        )
+        return legacy
+    return resolved
 
 
 def _looks_like_model_entry(entry: Path) -> bool:

@@ -185,7 +185,7 @@ function Show-ModelsDialog {
     Write-Host "  |                                                              |" -ForegroundColor Cyan
     Write-Host "  |  You can point this installer at a bundled 'models' folder   |" -ForegroundColor Cyan
     Write-Host "  |  (or a .zip of one) and it will be copied into:              |" -ForegroundColor Cyan
-    Write-Host "  |    <repo>\models\cellpose\{nuclei,cell}\...                  |" -ForegroundColor Cyan
+    Write-Host "  |    <repo>\models\segmentation_models\{nuclei,cell}\...       |" -ForegroundColor Cyan
     Write-Host "  |    <repo>\models\labelfree\...                               |" -ForegroundColor Cyan
     Write-Host "  |  Leave blank to skip (falls back to built-in Cellpose).      |" -ForegroundColor Cyan
     Write-Host "  |                                                              |" -ForegroundColor Cyan
@@ -999,7 +999,7 @@ if (-not [string]::IsNullOrWhiteSpace($ModelsPath)) {
         Write-Host "  Models copied to $modelsDst" -ForegroundColor Green
 
         foreach ($role in @("nuclei", "cell")) {
-            $roleDir = Join-Path $modelsDst "cellpose\$role"
+            $roleDir = Join-Path $modelsDst "segmentation_models\$role"
             if (Test-Path -PathType Container $roleDir) {
                 $count = (Get-ChildItem -Path $roleDir -Force | Where-Object { $_.Name -notlike ".*" }).Count
                 Write-Host "    Found $count $role cellpose model(s)" -ForegroundColor Cyan
