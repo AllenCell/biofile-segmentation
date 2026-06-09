@@ -206,3 +206,40 @@ class TestProcessTimepointGpuDevice:
                 gpu_device=None,
             )
         mock_gpu.assert_called()
+
+
+@pytest.mark.unit
+class TestInitCupyPool:
+    """Tests for _init_cupy memory-pool binding.
+
+    Installing a private pool via set_allocator desyncs cp.get_default_memory_pool()
+    from the active allocator, so the CP phase's free_all_blocks() cleanups free the
+    wrong pool and leak VRAM (per-timepoint OOM on large volumes). _init_cupy must
+    bind to the default pool and must NOT call set_allocator.
+    """
+
+    def test_init_cupy_binds_default_pool_without_set_allocator(self):
+        import sys
+        from unittest.mock import patch
+
+        import bfs2.features.measurement_pipeline as mp
+
+        default_pool = MagicMock(name="default_memory_pool")
+        default_pinned = MagicMock(name="default_pinned_memory_pool")
+        fake_cupy = MagicMock(name="cupy")
+        fake_cupy.get_default_memory_pool.return_value = default_pool
+        fake_cupy.get_default_pinned_memory_pool.return_value = default_pinned
+
+        saved = (mp._cupy_initialized, mp._CUPY_AVAILABLE, mp._CP_MEM, mp._CP_PIN)
+        try:
+            mp._cupy_initialized = False
+            with patch.dict(sys.modules, {"cupy": fake_cupy}):
+                mp._init_cupy()
+
+            assert mp._CUPY_AVAILABLE is True
+            assert mp._CP_MEM is default_pool
+            assert mp._CP_PIN is default_pinned
+            fake_cupy.cuda.set_allocator.assert_not_called()
+            fake_cupy.cuda.set_pinned_memory_allocator.assert_not_called()
+        finally:
+            mp._cupy_initialized, mp._CUPY_AVAILABLE, mp._CP_MEM, mp._CP_PIN = saved

@@ -20,12 +20,10 @@ cupy : GPU-accelerated computing (optional)
 
 Setup
 -----
-CuPy memory pools are configured externally in the main script:
-    import cupy as cp
-    _CP_MEM = cp.cuda.MemoryPool()
-    _CP_PIN = cp.cuda.PinnedMemoryPool()
-    cp.cuda.set_allocator(_CP_MEM.malloc)
-    cp.cuda.set_pinned_memory_allocator(_CP_PIN.malloc)
+This module uses CuPy's default memory pools. The whole process must stay on the
+default pool (do NOT install a private pool via ``set_allocator``), otherwise
+``get_default_memory_pool().free_all_blocks()`` cleanups elsewhere free the wrong
+pool and leak VRAM. See ``measurement_pipeline._init_cupy``.
 
 Notes
 -----
@@ -44,6 +42,7 @@ import numpy as np
 # Optional CuPy import
 try:
     import cupy as cp
+
     _CUPY_AVAILABLE = True
 except ImportError:
     _CUPY_AVAILABLE = False
@@ -119,10 +118,7 @@ def need_minmax(metrics: Iterable[str]) -> bool:
 
 
 def gpu_label_reductions(
-    mask: np.ndarray,
-    img: np.ndarray,
-    labels_sorted: np.ndarray,
-    metrics: list[str]
+    mask: np.ndarray, img: np.ndarray, labels_sorted: np.ndarray, metrics: list[str]
 ) -> dict[str, np.ndarray]:
     """
     Compute label-based measurements on GPU using CuPy bincount operations.

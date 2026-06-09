@@ -933,6 +933,10 @@ def run_cp_measurements(
             inverse_map = np.concatenate(
                 (np.array([0], dtype=np.int32), unique_labels_cpu.astype(np.int32, copy=False))
             )
+            # Drop the full-volume GPU relabel temporaries now that the CPU
+            # mask_relabeled is built, so the pre-transfer free_all_blocks() can
+            # actually reclaim their VRAM (mask_gpu is full-volume).
+            del mask_gpu, unique_labels, forward_map_gpu  # pragma: no cover
         except Exception as e:
             _abort_if_fatal_cuda(e, context="relabel_primary")
             # Fallback to CPU if GPU relabel fails
@@ -964,6 +968,8 @@ def run_cp_measurements(
                 second_inverse_map = np.concatenate(
                     (np.array([0], dtype=np.int32), sm_unique_cpu.astype(np.int32, copy=False))
                 )
+                # Drop full-volume second-mask GPU temporaries before transfer.
+                del sm_gpu, sm_unique, sm_fwd  # pragma: no cover
             except Exception as e:
                 _abort_if_fatal_cuda(e, context="relabel_second_mask")
                 second_mask_relabeled = second_mask.astype(np.int32)
@@ -1011,6 +1017,12 @@ def run_cp_measurements(
         try:
             import cupy as _cp
 
+            # Return cached free blocks to the driver before the large
+            # per-timepoint transfer. CuPy free blocks are stream-bound, so a
+            # block freed by a prior timepoint (or a different CP worker thread)
+            # is not reusable here and would otherwise force a fresh device
+            # allocation and OOM on large volumes.
+            _cp.get_default_memory_pool().free_all_blocks()  # pragma: no cover
             mask_gpu = _cp.asarray(mask_relabeled)
             image_gpu = _cp.asarray(image_norm)
             if second_image_norm is not None:

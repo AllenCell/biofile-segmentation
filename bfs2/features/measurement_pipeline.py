@@ -73,7 +73,17 @@ _cupy_initialized = False
 
 
 def _init_cupy():
-    """Initialize CuPy memory pools on first use (not at import time)."""
+    """Bind module globals to CuPy's default memory pools on first use.
+
+    We deliberately do NOT install a private pool via ``set_allocator``: doing so
+    makes ``cp.get_default_memory_pool()`` return a *different* object than the
+    active allocator, so every ``get_default_memory_pool().free_all_blocks()``
+    cleanup elsewhere (the CP measurement phase, backend cleanup, the gpu-mem
+    probe) silently frees the wrong pool and never reclaims this phase's VRAM —
+    which starved the CP phase and caused per-timepoint OutOfMemoryError on large
+    volumes. Binding to the default pool keeps the whole process on one pool so
+    those existing cleanups actually work.
+    """
     global _CUPY_AVAILABLE, _CP_MEM, _CP_PIN, _cupy_initialized
     if _cupy_initialized:
         return
@@ -82,10 +92,8 @@ def _init_cupy():
         import cupy as cp
 
         _CUPY_AVAILABLE = True
-        _CP_MEM = cp.cuda.MemoryPool()
-        _CP_PIN = cp.cuda.PinnedMemoryPool()
-        cp.cuda.set_allocator(_CP_MEM.malloc)
-        cp.cuda.set_pinned_memory_allocator(_CP_PIN.malloc)
+        _CP_MEM = cp.get_default_memory_pool()
+        _CP_PIN = cp.get_default_pinned_memory_pool()
     except (ImportError, Exception):
         _CUPY_AVAILABLE = False
 
