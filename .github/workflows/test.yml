@@ -105,7 +105,7 @@ jobs:
           -v -x
 
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v6
+      uses: codecov/codecov-action@v7
       with:
         file: ./coverage.xml
         flags: unittests
@@ -115,7 +115,7 @@ jobs:
 
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
-      uses: codecov/codecov-action@v6
+      uses: codecov/codecov-action@v7
       with:
         file: ./junit.xml
         report-type: test_results
@@ -161,7 +161,7 @@ jobs:
         pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py --cov=bfs2 --cov-report=xml --cov-report=term --junitxml=junit.xml -v -x
 
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v6
+      uses: codecov/codecov-action@v7
       with:
         file: ./coverage.xml
         flags: unittests
@@ -171,7 +171,7 @@ jobs:
 
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
-      uses: codecov/codecov-action@v6
+      uses: codecov/codecov-action@v7
       with:
         file: ./junit.xml
         report-type: test_results
