@@ -158,6 +158,11 @@ def is_csv_file(path: Path | str) -> bool:
     return str(path).lower().endswith(".csv")
 
 
+def _is_tiff_file(path: Path | str) -> bool:
+    """Check if path is an individual OME-TIFF/TIFF file (Issue #8)."""
+    return str(path).lower().endswith((".tif", ".tiff"))
+
+
 def _denoise_scene_complete(
     input_dir: Path,
     output_dir: Path,
@@ -809,11 +814,15 @@ def run_preprocessing_pipeline(
                 label_free_model_variant=label_free_model_variant,
                 progress_callback=progress_callback,
             )
-        elif isinstance(input_path, Path) and input_path.is_dir():
-            # TIFF directory: process directly
-            logger.info(f"Processing TIFF directory: {input_path}")
+        elif isinstance(input_path, Path) and (input_path.is_dir() or _is_tiff_file(input_path)):
+            # TIFF directory (or single OME-TIFF/TIFF file): process the directory.
+            # Issue #8: a single .tif/.tiff/.ome.tif/.ome.tiff file is coerced to
+            # its parent directory and routed through the TIFF-directory handling,
+            # mirroring the batch path (_process_file).
+            tiff_dir = input_path.parent if input_path.is_file() else input_path
+            logger.info(f"Processing TIFF directory: {tiff_dir}")
             return _process_tiff_directory(
-                tiff_dir=input_path,
+                tiff_dir=tiff_dir,
                 output_dir=output_dir,
                 params=params,
                 black_reference=black_reference,
@@ -833,7 +842,9 @@ def run_preprocessing_pipeline(
         else:
             raise ValueError(
                 f"Unsupported input type: {input_path}. "
-                f"Expected CSV file, raw format (ND2/CZI/OME-ZARR), or TIFF directory."
+                f"Expected CSV file, raw format (ND2/CZI/OME-ZARR), "
+                f"individual OME-TIFF/TIFF file (.tif/.tiff/.ome.tif/.ome.tiff), "
+                f"or TIFF directory."
             )
 
     except Exception as e:
