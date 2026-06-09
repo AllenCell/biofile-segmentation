@@ -2608,6 +2608,29 @@ def run_preprocessing_action(params: dict):
     if input_mode == "CSV File of Paths":
         # In CSV mode, use file_list CSV with per-scene rows
         csv_path = get_param(params, "file_list_csv", "") or get_state("csv_filepath")
+        if csv_path:
+            # Flush the live checkbox selection to the file-list CSV before the
+            # orchestrator reads it. Preprocessing delegates scene filtering to
+            # the on-disk CSV's `selected` column, so an unsaved selection change
+            # would otherwise be ignored and every scene would be processed.
+            from bfs2.utils.scene_selection import persist_selection_to_csv
+
+            dataset_df = get_state("dataset_paths")
+            selectable = (
+                dataset_df is not None
+                and len(dataset_df) > 0
+                and "selected" in dataset_df.columns
+                and "path" in dataset_df.columns
+            )
+            # Only a real write failure (OSError) returns False here, since the
+            # table is known-selectable; abort so we never run a stale selection.
+            if selectable and not persist_selection_to_csv(dataset_df, csv_path):
+                st.error(
+                    f"Could not write the scene selection to {csv_path}. "
+                    "Check file permissions and free disk space, then run again "
+                    "(aborting to avoid processing a stale scene selection)."
+                )
+                return
         if csv_path and Path(csv_path).exists():
             import pandas as pd
 

@@ -96,3 +96,27 @@ def get_selected_scene_keys(dataset_df: pd.DataFrame | None) -> set[str] | None:
         stem = _path_stem(path)
         keys.add(f"{stem}_S{scene_index}")
     return keys
+
+
+def persist_selection_to_csv(dataset_df: pd.DataFrame | None, csv_path: str | Path) -> bool:
+    """Flush the in-memory selection dataframe to the file-list CSV.
+
+    Preprocessing delegates per-scene filtering to the on-disk file-list CSV's
+    ``selected`` column. The live ``dataset_paths`` table (updated by the Load
+    Data checkboxes) is the source of truth, so it must be written to disk
+    before a preprocessing run; otherwise an unsaved selection change is
+    ignored and every scene is processed.
+
+    Returns ``True`` if the CSV was written, ``False`` if the dataframe is
+    missing/empty, lacks the required ``path``/``selected`` columns, or the
+    write failed.
+    """
+    if dataset_df is None or len(dataset_df) == 0:
+        return False
+    if "selected" not in dataset_df.columns or "path" not in dataset_df.columns:
+        return False
+    try:
+        dataset_df.to_csv(Path(csv_path), index=False)
+        return True
+    except OSError:
+        return False

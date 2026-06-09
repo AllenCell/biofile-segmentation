@@ -137,3 +137,59 @@ class TestGetSelectedSceneKeys:
             ]
         )
         assert get_selected_scene_keys(df) == {"movie_S5", "movie_S6"}
+
+
+@pytest.mark.unit
+class TestPersistSelectionToCsv:
+    def test_writes_dataframe_with_selection(self, tmp_path):
+        from bfs2.utils.scene_selection import persist_selection_to_csv
+
+        csv_path = tmp_path / "filelist.csv"
+        df = pd.DataFrame(
+            [
+                {"path": "movie.czi", "scene_index": 0, "selected": True},
+                {"path": "movie.czi", "scene_index": 1, "selected": False},
+                {"path": "movie.czi", "scene_index": 2, "selected": True},
+            ]
+        )
+        assert persist_selection_to_csv(df, csv_path) is True
+
+        written = pd.read_csv(csv_path)
+        assert get_selected_scene_keys(written) == {"movie_S0", "movie_S2"}
+
+    def test_overwrites_stale_all_selected_csv(self, tmp_path):
+        from bfs2.utils.scene_selection import persist_selection_to_csv
+
+        csv_path = tmp_path / "filelist.csv"
+        # Stale on-disk CSV: every scene selected.
+        pd.DataFrame(
+            [{"path": "movie.czi", "scene_index": i, "selected": True} for i in range(3)]
+        ).to_csv(csv_path, index=False)
+
+        # Live selection: only scene 1.
+        live = pd.DataFrame(
+            [{"path": "movie.czi", "scene_index": i, "selected": (i == 1)} for i in range(3)]
+        )
+        assert persist_selection_to_csv(live, csv_path) is True
+        assert get_selected_scene_keys(pd.read_csv(csv_path)) == {"movie_S1"}
+
+    def test_none_dataframe_returns_false(self, tmp_path):
+        from bfs2.utils.scene_selection import persist_selection_to_csv
+
+        csv_path = tmp_path / "filelist.csv"
+        assert persist_selection_to_csv(None, csv_path) is False
+        assert not csv_path.exists()
+
+    def test_empty_dataframe_returns_false(self, tmp_path):
+        from bfs2.utils.scene_selection import persist_selection_to_csv
+
+        assert persist_selection_to_csv(pd.DataFrame(), tmp_path / "f.csv") is False
+
+    def test_missing_required_columns_returns_false(self, tmp_path):
+        from bfs2.utils.scene_selection import persist_selection_to_csv
+
+        csv_path = tmp_path / "filelist.csv"
+        # Has 'path' but no 'selected' column.
+        df = pd.DataFrame([{"path": "movie.czi", "scene_index": 0}])
+        assert persist_selection_to_csv(df, csv_path) is False
+        assert not csv_path.exists()

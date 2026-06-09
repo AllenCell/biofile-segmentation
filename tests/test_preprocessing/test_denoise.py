@@ -1139,3 +1139,169 @@ def test_find_bfs_root_candidates_prefers_package_root_over_cwd(tmp_path, monkey
         assert candidates.index(pkg_root) < candidates.index(fake_cwd.resolve()), (
             f"cwd {fake_cwd} should not precede package root {pkg_root}: {candidates}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Scene reconciliation / missing-scene visibility helpers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_denoise_source_folders_auto_returns_priority_list():
+    """Auto source returns the ordered preprocessed-folder preference list."""
+    from bfs2.preprocessing.denoise import _denoise_source_folders
+
+    folders = _denoise_source_folders("Auto (use preprocessing chain)")
+    assert folders is not None
+    # Most-processed first, Raw last.
+    assert folders[0] == "FixedOffsetCorrected_AttenuationCorrected"
+    assert folders[-1] == "Raw"
+
+
+@pytest.mark.unit
+def test_denoise_source_folders_explicit_param_maps_to_single_folder():
+    """A specific param value maps to exactly one folder."""
+    from bfs2.preprocessing.denoise import _denoise_source_folders
+
+    assert _denoise_source_folders("br_attenuationcorrected") == ["BROffsetCorrected_AttenuationCorrected"]
+
+
+@pytest.mark.unit
+def test_denoise_source_folders_unknown_returns_none():
+    """An unrecognized source returns None so callers can reject it."""
+    from bfs2.preprocessing.denoise import _denoise_source_folders
+
+    assert _denoise_source_folders("not-a-real-source") is None
+
+
+@pytest.mark.unit
+def test_denoise_filename_stem_strips_known_extensions():
+    """Known image extensions are stripped from the raw filename."""
+    from bfs2.preprocessing.denoise import _denoise_filename_stem
+
+    assert _denoise_filename_stem("C:/data/file.nd2") == "file"
+    assert _denoise_filename_stem("/data/sample.ome.zarr") == "sample"
+
+
+@pytest.mark.unit
+def test_denoise_filename_stem_preserves_decimal_coordinates():
+    """Inner dots (decimal stage coordinates) must be preserved."""
+    from bfs2.preprocessing.denoise import _denoise_filename_stem
+
+    name = "3500008161_20251118_Nikon1_25.23_40.6.nd2"
+    assert _denoise_filename_stem(name) == "3500008161_20251118_Nikon1_25.23_40.6"
+
+
+@pytest.mark.unit
+def test_discover_preprocessed_scene_indices_finds_noncontiguous(tmp_path):
+    """Discovery returns the scene numbers of folders that contain TIFFs."""
+    from bfs2.preprocessing.denoise import discover_preprocessed_scene_indices
+
+    stem = "exp_25.23_40.6"
+    base = tmp_path / "FixedOffsetCorrected_AttenuationCorrected"
+    for s in (0, 1, 3, 9):
+        d = base / f"{stem}_S{s}"
+        d.mkdir(parents=True)
+        (d / "x_C0_T0001.tif").touch()
+
+    result = discover_preprocessed_scene_indices(
+        f"/raw/{stem}.nd2", tmp_path, "Auto (use preprocessing chain)", {}
+    )
+    assert result == [0, 1, 3, 9]
+
+
+@pytest.mark.unit
+def test_discover_preprocessed_scene_indices_ignores_folders_without_tiffs(tmp_path):
+    """Scene folders with no TIFFs are not counted as available input."""
+    from bfs2.preprocessing.denoise import discover_preprocessed_scene_indices
+
+    stem = "exp"
+    base = tmp_path / "FixedOffsetCorrected_AttenuationCorrected"
+    good = base / f"{stem}_S0"
+    good.mkdir(parents=True)
+    (good / "x_C0_T0001.tif").touch()
+    (base / f"{stem}_S1").mkdir()  # empty, should be ignored
+
+    assert discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "auto", {}) == [0]
+
+
+@pytest.mark.unit
+def test_discover_preprocessed_scene_indices_empty_when_none(tmp_path):
+    """No matching folders yields an empty list (no crash)."""
+    from bfs2.preprocessing.denoise import discover_preprocessed_scene_indices
+
+    assert discover_preprocessed_scene_indices("/raw/missing.nd2", tmp_path, "auto", {}) == []
+
+
+@pytest.mark.unit
+def test_discover_preprocessed_scene_indices_unknown_source(tmp_path):
+    """An unknown source short-circuits to an empty list."""
+    from bfs2.preprocessing.denoise import discover_preprocessed_scene_indices
+
+    assert discover_preprocessed_scene_indices("/raw/x.nd2", tmp_path, "bogus", {}) == []
+
+
+@pytest.mark.unit
+def test_summarize_missing_scenes_empty_when_all_success():
+    """All-success outcomes produce no summary."""
+    from bfs2.preprocessing.denoise import summarize_missing_scenes
+
+    outcomes = [("/raw/a.nd2", 0, "success", ""), ("/raw/a.nd2", 1, "success", "")]
+    assert summarize_missing_scenes(outcomes) == ""
+
+
+@pytest.mark.unit
+def test_summarize_missing_scenes_lists_failures_with_reason():
+    """Non-success scenes are listed with their status and reason."""
+    from bfs2.preprocessing.denoise import summarize_missing_scenes
+
+    outcomes = [
+        ("/raw/a.nd2", 0, "success", ""),
+        ("/raw/a.nd2", 1, "missing_input", "no preprocessed input found"),
+        ("/raw/b.nd2", 2, "failed", "exit code 1"),
+    ]
+    summary = summarize_missing_scenes(outcomes)
+    assert "2 scene(s) produced no denoised output" in summary
+    assert "a.nd2 scene S1: missing_input (no preprocessed input found)" in summary
+    assert "b.nd2 scene S2: failed (exit code 1)" in summary
+    # Successful scene must not appear.
+    assert "scene S0" not in summary
+
+
+@pytest.mark.unit
+def test_discover_preprocessed_scene_indices_aggregates_across_folders(tmp_path):
+    """Scenes living only in a lower-priority source folder are still found."""
+    from bfs2.preprocessing.denoise import discover_preprocessed_scene_indices
+
+    stem = "exp"
+    # S0 only in the top-priority folder; S1 only in a lower-priority one.
+    top = tmp_path / "FixedOffsetCorrected_AttenuationCorrected" / f"{stem}_S0"
+    top.mkdir(parents=True)
+    (top / "x_C0_T0001.tif").touch()
+    low = tmp_path / "FixedOffsetCorrected" / f"{stem}_S1"
+    low.mkdir(parents=True)
+    (low / "x_C0_T0001.tif").touch()
+
+    assert discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "auto", {}) == [0, 1]
+
+
+@pytest.mark.unit
+def test_discover_preprocessed_scene_indices_unreadable_folder_does_not_abort(tmp_path, monkeypatch):
+    """An OSError while scanning a folder is logged and skipped, not raised."""
+    from bfs2.preprocessing.denoise import discover_preprocessed_scene_indices
+
+    stem = "exp"
+    base = tmp_path / "FixedOffsetCorrected_AttenuationCorrected"
+    base.mkdir(parents=True)
+
+    real_iterdir = Path.iterdir
+
+    def fake_iterdir(self):
+        if self == base:
+            raise OSError("permission denied")
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", fake_iterdir)
+
+    # Must not propagate the OSError; no other folder has scenes -> empty.
+    assert discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "auto", {}) == []
