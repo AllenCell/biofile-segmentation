@@ -561,6 +561,34 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 ),
             ),
             PluginWidget(
+                key="streamline_time_window",
+                label="Streamline time window (frames)",
+                widget_type="number_input",
+                default=1,
+                min_value=1,
+                max_value=99,
+                step=1,
+                help=(
+                    "Number of timepoints pooled per animation/overlay frame "
+                    "(centered). 1 = instantaneous (per-timepoint); larger = "
+                    "denser, smoother streamlines (more cells per bin); a large "
+                    "window approaches the time-averaged field."
+                ),
+            ),
+            PluginWidget(
+                key="magnitude_colormap",
+                label="Magnitude colormap",
+                widget_type="selectbox",
+                default="turbo",
+                options=["turbo", "viridis", "cividis", "magma", "inferno", "plasma"],
+                help=(
+                    "Colormap for the speed magnitude in the streamline/flow "
+                    "plots and the image overlays. 'turbo' keeps low values "
+                    "(e.g. 0.25 um/min) visible instead of near-black. Vorticity "
+                    "always uses a diverging map."
+                ),
+            ),
+            PluginWidget(
                 key="export_overlay_tifs",
                 label="Export 3D overlay TIFs (streamlines / arrows / vorticity)",
                 widget_type="checkbox",
@@ -568,10 +596,25 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 help=(
                     "Rasterise the tangent flow onto the fitted shell in the "
                     "segmentation mask's voxel grid and write per-timepoint 3D "
-                    "label TIFs under plugin_output/spheroid_fluidization/labels/"
-                    "{streamlines,flow_arrows,vorticity}/<scene>/. These load in "
-                    "the Visualize tab and overlay with the track masks (curl "
-                    "labels highlight vortices). Requires nuclei or cell masks."
+                    "uint16 IMAGE TIFs under plugin_output/spheroid_fluidization/"
+                    "images/{streamlines,flow_arrows,vorticity}/<scene>/, colour-"
+                    "encoded by velocity magnitude (fixed-point nm/min) and signed "
+                    "curl. These load in the Visualize tab and overlay with the "
+                    "track masks. Requires nuclei or cell masks."
+                ),
+            ),
+            PluginWidget(
+                key="overlay_thickness",
+                label="Overlay line thickness (voxels)",
+                widget_type="number_input",
+                default=1,
+                min_value=0,
+                max_value=5,
+                step=1,
+                help=(
+                    "Dilation radius for the streamline / arrow overlay TIFs so "
+                    "the curves are visible tubes rather than 1-voxel lines. "
+                    "0 = no thickening."
                 ),
             ),
         ]
@@ -763,6 +806,9 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         streamline_density = float(params.get("streamline_density", 1.4))
         arrow_stride = max(1, int(params.get("arrow_stride", 1)))
         export_overlay_tifs = bool(params.get("export_overlay_tifs", False))
+        streamline_time_window = max(1, int(params.get("streamline_time_window", 1)))
+        overlay_thickness = max(0, int(params.get("overlay_thickness", 1)))
+        magnitude_colormap = str(params.get("magnitude_colormap", "turbo")).strip() or "turbo"
 
         layout = self.output_layout(project_root)
         layout.ensure("tables", "metadata")
@@ -800,6 +846,7 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                     reference_track_ids=reference_track_ids,
                     vac_min_track_length=vac_min_track_length,
                     frame_interval_min=frame_interval_min,
+                    streamline_time_window=streamline_time_window,
                 )
         except Exception as exc:
             logger.exception("Fluidization analysis failed")
@@ -834,6 +881,7 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 },
                 density=streamline_density,
                 arrow_stride=arrow_stride,
+                colormap=magnitude_colormap,
             )
             output_paths.update(fig_paths)
 
@@ -849,6 +897,8 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                     voxel_zyx=voxel_zyx,
                     density=streamline_density,
                     arrow_stride=arrow_stride,
+                    thickness=overlay_thickness,
+                    colormap=magnitude_colormap,
                 )
                 output_paths.update(overlay_paths)
                 if not overlay_paths:
@@ -2026,6 +2076,7 @@ def _run_fluidization_analysis(
     reference_track_ids: list[int] | None = None,
     vac_min_track_length: int = 0,
     frame_interval_min: float = 1.0,
+    streamline_time_window: int = 1,
 ) -> dict[str, Any]:
     """Run the full pipeline and return the in-memory results dict.
 
@@ -2641,13 +2692,19 @@ def _run_fluidization_analysis(
 
             # Spherical flow field: regrid + Helmholtz decomposition.
             sff = spherical_flow_field(pos_per_t, vel_per_t, centres_per_t, n_lat=18, n_lon=36)
-            # Per-frame flow fields for the streamline animation. Each frame
-            # holds only the cells present at that timepoint, so a coarser grid
-            # (9 x 18) keeps enough cells per bin to avoid a sparse, gap-riddled
-            # field; empty bins are interpolated at render time.
+            # Per-frame flow fields for the streamline animation, on a coarser
+            # 9x18 grid. ``streamline_time_window`` (W) pools a centred window of
+            # W timepoints per frame: W=1 = instantaneous (default), larger W =
+            # denser/smoother (more cells per bin), W>=T -> the time average.
             sff_per_frame: list[dict[str, np.ndarray]] = []
-            for X_t, V_t, C_t in zip(pos_per_t, vel_per_t, centres_per_t, strict=False):
-                sff_per_frame.append(spherical_flow_field([X_t], [V_t], [C_t], n_lat=9, n_lon=18))
+            n_t = len(pos_per_t)
+            half = max(0, int(streamline_time_window) - 1) // 2
+            for k in range(n_t):
+                lo = max(0, k - half)
+                hi = min(n_t, k + half + 1)
+                sff_per_frame.append(
+                    spherical_flow_field(pos_per_t[lo:hi], vel_per_t[lo:hi], centres_per_t[lo:hi], n_lat=9, n_lon=18)
+                )
             sff_long = []
             for i, lat in enumerate(sff["lats"]):
                 for j, lon in enumerate(sff["lons"]):
@@ -2980,6 +3037,7 @@ def _generate_all_figures(
     video_options: dict[str, bool] | None = None,
     density: float = 1.4,
     arrow_stride: int = 1,
+    colormap: str = "turbo",
 ) -> dict[str, Path]:
     """Render every metric / diagnostic plot from the analysis result dict.
 
@@ -3354,10 +3412,16 @@ def _generate_all_figures(
         if sff is not None:
             fig, axes = plt.subplots(1, 2, figsize=(12, 4))
             ax = axes[0]
-            im = ax.pcolormesh(sff["lons"], sff["lats"], sff["magnitude"], cmap="magma", shading="auto")
+            speed_field = sff.get("speed_mean", sff["magnitude"])
+            sp_vmax = (
+                max(float(np.nanpercentile(speed_field, 99.0)), 1e-12) if np.any(np.isfinite(speed_field)) else 1.0
+            )
+            im = ax.pcolormesh(
+                sff["lons"], sff["lats"], speed_field, cmap=colormap, shading="auto", vmin=0.0, vmax=sp_vmax
+            )
             ax.set_xlabel("longitude (deg)")
             ax.set_ylabel("latitude (deg)")
-            ax.set_title("Tangent-flow magnitude")
+            ax.set_title("Mean tangential speed (um/min)")
             fig.colorbar(im, ax=ax)
             ax = axes[1]
             # Subsample for quiver to keep it readable.
@@ -3426,6 +3490,7 @@ def _generate_all_figures(
                 dpi=dpi,
                 density=density,
                 arrow_stride=arrow_stride,
+                colormap=colormap,
             )
             paths.update(video_paths)
         except Exception as exc:
@@ -3489,6 +3554,29 @@ def _filled_flow_for_render(sff: dict[str, np.ndarray]) -> tuple[np.ndarray, np.
     return v_lon, v_lat, mag
 
 
+def _render_speed_field(sff: dict[str, np.ndarray]) -> np.ndarray:
+    """Gap-filled mean tangential speed for colouring (falls back to magnitude).
+
+    Uses ``speed_mean`` (mean per-cell |v_t|) so the colour reflects the actual
+    tracked velocity magnitude, not the smaller coherent ``magnitude``.
+    """
+    return _fill_latlon_gaps(sff.get("speed_mean", sff["magnitude"]))
+
+
+def _robust_speed_vmax(sff_per_frame: list[dict[str, np.ndarray]]) -> float:
+    """~99th-percentile speed across all frames, so a low mean isn't crushed to
+    the dark end by a few fast outliers (replaces ``max``)."""
+    vals = np.concatenate(
+        [
+            sff.get("speed_mean", sff["magnitude"])[np.isfinite(sff.get("speed_mean", sff["magnitude"]))]
+            for sff in sff_per_frame
+        ]
+    )
+    if not vals.size:
+        return 1.0
+    return max(float(np.percentile(vals, 99.0)), 1e-12)
+
+
 # ---------------------------------------------------------------------------
 # 3D overlay TIFs: tangent flow rasterised onto the shell in the mask's voxel
 # grid, so streamlines / arrows / vorticity can be loaded in the Visualize tab
@@ -3534,53 +3622,86 @@ def _um_to_voxel(p_um: np.ndarray, voxel_zyx: tuple[float, float, float]) -> tup
     )
 
 
-def _draw_segment_into(vol: np.ndarray, p0: tuple[int, int, int], p1: tuple[int, int, int], label: int) -> None:
-    """Draw a 3D line between two voxel points into ``vol``, clipped to bounds."""
+# Fixed-point uint16 encoding for the overlay TIFs (consistent with the rest of
+# BFS2's integer TIFs, while staying physically interpretable). A pixel is the
+# physical quantity times a FIXED scale -- never a per-run min/max rescale -- so
+# values are comparable across runs/frames and recoverable from the metadata.
+_OVERLAY_SPEED_SCALE = 1000.0  # uint16 pixel = tangential speed [um/min] * 1000 -> nm/min (ceiling 65.535 um/min)
+_OVERLAY_CURL_SCALE = 500000.0  # uint16 pixel = curl [1/min] * scale + offset
+_OVERLAY_CURL_OFFSET = 32768  # zero-curl midpoint for the signed (diverging) encoding
+_OVERLAY_UINT16_MAX = 65535
+
+
+def _nearest_index(values: np.ndarray, query: float) -> int:
+    """Index of the grid value nearest ``query`` (for lat/lon -> bin lookup)."""
+    return int(np.argmin(np.abs(values - query)))
+
+
+def _draw_path_intensity(vol: np.ndarray, p0: tuple[int, int, int], p1: tuple[int, int, int], value: float) -> None:
+    """Max-accumulate ``value`` along the 3D line ``p0``->``p1`` into ``vol``."""
     from skimage.draw import line_nd
 
     zz, yy, xx = line_nd(p0, p1, endpoint=True)
     Z, Y, X = vol.shape
     m = (zz >= 0) & (zz < Z) & (yy >= 0) & (yy < Y) & (xx >= 0) & (xx < X)
-    vol[zz[m], yy[m], xx[m]] = label
+    zz, yy, xx = zz[m], yy[m], xx[m]
+    vol[zz, yy, xx] = np.maximum(vol[zz, yy, xx], value)
 
 
-def _rasterize_arrows_volume(
-    sff: dict[str, np.ndarray],
-    centre: np.ndarray,
-    R: float,
-    voxel_zyx: tuple[float, float, float],
-    shape: tuple[int, int, int],
-    stride: int = 1,
-    n_dir_bins: int = 12,
-) -> np.ndarray:
-    """Tangent-flow arrows on the shell as a (Z, Y, X) label volume.
+def _dilate_intensity(vol: np.ndarray, thickness: int) -> np.ndarray:
+    """Thicken nonzero structures by a ball of radius ``thickness`` (max-pool).
 
-    Each arrow is a short 3D segment from a shell grid point along the local
-    tangent direction; its label encodes the flow direction (binned) so napari
-    colours arrows by orientation. Arrow length ~ 6% of the radius.
+    Keeps the per-voxel intensity (speed) while turning 1-voxel paths into
+    visible tubes; a no-op for ``thickness <= 0``.
     """
-    vol = np.zeros(shape, dtype=np.uint16)
-    lats = sff["lats"]
-    lons = sff["lons"]
-    v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]))
-    v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]))
-    mag = np.sqrt(v_lat**2 + v_lon**2)
-    vmax = max(float(mag.max()), 1e-12)
-    arrow_len = 0.06 * R
-    stride = max(1, int(stride))
-    for i in range(0, len(lats), stride):
-        for j in range(0, len(lons), stride):
-            if mag[i, j] <= 0.02 * vmax:
-                continue
-            lat = float(lats[i])
-            lon = float(lons[j])
-            p_um = _shell_point_um(lat, lon, centre, R)
-            d = _tangent_dir_zyx(lat, lon, float(v_lat[i, j]), float(v_lon[i, j]))
-            end_um = p_um + arrow_len * d
-            angle = np.arctan2(float(v_lat[i, j]), float(v_lon[i, j])) % (2 * np.pi)
-            label = 1 + int(angle / (2 * np.pi) * n_dir_bins) % n_dir_bins
-            _draw_segment_into(vol, _um_to_voxel(p_um, voxel_zyx), _um_to_voxel(end_um, voxel_zyx), label)
-    return vol
+    if thickness <= 0:
+        return vol
+    from scipy.ndimage import grey_dilation
+    from skimage.morphology import ball
+
+    return grey_dilation(vol, footprint=ball(int(thickness)))
+
+
+def _streamline_segments(
+    U: np.ndarray,
+    V: np.ndarray,
+    lons: np.ndarray,
+    lats: np.ndarray,
+    density: float,
+) -> list[np.ndarray]:
+    """Streamline polylines in ``(lon, lat)`` space, periodic in longitude.
+
+    matplotlib's ``streamplot`` is not periodic, so on its own it leaves a wedge
+    gap at the +/-180 deg seam (the field never connects across the wrap). We pad
+    the longitude axis with wrapped copies of the field on both sides, integrate
+    on the widened grid, and return the raw polylines -- whose longitudes may run
+    outside ``[-180, 180)``. Geometry is periodic (``sin``/``cos`` of lon), so
+    callers can project the raw longitude directly and only need to wrap for the
+    discrete lat/lon -> bin lookup.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    n_lon = len(lons)
+    pad = max(2, n_lon // 4)
+    step = float(lons[1] - lons[0]) if n_lon > 1 else 10.0
+    left_lons = lons[0] - step * np.arange(pad, 0, -1)
+    right_lons = lons[-1] + step * np.arange(1, pad + 1)
+    lons_ext = np.concatenate([left_lons, lons, right_lons])
+    # Left pad holds the right end of the field (lon-step wraps to +180-side) and
+    # vice-versa, so the integrator flows continuously across the seam.
+    U_ext = np.concatenate([U[:, -pad:], U, U[:, :pad]], axis=1)
+    V_ext = np.concatenate([V[:, -pad:], V, V[:, :pad]], axis=1)
+    fig, ax = plt.subplots()
+    try:
+        sp = ax.streamplot(lons_ext, lats, U_ext, V_ext, density=density)
+        segments = [np.asarray(seg, dtype=float) for seg in sp.lines.get_segments()]
+    except Exception:
+        segments = []
+    plt.close(fig)
+    return segments
 
 
 def _rasterize_streamlines_volume(
@@ -3590,45 +3711,83 @@ def _rasterize_streamlines_volume(
     voxel_zyx: tuple[float, float, float],
     shape: tuple[int, int, int],
     density: float = 1.4,
+    thickness: int = 1,
 ) -> np.ndarray:
-    """Streamlines traced on the shell as a (Z, Y, X) label volume.
+    """Streamlines traced on the shell as a float (Z, Y, X) **speed** volume.
 
-    Reuses matplotlib's streamline integrator on the gap-filled (lon, lat)
-    field, then projects each path segment onto the 3D shell and draws it.
-    ``density`` controls how many streamlines are seeded.
+    Direction comes from matplotlib's streamline integrator on the mean tangent
+    vector (made periodic in longitude by :func:`_streamline_segments` so there
+    is no +/-180 deg seam gap); the value painted along each (thickened) path is
+    the local mean tangential speed (``speed_mean``, um/min) so napari
+    colour-encodes velocity magnitude. Each polyline edge is densified to
+    sub-voxel spacing before projection so the thin-shell projection has no
+    voxel holes. Returns physical um/min (background 0).
     """
-    import matplotlib
-
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
     lats = sff["lats"]
     lons = sff["lons"]
     U, V, _ = _filled_flow_for_render(sff)
     U = np.nan_to_num(U)
     V = np.nan_to_num(V)
-    LON, LAT = np.meshgrid(lons, lats)
-    fig, ax = plt.subplots()
-    try:
-        sp = ax.streamplot(LON, LAT, U, V, density=density)
-        segments = sp.lines.get_segments()
-    except Exception:
-        segments = []
-    plt.close(fig)
-    vol = np.zeros(shape, dtype=np.uint16)
-    # Densify each (lon, lat) polyline and project every sample onto the shell,
-    # so streamlines hug the surface instead of chording through the interior.
-    for seg in segments:
-        pts = np.asarray(seg, dtype=float)
+    speed = np.nan_to_num(_fill_latlon_gaps(sff.get("speed_mean", sff["magnitude"])))
+    segments = _streamline_segments(U, V, lons, lats, density)
+    vol = np.zeros(shape, dtype=np.float32)
+    for pts in segments:
         for k in range(len(pts) - 1):
             lon0, lat0 = pts[k]
             lon1, lat1 = pts[k + 1]
-            n = max(2, int(np.hypot(lon1 - lon0, lat1 - lat0) / 2.0) + 1)
-            for lon, lat in zip(np.linspace(lon0, lon1, n), np.linspace(lat0, lat1, n), strict=False):
+            # _shell_point_um is periodic in lon, so the raw (possibly extended)
+            # longitude projects to the correct point; densify by the projected
+            # voxel distance so consecutive samples are < 0.5 voxel apart.
+            p0 = _shell_point_um(float(lat0), float(lon0), centre, R)
+            p1 = _shell_point_um(float(lat1), float(lon1), centre, R)
+            dist_vox = float(np.sqrt(sum(((p1[a] - p0[a]) / voxel_zyx[a]) ** 2 for a in range(3))))
+            n = max(2, int(dist_vox / 0.5) + 1)
+            for lat, lon in zip(np.linspace(lat0, lat1, n), np.linspace(lon0, lon1, n), strict=False):
                 z, y, x = _um_to_voxel(_shell_point_um(float(lat), float(lon), centre, R), voxel_zyx)
                 if 0 <= z < shape[0] and 0 <= y < shape[1] and 0 <= x < shape[2]:
-                    vol[z, y, x] = 1
-    return vol
+                    lon_w = ((float(lon) + 180.0) % 360.0) - 180.0
+                    s_val = float(speed[_nearest_index(lats, float(lat)), _nearest_index(lons, lon_w)])
+                    vol[z, y, x] = max(vol[z, y, x], s_val)
+    return _dilate_intensity(vol, thickness)
+
+
+def _rasterize_arrows_volume(
+    sff: dict[str, np.ndarray],
+    centre: np.ndarray,
+    R: float,
+    voxel_zyx: tuple[float, float, float],
+    shape: tuple[int, int, int],
+    stride: int = 1,
+    thickness: int = 1,
+) -> np.ndarray:
+    """Tangent-flow arrows on the shell as a float (Z, Y, X) **speed** volume.
+
+    Each arrow is a short 3D segment from a shell grid point along the local
+    tangent direction, painted with the local mean tangential speed (um/min) so
+    napari colour-encodes magnitude while the segment geometry shows direction.
+    """
+    vol = np.zeros(shape, dtype=np.float32)
+    lats = sff["lats"]
+    lons = sff["lons"]
+    v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]))
+    v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]))
+    speed = np.nan_to_num(_fill_latlon_gaps(sff.get("speed_mean", sff["magnitude"])))
+    smax = max(float(speed.max()), 1e-12)
+    arrow_len = 0.06 * R
+    stride = max(1, int(stride))
+    for i in range(0, len(lats), stride):
+        for j in range(0, len(lons), stride):
+            if speed[i, j] <= 0.02 * smax:
+                continue
+            lat = float(lats[i])
+            lon = float(lons[j])
+            p_um = _shell_point_um(lat, lon, centre, R)
+            d = _tangent_dir_zyx(lat, lon, float(v_lat[i, j]), float(v_lon[i, j]))
+            end_um = p_um + arrow_len * d
+            _draw_path_intensity(
+                vol, _um_to_voxel(p_um, voxel_zyx), _um_to_voxel(end_um, voxel_zyx), float(speed[i, j])
+            )
+    return _dilate_intensity(vol, thickness)
 
 
 def _rasterize_vorticity_volume(
@@ -3639,11 +3798,11 @@ def _rasterize_vorticity_volume(
     shape: tuple[int, int, int],
     supersample: int = 5,
 ) -> np.ndarray:
-    """Surface curl (vorticity) painted on the shell as a (Z, Y, X) label volume.
+    """Signed surface curl painted on the shell as a float (Z, Y, X) volume.
 
-    Label 1 = counter-clockwise (positive curl) vortices, label 2 = clockwise
-    (negative curl); weak curl is left as background. The coarse lat/lon curl
-    field is supersampled so the shell is painted as a continuous surface.
+    The value is the physical curl (1/min): positive = counter-clockwise,
+    negative = clockwise; a diverging colormap then shows rotation sense *and*
+    strength. Off-shell voxels are NaN (encoded as background later).
     """
     from bfs2.plugins._fluidization_geometry import helmholtz_decompose_latlon
 
@@ -3652,23 +3811,58 @@ def _rasterize_vorticity_volume(
     v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]))
     v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]))
     _, curl = helmholtz_decompose_latlon(v_lat, v_lon, lats, lons, R)
-    cmax = max(float(np.nanmax(np.abs(curl))), 1e-12)
-    vol = np.zeros(shape, dtype=np.uint16)
+    vol = np.full(shape, np.nan, dtype=np.float32)
     s = max(1, int(supersample))
     fine_lat = np.linspace(float(lats.min()), float(lats.max()), len(lats) * s)
     fine_lon = np.linspace(float(lons.min()), float(lons.max()), len(lons) * s)
     for fla in fine_lat:
-        i = int(np.argmin(np.abs(lats - fla)))
+        i = _nearest_index(lats, float(fla))
         for flo in fine_lon:
-            j = int(np.argmin(np.abs(lons - flo)))
-            c = float(curl[i, j])
-            if abs(c) <= 0.2 * cmax:
-                continue
-            label = 1 if c > 0 else 2
+            j = _nearest_index(lons, float(flo))
             z, y, x = _um_to_voxel(_shell_point_um(float(fla), float(flo), centre, R), voxel_zyx)
             if 0 <= z < shape[0] and 0 <= y < shape[1] and 0 <= x < shape[2]:
-                vol[z, y, x] = label
+                vol[z, y, x] = float(curl[i, j])
     return vol
+
+
+def _encode_speed_uint16(vol: np.ndarray) -> np.ndarray:
+    """Fixed-point uint16 of a speed volume (um/min): pixel = speed * 1000."""
+    scaled = np.round(np.nan_to_num(vol) * _OVERLAY_SPEED_SCALE)
+    return np.clip(scaled, 0, _OVERLAY_UINT16_MAX).astype(np.uint16)
+
+
+def _encode_curl_uint16(vol: np.ndarray) -> np.ndarray:
+    """Fixed-point signed uint16 of a curl volume (1/min): off-shell -> 0,
+    shell -> round(curl * scale) + offset (offset = zero-rotation midpoint)."""
+    out = np.zeros(vol.shape, dtype=np.uint16)
+    shell = np.isfinite(vol)
+    enc = np.round(vol[shell] * _OVERLAY_CURL_SCALE) + _OVERLAY_CURL_OFFSET
+    out[shell] = np.clip(enc, 1, _OVERLAY_UINT16_MAX).astype(np.uint16)
+    return out
+
+
+# Per-kind: (rasterizer-key, uint16 encoder, metadata describing the fixed scale).
+_OVERLAY_ENCODINGS: dict[str, dict[str, Any]] = {
+    "streamlines": {
+        "encode": _encode_speed_uint16,
+        "unit": "nm/min",
+        "scale": _OVERLAY_SPEED_SCALE,
+        "diverging": False,
+    },
+    "flow_arrows": {
+        "encode": _encode_speed_uint16,
+        "unit": "nm/min",
+        "scale": _OVERLAY_SPEED_SCALE,
+        "diverging": False,
+    },
+    "vorticity": {
+        "encode": _encode_curl_uint16,
+        "unit": "1/min",
+        "scale": _OVERLAY_CURL_SCALE,
+        "offset": _OVERLAY_CURL_OFFSET,
+        "diverging": True,
+    },
+}
 
 
 def _write_overlay_tifs(
@@ -3683,46 +3877,71 @@ def _write_overlay_tifs(
     kinds: tuple[str, ...] = ("streamlines", "flow_arrows", "vorticity"),
     density: float = 1.4,
     arrow_stride: int = 1,
+    thickness: int = 1,
+    colormap: str = "turbo",
 ) -> dict[str, Path]:
-    """Rasterise the per-timepoint tangent flow into 3D label TIFs under
-    ``plugin_output/<slug>/labels/<kind>/<scene>/`` so the Visualize tab can
-    overlay them with the track masks.
+    """Rasterise the per-timepoint tangent flow into 3D **image** TIFs under
+    ``plugin_output/<slug>/images/<kind>/<scene>/`` so the Visualize tab can
+    overlay colour-encoded magnitude on the track masks.
 
-    Each timepoint is written as a ``(Z, Y, X)`` ``uint16`` label volume in the
-    mask's voxel grid, named with ``name_template`` (e.g. the input mask
-    filename pattern) so the timepoints stack into a 4D napari layer.
+    Each timepoint is a ``(Z, Y, X)`` uint16 fixed-point volume in the mask's
+    voxel grid (pixel = physical value x a fixed scale; see ``_OVERLAY_*_SCALE``),
+    zstd-compressed with the scale/unit recorded in the TIF metadata. A small
+    ``overlay_render.json`` sidecar records the chosen colormap per kind so the
+    Visualize loader can match the rendered plots.
     """
+    import json
+
     import tifffile
 
-    # Sphere centre / radius per timepoint, keyed by timepoint.
     sphere_by_t = {int(s["timepoint"]): s for s in sphere_per_time}
     out_dirs: dict[str, Path] = {}
     frame_times = times_for_frames or list(range(len(sff_per_frame)))
     rasterizers = {
-        "streamlines": lambda sff, c, R, sh: _rasterize_streamlines_volume(sff, c, R, voxel_zyx, sh, density),
-        "flow_arrows": lambda sff, c, R, sh: _rasterize_arrows_volume(sff, c, R, voxel_zyx, sh, arrow_stride),
+        "streamlines": lambda sff, c, R, sh: _rasterize_streamlines_volume(
+            sff, c, R, voxel_zyx, sh, density, thickness
+        ),
+        "flow_arrows": lambda sff, c, R, sh: _rasterize_arrows_volume(
+            sff, c, R, voxel_zyx, sh, arrow_stride, thickness
+        ),
         "vorticity": lambda sff, c, R, sh: _rasterize_vorticity_volume(sff, c, R, voxel_zyx, sh),
     }
     for kind in kinds:
         raster = rasterizers.get(kind)
-        if raster is None:
+        enc_spec = _OVERLAY_ENCODINGS.get(kind)
+        if raster is None or enc_spec is None:
             continue
-        dest = layout.kind_scene_dir("labels", kind, scene)
+        dest = layout.kind_scene_dir("images", kind, scene)
+        # Diverging (vorticity) keeps a fixed map; speed overlays use the choice.
+        kind_cmap = "RdBu_r" if enc_spec["diverging"] else colormap
+        meta_base = {
+            "axes": "ZYX",
+            "unit": enc_spec["unit"],
+            "scale": enc_spec["scale"],
+            "colormap": kind_cmap,
+        }
+        if "offset" in enc_spec:
+            meta_base["offset"] = enc_spec["offset"]
         wrote = 0
         for sff, t in zip(sff_per_frame, frame_times, strict=False):
             s = sphere_by_t.get(int(t))
             if s is None or not np.isfinite(s.get("radius", np.nan)) or s["radius"] <= 0:
                 continue
             centre = np.array([s["centre_z"], s["centre_y"], s["centre_x"]], dtype=float)
-            vol = raster(sff, centre, float(s["radius"]), mask_shape)
+            vol = enc_spec["encode"](raster(sff, centre, float(s["radius"]), mask_shape))
             try:
                 fname = name_template.format(t=int(t))
             except Exception:
                 fname = f"{scene}_T{int(t):03d}.tif"
             out_path = dest / fname
-            _retry_write(lambda p=out_path, v=vol: tifffile.imwrite(p, v), out_path)
+
+            def _w(p: Path = out_path, v: np.ndarray = vol, mb: dict[str, Any] = meta_base) -> None:
+                tifffile.imwrite(p, v, compression="zstd", compressionargs={"level": 3}, predictor=True, metadata=mb)
+
+            _retry_write(_w, out_path)
             wrote += 1
         if wrote:
+            (dest / "overlay_render.json").write_text(json.dumps(meta_base), encoding="utf-8")
             out_dirs[f"overlay_{kind}"] = dest
     return out_dirs
 
@@ -3774,6 +3993,8 @@ def _export_overlay_tifs_from_results(
     voxel_zyx: tuple[float, float, float],
     density: float = 1.4,
     arrow_stride: int = 1,
+    thickness: int = 1,
+    colormap: str = "turbo",
 ) -> dict[str, Path]:
     """Prepare scene / volume shape / filename and write the 3D overlay TIFs.
 
@@ -3815,6 +4036,8 @@ def _export_overlay_tifs_from_results(
         template,
         density=density,
         arrow_stride=arrow_stride,
+        thickness=thickness,
+        colormap=colormap,
     )
 
 
@@ -3828,6 +4051,7 @@ def _render_streamline_videos(
     dpi: int = 100,
     density: float = 1.4,
     arrow_stride: int = 1,
+    colormap: str = "turbo",
 ) -> dict[str, Path]:
     """Render per-frame tangent flow as streamline animations.
 
@@ -3854,10 +4078,8 @@ def _render_streamline_videos(
     lats = sff_per_frame[0]["lats"]
     lons = sff_per_frame[0]["lons"]
     LON, LAT = np.meshgrid(lons, lats)
-    # Common colour scale based on max magnitude across all frames.
-    all_mags = np.concatenate([sff["magnitude"][np.isfinite(sff["magnitude"])] for sff in sff_per_frame])
-    vmax = float(np.nanmax(all_mags)) if all_mags.size else 1.0
-    vmax = max(vmax, 1e-12)
+    # Common colour scale = robust ~99th percentile of the true mean speed.
+    vmax = _robust_speed_vmax(sff_per_frame)
 
     # Build a list of in-memory frame buffers shared by GIF + MP4 paths.
     from io import BytesIO
@@ -3865,15 +4087,16 @@ def _render_streamline_videos(
     frame_pngs: list[bytes] = []
     for sff, t in zip(sff_per_frame, times_for_frames or range(len(sff_per_frame)), strict=False):
         fig, ax = plt.subplots(figsize=(8, 4))
-        # Gap-fill the sparse per-frame field so the magnitude underlay and the
+        # Gap-fill the sparse per-frame field so the speed underlay and the
         # streamlines form a continuous surface instead of blocky islands.
-        U, V, mag = _filled_flow_for_render(sff)
-        # Magnitude underlay (gouraud shading smooths the coarse grid).
+        U, V, _ = _filled_flow_for_render(sff)
+        speed_field = _render_speed_field(sff)
+        # Mean-speed underlay (gouraud shading smooths the coarse grid).
         im = ax.pcolormesh(
             lons,
             lats,
-            mag,
-            cmap="magma",
+            speed_field,
+            cmap=colormap,
             shading="gouraud",
             vmin=0.0,
             vmax=vmax,
@@ -3894,7 +4117,7 @@ def _render_streamline_videos(
         ax.set_xlabel("longitude (deg)")
         ax.set_ylabel("latitude (deg)")
         ax.set_title(f"Tangent flow streamlines, t = {int(t)}")
-        fig.colorbar(im, ax=ax, label="|v|")
+        fig.colorbar(im, ax=ax, label="mean speed (um/min)")
         fig.tight_layout()
         buf = BytesIO()
         _safe_savefig(fig, buf, format="png", dpi=dpi)
@@ -3954,7 +4177,9 @@ def _render_streamline_videos(
     # scientist watch the field evolve over the timelapse.
     if want_gif:
         try:
-            ff_path = _render_flow_field_animation(sff_per_frame, times_for_frames, output_dir, dpi=dpi)
+            ff_path = _render_flow_field_animation(
+                sff_per_frame, times_for_frames, output_dir, dpi=dpi, colormap=colormap
+            )
             if ff_path is not None:
                 out_paths["spherical_flow_field_gif"] = ff_path
         except Exception as exc:
@@ -3964,7 +4189,7 @@ def _render_streamline_videos(
     if want_sphere3d:
         try:
             sphere_path = _render_sphere3d_streamlines(
-                sff_per_frame, times_for_frames, output_dir, dpi=dpi, arrow_stride=arrow_stride
+                sff_per_frame, times_for_frames, output_dir, dpi=dpi, arrow_stride=arrow_stride, colormap=colormap
             )
             if sphere_path is not None:
                 out_paths["streamlines_sphere"] = sphere_path
@@ -3979,6 +4204,7 @@ def _render_flow_field_animation(
     times_for_frames: list[int],
     output_dir: Path,
     dpi: int = 100,
+    colormap: str = "turbo",
 ) -> Path | None:
     """Per-timepoint spherical flow field animated into ``spherical_flow_field.gif``.
 
@@ -3998,21 +4224,20 @@ def _render_flow_field_animation(
 
     lats = sff_per_frame[0]["lats"]
     lons = sff_per_frame[0]["lons"]
-    all_mags = np.concatenate([sff["magnitude"][np.isfinite(sff["magnitude"])] for sff in sff_per_frame])
-    vmax = float(np.nanmax(all_mags)) if all_mags.size else 1.0
-    vmax = max(vmax, 1e-12)
+    vmax = _robust_speed_vmax(sff_per_frame)
     step = max(1, len(lats) // 12)
     lons2d, lats2d = np.meshgrid(lons[::step], lats[::step])
 
     frame_pngs: list[bytes] = []
     for sff, t in zip(sff_per_frame, times_for_frames or range(len(sff_per_frame)), strict=False):
-        U, V, mag = _filled_flow_for_render(sff)
+        U, V, _ = _filled_flow_for_render(sff)
+        speed_field = _render_speed_field(sff)
         angle = np.arctan2(V, U) % (2 * np.pi)
         fig, axes = plt.subplots(1, 2, figsize=(12, 4))
-        im = axes[0].pcolormesh(lons, lats, mag, cmap="magma", shading="gouraud", vmin=0.0, vmax=vmax)
+        im = axes[0].pcolormesh(lons, lats, speed_field, cmap=colormap, shading="gouraud", vmin=0.0, vmax=vmax)
         axes[0].set_xlabel("longitude (deg)")
         axes[0].set_ylabel("latitude (deg)")
-        axes[0].set_title("Tangent-flow magnitude")
+        axes[0].set_title("Mean tangential speed (um/min)")
         fig.colorbar(im, ax=axes[0])
         im2 = axes[1].pcolormesh(lons, lats, angle, cmap="hsv", shading="gouraud", vmin=0.0, vmax=2 * np.pi)
         axes[1].quiver(
@@ -4139,6 +4364,7 @@ def _render_sphere3d_streamlines(
     output_dir: Path,
     dpi: int = 100,
     arrow_stride: int = 1,
+    colormap: str = "turbo",
 ) -> Path | None:
     """Rotating 3D sphere with arrows showing tangent flow at grid points.
 
@@ -4188,12 +4414,11 @@ def _render_sphere3d_streamlines(
     from matplotlib import colormaps
     from matplotlib.colors import Normalize
 
-    all_mags = np.concatenate([sff["magnitude"][np.isfinite(sff["magnitude"])] for sff in sff_per_frame])
-    vmax = max(float(np.nanmax(all_mags)), 1e-12)
+    vmax = _robust_speed_vmax(sff_per_frame)
     # Fixed visible arrow length so vectors read as arrows, not pixels.
     arrow_len = 0.28
     norm = Normalize(vmin=0.0, vmax=vmax)
-    cmap = colormaps["turbo"]
+    cmap = colormaps[colormap] if colormap in colormaps else colormaps["turbo"]
 
     frame_pngs: list[bytes] = []
     n_frames = len(sff_per_frame)
@@ -4202,7 +4427,8 @@ def _render_sphere3d_streamlines(
         # Gap-fill so arrows cover the surface rather than a sparse scatter.
         v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]), nan=0.0)
         v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]), nan=0.0)
-        mag = np.sqrt(v_lat**2 + v_lon**2)
+        # Colour by true mean speed; direction from the mean tangent vector.
+        mag = np.nan_to_num(_render_speed_field(sff), nan=0.0)
         # Cartesian tangent vectors, normalised to a uniform visible length and
         # tinted by speed so direction is legible everywhere data exists.
         Vx = v_lat * e_lat_xyz[..., 0] + v_lon * e_lon_xyz[..., 0]

@@ -1058,8 +1058,49 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
             continue
 
 
+def _add_overlay_image_layer(
+    viewer: Any, stack: np.ndarray, layer_name: str, full_scale: tuple, kind_scene_dir
+) -> None:
+    """Add a plugin overlay image with the colormap / contrast hints from its
+    ``overlay_render.json`` sidecar (falls back to a grey image)."""
+    import json
+
+    cmap = "turbo"
+    contrast = None
+    side = kind_scene_dir / "overlay_render.json"
+    try:
+        meta = json.loads(side.read_text()) if side.exists() else {}
+    except Exception:
+        meta = {}
+    nz = stack[stack > 0]
+    if "offset" in meta:  # diverging (signed) overlay, e.g. vorticity
+        off = float(meta["offset"])
+        cmap = meta.get("colormap", "RdBu")
+        if nz.size:
+            span = max(abs(float(np.percentile(nz, 1)) - off), abs(float(np.percentile(nz, 99)) - off), 1.0)
+            contrast = (off - span, off + span)
+    else:
+        cmap = meta.get("colormap", "turbo")
+        if nz.size:
+            contrast = (1.0, max(float(np.percentile(nz, 99)), 2.0))
+    kwargs = {"name": layer_name, "scale": full_scale, "blending": "additive"}
+    if contrast is not None:
+        kwargs["contrast_limits"] = contrast
+    try:
+        viewer.add_image(stack, colormap=cmap, **kwargs)
+    except Exception as e:  # napari may not know a given colormap name
+        print(f"[WARN] colormap {cmap!r} rejected ({e}); using gray for {layer_name}")
+        viewer.add_image(stack, colormap="gray", **kwargs)
+    print(f"[INFO] Added overlay image layer: {layer_name} ({cmap}) shape {stack.shape}")
+
+
 def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, scale: tuple) -> None:
-    """Load a TIF-format additional raw directory as image layer(s)."""
+    """Load a TIF-format additional raw directory as image layer(s).
+
+    Supports the per-scene ``{dir}/{scene_id}/*.tif`` layout and the plugin
+    per-kind/per-scene overlay layout ``{dir}/<kind>/{scene_id}/*.tif`` (each
+    kind becomes its own colour-encoded image layer).
+    """
     import re
     from pathlib import Path
 
@@ -1068,7 +1109,28 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
     add_raw_path = Path(add_raw_dir)
     layer_name_base = add_raw_path.name
     pos_dir = add_raw_path / scene_id
+
+    # Plugin overlay layout: {dir}/<kind>/<scene_id>/ -> one image layer per kind.
     if not pos_dir.exists():
+        nested = [p for p in add_raw_path.glob(f"*/{scene_id}") if p.is_dir()] if scene_id else []
+        if nested:
+            for kind_scene_dir in sorted(nested):
+                kind_name = kind_scene_dir.parent.name
+                files = sorted(kind_scene_dir.glob("*.tif")) + sorted(kind_scene_dir.glob("*.tiff"))
+                stack_data = []
+                for f in files:
+                    try:
+                        stack_data.append(tifffile.imread(str(f)))
+                    except Exception as e:
+                        print(f"[WARN] Could not load {f}: {e}")
+                if not stack_data:
+                    continue
+                stack = np.stack(stack_data, axis=0) if len(stack_data) > 1 else stack_data[0][np.newaxis, ...]
+                full_scale = _full_scale_for_4d(stack, scale)
+                _add_overlay_image_layer(
+                    viewer, stack, f"{scene_id} {layer_name_base} {kind_name}".strip(), full_scale, kind_scene_dir
+                )
+            return
         print(f"[WARN] Position {scene_id} not found in {add_raw_dir}")
         return
 

@@ -166,7 +166,7 @@ fastremap==1.19.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.29.0
+filelock==3.29.1
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -186,6 +186,7 @@ frozenlist==1.8.0
     #   aiosignal
 fsspec==2026.4.0
     # via
+    #   bfs2 (pyproject.toml)
     #   bioio-base
     #   bioio-czi
     #   bioio-nd2
@@ -610,9 +611,9 @@ python-dateutil==2.9.0.post0
     #   pandas
 python-dotenv==1.2.2
     # via pydantic-settings
-python-multipart==0.0.30
+python-multipart==0.0.32
     # via streamlit
-pywin32==311
+pywin32==312
     # via napari
 pyyaml==6.0.3
     # via
@@ -773,7 +774,7 @@ tqdm==4.67.3
     #   bfs2 (pyproject.toml)
     #   cellpose
     #   napari
-traitlets==5.15.0
+traitlets==5.15.1
     # via
     #   ipykernel
     #   ipython
@@ -781,7 +782,7 @@ traitlets==5.15.0
     #   jupyter-core
     #   matplotlib-inline
     #   qtconsole
-typer==0.26.6
+typer==0.26.7
     # via npe2
 typing-extensions==4.15.0
     # via
@@ -820,7 +821,7 @@ urllib3==2.7.0
     #   botocore
     #   distributed
     #   requests
-uvicorn==0.48.0
+uvicorn==0.49.0
     # via
     #   bfs2 (pyproject.toml)
     #   streamlit

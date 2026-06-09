@@ -440,6 +440,18 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
         if dir_path.exists() and any(dir_path.rglob("*.tif")):
             available.append((display_name, dir_name))
 
+    # Plugin image overlays (one entry per plugin's images/ subfolder that
+    # contains at least one intensity TIFF). Plugins write colour-encoded
+    # overlays to plugin_output/<slug>/images/<kind>/<scene>/.
+    plugin_output_root = project_root / "plugin_output"
+    if plugin_output_root.is_dir():
+        for sub in sorted(plugin_output_root.iterdir()):
+            if not sub.is_dir():
+                continue
+            images_sub = sub / "images"
+            if images_sub.is_dir() and (any(images_sub.rglob("*.tif")) or any(images_sub.rglob("*.tiff"))):
+                available.append((f"Plugin - {sub.name}/images", f"plugin_output/{sub.name}/images"))
+
     # Check for OME-Zarr postprocessing output (ZarrOut/{Raw,FixedOffsetCorrected,...})
     zarr_out = project_root / "ZarrOut"
     if zarr_out.exists():

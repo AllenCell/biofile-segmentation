@@ -1220,6 +1220,7 @@ def spherical_flow_field(
             "v_lat_mean": empty.copy(),
             "v_lon_mean": empty.copy(),
             "magnitude": empty.copy(),
+            "speed_mean": empty.copy(),
             "angle_rad": empty.copy(),
         }
 
@@ -1234,6 +1235,7 @@ def spherical_flow_field(
             "v_lat_mean": empty.copy(),
             "v_lon_mean": empty.copy(),
             "magnitude": empty.copy(),
+            "speed_mean": empty.copy(),
             "angle_rad": empty.copy(),
         }
 
@@ -1286,6 +1288,10 @@ def spherical_flow_field(
     e_lat_xyz = xp.where(((r > 0) & (r_xy > 0))[:, None], e_lat_xyz, 0.0)
     v_lat = (flat_vel * e_lat_xyz).sum(axis=1).reshape(T, n_max)
     v_lon = (flat_vel * e_lon_xyz).sum(axis=1).reshape(T, n_max)
+    # Per-instance tangential speed |v_t| (the actual tracked velocity magnitude
+    # on the surface). The mean of this over a bin is the true mean speed, unlike
+    # |mean tangent vector| which cancels when directions vary.
+    speed = xp.sqrt(v_lat * v_lat + v_lon * v_lon)
     lat = lat.reshape(T, n_max)
     lon = lon.reshape(T, n_max)
 
@@ -1299,16 +1305,21 @@ def spherical_flow_field(
     bin_flat = bin_idx.reshape(-1).astype(xp.int64)
     sums_lat = xp.bincount(bin_flat, weights=v_lat.reshape(-1), minlength=nbins + 1)[:nbins]
     sums_lon = xp.bincount(bin_flat, weights=v_lon.reshape(-1), minlength=nbins + 1)[:nbins]
+    sums_speed = xp.bincount(bin_flat, weights=speed.reshape(-1), minlength=nbins + 1)[:nbins]
     counts = xp.bincount(bin_flat, minlength=nbins + 1)[:nbins]
     sum_lat_2d = asnumpy(sums_lat).reshape(n_lat, n_lon)
     sum_lon_2d = asnumpy(sums_lon).reshape(n_lat, n_lon)
+    sum_speed_2d = asnumpy(sums_speed).reshape(n_lat, n_lon)
     cnt_2d = asnumpy(counts).reshape(n_lat, n_lon).astype(float)
 
     safe = np.where(cnt_2d > 0, cnt_2d, 1.0)
     v_lat_mean = np.where(cnt_2d > 0, sum_lat_2d / safe, np.nan)
     v_lon_mean = np.where(cnt_2d > 0, sum_lon_2d / safe, np.nan)
+    # |mean tangent vector| (coherent flow strength).
     magnitude = np.sqrt(np.nan_to_num(v_lat_mean) ** 2 + np.nan_to_num(v_lon_mean) ** 2)
     magnitude = np.where(cnt_2d > 0, magnitude, np.nan)
+    # Mean per-cell tangential speed (true velocity magnitude; >= magnitude).
+    speed_mean = np.where(cnt_2d > 0, sum_speed_2d / safe, np.nan)
     angle_rad = np.where(cnt_2d > 0, np.arctan2(v_lat_mean, v_lon_mean) % (2 * np.pi), np.nan)
     return {
         "lats": lats,
@@ -1316,5 +1327,6 @@ def spherical_flow_field(
         "v_lat_mean": v_lat_mean,
         "v_lon_mean": v_lon_mean,
         "magnitude": magnitude,
+        "speed_mean": speed_mean,
         "angle_rad": angle_rad,
     }

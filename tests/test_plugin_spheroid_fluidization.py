@@ -2685,14 +2685,14 @@ class TestShellRasterization:
         d = np.sqrt((zz - 60) ** 2 + (yy - 60) ** 2 + (xx - 60) ** 2)
         assert abs(d.mean() - self.R) < 1.5
 
-    def test_arrows_label_by_direction(self):
-        """Arrow voxels exist and are labelled into direction bins."""
+    def test_arrows_carry_physical_speed(self):
+        """Arrows are a float speed (um/min) volume, not direction labels."""
         from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_arrows_volume
 
         vol = _rasterize_arrows_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, stride=1)
-        labels = set(np.unique(vol)) - {0}
-        assert vol.sum() > 0
-        assert len(labels) > 1  # multiple orientations
+        assert vol.dtype == np.float32
+        assert (vol > 0).sum() > 0
+        assert float(vol.max()) > 0.0  # physical speed, not a 1..N label
 
     def test_arrow_stride_reduces_arrows(self):
         """A larger stride produces fewer arrow voxels."""
@@ -2702,14 +2702,68 @@ class TestShellRasterization:
         sparse = _rasterize_arrows_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, stride=3)
         assert (sparse > 0).sum() < (dense > 0).sum()
 
-    def test_vorticity_labels_ccw_and_cw(self):
-        """Curl rasterises into CCW (1) and CW (2) labels on the shell."""
+    def test_streamline_thickness_dilates(self):
+        """A larger thickness yields more (thicker) streamline voxels."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_streamlines_volume
+
+        thin = _rasterize_streamlines_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, thickness=0)
+        thick = _rasterize_streamlines_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, thickness=2)
+        assert (thick > 0).sum() > (thin > 0).sum()
+
+    def test_streamlines_cross_longitude_seam(self):
+        """A purely zonal (east-west) flow streams continuously across the
+        +/-180 deg seam, so the seam meridian gets coverage with no wedge gap."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_streamlines_volume
+
+        n_lat, n_lon = 9, 18
+        lats = np.linspace(-80.0, 80.0, n_lat)
+        lons = np.linspace(-170.0, 170.0, n_lon)
+        zonal = {
+            "lats": lats,
+            "lons": lons,
+            "v_lon_mean": np.full((n_lat, n_lon), 0.3),  # eastward everywhere
+            "v_lat_mean": np.zeros((n_lat, n_lon)),
+            "magnitude": np.full((n_lat, n_lon), 0.3),
+            "speed_mean": np.full((n_lat, n_lon), 0.3),
+            "angle_rad": np.zeros((n_lat, n_lon)),
+        }
+        vol = _rasterize_streamlines_volume(zonal, self.CENTRE, self.R, self.VOXEL, self.SHAPE, density=1.5)
+        zz, yy, xx = np.where(vol > 0)
+        assert zz.size > 0
+        # Seam meridian (lon ~ +/-180) projects to the -x side near the equator.
+        cz, cy, cx = self.CENTRE
+        seam = (xx < cx - 0.5 * self.R) & (np.abs(zz - cz) < 0.3 * self.R)
+        assert seam.sum() > 0, "no coverage at the +/-180 deg seam -> wedge gap"
+
+    def test_streamlines_have_no_voxel_holes(self):
+        """Dense sub-voxel sampling leaves no single-voxel gaps: with 26-connectivity
+        each streamline is one continuous run, so isolated speckle is negligible."""
+        from scipy.ndimage import generate_binary_structure, label
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_streamlines_volume
+
+        vol = _rasterize_streamlines_volume(
+            _swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, density=1.0, thickness=0
+        )
+        mask = vol > 0
+        assert mask.sum() > 0
+        # 26-connectivity: consecutive sub-voxel samples land in adjacent voxels, so
+        # a continuous streamline is one component. Speckle (size-1 islands left by
+        # voxelization holes) should be a small fraction of all voxels.
+        labelled, n_components = label(mask, structure=generate_binary_structure(3, 3))
+        sizes = np.bincount(labelled.ravel())[1:]
+        speckle = int(sizes[sizes == 1].sum())
+        assert speckle < 0.05 * mask.sum(), f"too much streamline speckle ({speckle}/{mask.sum()})"
+
+    def test_vorticity_is_signed_curl(self):
+        """Vorticity is a signed float curl (CCW > 0, CW < 0); off-shell is NaN."""
         from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_vorticity_volume
 
         vol = _rasterize_vorticity_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE)
-        labels = set(np.unique(vol)) - {0}
-        assert labels.issubset({1, 2})
-        assert len(labels) >= 1
+        finite = vol[np.isfinite(vol)]
+        assert finite.size > 0
+        assert float(finite.min()) < 0.0 < float(finite.max())  # both rotation senses
+        assert np.isnan(vol).any()  # off-shell background
 
     def test_export_driver_writes_named_tifs(self, tmp_path):
         """The driver writes 3 kinds x N timepoints, named from the template, mask-shaped."""
@@ -2744,9 +2798,15 @@ class TestShellRasterization:
         )
         assert set(out) == {"overlay_streamlines", "overlay_flow_arrows", "overlay_vorticity"}
         for d in out.values():
+            assert "/images/" in str(d).replace("\\", "/")  # images/, not labels/
             tifs = sorted(Path(d).glob("*.tif"))
             assert [t.name for t in tifs] == ["nuc_T000.tif", "nuc_T001.tif", "nuc_T002.tif"]
+            with tifffile.TiffFile(tifs[0]) as tf:
+                page = tf.pages[0]
+                assert page.dtype == np.uint16  # uint16 like the rest of BFS2
+                assert int(page.compression) != 1  # compressed (zstd), not raw
             assert tifffile.imread(tifs[0]).shape == (120, 120, 120)
+            assert (Path(d) / "overlay_render.json").exists()  # colormap sidecar
 
     def test_export_driver_no_frames_returns_empty(self):
         """No per-frame flow / sphere data -> nothing written."""
@@ -2867,3 +2927,108 @@ class TestFreeGpuPools:
             types.SimpleNamespace(get_default_memory_pool=_boom, get_default_pinned_memory_pool=_boom),
         )
         _free_gpu_pools("cupy")  # must not raise
+
+
+@pytest.mark.unit
+class TestSpeedAndFixedPointEncoding:
+    """Mean tracked speed colouring + uint16 fixed-point overlay encoding."""
+
+    def test_speed_mean_ge_coherent_magnitude(self):
+        """speed_mean (mean |v_t|) >= magnitude (|mean v_t|) by the triangle
+        inequality, and both are returned by the kernel."""
+        from bfs2.plugins._fluidization_kernels import spherical_flow_field
+
+        def _cell(lat, lon, R=40.0):
+            la, lo = np.radians(lat), np.radians(lon)
+            return np.array([R * np.sin(la), R * np.cos(la) * np.sin(lo), R * np.cos(la) * np.cos(lo)])
+
+        # Two cells in the same bin with opposing tangential velocities: the mean
+        # vector cancels (small magnitude) but the mean speed stays large.
+        pos = np.array([_cell(1.0, 1.0), _cell(1.0, 1.0)])
+        vel = np.array([[0.0, 0.3, 0.0], [0.0, -0.3, 0.0]])
+        sff = spherical_flow_field([pos], [vel], [np.zeros(3)], n_lat=18, n_lon=36)
+        assert "speed_mean" in sff
+        m = np.nan_to_num(sff["magnitude"])
+        s = np.nan_to_num(sff["speed_mean"])
+        assert np.all(s >= m - 1e-9)
+        assert float(s.max()) > float(m.max()) + 1e-6  # cancellation reduced |mean vec|
+
+    def test_speed_mean_in_empty_return(self):
+        """The empty-input path still returns a speed_mean field."""
+        from bfs2.plugins._fluidization_kernels import spherical_flow_field
+
+        assert "speed_mean" in spherical_flow_field([], [], [], n_lat=4, n_lon=8)
+
+    def test_encode_speed_uint16_is_physical_nm_per_min(self):
+        """uint16 pixel = speed[um/min] * 1000 (nm/min); recover by /1000."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _encode_speed_uint16
+
+        vol = np.array([[[0.0, 0.25, 0.5]]], dtype=np.float32)
+        enc = _encode_speed_uint16(vol)
+        assert enc.dtype == np.uint16
+        np.testing.assert_array_equal(enc.ravel(), [0, 250, 500])  # 0.25 um/min -> 250 nm/min
+
+    def test_encode_speed_uint16_clips_at_ceiling(self):
+        """Speeds above the 65.535 um/min ceiling clip, not wrap."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _encode_speed_uint16
+
+        assert int(_encode_speed_uint16(np.array([[[100.0]]], dtype=np.float32)).ravel()[0]) == 65535
+
+    def test_encode_curl_uint16_signed_affine_with_background(self):
+        """Off-shell (NaN) -> 0; shell -> round(curl*scale)+offset (midpoint = 0 curl)."""
+        from bfs2.plugins.plugin_spheroid_fluidization import (
+            _OVERLAY_CURL_OFFSET,
+            _OVERLAY_CURL_SCALE,
+            _encode_curl_uint16,
+        )
+
+        vol = np.array([[[np.nan, 0.0, 1e-5, -1e-5]]], dtype=np.float32)
+        enc = _encode_curl_uint16(vol)
+        assert int(enc.ravel()[0]) == 0  # background
+        assert int(enc.ravel()[1]) == _OVERLAY_CURL_OFFSET  # zero curl -> midpoint
+        # physical recovery: (pixel - offset) / scale
+        assert (int(enc.ravel()[2]) - _OVERLAY_CURL_OFFSET) / _OVERLAY_CURL_SCALE == pytest.approx(1e-5, abs=2e-6)
+        assert enc.ravel()[3] < _OVERLAY_CURL_OFFSET  # negative curl below midpoint
+
+    def test_robust_vmax_ignores_outliers(self):
+        """vmax uses the ~99th percentile of speed_mean, not the max outlier."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _robust_speed_vmax
+
+        base = np.full((20, 20), 0.25, dtype=float)
+        base[0, :3] = 100.0  # a few fast outliers among 400 cells
+        vmax = _robust_speed_vmax([{"speed_mean": base, "magnitude": base}])
+        assert vmax < 10.0  # ~99th percentile excludes the outliers -> stays near 0.25
+
+    def test_time_window_pools_more_cells(self):
+        """Pooling several timepoints fills more bins than a single frame."""
+        from bfs2.plugins._fluidization_kernels import spherical_flow_field
+
+        rng = np.random.default_rng(0)
+
+        def _frame():
+            lat = rng.uniform(-60, 60, 8)
+            lon = rng.uniform(-150, 150, 8)
+            la, lo = np.radians(lat), np.radians(lon)
+            pos = np.stack([40 * np.sin(la), 40 * np.cos(la) * np.sin(lo), 40 * np.cos(la) * np.cos(lo)], axis=1)
+            return pos, rng.normal(0, 0.2, (8, 3))
+
+        frames = [_frame() for _ in range(5)]
+        pos_list = [p for p, _ in frames]
+        vel_list = [v for _, v in frames]
+        c = [np.zeros(3)] * 5
+        single = spherical_flow_field([pos_list[2]], [vel_list[2]], [c[2]], n_lat=9, n_lon=18)
+        window = spherical_flow_field(pos_list[:5], vel_list[:5], c[:5], n_lat=9, n_lon=18)
+        n_single = int(np.isfinite(single["speed_mean"]).sum())
+        n_window = int(np.isfinite(window["speed_mean"]).sum())
+        assert n_window >= n_single
+
+
+@pytest.mark.unit
+class TestColormapWidget:
+    """The magnitude colormap + time-window widgets are exposed."""
+
+    def test_colormap_and_window_widgets_present(self):
+        from bfs2.plugins.plugin_spheroid_fluidization import SpheroidFluidizationPlugin
+
+        keys = {w.key for w in SpheroidFluidizationPlugin().get_widgets()}
+        assert {"magnitude_colormap", "streamline_time_window", "overlay_thickness"} <= keys
