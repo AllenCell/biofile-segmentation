@@ -34,6 +34,25 @@ from bfs2.utils.path_utils import win_safe_path
 logger = logging.getLogger(__name__)
 
 
+def _check_preprocess_stop(params: dict[str, Any] | None) -> None:
+    """Raise ``StopProcessing`` if the user requested a stop (issue #242).
+
+    The Stop button in the preprocessing UI writes a flag file under
+    ``project_root`` via :func:`bfs2.utils.stop_flag.request_stop`. The
+    orchestrator stashes that same ``project_root`` in ``params['_project_root']``
+    so this poll consults the *identical* flag location on both sides. Mirrors the
+    segmentation orchestrator's ``is_stop_requested()`` checkpoint pattern.
+    """
+    if not params:
+        return
+    project_root = params.get("_project_root")
+    from bfs2.utils.stop_flag import StopProcessing, is_stop_requested
+
+    if is_stop_requested(project_root):
+        logger.info("[STOP] Stop requested — aborting preprocessing")
+        raise StopProcessing("Preprocessing stopped by user request")
+
+
 def _commit_atomic_outputs(partials: list[tuple[Path, Path]]) -> None:
     """Atomically move each (partial_path, final_path) pair to its final name.
 
@@ -714,6 +733,9 @@ def run_preprocessing_pipeline(
     progress_callback=None,
     # Full params dict from processing_parameters.csv (for channel metadata, etc.)
     extra_params: dict[str, Any] | None = None,
+    # Project root for the Stop-flag poll (issue #242). Defaults to output_dir.parent
+    # because the UI/API always pass output_dir == <project_root>/preprocessed.
+    project_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """
     Run the preprocessing pipeline.
@@ -811,7 +833,18 @@ def run_preprocessing_pipeline(
     if timepoint_range:
         params["tp_range"] = timepoint_range
 
+    # Stash project_root so per-scene / per-stage loops can poll the Stop flag at
+    # the SAME location the UI writes it (issue #242). The UI always passes
+    # output_dir == <project_root>/preprocessed, so output_dir.parent is the root.
+    resolved_root = Path(project_root) if project_root is not None else output_dir.parent
+    params["_project_root"] = str(resolved_root)
+
+    from bfs2.utils.stop_flag import StopProcessing
+
     try:
+        # Honor an already-requested stop before any heavy work begins (issue #242).
+        _check_preprocess_stop(params)
+
         # Determine input type and get list of files to process
         if is_csv_file(input_path):
             # CSV mode: read file paths from CSV
@@ -888,6 +921,21 @@ def run_preprocessing_pipeline(
                 f"or TIFF directory."
             )
 
+    except StopProcessing:
+        # User pressed Stop (issue #242) — surface as a clean stopped result, not
+        # a hard error, and clear the flag so the next run starts fresh.
+        from bfs2.utils.stop_flag import clear_stop
+
+        clear_stop(params.get("_project_root"))
+        logger.info("[STOP] Preprocessing stopped by user request")
+        return {
+            "output_dir": None,
+            "stages_run": [],
+            "channels_processed": [],
+            "success": False,
+            "stopped": True,
+            "error": "Preprocessing stopped by user request",
+        }
     except Exception as e:
         logger.error(f"Preprocessing failed: {e}")
         return {
@@ -1898,6 +1946,7 @@ def _process_csv_batch(
 
         # Process each stage for ALL scenes before moving to next stage
         for stage_name in stages_to_run:
+            _check_preprocess_stop(params)  # issue #242
             logger.info(f"=== STAGE: {stage_name.upper()} - Processing all {len(df)} scenes ===")
             stage_use_gpu = False
             if stage_name == "z_attenuation":
@@ -2550,6 +2599,7 @@ def _process_csv_batch(
     # stage-by-stage path above, which already logs per-row errors and continues.
     failed_files: list[tuple[str, str]] = []
     for idx, row in df.iterrows():
+        _check_preprocess_stop(params)  # issue #242 — abort before the next file
         file_path = row[path_col]
 
         if progress_callback:
@@ -2811,6 +2861,7 @@ def _process_single_raw_file(
                 scene_subdirs = all_scene_dirs
 
             for scene_dir in scene_subdirs:
+                _check_preprocess_stop(params)  # issue #242
                 scene_out = extract_dir / scene_dir.name
                 scene_out.mkdir(parents=True, exist_ok=True)
 
@@ -2902,6 +2953,7 @@ def _process_single_raw_file(
                 scene_subdirs = all_scene_dirs
 
             for scene_dir in scene_subdirs:
+                _check_preprocess_stop(params)  # issue #242
                 scene_out = br_output / scene_dir.name
                 scene_out.mkdir(parents=True, exist_ok=True)
 
@@ -3380,6 +3432,7 @@ def _process_single_raw_file(
 
         # Per-scene 2D detection and z-attenuation
         for scene_dir in scene_subdirs:  # pragma: no cover
+            _check_preprocess_stop(params)  # issue #242
             scene_out = za_output / scene_dir.name
             scene_out.mkdir(parents=True, exist_ok=True)
 
@@ -3514,6 +3567,7 @@ def _process_single_raw_file(
             # We only skip here if ALL expected files are present.
             logger.info(f"Found {len(scene_subdirs)} scene subdirectory(s) for denoising (file: {file_stem})")
             for scene_dir in scene_subdirs:
+                _check_preprocess_stop(params)  # issue #242
                 scene_out = dn_output / scene_dir.name
 
                 if denoise_skip and _denoise_scene_complete(scene_dir, scene_out, denoise_params):
@@ -3989,6 +4043,7 @@ def _process_tiff_directory(
                 # Process each scene subdirectory (per-scene 2D detection)
                 logger.info(f"Found {len(scene_subdirs)} scene subdirectory(s) to process")
                 for scene_dir in scene_subdirs:
+                    _check_preprocess_stop(params)  # issue #242
                     scene_out = za_output / scene_dir.name
                     scene_out.mkdir(parents=True, exist_ok=True)
 
@@ -4154,6 +4209,7 @@ def _process_tiff_directory(
                 # only skip here if ALL expected files are present.
                 logger.info(f"Found {len(scene_subdirs)} scene subdirectory(s) for denoising")
                 for scene_dir in scene_subdirs:
+                    _check_preprocess_stop(params)  # issue #242
                     scene_out = dn_output / scene_dir.name
 
                     if denoise_skip and _denoise_scene_complete(scene_dir, scene_out, denoise_params):

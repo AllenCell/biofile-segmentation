@@ -359,6 +359,7 @@ def run_preprocessing(
                     label_free_model_dir=request.label_free_model_dir,
                     label_free_model_variant=request.label_free_model_variant,
                     progress_callback=adapted_progress,
+                    project_root=getattr(request, "project_root", None),
                     extra_params={
                         **(request.extra_params or {}),
                         "gpu_device": getattr(request, "gpu_device", 0) or 0,

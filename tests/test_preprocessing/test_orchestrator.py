@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from bfs2.preprocessing.orchestrator import (
+    _check_preprocess_stop,
     _denoise_scene_complete,
     _evaluate_scene_skip,
     _parse_channel_filter,
@@ -13,6 +14,82 @@ from bfs2.preprocessing.orchestrator import (
     _scene_preprocessing_complete,
     run_preprocessing_pipeline,
 )
+from bfs2.utils.stop_flag import StopProcessing
+
+
+@pytest.mark.unit
+def test_check_preprocess_stop_raises_when_requested(monkeypatch):
+    """Issue #242: helper raises StopProcessing when the flag is set."""
+    seen: dict[str, object] = {}
+
+    def fake_is_stop_requested(project_root):
+        seen["project_root"] = project_root
+        return True
+
+    monkeypatch.setattr("bfs2.utils.stop_flag.is_stop_requested", fake_is_stop_requested)
+    with pytest.raises(StopProcessing):
+        _check_preprocess_stop({"_project_root": "/tmp/proj"})
+    # Must poll with the SAME project_root the UI wrote the flag to.
+    assert seen["project_root"] == "/tmp/proj"
+
+
+@pytest.mark.unit
+def test_check_preprocess_stop_noop_when_not_requested(monkeypatch):
+    """Issue #242: helper does nothing when no stop is requested."""
+    monkeypatch.setattr("bfs2.utils.stop_flag.is_stop_requested", lambda project_root: False)
+    _check_preprocess_stop({"_project_root": "/tmp/proj"})  # must not raise
+
+
+@pytest.mark.unit
+def test_run_preprocessing_pipeline_aborts_when_stop_requested(tmp_path, monkeypatch):
+    """Issue #242: a pre-requested stop aborts the run before heavy work."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "sample_C0_T0001.tif").touch()
+    output_dir = tmp_path / "output"
+
+    monkeypatch.setattr("bfs2.utils.stop_flag.is_stop_requested", lambda project_root: True)
+
+    result = run_preprocessing_pipeline(
+        input_path=input_dir,
+        output_dir=output_dir,
+        denoise=True,
+        black_reference=False,
+        z_attenuation=False,
+    )
+
+    assert result["success"] is False
+    assert result.get("stopped") is True
+    assert "stopped by user request" in result["error"].lower()
+
+
+@pytest.mark.unit
+def test_run_preprocessing_pipeline_uses_project_root_for_stop(tmp_path, monkeypatch):
+    """Issue #242: explicit project_root is the one consulted by the stop poll."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir()
+    (input_dir / "sample_C0_T0001.tif").touch()
+    output_dir = tmp_path / "proj" / "preprocessed"
+    project_root = tmp_path / "proj"
+
+    polled: list[object] = []
+
+    def fake_is_stop_requested(pr):
+        polled.append(pr)
+        return True
+
+    monkeypatch.setattr("bfs2.utils.stop_flag.is_stop_requested", fake_is_stop_requested)
+
+    run_preprocessing_pipeline(
+        input_path=input_dir,
+        output_dir=output_dir,
+        denoise=True,
+        black_reference=False,
+        z_attenuation=False,
+        project_root=project_root,
+    )
+
+    assert str(project_root) in [str(p) for p in polled]
 
 
 def test_run_preprocessing_pipeline_fails_when_denoise_returns_nonzero(tmp_path):
