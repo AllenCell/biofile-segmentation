@@ -138,6 +138,21 @@ class TestGetSelectedSceneKeys:
         )
         assert get_selected_scene_keys(df) == {"movie_S5", "movie_S6"}
 
+    def test_ome_zarr_double_extension_stripped(self):
+        """OME-Zarr/OME-TIFF rows must yield keys matching the {stem}_S{n} scene
+        folders, which preprocessing names with the '.ome' infix stripped."""
+        df = self._df(
+            [
+                {
+                    "path": "https://allencell.s3.amazonaws.com/aics/emt/3500006256_19_raw_converted.ome.zarr",
+                    "scene_index": 0,
+                    "selected": True,
+                },
+                {"path": "/data/sample.ome.tiff", "scene_index": 2, "selected": True},
+            ]
+        )
+        assert get_selected_scene_keys(df) == {"3500006256_19_raw_converted_S0", "sample_S2"}
+
 
 @pytest.mark.unit
 class TestPersistSelectionToCsv:
@@ -162,14 +177,12 @@ class TestPersistSelectionToCsv:
 
         csv_path = tmp_path / "filelist.csv"
         # Stale on-disk CSV: every scene selected.
-        pd.DataFrame(
-            [{"path": "movie.czi", "scene_index": i, "selected": True} for i in range(3)]
-        ).to_csv(csv_path, index=False)
+        pd.DataFrame([{"path": "movie.czi", "scene_index": i, "selected": True} for i in range(3)]).to_csv(
+            csv_path, index=False
+        )
 
         # Live selection: only scene 1.
-        live = pd.DataFrame(
-            [{"path": "movie.czi", "scene_index": i, "selected": (i == 1)} for i in range(3)]
-        )
+        live = pd.DataFrame([{"path": "movie.czi", "scene_index": i, "selected": (i == 1)} for i in range(3)])
         assert persist_selection_to_csv(live, csv_path) is True
         assert get_selected_scene_keys(pd.read_csv(csv_path)) == {"movie_S1"}
 
