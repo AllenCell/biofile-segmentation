@@ -35,6 +35,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 import warnings
 from pathlib import Path
@@ -200,66 +201,38 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
             PluginWidget(
                 key="tracks_json",
                 label="Tracking JSON",
-                widget_type="file_path",
+                widget_type="selectbox",
                 default="",
-                help=("Path to tracking_data.json with tracks dict. Relative paths resolved from project root."),
+                options=[],
+                help=(
+                    "Auto-discovered tracking_data.json file(s) under the "
+                    "project's tracked/ outputs. Pick the scene to analyse; the "
+                    "most recent is selected by default."
+                ),
             ),
             PluginWidget(
-                key="nuclei_dir",
-                label="Nuclei Masks Directory",
-                widget_type="file_path",
-                default="",
-                help="Directory containing nuclei mask TIFFs (optional)",
-            ),
-            PluginWidget(
-                key="nuclei_template",
-                label="Nuclei Filename Template",
-                widget_type="text_input",
-                default="",
-                help="Template with {t:02d} for timepoint, e.g. 'H2B..._T{t:02d}_tracked.tif'",
-            ),
-            PluginWidget(
-                key="cells_dir",
-                label="Cell Masks Directory",
-                widget_type="file_path",
-                default="",
-                help="Directory containing cell label TIFFs for shape index (optional)",
-            ),
-            PluginWidget(
-                key="cells_template",
-                label="Cell Filename Template",
-                widget_type="text_input",
-                default="",
-                help="Template with {t:02d} for timepoint, e.g. 'H2B..._T{t:02d}.tif'",
-            ),
-            PluginWidget(
-                key="t_start",
-                label="Start Timepoint",
-                widget_type="number_input",
-                default=1,
+                key="timepoint_range",
+                label="Timepoint range",
+                widget_type="range_slider",
+                default=(0, 1),
                 min_value=0,
-                max_value=10000,
+                max_value=1,
                 step=1,
-                help="First timepoint to include (inclusive)",
-            ),
-            PluginWidget(
-                key="t_end",
-                label="End Timepoint",
-                widget_type="number_input",
-                default=0,
-                min_value=0,
-                max_value=10000,
-                step=1,
-                help="Last timepoint to include (inclusive). 0 = all timepoints (default).",
+                help=(
+                    "First and last timepoints to include (inclusive). Auto-"
+                    "detected from the selected tracking JSON as the full "
+                    "timelapse; drag the handles to analyse a sub-range."
+                ),
             ),
             PluginWidget(
                 key="voxel_size_z",
                 label="Voxel Size Z (um)",
                 widget_type="number_input",
                 default=1.0,
-                min_value=0.01,
+                min_value=0.001,
                 max_value=100.0,
-                step=0.01,
+                step=0.001,
+                format="%.3f",
                 help="Z voxel spacing in micrometers",
             ),
             PluginWidget(
@@ -267,9 +240,10 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 label="Voxel Size Y (um)",
                 widget_type="number_input",
                 default=1.0,
-                min_value=0.01,
+                min_value=0.001,
                 max_value=100.0,
-                step=0.01,
+                step=0.001,
+                format="%.3f",
                 help="Y voxel spacing in micrometers",
             ),
             PluginWidget(
@@ -277,9 +251,10 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 label="Voxel Size X (um)",
                 widget_type="number_input",
                 default=1.0,
-                min_value=0.01,
+                min_value=0.001,
                 max_value=100.0,
-                step=0.01,
+                step=0.001,
+                format="%.3f",
                 help="X voxel spacing in micrometers",
             ),
             PluginWidget(
@@ -333,14 +308,14 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
             PluginWidget(
                 key="gpu_devices",
                 label="GPU device(s)",
-                widget_type="text_input",
+                widget_type="gpu_multiselect",
                 default="auto",
                 help=(
-                    "Which GPU(s) to use, e.g. '0', '1', or '0,1' ('auto' = all "
-                    "detected). A single analysis is a sequential kernel chain "
-                    "and runs on ONE device; when several devices are listed, "
-                    "successive runs / multiple selected plugins are assigned "
-                    "round-robin across them. Ignored on the CPU backend."
+                    "Which GPU(s) to use (defaults to all detected). A single "
+                    "analysis is a sequential kernel chain and runs on ONE "
+                    "device; when several devices are selected, successive runs "
+                    "/ multiple selected plugins are assigned round-robin across "
+                    "them. Ignored on the CPU backend."
                 ),
             ),
             PluginWidget(
@@ -442,29 +417,30 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
             PluginWidget(
                 key="predictions_csv",
                 label="Per-cell class predictions CSV",
-                widget_type="file_path",
+                widget_type="selectbox",
                 default="",
+                options=[""],
                 help=(
-                    "Optional. Path to a BFS2 predictions CSV with columns "
-                    "``object_id, predicted_class`` (and optionally "
-                    "``timepoint``, ``scene_id``). When combined with "
-                    "reference_classes below, the plugin auto-resolves the "
+                    "Optional. Auto-discovered classifier predictions CSV(s) "
+                    "under classifier_predictions/<model>/. When combined with "
+                    "reference classes below, the plugin auto-resolves the "
                     "reference track_ids by joining the CSV against the "
                     "tracking JSON's (timepoint, object_id) -> track_id "
-                    "mapping and selecting tracks whose dominant class "
-                    "matches."
+                    "mapping and selecting tracks whose dominant class matches. "
+                    "Leave as the blank option to disable."
                 ),
             ),
             PluginWidget(
                 key="reference_classes",
-                label="Reference classes (comma-separated)",
-                widget_type="text_input",
-                default="",
+                label="Reference classes",
+                widget_type="multiselect",
+                default=[],
+                options=[],
                 help=(
-                    "Class labels (e.g. 'apoptotic, dead, debris') whose "
-                    "tracks should be treated as drift references. Requires "
-                    "predictions_csv to be set; combined with "
-                    "drift_removal_mode = 'reference_tracks' to subtract "
+                    "Class labels (auto-detected from the predictions CSV, "
+                    "e.g. 'apoptotic', 'debris') whose tracks should be treated "
+                    "as drift references. Requires a predictions CSV; combined "
+                    "with drift_removal_mode = 'reference_tracks' to subtract "
                     "the bulk motion of these (presumably non-biological) "
                     "tracks from every cell's coordinates."
                 ),
@@ -621,13 +597,20 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         ]
 
     def get_widgets_for_render(self, project_root: Path | None = None) -> list[PluginWidget]:
-        """Seed the tracking-JSON, voxel, and interval widgets from the project.
+        """Seed every auto-discoverable widget from the project on disk.
 
-        The tracking JSON is auto-detected from ``tracked/`` and the voxel
-        spacing is read from ``processing_parameters.csv``
-        (``voxel_size_xy_um`` / ``voxel_size_z_um``), so the tracking metrics
-        come out in micrometers (and um/min) without the scientist re-typing
-        acquisition metadata or hunting for the per-scene JSON path.
+        - ``tracks_json``: a selectbox of every ``tracking_data.json`` found
+          under ``tracked/`` (project-relative), defaulting to the most recent.
+        - ``timepoint_range``: min/max/default taken from the full timelapse of
+          the default tracking JSON.
+        - voxel spacing / frame interval: read from
+          ``processing_parameters.csv`` (``voxel_size_xy_um`` / ``_z_um``).
+        - ``predictions_csv``: a selectbox of classifier prediction CSVs under
+          ``classifier_predictions/<model>/``.
+        - ``reference_classes``: the class names discovered across those CSVs.
+
+        Scientists therefore never re-type acquisition metadata or hunt for the
+        per-scene JSON / predictions path.
         """
         widgets = self.get_widgets()
         if project_root is None:
@@ -641,15 +624,35 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
 
             overrides = _csv_seed_overrides(load_params_csv(csv_path))
 
-        discovered_tracks = _discover_tracking_json(project_root / "tracked")
+        track_options = _discover_tracking_json_options(project_root / "tracked", project_root)
+        default_track_rel = track_options[0] if track_options else ""
+        default_track_abs = (project_root / default_track_rel) if default_track_rel else None
+        t_min, t_max = _scan_timepoint_range(default_track_abs) if default_track_abs else (0, 1)
+
+        pred_options = _discover_predictions_csv_options(project_root)
+        class_options = _discover_prediction_classes([project_root / rel for rel in pred_options if rel])
 
         for widget in widgets:
             if widget.key in overrides:
                 widget.default = overrides[widget.key]
                 widget.help = f"{widget.help} (auto-seeded from processing_parameters.csv: {overrides[widget.key]:g})"
-            elif widget.key == "tracks_json" and discovered_tracks is not None and not str(widget.default).strip():
-                widget.default = str(discovered_tracks)
-                widget.help = f"{widget.help} (auto-detected: {discovered_tracks.name})"
+            elif widget.key == "tracks_json":
+                widget.options = track_options
+                widget.default = default_track_rel
+                if default_track_rel:
+                    widget.help = (
+                        f"{widget.help} (auto-detected {len(track_options)} file(s); default: {default_track_rel})"
+                    )
+            elif widget.key == "timepoint_range":
+                widget.min_value = t_min
+                widget.max_value = t_max
+                widget.default = (t_min, t_max)
+                widget.help = f"{widget.help} (detected timepoints {t_min}-{t_max})"
+            elif widget.key == "predictions_csv":
+                widget.options = [""] + pred_options
+                widget.default = ""
+            elif widget.key == "reference_classes":
+                widget.options = class_options
         return widgets
 
     def validate_inputs(
@@ -664,9 +667,8 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         if tracked is not None and _discover_tracking_json(Path(tracked)) is not None:
             return None
         return (
-            "Tracking JSON path is required: none could be auto-detected under "
-            "tracked/. Set 'Tracking JSON' to a tracking_data.json file or a "
-            "scene output directory."
+            "No tracking_data.json could be auto-detected under tracked/. Run "
+            "the Tracking stage first so a tracking JSON exists to analyse."
         )
 
     def run(
@@ -715,12 +717,26 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
             tracks_path = discovered
             logger.info("Auto-detected tracking JSON: %s", tracks_path)
 
-        nuclei_dir = params.get("nuclei_dir", "").strip() or None
-        nuclei_template = params.get("nuclei_template", "").strip() or None
-        cells_dir = params.get("cells_dir", "").strip() or None
-        cells_template = params.get("cells_template", "").strip() or None
-        t_start = int(params.get("t_start", 1))
-        t_end = int(params.get("t_end", 100))
+        # Masks are auto-discovered from the tracked scene folder next to the
+        # tracking JSON. Cell label ids equal nuclei label ids (assigned at the
+        # segmentation step), so the single tracked label-mask set serves both
+        # the nuclei-count and cell-shape readouts.
+        mask_dir, mask_template = _discover_mask_dir_and_template(tracks_path)
+        nuclei_dir = mask_dir
+        nuclei_template = mask_template
+        cells_dir = mask_dir
+        cells_template = mask_template
+        if mask_dir is not None:
+            logger.info("Auto-discovered tracked masks: %s (template %s)", mask_dir, mask_template)
+
+        # Timepoint range: prefer the range_slider value, falling back to the
+        # legacy t_start / t_end params for older saved configs.
+        tp_range = _parse_timepoint_range(params.get("timepoint_range"))
+        if tp_range is not None:
+            t_start, t_end = tp_range
+        else:
+            t_start = int(params.get("t_start", 1))
+            t_end = int(params.get("t_end", 0))
         k_neighbors = int(params.get("k_neighbors", 8))
         a_fraction = float(params.get("a_fraction", 0.3))
         voxel_zyx = (
@@ -779,9 +795,14 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 except ValueError:
                     logger.warning("Ignoring non-integer reference track id: %r", piece)
         # Auto-resolve from class predictions when explicit IDs are blank.
-        predictions_csv_path = params.get("predictions_csv", "").strip() or None
-        reference_classes_raw = str(params.get("reference_classes", "")).strip()
-        reference_classes = [c.strip() for c in reference_classes_raw.split(",") if c.strip()]
+        predictions_csv_path = str(params.get("predictions_csv", "") or "").strip() or None
+        reference_classes_value = params.get("reference_classes", [])
+        if reference_classes_value is None:
+            reference_classes = []
+        elif isinstance(reference_classes_value, str):
+            reference_classes = [c.strip() for c in reference_classes_value.split(",") if c.strip()]
+        else:
+            reference_classes = [str(c).strip() for c in reference_classes_value if str(c).strip()]
         if not reference_track_ids and predictions_csv_path and reference_classes:
             try:
                 reference_track_ids = _resolve_reference_tracks_from_predictions(
@@ -1150,6 +1171,166 @@ def _resolve_tracks_json(path: Path) -> Path:
     if nested:
         return nested[0]
     return path
+
+
+def _discover_tracking_json_options(search_root: Path, project_root: Path) -> list[str]:
+    """List every tracking JSON under ``tracked/`` as project-relative paths.
+
+    Returns the ``tracking_data*.json`` files (preferring the filtered variant
+    when both exist in a scene folder) sorted most-recently-modified first, so
+    the selectbox can default to the newest run. Paths are relative to
+    ``project_root`` so they round-trip through the CSV and resolve the same way
+    in headless mode. Returns ``[]`` when nothing is found.
+    """
+    if not search_root.is_dir():
+        return []
+    by_dir: dict[Path, Path] = {}
+    for name in ("tracking_data_filtered.json", "tracking_data.json"):
+        for match in search_root.rglob(name):
+            # Prefer the filtered variant per scene folder (seen first).
+            by_dir.setdefault(match.parent, match)
+    matches = sorted(by_dir.values(), key=lambda p: p.stat().st_mtime, reverse=True)
+    options: list[str] = []
+    for p in matches:
+        try:
+            rel = p.relative_to(project_root)
+        except ValueError:
+            rel = p
+        options.append(str(rel))
+    return options
+
+
+def _scan_timepoint_range(tracks_path: Path | None) -> tuple[int, int]:
+    """Return the (min, max) timepoint present in a tracking JSON.
+
+    Reads only the ``timepoint`` fields so it stays cheap on large files.
+    Falls back to ``(0, 1)`` when the path is missing/unreadable or holds no
+    timepoints, giving the range slider a valid two-handle span.
+    """
+    if tracks_path is None or not Path(tracks_path).exists():
+        return (0, 1)
+    try:
+        with open(tracks_path) as f:
+            tdata = json.load(f)
+    except (OSError, ValueError):
+        return (0, 1)
+    tmin: int | None = None
+    tmax: int | None = None
+    for points in tdata.get("tracks", {}).values():
+        for p in points:
+            try:
+                t = int(p["timepoint"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            tmin = t if tmin is None else min(tmin, t)
+            tmax = t if tmax is None else max(tmax, t)
+    if tmin is None or tmax is None:
+        return (0, 1)
+    if tmin == tmax:
+        tmax = tmin + 1
+    return (tmin, tmax)
+
+
+def _discover_predictions_csv_options(project_root: Path) -> list[str]:
+    """List classifier prediction CSVs as project-relative paths.
+
+    The classification stage writes ``classifier_predictions/<model>/
+    predictions.csv``. Returns one entry per model, most-recently-modified
+    first, so the plugin's predictions selectbox is populated without the
+    scientist locating the file. Returns ``[]`` when none exist.
+    """
+    preds_root = project_root / "classifier_predictions"
+    if not preds_root.is_dir():
+        return []
+    matches = sorted(preds_root.rglob("predictions.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
+    options: list[str] = []
+    for p in matches:
+        try:
+            rel = p.relative_to(project_root)
+        except ValueError:
+            rel = p
+        options.append(str(rel))
+    return options
+
+
+def _discover_prediction_classes(csv_paths: list[Path]) -> list[str]:
+    """Return the sorted union of ``predicted_class`` values across CSVs.
+
+    Reads only the ``predicted_class`` column so the reference-classes
+    multiselect can offer the actual class names. The low-confidence
+    ``"uncertain"`` sentinel is dropped. Unreadable CSVs are skipped.
+    """
+    classes: set[str] = set()
+    for path in csv_paths:
+        try:
+            col = pd.read_csv(path, usecols=["predicted_class"])["predicted_class"]
+        except (OSError, ValueError, KeyError):
+            continue
+        for value in col.dropna().astype(str).str.strip():
+            if value and value.lower() != "uncertain":
+                classes.add(value)
+    return sorted(classes)
+
+
+def _discover_mask_dir_and_template(tracks_path: Path) -> tuple[str | None, str | None]:
+    """Find the tracked label-mask folder + filename template for a scene.
+
+    The tracker writes per-timepoint ``*_T<digits>_tracked.tif`` files next to
+    ``tracking_data.json`` in the scene folder. Returns
+    ``(directory, template)`` where ``template`` has the timepoint token
+    replaced by ``{t:0Nd}`` (matching the file's zero-padding) so callers can
+    ``template.format(t=...)``. Returns ``(None, None)`` when no per-timepoint
+    tracked TIFFs are present, leaving the mask-dependent readouts skipped.
+    """
+    scene_dir = Path(tracks_path).parent
+    if not scene_dir.is_dir():
+        return (None, None)
+    tiffs = sorted(scene_dir.glob("*_T*_tracked.tif"))
+    if not tiffs:
+        return (None, None)
+    # Match the LAST _T<digits>_tracked.tif token so a scene name containing a
+    # _T... substring doesn't get rewritten. Scan until a file matches rather
+    # than bailing on the first one (the glob can admit non-digit _T* tokens).
+    sample = ""
+    match = None
+    for tif in tiffs:
+        candidate_match = re.search(r"_T(\d+)_tracked\.tif$", tif.name)
+        if candidate_match is not None:
+            sample = tif.name
+            match = candidate_match
+            break
+    if match is None:
+        return (None, None)
+    pad = len(match.group(1))
+    template = sample[: match.start()] + f"_T{{t:0{pad}d}}_tracked.tif"
+    return (str(scene_dir), template)
+
+
+def _parse_timepoint_range(value: Any) -> tuple[int, int] | None:
+    """Parse the ``timepoint_range`` widget value into ``(t_start, t_end)``.
+
+    Accepts a ``(lo, hi)`` tuple/list (UI) or a ``"lo,hi"`` string (CSV /
+    headless). Returns ``None`` when the value is empty or unparseable so the
+    caller can fall back to the legacy ``t_start`` / ``t_end`` params.
+    """
+    if isinstance(value, (tuple, list)):
+        parts: list[Any] = list(value)
+    elif value is None:
+        return None
+    else:
+        parts = [p for p in str(value).split(",") if str(p).strip() != ""]
+    nums: list[int] = []
+    for p in parts:
+        try:
+            nums.append(int(float(p)))
+        except (TypeError, ValueError):
+            return None
+    if len(nums) < 2:
+        return None
+    lo, hi = nums[0], nums[1]
+    if lo > hi:
+        lo, hi = hi, lo
+    return (lo, hi)
 
 
 # ---------------------------------------------------------------------------

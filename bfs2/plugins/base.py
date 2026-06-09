@@ -63,11 +63,12 @@ class PluginWidget:
         label: Display label shown in the UI (e.g. "Intensity Threshold").
         widget_type: Type of Streamlit widget to render.
         default: Default value for the widget.
-        min_value: Minimum value (for number_input/slider).
-        max_value: Maximum value (for number_input/slider).
-        step: Step size (for number_input/slider).
-        options: List of options (for selectbox).
+        min_value: Minimum value (for number_input/slider/range_slider).
+        max_value: Maximum value (for number_input/slider/range_slider).
+        step: Step size (for number_input/slider/range_slider).
+        options: List of options (for selectbox/multiselect).
         help: Tooltip text shown in the UI.
+        format: printf-style display format (for number_input, e.g. "%.3f").
     """
 
     key: str
@@ -75,11 +76,13 @@ class PluginWidget:
     widget_type: Literal[
         "number_input",
         "slider",
+        "range_slider",
         "checkbox",
         "selectbox",
         "multiselect",
         "text_input",
         "file_path",
+        "gpu_multiselect",
     ] = "number_input"
     default: Any = 0
     min_value: float | None = None
@@ -88,6 +91,7 @@ class PluginWidget:
     options: list[str] | None = None
     help: str = ""
     advanced: bool = False
+    format: str | None = None
 
 
 @dataclass

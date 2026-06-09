@@ -20,6 +20,7 @@ for the optional CPU-vs-GPU parity check.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -34,13 +35,18 @@ from bfs2.plugins.plugin_spheroid_fluidization import (
     _coerce_positive_float,
     _compute_velocities,
     _csv_seed_overrides,
+    _discover_mask_dir_and_template,
+    _discover_prediction_classes,
+    _discover_predictions_csv_options,
     _discover_tracking_json,
+    _discover_tracking_json_options,
     _find_processing_params_csv,
     _knn_indices,
     _load_tracks_json,
     _logspace_lags,
     _msd_curve,
     _non_gaussian_curve,
+    _parse_timepoint_range,
     _polarization_per_time,
     _q_chi4_curves,
     _remove_rigid_body_motion,
@@ -48,6 +54,7 @@ from bfs2.plugins.plugin_spheroid_fluidization import (
     _resolve_tracks_json,
     _robust_polyfit_loglog,
     _run_fluidization_analysis,
+    _scan_timepoint_range,
     _spatial_velocity_correlation_per_time,
     _spherical_decompose,
     _t1_rate_per_time,
@@ -404,7 +411,12 @@ class TestValidateInputsAutoDetect:
         tracked.mkdir(parents=True)
         (tracked / "tracking_data.json").write_text("{}")
         widgets = {w.key: w for w in SpheroidFluidizationPlugin().get_widgets_for_render(tmp_path)}
-        assert widgets["tracks_json"].default == str(tracked / "tracking_data.json")
+        w = widgets["tracks_json"]
+        # Selectbox of project-relative discovered paths, defaulting to the file.
+        rel = str(Path("tracked") / "masks_tracked" / "scene_S0" / "tracking_data.json")
+        assert w.widget_type == "selectbox"
+        assert w.default == rel
+        assert rel in w.options
 
 
 @pytest.mark.unit
@@ -3089,3 +3101,185 @@ class TestColormapWidget:
 
         keys = {w.key for w in SpheroidFluidizationPlugin().get_widgets()}
         assert {"magnitude_colormap", "streamline_time_window", "overlay_thickness"} <= keys
+
+
+# ---------------------------------------------------------------------------
+# Auto-discovery helpers (UI: tracking JSON, timepoints, masks, predictions)
+# ---------------------------------------------------------------------------
+
+
+def _write_min_tracks_json(path: Path, timepoints: list[int]) -> Path:
+    """Write a minimal tracking JSON spanning ``timepoints`` for one track."""
+    pts = [{"timepoint": int(t), "object_id": 1, "track_id": 1, "centroid": [0.0, 0.0, 0.0]} for t in timepoints]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"tracks": {"1": pts}}))
+    return path
+
+
+@pytest.mark.unit
+class TestDiscoverTrackingJsonOptions:
+    def test_returns_project_relative_paths(self, tmp_path):
+        scene = tmp_path / "tracked" / "masks_tracked" / "scene_S0"
+        scene.mkdir(parents=True)
+        (scene / "tracking_data.json").write_text("{}")
+        opts = _discover_tracking_json_options(tmp_path / "tracked", tmp_path)
+        assert opts == [str(Path("tracked") / "masks_tracked" / "scene_S0" / "tracking_data.json")]
+
+    def test_prefers_filtered_variant_per_scene(self, tmp_path):
+        scene = tmp_path / "tracked" / "scene_S0"
+        scene.mkdir(parents=True)
+        (scene / "tracking_data.json").write_text("{}")
+        (scene / "tracking_data_filtered.json").write_text("{}")
+        opts = _discover_tracking_json_options(tmp_path / "tracked", tmp_path)
+        assert opts == [str(Path("tracked") / "scene_S0" / "tracking_data_filtered.json")]
+
+    def test_most_recent_first(self, tmp_path):
+        old = tmp_path / "tracked" / "a_S0"
+        new = tmp_path / "tracked" / "b_S0"
+        old.mkdir(parents=True)
+        new.mkdir(parents=True)
+        old_json = old / "tracking_data.json"
+        new_json = new / "tracking_data.json"
+        old_json.write_text("{}")
+        new_json.write_text("{}")
+        os.utime(old_json, (1, 1))
+        os.utime(new_json, (2, 2))
+        opts = _discover_tracking_json_options(tmp_path / "tracked", tmp_path)
+        assert opts[0].endswith(str(Path("b_S0") / "tracking_data.json"))
+
+    def test_missing_root_returns_empty(self, tmp_path):
+        assert _discover_tracking_json_options(tmp_path / "nope", tmp_path) == []
+
+
+@pytest.mark.unit
+class TestScanTimepointRange:
+    def test_min_max_from_json(self, tmp_path):
+        path = _write_min_tracks_json(tmp_path / "t.json", [2, 5, 9])
+        assert _scan_timepoint_range(path) == (2, 9)
+
+    def test_single_timepoint_widens_to_two_handles(self, tmp_path):
+        path = _write_min_tracks_json(tmp_path / "t.json", [4])
+        assert _scan_timepoint_range(path) == (4, 5)
+
+    def test_none_or_missing_returns_default(self, tmp_path):
+        assert _scan_timepoint_range(None) == (0, 1)
+        assert _scan_timepoint_range(tmp_path / "missing.json") == (0, 1)
+
+    def test_empty_tracks_returns_default(self, tmp_path):
+        path = tmp_path / "t.json"
+        path.write_text(json.dumps({"tracks": {}}))
+        assert _scan_timepoint_range(path) == (0, 1)
+
+
+@pytest.mark.unit
+class TestParseTimepointRange:
+    def test_tuple(self):
+        assert _parse_timepoint_range((3, 8)) == (3, 8)
+
+    def test_csv_string(self):
+        assert _parse_timepoint_range("3,8") == (3, 8)
+
+    def test_orders_low_high(self):
+        assert _parse_timepoint_range("8,3") == (3, 8)
+
+    @pytest.mark.parametrize("bad", [None, "", "5", "a,b", []])
+    def test_unparseable_returns_none(self, bad):
+        assert _parse_timepoint_range(bad) is None
+
+
+@pytest.mark.unit
+class TestDiscoverPredictionsCsvOptions:
+    def test_lists_predictions_relative(self, tmp_path):
+        model = tmp_path / "classifier_predictions" / "rf_model"
+        model.mkdir(parents=True)
+        (model / "predictions.csv").write_text("object_id,predicted_class\n1,live\n")
+        opts = _discover_predictions_csv_options(tmp_path)
+        assert opts == [str(Path("classifier_predictions") / "rf_model" / "predictions.csv")]
+
+    def test_missing_dir_returns_empty(self, tmp_path):
+        assert _discover_predictions_csv_options(tmp_path) == []
+
+
+@pytest.mark.unit
+class TestDiscoverPredictionClasses:
+    def test_union_excludes_uncertain(self, tmp_path):
+        a = tmp_path / "a.csv"
+        b = tmp_path / "b.csv"
+        a.write_text("object_id,predicted_class\n1,live\n2,apoptotic\n3,uncertain\n")
+        b.write_text("object_id,predicted_class\n1,debris\n2,live\n")
+        assert _discover_prediction_classes([a, b]) == ["apoptotic", "debris", "live"]
+
+    def test_unreadable_skipped(self, tmp_path):
+        good = tmp_path / "g.csv"
+        good.write_text("object_id,predicted_class\n1,live\n")
+        assert _discover_prediction_classes([tmp_path / "missing.csv", good]) == ["live"]
+
+
+@pytest.mark.unit
+class TestDiscoverMaskDirAndTemplate:
+    def test_builds_template_with_detected_padding(self, tmp_path):
+        scene = tmp_path / "scene_S0"
+        scene.mkdir()
+        tracks = scene / "tracking_data.json"
+        tracks.write_text("{}")
+        for t in range(3):
+            (scene / f"H2B_S0_P0_C1_T{t:03d}_tracked.tif").write_text("x")
+        mask_dir, template = _discover_mask_dir_and_template(tracks)
+        assert mask_dir == str(scene)
+        assert template == "H2B_S0_P0_C1_T{t:03d}_tracked.tif"
+        assert template.format(t=2) == "H2B_S0_P0_C1_T002_tracked.tif"
+
+    def test_no_tracked_tifs_returns_none(self, tmp_path):
+        scene = tmp_path / "scene_S0"
+        scene.mkdir()
+        tracks = scene / "tracking_data.json"
+        tracks.write_text("{}")
+        assert _discover_mask_dir_and_template(tracks) == (None, None)
+
+    def test_skips_non_digit_token_files(self, tmp_path):
+        scene = tmp_path / "scene_S0"
+        scene.mkdir()
+        tracks = scene / "tracking_data.json"
+        tracks.write_text("{}")
+        # A non-digit _T* file sorts first but must not abort discovery.
+        (scene / "H2B_Tmax_tracked.tif").write_text("x")
+        (scene / "H2B_T000_tracked.tif").write_text("x")
+        mask_dir, template = _discover_mask_dir_and_template(tracks)
+        assert mask_dir == str(scene)
+        assert template == "H2B_T{t:03d}_tracked.tif"
+
+
+@pytest.mark.unit
+class TestGetWidgetsForRenderAutoDiscovery:
+    def test_seeds_range_predictions_and_classes(self, tmp_path):
+        scene = tmp_path / "tracked" / "masks_tracked" / "scene_S0"
+        scene.mkdir(parents=True)
+        _write_min_tracks_json(scene / "tracking_data.json", [0, 1, 2, 7])
+        model = tmp_path / "classifier_predictions" / "rf"
+        model.mkdir(parents=True)
+        (model / "predictions.csv").write_text("object_id,predicted_class\n1,live\n2,apoptotic\n")
+
+        widgets = {w.key: w for w in SpheroidFluidizationPlugin().get_widgets_for_render(tmp_path)}
+
+        rng = widgets["timepoint_range"]
+        assert rng.widget_type == "range_slider"
+        assert (rng.min_value, rng.max_value) == (0, 7)
+        assert rng.default == (0, 7)
+
+        preds = widgets["predictions_csv"]
+        assert preds.widget_type == "selectbox"
+        assert "" in preds.options
+        assert str(Path("classifier_predictions") / "rf" / "predictions.csv") in preds.options
+
+        ref = widgets["reference_classes"]
+        assert ref.widget_type == "multiselect"
+        assert ref.options == ["apoptotic", "live"]
+
+    def test_gpu_and_voxel_widget_shapes(self):
+        widgets = {w.key: w for w in SpheroidFluidizationPlugin().get_widgets()}
+        assert widgets["gpu_devices"].widget_type == "gpu_multiselect"
+        assert widgets["voxel_size_z"].step == 0.001
+        assert widgets["voxel_size_z"].format == "%.3f"
+        # Legacy mask widgets removed in favour of auto-discovery.
+        for gone in ("nuclei_dir", "nuclei_template", "cells_dir", "cells_template", "t_start", "t_end"):
+            assert gone not in widgets
