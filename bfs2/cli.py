@@ -170,6 +170,22 @@ def _coerce_input_path(input_path: str) -> str | Path:
     return input_path if is_url_path(input_path) else Path(input_path)
 
 
+def _scene_file_stem(path: str) -> str:
+    """File stem matching the preprocessing scene-dir naming.
+
+    Raw extraction names scene dirs ``{stem}_S{n}`` where
+    ``stem = get_path_stem(path).replace(".ome", "")`` (see
+    ``raw_extraction``). The batch segment/features stages must derive the
+    stem identically, or for OME-Zarr inputs (``*.ome.zarr``) ``Path(p).stem``
+    leaves a trailing ``.ome`` (e.g. ``foo.ome``) that never matches the
+    extracted ``foo_S0`` folders — so segmentation can't find the
+    preprocessed TIFFs.
+    """
+    from .preprocessing.raw_extraction import get_path_stem
+
+    return get_path_stem(path).replace(".ome", "")
+
+
 def _resolve_tracking_masks_dir(
     project_root: Path,
     params: dict[str, Any],
@@ -2095,7 +2111,7 @@ class BFS2CLI:
                         file_params[col] = str(int(value))
                     else:
                         file_params[col] = str(value)
-            file_stem = Path(file_path).stem
+            file_stem = _scene_file_stem(file_path)
             file_infos.append(
                 {
                     "input_path": file_path,
@@ -2394,7 +2410,7 @@ class BFS2CLI:
 
             # Find the correct preprocessed subfolder containing TIFFs
             seg_input = Path(input_path)
-            file_stem = Path(input_path).stem
+            file_stem = _scene_file_stem(input_path)
             preproc_dir = output_path / "preprocessed"
             input_source = None
             target_folder = ""
