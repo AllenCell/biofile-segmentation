@@ -859,6 +859,53 @@ bfs beaker spec ai2/config ai2/config \
 # No --input-data needed; S3 paths in the CSV work directly
 ```
 
+#### S3 credentials on Beaker (private buckets)
+
+A local `docker run` can forward `-e AWS_ACCESS_KEY_ID=…` (see
+[S3 / Cloud Data](#s3--cloud-data)), but a Beaker job spec has no
+host environment to inherit from. Inject credentials through
+**Beaker workspace secrets** with `--env-secrets`, which maps an
+environment variable name to the name of a secret stored in the
+workspace:
+
+```bash
+# 1. Store the credentials as workspace secrets (once per workspace)
+beaker secret write --workspace ai2/my-workspace AWS_KEY    "$AWS_ACCESS_KEY_ID"
+beaker secret write --workspace ai2/my-workspace AWS_SECRET "$AWS_SECRET_ACCESS_KEY"
+
+# 2. Reference them by name when generating the spec
+bfs beaker spec ai2/config ai2/config \
+  --gpu-count 8 --gpu-type h100 \
+  --env-secrets '{"AWS_ACCESS_KEY_ID": "AWS_KEY", "AWS_SECRET_ACCESS_KEY": "AWS_SECRET"}'
+```
+
+This emits secret-backed `env_vars` in the spec — the values never
+appear in the YAML:
+
+```yaml
+  env_vars:
+  - {name: AWS_ACCESS_KEY_ID, secret: AWS_KEY}
+  - {name: AWS_SECRET_ACCESS_KEY, secret: AWS_SECRET}
+```
+
+**What the credentials reach.** The fsspec-based readers (CZI,
+OME-Zarr, and ND2 *metadata*) use the standard AWS credential chain
+when credentials are present — so injected secrets are honored — and
+fall back to anonymous access only for public buckets
+(`bfs2/io/remote_file_utils.py::_s3_storage_options`).
+
+> **⚠️ Private-S3 ND2: mount, don't stream.** ND2 **pixel/frame**
+> reads use unsigned HTTP byte-range requests and therefore support
+> only **public** `http(s)://` URLs — they cannot authenticate to a
+> private bucket (an `s3://` or signed-HTTPS frame path is not yet
+> implemented). For a **private** ND2 on Beaker, **mount the data** as
+> a Beaker dataset / Weka / host path (`--input-data …`, see
+> [Data Sources](#data-sources)) so the container reads it as a local
+> file via the fast local path — no S3 streaming, no credentials in the
+> read path. Reserve `--env-secrets` for the CZI / OME-Zarr / metadata
+> paths and for any tooling in the job that needs AWS creds. Validate
+> against your bucket's access policy before a large H100 run.
+
 ### Monitoring Jobs
 
 ```bash
@@ -1047,6 +1094,7 @@ Push to main → Release Please → Creates release PR
 | `--preemptible` | false | Allow preemption |
 | `--max-retries` | 3 | Auto-retries on preemption |
 | `--timeout-hours` | 0 (none) | Max runtime per node |
+| `--env-secrets` | (none) | JSON map of env-var name → Beaker secret name, e.g. `'{"AWS_ACCESS_KEY_ID": "AWS_KEY"}'`. Injects credentials (e.g. for private S3) without writing values into the spec. See [S3 credentials on Beaker](#s3-credentials-on-beaker-private-buckets). |
 
 ### `bfs batch` Sharding Options
 

@@ -373,6 +373,31 @@ def get_file_extension(path: str) -> str:
     return clean_path.lower().split(".")[-1]
 
 
+def _s3_storage_options() -> dict[str, Any]:
+    """fsspec storage options for S3 reads.
+
+    Uses the standard AWS credential chain (env vars, ``~/.aws``, a named
+    profile, or an instance/role provider) when credentials are available,
+    and falls back to anonymous access (``anon=True``) only when none are
+    found — preserving public-bucket reads.
+
+    Forcing ``anon=True`` unconditionally (the previous behavior) made
+    private buckets unreadable even when ``AWS_ACCESS_KEY_ID`` /
+    ``AWS_SECRET_ACCESS_KEY`` were provided — e.g. a Beaker job's
+    ``--env-secrets``. Returning ``{}`` lets s3fs/botocore sign requests.
+    """
+    import os
+
+    has_creds = bool(
+        os.environ.get("AWS_ACCESS_KEY_ID")
+        or os.environ.get("AWS_PROFILE")
+        or os.environ.get("AWS_ROLE_ARN")
+        or os.environ.get("AWS_WEB_IDENTITY_TOKEN_FILE")
+        or os.path.exists(os.path.expanduser("~/.aws/credentials"))
+    )
+    return {} if has_creds else {"anon": True}
+
+
 def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
     """
     Get modified path and BioImage kwargs for remote file access.
@@ -404,7 +429,7 @@ def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
             "use_aicspylibczi": False,  # Use pylibczirw (HTTP-capable)
         }
         if path.startswith("s3://"):
-            kwargs["fs_kwargs"] = {"anon": True}
+            kwargs["fs_kwargs"] = _s3_storage_options()
         return path, kwargs
 
     elif ext == "nd2":
@@ -420,7 +445,7 @@ def get_remote_path_and_kwargs(path: str) -> tuple[str, dict[str, Any]]:
     else:
         # OME-Zarr and other formats - standard handling
         if path.startswith("s3://"):
-            return path, {"fs_kwargs": {"anon": True}}
+            return path, {"fs_kwargs": _s3_storage_options()}
         return path, {}
 
 
@@ -502,7 +527,7 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
         # Open remote file with fsspec - provides seekable file via byte-range requests
         open_kwargs: dict[str, Any] = {"mode": "rb", "block_size": 1024 * 1024}  # 1MB blocks
         if path.startswith("s3://"):
-            open_kwargs["anon"] = True
+            open_kwargs.update(_s3_storage_options())
         f = fsspec.open(path, **open_kwargs).open()
     else:
         # Open local file directly

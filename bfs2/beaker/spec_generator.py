@@ -47,7 +47,12 @@ class BeakerJobConfig:
         stages: Pipeline stages to run.
         output_dir: Output directory inside container (default: /results for Beaker).
         extra_batch_args: Additional arguments passed to ``bfs batch``.
-        env_vars: Extra environment variables.
+        env_vars: Extra environment variables (literal name -> value).
+        env_secrets: Secret-backed environment variables (env var name ->
+            Beaker secret name). Used to inject credentials such as
+            ``AWS_ACCESS_KEY_ID``/``AWS_SECRET_ACCESS_KEY`` for s3:// dataset
+            access without writing them into the spec. The named secrets must
+            exist in the workspace (``beaker secret write <name> <value>``).
         description: Human-readable experiment description.
         timeout_hours: Maximum runtime per replica in hours (0 = no limit).
         max_retries: Number of automatic retries on preemption/failure (0-10).
@@ -92,6 +97,7 @@ class BeakerJobConfig:
 
     # Environment
     env_vars: dict[str, str] = field(default_factory=dict)
+    env_secrets: dict[str, str] = field(default_factory=dict)
 
     # Metadata
     description: str = ""
@@ -132,13 +138,20 @@ def generate_beaker_spec(config: BeakerJobConfig) -> dict[str, Any]:
     Returns a dict matching Beaker's v2 experiment spec schema, ready
     to be serialized to YAML and submitted via ``beaker experiment create``.
     """
-    # Build command
+    # Build command. ``stages`` may arrive as a tuple/list (Fire parses
+    # ``--stages preprocess,segment`` into a tuple) — normalize to the
+    # comma-separated string ``bfs batch`` expects so the spec stays valid.
+    if isinstance(config.stages, (list, tuple)):
+        stages_arg = ",".join(str(s).strip() for s in config.stages)
+    else:
+        stages_arg = str(config.stages)
+
     arguments: list[str] = [
         "batch",
         "/config/params.csv",
         "/config/dataset.csv",
         "--stages",
-        config.stages,
+        stages_arg,
         "--output-dir",
         config.output_dir,
         "--gpu",
@@ -174,8 +187,27 @@ def generate_beaker_spec(config: BeakerJobConfig) -> dict[str, Any]:
     ]
     if config.models_source:
         env_vars.append({"name": "BFS2_MODELS_DIR", "value": config.models_mount})
+
+    # A name in both maps would emit two entries for the same var — ambiguous
+    # at runtime and it would leak the literal value of a secret-backed var.
+    overlap = set(config.env_vars) & set(config.env_secrets)
+    if overlap:
+        raise ValueError(
+            f"Env var name(s) in both env_vars and env_secrets: {', '.join(sorted(overlap))}. "
+            "Keep sensitive values in env_secrets only."
+        )
+
     for name, value in config.env_vars.items():
         env_vars.append({"name": name, "value": value})
+    # Secret-backed env vars (e.g. AWS creds for s3:// datasets). Beaker
+    # resolves each from a named workspace secret at runtime.
+    for name, secret_name in config.env_secrets.items():
+        if not name or not secret_name:
+            raise ValueError(
+                "Invalid env_secrets entry: both the env var name and the Beaker "
+                f"secret name must be non-empty (got name={name!r}, secret={secret_name!r})."
+            )
+        env_vars.append({"name": name, "secret": secret_name})
 
     # Task resources
     resources: dict[str, Any] = {}
@@ -262,6 +294,8 @@ def generate_beaker_yaml(config: BeakerJobConfig, output_path: Path) -> Path:
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(output_path, "w", newline="\n") as f:
-        yaml.dump(spec, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
+        # safe_dump never emits Python-specific tags (e.g. !!python/tuple)
+        # that Beaker's Go YAML parser cannot read.
+        yaml.safe_dump(spec, f, default_flow_style=False, sort_keys=False, allow_unicode=True)
 
     return output_path
