@@ -9,7 +9,7 @@ aiobotocore==3.7.0
     # via s3fs
 aiohappyeyeballs==2.6.2
     # via aiohttp
-aiohttp==3.14.0
+aiohttp==3.14.1
     # via
     #   aiobotocore
     #   bioio-czi
@@ -220,7 +220,7 @@ idna==3.18
     #   anyio
     #   requests
     #   yarl
-imagecodecs==2026.5.10
+imagecodecs==2026.6.6
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -715,7 +715,7 @@ starlette==1.2.1
     #   streamlit
 streamlit==1.58.0
     # via bfs2 (pyproject.toml)
-structlog==25.5.0
+structlog==26.1.0
     # via bfs2 (pyproject.toml)
 superqt==0.8.2
     # via
@@ -764,7 +764,7 @@ torchvision==0.27.0+cu132
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
-tornado==6.5.6
+tornado==6.5.7
     # via
     #   distributed
     #   ipykernel
@@ -836,7 +836,7 @@ vispy==0.16.2
     #   napari-svg
 watchdog==6.0.0
     # via streamlit
-wcwidth==0.8.0
+wcwidth==0.8.1
     # via prompt-toolkit
 webencodings==0.5.1
     # via tinycss2
