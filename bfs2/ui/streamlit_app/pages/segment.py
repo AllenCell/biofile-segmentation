@@ -13,7 +13,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
-from bfs2.utils.folder_naming import get_seg_folder_name
+from bfs2.utils.folder_naming import get_seg_folder_name, is_label_free_source
 from bfs2.utils.scene_selection import get_selected_scene_keys
 
 from ..model_discovery import (
@@ -29,16 +29,14 @@ from ..state_manager import sm
 def _is_label_free_source(value: object) -> bool:
     """Return True when ``value`` names the Label-Free input source.
 
-    Accepts both the canonical ``"Label-Free"`` (hyphen) and the legacy
-    ``"Label Free"`` (space) that persisted params may still carry from
-    older sessions. Case- and whitespace-insensitive so ``sync_widget_state_
-    from_params`` round-trips don't quietly demote a legacy value to FL
-    routing.
+    Thin wrapper over :func:`bfs2.utils.folder_naming.is_label_free_source` so
+    the GUI and CLI share one normalization rule (Issue #245): lowercase and
+    strip all non-alphanumeric characters, then compare against ``"labelfree"``.
+    This matches every reasonable variant (``"Label-Free"``, ``"Label Free"``,
+    ``"labelfree"``, ``"Label_Free"``, ``"LABEL-FREE"``) so a persisted value
+    never quietly demotes to fluorescent-channel routing.
     """
-    if value is None:
-        return False
-    v = str(value).strip().lower()
-    return v in {"label-free", "label free"}
+    return is_label_free_source(value)
 
 
 def _parse_gpu_ids(value: str | int | None) -> list[int]:
