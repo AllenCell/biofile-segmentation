@@ -5,6 +5,32 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.22.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.21.0...v2.22.0) (2026-06-09)
+
+
+### Added
+
+* **segmentation:** fail-fast static config validation before per-timepoint loop (AllenCell [#241](https://github.com/AllenCell/biofile-segmentation/issues/241)) ([#431](https://github.com/AllenCell/biofile-segmentation/issues/431)) ([c166448](https://github.com/AllenCell/biofile-segmentation/commit/c16644896c5ec598f1b99f91b4805a7644777cd6))
+
+
+### Fixed
+
+* **installer:** add nvidia cu13 runtime wheels to GPU extras + CuPy self-check (AllenCell [#236](https://github.com/AllenCell/biofile-segmentation/issues/236)) ([#428](https://github.com/AllenCell/biofile-segmentation/issues/428)) ([e03dac5](https://github.com/AllenCell/biofile-segmentation/commit/e03dac554d1cc425c4d09ad79f624f856d20219c))
+* **preprocessing:** accept single OME-TIFF/TIFF in standalone preprocess ([#8](https://github.com/AllenCell/biofile-segmentation/issues/8)) ([#423](https://github.com/AllenCell/biofile-segmentation/issues/423)) ([7bd8043](https://github.com/AllenCell/biofile-segmentation/commit/7bd8043b3a1d89566fdd614ba5184dd38714d47e))
+* **preprocessing:** fail loudly on empty label-free model pool (AllenCell [#237](https://github.com/AllenCell/biofile-segmentation/issues/237)) ([#424](https://github.com/AllenCell/biofile-segmentation/issues/424)) ([36f9e0d](https://github.com/AllenCell/biofile-segmentation/commit/36f9e0ddb3c751dc12fdd9f46da7caf92587bb3b))
+* **preprocessing:** wire label_free_model_dir into UI request + honest batch success (AllenCell [#234](https://github.com/AllenCell/biofile-segmentation/issues/234)) ([#426](https://github.com/AllenCell/biofile-segmentation/issues/426)) ([df0335a](https://github.com/AllenCell/biofile-segmentation/commit/df0335a3e7fd9c005e4ae9aa80306aa348e2be7d))
+* **segmentation:** CPU fallback on CuPy runtime errors in upsample/overlap (AllenCell [#235](https://github.com/AllenCell/biofile-segmentation/issues/235)) ([#427](https://github.com/AllenCell/biofile-segmentation/issues/427)) ([805f622](https://github.com/AllenCell/biofile-segmentation/commit/805f622bc4d520c0385198566b17e754a7941f86))
+* **segmentation:** empty seg model falls back to built-in cpsam (AllenCell [#238](https://github.com/AllenCell/biofile-segmentation/issues/238)) ([#429](https://github.com/AllenCell/biofile-segmentation/issues/429)) ([c9b8f4b](https://github.com/AllenCell/biofile-segmentation/commit/c9b8f4b623d7ae5e3cb5632a5f563d0ad2eec1c6))
+* **segmentation:** parse channel index from channel arg ([#430](https://github.com/AllenCell/biofile-segmentation/issues/430)) ([6c5fbca](https://github.com/AllenCell/biofile-segmentation/commit/6c5fbca65aebd6333dd1009f8b1f9efe7d616668))
+* **segmentation:** robustly normalize Label-Free source matching ([#245](https://github.com/AllenCell/biofile-segmentation/issues/245)) ([#425](https://github.com/AllenCell/biofile-segmentation/issues/425)) ([482f5f7](https://github.com/AllenCell/biofile-segmentation/commit/482f5f759ca1dd4a3cbc563211a2ad96e7fd69ca))
+* **ui:** stop control for preprocessing + launcher process-tree teardown (AllenCell [#242](https://github.com/AllenCell/biofile-segmentation/issues/242)) ([#432](https://github.com/AllenCell/biofile-segmentation/issues/432)) ([bfe1cef](https://github.com/AllenCell/biofile-segmentation/commit/bfe1cefddc6ebd6dd9e64b9dfd9b0179a6dfafdd))
+
+
+### Documentation
+
+* AllenCell issue audit + per-issue validation reports; add CodeRabbit-CLI pre-push policy ([2cfbe86](https://github.com/AllenCell/biofile-segmentation/commit/2cfbe8685cbcf00f89f2d24c61f7c1771669b40c))
+* CLAUDE.md — close (never merge) stray Dependabot/release-please PRs on the AllenCell mirror ([f565bb6](https://github.com/AllenCell/biofile-segmentation/commit/f565bb6c3cfc901e975fcb7a50f7730bb21f1af3))
+
 ## [2.21.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.20.0...v2.21.0) (2026-06-08)
 
 
