@@ -5260,8 +5260,11 @@ def run_segmentation_pipeline(
     )
     gpu_device = gpu_devices[0] if use_gpu and gpu_devices else None
 
-    # Determine channel index from channel name
-    channel_idx = 0
+    # Determine channel index from channel name (Issue #239).
+    # Tolerant of bare integers ("2") and "C"-prefixed names ("C2"); falls
+    # back to 0 when channel is empty or unparseable.
+    m = re.fullmatch(r"[Cc]?(\d+)", channel.strip()) if channel else None
+    channel_idx = int(m.group(1)) if m else 0
 
     try:
         # Device assignment: use scheduler for round-robin, no semaphore hold.
