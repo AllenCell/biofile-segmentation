@@ -3716,6 +3716,7 @@ class BeakerCommands:
         params_csv: str = "",
         dataset_csv: str = "",
         docker_image: str = "ghcr.io/allencell/bfs2-gpu:latest",
+        beaker_image: str = "",
         cluster: str = "",
         budget: str = "",
         gpu_count: int = 8,
@@ -3743,6 +3744,11 @@ class BeakerCommands:
             params_csv: Beaker dataset ID containing params CSV (or host path).
             dataset_csv: Beaker dataset ID containing dataset CSV (or host path).
             docker_image: Docker image tag for BFS2.
+            beaker_image: Beaker-hosted image (e.g. "username/bfs2-gpu-full-v2" from
+                ``beaker image create``). When set, the spec references this Beaker
+                image instead of pulling docker_image from a registry — use for
+                private images the cluster can't pull externally. Takes precedence
+                over docker_image.
             cluster: Beaker cluster name (e.g. "ai2/jupiter-cirrascale-2").
             budget: Beaker budget account.
             gpu_count: GPUs per node.
@@ -3773,6 +3779,7 @@ class BeakerCommands:
 
         config = BeakerJobConfig(
             docker_image=docker_image,
+            beaker_image=beaker_image,
             cluster=cluster,
             budget=budget or None,
             priority=priority,
