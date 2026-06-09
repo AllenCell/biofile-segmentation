@@ -581,3 +581,55 @@ class TestSegmentationRequestDefaults:
 
         req = SegmentationRequest(input_path=Path("x"), channel="DAPI", output_dir=tmp_path)
         assert req.flow_threshold == 0.0
+
+
+class TestRunSegmentationPipelineChannelIndex:
+    """Channel-index parsing in run_segmentation_pipeline (Issue #239)."""
+
+    @staticmethod
+    def _run_and_capture(channel: str, tmp_path):
+        """Invoke the pipeline with run_segmentation mocked; return nuclei_channel kwarg."""
+        from unittest.mock import patch
+
+        from bfs2.segmentation.orchestrator import run_segmentation_pipeline
+
+        captured = {}
+
+        def fake_run_segmentation(*args, **kwargs):
+            captured["nuclei_channel"] = kwargs["nuclei_channel"]
+            return (np.zeros((2, 2), dtype=np.int32), None, "stem", None)
+
+        with (
+            patch(
+                "bfs2.segmentation.orchestrator.run_segmentation",
+                side_effect=fake_run_segmentation,
+            ),
+            patch("bfs2.segmentation.orchestrator.save_segmentation_results"),
+        ):
+            run_segmentation_pipeline(
+                input_path=tmp_path / "in.tif",
+                output_dir=tmp_path / "out",
+                channel=channel,
+                use_gpu=False,
+            )
+        return captured["nuclei_channel"]
+
+    @pytest.mark.unit
+    def test_run_segmentation_pipeline_bare_integer_channel_parses_index(self, tmp_path):
+        """channel='2' forwards nuclei_channel=2 to run_segmentation."""
+        assert self._run_and_capture("2", tmp_path) == 2
+
+    @pytest.mark.unit
+    def test_run_segmentation_pipeline_c_prefixed_channel_parses_index(self, tmp_path):
+        """channel='C2' forwards nuclei_channel=2 to run_segmentation."""
+        assert self._run_and_capture("C2", tmp_path) == 2
+
+    @pytest.mark.unit
+    def test_run_segmentation_pipeline_empty_channel_defaults_to_zero(self, tmp_path):
+        """channel='' falls back to nuclei_channel=0."""
+        assert self._run_and_capture("", tmp_path) == 0
+
+    @pytest.mark.unit
+    def test_run_segmentation_pipeline_unparseable_channel_defaults_to_zero(self, tmp_path):
+        """A non-numeric channel name falls back to nuclei_channel=0."""
+        assert self._run_and_capture("DAPI", tmp_path) == 0
