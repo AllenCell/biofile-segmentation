@@ -2591,6 +2591,28 @@ def run_feature_extraction_pipeline(
     )
     sys.stderr.write(f"[timing] GPU features total: {time.perf_counter() - t0_gpu_all:.2f}s\n")
 
+    # Structure-mask (megaseg/nellie) per-compartment feature toggles.
+    _struct_volume = _as_bool(params.get("feat_struct_volume", True), True)
+    _struct_intensity = _as_bool(params.get("feat_struct_intensity", True), True)
+    _struct_instances = _as_bool(params.get("feat_struct_instances", True), True)
+    _struct_any_enabled = _struct_volume or _struct_intensity or _struct_instances
+
+    def _opt_pos_float(*keys):
+        for key in keys:
+            v = params.get(key)
+            if v in (None, ""):
+                continue
+            try:
+                fv = float(v)
+                if fv > 0:
+                    return fv
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    _struct_voxel_xy = _opt_pos_float("voxel_xy_um", "pixel_size_xy", "voxel_size_xy_um")
+    _struct_voxel_z = _opt_pos_float("voxel_z_um", "pixel_size_z", "voxel_size_z_um")
+
     # --- Assemble per-scene CSVs from flat results ---
     scene_csvs: list[tuple[int, Path]] = []
     for scene_idx, (scene, _smd, _srd) in enumerate(scene_info):
@@ -2624,6 +2646,54 @@ def run_feature_extraction_pipeline(
                 sys.stderr.write(
                     f"[info] Merged {len(comp_data_cols)} '{compartment['label']}' columns for scene {scene}\n"
                 )
+
+        # --- Structure-mask (megaseg/nellie) per-compartment metrics ---
+        if _struct_any_enabled:
+            try:
+                from bfs2.features.structure_features import measure_structure_for_scene
+
+                _scene_masks_dir = scene_info[scene_idx][1]
+                _scene_raw_dir = scene_info[scene_idx][2]
+                _comp_dirs: dict[str, Path] = {}
+                _comp_pats: dict[str, str] = {}
+                for _ci, _comp in enumerate(compartments):
+                    _cdir = _resolve_comp_masks_dir_for(_ci, _comp, _scene_masks_dir, scene)
+                    if _cdir.exists():
+                        _comp_dirs[_comp["label"]] = _cdir
+                        _comp_pats[_comp["label"]] = _comp["pattern"]
+                struct_df = measure_structure_for_scene(
+                    scene_id=scene,
+                    scene_struct_dir=_scene_masks_dir,
+                    compartment_dirs=_comp_dirs,
+                    compartment_patterns=_comp_pats,
+                    scene_raw_dir=_scene_raw_dir,
+                    voxel_xy_um=_struct_voxel_xy,
+                    voxel_z_um=_struct_voxel_z,
+                    measure_volume=_struct_volume,
+                    measure_intensity=_struct_intensity,
+                    measure_instances=_struct_instances,
+                )
+                if not struct_df.empty:
+                    _mk = (
+                        ["scene_id", "timepoint", "object_id"]
+                        if "scene_id" in scene_df.columns
+                        else ["timepoint", "object_id"]
+                    )
+                    _scols = [c for c in struct_df.columns if c.startswith("struct_")]
+                    struct_df = struct_df[[c for c in _mk if c in struct_df.columns] + _scols]
+                    for k in _mk:
+                        if k in scene_df.columns and k in struct_df.columns:
+                            scene_df[k] = scene_df[k].astype(str)
+                            struct_df[k] = struct_df[k].astype(str)
+                    _join_keys = [k for k in _mk if k in struct_df.columns]
+                    scene_df = scene_df.merge(struct_df, on=_join_keys, how="left")
+                    scene_df[_scols] = scene_df[_scols].fillna(0.0)
+                    for k in ["object_id", "timepoint"]:
+                        if k in scene_df.columns:
+                            scene_df[k] = pd.to_numeric(scene_df[k], errors="coerce").astype("int32")
+                    sys.stderr.write(f"[info] Merged {len(_scols)} structure columns for scene {scene}\n")
+            except Exception as _se:
+                sys.stderr.write(f"[warn] Structure metrics failed for scene {scene}: {_se}\n")
 
         scene_csv = output_dir / f"_scene_tmp_{scene_idx:04d}.csv"
         scene_df.to_csv(win_safe_path(scene_csv), index=False)

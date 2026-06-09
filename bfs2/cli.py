@@ -2551,7 +2551,12 @@ class BFS2CLI:
             seg_input_path = Path(seg_input)
             seg_structure_enable = require_param_bool("seg_structure_enable")
             seg_nellie_label_level = optional_param("seg_nellie_label_level", default="organelle") or "organelle"
+            seg_structure_model = (optional_param("seg_structure_model", default="nellie") or "nellie").strip().lower()
+            # Structure seg now runs as a per-scene batch (multi-channel, co-located,
+            # round-robin GPU). Resolved below; executed after Cellpose for the scene.
             structure_files: list[Path] = []
+            structure_scene_path: Path | None = None
+            structure_channels: list[int] = []
 
             nuclei_files = sorted(f for f in seg_input_path.glob("*.tif") if nuclei_pattern in f.name)
             cyto_files = sorted(f for f in seg_input_path.glob("*.tif") if cyto_pattern in f.name)
@@ -2571,10 +2576,11 @@ class BFS2CLI:
                 print("  Segmentation output exists, skipping")
             else:
                 scene_output_dir.mkdir(parents=True, exist_ok=True)
-                if seg_structure_enable:
-                    (output_path / "segmented" / "structure").mkdir(parents=True, exist_ok=True)
 
                 if seg_structure_enable:
+                    from bfs2.segmentation.structure_segmentation import parse_structure_channels
+
+                    structure_channels = parse_structure_channels(params)
                     structure_source = optional_param("seg_structure_input_source", default="Raw (no preprocessing)")
                     structure_target_folder = _source_to_folder.get(structure_source or "", "")
                     structure_root = None
@@ -2586,40 +2592,21 @@ class BFS2CLI:
                             ):
                                 structure_root = subdir
                                 break
-                    if structure_root is None:
+                    if structure_root is None or not structure_channels:
                         print(
-                            f"  Warning: structure input source '{structure_source}' could not be resolved; "
-                            "Nellie structure segmentation will be skipped"
+                            f"  Warning: structure input source '{structure_source}' could not be resolved "
+                            f"or no structure channels selected (channels={structure_channels}); "
+                            "structure segmentation will be skipped"
                         )
                         seg_structure_enable = False
                     else:
                         structure_scene_path = structure_root / scene_name
                         if not structure_scene_path.exists():
                             structure_scene_path = structure_root
-                        structure_files = sorted(structure_scene_path.glob("*.tif")) + sorted(
-                            structure_scene_path.glob("*.tiff")
+                        print(
+                            f"  Structure ({seg_structure_model}): channels {structure_channels} "
+                            f"from {structure_scene_path}"
                         )
-                        try:
-                            structure_channel_idx = int(
-                                optional_param("seg_structure_channel_index", default="0") or "0"
-                            )
-                        except ValueError:
-                            structure_channel_idx = 0
-                        structure_pattern = f"_C{structure_channel_idx}_"
-                        structure_files = [f for f in structure_files if structure_pattern in f.name] or [
-                            f for f in structure_files if structure_pattern.lower() in f.name.lower()
-                        ]
-                        if structure_files:
-                            print(
-                                f"  Structure: C{structure_channel_idx} ({len(structure_files)} files) "
-                                f"from {structure_scene_path}"
-                            )
-                        else:
-                            print(
-                                f"  Warning: no structure files matching {structure_pattern} in {structure_scene_path}; "
-                                "Nellie structure segmentation will be skipped"
-                            )
-                            seg_structure_enable = False
 
                 print(f"  Segmentation input: {seg_input_path}")
                 print(f"  Segmentation output: {scene_output_dir}")
@@ -2712,6 +2699,13 @@ class BFS2CLI:
                         channel=channel,
                         output_dir=scene_output_dir,
                         seg_structure_enable=seg_structure_enable and structure_file is not None,
+                        seg_structure_model=cast("Literal['nellie', 'megaseg']", seg_structure_model),
+                        megaseg_model_path=optional_param("megaseg_model_path", default="models/megaseg")
+                        or "models/megaseg",
+                        megaseg_threshold=optional_param_float("megaseg_threshold", default=0.5) or 0.5,
+                        megaseg_overlap=optional_param_float("megaseg_overlap", default=0.25) or 0.25,
+                        megaseg_sw_batch_size=optional_param_int("megaseg_sw_batch_size", default=1) or 1,
+                        megaseg_roi_size=optional_param("megaseg_roi_size", default="", allow_empty=True) or "",
                         nellie_label_level=cast("Literal['organelle', 'branch']", seg_nellie_label_level),
                         nellie_device=cast(
                             "Literal['auto', 'cpu', 'gpu']",
@@ -3001,6 +2995,35 @@ class BFS2CLI:
                     return False
                 print(f"  Segmentation complete: {processed_count}/{len(work_items)} timepoints")
 
+                # ---- Structure segmentation (Nellie / MegaSeg): per-scene batch ----
+                # Co-located with the nuclei/cell masks, multi-channel, round-robin GPU.
+                if seg_structure_enable and structure_scene_path is not None and structure_channels:
+                    try:
+                        from bfs2.segmentation.structure_segmentation import run_structure_segmentation_batch
+
+                        print(
+                            f"  Structure segmentation ({seg_structure_model}): "
+                            f"channels {structure_channels} -> {scene_output_dir}"
+                        )
+                        _struct_res = run_structure_segmentation_batch(
+                            structure_input_dir=structure_scene_path,
+                            output_dir=scene_output_dir,
+                            method=seg_structure_model,
+                            channels=structure_channels,
+                            params=params,
+                            gpu_devices=seg_gpu_devices,
+                            slots_per_device=require_param_int("seg_gpu_slots_per_device"),
+                            use_gpu=gpu and require_param_bool("seg_use_gpu"),
+                            megaseg_model_path=optional_param("megaseg_model_path", default="models/megaseg")
+                            or "models/megaseg",
+                        )
+                        print(
+                            f"  Structure segmentation complete: {_struct_res['processed']} mask(s), "
+                            f"{_struct_res['failed']} failed"
+                        )
+                    except Exception as _struct_err:
+                        print(f"  Structure segmentation failed (non-fatal): {_struct_err}")
+
         # Run features if in stages (before classify and track, matching GUI order)
         if "features" in stages:
             print("  Running feature extraction...")
@@ -3053,6 +3076,10 @@ class BFS2CLI:
                     raw_dir=raw_dir,
                     channels=channels,
                     output_dir=output_path,
+                    # Structure-mask (megaseg/nellie) per-compartment metrics.
+                    struct_volume_per_compartment=optional_param_bool("feat_struct_volume", default=True),
+                    struct_intensity_stats=optional_param_bool("feat_struct_intensity", default=True),
+                    struct_instance_counts=optional_param_bool("feat_struct_instances", default=True),
                     measurements=[
                         m.strip()
                         for m in optional_param("feature_measurements", default="intensity,shape").split(",")

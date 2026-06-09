@@ -136,10 +136,18 @@ def collect_segment_widgets() -> dict[str, str]:
         Dictionary of segmentation parameter names to string values.
     """
     keys = [
-        # Structure segmentation (Nellie)
+        # Structure segmentation (Nellie / MegaSeg)
         "seg_structure_enable",
+        "seg_structure_model",
         "seg_structure_input_source",
         "seg_structure_channel_index",
+        "seg_structure_channels",
+        # MegaSeg (CytoDL semantic structure segmentation)
+        "megaseg_model_path",
+        "megaseg_threshold",
+        "megaseg_overlap",
+        "megaseg_sw_batch_size",
+        "megaseg_roi_size",
         "seg_nellie_label_level",
         "seg_nellie_device",
         "seg_nellie_low_memory",

@@ -568,8 +568,16 @@ def run_segmentation(
 
                     # Build params dict for the orchestrator
                     seg_params = {
-                        # Structure segmentation (Nellie)
+                        # Structure segmentation (Nellie / MegaSeg)
                         "seg_structure_enable": str(getattr(request, "seg_structure_enable", False)).lower(),
+                        "seg_structure_model": str(getattr(request, "seg_structure_model", "nellie")).strip().lower(),
+                        # MegaSeg (CytoDL semantic structure segmentation)
+                        "megaseg_model_path": getattr(request, "megaseg_model_path", "models/megaseg"),
+                        "megaseg_threshold": getattr(request, "megaseg_threshold", 0.5),
+                        "megaseg_overlap": getattr(request, "megaseg_overlap", 0.25),
+                        "megaseg_sw_batch_size": getattr(request, "megaseg_sw_batch_size", 1),
+                        "megaseg_roi_size": getattr(request, "megaseg_roi_size", ""),
+                        "seg_structure_channels": getattr(request, "seg_structure_channels", ""),
                         "seg_nellie_label_level": str(getattr(request, "nellie_label_level", "organelle"))
                         .strip()
                         .lower(),
@@ -1337,6 +1345,10 @@ def run_features(
                 feat_params = {
                     # Compartments and mask patterns
                     "compartments": getattr(request, "compartments", ["nuclei"]),
+                    # Structure-mask (megaseg/nellie) per-compartment feature toggles.
+                    "feat_struct_volume": str(getattr(request, "struct_volume_per_compartment", True)).lower(),
+                    "feat_struct_intensity": str(getattr(request, "struct_intensity_stats", True)).lower(),
+                    "feat_struct_instances": str(getattr(request, "struct_instance_counts", True)).lower(),
                     "mask_pattern_nuclei": getattr(request, "mask_pattern_nuclei", "*_tracked.tif"),
                     "mask_pattern_nuclei_seg": getattr(request, "mask_pattern_nuclei_seg", "*_cp_masks.tif"),
                     "mask_pattern_cyto": getattr(request, "mask_pattern_cyto", "*_cyto.tif"),

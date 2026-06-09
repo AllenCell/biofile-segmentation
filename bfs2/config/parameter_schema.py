@@ -311,8 +311,17 @@ class SegmentationParameters:
     From: run_cellpose_custom_model...v18Final.py
     """
 
-    # ===== Structure Segmentation (Nellie) =====
+    # ===== Structure Segmentation (Nellie / MegaSeg) =====
     seg_structure_enable: bool = False
+    # Engine selector: "nellie" (Frangi/organelle) or "megaseg" (CytoDL semantic).
+    seg_structure_model: str = "nellie"
+    # MegaSeg (CytoDL DynUNet) structure segmentation
+    megaseg_model_path: str = "models/megaseg"
+    megaseg_threshold: float = 0.5
+    megaseg_overlap: float = 0.25
+    megaseg_sw_batch_size: int = 1
+    megaseg_roi_size: str = ""
+    seg_structure_channels: str = ""
     nellie_label_level: Literal["organelle", "branch"] = "organelle"
     nellie_device: Literal["auto", "cpu", "gpu"] = "auto"
     nellie_low_memory: bool = False

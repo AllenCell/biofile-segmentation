@@ -105,6 +105,11 @@ FEATURE_GROUPS = {
         "texture_entropy",
         "texture_homogeneity",
     ],
+    # Per-compartment structure metrics from megaseg/nellie masks
+    # (struct_<method>_C<ch>_<metric>_<compartment>).
+    "structure": [
+        "struct_",
+    ],
 }
 
 

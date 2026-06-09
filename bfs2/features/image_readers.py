@@ -111,6 +111,13 @@ class RawReader:
     norm: str
     p_low: float
     p_high: float
+    # Optional map of channel_index -> directory for synthetic channels that
+    # live OUTSIDE ``raw`` (e.g. the MegaSeg structure mask, saved in the
+    # segmentation mask folder). These are loaded as-is, WITHOUT intensity
+    # normalization, since they are integer label / binary masks.
+    # NOTE: this is the 6th positional field so that a 6-tuple ``raw_args``
+    # ``(raw, pattern, norm, p_low, p_high, extra_channel_dirs)`` binds here.
+    extra_channel_dirs: dict[int, str] | None = None
     _single_channel_dir: bool | None = None
 
     def _detect_single_channel_dir(self, t_probe: int) -> bool:
@@ -191,6 +198,25 @@ class RawReader:
         - Directory + plain TIFF with {c}: Loads separate file per channel
         - Directory + plain TIFF without {c}: Single-channel mode (ignores channel param)
         """
+        # Synthetic mask channel (e.g. MegaSeg structure mask) resolved from an
+        # external directory. Loaded WITHOUT normalization (integer/binary mask),
+        # so that within-compartment reductions yield structure voxel counts and
+        # fractions directly.
+        if self.extra_channel_dirs and channel in self.extra_channel_dirs:
+            extra_dir = self.extra_channel_dirs[channel]
+            ch_path = find_channel_file_in_glob(extra_dir, "*.tif", t, channel) or find_channel_file_in_glob(
+                extra_dir, "*.tiff", t, channel
+            )
+            if ch_path is None:
+                raise FileNotFoundError(
+                    f"Synthetic channel C{channel} (e.g. MegaSeg mask) not found for t={t} in {extra_dir}"
+                )
+            if is_plain_tiff(ch_path):
+                arr = load_plain_tiff_zyx(ch_path)
+            else:
+                arr = bio_load_zyx_from_single_file(ch_path, None, None)
+            return arr.astype(np.float32, copy=False)
+
         # Single file case
         if os.path.isfile(self.raw):
             arr = bio_load_zyx_from_single_file(self.raw, t, channel)
