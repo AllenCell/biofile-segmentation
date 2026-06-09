@@ -347,7 +347,19 @@ pytest -m "not slow and not gpu"  # Must pass
 ruff check --fix bfs2/ tests/     # Must pass
 mypy bfs2/                        # Must pass
 git status                        # Check for unintended changes
+
+# CodeRabbit CLI — REQUIRED first-pass review of local changes BEFORE pushing
+coderabbit review --plain         # or: coderabbit --agent  (or the /code-review skill)
 ```
+
+**Run the CodeRabbit CLI as the first review pass, before you push.** The GitHub
+CodeRabbit bot now **rate-limits code PRs** (free tier: a handful of reviews then a
+~30-min cooldown; it posts a "rate limited by coderabbit.ai" comment while the
+PR's `CodeRabbit` check can still misleadingly read "Review completed"). Running
+`coderabbit review` locally (CLI is at `~/.local/bin/coderabbit`, `auth` once)
+catches and lets you fix issues up front, so the eventual GitHub review is clean
+and you burn fewer of the limited GitHub reviews. The CLI pass does **not**
+replace the GitHub review gate (see Before Merging) — it precedes it.
 
 ### PR Title Format
 ```
@@ -379,6 +391,8 @@ Before calling `gh pr merge`, verify:
    - Fixed in code with the fix pushed to the PR branch, or
    - Explicitly dismissed with a reply explaining why it doesn't apply (e.g., false positive, out of scope).
 3. **Re-check CI** after pushing fixes — pushing new commits restarts the checks.
+
+**CodeRabbit rate limit (CRITICAL):** never merge on a rate-limited skip. When the GitHub bot is rate-limited it posts a `rate limited by coderabbit.ai` comment ("more reviews available in N minutes") **yet the `CodeRabbit` check may still show "pass / Review completed"** — that review did NOT run. Before merging, confirm a *genuine* review: a CodeRabbit **walkthrough/summary** comment AND **no** rate-limit notice on that PR (`gh api repos/<owner>/<repo>/issues/<PR#>/comments` → grep for `rate limited by coderabbit`). If rate-limited, wait out the stated window, re-request with a `@coderabbitai review` PR comment, and only merge after the genuine review lands. The local `coderabbit review` CLI pass (above) is the *first* gate; the genuine GitHub review is still *required* to merge.
 
 Skipping this is how a PR ends up with an unfixed bug shipped to main and a follow-up "fix(...): address CodeRabbit findings from #N" PR. Don't do this. If the user says "merge it", check the above first; if anything is open, surface it and ask.
 
