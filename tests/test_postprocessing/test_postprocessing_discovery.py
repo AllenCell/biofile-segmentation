@@ -459,6 +459,63 @@ def test_resolve_tiff_targets_unknown_labels_filtered_out():
 
 
 # =============================================================================
+# _discover_tiff_targets: one folder-level entry, no nested subfolder clutter
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_discover_tiff_targets_one_entry_per_folder():
+    """Each folder yields exactly one aggregate target — not one per subfolder.
+
+    Previously the picker listed the parent folder AND every nested
+    TIFF-bearing subfolder (e.g. Raw/*, Raw/Crop, Raw/Crop/S0), cluttering
+    the multiselect. Now a folder maps to a single `folder/*` entry that
+    converts everything beneath it.
+    """
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets
+
+    folders = [
+        {"name": "preprocessed", "path": "/proj/preprocessed", "file_count": 12, "folder_type": "image"},
+        {"name": "segmented", "path": "/proj/segmented", "file_count": 8, "folder_type": "mask"},
+        {
+            "name": "plugin_output/spheroid_fluidization/images",
+            "path": "/proj/plugin_output/spheroid_fluidization/images",
+            "file_count": 30,
+            "folder_type": "image",
+        },
+    ]
+    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
+
+    assert [t["label"] for t in targets] == [
+        "preprocessed/*",
+        "segmented/*",
+        "plugin_output/spheroid_fluidization/images/*",
+    ]
+    # Each entry converts the whole folder (recursive), preserving downstream behaviour.
+    assert all(t["mode"] == "all" for t in targets)
+    assert all(t["target_rel_path"] == "." for t in targets)
+    assert {t["folder_type"] for t in targets} == {"image", "mask"}
+
+
+@pytest.mark.unit
+def test_discover_tiff_targets_does_not_expand_subfolders(tmp_path):
+    """A real nested TIFF tree still yields a single target for its folder."""
+    import numpy as np
+    import tifffile
+
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets
+
+    scene = tmp_path / "Raw" / "Crop" / "S0"
+    scene.mkdir(parents=True)
+    tifffile.imwrite(scene / "img_T000.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+
+    folders = [{"name": "Raw", "path": str(tmp_path / "Raw"), "file_count": 1, "folder_type": "image"}]
+    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
+
+    assert [t["label"] for t in targets] == ["Raw/*"]
+
+
+# =============================================================================
 # _coerce_numeric_widget_args: prevent StreamlitMixedNumericTypesError
 # =============================================================================
 
