@@ -2507,3 +2507,363 @@ class TestStreamlineAndPdfAnimations:
         from bfs2.plugins.plugin_spheroid_fluidization import _render_velocity_pdf_animation
 
         assert _render_velocity_pdf_animation(tmp_path / "nope.csv", tmp_path) is None
+
+
+@pytest.mark.unit
+class TestNucleiVolumeAndCountDiagnostics:
+    """Per-timepoint nucleus volume + raw/tracked count helpers (count-dip diagnosis)."""
+
+    def test_count_positive_labels_ignores_background(self):
+        """Distinct positive labels are counted; background (0) is ignored."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _count_positive_labels
+
+        lbl = np.array([[0, 1, 1], [2, 2, 0], [0, 3, 3]])
+        assert _count_positive_labels(lbl) == 3
+        assert _count_positive_labels(np.zeros((4, 4))) == 0
+
+    def test_nuclei_volume_per_time_means_and_counts(self):
+        """Mean/median volume and cell count are computed per timepoint."""
+        import pandas as pd
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _nuclei_volume_per_time
+
+        df = pd.DataFrame({"timepoint": [0, 0, 1, 1, 1], "volume_um3": [100.0, 200.0, 50.0, 60.0, np.nan]})
+        out = _nuclei_volume_per_time(df)
+        assert [d["timepoint"] for d in out] == [0, 1]
+        assert out[0]["mean_volume_um3"] == 150.0
+        assert out[0]["n_cells"] == 2
+        # NaN volume is excluded from the t=1 count.
+        assert out[1]["n_cells"] == 2
+
+    def test_nuclei_volume_per_time_missing_columns_returns_empty(self):
+        """No volume column -> no fabricated rows."""
+        import pandas as pd
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _nuclei_volume_per_time
+
+        assert _nuclei_volume_per_time(pd.DataFrame({"timepoint": [0, 1]})) == []
+        assert _nuclei_volume_per_time(pd.DataFrame()) == []
+
+
+@pytest.mark.integration
+class TestSphereAndCountFigures:
+    """Sphere diameter + nucleus-volume + raw/tracked figures render."""
+
+    def _minimal_results(self):
+        import pandas as pd
+
+        sphere = [{"timepoint": t, "radius": 80.0 + 4 * t, "n_cells": 200 + 10 * t} for t in range(6)]
+        nvol = [
+            {"timepoint": t, "mean_volume_um3": 120.0, "median_volume_um3": 110.0, "n_cells": 200} for t in range(6)
+        ]
+        rvt = [{"timepoint": t, "raw_label_count": 220 + t, "tracked_count": 200 + t} for t in range(6)]
+        return {
+            "msd_lags": np.array([]),
+            "msd_vals": np.array([]),
+            "crmsd_vals": np.array([]),
+            "alpha2_vals": {},
+            "vac_lags": np.array([]),
+            "vac": np.array([]),
+            "rs": np.array([]),
+            "C_mean": np.array([]),
+            "times_sorted": [],
+            "pol_list": [],
+            "t1_list": [],
+            "Q_curve": {},
+            "Chi4_curve": {},
+            "shape_metrics": pd.DataFrame(),
+            "fs_lags": np.array([]),
+            "fs_vals": np.array([]),
+            "van_hove_per_lag": {},
+            "g4_per_lag": {},
+            "xi4_per_lag": {},
+            "neighbour_survival": (np.array([]), np.array([])),
+            "g_of_r": np.array([]),
+            "g_of_r_bins": np.array([]),
+            "q4_per_cell": np.array([]),
+            "q6_per_cell": np.array([]),
+            "local_density": np.array([]),
+            "grad_results": {},
+            "nematic_S_per_time": [],
+            "sphere_per_time": sphere,
+            "nuclei_volume_per_time": nvol,
+            "nuclei_count_raw_vs_tracked": rvt,
+            "cumulative_translation": np.empty((0, 3)),
+            "drift_fraction": np.array([]),
+            "eccentricity": np.array([]),
+            "vac_variants": {},
+            "orient_corr": np.array([]),
+            "orient_bins": np.array([]),
+            "geodesic_results": {},
+            "summary": {},
+        }
+
+    def test_three_diagnostic_figures_written(self, tmp_path):
+        """sphere/diameter, nucleus-volume, and raw-vs-tracked PNGs are produced."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _generate_all_figures
+
+        plots = tmp_path / "plots"
+        plots.mkdir()
+        (tmp_path / "tables").mkdir()
+        _generate_all_figures(
+            self._minimal_results(),
+            dpi=70,
+            output_dir=plots,
+            video_options={"gif": False, "mp4": False, "sphere3d": False},
+        )
+        for f in ("sphere_radius_vs_N.png", "nuclei_volume_over_time.png", "cell_count_raw_vs_tracked.png"):
+            assert (plots / f).exists(), f
+
+    def test_raw_vs_tracked_skipped_when_absent(self, tmp_path):
+        """No raw/tracked data -> that figure is simply not produced."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _generate_all_figures
+
+        res = self._minimal_results()
+        res["nuclei_count_raw_vs_tracked"] = []
+        plots = tmp_path / "plots"
+        plots.mkdir()
+        (tmp_path / "tables").mkdir()
+        _generate_all_figures(
+            res, dpi=70, output_dir=plots, video_options={"gif": False, "mp4": False, "sphere3d": False}
+        )
+        assert not (plots / "cell_count_raw_vs_tracked.png").exists()
+
+
+def _swirl_sff(scale: float = 0.2, n_lat: int = 9, n_lon: int = 18, seed: int = 0):
+    """Per-frame sff dict with a coherent swirl (non-trivial curl)."""
+    rng = np.random.default_rng(seed)
+    lats = np.linspace(-80.0, 80.0, n_lat)
+    lons = np.linspace(-170.0, 170.0, n_lon)
+    LON, LAT = np.meshgrid(np.radians(lons), np.radians(lats))
+    v_lon = np.cos(LAT) * scale + rng.normal(0, 0.02, (n_lat, n_lon))
+    v_lat = np.sin(LON) * scale + rng.normal(0, 0.02, (n_lat, n_lon))
+    mag = np.sqrt(v_lat**2 + v_lon**2)
+    return {
+        "lats": lats,
+        "lons": lons,
+        "v_lat_mean": v_lat,
+        "v_lon_mean": v_lon,
+        "magnitude": mag,
+        "angle_rad": np.arctan2(v_lat, v_lon) % (2 * np.pi),
+    }
+
+
+@pytest.mark.unit
+class TestShellRasterization:
+    """Tangent flow rasterised onto the shell in voxel space (3D overlay TIFs)."""
+
+    CENTRE = np.array([60.0, 60.0, 60.0])
+    R = 40.0
+    VOXEL = (1.0, 1.0, 1.0)
+    SHAPE = (120, 120, 120)
+
+    def test_shell_point_lands_at_radius(self):
+        """A (lat, lon) shell point sits at distance R from the centre."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _shell_point_um
+
+        for lat, lon in [(0, 0), (45, 90), (-30, -120), (80, 170)]:
+            p = _shell_point_um(lat, lon, self.CENTRE, self.R)
+            assert np.linalg.norm(p - self.CENTRE) == pytest.approx(self.R, abs=1e-9)
+
+    def test_tangent_dir_is_unit_and_perpendicular(self):
+        """Tangent direction is a unit vector orthogonal to the radial direction."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _shell_point_um, _tangent_dir_zyx
+
+        lat, lon = 30.0, 40.0
+        d = _tangent_dir_zyx(lat, lon, 0.3, -0.1)
+        radial = _shell_point_um(lat, lon, np.zeros(3), 1.0)
+        assert np.linalg.norm(d) == pytest.approx(1.0, abs=1e-9)
+        assert abs(float(np.dot(d, radial))) < 1e-9
+
+    def test_streamlines_hug_the_shell(self):
+        """Rasterised streamline voxels sit on the shell (radius ~ R)."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_streamlines_volume
+
+        vol = _rasterize_streamlines_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, density=1.5)
+        zz, yy, xx = np.where(vol > 0)
+        assert zz.size > 0
+        d = np.sqrt((zz - 60) ** 2 + (yy - 60) ** 2 + (xx - 60) ** 2)
+        assert abs(d.mean() - self.R) < 1.5
+
+    def test_arrows_label_by_direction(self):
+        """Arrow voxels exist and are labelled into direction bins."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_arrows_volume
+
+        vol = _rasterize_arrows_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, stride=1)
+        labels = set(np.unique(vol)) - {0}
+        assert vol.sum() > 0
+        assert len(labels) > 1  # multiple orientations
+
+    def test_arrow_stride_reduces_arrows(self):
+        """A larger stride produces fewer arrow voxels."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_arrows_volume
+
+        dense = _rasterize_arrows_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, stride=1)
+        sparse = _rasterize_arrows_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE, stride=3)
+        assert (sparse > 0).sum() < (dense > 0).sum()
+
+    def test_vorticity_labels_ccw_and_cw(self):
+        """Curl rasterises into CCW (1) and CW (2) labels on the shell."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _rasterize_vorticity_volume
+
+        vol = _rasterize_vorticity_volume(_swirl_sff(), self.CENTRE, self.R, self.VOXEL, self.SHAPE)
+        labels = set(np.unique(vol)) - {0}
+        assert labels.issubset({1, 2})
+        assert len(labels) >= 1
+
+    def test_export_driver_writes_named_tifs(self, tmp_path):
+        """The driver writes 3 kinds x N timepoints, named from the template, mask-shaped."""
+        import tifffile
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _export_overlay_tifs_from_results
+
+        class _Layout:
+            def kind_scene_dir(self, artifact, kind, scene):
+                p = tmp_path / artifact / kind / scene
+                p.mkdir(parents=True, exist_ok=True)
+                return p
+
+        sphere = [
+            {"timepoint": t, "centre_z": 60.0, "centre_y": 60.0, "centre_x": 60.0, "radius": 40.0} for t in range(3)
+        ]
+        results = {
+            "geodesic_results": {
+                "spherical_flow_field_per_frame": [_swirl_sff(seed=i) for i in range(3)],
+                "times_for_frames": [0, 1, 2],
+            },
+            "sphere_per_time": sphere,
+            "mask_shape": (120, 120, 120),
+        }
+        out = _export_overlay_tifs_from_results(
+            results,
+            _Layout(),
+            tracks_path=Path("/x/myscene_S0/tracking_data.json"),
+            nuclei_template="nuc_T{t:03d}.tif",
+            cells_template=None,
+            voxel_zyx=(1.0, 1.0, 1.0),
+        )
+        assert set(out) == {"overlay_streamlines", "overlay_flow_arrows", "overlay_vorticity"}
+        for d in out.values():
+            tifs = sorted(Path(d).glob("*.tif"))
+            assert [t.name for t in tifs] == ["nuc_T000.tif", "nuc_T001.tif", "nuc_T002.tif"]
+            assert tifffile.imread(tifs[0]).shape == (120, 120, 120)
+
+    def test_export_driver_no_frames_returns_empty(self):
+        """No per-frame flow / sphere data -> nothing written."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _export_overlay_tifs_from_results
+
+        out = _export_overlay_tifs_from_results(
+            {"geodesic_results": {}, "sphere_per_time": []},
+            object(),
+            tracks_path=Path("/x/s/tracking_data.json"),
+            nuclei_template=None,
+            cells_template=None,
+            voxel_zyx=(1.0, 1.0, 1.0),
+        )
+        assert out == {}
+
+
+@pytest.mark.unit
+class TestMp4Writer:
+    """MP4 writer surfaces success/failure instead of failing silently."""
+
+    def _frames(self, figsize=(3, 3), dpi=77):
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from io import BytesIO
+
+        import matplotlib.pyplot as plt
+
+        out = []
+        for i in range(4):
+            fig, ax = plt.subplots(figsize=figsize)
+            ax.plot([0, 1], [0, i])
+            buf = BytesIO()
+            fig.savefig(buf, format="png", dpi=dpi)
+            plt.close(fig)
+            out.append(buf.getvalue())
+        return out
+
+    def test_writes_mp4_and_returns_none(self, tmp_path):
+        """Odd-dimension RGBA frames still encode (padded to even, RGB).
+
+        Needs the optional MP4 backend (imageio-ffmpeg), which is excluded from
+        the lightweight CI requirements; skip where it isn't installed.
+        """
+        pytest.importorskip("imageio_ffmpeg")
+        from bfs2.plugins.plugin_spheroid_fluidization import _write_mp4_frames
+
+        mp4 = tmp_path / "out.mp4"
+        err = _write_mp4_frames(self._frames(), mp4)
+        assert err is None
+        assert mp4.exists() and mp4.stat().st_size > 0
+
+    def test_write_mp4_surfaces_error_on_failure(self, tmp_path, monkeypatch):
+        """A failed encode returns a descriptive error string (so the caller can
+        report *why* no MP4 was produced) instead of raising. Runs everywhere --
+        the encode backend is mocked to fail -- so the error branch is covered
+        even where imageio-ffmpeg is absent (e.g. CI)."""
+        import imageio.v3 as iio
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _write_mp4_frames
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("ffmpeg unavailable")
+
+        monkeypatch.setattr(iio, "imwrite", _boom)
+        err = _write_mp4_frames(self._frames(), tmp_path / "x.mp4")
+        assert err is not None
+        assert "ffmpeg unavailable" in err
+
+
+@pytest.mark.unit
+class TestFreeGpuPools:
+    """GPU memory is handed back to the driver after a run (no stuck-at-max)."""
+
+    def test_numpy_backend_is_noop(self):
+        """On the numpy backend the helper does nothing and never imports cupy."""
+        from bfs2.plugins.plugin_spheroid_fluidization import _free_gpu_pools
+
+        _free_gpu_pools("numpy")  # must not raise or require cupy
+
+    def test_cupy_backend_frees_device_and_pinned_pools(self, monkeypatch):
+        """On the cupy backend both the device and pinned memory pools are freed."""
+        import sys
+        import types
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _free_gpu_pools
+
+        freed: list[str] = []
+
+        class _Pool:
+            def __init__(self, name: str) -> None:
+                self._name = name
+
+            def free_all_blocks(self) -> None:
+                freed.append(self._name)
+
+        fake_cupy = types.SimpleNamespace(
+            get_default_memory_pool=lambda: _Pool("device"),
+            get_default_pinned_memory_pool=lambda: _Pool("pinned"),
+        )
+        monkeypatch.setitem(sys.modules, "cupy", fake_cupy)
+        _free_gpu_pools("cupy")
+        assert freed == ["device", "pinned"]
+
+    def test_cupy_errors_are_swallowed(self, monkeypatch):
+        """A CuPy/driver error during cleanup is logged, not raised."""
+        import sys
+        import types
+
+        from bfs2.plugins.plugin_spheroid_fluidization import _free_gpu_pools
+
+        def _boom():
+            raise RuntimeError("no GPU")
+
+        monkeypatch.setitem(
+            sys.modules,
+            "cupy",
+            types.SimpleNamespace(get_default_memory_pool=_boom, get_default_pinned_memory_pool=_boom),
+        )
+        _free_gpu_pools("cupy")  # must not raise

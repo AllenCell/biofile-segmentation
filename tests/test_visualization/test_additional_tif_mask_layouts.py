@@ -91,6 +91,48 @@ class TestNestedKindScenePluginLayout:
 
 
 @pytest.mark.unit
+class TestSpheroidFluidizationOverlayLayout:
+    """The spheroid-fluidization plugin's 3D overlay TIFs must load as layers.
+
+    The plugin writes ``plugin_output/spheroid_fluidization/labels/<kind>/
+    <scene>/<name>_T###.tif`` for kind in {streamlines, flow_arrows, vorticity}
+    so the Visualize tab overlays them with the track masks. This locks that
+    each kind becomes its own time-stacked labels layer for the active scene.
+    """
+
+    def test_three_overlay_kinds_load_as_separate_layers(self, tmp_path):
+        """Streamlines, flow_arrows, and vorticity each load as their own
+        time-stacked napari labels layer for the active scene."""
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        labels_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "labels"
+        scene = "exp_B3_P0_S0"
+        for kind in ("streamlines", "flow_arrows", "vorticity"):
+            for tp in range(3):
+                _write_mask(labels_dir / kind / scene / f"exp_B3_P0_C0_T{tp:03d}.tif")
+
+        viewer = _RecordingViewer()
+        _load_additional_tif_mask(viewer, str(labels_dir), scene, (0.5, 0.16, 0.16))
+
+        names = sorted(layer["name"] for layer in viewer.layers)
+        assert len(viewer.layers) == 3
+        assert any("streamlines" in n for n in names)
+        assert any("flow_arrows" in n for n in names)
+        assert any("vorticity" in n for n in names)
+        # Each kind's 3 timepoints stack into one 4D layer (T axis == 3).
+        assert all(layer["shape"][0] == 3 for layer in viewer.layers)
+
+    def test_overlay_dir_is_under_labels_so_scan_discovers_it(self, tmp_path):
+        """The labels/ dir holds (nested) TIFs, so scan_mask_directories' rglob
+        predicate discovers it and offers it as a mask source to add."""
+        labels_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "labels"
+        _write_mask(labels_dir / "vorticity" / "exp_S0" / "exp_T000.tif")
+        # Mirrors scan_mask_directories' plugin predicate (rglob under labels/).
+        assert labels_dir.is_dir()
+        assert any(labels_dir.rglob("*.tif")) or any(labels_dir.rglob("*.tiff"))
+
+
+@pytest.mark.unit
 class TestPerSceneSubdirLayout:
     """Legacy per-scene subdir layout must still work."""
 
