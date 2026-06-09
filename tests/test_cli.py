@@ -19,6 +19,33 @@ class TestCLIBasics:
 
         assert BFS2CLI is not None
 
+
+@pytest.mark.unit
+class TestCoerceInputPath:
+    """_coerce_input_path keeps cloud URLs verbatim, wraps local paths in Path."""
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://allencell.s3.amazonaws.com/aics/x.ome.zarr",
+            "http://example.com/x.nd2",
+            "s3://bucket/key.ome.zarr",
+            "gs://bucket/obj.czi",
+        ],
+    )
+    def test_url_preserved_verbatim(self, url):
+        """A URL is returned unchanged — the `//` must not collapse to `/`."""
+        from bfs2.cli import _coerce_input_path
+
+        result = _coerce_input_path(url)
+        assert result == url
+        assert "://" in str(result)  # regression: Path(url) would mangle to ":/"
+
+    def test_local_path_wrapped(self):
+        from bfs2.cli import _coerce_input_path
+
+        assert _coerce_input_path("/data/x.nd2") == Path("/data/x.nd2")
+
     def test_cli_version(self, capsys):
         """Test version command output."""
         from bfs2.cli import BFS2CLI
