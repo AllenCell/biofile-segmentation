@@ -327,37 +327,196 @@ def _worker_thread_cublaslt_works() -> bool:
         return False
 
 
+def _apply_tensorrt(
+    model,
+    device_id: int,
+    slot: int,
+    *,
+    cache_dir: str | None,
+    model_name: str,
+    use_bfloat16: bool,
+    batch_size: int,
+    bsize: int,
+) -> bool:  # pragma: no cover - requires a GPU + tensorrt in the CP3 env
+    """Build/load an ONNX→TensorRT engine for the denoise net and swap it in.
+
+    Reuses the segmentation CPnet TRT path (``compile_model_trt``) — the
+    Cellpose 3 denoise net is the same CPnet → ``(y, style)`` architecture as
+    cpsam, just with a single input channel (``DenoiseModel(nchan=1)``). The
+    engine is cached as a ``.plan`` keyed by GPU arch + model + precision, so it
+    builds once (~2 min) and loads instantly on every subsequent run.
+
+    Returns True if ``model.net`` was replaced by a TRT engine, else False so
+    the caller can fall back to torch.compile / eager.
+    """
+    if not cache_dir:
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: --use_tensorrt set but no "
+            f"--trt_cache_dir provided; skipping TensorRT",
+            flush=True,
+        )
+        return False
+    try:
+        import sys
+        from pathlib import Path
+
+        # This runner is spawned as a bare script (python <repo>/bfs2/preprocessing/
+        # denoise_cp3_runner.py) in the CP3 env, so sys.path[0] is the runner's own
+        # directory and `import bfs2` fails. Add the repo root (three parents up:
+        # <repo>/bfs2/preprocessing/runner.py) so the shared TRT module resolves.
+        repo_root = str(Path(__file__).resolve().parents[2])
+        if repo_root not in sys.path:
+            sys.path.insert(0, repo_root)
+
+        from bfs2.segmentation.trt_compile import compile_model_trt
+    except Exception as exc:
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: TensorRT import failed ({exc}); "
+            f"install tensorrt in the CP3 env to enable. Falling back.",
+            flush=True,
+        )
+        return False
+
+    before = getattr(model, "net", None)
+    dev = device_id if device_id is not None and device_id >= 0 else 0
+    try:
+        compile_model_trt(
+            model,
+            cache_dir=Path(cache_dir),
+            device_id=dev,
+            use_bfloat16=use_bfloat16,
+            batch_size=batch_size,
+            bsize=bsize,
+            model_name=model_name,
+            in_channels=1,
+        )
+    except Exception as exc:
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: TensorRT build/load errored ({exc}); falling back",
+            flush=True,
+        )
+        return False
+
+    if getattr(model, "net", None) is not before:
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: TensorRT engine active for '{model_name}'",
+            flush=True,
+        )
+        return True
+    # compile_model_trt returns the model unchanged on any internal failure.
+    print(
+        f"[CP3 Runner] GPU {device_id} slot {slot}: TensorRT unavailable; falling back",
+        flush=True,
+    )
+    return False
+
+
+def _cast_bf16_outputs_to_fp32(output):
+    """Downcast any bfloat16 tensors in a net output to float32 (NumPy-safe).
+
+    Under ``torch.autocast(bfloat16)`` the denoise net emits bf16 tensors, but
+    Cellpose's ``_from_device`` immediately does ``.cpu().numpy()`` and NumPy
+    has no bfloat16 dtype (``TypeError: Got unsupported ScalarType BFloat16``).
+    Duck-typed on ``dtype``/``.float()`` so it stays unit-testable without torch.
+    """
+
+    def _cast(o):
+        if hasattr(o, "dtype") and str(getattr(o, "dtype", "")) == "torch.bfloat16":
+            return o.float()
+        return o
+
+    if isinstance(output, tuple):
+        return tuple(_cast(o) for o in output)
+    if isinstance(output, list):
+        return [_cast(o) for o in output]
+    return _cast(output)
+
+
+def _register_bf16_output_cast(net, device_id: int, slot: int) -> None:
+    """Register a forward hook that casts the net's bf16 outputs back to fp32.
+
+    A forward hook's return value replaces the module output, so Cellpose's
+    downstream ``.cpu().numpy()`` sees fp32. Keeps ``model.net`` identity (and
+    the ``.device``/``.dtype`` attributes Cellpose reads) intact.
+    """
+    try:
+
+        def _hook(_module, _inputs, output):
+            return _cast_bf16_outputs_to_fp32(output)
+
+        net.register_forward_hook(_hook)
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: bf16 output→fp32 cast hook registered",
+            flush=True,
+        )
+    except Exception as exc:
+        print(
+            f"[CP3 Runner] GPU {device_id} slot {slot}: failed to register bf16 cast hook: {exc}",
+            flush=True,
+        )
+
+
 def _apply_inference_optimizations(
     model,
     compile_model: bool,
     device_id: int,
     slot: int,
+    *,
+    use_tensorrt: bool = False,
+    trt_cache_dir: str | None = None,
+    model_name: str = "denoise_cyto3",
+    use_bfloat16: bool = False,
+    trt_batch_size: int = 8,
+    trt_bsize: int = 224,
 ) -> None:
-    """Apply ``torch.compile`` to a freshly-loaded Cellpose 3 DenoiseModel.
+    """Optimize a freshly-loaded Cellpose 3 DenoiseModel for inference.
 
-    bf16 is handled at eval time via ``torch.autocast`` instead of a weight
-    cast — Cellpose 3 may force fp32 input internally, which would mismatch
-    bf16 weights. autocast keeps the network in its native dtype and lets
-    PyTorch downcast matmul/conv inputs at call time.
+    TensorRT takes priority when enabled (AOT engine, no Triton dependency);
+    torch.compile is the fallback. bf16 is handled at eval time via
+    ``torch.autocast`` instead of a weight cast — Cellpose 3 may force fp32
+    input internally, which would mismatch bf16 weights. autocast keeps the
+    network in its native dtype and lets PyTorch downcast matmul/conv inputs
+    at call time.
     """
-    if not compile_model:
-        return
     net = getattr(model, "net", None)
     if net is None:
         print(
-            f"[CP3 Runner] GPU {device_id} slot {slot}: model has no .net attribute; skipping compile",
+            f"[CP3 Runner] GPU {device_id} slot {slot}: model has no .net attribute; skipping optimization",
             flush=True,
         )
         return
-    try:
+
+    if use_tensorrt and _apply_tensorrt(
+        model,
+        device_id,
+        slot,
+        cache_dir=trt_cache_dir,
+        model_name=model_name,
+        use_bfloat16=use_bfloat16,
+        batch_size=trt_batch_size,
+        bsize=trt_bsize,
+    ):
+        # TRT engine emits fp32 I/O regardless of internal precision, so no
+        # bf16→fp32 cast is needed on this path.
+        return
+
+    # Under autocast(bf16) the net outputs bf16 tensors; Cellpose then calls
+    # .cpu().numpy() on them, which NumPy rejects. Cast outputs back to fp32 via
+    # a forward hook. Applies to both eager and torch.compile paths below.
+    if use_bfloat16:
+        _register_bf16_output_cast(model.net, device_id, slot)
+
+    if not compile_model:
+        return
+    try:  # pragma: no cover - torch.compile path needs torch (absent in CI unit env)
         import torch
 
-        model.net = torch.compile(net, mode="max-autotune")
+        model.net = torch.compile(model.net, mode="max-autotune")
         print(
             f"[CP3 Runner] GPU {device_id} slot {slot}: torch.compile(mode='max-autotune') applied",
             flush=True,
         )
-    except Exception as exc:
+    except Exception as exc:  # pragma: no cover
         print(
             f"[CP3 Runner] GPU {device_id} slot {slot}: torch.compile failed: {exc}",
             flush=True,
@@ -1099,11 +1258,44 @@ def main():
         default=False,
         help="Wrap model.net with torch.compile(mode='max-autotune'). Pays ~30-60s warmup per slot.",
     )
+    ap.add_argument(
+        "--use_tensorrt",
+        action="store_true",
+        default=False,
+        help="Build/load an ONNX→TensorRT engine for the denoise net (takes priority over "
+        "--compile_model). Engine is cached as a .plan and reused on subsequent runs.",
+    )
+    ap.add_argument(
+        "--trt_cache_dir",
+        type=str,
+        default=None,
+        help="Directory for cached TensorRT .plan engines (required when --use_tensorrt is set).",
+    )
+    ap.add_argument(
+        "--trt_batch_size",
+        type=int,
+        default=8,
+        help="Max batch size for the denoise TRT engine (dynamic range [1, N]). Matches Cellpose 3 tile batching.",
+    )
+    ap.add_argument(
+        "--trt_bsize",
+        type=int,
+        default=224,
+        help="Tile size (spatial H=W) for the denoise TRT engine. Cellpose 3 denoise tiles to 224.",
+    )
     args = ap.parse_args()
 
     # Validate: either --manifest or both --raw and --out must be provided
     if not args.manifest and (not args.raw or not args.out):
         ap.error("Either --manifest or both --raw and --out are required")
+
+    # Fail fast on invalid TRT sizing so users get a clear message instead of an
+    # opaque torch.randn / TensorRT error deep in engine construction.
+    if args.use_tensorrt:  # pragma: no cover - CLI main(), not unit-tested
+        if args.trt_batch_size < 1:
+            ap.error(f"--trt_batch_size must be >= 1; got {args.trt_batch_size}")
+        if args.trt_bsize < 1:
+            ap.error(f"--trt_bsize must be >= 1; got {args.trt_bsize}")
 
     # Import torch and prime CUDA BEFORE importing bioio / cellpose. On
     # Blackwell + torch 2.12, importing cellpose before torch is initialized
@@ -1683,7 +1875,18 @@ def main():
                 model.device = explicit_device
                 if hasattr(model, "net") and model.net is not None:
                     model.net = model.net.to(explicit_device)
-                    _apply_inference_optimizations(model, args.compile_model, dev_id, slot)
+                    _apply_inference_optimizations(
+                        model,
+                        args.compile_model,
+                        dev_id,
+                        slot,
+                        use_tensorrt=args.use_tensorrt,
+                        trt_cache_dir=args.trt_cache_dir,
+                        model_name=args.denoise_model,
+                        use_bfloat16=args.use_bfloat16,
+                        trt_batch_size=args.trt_batch_size,
+                        trt_bsize=args.trt_bsize,
+                    )
                 gpu_models.append((dev_id, model))
             print(
                 f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) loaded on GPU {dev_id} (device={explicit_device})",
@@ -1711,7 +1914,18 @@ def main():
                     else:
                         raise
             assert model is not None, "Model failed to load after 3 attempts"
-            _apply_inference_optimizations(model, args.compile_model, -1, _slot)
+            _apply_inference_optimizations(
+                model,
+                args.compile_model,
+                -1,
+                _slot,
+                use_tensorrt=args.use_tensorrt,
+                trt_cache_dir=args.trt_cache_dir,
+                model_name=args.denoise_model,
+                use_bfloat16=args.use_bfloat16,
+                trt_batch_size=args.trt_batch_size,
+                trt_bsize=args.trt_bsize,
+            )
             gpu_models.append((-1, model))
         print(
             f"[CP3 Runner] {slots_per_device} {args.denoise_model} model(s) initialized on default GPU",

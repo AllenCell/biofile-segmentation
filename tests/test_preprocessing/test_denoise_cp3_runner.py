@@ -8,6 +8,199 @@ import pytest
 from bfs2.preprocessing import denoise_cp3_runner as runner
 
 
+class _FakeNet:
+    pass
+
+
+class _FakeModel:
+    def __init__(self):
+        self.net = _FakeNet()
+
+
+class _FakeBf16Tensor:
+    """Duck-typed stand-in for a torch bf16 tensor (no torch needed)."""
+
+    dtype = "torch.bfloat16"
+
+    def __init__(self):
+        self.floated = False
+
+    def float(self):
+        self.floated = True
+        return _FakeFp32Tensor()
+
+
+class _FakeFp32Tensor:
+    dtype = "torch.float32"
+
+
+@pytest.mark.unit
+def test_cast_bf16_outputs_handles_tuple():
+    """A (y, style) tuple with bf16 entries is downcast; non-bf16 entries pass through."""
+    y, style = _FakeBf16Tensor(), _FakeFp32Tensor()
+    out = runner._cast_bf16_outputs_to_fp32((y, style))
+    assert isinstance(out, tuple)
+    assert isinstance(out[0], _FakeFp32Tensor)  # bf16 → fp32
+    assert out[1] is style  # already fp32, untouched
+    assert y.floated is True
+
+
+@pytest.mark.unit
+def test_cast_bf16_outputs_handles_single_tensor():
+    """A bare bf16 tensor output is downcast to fp32."""
+    out = runner._cast_bf16_outputs_to_fp32(_FakeBf16Tensor())
+    assert isinstance(out, _FakeFp32Tensor)
+
+
+@pytest.mark.unit
+def test_cast_bf16_outputs_passthrough_non_tensor():
+    """Non-tensor / non-bf16 outputs are returned unchanged."""
+    assert runner._cast_bf16_outputs_to_fp32(None) is None
+    sentinel = object()
+    assert runner._cast_bf16_outputs_to_fp32(sentinel) is sentinel
+
+
+@pytest.mark.unit
+def test_bf16_cast_hook_registered_when_bfloat16_enabled():
+    """Eager bf16 path registers a forward hook so net outputs are cast to fp32."""
+
+    class _NetWithHooks:
+        def __init__(self):
+            self.hooks = []
+
+        def register_forward_hook(self, fn):
+            self.hooks.append(fn)
+
+    class _Model:
+        def __init__(self):
+            self.net = _NetWithHooks()
+
+    model = _Model()
+    runner._apply_inference_optimizations(model, compile_model=False, device_id=0, slot=0, use_bfloat16=True)
+    assert len(model.net.hooks) == 1
+    # The registered hook downcasts bf16 outputs.
+    hook = model.net.hooks[0]
+    casted = hook(model.net, (None,), (_FakeBf16Tensor(),))
+    assert isinstance(casted[0], _FakeFp32Tensor)
+
+
+@pytest.mark.unit
+def test_no_bf16_hook_when_disabled():
+    """Without bfloat16 there is no output-cast hook."""
+
+    class _NetWithHooks:
+        def __init__(self):
+            self.hooks = []
+
+        def register_forward_hook(self, fn):
+            self.hooks.append(fn)
+
+    class _Model:
+        def __init__(self):
+            self.net = _NetWithHooks()
+
+    model = _Model()
+    runner._apply_inference_optimizations(model, compile_model=False, device_id=0, slot=0, use_bfloat16=False)
+    assert model.net.hooks == []
+
+
+@pytest.mark.unit
+def test_tensorrt_failure_falls_back_to_torch_compile_when_compile_enabled(monkeypatch):
+    """If TRT declines but compile_model=True, torch.compile runs as the fallback."""
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(runner, "_apply_tensorrt", lambda *a, **k: False)
+
+    compile_called = {"called": False}
+
+    def _fake_compile(net, *args, **kwargs):
+        compile_called["called"] = True
+        return net
+
+    monkeypatch.setattr(torch, "compile", _fake_compile)
+
+    model = _FakeModel()
+    runner._apply_inference_optimizations(model, compile_model=True, device_id=0, slot=0, use_tensorrt=True)
+    assert compile_called["called"] is True
+
+
+@pytest.mark.unit
+def test_plan_filename_encodes_channels_for_denoise():
+    """1-channel denoise engines get a distinct cache key; 3-channel cpsam is unchanged."""
+    pytest.importorskip("torch")
+    from bfs2.segmentation.trt_compile import _plan_filename
+
+    # Default (cpsam, 3ch) keeps its historical filename — no cache invalidation.
+    assert _plan_filename(64, 256, True) == "cpsam_b64_256x256_bf16.plan"
+    # Denoise (1ch) is disambiguated so it cannot collide with a 3ch engine.
+    assert _plan_filename(8, 224, True, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_bf16.plan"
+    assert _plan_filename(8, 224, False, "denoise_cyto3", 1) == "denoise_cyto3_c1_b8_224x224_fp16.plan"
+
+
+@pytest.mark.unit
+def test_apply_tensorrt_returns_false_without_cache_dir():
+    """TensorRT cannot run without a cache dir, so it must decline (return False)."""
+    model = _FakeModel()
+    original_net = model.net
+    ok = runner._apply_tensorrt(
+        model,
+        device_id=0,
+        slot=0,
+        cache_dir=None,
+        model_name="denoise_cyto3",
+        use_bfloat16=False,
+        batch_size=8,
+        bsize=224,
+    )
+    assert ok is False
+    assert model.net is original_net  # net untouched
+
+
+@pytest.mark.unit
+def test_tensorrt_priority_short_circuits_torch_compile(monkeypatch):
+    """When TensorRT succeeds, torch.compile must not run even if compile_model=True."""
+    # Fake a successful TRT swap; it returns True without importing torch.
+    monkeypatch.setattr(runner, "_apply_tensorrt", lambda *a, **k: True)
+
+    model = _FakeModel()
+    sentinel_net = model.net
+    runner._apply_inference_optimizations(
+        model,
+        compile_model=True,
+        device_id=0,
+        slot=0,
+        use_tensorrt=True,
+    )
+    # TRT path returned early; net was not replaced by torch.compile.
+    assert model.net is sentinel_net
+
+
+@pytest.mark.unit
+def test_tensorrt_failure_falls_through_to_eager_when_compile_disabled(monkeypatch):
+    """If TRT declines and compile_model=False, the model is left eager (no torch import)."""
+    monkeypatch.setattr(runner, "_apply_tensorrt", lambda *a, **k: False)
+
+    model = _FakeModel()
+    original_net = model.net
+    runner._apply_inference_optimizations(
+        model,
+        compile_model=False,
+        device_id=0,
+        slot=0,
+        use_tensorrt=True,
+    )
+    assert model.net is original_net
+
+
+@pytest.mark.unit
+def test_optimizations_noop_when_model_has_no_net():
+    """A model without a .net attribute is handled gracefully (no crash)."""
+
+    class _NoNet:
+        net = None
+
+    runner._apply_inference_optimizations(_NoNet(), compile_model=True, device_id=0, slot=0)
+
+
 @pytest.mark.unit
 def test_pipelined_saver_enforces_max_pending(monkeypatch):
     """Saver should block submitters when pending writes reach the cap."""
