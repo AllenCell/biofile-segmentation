@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.22.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.22.0...v2.22.1) (2026-06-09)
+
+
+### Documentation
+
+* **beaker:** add full-image tester quick-start (public EMT example) + normalize image tags ([c61b25e](https://github.com/AllenCell/biofile-segmentation/commit/c61b25e106bf3d56fc5e8e1e51c96b20894b28ac))
+
+
+### CI/CD
+
+* **docs:** remove dead PDF step referencing nonexistent build_docs.py ([deec55e](https://github.com/AllenCell/biofile-segmentation/commit/deec55ec60208ae09ce5e792aa87ff15963e44d5))
+
 ## [2.22.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.21.0...v2.22.0) (2026-06-09)
 
 
