@@ -65,7 +65,12 @@ def discover_required_params(source: str | None = None) -> dict[str, dict[str, b
                 continue
             key = rm.group(1)
             line_indent = len(line) - len(line.lstrip())
-            unconditional = line_indent <= body_indent
+            # A require_param used as a fallback — e.g.
+            #   x = optional_param("a") or require_param("b")
+            # — is only needed when the alternative is unset, so it's conditional
+            # even at base indent. Detect an ` or ` before the call on the line.
+            is_fallback = " or " in line[: rm.start()]
+            unconditional = line_indent <= body_indent and not is_fallback
             # Keep the strongest classification if a key appears multiple times.
             out[stage][key] = out[stage].get(key, False) or unconditional
     return out
