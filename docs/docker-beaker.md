@@ -613,28 +613,73 @@ the spec.** So there are two ways to run a private image:
 Beaker can always access images stored in Beaker itself, so this needs **no
 registry credential, pull secret, or SSO**. Use this when the image is
 private and an org policy blocks both public release and `internal`
-visibility (the AllenCell case).
+visibility (the AllenCell case). End to end:
+
+**1. Prerequisites.** A host with **Docker** (not just podman) and the
+**Beaker CLI**, authenticated:
 
 ```bash
-# On a host with docker + the beaker CLI (this repo's dev box is podman-only,
-# so transfer the image there first):
-#   docker pull ghcr.io/allencell/bfs2-gpu-full:v2          # if you have ghcr read, OR
-#   podman save ghcr.io/allencell/bfs2-gpu-full:v2 -o img.tar && scp img.tar <host>:
-#   docker load -i img.tar                                  # on the docker host
-
-# Upload it into Beaker (one-time per image build):
-beaker image create bfs2-gpu-full:v2 --name bfs2-gpu-full-v2 --workspace ai2/<ws>
+beaker account whoami        # confirms login; otherwise run: beaker configure
 ```
 
-Then reference the Beaker image with `--beaker-image` (emits
-`image: {beaker: …}`, overrides `--docker-image`):
+This repo's dev box is podman-only, so steps 2–3 run on a Docker host.
+
+**2. Get the image onto that host's Docker daemon** — either pull it (needs
+ghcr read on the private package) or transfer it from the podman box:
 
 ```bash
-bfs beaker spec ai2/config ai2/config \
+# Option 1: pull directly (read:packages token, SSO-authorized for the org)
+echo "$GHCR_TOKEN" | docker login ghcr.io -u <user> --password-stdin
+docker pull ghcr.io/allencell/bfs2-gpu-full:v2
+
+# Option 2: export from the podman box, copy over, load on the Docker host
+podman save ghcr.io/allencell/bfs2-gpu-full:v2 -o bfs2-full-v2.tar
+scp bfs2-full-v2.tar <docker-host>:                 # then, on the Docker host:
+docker load -i bfs2-full-v2.tar                     # -> ghcr.io/allencell/bfs2-gpu-full:v2
+```
+
+**3. Upload it into Beaker** (one-time per image build). The first argument is
+the local Docker image as Docker sees it; upload it into the **same
+workspace** you'll run in (or one the cluster can read):
+
+```bash
+beaker image create ghcr.io/allencell/bfs2-gpu-full:v2 \
+  --name bfs2-gpu-full-v2 \
+  --workspace ai2/<ws>
+```
+
+The ~18 GB upload takes a while. (Run `beaker image create --help` to confirm
+flag names for your CLI version.)
+
+**4. Note the Beaker image reference.** The create output prints the image's
+full name `<username>/bfs2-gpu-full-v2` and an ID; list them anytime with
+`beaker image list`. Use either form in the spec.
+
+**5. Generate the spec** with `--beaker-image` (emits `image: {beaker: …}`,
+overrides `--docker-image`):
+
+```bash
+bfs beaker spec ai2/<config> ai2/<config> \
   --beaker-image <username>/bfs2-gpu-full-v2 \
   --cluster ai2/jupiter-cirrascale-2 --gpu-count 8 --gpu-type h100 \
-  --input-data <dataset> --input-mount /data
+  --input-data <dataset> --input-mount /data \
+  --stages preprocess,segment,features,track \
+  --output beaker-spec.yaml
 ```
+
+**6. Submit and monitor:**
+
+```bash
+beaker experiment create beaker-spec.yaml --workspace ai2/<ws>
+# or: bfs beaker submit beaker-spec.yaml --workspace ai2/<ws>
+bfs beaker status <experiment-id>
+beaker experiment logs <experiment-id> --follow
+```
+
+**Re-uploading after a rebuild.** Beaker images are immutable, so when you
+build a new `bfs2-gpu-full:vN`, repeat steps 2–3 with a **bumped** `--name`
+(e.g. `bfs2-gpu-full-v3`) and point `--beaker-image` at the new name rather
+than overwriting.
 
 #### Option B — Pull a private external image (needs a registry pull secret)
 
