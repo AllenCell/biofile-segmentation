@@ -133,6 +133,21 @@ def _resolve_choice(
     return default, None
 
 
+def _model_or_builtin(model: str, channel_label: str) -> str:
+    """Return ``model`` if non-empty, else the built-in ``"cpsam"`` fallback.
+
+    Issue #238: an empty ``seg_model_nuc`` / ``seg_model_cyto`` means
+    "use the built-in default", matching the batch wrappers
+    (``run_segmentation_batch``, ``segment_batch_from_csv``) and the CSV /
+    ``_default_params`` docs. Falls back to the Cellpose 4 default ``"cpsam"``.
+    """
+    model = str(model).strip()
+    if model:
+        return model
+    logger.warning(f"seg_model_{channel_label} empty/whitespace; falling back to built-in cpsam")
+    return "cpsam"
+
+
 def _extract_model_name(model_path_or_type: str) -> str:
     """Extract model name for TRT engine cache key.
 
@@ -2302,10 +2317,11 @@ def run_segmentation(
                 raise
 
     # 4. Load Cellpose models
-    if run_nuclei and not nuclei_model:
-        raise ValueError("nuclei_model path required for nuclei segmentation")
-    if run_cyto and not cyto_model:
-        raise ValueError("cyto_model path required for cytoplasm segmentation")
+    # Issue #238: empty seg_model_nuc/seg_model_cyto means "use built-in".
+    if run_nuclei:
+        nuclei_model = _model_or_builtin(nuclei_model, "nuc")
+    if run_cyto:
+        cyto_model = _model_or_builtin(cyto_model, "cyto")
 
     # Import cellpose here to avoid issues if not installed
     try:

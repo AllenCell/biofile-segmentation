@@ -1090,7 +1090,7 @@ DEFAULT_PARAMS = [
         "Parameter": "seg_model_nuc",
         "Value": "",
         "Stage": "segment",
-        "Description": "Absolute path to Cellpose nuclei weights file (empty = built-in 'nuclei')",
+        "Description": "Absolute path to Cellpose nuclei weights file (empty = built-in 'cpsam')",
     },
     {
         "Parameter": "seg_nuclei_method",

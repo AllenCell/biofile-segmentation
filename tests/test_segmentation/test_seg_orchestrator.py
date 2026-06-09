@@ -10,9 +10,32 @@ import numpy as np
 import pytest
 
 from bfs2.segmentation.orchestrator import (
+    _model_or_builtin,
+    _resolve_model_path,
     _resolve_optional_positive_float,
     harmonize_nuclei_cell_masks_fast,
 )
+
+
+@pytest.mark.unit
+class TestModelOrBuiltinFallback:
+    """Issue #238: empty seg model falls back to built-in cpsam, not a raise."""
+
+    def test_model_or_builtin_empty_resolves_to_cpsam(self):
+        """Empty model string falls back to the built-in 'cpsam'."""
+        assert _model_or_builtin("", "nuc") == "cpsam"
+        assert _model_or_builtin("", "cyto") == "cpsam"
+
+    def test_model_or_builtin_keeps_explicit_value(self):
+        """A user-supplied model path/name is returned unchanged."""
+        assert _model_or_builtin("/models/custom_nuclei.pt", "nuc") == ("/models/custom_nuclei.pt")
+        assert _model_or_builtin("nuclei", "cyto") == "nuclei"
+
+    def test_cpsam_fallback_is_treated_as_builtin_by_resolver(self):
+        """The fallback value resolves as a built-in (not a custom path)."""
+        resolved, is_custom = _resolve_model_path(_model_or_builtin("", "nuc"))
+        assert resolved == "cpsam"
+        assert is_custom is False
 
 
 @pytest.mark.unit
