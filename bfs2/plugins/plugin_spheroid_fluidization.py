@@ -138,6 +138,26 @@ def _select_gpu_device(gpu_devices: str, on_gpu: bool) -> int | None:
     return int(devices[i % len(devices)])
 
 
+def _free_gpu_pools(backend_label: str) -> None:
+    """Return CuPy's pooled device + pinned memory to the driver after a run.
+
+    CuPy caches every freed allocation in its memory pool, so without this the
+    GPU stays pinned at the run's high-water mark even after all arrays are gone
+    (the user sees the device stuck at max in ``nvidia-smi``). Mirrors the
+    cleanup the segmentation / features pipelines already do. No-op on the numpy
+    backend or when CuPy is unavailable.
+    """
+    if backend_label != "cupy":
+        return
+    try:
+        import cupy as cp  # pragma: no cover - GPU-only path
+
+        cp.get_default_memory_pool().free_all_blocks()  # pragma: no cover - GPU-only path
+        cp.get_default_pinned_memory_pool().free_all_blocks()  # pragma: no cover - GPU-only path
+    except Exception as exc:  # pragma: no cover - GPU-only path
+        logger.debug("CuPy memory-pool cleanup skipped: %s", exc)
+
+
 class SpheroidFluidizationPlugin(BFS2Plugin):
     """Quantify tissue fluidization in 3D spheroid timelapse data.
 
@@ -513,6 +533,47 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                     "striking but slower (~2-3 s per frame). Off by default."
                 ),
             ),
+            PluginWidget(
+                key="streamline_density",
+                label="Streamline density",
+                widget_type="slider",
+                default=1.4,
+                min_value=0.5,
+                max_value=4.0,
+                step=0.1,
+                help=(
+                    "How many streamlines to seed in the GIF/MP4 and the 3D "
+                    "overlay TIFs. Higher = more, denser streamlines."
+                ),
+            ),
+            PluginWidget(
+                key="arrow_stride",
+                label="Vector arrow stride",
+                widget_type="number_input",
+                default=1,
+                min_value=1,
+                max_value=8,
+                step=1,
+                help=(
+                    "Subsampling stride for the tangent-flow arrows on the 3D "
+                    "sphere and arrow overlay TIFs. 1 = an arrow at every grid "
+                    "point (most arrows); higher = fewer, sparser arrows."
+                ),
+            ),
+            PluginWidget(
+                key="export_overlay_tifs",
+                label="Export 3D overlay TIFs (streamlines / arrows / vorticity)",
+                widget_type="checkbox",
+                default=False,
+                help=(
+                    "Rasterise the tangent flow onto the fitted shell in the "
+                    "segmentation mask's voxel grid and write per-timepoint 3D "
+                    "label TIFs under plugin_output/spheroid_fluidization/labels/"
+                    "{streamlines,flow_arrows,vorticity}/<scene>/. These load in "
+                    "the Visualize tab and overlay with the track masks (curl "
+                    "labels highlight vortices). Requires nuclei or cell masks."
+                ),
+            ),
         ]
 
     def get_widgets_for_render(self, project_root: Path | None = None) -> list[PluginWidget]:
@@ -699,6 +760,9 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         render_streamline_gif = bool(params.get("render_streamline_gif", True))
         render_streamline_mp4 = bool(params.get("render_streamline_mp4", False))
         render_streamline_3d = bool(params.get("render_streamline_3d", False))
+        streamline_density = float(params.get("streamline_density", 1.4))
+        arrow_stride = max(1, int(params.get("arrow_stride", 1)))
+        export_overlay_tifs = bool(params.get("export_overlay_tifs", False))
 
         layout = self.output_layout(project_root)
         layout.ensure("tables", "metadata")
@@ -712,6 +776,7 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
 
             device_ctx = nullcontext()
 
+        analysis_error: str | None = None
         try:
             with device_ctx:
                 results = _run_fluidization_analysis(
@@ -738,7 +803,14 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                 )
         except Exception as exc:
             logger.exception("Fluidization analysis failed")
-            return PluginResult(success=False, error_message=str(exc))
+            analysis_error = str(exc)
+
+        # Free pools outside the except so the exception traceback (which pins
+        # the analysis frames' GPU arrays) is gone first and free_all_blocks()
+        # can actually reclaim them.
+        if analysis_error is not None:
+            _free_gpu_pools(backend_label)
+            return PluginResult(success=False, error_message=analysis_error)
 
         output_paths: dict[str, Path] = {
             "tracks_csv": results["tracks_csv_path"],
@@ -760,8 +832,33 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                     "mp4": render_streamline_mp4,
                     "sphere3d": render_streamline_3d,
                 },
+                density=streamline_density,
+                arrow_stride=arrow_stride,
             )
             output_paths.update(fig_paths)
+
+        # 3D overlay TIFs (streamlines / arrows / vorticity) for the Visualize tab.
+        if export_overlay_tifs:
+            try:
+                overlay_paths = _export_overlay_tifs_from_results(
+                    results,
+                    layout,
+                    tracks_path=tracks_path,
+                    nuclei_template=nuclei_template,
+                    cells_template=cells_template,
+                    voxel_zyx=voxel_zyx,
+                    density=streamline_density,
+                    arrow_stride=arrow_stride,
+                )
+                output_paths.update(overlay_paths)
+                if not overlay_paths:
+                    summary_overlay_note = (
+                        "Overlay TIFs requested but not written (need spherical metrics + "
+                        "nuclei/cell masks for the volume shape)."
+                    )
+                    logger.warning(summary_overlay_note)
+            except Exception as exc:
+                logger.warning("Overlay TIF export failed: %s", exc)
 
         layout.ensure("plots")
         layout.ensure("tables")
@@ -777,6 +874,12 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         summary["figures_generated"] = len(output_paths) - 2
         summary["output_dir"] = str(layout.root)
         summary["backend"] = backend_label
+
+        # Drop references to any GPU-resident result arrays, then hand CuPy's
+        # pooled memory back to the driver so the device doesn't stay pinned at
+        # its high-water mark after the run.
+        del results
+        _free_gpu_pools(backend_label)
 
         return PluginResult(
             success=True,
@@ -1858,6 +1961,45 @@ def _cell_shape_metrics_from_labels(
     return pd.DataFrame(results)
 
 
+def _count_positive_labels(lbl: np.ndarray) -> int:
+    """Number of distinct positive labels in a segmentation mask.
+
+    Background (0) is ignored, so this counts the segmented nuclei/cells in a
+    single timepoint's label image.
+    """
+    labs = np.unique(np.asarray(lbl))
+    return int((labs > 0).sum())
+
+
+def _nuclei_volume_per_time(df: pd.DataFrame) -> list[dict[str, float]]:
+    """Per-timepoint nucleus-volume summary from the tracked-cell table.
+
+    Uses the ``volume_um3`` column (nucleus voxel count x voxel volume) to
+    report mean / median nucleus volume and the cell count at each timepoint.
+    A dip in mean volume mid-timelapse (e.g. G1 enrichment or mechanical
+    compression) can explain a tracked-count dip: smaller / dimmer nuclei are
+    more easily merged or missed by segmentation while the true cell number
+    and the shell radius keep growing.
+
+    Returns an empty list if ``volume_um3`` / ``timepoint`` are unavailable.
+    """
+    if df is None or len(df) == 0 or "volume_um3" not in df.columns or "timepoint" not in df.columns:
+        return []
+    out: list[dict[str, float]] = []
+    for t, g in df.groupby("timepoint"):
+        vals = pd.to_numeric(g["volume_um3"], errors="coerce").to_numpy(dtype=float)
+        vals = vals[np.isfinite(vals) & (vals > 0)]
+        out.append(
+            {
+                "timepoint": int(t),
+                "mean_volume_um3": float(np.mean(vals)) if vals.size else float("nan"),
+                "median_volume_um3": float(np.median(vals)) if vals.size else float("nan"),
+                "n_cells": int(vals.size),
+            }
+        )
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Main analysis pipeline
 # ---------------------------------------------------------------------------
@@ -1928,6 +2070,12 @@ def _run_fluidization_analysis(
     # ------------------------------------------------------------------
     sphere_per_time: list[dict[str, Any]] = []
     distance_to_sphere = np.full(len(df), np.nan, dtype=float)
+    # Snapshot before the off-sphere outlier filter mutates ``df``. The volume
+    # and raw-vs-tracked diagnostics must use this population so they line up
+    # with ``sphere_per_time["n_cells"]`` and the raw mask label counts (both
+    # unfiltered); using the filtered table would manufacture the very dip /
+    # gap these plots are meant to diagnose when ``max_off_sphere_um > 0``.
+    df_before_off_sphere_filter = df.copy()
     if fit_sphere_flag:
         for t, g in df.groupby("timepoint"):
             pts = g[["z", "y", "x"]].to_numpy()
@@ -1984,6 +2132,13 @@ def _run_fluidization_analysis(
             sphere_df["surface_density"] = sphere_df["n_cells"] / (4.0 * np.pi * sphere_df["radius"] ** 2)
             sphere_df["volume_density"] = sphere_df["n_cells"] / (4.0 / 3.0 * np.pi * sphere_df["radius"] ** 3)
         _safe_to_csv(sphere_df, tables_dir / "sphere_fit_per_time.csv", index=False)
+
+    # Per-timepoint nucleus volume (tests whether nuclei shrink mid-timelapse,
+    # which can drive a tracked-count dip via under-segmentation). Computed on
+    # the pre-outlier-filter df so it lines up with the sphere n_cells.
+    nuclei_volume_per_time = _nuclei_volume_per_time(df_before_off_sphere_filter)
+    if nuclei_volume_per_time:
+        _safe_to_csv(pd.DataFrame(nuclei_volume_per_time), tables_dir / "nuclei_volume_per_time.csv", index=False)
 
     # ------------------------------------------------------------------
     # Drift removal mode
@@ -2190,6 +2345,9 @@ def _run_fluidization_analysis(
         columns=["label", "volume", "surface_area", "shape_index", "aspect_ratio", "timepoint"]
     )
     nematic_S_per_time: list[tuple[int, float]] = []
+    # (Z, Y, X) shape of the segmentation masks, captured from whichever masks
+    # we read so 3D overlay TIFs can be rasterised into the same voxel grid.
+    mask_shape: tuple[int, int, int] | None = None
     do_shape = "shape" in metric_families and bool(cells_dir) and bool(cells_template)
     if do_shape:
         try:
@@ -2207,6 +2365,8 @@ def _run_fluidization_analysis(
                     lbl = imread(fpath)
                     if lbl.ndim > 3:
                         lbl = lbl[..., 0]
+                    if mask_shape is None and lbl.ndim == 3:
+                        mask_shape = tuple(int(v) for v in lbl.shape)  # type: ignore[assignment]
                     dfshape = _cell_shape_metrics_from_labels(lbl, voxel_zyx)
                     # Aspect ratio + long-axis vector per cell.
                     axes = []
@@ -2224,6 +2384,49 @@ def _run_fluidization_analysis(
                             nematic_S_per_time.append((int(t), S))
             if len(shape_metrics) > 0:
                 _safe_to_csv(shape_metrics, tables_dir / "cell_shape_metrics.csv", index=False)
+
+    # Raw (segmentation) vs tracked nucleus count per timepoint. The raw count
+    # comes from the nuclei label masks; the tracked count is the number of
+    # cells that survived into the analysis table. If both dip together the
+    # mid-timelapse count drop is a segmentation artefact (merges / misses,
+    # e.g. when nuclei shrink); if only the tracked count dips it is a tracking
+    # gap. Requires nuclei masks; skipped silently otherwise.
+    nuclei_count_raw_vs_tracked: list[dict[str, Any]] = []
+    if nuclei_dir and nuclei_template:
+        try:
+            from skimage.io import imread as _imread_nuclei
+        except ImportError:
+            _imread_nuclei = None
+        if _imread_nuclei is not None:
+            # Pre-off-sphere population so the tracked count aligns with the raw
+            # mask label count (also unfiltered).
+            tracked_by_t = {int(t): int(c) for t, c in df_before_off_sphere_filter.groupby("timepoint").size().items()}
+            for t in times:
+                try:
+                    name = nuclei_template.format(t=int(t))
+                except Exception:
+                    continue
+                fpath = os.path.join(nuclei_dir, name)
+                if not os.path.exists(fpath):
+                    continue
+                lbl = _imread_nuclei(fpath)
+                if lbl.ndim > 3:
+                    lbl = lbl[..., 0]
+                if mask_shape is None and lbl.ndim == 3:
+                    mask_shape = tuple(int(v) for v in lbl.shape)  # type: ignore[assignment]
+                nuclei_count_raw_vs_tracked.append(
+                    {
+                        "timepoint": int(t),
+                        "raw_label_count": _count_positive_labels(lbl),
+                        "tracked_count": int(tracked_by_t.get(int(t), 0)),
+                    }
+                )
+            if nuclei_count_raw_vs_tracked:
+                _safe_to_csv(
+                    pd.DataFrame(nuclei_count_raw_vs_tracked),
+                    tables_dir / "nuclei_count_raw_vs_tracked.csv",
+                    index=False,
+                )
 
     # Summary JSON.
     def _safe_float(v: Any) -> Any:
@@ -2752,6 +2955,9 @@ def _run_fluidization_analysis(
         "nematic_S_per_time": nematic_S_per_time,
         # NEW v3.1
         "sphere_per_time": sphere_per_time,
+        "nuclei_volume_per_time": nuclei_volume_per_time,
+        "nuclei_count_raw_vs_tracked": nuclei_count_raw_vs_tracked,
+        "mask_shape": mask_shape,
         "cumulative_translation": cumulative_translation,
         "drift_fraction": drift_fraction,
         "eccentricity": eccentricity,
@@ -2772,6 +2978,8 @@ def _generate_all_figures(
     dpi: int,
     output_dir: Path,
     video_options: dict[str, bool] | None = None,
+    density: float = 1.4,
+    arrow_stride: int = 1,
 ) -> dict[str, Path]:
     """Render every metric / diagnostic plot from the analysis result dict.
 
@@ -2968,25 +3176,72 @@ def _generate_all_figures(
         except Exception:
             pass
 
-    # Sphere radius vs N(t) overlay.
+    # Sphere radius vs N(t) overlay. Plot radius AND diameter (= 2*radius) on
+    # the left axis so the curve can be read directly against a known spheroid
+    # diameter without mentally doubling.
     if sphere_per_time:
         ts = [s["timepoint"] for s in sphere_per_time]
-        radii = [s["radius"] for s in sphere_per_time]
+        radii = np.asarray([s["radius"] for s in sphere_per_time], dtype=float)
         ns = [s["n_cells"] for s in sphere_per_time]
         fig, ax1 = plt.subplots()
         ax1.plot(ts, radii, marker="o", color="C0", label="radius")
+        ax1.plot(ts, 2.0 * radii, marker="^", linestyle="--", color="C0", alpha=0.7, label="diameter")
         ax1.set_xlabel("timepoint")
-        ax1.set_ylabel("sphere radius (um)", color="C0")
+        ax1.set_ylabel("sphere radius / diameter (um)", color="C0")
         ax1.tick_params(axis="y", labelcolor="C0")
+        ax1.legend(loc="upper left", fontsize=8)
         ax2 = ax1.twinx()
         ax2.plot(ts, ns, marker="s", color="C1", label="n cells")
         ax2.set_ylabel("n cells", color="C1")
         ax2.tick_params(axis="y", labelcolor="C1")
-        fig.suptitle("Sphere radius and cell count over time")
+        fig.suptitle("Sphere radius / diameter and cell count over time")
         p = output_dir / "sphere_radius_vs_N.png"
         _safe_savefig(fig, p, dpi=dpi, bbox_inches="tight")
         plt.close(fig)
         paths["sphere_radius_plot"] = p
+
+    # Nucleus volume over time (tests the "nuclei shrink mid-timelapse" idea).
+    nuclei_volume_per_time = results.get("nuclei_volume_per_time", [])
+    if nuclei_volume_per_time:
+        ts = [s["timepoint"] for s in nuclei_volume_per_time]
+        mean_v = [s["mean_volume_um3"] for s in nuclei_volume_per_time]
+        med_v = [s["median_volume_um3"] for s in nuclei_volume_per_time]
+        nv = [s["n_cells"] for s in nuclei_volume_per_time]
+        fig, ax1 = plt.subplots()
+        ax1.plot(ts, mean_v, marker="o", color="C0", label="mean volume")
+        ax1.plot(ts, med_v, marker="x", linestyle="--", color="C0", alpha=0.7, label="median volume")
+        ax1.set_xlabel("timepoint")
+        ax1.set_ylabel("nucleus volume (um^3)", color="C0")
+        ax1.tick_params(axis="y", labelcolor="C0")
+        ax1.legend(loc="upper left", fontsize=8)
+        ax2 = ax1.twinx()
+        ax2.plot(ts, nv, marker="s", color="C1", label="n cells")
+        ax2.set_ylabel("n cells", color="C1")
+        ax2.tick_params(axis="y", labelcolor="C1")
+        fig.suptitle("Nucleus volume and cell count over time")
+        p = output_dir / "nuclei_volume_over_time.png"
+        _safe_savefig(fig, p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["nuclei_volume_plot"] = p
+
+    # Raw (segmentation) vs tracked nucleus count -- segmentation vs tracking
+    # diagnosis for a mid-timelapse count dip.
+    raw_vs_tracked = results.get("nuclei_count_raw_vs_tracked", [])
+    if raw_vs_tracked:
+        ts = [s["timepoint"] for s in raw_vs_tracked]
+        raw = [s["raw_label_count"] for s in raw_vs_tracked]
+        trk = [s["tracked_count"] for s in raw_vs_tracked]
+        fig, ax = plt.subplots()
+        ax.plot(ts, raw, marker="o", color="C2", label="raw segmentation labels")
+        ax.plot(ts, trk, marker="s", color="C1", label="tracked cells")
+        ax.set_xlabel("timepoint")
+        ax.set_ylabel("nucleus count")
+        ax.legend(loc="best", fontsize=8)
+        ax.set_title("Raw vs tracked nucleus count over time")
+        p = output_dir / "cell_count_raw_vs_tracked.png"
+        _safe_savefig(fig, p, dpi=dpi, bbox_inches="tight")
+        plt.close(fig)
+        paths["raw_vs_tracked_plot"] = p
 
     # Cumulative matched-cell translation diagnostic.
     if cumulative_translation.size and len(times_sorted) == cumulative_translation.shape[0]:
@@ -3169,6 +3424,8 @@ def _generate_all_figures(
                 want_mp4=vopts.get("mp4", False),
                 want_sphere3d=vopts.get("sphere3d", False),
                 dpi=dpi,
+                density=density,
+                arrow_stride=arrow_stride,
             )
             paths.update(video_paths)
         except Exception as exc:
@@ -3232,6 +3489,335 @@ def _filled_flow_for_render(sff: dict[str, np.ndarray]) -> tuple[np.ndarray, np.
     return v_lon, v_lat, mag
 
 
+# ---------------------------------------------------------------------------
+# 3D overlay TIFs: tangent flow rasterised onto the shell in the mask's voxel
+# grid, so streamlines / arrows / vorticity can be loaded in the Visualize tab
+# and overlaid with the track masks.
+# ---------------------------------------------------------------------------
+
+
+def _shell_point_um(lat_deg: float, lon_deg: float, centre_zyx: np.ndarray, R: float) -> np.ndarray:
+    """3D (z, y, x) micrometer position of a (lat, lon) point on the fitted shell.
+
+    Matches the lat/lon convention in :func:`spherical_flow_field`
+    (lat from the z axis, lon = atan2(y, x)).
+    """
+    lat = np.radians(lat_deg)
+    lon = np.radians(lon_deg)
+    return np.array(
+        [
+            centre_zyx[0] + R * np.sin(lat),
+            centre_zyx[1] + R * np.cos(lat) * np.sin(lon),
+            centre_zyx[2] + R * np.cos(lat) * np.cos(lon),
+        ],
+        dtype=float,
+    )
+
+
+def _tangent_dir_zyx(lat_deg: float, lon_deg: float, v_lat: float, v_lon: float) -> np.ndarray:
+    """Unit 3D (z, y, x) tangent direction for tangent components (v_lat, v_lon)."""
+    lat = np.radians(lat_deg)
+    lon = np.radians(lon_deg)
+    e_lat = np.array([np.cos(lat), -np.sin(lat) * np.sin(lon), -np.sin(lat) * np.cos(lon)])
+    e_lon = np.array([0.0, np.cos(lon), -np.sin(lon)])
+    vec = v_lat * e_lat + v_lon * e_lon
+    n = float(np.linalg.norm(vec))
+    return vec / n if n > 0 else vec
+
+
+def _um_to_voxel(p_um: np.ndarray, voxel_zyx: tuple[float, float, float]) -> tuple[int, int, int]:
+    """Round a (z, y, x) micrometer point to integer voxel indices."""
+    return (
+        int(round(p_um[0] / voxel_zyx[0])),
+        int(round(p_um[1] / voxel_zyx[1])),
+        int(round(p_um[2] / voxel_zyx[2])),
+    )
+
+
+def _draw_segment_into(vol: np.ndarray, p0: tuple[int, int, int], p1: tuple[int, int, int], label: int) -> None:
+    """Draw a 3D line between two voxel points into ``vol``, clipped to bounds."""
+    from skimage.draw import line_nd
+
+    zz, yy, xx = line_nd(p0, p1, endpoint=True)
+    Z, Y, X = vol.shape
+    m = (zz >= 0) & (zz < Z) & (yy >= 0) & (yy < Y) & (xx >= 0) & (xx < X)
+    vol[zz[m], yy[m], xx[m]] = label
+
+
+def _rasterize_arrows_volume(
+    sff: dict[str, np.ndarray],
+    centre: np.ndarray,
+    R: float,
+    voxel_zyx: tuple[float, float, float],
+    shape: tuple[int, int, int],
+    stride: int = 1,
+    n_dir_bins: int = 12,
+) -> np.ndarray:
+    """Tangent-flow arrows on the shell as a (Z, Y, X) label volume.
+
+    Each arrow is a short 3D segment from a shell grid point along the local
+    tangent direction; its label encodes the flow direction (binned) so napari
+    colours arrows by orientation. Arrow length ~ 6% of the radius.
+    """
+    vol = np.zeros(shape, dtype=np.uint16)
+    lats = sff["lats"]
+    lons = sff["lons"]
+    v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]))
+    v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]))
+    mag = np.sqrt(v_lat**2 + v_lon**2)
+    vmax = max(float(mag.max()), 1e-12)
+    arrow_len = 0.06 * R
+    stride = max(1, int(stride))
+    for i in range(0, len(lats), stride):
+        for j in range(0, len(lons), stride):
+            if mag[i, j] <= 0.02 * vmax:
+                continue
+            lat = float(lats[i])
+            lon = float(lons[j])
+            p_um = _shell_point_um(lat, lon, centre, R)
+            d = _tangent_dir_zyx(lat, lon, float(v_lat[i, j]), float(v_lon[i, j]))
+            end_um = p_um + arrow_len * d
+            angle = np.arctan2(float(v_lat[i, j]), float(v_lon[i, j])) % (2 * np.pi)
+            label = 1 + int(angle / (2 * np.pi) * n_dir_bins) % n_dir_bins
+            _draw_segment_into(vol, _um_to_voxel(p_um, voxel_zyx), _um_to_voxel(end_um, voxel_zyx), label)
+    return vol
+
+
+def _rasterize_streamlines_volume(
+    sff: dict[str, np.ndarray],
+    centre: np.ndarray,
+    R: float,
+    voxel_zyx: tuple[float, float, float],
+    shape: tuple[int, int, int],
+    density: float = 1.4,
+) -> np.ndarray:
+    """Streamlines traced on the shell as a (Z, Y, X) label volume.
+
+    Reuses matplotlib's streamline integrator on the gap-filled (lon, lat)
+    field, then projects each path segment onto the 3D shell and draws it.
+    ``density`` controls how many streamlines are seeded.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    lats = sff["lats"]
+    lons = sff["lons"]
+    U, V, _ = _filled_flow_for_render(sff)
+    U = np.nan_to_num(U)
+    V = np.nan_to_num(V)
+    LON, LAT = np.meshgrid(lons, lats)
+    fig, ax = plt.subplots()
+    try:
+        sp = ax.streamplot(LON, LAT, U, V, density=density)
+        segments = sp.lines.get_segments()
+    except Exception:
+        segments = []
+    plt.close(fig)
+    vol = np.zeros(shape, dtype=np.uint16)
+    # Densify each (lon, lat) polyline and project every sample onto the shell,
+    # so streamlines hug the surface instead of chording through the interior.
+    for seg in segments:
+        pts = np.asarray(seg, dtype=float)
+        for k in range(len(pts) - 1):
+            lon0, lat0 = pts[k]
+            lon1, lat1 = pts[k + 1]
+            n = max(2, int(np.hypot(lon1 - lon0, lat1 - lat0) / 2.0) + 1)
+            for lon, lat in zip(np.linspace(lon0, lon1, n), np.linspace(lat0, lat1, n), strict=False):
+                z, y, x = _um_to_voxel(_shell_point_um(float(lat), float(lon), centre, R), voxel_zyx)
+                if 0 <= z < shape[0] and 0 <= y < shape[1] and 0 <= x < shape[2]:
+                    vol[z, y, x] = 1
+    return vol
+
+
+def _rasterize_vorticity_volume(
+    sff: dict[str, np.ndarray],
+    centre: np.ndarray,
+    R: float,
+    voxel_zyx: tuple[float, float, float],
+    shape: tuple[int, int, int],
+    supersample: int = 5,
+) -> np.ndarray:
+    """Surface curl (vorticity) painted on the shell as a (Z, Y, X) label volume.
+
+    Label 1 = counter-clockwise (positive curl) vortices, label 2 = clockwise
+    (negative curl); weak curl is left as background. The coarse lat/lon curl
+    field is supersampled so the shell is painted as a continuous surface.
+    """
+    from bfs2.plugins._fluidization_geometry import helmholtz_decompose_latlon
+
+    lats = sff["lats"]
+    lons = sff["lons"]
+    v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]))
+    v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]))
+    _, curl = helmholtz_decompose_latlon(v_lat, v_lon, lats, lons, R)
+    cmax = max(float(np.nanmax(np.abs(curl))), 1e-12)
+    vol = np.zeros(shape, dtype=np.uint16)
+    s = max(1, int(supersample))
+    fine_lat = np.linspace(float(lats.min()), float(lats.max()), len(lats) * s)
+    fine_lon = np.linspace(float(lons.min()), float(lons.max()), len(lons) * s)
+    for fla in fine_lat:
+        i = int(np.argmin(np.abs(lats - fla)))
+        for flo in fine_lon:
+            j = int(np.argmin(np.abs(lons - flo)))
+            c = float(curl[i, j])
+            if abs(c) <= 0.2 * cmax:
+                continue
+            label = 1 if c > 0 else 2
+            z, y, x = _um_to_voxel(_shell_point_um(float(fla), float(flo), centre, R), voxel_zyx)
+            if 0 <= z < shape[0] and 0 <= y < shape[1] and 0 <= x < shape[2]:
+                vol[z, y, x] = label
+    return vol
+
+
+def _write_overlay_tifs(
+    sff_per_frame: list[dict[str, np.ndarray]],
+    sphere_per_time: list[dict[str, Any]],
+    times_for_frames: list[int],
+    voxel_zyx: tuple[float, float, float],
+    mask_shape: tuple[int, int, int],
+    layout: Any,
+    scene: str,
+    name_template: str,
+    kinds: tuple[str, ...] = ("streamlines", "flow_arrows", "vorticity"),
+    density: float = 1.4,
+    arrow_stride: int = 1,
+) -> dict[str, Path]:
+    """Rasterise the per-timepoint tangent flow into 3D label TIFs under
+    ``plugin_output/<slug>/labels/<kind>/<scene>/`` so the Visualize tab can
+    overlay them with the track masks.
+
+    Each timepoint is written as a ``(Z, Y, X)`` ``uint16`` label volume in the
+    mask's voxel grid, named with ``name_template`` (e.g. the input mask
+    filename pattern) so the timepoints stack into a 4D napari layer.
+    """
+    import tifffile
+
+    # Sphere centre / radius per timepoint, keyed by timepoint.
+    sphere_by_t = {int(s["timepoint"]): s for s in sphere_per_time}
+    out_dirs: dict[str, Path] = {}
+    frame_times = times_for_frames or list(range(len(sff_per_frame)))
+    rasterizers = {
+        "streamlines": lambda sff, c, R, sh: _rasterize_streamlines_volume(sff, c, R, voxel_zyx, sh, density),
+        "flow_arrows": lambda sff, c, R, sh: _rasterize_arrows_volume(sff, c, R, voxel_zyx, sh, arrow_stride),
+        "vorticity": lambda sff, c, R, sh: _rasterize_vorticity_volume(sff, c, R, voxel_zyx, sh),
+    }
+    for kind in kinds:
+        raster = rasterizers.get(kind)
+        if raster is None:
+            continue
+        dest = layout.kind_scene_dir("labels", kind, scene)
+        wrote = 0
+        for sff, t in zip(sff_per_frame, frame_times, strict=False):
+            s = sphere_by_t.get(int(t))
+            if s is None or not np.isfinite(s.get("radius", np.nan)) or s["radius"] <= 0:
+                continue
+            centre = np.array([s["centre_z"], s["centre_y"], s["centre_x"]], dtype=float)
+            vol = raster(sff, centre, float(s["radius"]), mask_shape)
+            try:
+                fname = name_template.format(t=int(t))
+            except Exception:
+                fname = f"{scene}_T{int(t):03d}.tif"
+            out_path = dest / fname
+            _retry_write(lambda p=out_path, v=vol: tifffile.imwrite(p, v), out_path)
+            wrote += 1
+        if wrote:
+            out_dirs[f"overlay_{kind}"] = dest
+    return out_dirs
+
+
+def _write_mp4_frames(frame_pngs: list[bytes], mp4_path: Path, fps: int = 4) -> str | None:
+    """Encode in-memory PNG frames to an MP4 robustly.
+
+    Drops the alpha channel and pads to even dimensions (libx264 / yuv420p need
+    RGB and divisible-by-2 width/height), then writes via imageio-ffmpeg.
+    Returns ``None`` on success or an error string on failure, so the caller can
+    surface *why* the MP4 was not produced instead of failing silently.
+    """
+    from io import BytesIO
+
+    try:
+        import imageio.v3 as iio
+    except Exception as exc:  # pragma: no cover - imageio is a core dep
+        return f"imageio not importable: {exc}"
+    try:
+        frames = []
+        for b in frame_pngs:
+            arr = iio.imread(BytesIO(b))
+            if arr.ndim == 3 and arr.shape[2] == 4:
+                arr = arr[..., :3]  # drop alpha
+            h, w = arr.shape[:2]
+            if h % 2 or w % 2:
+                arr = np.pad(arr, ((0, h % 2), (0, w % 2), (0, 0)), mode="edge")
+            frames.append(arr)
+        iio.imwrite(
+            mp4_path,
+            np.stack(frames),
+            plugin="FFMPEG",
+            fps=fps,
+            codec="libx264",
+            pixelformat="yuv420p",
+            macro_block_size=1,
+        )
+        return None
+    except Exception as exc:
+        return f"{type(exc).__name__}: {exc} (is imageio-ffmpeg installed?)"
+
+
+def _export_overlay_tifs_from_results(
+    results: dict[str, Any],
+    layout: Any,
+    tracks_path: Path,
+    nuclei_template: str | None,
+    cells_template: str | None,
+    voxel_zyx: tuple[float, float, float],
+    density: float = 1.4,
+    arrow_stride: int = 1,
+) -> dict[str, Path]:
+    """Prepare scene / volume shape / filename and write the 3D overlay TIFs.
+
+    Pulls the per-frame tangent flow and per-timepoint sphere geometry from
+    ``results``, sizes the volume to the segmentation masks (or, if no masks
+    were given, a bounding volume from the shell extent), and names the files
+    after the input mask filename pattern so the Visualize tab stacks them.
+    """
+    geo = results.get("geodesic_results") or {}
+    sff_per_frame = geo.get("spherical_flow_field_per_frame", [])
+    sphere_per_time = results.get("sphere_per_time", [])
+    if not sff_per_frame or not sphere_per_time:
+        return {}
+    times_for_frames = geo.get("times_for_frames", [])
+
+    scene = Path(tracks_path).parent.name or "scene"
+    template = nuclei_template or cells_template or f"{scene}_T{{t:03d}}.tif"
+
+    mask_shape = results.get("mask_shape")
+    if mask_shape is None:
+        # Fall back to a bounding volume that contains the shell at every frame.
+        maxidx = [1, 1, 1]
+        for s in sphere_per_time:
+            R = float(s.get("radius", float("nan")))
+            if not np.isfinite(R) or R <= 0:
+                continue
+            for ax, c in enumerate((s["centre_z"], s["centre_y"], s["centre_x"])):
+                maxidx[ax] = max(maxidx[ax], (float(c) + R) / voxel_zyx[ax])
+        mask_shape = tuple(int(np.ceil(v)) + 5 for v in maxidx)  # type: ignore[assignment]
+
+    return _write_overlay_tifs(
+        sff_per_frame,
+        sphere_per_time,
+        times_for_frames,
+        voxel_zyx,
+        mask_shape,  # type: ignore[arg-type]
+        layout,
+        scene,
+        template,
+        density=density,
+        arrow_stride=arrow_stride,
+    )
+
+
 def _render_streamline_videos(
     sff_per_frame: list[dict[str, np.ndarray]],
     times_for_frames: list[int],
@@ -3240,6 +3826,8 @@ def _render_streamline_videos(
     want_mp4: bool,
     want_sphere3d: bool,
     dpi: int = 100,
+    density: float = 1.4,
+    arrow_stride: int = 1,
 ) -> dict[str, Path]:
     """Render per-frame tangent flow as streamline animations.
 
@@ -3297,7 +3885,7 @@ def _render_streamline_videos(
         speed = np.sqrt(U * U + V * V)
         try:
             lw = 0.6 + 1.4 * (speed / vmax)
-            ax.streamplot(LON, LAT, U, V, color="white", density=1.4, linewidth=lw, arrowsize=0.9)
+            ax.streamplot(LON, LAT, U, V, color="white", density=density, linewidth=lw, arrowsize=0.9)
         except Exception:
             # Streamplot can fail on near-zero fields; fall back to quiver.
             ax.quiver(LON[::2, ::2], LAT[::2, ::2], U[::2, ::2], V[::2, ::2], color="white")
@@ -3345,25 +3933,21 @@ def _render_streamline_videos(
     # silently dispatching the .mp4 write to the tifffile plugin (which rejects
     # ``fps`` -> "TiffWriter.write() got an unexpected keyword argument 'fps'").
     if want_mp4:
-        try:
-            import imageio.v3 as iio
-
-            frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
-            mp4_path = output_dir / "streamlines.mp4"
-            iio.imwrite(mp4_path, frames, plugin="FFMPEG", fps=4, codec="libx264")
+        mp4_path = output_dir / "streamlines.mp4"
+        err = _write_mp4_frames(frame_pngs, mp4_path)
+        if err is None:
             out_paths["streamlines_mp4"] = mp4_path
-        except Exception as exc:
-            logger.warning("MP4 render failed (install imageio-ffmpeg for MP4); writing GIF instead: %s", exc)
+        else:
+            # Surface the reason in a discoverable file (and the log) instead of
+            # silently producing only a GIF.
+            note = output_dir / "streamlines.mp4.FAILED.txt"
+            note.write_text(f"MP4 not written: {err}\n", encoding="utf-8")
+            out_paths["streamlines_mp4_error"] = note
+            logger.warning("Streamline MP4 not written: %s", err)
             if "streamlines_gif" not in out_paths:
-                try:
-                    from PIL import Image
-
-                    imgs = [Image.open(BytesIO(b)).convert("RGB") for b in frame_pngs]
-                    gif_path = output_dir / "streamlines.gif"
-                    imgs[0].save(gif_path, save_all=True, append_images=imgs[1:], duration=300, loop=0)
-                    out_paths["streamlines_gif"] = gif_path
-                except Exception as exc2:
-                    logger.warning("GIF fallback also failed: %s", exc2)
+                gif = _stitch_gif(frame_pngs, output_dir / "streamlines.gif")
+                if gif is not None:
+                    out_paths["streamlines_gif"] = gif
 
     # Animated spherical flow field (magnitude + direction per timepoint). The
     # static time-averaged PNG remains the report summary; this GIF lets the
@@ -3379,7 +3963,9 @@ def _render_streamline_videos(
     # 3D rotating sphere render.
     if want_sphere3d:
         try:
-            sphere_path = _render_sphere3d_streamlines(sff_per_frame, times_for_frames, output_dir, dpi=dpi)
+            sphere_path = _render_sphere3d_streamlines(
+                sff_per_frame, times_for_frames, output_dir, dpi=dpi, arrow_stride=arrow_stride
+            )
             if sphere_path is not None:
                 out_paths["streamlines_sphere"] = sphere_path
         except Exception as exc:
@@ -3552,6 +4138,7 @@ def _render_sphere3d_streamlines(
     times_for_frames: list[int],
     output_dir: Path,
     dpi: int = 100,
+    arrow_stride: int = 1,
 ) -> Path | None:
     """Rotating 3D sphere with arrows showing tangent flow at grid points.
 
@@ -3610,7 +4197,7 @@ def _render_sphere3d_streamlines(
 
     frame_pngs: list[bytes] = []
     n_frames = len(sff_per_frame)
-    s = 1  # arrow stride (9 x 18 grid is already coarse)
+    s = max(1, int(arrow_stride))  # arrow stride (tunable; 9 x 18 grid is coarse)
     for idx, (sff, t) in enumerate(zip(sff_per_frame, times_for_frames or range(n_frames), strict=False)):
         # Gap-fill so arrows cover the surface rather than a sparse scatter.
         v_lat = np.nan_to_num(_fill_latlon_gaps(sff["v_lat_mean"]), nan=0.0)
@@ -3666,24 +4253,14 @@ def _render_sphere3d_streamlines(
         buf.seek(0)
         frame_pngs.append(buf.read())
 
-    # MP4 first; fall back to GIF.
-    try:
-        import imageio.v3 as iio
-
-        frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
-        mp4_path = output_dir / "streamlines_sphere.mp4"
-        iio.imwrite(mp4_path, frames, plugin="FFMPEG", fps=4, codec="libx264")
+    # MP4 first (robust writer); fall back to GIF, recording why if MP4 failed.
+    mp4_path = output_dir / "streamlines_sphere.mp4"
+    err = _write_mp4_frames(frame_pngs, mp4_path)
+    if err is None:
         return mp4_path
-    except Exception:
-        try:
-            import imageio.v3 as iio
-
-            frames = [iio.imread(BytesIO(b)) for b in frame_pngs]
-            gif_path = output_dir / "streamlines_sphere.gif"
-            iio.imwrite(gif_path, frames, duration=300, loop=0)
-            return gif_path
-        except Exception:
-            return None
+    (output_dir / "streamlines_sphere.mp4.FAILED.txt").write_text(f"MP4 not written: {err}\n", encoding="utf-8")
+    logger.warning("Sphere MP4 not written: %s", err)
+    return _stitch_gif(frame_pngs, output_dir / "streamlines_sphere.gif")
 
 
 # ---------------------------------------------------------------------------
@@ -3760,8 +4337,21 @@ _PLOT_INTERPRETATIONS: dict[str, str] = {
         "lumenoid and any elongation/collapse over time."
     ),
     "sphere_radius_vs_N.png": (
-        "Fitted sphere radius and cell count over time. Context for the other metrics: growth, compaction, or "
-        "loss of cells that could drive apparent (un)jamming."
+        "Fitted shell radius and diameter (= 2x radius, dashed) plus cell count over time. Read the diameter "
+        "curve directly against a known spheroid size. Context for the other metrics: growth, compaction, or "
+        "loss of cells that could drive apparent (un)jamming. Count dropping while the shell keeps growing points "
+        "to a segmentation/tracking artefact rather than real cell loss (see the volume and raw-vs-tracked plots)."
+    ),
+    "nuclei_volume_over_time.png": (
+        "Mean / median nucleus volume (from the tracked voxel counts) and cell count over time. A dip in nucleus "
+        "volume mid-timelapse -- e.g. G1 enrichment or mechanical compression as the shell crowds -- can explain a "
+        "tracked-count dip: smaller / dimmer nuclei are more easily merged or missed by segmentation while the true "
+        "cell number and the shell radius keep rising."
+    ),
+    "cell_count_raw_vs_tracked.png": (
+        "Raw segmentation label count vs tracked-cell count per timepoint. If both dip together the mid-timelapse "
+        "count drop is a segmentation artefact (merges / misses); if only the tracked count dips it is a tracking "
+        "gap. Requires nuclei masks."
     ),
     "cumulative_translation.png": (
         "Cumulative matched-cell mean translation = the bulk drift removed before analysis. A smooth curve "
