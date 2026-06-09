@@ -204,6 +204,11 @@ When implementing detection logic (e.g., checking if a library supports a featur
 - **Free blocks are stream-bound.** A block freed on one stream/worker-thread is not reusable by another, so a per-timepoint `cp.asarray` can OOM even when `pool=N GB, used=0`. Call `free_all_blocks()` (no stream arg) right before the large transfer to return blocks to the driver.
 - GPU-only lines can't run on CI (no GPU) → mark them `# pragma: no cover` or `codecov/patch` fails.
 
+### Docker Image Builds (CRITICAL)
+These bugs only surface by running the built image (not unit tests). Test with `podman run … bfs batch …` on a GPU before publishing.
+- **Never delete `testing/` dirs in the site-packages cleanup.** `testing` is a public, runtime-imported submodule in several packages — `xarray/__init__.py` does `from xarray import … testing`, and numpy/cupy expose `.testing` — so removing it breaks `import xarray` (hence ALL preprocessing) with a misleading "partially initialized module / circular import" error. The cleanup `find` must match only `tests`/`test`, NOT `testing`. The old per-package `-not -path` exclude list (torch, numpy, then cupy) was whack-a-mole and still missed xarray. **File**: `Dockerfile` (the `find "$VENV/lib" -type d` cleanup step).
+- **torch must install from the cu132 wheel index, not PyPI default.** `uv pip install -e ".[headless,…]"` with no PyTorch index resolves `torch==2.12.0` to PyPI's default **+cu130** build, diverging from the Windows installers + `install/requirements/requirements.txt` (both +cu132). Pass `--extra-index-url https://download.pytorch.org/whl/cu132 --index-strategy unsafe-best-match` (the flags the lockfile was compiled with). Verify in the image: `python -c "import torch; print(torch.__version__)"` → must end `+cu132`. **File**: `Dockerfile` (main `.venv` install).
+
 ### Streamlit Widget State (CRITICAL)
 - **Always validate session state against current options** before creating selectbox/multiselect widgets
 - Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change
