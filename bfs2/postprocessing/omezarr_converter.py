@@ -1657,6 +1657,123 @@ def build_omero_channel(
     return ch
 
 
+def build_image_label_metadata(
+    *,
+    version: str = "0.4",
+    source_image: str | None = None,
+) -> dict[str, Any]:
+    """Build the NGFF ``image-label`` metadata block for a label image.
+
+    The presence of ``image-label`` in a multiscales group's attributes is
+    what marks the dataset as a *segmentation/label* image (per OME-NGFF
+    spec) rather than an intensity image. napari (via napari-ome-zarr),
+    vizarr, and other compliant readers key on it to render the data as a
+    Labels layer with categorical colors instead of an Image layer with a
+    grayscale colormap and intensity contrast limits.
+
+    Individual label values are deliberately not enumerated under
+    ``colors`` — BFS masks routinely contain thousands of object IDs, so
+    readers assign colors automatically. Only the spec-recommended
+    ``version`` (and an optional ``source.image`` back-reference) is
+    written.
+
+    Parameters
+    ----------
+    version : str
+        NGFF ``image-label`` schema version. Defaults to ``"0.4"`` to match
+        the ``multiscales`` version written by this converter.
+    source_image : str, optional
+        Relative path to the intensity image this label set annotates,
+        written as ``source.image`` when provided.
+    """
+    image_label: dict[str, Any] = {"version": version}
+    if source_image:
+        image_label["source"] = {"image": source_image}
+    return image_label
+
+
+def build_single_level_ome_metadata(
+    *,
+    image_name: str,
+    n_channels: int,
+    z_size: int,
+    dtype: np.dtype,
+    is_mask: bool,
+    voxel_size_um: tuple[float, float, float] | None = None,
+    channel_labels: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], dict[str, Any] | None, dict[str, Any] | None]:
+    """Build ``(multiscales, omero, image_label)`` for a single-resolution OME-Zarr.
+
+    Produces a spec-compliant level-0 ``multiscales`` block — axes with
+    physical units, a ``datasets`` entry carrying the required ``scale``
+    ``coordinateTransformation``, plus ``name``/``type``/``metadata`` — and
+    either an ``image-label`` block (masks) or an ``omero`` block (images).
+    Shared by the single-file and time-combine conversion paths so every
+    zarr they emit matches the NGFF profile written by the position path.
+
+    Parameters
+    ----------
+    image_name : str
+        Multiscales/omero name (typically the output zarr stem).
+    n_channels : int
+        Channel count, used to enumerate omero channels for images.
+    z_size : int
+        Z extent, used to centre ``omero.rdefs.defaultZ``.
+    dtype : np.dtype
+        Array dtype, used to set omero channel window ranges.
+    is_mask : bool
+        ``True`` writes an ``image-label`` block and no omero; ``False``
+        writes omero channel metadata and no image-label.
+    voxel_size_um : tuple, optional
+        ``(z, y, x)`` voxel size in microns for the scale transform;
+        defaults to unit scale when omitted.
+    channel_labels : list[str], optional
+        Per-channel labels for omero; defaults to ``C0..C{n-1}``.
+    """
+    if voxel_size_um is not None:
+        z_um, y_um, x_um = voxel_size_um
+        scale = [1.0, 1.0, float(z_um), float(y_um), float(x_um)]
+    else:
+        scale = [1.0, 1.0, 1.0, 1.0, 1.0]
+
+    pyramid_type, pyramid_meta = build_pyramid_metadata(is_mask=is_mask)
+    multiscales = [
+        {
+            "version": "0.4",
+            "name": image_name,
+            "type": pyramid_type,
+            "metadata": pyramid_meta,
+            "axes": [
+                {"name": "t", "type": "time", "unit": "second"},
+                {"name": "c", "type": "channel"},
+                {"name": "z", "type": "space", "unit": "micrometer"},
+                {"name": "y", "type": "space", "unit": "micrometer"},
+                {"name": "x", "type": "space", "unit": "micrometer"},
+            ],
+            "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": scale}]}],
+        }
+    ]
+
+    if is_mask:
+        if np.dtype(dtype).kind not in ("i", "u"):
+            raise ValueError(
+                f"Mask label images require an integer dtype; got dtype={np.dtype(dtype)}. "
+                "Use an integer dtype such as uint16 or uint32."
+            )
+        return multiscales, None, build_image_label_metadata()
+
+    labels = channel_labels if channel_labels else [f"C{i}" for i in range(max(int(n_channels), 1))]
+    omero_channels = [build_omero_channel(label=str(lbl), dtype=dtype, index=idx) for idx, lbl in enumerate(labels)]
+    omero = {
+        "id": 1,
+        "name": image_name,
+        "version": "0.4",
+        "channels": omero_channels,
+        "rdefs": {"defaultT": 0, "defaultZ": int(z_size) // 2, "model": "color"},
+    }
+    return multiscales, omero, None
+
+
 def build_bfs_provenance(
     *,
     pipeline_steps: list[str] | None = None,
@@ -1787,12 +1904,17 @@ def write_ome_metadata(
     omero: dict | None = None,
     *,
     bfs: dict[str, Any] | None = None,
+    image_label: dict[str, Any] | None = None,
 ) -> None:
     """Write OME-NGFF metadata, using the correct format for v2 or v3.
 
     For Zarr v2 (NGFF 0.4): metadata is written as top-level attrs.
     For Zarr v3 (NGFF 0.5): metadata is wrapped under ``root.attrs["ome"]``
     with ``version = "0.5"`` and an optional ``bfs`` provenance block.
+
+    Pass ``image_label`` to mark the group as an NGFF label image (masks);
+    it is mutually exclusive with ``omero`` in practice — label images
+    carry ``image-label`` instead of intensity-rendering channels.
     """
     fmt = _get_zarr_storage_format(root)
 
@@ -1805,6 +1927,10 @@ def write_ome_metadata(
         if omero is not None:
             omero_clean = {k: v for k, v in omero.items() if k != "version"}
             ome_attrs["omero"] = omero_clean
+        if image_label is not None:
+            # NGFF 0.5 uses a single top-level ome.version, so strip the
+            # per-block version from image-label just like multiscales/omero.
+            ome_attrs["image-label"] = {k: v for k, v in image_label.items() if k != "version"}
         if bfs is not None:
             ome_attrs["bfs"] = bfs
         root.attrs["ome"] = ome_attrs
@@ -1813,6 +1939,8 @@ def write_ome_metadata(
         root.attrs["multiscales"] = multiscales
         if omero is not None:
             root.attrs["omero"] = omero
+        if image_label is not None:
+            root.attrs["image-label"] = image_label
         if bfs is not None:
             root.attrs["bfs"] = bfs
 
@@ -1861,10 +1989,12 @@ def validate_ome_zarr_metadata(zarr_path: str) -> list[str]:
         multiscales = ome.get("multiscales")
         omero = ome.get("omero")
         bfs_block = ome.get("bfs")
+        image_label = ome.get("image-label")
     else:
         multiscales = attrs.get("multiscales")
         omero = attrs.get("omero")
         bfs_block = attrs.get("bfs")
+        image_label = attrs.get("image-label")
 
     if not isinstance(multiscales, list) or not multiscales:
         warnings.append("MUST: multiscales is missing or empty")
@@ -1910,7 +2040,25 @@ def validate_ome_zarr_metadata(zarr_path: str) -> list[str]:
     if "metadata" not in ms0:
         warnings.append("SHOULD: multiscales[0].metadata (downsampling parameters) is missing")
 
-    if isinstance(omero, dict):
+    is_label_image = image_label is not None
+    if is_label_image and not isinstance(image_label, dict):
+        # A present-but-malformed image-label is the real schema problem;
+        # report it rather than falling through to the missing-omero branch.
+        warnings.append(f"MUST: image-label must be an object/dict, got {type(image_label).__name__}")
+    elif isinstance(image_label, dict):
+        # Label images (masks) carry ``image-label`` instead of ``omero``;
+        # validate the label block rather than requiring channel display info.
+        # NGFF 0.4 (Zarr v2) carries a per-block version; NGFF 0.5 (Zarr v3)
+        # uses the single top-level ome.version instead, so the per-block
+        # version is intentionally absent there.
+        if fmt < 3 and "version" not in image_label:
+            warnings.append("SHOULD: image-label.version is missing")
+        source = image_label.get("source")
+        if source is not None and (not isinstance(source, dict) or not isinstance(source.get("image"), str)):
+            warnings.append(f"MUST: image-label.source must be a dict with a string 'image', got {source!r}")
+        if isinstance(omero, dict):
+            warnings.append("INFO: image-label group also has an omero block (labels need no channel display info)")
+    elif isinstance(omero, dict):
         channels = omero.get("channels")
         if not isinstance(channels, list) or not channels:
             warnings.append("SHOULD: omero.channels is missing or empty")
@@ -2197,6 +2345,8 @@ def write_omezarr(
     channel_label: str | None = None,
     zarr_format: int | None = None,
     nvcomp_device_ids: list[int] | None = None,
+    is_mask: bool = False,
+    voxel_size_um: tuple[float, float, float] | None = None,
 ) -> None:
     """
     Write (t,c,z,y,x) dask array to OME-Zarr format.
@@ -2256,34 +2406,20 @@ def write_omezarr(
 
     _store_dask_array(darr, zds, threads=threads)
 
-    # OME-NGFF metadata
-    multiscales = [
-        {
-            "version": "0.4",
-            "datasets": [{"path": "0"}],
-            "axes": [
-                {"name": "t", "type": "time"},
-                {"name": "c", "type": "channel"},
-                {"name": "z", "type": "space"},
-                {"name": "y", "type": "space"},
-                {"name": "x", "type": "space"},
-            ],
-        }
-    ]
-    omero = None
-    if channel_label is not None:
-        ch_color = _wavelength_to_color(str(channel_label))
-        omero = {
-            "channels": [
-                {
-                    "label": str(channel_label),
-                    "active": True,
-                    "blending": "additive",
-                    "color": ch_color,
-                }
-            ],
-        }
-    write_ome_metadata(root, multiscales, omero)
+    # OME-NGFF metadata (spec-compliant, mask-aware) — masks get image-label,
+    # images get omero; both carry a scale coordinateTransformation.
+    z_size = int(darr.shape[2]) if darr.ndim >= 3 else 1
+    n_channels = int(darr.shape[1]) if darr.ndim >= 2 else 1
+    multiscales, omero, image_label = build_single_level_ome_metadata(
+        image_name=Path(out_path).stem,
+        n_channels=n_channels,
+        z_size=z_size,
+        dtype=np.dtype(darr.dtype),
+        is_mask=is_mask,
+        voxel_size_um=voxel_size_um,
+        channel_labels=[str(channel_label)] if (channel_label is not None and not is_mask) else None,
+    )
+    write_ome_metadata(root, multiscales, omero, image_label=image_label)
 
     try:
         zarr.consolidate_metadata(root)
@@ -2312,6 +2448,8 @@ def convert_single_file(
     overwrite: bool = False,
     channel_token: str | None = None,
     zarr_format: int | None = 2,
+    is_mask: bool = False,
+    voxel_size_um: tuple[float, float, float] | None = None,
 ) -> Path:
     """
     Convert a single TIFF/ND2/CZI file to OME-Zarr.
@@ -2386,6 +2524,8 @@ def convert_single_file(
         overwrite=overwrite,
         channel_label=channel_token,
         zarr_format=zarr_format,
+        is_mask=is_mask,
+        voxel_size_um=voxel_size_um,
     )
 
     return out_path
@@ -2407,6 +2547,8 @@ def _convert_file_worker(
     overwrite: bool,
     chan_re: re.Pattern | None,
     zarr_format: int | None,
+    is_mask: bool = False,
+    voxel_size_um: tuple[float, float, float] | None = None,
 ) -> str | None:
     """
     Worker function for parallel file conversion.
@@ -2439,6 +2581,8 @@ def _convert_file_worker(
             overwrite=overwrite,
             channel_token=token,
             zarr_format=zarr_format,
+            is_mask=is_mask,
+            voxel_size_um=voxel_size_um,
         )
         return None
 
@@ -2671,6 +2815,7 @@ def convert_folder(
             is_mask=is_mask,
             enable_sharding=enable_sharding,
             shard_z_blocks=shard_z_blocks,
+            voxel_size_um=voxel_size_um,
         )
 
     # Standard conversion (one zarr per file)
@@ -2700,6 +2845,8 @@ def convert_folder(
                     overwrite=overwrite,
                     channel_token=token,
                     zarr_format=zarr_format,
+                    is_mask=is_mask,
+                    voxel_size_um=voxel_size_um,
                 )
                 success_count += 1
                 if output_callback:
@@ -2726,6 +2873,8 @@ def convert_folder(
             overwrite=overwrite,
             chan_re=chan_re,
             zarr_format=zarr_format,
+            is_mask=is_mask,
+            voxel_size_um=voxel_size_um,
         )
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -3519,43 +3668,63 @@ def _convert_position_to_zarr(
         "datasets": datasets,
     }
 
-    # Build OMERO channel metadata with rich provenance
-    labels = channel_labels if channel_labels else list(range(n_channels))
+    # Masks are NGFF *label* images, not intensity images. Mark them with an
+    # ``image-label`` block (so napari-ome-zarr, vizarr, and base napari load
+    # them as a Labels layer) and omit ``omero``. Writing omero channels on a
+    # mask makes readers apply a grayscale colormap + intensity contrast
+    # limits and split on the channel axis — which is why volumetric masks
+    # rendered as a gray image and triggered napari's "projection mode 'mean'
+    # is not compatible with Labels layers" warning.
+    omero_meta: dict[str, Any] | None
+    image_label: dict[str, Any] | None
+    if is_mask:
+        if arr_dtype.kind not in ("i", "u"):
+            raise ValueError(
+                f"Mask label images require an integer dtype; got dtype={arr_dtype}. "
+                "Use an integer dtype such as uint16 or uint32."
+            )
+        omero_meta = None
+        image_label = build_image_label_metadata()
+    else:
+        image_label = None
 
-    # Build layer name prefix from zarr filename + subfolder if not provided
-    # This makes napari layer names unique when multiple zarr files are opened
-    if layer_name_prefix is None:
-        layer_name_prefix = ""
+        # Build OMERO channel metadata with rich provenance
+        labels = channel_labels if channel_labels else list(range(n_channels))
 
-    channel_metadata_by_index: dict[int, dict[str, Any]] = {}
-    if channel_metadata:
-        for idx, entry in enumerate(channel_metadata):
-            if isinstance(entry, dict):
-                channel_metadata_by_index[idx] = entry
+        # Build layer name prefix from zarr filename + subfolder if not provided
+        # This makes napari layer names unique when multiple zarr files are opened
+        if layer_name_prefix is None:
+            layer_name_prefix = ""
 
-    omero_channels: list[dict[str, Any]] = []
-    for ch_idx, label in enumerate(labels):
-        if isinstance(label, (int, np.integer)):
-            label_text = f"C{int(label)}"
-        else:
-            label_text = str(label).strip() or "Channel"
-        if layer_name_prefix:
-            label_text = f"{layer_name_prefix}_{label_text}"
+        channel_metadata_by_index: dict[int, dict[str, Any]] = {}
+        if channel_metadata:
+            for idx, entry in enumerate(channel_metadata):
+                if isinstance(entry, dict):
+                    channel_metadata_by_index[idx] = entry
 
-        extra = dict(channel_metadata_by_index.get(ch_idx, {}))
-        # Don't overwrite the layer-friendly label with the raw CZI name —
-        # the converter's label already encodes the pipeline stage.
-        extra.pop("label", None)
-        omero_channels.append(build_omero_channel(label=label_text, dtype=arr_dtype, index=ch_idx, extra=extra))
+        omero_channels: list[dict[str, Any]] = []
+        for ch_idx, label in enumerate(labels):
+            if isinstance(label, (int, np.integer)):
+                label_text = f"C{int(label)}"
+            else:
+                label_text = str(label).strip() or "Channel"
+            if layer_name_prefix:
+                label_text = f"{layer_name_prefix}_{label_text}"
 
-    # Build OMERO metadata block
-    omero_meta = {
-        "id": 1,
-        "name": image_name,
-        "version": "0.4",
-        "channels": omero_channels,
-        "rdefs": {"defaultT": 0, "defaultZ": z_size // 2, "model": "color"},
-    }
+            extra = dict(channel_metadata_by_index.get(ch_idx, {}))
+            # Don't overwrite the layer-friendly label with the raw CZI name —
+            # the converter's label already encodes the pipeline stage.
+            extra.pop("label", None)
+            omero_channels.append(build_omero_channel(label=label_text, dtype=arr_dtype, index=ch_idx, extra=extra))
+
+        # Build OMERO metadata block
+        omero_meta = {
+            "id": 1,
+            "name": image_name,
+            "version": "0.4",
+            "channels": omero_channels,
+            "rdefs": {"defaultT": 0, "defaultZ": z_size // 2, "model": "color"},
+        }
 
     # BFS pipeline provenance block (additional key permitted by spec)
     acq = acquisition_metadata or {}
@@ -3567,7 +3736,7 @@ def _convert_position_to_zarr(
         objective=acq.get("objective"),
     )
 
-    write_ome_metadata(root, [multiscales_entry], omero_meta, bfs=bfs_block)
+    write_ome_metadata(root, [multiscales_entry], omero_meta, bfs=bfs_block, image_label=image_label)
 
     try:
         zarr.consolidate_metadata(root)
@@ -3671,6 +3840,7 @@ def _convert_with_time_combine(
     is_mask: bool = False,
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
+    voxel_size_um: tuple[float, float, float] | None = None,
 ) -> ConvertFolderSummary:
     """
     Convert files with timepoint combination.
@@ -3721,6 +3891,8 @@ def _convert_with_time_combine(
                     overwrite=overwrite,
                     channel_token=token,
                     zarr_format=zarr_format,
+                    is_mask=is_mask,
+                    voxel_size_um=voxel_size_um,
                 )
                 success_count += 1
             except Exception as e:
@@ -3742,6 +3914,8 @@ def _convert_with_time_combine(
             overwrite=overwrite,
             chan_re=chan_re,
             zarr_format=zarr_format,
+            is_mask=is_mask,
+            voxel_size_um=voxel_size_um,
         )
 
         with ThreadPoolExecutor(max_workers=workers) as executor:
@@ -3796,6 +3970,8 @@ def _convert_with_time_combine(
                 xy_chunk=xy_chunk,
                 z_chunk=z_chunk,
                 compression_backend=compression_backend,
+                is_mask=is_mask,
+                voxel_size_um=voxel_size_um,
             )
             concat_success += 1
             if output_callback:
@@ -3836,6 +4012,8 @@ def _concatenate_timepoint_zarrs(
     xy_chunk: int,
     z_chunk: int,
     compression_backend: str,
+    is_mask: bool = False,
+    voxel_size_um: tuple[float, float, float] | None = None,
 ) -> None:
     """
     Concatenate individual timepoint zarrs into single time series.
@@ -3886,7 +4064,9 @@ def _concatenate_timepoint_zarrs(
                 time.sleep(0.5)
 
     # Create and write
-    root = open_zarr_group(str(combined_path), overwrite=False, zarr_format=2)
+    root = open_zarr_group(
+        str(combined_path), overwrite=False, zarr_format=zarr_format if zarr_format is not None else 2
+    )
 
     chunks = resolve_chunk_shape(
         stacked.shape,
@@ -3910,34 +4090,19 @@ def _concatenate_timepoint_zarrs(
     _configure_thread_env(blosc_threads=1)
     _store_dask_array(stacked, combined_arr, threads=threads)
 
-    # Add metadata
-    multiscales = [
-        {
-            "version": "0.4",
-            "datasets": [{"path": "0"}],
-            "axes": [
-                {"name": "t", "type": "time"},
-                {"name": "c", "type": "channel"},
-                {"name": "z", "type": "space"},
-                {"name": "y", "type": "space"},
-                {"name": "x", "type": "space"},
-            ],
-        }
-    ]
-    omero = None
-    if channel_token is not None:
-        ch_color = _wavelength_to_color(str(channel_token))
-        omero = {
-            "channels": [
-                {
-                    "label": str(channel_token),
-                    "active": True,
-                    "blending": "additive",
-                    "color": ch_color,
-                }
-            ],
-        }
-    write_ome_metadata(root, multiscales, omero)
+    # Add metadata (spec-compliant, mask-aware) — see build_single_level_ome_metadata.
+    z_size = int(stacked.shape[2]) if stacked.ndim >= 3 else 1
+    n_channels = int(stacked.shape[1]) if stacked.ndim >= 2 else 1
+    multiscales, omero, image_label = build_single_level_ome_metadata(
+        image_name=Path(combined_path).stem,
+        n_channels=n_channels,
+        z_size=z_size,
+        dtype=np.dtype(stacked.dtype),
+        is_mask=is_mask,
+        voxel_size_um=voxel_size_um,
+        channel_labels=[str(channel_token)] if (channel_token is not None and not is_mask) else None,
+    )
+    write_ome_metadata(root, multiscales, omero, image_label=image_label)
 
     try:
         zarr.consolidate_metadata(root)

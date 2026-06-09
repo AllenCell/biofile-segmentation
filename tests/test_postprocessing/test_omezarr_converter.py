@@ -1604,3 +1604,483 @@ def test_convert_position_dimension_names_match_axes(tmp_path):
     dim_names = getattr(root["0"].metadata, "dimension_names", None)
     assert dim_names is not None
     assert list(dim_names) == ["t", "c", "z", "y", "x"]
+
+
+@pytest.mark.unit
+def test_build_image_label_metadata_default():
+    """build_image_label_metadata returns a versioned block with no source by default."""
+    from bfs2.postprocessing.omezarr_converter import build_image_label_metadata
+
+    meta = build_image_label_metadata()
+
+    assert meta == {"version": "0.4"}
+    assert "source" not in meta
+
+
+@pytest.mark.unit
+def test_build_image_label_metadata_with_source():
+    """build_image_label_metadata includes a source.image back-reference when given."""
+    from bfs2.postprocessing.omezarr_converter import build_image_label_metadata
+
+    meta = build_image_label_metadata(version="0.5", source_image="../../")
+
+    assert meta["version"] == "0.5"
+    assert meta["source"] == {"image": "../../"}
+
+
+@pytest.mark.unit
+def test_write_ome_metadata_image_label_v2(temp_output_dir):
+    """write_ome_metadata writes image-label (and omits omero) for label images (NGFF 0.4)."""
+    from bfs2.postprocessing.omezarr_converter import (
+        build_image_label_metadata,
+        open_zarr_group,
+        write_ome_metadata,
+    )
+
+    root = open_zarr_group(str(temp_output_dir / "label_v2.zarr"), overwrite=True, zarr_format=2)
+    multiscales = [{"version": "0.4", "datasets": [{"path": "0"}]}]
+
+    write_ome_metadata(root, multiscales, omero=None, image_label=build_image_label_metadata())
+
+    attrs = dict(root.attrs)
+    assert attrs["image-label"] == {"version": "0.4"}
+    assert "omero" not in attrs
+
+
+@pytest.mark.unit
+def test_write_ome_metadata_image_label_v3(temp_output_dir):
+    """write_ome_metadata nests image-label under the ome key for NGFF 0.5."""
+    from bfs2.postprocessing.omezarr_converter import (
+        build_image_label_metadata,
+        open_zarr_group,
+        write_ome_metadata,
+    )
+
+    root = open_zarr_group(str(temp_output_dir / "label_v3.zarr"), overwrite=True, zarr_format=3)
+    multiscales = [{"version": "0.4", "datasets": [{"path": "0"}]}]
+
+    write_ome_metadata(root, multiscales, omero=None, image_label=build_image_label_metadata())
+
+    ome = dict(root.attrs)["ome"]
+    # NGFF 0.5 strips per-block versions in favor of the top-level ome.version,
+    # so image-label is present (the label marker) but carries no version.
+    assert "image-label" in ome
+    assert "version" not in ome["image-label"]
+    assert ome["version"] == "0.5"
+    assert "omero" not in ome
+
+
+@pytest.mark.unit
+def test_convert_position_mask_writes_image_label(tmp_path):
+    """Mask conversion marks the zarr as an NGFF label image and omits omero."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 8, 32, 32
+    vol = np.random.randint(0, 50, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")},
+        out_path=tmp_path / "mask.zarr",
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        threads=1,
+        pyramid_levels=2,
+        is_mask=True,
+        voxel_size_um=(2.0, 0.5, 0.5),
+        channel_labels=["masks"],
+        zarr_format=2,
+    )
+
+    attrs = dict(zarr.open_group(str(tmp_path / "mask.zarr"), mode="r").attrs)
+    assert attrs["image-label"]["version"] == "0.4"
+    assert "omero" not in attrs
+    # Mask pyramids still use nearest-neighbor downsampling.
+    assert attrs["multiscales"][0]["type"] == "nearest"
+
+
+@pytest.mark.unit
+def test_convert_position_image_keeps_omero_no_image_label(tmp_path):
+    """Intensity-image conversion keeps omero and is not marked as a label image."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    z, y, x = 8, 32, 32
+    vol = np.random.randint(0, 1000, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0.tif")},
+        out_path=tmp_path / "image.zarr",
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        threads=1,
+        is_mask=False,
+        voxel_size_um=(2.0, 0.5, 0.5),
+        channel_labels=["488"],
+        layer_name_prefix="S0_pre",
+        zarr_format=2,
+    )
+
+    attrs = dict(zarr.open_group(str(tmp_path / "image.zarr"), mode="r").attrs)
+    assert "image-label" not in attrs
+    assert attrs["omero"]["channels"]
+    # layer_name_prefix is applied to the omero channel label
+    assert attrs["omero"]["channels"][0]["label"] == "S0_pre_488"
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_label_image_no_omero_warning(tmp_path):
+    """A label image (image-label, no omero) validates without an omero warning."""
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import (
+        _convert_position_to_zarr,
+        validate_ome_zarr_metadata,
+    )
+
+    z, y, x = 8, 32, 32
+    vol = np.random.randint(0, 50, (z, y, x), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "img_T000_C0_cp_masks.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img_T000_C0_cp_masks.tif")},
+        out_path=tmp_path / "mask.zarr",
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=8,
+        clevel=1,
+        compression_backend="blosc",
+        threads=1,
+        pyramid_levels=1,
+        is_mask=True,
+        voxel_size_um=(2.0, 0.5, 0.5),
+        channel_labels=["masks"],
+        zarr_format=3,
+    )
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "mask.zarr"))
+    assert not any("omero" in w for w in warnings), f"Unexpected omero warning: {warnings}"
+
+
+def _write_minimal_multiscales(root):
+    """Write a minimal spec-valid multiscales block onto a zarr group's attrs."""
+    root.attrs["multiscales"] = [
+        {
+            "version": "0.4",
+            "name": "x",
+            "type": "nearest",
+            "metadata": {"method": "m"},
+            "axes": [
+                {"name": "t", "type": "time"},
+                {"name": "c", "type": "channel"},
+                {"name": "z", "type": "space"},
+                {"name": "y", "type": "space"},
+                {"name": "x", "type": "space"},
+            ],
+            "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [1, 1, 1, 1, 1]}]}],
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_flags_malformed_image_label(tmp_path):
+    """A present-but-non-dict image-label is flagged, not misreported as missing omero."""
+    from bfs2.postprocessing.omezarr_converter import open_zarr_group, validate_ome_zarr_metadata
+
+    root = open_zarr_group(str(tmp_path / "bad_label.zarr"), overwrite=True, zarr_format=2)
+    _write_minimal_multiscales(root)
+    root.attrs["image-label"] = "not-a-dict"
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "bad_label.zarr"))
+    assert any("image-label must be" in w for w in warnings), warnings
+    assert not any("omero block is missing" in w for w in warnings), warnings
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_flags_bad_image_label_source(tmp_path):
+    """An image-label whose source is not a dict-with-string-image is flagged."""
+    from bfs2.postprocessing.omezarr_converter import open_zarr_group, validate_ome_zarr_metadata
+
+    root = open_zarr_group(str(tmp_path / "bad_src.zarr"), overwrite=True, zarr_format=2)
+    _write_minimal_multiscales(root)
+    root.attrs["image-label"] = {"version": "0.4", "source": "oops"}
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "bad_src.zarr"))
+    assert any("image-label.source must be" in w for w in warnings), warnings
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_label_image_missing_version(tmp_path):
+    """A v2 label image whose image-label omits version gets a SHOULD warning."""
+    from bfs2.postprocessing.omezarr_converter import open_zarr_group, validate_ome_zarr_metadata
+
+    root = open_zarr_group(str(tmp_path / "no_ver.zarr"), overwrite=True, zarr_format=2)
+    _write_minimal_multiscales(root)
+    root.attrs["image-label"] = {}  # NGFF 0.4 should carry a version
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "no_ver.zarr"))
+    assert any("image-label.version is missing" in w for w in warnings), warnings
+
+
+@pytest.mark.unit
+def test_validate_ome_zarr_metadata_label_image_with_omero_info(tmp_path):
+    """A label image that also carries omero is flagged with an INFO note."""
+    from bfs2.postprocessing.omezarr_converter import open_zarr_group, validate_ome_zarr_metadata
+
+    root = open_zarr_group(str(tmp_path / "label_omero.zarr"), overwrite=True, zarr_format=2)
+    _write_minimal_multiscales(root)
+    root.attrs["image-label"] = {"version": "0.4"}
+    root.attrs["omero"] = {
+        "channels": [{"label": "x", "color": "FFFFFF", "window": {"min": 0, "max": 1, "start": 0, "end": 1}}],
+        "rdefs": {"defaultT": 0, "defaultZ": 0, "model": "color"},
+    }
+
+    warnings = validate_ome_zarr_metadata(str(tmp_path / "label_omero.zarr"))
+    assert any("also has an omero block" in w for w in warnings), warnings
+
+
+def _non_info_warnings(warnings):
+    """Drop INFO-level notes (e.g. missing bfs block) to assert spec compliance."""
+    return [w for w in warnings if not w.startswith("INFO:")]
+
+
+@pytest.mark.unit
+def test_build_single_level_ome_metadata_mask():
+    """build_single_level_ome_metadata returns image-label (no omero) for masks."""
+    from bfs2.postprocessing.omezarr_converter import build_single_level_ome_metadata
+
+    ms, omero, image_label = build_single_level_ome_metadata(
+        image_name="m",
+        n_channels=1,
+        z_size=8,
+        dtype=np.dtype("uint16"),
+        is_mask=True,
+        voxel_size_um=(2.0, 0.5, 0.5),
+    )
+    assert omero is None
+    assert image_label == {"version": "0.4"}
+    assert ms[0]["type"] == "nearest"
+    # Required NGFF scale transform is present.
+    assert ms[0]["datasets"][0]["coordinateTransformations"][0]["scale"] == [1.0, 1.0, 2.0, 0.5, 0.5]
+
+
+@pytest.mark.unit
+def test_build_single_level_ome_metadata_image():
+    """build_single_level_ome_metadata returns omero (no image-label) for images."""
+    from bfs2.postprocessing.omezarr_converter import build_single_level_ome_metadata
+
+    ms, omero, image_label = build_single_level_ome_metadata(
+        image_name="img",
+        n_channels=2,
+        z_size=8,
+        dtype=np.dtype("uint16"),
+        is_mask=False,
+    )
+    assert image_label is None
+    assert ms[0]["type"] == "mean"
+    assert len(omero["channels"]) == 2
+    assert omero["channels"][0]["label"] == "C0"
+    assert omero["channels"][0]["window"]["max"] == 65535.0
+
+
+@pytest.mark.unit
+def test_convert_single_file_mask_writes_image_label(tmp_path):
+    """convert_single_file marks masks as NGFF label images with no omero."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_single_file, validate_ome_zarr_metadata
+
+    vol = np.random.randint(0, 40, (8, 32, 32), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "cells_masks.tif"), vol)
+
+    out = convert_single_file(
+        in_path=str(tmp_path / "cells_masks.tif"),
+        out_dir=str(tmp_path),
+        overwrite=True,
+        is_mask=True,
+        voxel_size_um=(2.0, 0.5, 0.5),
+    )
+
+    attrs = dict(zarr.open_group(str(out), mode="r").attrs)
+    assert attrs["image-label"]["version"] == "0.4"
+    assert "omero" not in attrs
+    assert attrs["multiscales"][0]["datasets"][0]["coordinateTransformations"][0]["scale"][2] == 2.0
+    assert not _non_info_warnings(validate_ome_zarr_metadata(str(out)))
+
+
+@pytest.mark.unit
+def test_convert_single_file_image_compliant_omero(tmp_path):
+    """convert_single_file writes spec-compliant omero + scale transform for images."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_single_file, validate_ome_zarr_metadata
+
+    vol = np.random.randint(0, 1000, (8, 32, 32), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "raw.tif"), vol)
+
+    out = convert_single_file(
+        in_path=str(tmp_path / "raw.tif"),
+        out_dir=str(tmp_path),
+        overwrite=True,
+    )
+
+    attrs = dict(zarr.open_group(str(out), mode="r").attrs)
+    assert "image-label" not in attrs
+    assert attrs["omero"]["channels"][0]["color"]
+    assert "coordinateTransformations" in attrs["multiscales"][0]["datasets"][0]
+    assert not _non_info_warnings(validate_ome_zarr_metadata(str(out)))
+
+
+@pytest.mark.unit
+def test_convert_folder_single_file_mask_image_label(tmp_path):
+    """convert_folder's per-file path (no positions, no time-combine) labels masks."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    in_dir = tmp_path / "tracked"
+    in_dir.mkdir()
+    for i in range(2):
+        tifffile.imwrite(str(in_dir / f"mask_{i:03d}.tif"), np.random.randint(0, 30, (6, 24, 24), dtype=np.uint16))
+
+    convert_folder(
+        input_dir=str(in_dir),
+        output_dir=str(tmp_path / "out"),
+        patterns="*.tif",
+        workers=1,
+        overwrite=True,
+        combine_time=False,
+        preserve_structure=False,
+        is_mask=True,
+        voxel_xy_um=0.5,
+        voxel_z_um=2.0,
+    )
+
+    zarrs = sorted((tmp_path / "out").glob("*.zarr"))
+    assert zarrs
+    for z in zarrs:
+        attrs = dict(zarr.open_group(str(z), mode="r").attrs)
+        assert "image-label" in attrs
+        assert "omero" not in attrs
+
+
+@pytest.mark.unit
+def test_convert_folder_time_combine_mask_image_label(tmp_path):
+    """convert_folder's time-combine path labels masks (image-label, no omero)."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    in_dir = tmp_path / "tracked"
+    in_dir.mkdir()
+    for t in range(3):
+        tifffile.imwrite(str(in_dir / f"mask_T{t:03d}.tif"), np.random.randint(0, 30, (6, 24, 24), dtype=np.uint16))
+
+    convert_folder(
+        input_dir=str(in_dir),
+        output_dir=str(tmp_path / "out"),
+        patterns="*.tif",
+        workers=1,
+        overwrite=True,
+        combine_time=True,
+        preserve_structure=False,
+        is_mask=True,
+        voxel_xy_um=0.5,
+        voxel_z_um=2.0,
+    )
+
+    zarrs = sorted((tmp_path / "out").glob("*.zarr"))
+    assert zarrs
+    for z in zarrs:
+        attrs = dict(zarr.open_group(str(z), mode="r").attrs)
+        assert "image-label" in attrs
+        assert "omero" not in attrs
+
+
+@pytest.mark.unit
+def test_build_single_level_ome_metadata_mask_float_dtype_raises():
+    """A non-integer mask dtype is rejected (label images must be integer)."""
+    from bfs2.postprocessing.omezarr_converter import build_single_level_ome_metadata
+
+    with pytest.raises(ValueError, match="integer dtype"):
+        build_single_level_ome_metadata(
+            image_name="m",
+            n_channels=1,
+            z_size=8,
+            dtype=np.dtype("float32"),
+            is_mask=True,
+        )
+
+
+@pytest.mark.unit
+def test_convert_position_mask_float_dtype_raises(tmp_path):
+    """_convert_position_to_zarr rejects a float dtype for masks."""
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    tifffile.imwrite(str(tmp_path / "m_T000_C0.tif"), np.random.randint(0, 40, (8, 32, 32), dtype=np.uint16))
+
+    with pytest.raises(ValueError, match="integer dtype"):
+        _convert_position_to_zarr(
+            organized={(0, 0): str(tmp_path / "m_T000_C0.tif")},
+            out_path=tmp_path / "m.zarr",
+            chunk_mode="fixed",
+            xy_chunk=32,
+            z_chunk=8,
+            clevel=1,
+            compression_backend="blosc",
+            threads=1,
+            is_mask=True,
+            dtype="float32",
+            voxel_size_um=(2.0, 0.5, 0.5),
+            channel_labels=["masks"],
+            zarr_format=2,
+        )
+
+
+@pytest.mark.unit
+def test_convert_folder_time_combine_honors_zarr_format_v3(tmp_path):
+    """combine_time outputs honor the requested zarr_format (v3), not a hardcoded v2."""
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    in_dir = tmp_path / "raw"
+    in_dir.mkdir()
+    for t in range(2):
+        tifffile.imwrite(str(in_dir / f"img_T{t:03d}.tif"), np.random.randint(0, 1000, (6, 24, 24), dtype=np.uint16))
+
+    convert_folder(
+        input_dir=str(in_dir),
+        output_dir=str(tmp_path / "out"),
+        patterns="*.tif",
+        workers=1,
+        overwrite=True,
+        combine_time=True,
+        preserve_structure=False,
+        zarr_format=3,
+    )
+
+    zarrs = sorted((tmp_path / "out").glob("*.zarr"))
+    assert zarrs
+    # Every emitted zarr — including the combined time series — must be Zarr v3
+    # (v3 groups carry a root zarr.json; v2 would carry .zgroup).
+    for z in zarrs:
+        assert (z / "zarr.json").exists(), f"{z.name} is not Zarr v3 (no root zarr.json)"
