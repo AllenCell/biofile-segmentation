@@ -46,6 +46,31 @@ class TestCoerceInputPath:
 
         assert _coerce_input_path("/data/x.nd2") == Path("/data/x.nd2")
 
+
+@pytest.mark.unit
+class TestSceneFileStem:
+    """_scene_file_stem matches the preprocessing scene-dir naming."""
+
+    def test_ome_zarr_strips_double_extension(self):
+        """OME-Zarr stem must match extraction's `{stem}_S{n}` dir (no `.ome`)."""
+        from bfs2.cli import _scene_file_stem
+
+        url = "https://allencell.s3.amazonaws.com/aics/3500006256_19_raw_converted.ome.zarr"
+        # Path(url).stem would leave 'foo.ome' and never match 'foo_S0'.
+        assert _scene_file_stem(url) == "3500006256_19_raw_converted"
+
+    def test_matches_raw_extraction_stem(self):
+        """Stem must equal raw_extraction's scene-dir derivation exactly."""
+        from bfs2.cli import _scene_file_stem
+        from bfs2.preprocessing.raw_extraction import get_path_stem
+
+        for p in (
+            "/data/foo.ome.zarr",
+            "/data/bar.nd2",
+            "s3://b/baz.ome.zarr",
+        ):
+            assert _scene_file_stem(p) == get_path_stem(p).replace(".ome", "")
+
     def test_cli_version(self, capsys):
         """Test version command output."""
         from bfs2.cli import BFS2CLI
