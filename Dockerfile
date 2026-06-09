@@ -74,8 +74,18 @@ COPY ${MODELS_SRC} /app/models/
 # --no-cache avoids storing wheel downloads alongside installed packages,
 # which would double disk usage and exhaust the GitHub Actions runner.
 # --relocatable makes venv use relative paths so it works after COPY to runtime stage.
+#
+# torch index: without an explicit PyTorch index, `torch==2.12.0` resolves to
+# PyPI's default wheel, which is the +cu130 build — diverging from the Windows
+# installers and the install/requirements/requirements.txt lockfile, both of
+# which use +cu132. Pass the cu132 wheel index (and the same unsafe-best-match
+# strategy the lockfile was compiled with) so the image installs torch
+# 2.12.0+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
 RUN uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
-    uv pip install --no-cache --python /app/.venv/bin/python -e ".[headless,label-free]" && \
+    uv pip install --no-cache --python /app/.venv/bin/python \
+        --extra-index-url https://download.pytorch.org/whl/cu132 \
+        --index-strategy unsafe-best-match \
+        -e ".[headless,label-free]" && \
     uv pip install --no-cache --python /app/.venv/bin/python fsspec[s3] s3fs boto3 && \
     /app/.venv/bin/python -m compileall -q bfs2/ && \
     /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')"
@@ -99,10 +109,20 @@ RUN uv venv .venv-cp3 --python ${PYTHON_VERSION} --relocatable && \
 # Safe removals:
 #  - All __pycache__ / *.pyc (regenerated on demand)
 #  - *.pyi stub files (only used by type checkers, not runtime)
-#  - tests/ test/ testing/ directories inside site-packages (not needed
-#    in production)
+#  - tests/ test/ directories inside site-packages (not needed in
+#    production)
 #  - *.dist-info/RECORD (hash files, not needed at runtime)
 #  - Unused locale files
+#
+# NOTE: We deliberately do NOT delete "testing" directories. Several
+# packages ship a public, runtime-imported ``testing`` submodule —
+# e.g. ``xarray/__init__.py`` does ``from xarray import ... testing``,
+# and ``numpy``/``cupy`` expose ``.testing`` as public API — so removing
+# it breaks ``import xarray`` (and others) with a misleading
+# "partially initialized module / circular import" error. Only the
+# ``tests``/``test`` suites are safe to strip. (Previously this matched
+# ``testing`` too and required an ever-growing ``-not -path`` exclude
+# list — torch, numpy, then cupy — and still missed xarray.)
 RUN set -eux; \
     for VENV in /app/.venv /app/.venv-cp3; do \
         test -d "$VENV"; \
@@ -110,8 +130,7 @@ RUN set -eux; \
         find "$VENV" -type d -name "__pycache__" -exec rm -rf {} +; \
         find "$VENV" -type f -name "*.pyc" -delete; \
         find "$VENV" -type f -name "*.pyo" -delete; \
-        find "$VENV/lib" -type d \( -name "tests" -o -name "test" -o -name "testing" \) \
-            -not -path "*/torch/*" -not -path "*/numpy/*" \
+        find "$VENV/lib" -type d \( -name "tests" -o -name "test" \) \
             -prune -exec rm -rf {} +; \
     done; \
     # Show final venv sizes for the build log
