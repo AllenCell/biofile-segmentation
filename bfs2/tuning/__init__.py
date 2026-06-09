@@ -9,12 +9,16 @@ tuned CSV runs identically via the GUI, ``bfs batch``, and Beaker.
 
 from __future__ import annotations
 
+from .analyze import Finding, analyze_params, discover_required_params
 from .grid import GridSpecError, expand_grid, parse_grid_spec
 from .metrics import MetricError, score_output
 
 __all__ = [
+    "Finding",
     "GridSpecError",
     "MetricError",
+    "analyze_params",
+    "discover_required_params",
     "expand_grid",
     "parse_grid_spec",
     "score_output",

@@ -4034,6 +4034,52 @@ class TuneCommands:
             print(f"Wrote tuned params to: {write_best}")
         return 0
 
+    def analyze(
+        self,
+        params_csv: str,
+        dataset_csv: str = "",
+        stages: str = "preprocess,segment,features,track,postprocess",
+        project_root: str = "",
+    ) -> int:
+        """Check a params CSV (and optional project outputs) for problems.
+
+        Flags missing headless-required values per stage (discovered from the CLI
+        source, so the check never drifts), metadata mismatches (anisotropy,
+        channel index) against the first dataset file, and output red flags
+        (0-object masks, empty feature tables).
+
+        Args:
+            params_csv: processing_parameters.csv to check.
+            dataset_csv: optional dataset/filelist CSV — enables metadata checks.
+            stages: comma-separated stages to validate.
+            project_root: optional project dir — enables output red-flag checks.
+
+        Returns:
+            0 if no ERROR-level findings, else 1.
+        """
+        from .tuning.analyze import analyze_params
+
+        stage_list = [s.strip() for s in stages.split(",") if s.strip()]
+        findings = analyze_params(
+            params_csv,
+            stages=stage_list,
+            dataset_csv=dataset_csv or None,
+            project_root=project_root or None,
+        )
+        if not findings:
+            print(f"[OK] No issues found for stages {stage_list}.")
+            return 0
+        order = {"ERROR": 0, "WARN": 1, "INFO": 2}
+        findings.sort(key=lambda f: (order.get(f.severity, 9), f.category))
+        n_err = sum(1 for f in findings if f.severity == "ERROR")
+        print(f"Analysis: {len(findings)} finding(s), {n_err} error(s).\n")
+        for f in findings:
+            icon = {"ERROR": "❌", "WARN": "⚠️ ", "INFO": "ℹ️ "}.get(f.severity, "  ")
+            print(f"  {icon} [{f.category}] {f.message}")
+            if f.fix:
+                print(f"        fix: {f.fix}")
+        return 1 if n_err else 0
+
 
 def _install_signal_handlers():
     """Install signal handlers for graceful shutdown in headless mode.
