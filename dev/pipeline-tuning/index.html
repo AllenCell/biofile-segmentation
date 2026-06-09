@@ -2263,9 +2263,9 @@ outputs, and rank them. Because tuning reuses the shared
 <code>processing_parameters.csv</code> contract, a tuned CSV runs identically via the
 Streamlit GUI, local <code>bfs batch</code>, and Beaker.</p>
 <blockquote>
-<p><strong>Status:</strong> <code>bfs tune grid</code> (this page) is the first piece. A conversational
-setup guide, <code>bfs tune analyze</code> (results/omission checks), and a GUI-watch
-mode are planned follow-ups.</p>
+<p><strong>What's here:</strong> the <code>bfs tune grid</code> (sweep) and <code>bfs tune analyze</code> (validation)
+engine, plus the <code>/tune-pipeline</code> and <code>/run-pipeline</code> Claude skills and a
+GUI-watch workflow — covered below.</p>
 </blockquote>
 <h2 id="bfs-tune-grid"><code>bfs tune grid</code><a class="headerlink" href="#bfs-tune-grid" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>bfs<span class="w"> </span>tune<span class="w"> </span>grid<span class="w"> </span>&lt;params.csv&gt;<span class="w"> </span>&lt;dataset.csv&gt;<span class="w"> </span><span class="se">\</span>
@@ -2359,15 +2359,18 @@ one bad point never aborts the sweep.</p>
 - <strong>Metadata mismatch</strong> — <code>anisotropy_ratio</code> vs voxel_z/voxel_xy, channel index vs channel count.
 - <strong>Output red flags</strong> (with <code>--project-root</code>) — zero-object masks, empty feature tables.</p>
 <p>Exit code is non-zero if any ERROR — wire it into CI or a pre-run gate.</p>
-<h2 id="guided-workflow-the-tune-pipeline-skill">Guided workflow — the <code>/tune-pipeline</code> skill<a class="headerlink" href="#guided-workflow-the-tune-pipeline-skill" title="Permanent link">&para;</a></h2>
-<p>Inside Claude Code, <code>/tune-pipeline</code> drives all of the above conversationally:
+<h2 id="guided-workflow-the-tune-pipeline-and-run-pipeline-skills">Guided workflow — the <code>/tune-pipeline</code> and <code>/run-pipeline</code> skills<a class="headerlink" href="#guided-workflow-the-tune-pipeline-and-run-pipeline-skills" title="Permanent link">&para;</a></h2>
+<p>Inside Claude Code, two skills cover the lifecycle conversationally:</p>
+<p><strong><code>/tune-pipeline</code></strong> — <em>build and optimize</em> a config:
 - <code>/tune-pipeline new</code> — guided setup for a new dataset: it reads the file metadata to seed
   <code>anisotropy_ratio</code>/channels, builds a params CSV, and validates it with <code>bfs tune analyze</code>
-  until clean before running.
+  until clean.
 - <code>/tune-pipeline tune</code> — proposes and runs <code>bfs tune grid</code> sweeps per stage, confirms winners.
-- <code>/tune-pipeline batch</code> — run an already-tuned/standardized CSV on <strong>new</strong> data (new filelist).
-- It then asks <strong>where to run</strong> — local <code>bfs batch</code>, <strong>Beaker</strong> (<code>bfs beaker spec</code>/<code>submit</code>,
-  <code>--beaker-image</code>), or the <strong>GUI live</strong> view — and always finishes with <code>bfs tune analyze</code>.</p>
+- <code>/tune-pipeline analyze</code> — validate a config / inspect a project's outputs.</p>
+<p><strong><code>/run-pipeline</code></strong> — <em>run a tuned config on new data</em>: take an already-tuned
+<code>processing_parameters.csv</code> + a <strong>new</strong> filelist, validate it against the new data, then run.</p>
+<p>Both ask <strong>where to run</strong> — local <code>bfs batch</code>, <strong>Beaker</strong> (<code>bfs beaker spec</code>/<code>submit</code>,
+<code>--beaker-image</code>), or the <strong>GUI live</strong> view — and finish with <code>bfs tune analyze</code>.</p>
 <h2 id="watching-live-in-the-gui">Watching live in the GUI<a class="headerlink" href="#watching-live-in-the-gui" title="Permanent link">&para;</a></h2>
 <p>To watch the tuned settings load and sanity-check segmentation visually, launch Streamlit
 pointed at the project and open it in a browser:</p>
