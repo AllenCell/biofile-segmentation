@@ -1769,6 +1769,11 @@ def _process_csv_batch(
 
     # Get parallel scene processing setting (default: 4 scenes in parallel)
     parallel_scenes = int(params.get("parallel_scenes", 4))
+
+    # Default for the sequential per-row path (one extraction active at a time).
+    # The threaded stage-by-stage branch below overrides this to the real fan-out so
+    # extract_scenes_to_tiff can budget RAM and avoid headless MemoryErrors.
+    params["concurrent_extractions"] = 1
     requested_gpu_slots = int(params.get("gpu_slots_per_device", 1) or 1)
     gpu_auto_tune = str(params.get("gpu_auto_tune", "True")).lower() in ("true", "1", "yes")
     _gpu_dev_raw = str(params.get("gpu_device", "0")).strip("[] ")
@@ -1804,7 +1809,10 @@ def _process_csv_batch(
 
     unique_files = df[path_col].nunique()
     if unique_files == 1 and len(df) > 1:
-        # All rows are different scenes from same file - use stage-by-stage processing
+        # All rows are different scenes from same file - use stage-by-stage processing.
+        # This path fans out up to `parallel_scenes` concurrent extract_scenes_to_tiff
+        # calls, so advertise that fan-out for RAM budgeting in extract_scenes_to_tiff.
+        params["concurrent_extractions"] = min(parallel_scenes, max(1, len(df)))
         logger.info(f"Processing {len(df)} scenes STAGE-BY-STAGE (all scenes complete each stage before next)")
         logger.info(f"  Using {parallel_scenes} parallel workers per stage")
         logger.info(
