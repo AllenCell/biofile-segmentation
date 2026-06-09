@@ -440,16 +440,39 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
         if dir_path.exists() and any(dir_path.rglob("*.tif")):
             available.append((display_name, dir_name))
 
-    # Plugin image overlays (one entry per plugin's images/ subfolder that
-    # contains at least one intensity TIFF). Plugins write colour-encoded
-    # overlays to plugin_output/<slug>/images/<kind>/<scene>/.
+    # Plugin image overlays. Plugins write colour-encoded overlays to
+    # plugin_output/<slug>/images/<kind>/<scene>/. For that per-kind/per-scene
+    # layout, expose one selectable source per <kind> (e.g. streamlines,
+    # flow_arrows, vorticity) so the user can load a single overlay type
+    # instead of being forced to load every kind at once. Plugins using a
+    # flat per-scene images/ layout keep a single "images" entry.
     plugin_output_root = project_root / "plugin_output"
     if plugin_output_root.is_dir():
         for sub in sorted(plugin_output_root.iterdir()):
             if not sub.is_dir():
                 continue
             images_sub = sub / "images"
-            if images_sub.is_dir() and (any(images_sub.rglob("*.tif")) or any(images_sub.rglob("*.tiff"))):
+            if not images_sub.is_dir():
+                continue
+            if not (any(images_sub.rglob("*.tif")) or any(images_sub.rglob("*.tiff"))):
+                continue
+            # A "kind" is an immediate subdir with no direct TIFs but TIFs
+            # nested deeper (its scene subfolders). A subdir with direct TIFs
+            # is a scene dir, i.e. the flat per-scene layout.
+            kinds: list[str] = []
+            flat_layout = False
+            for child in sorted(images_sub.iterdir()):
+                if not child.is_dir():
+                    continue
+                if any(child.glob("*.tif")) or any(child.glob("*.tiff")):
+                    flat_layout = True
+                    break
+                if any(child.rglob("*.tif")) or any(child.rglob("*.tiff")):
+                    kinds.append(child.name)
+            if kinds and not flat_layout:
+                for kind in kinds:
+                    available.append((f"Plugin - {sub.name}/images/{kind}", f"plugin_output/{sub.name}/images/{kind}"))
+            else:
                 available.append((f"Plugin - {sub.name}/images", f"plugin_output/{sub.name}/images"))
 
     # Check for OME-Zarr postprocessing output (ZarrOut/{Raw,FixedOffsetCorrected,...})

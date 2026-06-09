@@ -237,3 +237,87 @@ class TestSpheroidFluidizationImageOverlay:
         # Mirrors scan_image_directories' plugin predicate (rglob under images/).
         assert images_dir.is_dir()
         assert any(images_dir.rglob("*.tif")) or any(images_dir.rglob("*.tiff"))
+
+    def test_scan_lists_each_kind_as_its_own_source(self, tmp_path):
+        """The per-kind/per-scene overlay layout exposes one selectable source
+        per kind so the user can load a single overlay type instead of all
+        three at once (the Visualize-tab OOM trigger)."""
+        from bfs2.ui.streamlit_app.pages.visualize import scan_image_directories
+
+        images_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "images"
+        scene = "exp_S0"
+        for kind in ("streamlines", "flow_arrows", "vorticity"):
+            _write_overlay(images_dir / kind / scene / "x_C0_T000.tif", 100, {"colormap": "turbo", "scale": 1.0})
+
+        results = scan_image_directories(tmp_path)
+        rels = {rel for _, rel in results}
+        assert "plugin_output/spheroid_fluidization/images/streamlines" in rels
+        assert "plugin_output/spheroid_fluidization/images/flow_arrows" in rels
+        assert "plugin_output/spheroid_fluidization/images/vorticity" in rels
+        # The bundled parent images/ entry must NOT also be offered.
+        assert "plugin_output/spheroid_fluidization/images" not in rels
+
+    def test_scan_keeps_single_entry_for_flat_per_scene_layout(self, tmp_path):
+        """A plugin writing images/<scene>/*.tif (no kind level) keeps one entry."""
+        from bfs2.ui.streamlit_app.pages.visualize import scan_image_directories
+
+        images_dir = tmp_path / "plugin_output" / "flat_plugin" / "images"
+        _write_overlay(images_dir / "exp_S0" / "x_C0_T000.tif", 100, {"colormap": "gray", "scale": 1.0})
+
+        rels = {rel for _, rel in scan_image_directories(tmp_path)}
+        assert "plugin_output/flat_plugin/images" in rels
+
+    def test_single_kind_source_keeps_overlay_colormap(self, tmp_path):
+        """Selecting one kind (images/<kind>) still honours the sidecar colormap."""
+        from bfs2.visualization.widgets import _load_additional_tif_image
+
+        kind_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "images" / "vorticity"
+        scene = "exp_S0"
+        for tp in range(2):
+            _write_overlay(
+                kind_dir / scene / f"x_C0_T{tp:03d}.tif",
+                40000,
+                {"unit": "1/min", "scale": 500000.0, "colormap": "RdBu_r", "offset": 32768},
+            )
+
+        viewer = _RecordingImageViewer()
+        _load_additional_tif_image(viewer, str(kind_dir), scene, (0.5, 0.16, 0.16))
+
+        assert len(viewer.layers) == 1
+        assert viewer.layers[0]["colormap"] == "RdBu_r"
+        lo, hi = viewer.layers[0]["contrast_limits"]
+        assert abs((lo + hi) / 2 - 32768) < 1.0
+
+    def test_overlay_layers_are_lazy_dask_arrays(self, tmp_path):
+        """Overlay layers must be lazy Dask arrays, not eager numpy stacks.
+
+        Regression for the Visualize-tab OOM: loading the plugin's three
+        overlay kinds eagerly materialised every timepoint of every kind into
+        RAM at once and hung napari. The additional-layer loaders must stream
+        like the primary path (one timepoint read on demand)."""
+        import dask.array as da
+
+        from bfs2.visualization.widgets import _load_additional_tif_image
+
+        images_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "images"
+        scene = "exp_S0"
+        for kind in ("streamlines", "flow_arrows", "vorticity"):
+            for tp in range(3):
+                _write_overlay(
+                    images_dir / kind / scene / f"x_C0_T{tp:03d}.tif",
+                    500,
+                    {"colormap": "turbo", "scale": 1000.0},
+                )
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_image(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_image(_CaptureViewer(), str(images_dir), scene, (0.5, 0.16, 0.16))
+
+        assert len(captured) == 3
+        assert all(isinstance(d, da.Array) for d in captured)
+        # No timepoint has been materialised yet (truly lazy).
+        assert all(d.shape[0] == 3 for d in captured)

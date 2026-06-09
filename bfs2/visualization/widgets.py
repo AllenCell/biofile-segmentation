@@ -923,6 +923,8 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
 
     import tifffile
 
+    from .dask_loaders import create_lazy_stack
+
     add_mask_path = Path(add_mask_dir)
     layer_name_base = add_mask_path.name
     pos_dir = add_mask_path / scene_id
@@ -954,22 +956,19 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
             channel_files.setdefault(channel, []).append(mf)
 
         for channel, mask_files in sorted(channel_files.items()):
-            masks_data = []
-            for mf in mask_files:
-                try:
-                    masks_data.append(tifffile.imread(str(mf)))
-                except Exception as e:
-                    print(f"[WARN] Could not load {mf}: {e}")
-            if masks_data:
-                masks_stack = np.stack(masks_data, axis=0) if len(masks_data) > 1 else masks_data[0][np.newaxis, ...]
-                full_scale = _full_scale_for_4d(masks_stack, scale)
-                layer_name = f"{scene_id} {layer_name_base} C{channel}"
-                try:
-                    viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
-                    print(f"[INFO] Added mask layer: {layer_name} with shape {masks_stack.shape}")
-                except Exception as e:
-                    print(f"[WARN] Could not add mask layer {layer_name} (shape {masks_stack.shape}): {e}")
-                    continue
+            # Lazy Dask stack: only the displayed timepoint is read (see
+            # _load_additional_tif_image for why eager loading exhausted RAM).
+            masks_stack = create_lazy_stack([str(mf) for mf in mask_files])
+            if masks_stack is None:
+                continue
+            full_scale = _full_scale_for_4d(masks_stack, scale)
+            layer_name = f"{scene_id} {layer_name_base} C{channel}"
+            try:
+                viewer.add_labels(masks_stack, name=layer_name, scale=full_scale, blending="additive")
+                print(f"[INFO] Added mask layer: {layer_name} with shape {masks_stack.shape}")
+            except Exception as e:
+                print(f"[WARN] Could not add mask layer {layer_name} (shape {masks_stack.shape}): {e}")
+                continue
         return
 
     # Per-kind/per-scene layout (PluginOutputLayout.kind_scene_dir). Each
@@ -982,18 +981,12 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
         for kind_scene_dir in sorted(nested_scene_dirs):
             kind_name = kind_scene_dir.parent.name  # e.g. "cc_labels"
             kind_files = sorted(kind_scene_dir.glob("*.tif")) + sorted(kind_scene_dir.glob("*.tiff"))
-            if not kind_files:
+            # Lazy Dask stack of the kind's time-series (4D T,Z,Y,X); only the
+            # displayed timepoint is read. Eager loading of every kind's full
+            # series at once is what exhausted system RAM on launch.
+            masks_stack = create_lazy_stack([str(f) for f in kind_files])
+            if masks_stack is None:
                 continue
-            # Stack timepoints if multiple; otherwise treat single file as T=1.
-            stack_data = []
-            for f in kind_files:
-                try:
-                    stack_data.append(tifffile.imread(str(f)))
-                except Exception as e:
-                    print(f"[WARN] Could not load {f}: {e}")
-            if not stack_data:
-                continue
-            masks_stack = np.stack(stack_data, axis=0) if len(stack_data) > 1 else stack_data[0][np.newaxis, ...]
             full_scale = _full_scale_for_4d(masks_stack, scale)
             layer_name = f"{scene_id} {layer_name_base} {kind_name}".strip()
             try:
@@ -1072,7 +1065,14 @@ def _add_overlay_image_layer(
         meta = json.loads(side.read_text()) if side.exists() else {}
     except Exception:
         meta = {}
-    nz = stack[stack > 0]
+    # Derive contrast limits from a single representative timepoint so a lazy
+    # Dask stack is not fully materialised (which would re-introduce the OOM
+    # this lazy path is meant to avoid). stack is 4D (T, Z, Y, X).
+    try:
+        sample = np.asarray(stack[stack.shape[0] // 2])
+    except Exception:
+        sample = np.asarray(stack)
+    nz = sample[sample > 0]
     if "offset" in meta:  # diverging (signed) overlay, e.g. vorticity
         off = float(meta["offset"])
         cmap = meta.get("colormap", "RdBu")
@@ -1104,7 +1104,7 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
     import re
     from pathlib import Path
 
-    import tifffile
+    from .dask_loaders import create_lazy_stack
 
     add_raw_path = Path(add_raw_dir)
     layer_name_base = add_raw_path.name
@@ -1117,15 +1117,13 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
             for kind_scene_dir in sorted(nested):
                 kind_name = kind_scene_dir.parent.name
                 files = sorted(kind_scene_dir.glob("*.tif")) + sorted(kind_scene_dir.glob("*.tiff"))
-                stack_data = []
-                for f in files:
-                    try:
-                        stack_data.append(tifffile.imread(str(f)))
-                    except Exception as e:
-                        print(f"[WARN] Could not load {f}: {e}")
-                if not stack_data:
+                # Lazy Dask stack: only the displayed timepoint is read. Eager
+                # loading here (tifffile.imread on every file) loaded all of a
+                # plugin's overlay kinds' full time-series into RAM at once and
+                # exhausted system memory on launch.
+                stack = create_lazy_stack([str(f) for f in files])
+                if stack is None:
                     continue
-                stack = np.stack(stack_data, axis=0) if len(stack_data) > 1 else stack_data[0][np.newaxis, ...]
                 full_scale = _full_scale_for_4d(stack, scale)
                 _add_overlay_image_layer(
                     viewer, stack, f"{scene_id} {layer_name_base} {kind_name}".strip(), full_scale, kind_scene_dir
@@ -1145,20 +1143,22 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
         channel = int(match.group(1)) if match else -1
         channel_files.setdefault(channel, []).append(imf)
 
+    # A colour-encoded plugin overlay (e.g. a single kind selected as its own
+    # source: images/<kind>) carries an overlay_render.json sidecar in the
+    # scene dir; honour its colormap/contrast instead of plain grey.
+    is_overlay = (pos_dir / "overlay_render.json").exists()
     for channel, files in sorted(channel_files.items()):
-        images_data = []
-        for imf in files:
-            try:
-                images_data.append(tifffile.imread(str(imf)))
-            except Exception as e:
-                print(f"[WARN] Could not load {imf}: {e}")
-        if images_data:
-            images_stack = np.stack(images_data, axis=0) if len(images_data) > 1 else images_data[0][np.newaxis, ...]
-            full_scale = _full_scale_for_4d(images_stack, scale)
-            if channel >= 0:
-                layer_name = f"{scene_id} {layer_name_base} C{channel}"
-            else:
-                layer_name = f"{scene_id} {layer_name_base}"
+        images_stack = create_lazy_stack([str(f) for f in files])
+        if images_stack is None:
+            continue
+        full_scale = _full_scale_for_4d(images_stack, scale)
+        if channel >= 0:
+            layer_name = f"{scene_id} {layer_name_base} C{channel}"
+        else:
+            layer_name = f"{scene_id} {layer_name_base}"
+        if is_overlay:
+            _add_overlay_image_layer(viewer, images_stack, layer_name, full_scale, pos_dir)
+        else:
             viewer.add_image(
                 images_stack,
                 name=layer_name,
