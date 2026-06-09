@@ -16,6 +16,7 @@ Usage:
 from __future__ import annotations
 
 import logging
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,21 @@ __all__ = [
 # Global state
 _configured = False
 _log_file_path: Path | None = None
+
+# Marks handlers installed by configure_logging so repeated calls (e.g. every
+# Streamlit rerun) can replace our own handlers without stacking duplicates or
+# touching handlers owned by the user, pytest, or third-party libraries.
+_BFS2_HANDLER_ATTR = "_bfs2_managed"
+
+
+def _remove_bfs2_handlers(root_logger: logging.Logger) -> None:
+    """Remove (and close) handlers previously installed by configure_logging."""
+    for handler in list(root_logger.handlers):
+        if getattr(handler, _BFS2_HANDLER_ATTR, False):
+            try:
+                handler.close()
+            finally:
+                root_logger.removeHandler(handler)
 
 
 def _add_timestamp(logger: WrappedLogger, method_name: str, event_dict: EventDict) -> EventDict:
@@ -110,6 +126,7 @@ def configure_logging(
         Path to log file if json_output enabled, None otherwise
     """
     global _configured, _log_file_path
+    _log_file_path = None
 
     if not HAS_STRUCTLOG:
         # Fall back to standard logging
@@ -152,30 +169,54 @@ def configure_logging(
         cache_logger_on_first_use=True,
     )
 
-    # Set up file logging if requested
+    # Configure stdlib root logger handlers. The bulk of the codebase uses
+    # stdlib logging.getLogger(__name__); structlog's PrintLoggerFactory only
+    # covers the few structlog loggers. Without a console StreamHandler here,
+    # attaching the file handler below would silence the terminal entirely
+    # (the root handler disables Python's last-resort stderr fallback).
+    level_value = getattr(logging, level.upper())
+    root_logger = logging.getLogger()
+    _remove_bfs2_handlers(root_logger)  # idempotent across Streamlit reruns
+    root_logger.setLevel(level_value)
+
+    # Console handler so stdlib (and foreign) records render to the terminal.
+    if console_output:
+        console_handler = logging.StreamHandler(sys.stdout)
+        console_handler.setLevel(level_value)
+        if console_colors:
+            console_render: Any = structlog.dev.ConsoleRenderer(
+                colors=True,
+                exception_formatter=structlog.dev.plain_traceback,
+            )
+        else:
+            console_render = structlog.processors.JSONRenderer()
+        console_handler.setFormatter(
+            structlog.stdlib.ProcessorFormatter(
+                processor=console_render,
+                foreign_pre_chain=shared_processors,
+            )
+        )
+        setattr(console_handler, _BFS2_HANDLER_ATTR, True)
+        root_logger.addHandler(console_handler)
+
+    # Set up JSONL file logging if requested.
     if json_output and log_dir is not None:
         log_dir = Path(log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
 
-        # Create JSONL file handler
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         _log_file_path = log_dir / f"bfs2_{timestamp}.jsonl"
 
-        # Configure stdlib logging to also write to file
         file_handler = logging.FileHandler(_log_file_path, encoding="utf-8")
-        file_handler.setLevel(getattr(logging, level.upper()))
-
-        # JSON formatter for file
-        json_formatter = structlog.stdlib.ProcessorFormatter(
-            processor=structlog.processors.JSONRenderer(),
-            foreign_pre_chain=shared_processors,
+        file_handler.setLevel(level_value)
+        file_handler.setFormatter(
+            structlog.stdlib.ProcessorFormatter(
+                processor=structlog.processors.JSONRenderer(),
+                foreign_pre_chain=shared_processors,
+            )
         )
-        file_handler.setFormatter(json_formatter)
-
-        # Add to root logger
-        root_logger = logging.getLogger()
+        setattr(file_handler, _BFS2_HANDLER_ATTR, True)
         root_logger.addHandler(file_handler)
-        root_logger.setLevel(getattr(logging, level.upper()))
 
     _configured = True
     return _log_file_path
