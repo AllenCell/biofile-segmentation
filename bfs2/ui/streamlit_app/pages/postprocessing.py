@@ -240,8 +240,8 @@ def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
     """Expand top-level TIFF folders into recursive conversion targets.
 
     Emits an aggregate ``folder/*`` target per folder plus one target per
-    nested TIFF-bearing subfolder. The picker only *displays* the aggregates
-    (see :func:`_aggregate_target_labels`), but the full set is still needed
+    nested TIFF-bearing subfolder. The picker only *displays* a subset
+    (see :func:`_picker_target_labels`), but the full set is still needed
     for conversion: ``convert_folder`` only treats *immediate* children of the
     input dir as positions, so reaching positions nested under an intermediate
     folder (e.g. ``preprocessed/Raw_Crop/S0``) requires a target whose
@@ -331,14 +331,38 @@ def _discover_tiff_targets(tiff_folders: list[TiffFolder]) -> list[TiffTarget]:
     return targets
 
 
-def _aggregate_target_labels(tiff_targets: list[TiffTarget]) -> list[str]:
-    """Labels shown in the conversion picker: one aggregate ``folder/*`` per folder.
+def _picker_target_labels(tiff_targets: list[TiffTarget]) -> list[str]:
+    """Labels shown in the conversion picker.
 
-    Nested subfolder targets are kept in ``tiff_targets`` for conversion but
-    hidden from the picker — listing the parent folder *and* each subfolder
-    level cluttered the multiselect with duplicated branches/leaves.
+    For a folder whose immediate children are *output-type* subfolders — each
+    holding position subfolders (e.g. ``Preprocessed/Raw_Crop/S0``) — list
+    those output-type subfolders one level down, so users select a specific
+    output type rather than the bare top-level catch-all. For a folder whose
+    immediate children are positions (TIFFs directly inside, e.g.
+    ``Raw/Position_S0``), or which has no subfolders, list the single aggregate
+    ``folder/*`` entry instead, so the picker is not flooded with one entry per
+    position. The nested/leaf targets stay in ``tiff_targets`` for conversion.
     """
-    return [t["label"] for t in tiff_targets if t.get("mode") == "all"]
+    by_folder: dict[str, list[TiffTarget]] = {}
+    for target in tiff_targets:
+        by_folder.setdefault(target["folder_name"], []).append(target)
+
+    labels: list[str] = []
+    seen: set[str] = set()
+    for group in by_folder.values():
+        # An output-type folder is an immediate (depth-1) child that itself
+        # contains TIFF-bearing position subfolders (mode == "branch").
+        output_type_labels = [
+            target["label"]
+            for target in group
+            if target.get("mode") == "branch" and len(Path(target["target_rel_path"]).parts) == 1
+        ]
+        chosen = output_type_labels or [target["label"] for target in group if target.get("mode") == "all"]
+        for label in chosen:
+            if label not in seen:
+                seen.add(label)
+                labels.append(label)
+    return labels
 
 
 def _discover_channel_indices(
@@ -793,7 +817,7 @@ def render_postprocessing_page():
         # tiff_targets keeps the full nested set for conversion; the picker only
         # shows the aggregate folder/* entries (one per dataset folder).
         tiff_targets = _discover_tiff_targets(filtered_folders)
-        available_target_labels = _aggregate_target_labels(tiff_targets)
+        available_target_labels = _picker_target_labels(tiff_targets)
 
         # Persist selection across page switches via session state
         # Uses pipe-delimited storage because folder names may contain commas
@@ -827,14 +851,16 @@ def render_postprocessing_page():
             key="post_selected_tiff_targets",
             on_change=_on_change_pipe_delimited("post_selected_tiff_targets", "post_selected_tiff_targets"),
             help=(
-                "One entry per dataset folder (e.g. Preprocessed, Segmented, "
-                "plugin_output/<plugin>/images). Each converts every TIFF beneath it. "
-                "Empty selection means every folder whose category (image/mask) is checked above."
+                "One entry per output-type subfolder, one level down from each top-level "
+                "folder (e.g. Preprocessed/BROffsetCorrected_Denoised_Crop, Segmented/<model>, "
+                "Tracked/<model>). Folders whose subfolders are positions (TIFFs directly inside) "
+                "show a single folder/* entry instead. Each converts every TIFF beneath it. "
+                "Empty selection means every entry whose category (image/mask) is checked above."
             ),
         )
 
         if tiff_targets:
-            st.caption("Each `folder/*` entry converts all TIFFs beneath that folder, preserving subfolder structure.")
+            st.caption("Each entry converts all TIFFs beneath it, preserving its nested position structure.")
 
         # --- Conversion Parameters ---
         st.markdown("**Conversion Parameters**")

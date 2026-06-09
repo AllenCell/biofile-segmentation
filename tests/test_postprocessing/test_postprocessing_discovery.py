@@ -459,33 +459,120 @@ def test_resolve_tiff_targets_unknown_labels_filtered_out():
 
 
 # =============================================================================
-# Conversion picker: show one aggregate per folder, but keep nested targets
-# so convert_folder can reach positions nested under an intermediate folder.
+# Conversion picker: keep #417's nested targets for conversion, but display
+# output-type subfolders one level down (else a single folder/* aggregate).
 # =============================================================================
 
 
 @pytest.mark.unit
-def test_aggregate_target_labels_one_entry_per_folder():
-    """The picker shows a single ``folder/*`` aggregate per folder.
+def test_picker_target_labels_shows_output_types_else_aggregate():
+    """Output-type folders (depth-1 branches) display one level down.
 
-    Previously it listed the parent folder AND every nested TIFF-bearing
-    subfolder (e.g. Raw/*, Raw/Crop, Raw/Crop/S0), cluttering the multiselect.
+    Folders whose immediate children are positions (no depth-1 branch) instead
+    show the single ``folder/*`` aggregate, so the picker is not flooded with
+    one entry per position.
     """
-    from bfs2.ui.streamlit_app.pages.postprocessing import _aggregate_target_labels
+    from bfs2.ui.streamlit_app.pages.postprocessing import _picker_target_labels
 
     targets = [
-        {"label": "preprocessed/*", "mode": "all"},
-        {"label": "preprocessed/Raw_Crop", "mode": "branch"},
-        {"label": "preprocessed/Raw_Crop/S0", "mode": "leaf"},
-        {"label": "segmented/*", "mode": "all"},
+        # Crop layout: Preprocessed/Raw_Crop/S0 -> show the output-type subfolder.
+        {"label": "preprocessed/*", "folder_name": "preprocessed", "mode": "all", "target_rel_path": "."},
+        {
+            "label": "preprocessed/Raw_Crop",
+            "folder_name": "preprocessed",
+            "mode": "branch",
+            "target_rel_path": "Raw_Crop",
+        },
+        {
+            "label": "preprocessed/Raw_Crop/S0",
+            "folder_name": "preprocessed",
+            "mode": "leaf",
+            "target_rel_path": "Raw_Crop/S0",
+        },
+        # Flat layout: Raw/Position_S0 are positions (leaf) -> show the aggregate.
+        {"label": "raw/*", "folder_name": "raw", "mode": "all", "target_rel_path": "."},
+        {"label": "raw/Position_S0", "folder_name": "raw", "mode": "leaf", "target_rel_path": "Position_S0"},
     ]
-    assert _aggregate_target_labels(targets) == ["preprocessed/*", "segmented/*"]  # type: ignore[arg-type]
+    assert _picker_target_labels(targets) == ["preprocessed/Raw_Crop", "raw/*"]  # type: ignore[arg-type]
+
+
+@pytest.mark.unit
+def test_picker_shows_output_type_subfolders_crop_layout(tmp_path):
+    """A real crop tree (output_type/position/*.tif) displays output types one level down."""
+    import numpy as np
+    import tifffile
+
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets, _picker_target_labels
+
+    for sub in ("Raw_Crop", "BROffsetCorrected_Denoised_Crop"):
+        scene = tmp_path / "Preprocessed" / sub / "S0"
+        scene.mkdir(parents=True)
+        tifffile.imwrite(scene / "img_T000.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+
+    folders = [
+        {"name": "Preprocessed", "path": str(tmp_path / "Preprocessed"), "file_count": 2, "folder_type": "image"}
+    ]
+    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
+
+    assert _picker_target_labels(targets) == [
+        "Preprocessed/BROffsetCorrected_Denoised_Crop",
+        "Preprocessed/Raw_Crop",
+    ]
+    # The displayed targets point convert_folder at the intermediate folder so
+    # its children (S0) are treated as positions.
+    raw_crop = next(t for t in targets if t["target_rel_path"] == "Raw_Crop")
+    assert Path(raw_crop["target_path"]) == tmp_path / "Preprocessed" / "Raw_Crop"
+    assert Path(raw_crop["output_rel_dir"]) == Path("Preprocessed/Raw_Crop")
+
+
+@pytest.mark.unit
+def test_picker_shows_output_types_for_segmented_and_tracked(tmp_path):
+    """Segmented/Tracked mask folders display their model subfolders one level down."""
+    import numpy as np
+    import tifffile
+
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets, _picker_target_labels
+
+    for top in ("Segmented", "Tracked"):
+        scene = tmp_path / top / "Cellpose_Nuclei" / "S0"
+        scene.mkdir(parents=True)
+        tifffile.imwrite(scene / "mask_T000.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+
+    folders = [
+        {"name": "Segmented", "path": str(tmp_path / "Segmented"), "file_count": 1, "folder_type": "mask"},
+        {"name": "Tracked", "path": str(tmp_path / "Tracked"), "file_count": 1, "folder_type": "mask"},
+    ]
+    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
+
+    assert _picker_target_labels(targets) == [
+        "Segmented/Cellpose_Nuclei",
+        "Tracked/Cellpose_Nuclei",
+    ]
+
+
+@pytest.mark.unit
+def test_picker_shows_aggregate_for_flat_position_layout(tmp_path):
+    """A flat tree (Raw/Position_S0/*.tif) shows one folder/* entry, not per-position."""
+    import numpy as np
+    import tifffile
+
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets, _picker_target_labels
+
+    for pos in ("Position_S0", "Position_S1"):
+        d = tmp_path / "Raw" / pos
+        d.mkdir(parents=True)
+        tifffile.imwrite(d / "img_T000.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+
+    folders = [{"name": "Raw", "path": str(tmp_path / "Raw"), "file_count": 2, "folder_type": "image"}]
+    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
+
+    # Positions are not output types — picker stays decluttered with one entry.
+    assert _picker_target_labels(targets) == ["Raw/*"]
 
 
 @pytest.mark.unit
 def test_discover_tiff_targets_keeps_nested_targets_for_conversion(tmp_path):
-    """Nested TIFF trees must still yield a sub-target pointing at the
-    intermediate folder.
+    """Nested TIFF trees yield a sub-target pointing at the intermediate folder.
 
     ``convert_folder`` only treats *immediate* children of its input dir as
     positions, so a dataset like ``Raw/Raw_Crop/S0/*.tif`` needs a target whose
@@ -496,7 +583,7 @@ def test_discover_tiff_targets_keeps_nested_targets_for_conversion(tmp_path):
     import numpy as np
     import tifffile
 
-    from bfs2.ui.streamlit_app.pages.postprocessing import _aggregate_target_labels, _discover_tiff_targets
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets
 
     for scene in ("S0", "S1"):
         scene_dir = tmp_path / "Raw" / "Raw_Crop" / scene
@@ -506,13 +593,32 @@ def test_discover_tiff_targets_keeps_nested_targets_for_conversion(tmp_path):
     folders = [{"name": "Raw", "path": str(tmp_path / "Raw"), "file_count": 2, "folder_type": "image"}]
     targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
 
-    # Picker stays decluttered…
-    assert _aggregate_target_labels(targets) == ["Raw/*"]
-    # …but a nested target points convert_folder at the intermediate folder.
+    # A nested target points convert_folder at the intermediate folder.
     # Compare as Path so the OS-native separator (Raw\Raw_Crop on Windows) matches.
     raw_crop = next(t for t in targets if t["target_rel_path"] == "Raw_Crop")
     assert Path(raw_crop["target_path"]) == tmp_path / "Raw" / "Raw_Crop"
     assert Path(raw_crop["output_rel_dir"]) == Path("Raw/Raw_Crop")
+
+
+@pytest.mark.unit
+def test_discover_tiff_targets_skips_qc_subfolders(tmp_path):
+    """QC/preview subfolders are not surfaced as conversion targets."""
+    import numpy as np
+    import tifffile
+
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_tiff_targets
+
+    for sub in ("Raw_Crop", "roi_viz", "QC"):
+        scene = tmp_path / "Preprocessed" / sub / "S0"
+        scene.mkdir(parents=True)
+        tifffile.imwrite(scene / "img_T000.tif", np.zeros((2, 4, 4), dtype=np.uint16))
+
+    folders = [
+        {"name": "Preprocessed", "path": str(tmp_path / "Preprocessed"), "file_count": 3, "folder_type": "image"}
+    ]
+    targets = _discover_tiff_targets(folders)  # type: ignore[arg-type]
+
+    assert not any("roi_viz" in t["label"].lower() or "/qc" in t["label"].lower() for t in targets)
 
 
 # =============================================================================
