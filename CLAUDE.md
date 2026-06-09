@@ -197,6 +197,13 @@ When implementing detection logic (e.g., checking if a library supports a featur
 - Check library version and API docs before implementing version-dependent features
 - Example: Cellpose tuple support detection needed multiple iterations because initial logic didn't properly detect tuple parameter acceptance
 
+### CuPy Memory Pools (CRITICAL - GPU OOM)
+- **Never call `cp.cuda.set_allocator(MyPool().malloc)` and then free `cp.get_default_memory_pool()` elsewhere.** After `set_allocator`, allocations go through your private pool but `get_default_memory_pool()` returns a *different* object — so every `get_default_memory_pool().free_all_blocks()` cleanup frees the wrong (empty) pool and the real VRAM is never reclaimed. This caused per-timepoint `OutOfMemoryError` in the CP features phase on large/lattice volumes: the fast-GPU-features step grabbed VRAM into the private pool, the "Freed GPU memory pools" pre-CP cleanup was a silent no-op, and CP starved (PR #379, v2.19.x).
+- **Keep the whole process on CuPy's default pool.** `_init_cupy` binds `_CP_MEM = cp.get_default_memory_pool()` (no `set_allocator`) so all existing `free_all_blocks()` calls actually work. **File**: `bfs2/features/measurement_pipeline.py`
+- **Free full-volume GPU temporaries before `free_all_blocks()`.** A still-referenced array (e.g. `mask_gpu` from relabeling) is "in use", so `free_all_blocks()` can't reclaim it. `del` the relabel temporaries once the CPU result is built, *then* free. **File**: `bfs2/features/cp_measure_wrapper.py`
+- **Free blocks are stream-bound.** A block freed on one stream/worker-thread is not reusable by another, so a per-timepoint `cp.asarray` can OOM even when `pool=N GB, used=0`. Call `free_all_blocks()` (no stream arg) right before the large transfer to return blocks to the driver.
+- GPU-only lines can't run on CI (no GPU) → mark them `# pragma: no cover` or `codecov/patch` fails.
+
 ### Streamlit Widget State (CRITICAL)
 - **Always validate session state against current options** before creating selectbox/multiselect widgets
 - Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change
