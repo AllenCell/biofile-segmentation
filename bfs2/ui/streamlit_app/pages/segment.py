@@ -503,7 +503,7 @@ def render_input_model_settings(params: dict):
     run_nuclei_current = sm.get("seg_run_nuclei")
 
     # Cellpose model variant (shared across nuclei + cell selectors).
-    _cellpose_model_dir = get_param(params, "cellpose_model_dir", "models/cellpose")
+    _cellpose_model_dir = get_param(params, "cellpose_model_dir", "models/segmentation_models")
     if run_nuclei_current or run_cyto_current:
         _variant_options = list_cellpose_variant_options(_cellpose_model_dir)
         _variant_values = [value for _, value in _variant_options]
@@ -519,7 +519,7 @@ def render_input_model_settings(params: dict):
                 options=_variant_values,
                 default=_current_variant,
                 format_func=lambda v: _variant_labels.get(v, v),
-                help="Training run / microscope preset. Flat layout = legacy `models/cellpose/{nuclei,cell}/` location.",
+                help="Training run / microscope preset. Flat layout = `models/segmentation_models/{nuclei,cell}/` (no variant subfolder).",
             )
     _cellpose_variant = str(get_param(params, "cellpose_variant", "") or "")
 

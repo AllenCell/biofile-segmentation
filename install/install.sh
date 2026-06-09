@@ -215,7 +215,7 @@ show_models_dialog() {
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}  You can point this installer at a bundled 'models' folder   ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}  (or a .zip of one) and it will be copied into:              ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}    <repo>/models/cellpose/{nuclei,cell}/...                  ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}    <repo>/models/segmentation_models/{nuclei,cell}/...       ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}    <repo>/models/labelfree/...                               ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}  Leave blank to skip (falls back to built-in Cellpose).      ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
@@ -733,7 +733,7 @@ if [ -n "$MODELS_PATH" ]; then
     fi
 
     for role in nuclei cell; do
-        role_dir="$MODELS_DST/cellpose/$role"
+        role_dir="$MODELS_DST/segmentation_models/$role"
         if [ -d "$role_dir" ]; then
             count=$(find "$role_dir" -mindepth 1 -maxdepth 1 ! -name '.*' | wc -l)
             echo -e "${BLUE}    Found ${count} ${role} cellpose model(s)${NC}"

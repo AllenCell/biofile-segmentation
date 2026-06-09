@@ -231,6 +231,54 @@ def test_list_cellpose_models_matches_installer_layout_flat(
 
 
 @pytest.mark.unit
+def test_resolve_models_root_falls_back_to_legacy_cellpose_folder(tmp_path: Path) -> None:
+    """A bundle still named ``cellpose/`` resolves when ``segmentation_models/`` is absent."""
+    legacy = tmp_path / "cellpose"
+    legacy.mkdir()
+
+    resolved = _resolve_models_root(tmp_path / "segmentation_models")
+
+    assert resolved == legacy
+
+
+@pytest.mark.unit
+def test_resolve_models_root_prefers_canonical_over_legacy(tmp_path: Path) -> None:
+    """When both folders exist, the canonical ``segmentation_models/`` wins (no alias)."""
+    canonical = tmp_path / "segmentation_models"
+    canonical.mkdir()
+    (tmp_path / "cellpose").mkdir()
+
+    assert _resolve_models_root(canonical) == canonical
+
+
+@pytest.mark.unit
+def test_resolve_models_root_no_legacy_returns_canonical_path(tmp_path: Path) -> None:
+    """With neither folder present, the configured canonical path is returned unchanged."""
+    target = tmp_path / "segmentation_models"
+
+    assert _resolve_models_root(target) == target
+
+
+@pytest.mark.unit
+def test_list_cellpose_models_discovers_legacy_cellpose_bundle(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """End-to-end: canonical config dir discovers a legacy ``cellpose/`` bundle via the alias."""
+    legacy = tmp_path / "models" / "cellpose" / "nuclei" / "cpsam_20250926_160202"
+    legacy.mkdir(parents=True)
+    (legacy / "cpsam_20250926_160202").write_bytes(b"w")
+    monkeypatch.chdir(tmp_path)
+
+    options = list_cellpose_models("nuclei", "models/segmentation_models")
+
+    assert [label for label, _ in options] == [
+        "(built-in nuclei: cpsam)",
+        "nuclei: cpsam_20250926_160202",
+    ]
+
+
+@pytest.mark.unit
 def test_ensure_option_for_value_preserves_list_when_value_present() -> None:
     """Option list is returned unchanged when current value is already present."""
     options = [("(built-in nuclei: cpsam)", ""), ("nuclei: model_a", "/abs/a")]

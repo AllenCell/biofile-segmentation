@@ -167,7 +167,7 @@ docker pull ghcr.io/allencell/bfs2-gpu:abc1234
 git clone https://github.com/AllenCell/biofile-segmentation.git
 cd BFS
 
-# Build with the helper script
+# Build the slim bfs2-gpu image with the helper script
 ./scripts/docker_build.sh
 
 # Or build directly
@@ -176,6 +176,19 @@ docker build -t bfs2-gpu .
 # Build and push to GHCR
 ./scripts/docker_build.sh --push
 ```
+
+**Engine-agnostic.** The model-bundle helper
+[`scripts/build_models_image.sh`](https://github.com/AllenCell/biofile-segmentation/blob/main/scripts/build_models_image.sh)
+auto-detects `docker`, then `podman`, then `buildah`, so you can build the
+`FROM scratch` model and full images on a workstation that only has the
+**daemonless** podman/buildah stack (no Docker Desktop / `dockerd`
+required). The slim-image helper `docker_build.sh` still calls `docker`
+directly; substitute `podman build` if that is all you have.
+
+To build a **fully self-contained image with the models baked in**
+(`bfs2-gpu-full`) on your own machine — and skip the ~1-hour GitHub
+Actions build — see
+[Build the full image locally](#c--build-locally-and-push-skip-ci-for-full-images).
 
 ### Image Architecture
 
@@ -225,6 +238,51 @@ The builder stage will `COPY` whatever you point `MODELS_SRC` at into
 `/app/models`. If `MODELS_SRC` is unset the Dockerfile falls back to the
 `install/.empty-models/` sentinel directory so the build still succeeds
 with an empty `/app/models`.
+
+### Using the pre-baked full image (models already inside)
+
+The **`bfs2-gpu-full`** image ships the Cellpose + label-free (+ optional
+classification) bundle baked at `/app/models`, so it needs **no models
+mount at all** — a single `pull` gives you code + weights. The base image
+already sets `ENV BFS2_MODELS_DIR=/app/models`, and the runtime discovery
+helpers resolve the default config paths (`models/segmentation_models`,
+`models/labelfree`, `models/classification`) against that root, so the
+bundled models are found with zero extra configuration.
+
+```bash
+# Pull the self-contained image (code + models)
+docker pull ghcr.io/allencell/bfs2-gpu-full:v1
+
+# Run a batch job — note: NO -v ...:/app/models mount needed
+docker run --rm --gpus all \
+    -v ./data:/data:ro \
+    -v ./project:/output \
+    -v ./processing_parameters.csv:/config/params.csv:ro \
+    -v ./dataset.csv:/config/dataset.csv:ro \
+    ghcr.io/allencell/bfs2-gpu-full:v1 \
+    batch /config/params.csv /config/dataset.csv \
+        --stages preprocess,segment --output-dir /output
+
+# Confirm the baked bundle resolves (canonical folder names)
+docker run --rm --entrypoint /app/.venv/bin/python \
+    ghcr.io/allencell/bfs2-gpu-full:v1 -c "\
+from bfs2.ui.streamlit_app.model_discovery import discover_cellpose_variants
+print('cellpose variants:', discover_cellpose_variants('models/segmentation_models'))"
+```
+
+On **Beaker**, just use the `bfs2-gpu-full` image and omit
+`--models-source` — there is no `DataMount` to add because the weights are
+in the image. (Use the slim `bfs2-gpu` image + `--models-source` when you
+prefer to mount the bundle at runtime instead — see
+[Passing models to a Beaker job](#passing-models-to-a-beaker-job).)
+
+> **Canonical folder name.** The Cellpose tree must live under
+> `segmentation_models/` (renamed from the legacy `cellpose/`). The
+> [`build_models_image.sh`](#c--build-locally-and-push-skip-ci-for-full-images)
+> helper canonicalizes a legacy `cellpose/` folder automatically. The
+> Streamlit UI tolerates the old name via a back-compat alias (with a
+> warning), but **headless / Beaker** runs resolve the stored model path
+> verbatim, so a baked bundle must use `segmentation_models/`.
 
 ### Expected models folder layout
 
@@ -350,13 +408,28 @@ This repo already ships everything wired:
   `ghcr.io/<owner>/bfs2-gpu-full:<tag>` on demand.
 
 **Step 1 (one-time, from your dev machine where `models/` lives).**
-Publish the models image:
+Publish the models image with the helper — it fails fast on a missing
+Cellpose tree, canonicalizes a legacy `cellpose/` folder to
+`segmentation_models/`, and auto-detects docker / podman / buildah:
 
 ```bash
-docker build -f Dockerfile.models \
-    --build-arg MODELS_SRC=./models \
-    -t ghcr.io/<owner>/bfs2-models:v1 .
+# Defaults: source C:\dev\models (Windows path auto-converted under WSL),
+# tag v1, owner derekthirstrup. Override with --tag / --owner / a path arg.
+./scripts/build_models_image.sh --tag v1 --push      # after: <engine> login ghcr.io
+
+# Or point at any models tree:
+./scripts/build_models_image.sh /path/to/models --tag v2 --push
+```
+
+Equivalent raw command if you prefer not to use the helper (note the
+build context is the models dir itself, since it may live outside the
+repo):
+
+```bash
+docker build -f Dockerfile.models --build-arg MODELS_SRC=. \
+    -t ghcr.io/<owner>/bfs2-models:v1 /path/to/models
 docker push ghcr.io/<owner>/bfs2-models:v1
+# podman/buildah work too: `podman build …` / `buildah bud …`
 ```
 
 Repeat with a bumped tag (`v2`, `v3`, …) whenever you retrain. Old tags
@@ -430,17 +503,60 @@ instead (not matched by `models/`) and use
 
 #### C — Build locally and push, skip CI for full images
 
-Fine when the full image rebuilds rarely. No workflow needed:
+The slim `bfs2-gpu` build takes **~1 hour** (CUDA 13.2 base + two Python
+venvs with torch/cupy/cellpose). Running it on a workstation once per
+release keeps that hour off the metered GitHub Actions budget — you can
+still fall back to the Actions path (option A) any time.
+
+This mirrors the CI design (`Dockerfile.full` = slim base + models image),
+so the local and Actions outputs are interchangeable. Works with
+**docker, podman, or buildah** — substitute your engine for `docker`
+below.
+
+```bash
+# 1. Build the slim base (the ~1h step). Same Dockerfile CI uses.
+docker build -f Dockerfile --build-arg PYTHON_VERSION=3.13 \
+    -t ghcr.io/allencell/bfs2-gpu:v1 .
+
+# 2. Build the models image from your local bundle (canonicalizes + fails fast).
+./scripts/build_models_image.sh --tag v1          # builds ghcr.io/allencell/bfs2-models:v1
+
+# 3. Compose base + models into the self-contained full image (fast — just a COPY).
+docker build -f Dockerfile.full \
+    --build-arg BFS2_IMAGE=ghcr.io/allencell/bfs2-gpu:v1 \
+    --build-arg MODELS_IMAGE=ghcr.io/allencell/bfs2-models:v1 \
+    -t ghcr.io/allencell/bfs2-gpu-full:v1 .
+
+# 4. Push (any/all of the three). Log in once with a PAT that has write:packages.
+docker login ghcr.io -u derekthirstrup
+docker push ghcr.io/allencell/bfs2-gpu-full:v1
+```
+
+**podman/buildah note.** podman won't resolve the Dockerfile's short
+`nvidia/cuda:…` base-image name without an unqualified-search registry.
+One-time local config:
+
+```bash
+mkdir -p ~/.config/containers
+echo 'unqualified-search-registries = ["docker.io"]' >> ~/.config/containers/registries.conf
+```
+
+Then run steps 1–4 with `podman build … ` / `podman push …` (or
+`buildah bud …`). All three engines are daemonless-capable, so no Docker
+Desktop is required.
+
+**One-shot alternative.** If you'd rather bake in a single build (no
+separate models image), re-include `models/` in your local
+`.dockerignore` and pass `MODELS_SRC` to the main Dockerfile:
 
 ```bash
 docker build --build-arg MODELS_SRC=./models \
-    -t ghcr.io/<you>/bfs2-gpu-full:v1 .
-docker login ghcr.io -u <you>
-docker push ghcr.io/<you>/bfs2-gpu-full:v1
+    -t ghcr.io/allencell/bfs2-gpu-full:v1 .
 ```
 
-Keeps CI bandwidth at zero for the full image. Loses reproducibility
-unless you pin the source state (tag the repo, record `git describe`).
+Either way, keeps CI bandwidth at zero for the full image. Loses
+reproducibility unless you pin the source state (tag the repo, record
+`git describe`).
 
 #### Which to pick
 
