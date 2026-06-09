@@ -133,6 +133,24 @@ class TestGenerateBeakerSpec:
         stages_idx = args.index("--stages")
         assert args[stages_idx + 1] == "preprocess,segment"
 
+    def test_stages_tuple_coerced_to_comma_string(self):
+        """Fire parses --stages preprocess,segment into a tuple; it must
+        serialize as the comma-separated string bfs batch expects."""
+        config = BeakerJobConfig(stages=("preprocess", "segment"))
+        spec = generate_beaker_spec(config)
+        args = spec["tasks"][0]["arguments"]
+
+        stages_idx = args.index("--stages")
+        assert args[stages_idx + 1] == "preprocess,segment"
+
+    def test_stages_list_coerced_to_comma_string(self):
+        config = BeakerJobConfig(stages=["preprocess", "segment", "track"])
+        spec = generate_beaker_spec(config)
+        args = spec["tasks"][0]["arguments"]
+
+        stages_idx = args.index("--stages")
+        assert args[stages_idx + 1] == "preprocess,segment,track"
+
     def test_env_vars(self):
         config = BeakerJobConfig(env_vars={"MY_VAR": "my_value"})
         spec = generate_beaker_spec(config)
@@ -141,6 +159,45 @@ class TestGenerateBeakerSpec:
         custom = [ev for ev in env_vars if ev["name"] == "MY_VAR"]
         assert len(custom) == 1
         assert custom[0]["value"] == "my_value"
+
+    def test_env_secrets_emit_secret_backed_env_vars(self):
+        """Secret-backed env vars (e.g. S3 creds) reference a Beaker secret
+        by name rather than embedding a literal value."""
+        config = BeakerJobConfig(
+            env_secrets={
+                "AWS_ACCESS_KEY_ID": "aws-key",
+                "AWS_SECRET_ACCESS_KEY": "aws-secret",
+            }
+        )
+        spec = generate_beaker_spec(config)
+        env_map = {e["name"]: e for e in spec["tasks"][0]["env_vars"]}
+
+        assert env_map["AWS_ACCESS_KEY_ID"] == {
+            "name": "AWS_ACCESS_KEY_ID",
+            "secret": "aws-key",
+        }
+        assert env_map["AWS_SECRET_ACCESS_KEY"] == {
+            "name": "AWS_SECRET_ACCESS_KEY",
+            "secret": "aws-secret",
+        }
+        # No literal "value" key leaks the credential into the spec.
+        assert "value" not in env_map["AWS_ACCESS_KEY_ID"]
+
+    def test_env_var_in_both_maps_raises(self):
+        """A name in both env_vars and env_secrets is rejected (would emit a
+        duplicate entry and leak the literal value)."""
+        config = BeakerJobConfig(
+            env_vars={"AWS_ACCESS_KEY_ID": "literal-leak"},
+            env_secrets={"AWS_ACCESS_KEY_ID": "aws-key"},
+        )
+        with pytest.raises(ValueError, match="both env_vars and env_secrets"):
+            generate_beaker_spec(config)
+
+    def test_empty_env_secret_binding_raises(self):
+        """An empty secret name (or env var name) is rejected."""
+        config = BeakerJobConfig(env_secrets={"AWS_ACCESS_KEY_ID": ""})
+        with pytest.raises(ValueError, match="must be non-empty"):
+            generate_beaker_spec(config)
 
     def test_budget_in_spec(self):
         config = BeakerJobConfig(budget="ai2/bfs2")
@@ -241,3 +298,17 @@ class TestGenerateBeakerYaml:
         config = BeakerJobConfig()
         generate_beaker_yaml(config, output)
         assert output.exists()
+
+    def test_tuple_stages_yaml_has_no_python_tags(self, tmp_path: Path):
+        """A tuple stages value must not emit !!python/tuple — Beaker's Go
+        YAML parser cannot read Python-specific tags."""
+        config = BeakerJobConfig(stages=("preprocess", "segment"))
+        output = tmp_path / "spec.yaml"
+        generate_beaker_yaml(config, output)
+
+        text = output.read_text()
+        assert "!!python/tuple" not in text
+        # Round-trips through the strict safe loader (mimics a Go YAML parser).
+        loaded = yaml.safe_load(text)
+        args = loaded["tasks"][0]["arguments"]
+        assert args[args.index("--stages") + 1] == "preprocess,segment"
