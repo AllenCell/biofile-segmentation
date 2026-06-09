@@ -239,8 +239,22 @@ PYQT6_CP314T_SHA256: dict[str, str] = {
 # can still be source-built where Build Tools exist, so the installer logs and
 # falls through to uv's normal resolve. Pin the SHA to make installs
 # compiler-free. Remove this block once PyPI ships cp313/cp314 win_amd64 wheels.
+# Public host for the prebuilt "*-wheels-v*" releases the installer downloads
+# (mahotas, the cp314t free-threaded set, tensorrt, torch-tensorrt). The wheels
+# are cut on the private personal repo and mirrored to the public AllenCell
+# repo by .github/workflows/batch-sync-prs-to-allencell.yml. The installer
+# *binary* is built once on the personal repo and the .exe is mirrored to
+# AllenCell as-is — the AllenCell URL rewriter only touches text source, never
+# the compiled binary — so the download host must already be AllenCell in the
+# source the personal CI compiles, or every distributed installer 404s against
+# the private repo. Assembled from "AllenCell" + repo so neither the forward nor
+# reverse rewriter (.github/scripts/rewrite_urls_for_*.py) matches the literal
+# and flips it during bidirectional sync (same idiom rewrite_urls_for_personal.py
+# uses for its own source strings).
+WHEEL_RELEASE_REPO = "AllenCell" + "/biofile-segmentation"
+
 MAHOTAS_VERSION = "1.4.18"
-MAHOTAS_WHEEL_RELEASE = f"https://github.com/AllenCell/biofile-segmentation/releases/download/mahotas-wheels-v{MAHOTAS_VERSION}"
+MAHOTAS_WHEEL_RELEASE = f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/mahotas-wheels-v{MAHOTAS_VERSION}"
 MAHOTAS_SHA256: dict[str, dict[str, str]] = {
     "cp313": {"win_amd64": "dabc71f56b618f2c5e7e8cbfa4c3a170d321a87e54cc3eb464ec1d9029576066"},
     "cp314": {"win_amd64": "b20b0e634dd39b8f1125546e1044f64694dac5241c5a443fa30724a3f27355be"},
@@ -261,7 +275,7 @@ MAHOTAS_SHA256: dict[str, dict[str, str]] = {
 # same linux_tag and by "win_amd64". An empty SHA => skip-with-warning (uv
 # source-builds where a compiler exists). Drop a package (and clear its pin) as
 # soon as PyPI ships its cp314t wheel — then 3.14t resolves it directly.
-FREETHREADED_WHEELS_RELEASE = "https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1"
+FREETHREADED_WHEELS_RELEASE = f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/freethreaded-wheels-v1"
 FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
     "zstandard": {
         "version": "0.25.0",
@@ -329,7 +343,7 @@ TENSORRT_CP314_SHA256: dict[str, str] = {
 # assets from the tensorrt-wheels-v10.16.1.11 release (bindings-only;
 # linux_x86_64 / win_amd64 platform tags).
 TENSORRT_CP314T_RELEASE = (
-    f"https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
+    f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
 )
 TENSORRT_CP314T_SHA256: dict[str, str] = {
     "linux_x86_64": "92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8",
@@ -345,7 +359,7 @@ TENSORRT_CP314T_SHA256: dict[str, str] = {
 # — see the workflow header.
 TORCH_TENSORRT_VERSION = "2.12.0"
 TORCH_TENSORRT_WHEEL_RELEASE = (
-    f"https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
+    f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}"
 )
 # auditwheel on ubuntu24.04 tags the repaired wheel with a COMPOUND platform tag
 # (manylinux_2_38 + manylinux_2_39); the published asset filename carries it
@@ -965,6 +979,21 @@ class BFS2Installer:
             matches = sorted(wheel_dir.glob("bfs2-*.whl"))
             if matches:
                 return matches[-1]
+        return None
+
+    def _find_bundled_prebuilt_wheel(self, wheel_filename: str) -> Path | None:
+        """Return a prebuilt dependency wheel bundled into the installer, if present.
+
+        The installer-build CI stages prebuilt wheels (e.g. mahotas for the
+        Windows cp313/cp314 ABIs PyPI doesn't cover) into the PyInstaller bundle
+        so the install needs neither a C++ compiler nor network access to a
+        possibly-private wheel-release host. Returns None when running from the
+        repo (not frozen) or when the wheel was not bundled.
+        """
+        if getattr(sys, "_MEIPASS", None):
+            candidate = Path(sys._MEIPASS) / "bundled_wheels" / wheel_filename
+            if candidate.exists():
+                return candidate
         return None
 
     def _read_installed_version(self, bfs_dir: Path) -> str | None:
@@ -1991,9 +2020,25 @@ class BFS2Installer:
         # mahotas-1.4.18-cp314-cp314t-win_amd64.whl (free-threaded).
         py_tag = "cp314" if abi_tag == "cp314t" else abi_tag
         wheel_filename = f"mahotas-{MAHOTAS_VERSION}-{py_tag}-{abi_tag}-{platform_tag}.whl"
-        wheel_url = f"{MAHOTAS_WHEEL_RELEASE}/{wheel_filename}"
 
         self.log(f"  Pre-installing mahotas {MAHOTAS_VERSION} prebuilt wheel ({abi_tag} for {platform_tag})...")
+
+        # Prefer a wheel bundled into the installer: it needs no compiler and no
+        # network, so it works even when the wheel-release host is private or
+        # unreachable (the failure mode that 404'd every cp313/cp314 install).
+        bundled = self._find_bundled_prebuilt_wheel(wheel_filename)
+        if bundled is not None:
+            self.log(f"  Installing bundled mahotas wheel {bundled.name}")
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(bundled)],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"mahotas {abi_tag} bundled wheel install failed: {result.stderr}")
+            return
+
+        wheel_url = f"{MAHOTAS_WHEEL_RELEASE}/{wheel_filename}"
 
         with tempfile.TemporaryDirectory(prefix=f"mahotas_{abi_tag}_") as tmpdir:
             local_path = Path(tmpdir) / wheel_filename
@@ -2004,7 +2049,17 @@ class BFS2Installer:
                 with urllib.request.urlopen(wheel_url, timeout=60) as resp, local_path.open("wb") as out:
                     shutil.copyfileobj(resp, out)
             except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"mahotas {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
+                # Non-fatal: with no bundled wheel and an unreachable host, fall
+                # through so uv can source-build mahotas where MSVC Build Tools
+                # exist. Hard-failing here is what aborted the whole install when
+                # the (private) wheel-release host returned 404.
+                self.log(
+                    f"  WARNING: mahotas {abi_tag} wheel download failed ({e}).\n"
+                    f"  URL: {wheel_url}\n"
+                    "  Continuing — uv will source-build mahotas if Microsoft C++ "
+                    "Build Tools are installed."
+                )
+                return
 
             hasher = hashlib.sha256()
             with local_path.open("rb") as fh:
@@ -2858,7 +2913,9 @@ class InstallerGUI:
             self._set_path_var(self.dir_var, self.dir_entry, d)
 
     def _browse_models_dir(self):
-        d = filedialog.askdirectory(title="Select Models Folder (contains models/segmentation_models/, models/labelfree/, ...)")
+        d = filedialog.askdirectory(
+            title="Select Models Folder (contains models/segmentation_models/, models/labelfree/, ...)"
+        )
         if d:
             self._set_path_var(self.models_var, self.models_entry, d)
 

@@ -113,6 +113,17 @@ def build_spec(
         wheel_path = build_bundled_wheel()
         datas.append((str(wheel_path), "bundled_wheels"))
 
+        # Bundle prebuilt dependency wheels staged by CI (e.g. mahotas for the
+        # Windows cp313/cp314 ABIs PyPI doesn't ship), so the install needs
+        # neither a C++ compiler nor network access to the wheel-release host.
+        # The installer-build workflow downloads them into prebuilt_wheels/ with
+        # an authenticated token; absent (local dev), bundling is skipped and the
+        # installer falls back to its runtime download.
+        prebuilt_dir = INSTALLER_DIR / "prebuilt_wheels"
+        if prebuilt_dir.is_dir():
+            for whl in sorted(prebuilt_dir.glob("*.whl")):
+                datas.append((str(whl), "bundled_wheels"))
+
         # Bundle key source files for offline install
         bundle_items = [
             "pyproject.toml",

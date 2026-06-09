@@ -65,6 +65,32 @@ jobs:
       - name: Install PyInstaller
         run: pip install pyinstaller
 
+      - name: Stage prebuilt mahotas wheels for bundling (Windows)
+        # mahotas has no PyPI win_amd64 wheel for cp313/cp314, so the installer
+        # downloads a prebuilt one at runtime — which 404s on end-user machines
+        # because the wheel-release repo isn't public. Bundle the wheels into the
+        # .exe instead. Fetch from this repo's own release with the workflow
+        # token (works for the private personal repo and the AllenCell mirror
+        # alike); non-fatal so a missing release doesn't block the build (the
+        # installer still has its runtime download fallback). Windows-only: the
+        # wheels are win_amd64 and only the Windows installer pre-installs them.
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MAHOTAS_VERSION=$(python -c "import re,pathlib;print(re.search(r'MAHOTAS_VERSION = \"([^\"]+)\"', pathlib.Path('install/bfs2_installer.py').read_text()).group(1))")
+          echo "Bundling mahotas wheels v${MAHOTAS_VERSION} from ${GITHUB_REPOSITORY}"
+          mkdir -p install/prebuilt_wheels
+          if gh release download "mahotas-wheels-v${MAHOTAS_VERSION}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --pattern 'mahotas-*.whl' \
+              --dir install/prebuilt_wheels; then
+            ls -lh install/prebuilt_wheels
+          else
+            echo "::warning::mahotas wheel bundling skipped (release mahotas-wheels-v${MAHOTAS_VERSION} not found on ${GITHUB_REPOSITORY}); installer will download at runtime"
+          fi
+
       - name: Build installer
         run: python install/build_installer.py --bundle-source --tag "${{ inputs.tag_name }}"
 
