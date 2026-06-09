@@ -62,6 +62,7 @@ from bfs2.plugins._fluidization_kernels import (
     velocity_gradient_per_cell,
 )
 from bfs2.plugins._fluidization_metrics_registry import METRIC_DEFINITIONS
+from bfs2.plugins._naming import ensure_channel_token, resolve_nuclei_channel_filter
 from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
 from bfs2.utils.xp import (
     HAS_CUPY,
@@ -888,6 +889,11 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
         # 3D overlay TIFs (streamlines / arrows / vorticity) for the Visualize tab.
         if export_overlay_tifs:
             try:
+                # Tag overlays with the nuclei tracking channel (the plugin's
+                # input data). Label-free nuclei masks carry no ``_C<n>_`` token,
+                # so without this the OME-Zarr converter's channel filter drops
+                # every overlay TIF during postprocessing.
+                overlay_channel_filter = resolve_nuclei_channel_filter(project_root, nuclei_template)
                 overlay_paths = _export_overlay_tifs_from_results(
                     results,
                     layout,
@@ -899,6 +905,7 @@ class SpheroidFluidizationPlugin(BFS2Plugin):
                     arrow_stride=arrow_stride,
                     thickness=overlay_thickness,
                     colormap=magnitude_colormap,
+                    channel_filter=overlay_channel_filter,
                 )
                 output_paths.update(overlay_paths)
                 if not overlay_paths:
@@ -3879,6 +3886,7 @@ def _write_overlay_tifs(
     arrow_stride: int = 1,
     thickness: int = 1,
     colormap: str = "turbo",
+    channel_filter: str = "",
 ) -> dict[str, Path]:
     """Rasterise the per-timepoint tangent flow into 3D **image** TIFs under
     ``plugin_output/<slug>/images/<kind>/<scene>/`` so the Visualize tab can
@@ -3933,6 +3941,10 @@ def _write_overlay_tifs(
                 fname = name_template.format(t=int(t))
             except Exception:
                 fname = f"{scene}_T{int(t):03d}.tif"
+            # Inject the nuclei tracking channel when the name lacks one so the
+            # OME-Zarr converter's channel filter keeps these overlays.
+            stem, ext = os.path.splitext(fname)
+            fname = ensure_channel_token(stem, channel_filter) + ext
             out_path = dest / fname
 
             def _w(p: Path = out_path, v: np.ndarray = vol, mb: dict[str, Any] = meta_base) -> None:
@@ -3995,6 +4007,7 @@ def _export_overlay_tifs_from_results(
     arrow_stride: int = 1,
     thickness: int = 1,
     colormap: str = "turbo",
+    channel_filter: str = "",
 ) -> dict[str, Path]:
     """Prepare scene / volume shape / filename and write the 3D overlay TIFs.
 
@@ -4038,6 +4051,7 @@ def _export_overlay_tifs_from_results(
         arrow_stride=arrow_stride,
         thickness=thickness,
         colormap=colormap,
+        channel_filter=channel_filter,
     )
 
 

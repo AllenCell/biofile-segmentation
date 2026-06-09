@@ -52,8 +52,65 @@ from bfs2.plugins.plugin_spheroid_fluidization import (
     _spherical_decompose,
     _t1_rate_per_time,
     _vac_curve,
+    _write_overlay_tifs,
 )
 from bfs2.utils.xp import HAS_CUPY
+
+
+@pytest.mark.unit
+class TestOverlayTifChannelToken:
+    """Overlay TIFs must carry the nuclei channel token so the OME-Zarr
+    converter's channel filter keeps them (label-free masks have none)."""
+
+    def _run(self, tmp_path, monkeypatch, scene, template, channel_filter):
+        import tifffile
+
+        import bfs2.plugins.plugin_spheroid_fluidization as mod
+        from bfs2.plugins import PluginOutputLayout
+
+        mask_shape = (4, 8, 8)
+        # Stub the heavy rasterizers with a cheap finite volume so the encode
+        # step runs, and stub the writer so the test exercises naming without
+        # depending on the optional zstd TIFF codec.
+        stub = lambda *a, **k: np.ones(mask_shape, dtype=np.float32)  # noqa: E731
+        monkeypatch.setattr(mod, "_rasterize_streamlines_volume", stub)
+        monkeypatch.setattr(mod, "_rasterize_arrows_volume", stub)
+        monkeypatch.setattr(mod, "_rasterize_vorticity_volume", stub)
+        monkeypatch.setattr(tifffile, "imwrite", lambda p, *a, **k: Path(p).write_bytes(b""))
+
+        layout = PluginOutputLayout(tmp_path / "out")
+        sphere = {"timepoint": 1, "radius": 3.0, "centre_z": 2.0, "centre_y": 4.0, "centre_x": 4.0}
+        _write_overlay_tifs(
+            sff_per_frame=[{}],
+            sphere_per_time=[sphere],
+            times_for_frames=[1],
+            voxel_zyx=(1.0, 1.0, 1.0),
+            mask_shape=mask_shape,
+            layout=layout,
+            scene=scene,
+            name_template=template,
+            kinds=("vorticity",),
+            channel_filter=channel_filter,
+        )
+        return sorted((layout.images / "vorticity" / scene).glob("*.tif"))
+
+    def test_injects_nuclei_channel_when_missing(self, tmp_path, monkeypatch):
+        import re
+
+        files = self._run(tmp_path, monkeypatch, "exp_S0", "exp_S0_T{t:03d}.tif", "_C3_")
+        assert files, "expected an overlay tif to be written"
+        for f in files:
+            # The injected token must be matchable by the converter's _C(\d+)_ regex.
+            match = re.search(r"_C(\d+)_", f.name)
+            assert match is not None, f"channel token not found in {f.name}"
+            assert match.group(1) == "3", f.name
+
+    def test_preserves_existing_channel_token(self, tmp_path, monkeypatch):
+        files = self._run(tmp_path, monkeypatch, "exp_S0", "h2b_C1_T{t:03d}.tif", "_C3_")
+        assert files
+        for f in files:
+            assert "_C1_" in f.name and "_C3_" not in f.name, f.name
+
 
 # ---------------------------------------------------------------------------
 # Fixture builders

@@ -9,6 +9,7 @@ that converts binary cell masks into uniquely-labeled colony volumes.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -29,6 +30,7 @@ from bfs2.plugins.plugin_spheroid_thickness import (
     _clean_colony_mask,
     _compute_metrics_for_label,
     _connected_component_labels,
+    _ensure_channel_token,
     _ensure_labeled_volume,
     _fill_small_holes_per_slice,
     _find_edge_touching_labels,
@@ -328,6 +330,34 @@ class TestConnectedComponentLabels:
         _, n_corner = _connected_component_labels(arr, connectivity=3)
         assert n_face == 2
         assert n_corner == 1
+
+
+@pytest.mark.unit
+class TestEnsureChannelToken:
+    """Output stems must carry a ``_C<n>`` token so postprocess's OME-Zarr
+    channel filter (``_C(\\d+)_``) can find label-free plugin TIFFs."""
+
+    def test_label_free_stem_gets_channel_appended(self):
+        # Label-free masks have no channel marker; inject before the timepoint.
+        out = _ensure_channel_token("exp_S0_T0100_cp_masks", "_C4_")
+        assert out == "exp_S0_C4_T0100_cp_masks"
+        # The derived classification name now contains a regex-matchable token.
+        match = re.search(r"_C(\d+)_", f"{out}_classification.tif")
+        assert match is not None, "Channel token must be matchable by OME-Zarr converter regex"
+        assert match.group(1) == "4"
+
+    def test_existing_channel_token_is_preserved(self):
+        assert _ensure_channel_token("exp_S0_C2_T0001_cp_masks", "_C4_") == "exp_S0_C2_T0001_cp_masks"
+
+    def test_no_channel_filter_returns_stem_unchanged(self):
+        assert _ensure_channel_token("exp_S0_T0100_cp_masks", "") == "exp_S0_T0100_cp_masks"
+
+    def test_bare_integer_filter_is_parsed(self):
+        assert _ensure_channel_token("exp_S0_T0100_cp_masks", "C3") == "exp_S0_C3_T0100_cp_masks"
+
+    def test_trailing_channel_token_is_detected(self):
+        # A stem ending in the channel token (no trailing underscore) counts.
+        assert _ensure_channel_token("exp_S0_T0001_C4", "_C9_") == "exp_S0_T0001_C4"
 
 
 @pytest.mark.unit
@@ -778,6 +808,65 @@ class TestOutputLayoutKindSceneRouting:
         # regressions that forget the per-kind-per-scene nesting).
         for leaked in layout.labels.iterdir():
             assert leaked.is_dir(), f"unexpected file directly under labels/: {leaked.name}"
+
+    def test_process_file_injects_channel_token_for_label_free_masks(self, tmp_path):
+        """Label-free masks (no ``_C<n>_``) must still emit channel-tagged
+        output TIFFs so postprocess's OME-Zarr channel filter finds them."""
+        import tifffile as tiff
+
+        from bfs2.plugins import PluginOutputLayout
+
+        grid = 14
+        shell_mask = np.zeros((grid, grid, grid), dtype=bool)
+        shell_mask[2:12, 2:12, 2:12] = True
+        shell_mask[5:9, 5:9, 5:9] = False
+        cells = np.zeros(shell_mask.shape, dtype=np.int32)
+        cells[shell_mask] = 1
+        cells[6, 2, 6] = 2
+        cells[6, 4, 6] = 3
+
+        scene_dir = tmp_path / "segmented" / "sample_S0"
+        scene_dir.mkdir(parents=True)
+        # Label-free naming: no channel marker in the filename.
+        src = scene_dir / "sample_S0_T0001_cp_masks.tif"
+        tiff.imwrite(str(src), cells.astype(np.int32))
+
+        layout = PluginOutputLayout(tmp_path / "out")
+
+        _process_file(
+            labels_path=str(src),
+            layout=layout,
+            spacing="1.0,1.0,1.0",
+            theta=31,
+            phi=60,
+            labels_min=1,
+            labels_max=None,
+            plot_opts=PlotOptions(
+                surface_normal_heatmap=False,
+                theta_profile=False,
+                radial_heatmap=False,
+                npy_arrays=False,
+            ),
+            save_classification_tif=True,
+            prefer_ome_spacing=False,
+            cells_csv=None,
+            time_regex=None,
+            classify_cells_by_interface=True,
+            min_cell_contact_voxels=1,
+            max_gap_area_um2=0.0,
+            channel_filter="_C4_",
+        )
+
+        scene = "sample_S0"
+        base = "sample_S0_C4_T0001_cp_masks"
+
+        for kind in ("cc_labels", "classification", "cell_interface_mask"):
+            out_tif = layout.labels / kind / scene / f"{base}_{kind}.tif"
+            assert out_tif.is_file(), f"missing {kind} tif: {out_tif}"
+            # The converter's channel regex must extract channel 4.
+            match = re.search(r"_C(\d+)_", out_tif.name)
+            assert match is not None, f"Channel token not found in {out_tif.name}"
+            assert match.group(1) == "4"
 
 
 @pytest.mark.integration
