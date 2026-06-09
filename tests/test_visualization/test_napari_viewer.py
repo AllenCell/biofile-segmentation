@@ -18,11 +18,36 @@ scipy = pytest.importorskip("scipy", reason="scipy not installed")
 dask = pytest.importorskip("dask", reason="dask not installed")
 
 from bfs2.visualization.napari_viewer import (
+    _disable_layer_thumbnail,
     discover_positions,
     extract_tracks_from_masks_fast,
     load_lineage_graph_from_json,
     load_tracks_from_json,
 )
+
+
+@pytest.mark.unit
+class TestDisableLayerThumbnail:
+    """Test the thumbnail-update neutralizer (napari issue #7407)."""
+
+    def test_disable_layer_thumbnail_makes_update_a_noop(self):
+        """Test that _update_thumbnail no longer runs after disabling."""
+
+        class FakeLayer:
+            def __init__(self):
+                self.update_count = 0
+
+            def _update_thumbnail(self, *args, **kwargs):
+                self.update_count += 1
+                raise RuntimeError("sequence argument must have length equal to input rank")
+
+        layer = FakeLayer()
+        _disable_layer_thumbnail(layer)
+
+        # The original would raise; the no-op must not, and must not run.
+        layer._update_thumbnail()
+        layer._update_thumbnail(object(), kw=1)
+        assert layer.update_count == 0
 
 
 @pytest.mark.unit
@@ -45,7 +70,7 @@ class TestTrackLoading:
             }
         }
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
             json.dump(tracking_data, tmp)
             tmp_path = tmp.name
 
@@ -76,7 +101,7 @@ class TestTrackLoading:
         """Test loading from JSON with no tracks."""
         tracking_data = {"tracks": {}}
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
             json.dump(tracking_data, tmp)
             tmp_path = tmp.name
 
@@ -101,7 +126,7 @@ class TestLineageGraph:
             }
         }
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
             json.dump(tracking_data, tmp)
             tmp_path = tmp.name
 
@@ -127,7 +152,7 @@ class TestLineageGraph:
             }
         }
 
-        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as tmp:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
             json.dump(tracking_data, tmp)
             tmp_path = tmp.name
 
@@ -218,8 +243,8 @@ class TestPositionDiscovery:
             os.makedirs(pos3_dir)
 
             # Create tracked files in pos1 and pos2
-            open(os.path.join(pos1_dir, "pos1_T001_tracked.tif"), 'w').close()
-            open(os.path.join(pos2_dir, "pos2_T001_tracked.tif"), 'w').close()
+            open(os.path.join(pos1_dir, "pos1_T001_tracked.tif"), "w").close()
+            open(os.path.join(pos2_dir, "pos2_T001_tracked.tif"), "w").close()
 
             # pos3 has no tracked files
 
@@ -249,11 +274,7 @@ class TestDataLoading:
         """Test loading with missing directory."""
         from bfs2.visualization.napari_viewer import load_position_data
 
-        result = load_position_data(
-            "nonexistent_position",
-            "/nonexistent/raw",
-            "/nonexistent/masks"
-        )
+        result = load_position_data("nonexistent_position", "/nonexistent/raw", "/nonexistent/masks")
 
         # Should return empty dict when mask directory doesn't exist
         assert result == {}

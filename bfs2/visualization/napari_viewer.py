@@ -786,6 +786,20 @@ def load_position_data(
     return channel_data
 
 
+def _disable_layer_thumbnail(layer) -> None:
+    """Stop a layer from recomputing its thumbnail.
+
+    napari recomputes the thumbnail whenever contrast limits change during
+    slicing (``IntensityVisualizationMixin.contrast_limits`` ->
+    ``_update_thumbnail``). For a 4D Dask array viewed in 3D the thumbnail
+    slice can come back with the wrong rank, so ``scipy.ndimage.zoom`` raises
+    ``RuntimeError: sequence argument must have length equal to input rank``
+    (napari issue #7407). Setting ``layer.thumbnail = None`` does not prevent
+    the recompute, so replace ``_update_thumbnail`` with a no-op.
+    """
+    layer._update_thumbnail = lambda *args, **kwargs: None
+
+
 def add_image_layer(
     viewer,
     img_dask,
@@ -894,9 +908,10 @@ def add_image_layer(
     except Exception as e:
         print(f"[DEBUG] Could not apply 3D settings: {e}")
 
-    # Disable thumbnail generation (line 1224)
+    # Disable thumbnail generation (napari issue #7407 crashes in
+    # _update_thumbnail for 4D Dask arrays viewed in 3D).
     try:
-        img_layer.thumbnail = None
+        _disable_layer_thumbnail(img_layer)
         print("[DEBUG] Disabled thumbnail generation")
     except Exception as e:
         print(f"[DEBUG] Could not disable thumbnails: {e}")
@@ -996,9 +1011,10 @@ def add_labels_layer(
     except Exception as e:
         print(f"[DEBUG] Could not apply 3D settings: {e}")
 
-    # Disable thumbnail generation (line 1227)
+    # Disable thumbnail generation (napari issue #7407 crashes in
+    # _update_thumbnail for 4D Dask arrays viewed in 3D).
     try:
-        lbl_layer.thumbnail = None
+        _disable_layer_thumbnail(lbl_layer)
         print("[DEBUG] Disabled thumbnail generation")
     except Exception as e:
         print(f"[DEBUG] Could not disable thumbnails: {e}")
