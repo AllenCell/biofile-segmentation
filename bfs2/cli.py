@@ -2490,11 +2490,14 @@ class BFS2CLI:
                         f"Expected a preprocessed folder matching '{target_folder}{crop_suffix}' under {preproc_dir}."
                     )
 
-            # Accept both canonical "Label-Free" and legacy "Label Free" (space)
-            # the same way the Streamlit segment page does — older saved CSVs
-            # still carry the space variant and must route through LF logic,
-            # not silently fall through to fluorescent channel routing.
-            using_lf_nuclei = str(input_source).strip().lower() in {"label-free", "label free"}
+            # Route Label-Free input through lf_* channel indices the same way the
+            # Streamlit segment page does. Shared normalization (Issue #245) matches
+            # every reasonable variant ("Label-Free", "Label Free", "labelfree",
+            # "Label_Free", "LABEL-FREE") so older/hand-edited CSVs never silently
+            # fall through to fluorescent channel routing.
+            from bfs2.utils.folder_naming import is_label_free_source
+
+            using_lf_nuclei = is_label_free_source(input_source)
             if using_lf_nuclei:
                 nuclei_idx_raw = optional_param("lf_nuclei_channel_index")
             else:

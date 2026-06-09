@@ -51,3 +51,43 @@ class TestIsLabelFreeSource:
         assert _is_label_free_source(None) is False
         assert _is_label_free_source("") is False
         assert _is_label_free_source("   ") is False
+
+
+@pytest.mark.unit
+class TestIsLabelFreeSourceShared:
+    """Issue #245: the shared matcher normalizes by lowercasing + stripping all
+    non-alphanumeric chars, so variants beyond the original two exact spellings
+    ({"label-free", "label free"}) route through LF logic instead of mis-routing
+    to fluorescent-channel logic. The GUI helper and CLI both delegate here.
+    """
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "labelfree",
+            "Label_Free",
+            "LABEL-FREE",
+            "label free",
+            "label-free",
+            "Label-Free",
+            "  Label Free  ",
+        ],
+    )
+    def test_label_free_variants_match(self, value: str) -> None:
+        from bfs2.utils.folder_naming import is_label_free_source
+
+        assert is_label_free_source(value) is True
+
+    @pytest.mark.parametrize(
+        "value",
+        ["raw", "brightfield", "", "   ", "Fixed Offset Corrected"],
+    )
+    def test_non_label_free_values_do_not_match(self, value: str) -> None:
+        from bfs2.utils.folder_naming import is_label_free_source
+
+        assert is_label_free_source(value) is False
+
+    def test_none_does_not_match(self) -> None:
+        from bfs2.utils.folder_naming import is_label_free_source
+
+        assert is_label_free_source(None) is False

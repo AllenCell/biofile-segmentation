@@ -261,9 +261,7 @@ def scan_preproc_directories(project_root: Path) -> list[tuple[str, str]]:
     # Build all possible preprocessing folder names
     all_preproc_names = list(PREPROC_DISPLAY_NAMES.keys())
     # Add cropped versions only for base names that don't already end with _Crop
-    all_preproc_names.extend(
-        [f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys() if not name.endswith("_Crop")]
-    )
+    all_preproc_names.extend([f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys() if not name.endswith("_Crop")])
     all_preproc_names = list(dict.fromkeys(all_preproc_names))
 
     for folder_name in all_preproc_names:
@@ -300,9 +298,7 @@ def scan_seg_directories(project_root: Path) -> list[tuple[str, str]]:
     # Build all possible preprocessing folder names
     all_preproc_names = list(PREPROC_DISPLAY_NAMES.keys())
     # Add cropped versions only for base names that don't already end with _Crop
-    all_preproc_names.extend(
-        [f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys() if not name.endswith("_Crop")]
-    )
+    all_preproc_names.extend([f"{name}_Crop" for name in PREPROC_DISPLAY_NAMES.keys() if not name.endswith("_Crop")])
     all_preproc_names = list(dict.fromkeys(all_preproc_names))
 
     for preproc_name in all_preproc_names:
@@ -435,6 +431,23 @@ AUTO_DETECTION_PRIORITY = {
         "raw",
     ],
 }
+
+
+def is_label_free_source(value: object) -> bool:
+    """Return True when ``value`` names the Label-Free input source (Issue #245).
+
+    Normalizes by lowercasing and stripping all non-alphanumeric characters,
+    then compares against ``"labelfree"``. This matches every reasonable
+    spelling variant a persisted CSV or hand-edited params file may carry --
+    ``"Label-Free"``, ``"Label Free"``, ``"labelfree"``, ``"Label_Free"``,
+    ``"LABEL-FREE"`` -- so the GUI and CLI route Label-Free input through the
+    ``lf_*`` channel indices instead of silently falling through to
+    fluorescent-channel routing. Brightfield/raw/etc. return False.
+    """
+    if value is None:
+        return False
+    normalized = "".join(ch for ch in str(value).lower() if ch.isalnum())
+    return normalized == "labelfree"
 
 
 def get_input_source_display_name(source: str) -> str:
