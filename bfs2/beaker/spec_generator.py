@@ -24,6 +24,11 @@ class BeakerJobConfig:
 
     Attributes:
         docker_image: Docker image with BFS2 installed (GHCR tag).
+        beaker_image: Beaker-hosted image reference (e.g. "username/bfs2-gpu-full-v2"
+            or a Beaker image ID from ``beaker image create``). When set, the spec
+            references this Beaker image instead of pulling ``docker_image`` from a
+            registry — use this for private images the cluster can't pull from an
+            external registry. Takes precedence over ``docker_image`` when non-empty.
         workspace: Beaker workspace name (e.g. "ai2/bfs2").
         cluster: Beaker cluster to run on (e.g. "ai2/jupiter-cirrascale-2").
         budget: Beaker budget account.
@@ -61,6 +66,8 @@ class BeakerJobConfig:
 
     # Image
     docker_image: str = "ghcr.io/allencell/bfs2-gpu:latest"
+    # Beaker-hosted image ref; takes precedence over docker_image when set.
+    beaker_image: str = ""
 
     # Beaker settings
     workspace: str = ""
@@ -235,10 +242,14 @@ def generate_beaker_spec(config: BeakerJobConfig) -> dict[str, Any]:
         # GPU type filtering via Beaker constraints
         env_vars.append({"name": "BFS_GPU_TYPE", "value": config.gpu_type})
 
+    # Image: a Beaker-hosted image (no registry pull) when given, else a
+    # docker registry reference.
+    image_ref = {"beaker": config.beaker_image} if config.beaker_image else {"docker": config.docker_image}
+
     # Task spec
     task: dict[str, Any] = {
         "name": "bfs2-batch",
-        "image": {"docker": config.docker_image},
+        "image": image_ref,
         "command": ["bfs"],
         "arguments": arguments,
         "result": {"path": config.output_dir},

@@ -55,6 +55,24 @@ class TestGenerateBeakerSpec:
         assert "batch" in task["arguments"]
         assert task["result"]["path"] == "/results"
 
+    def test_beaker_image_uses_beaker_ref(self):
+        """A Beaker-hosted image emits {'beaker': ref} and no docker pull."""
+        config = BeakerJobConfig(beaker_image="user/bfs2-gpu-full-v2")
+        spec = generate_beaker_spec(config)
+        image = spec["tasks"][0]["image"]
+
+        assert image == {"beaker": "user/bfs2-gpu-full-v2"}
+        assert "docker" not in image
+
+    def test_beaker_image_takes_precedence_over_docker(self):
+        """When both are set, the Beaker image wins (no registry pull)."""
+        config = BeakerJobConfig(
+            docker_image="ghcr.io/x/bfs2:latest",
+            beaker_image="user/bfs2-gpu-full-v2",
+        )
+        spec = generate_beaker_spec(config)
+        assert spec["tasks"][0]["image"] == {"beaker": "user/bfs2-gpu-full-v2"}
+
     def test_gpu_resources(self):
         config = BeakerJobConfig(gpu_count=8, memory="128GiB", cpu_count=64)
         spec = generate_beaker_spec(config)
