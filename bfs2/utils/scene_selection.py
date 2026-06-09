@@ -16,14 +16,23 @@ _TRUTHY_STRINGS = frozenset(("true", "1", "yes", "t", "y"))
 
 
 def _path_stem(path_str: Any) -> str:
-    """Cross-platform file stem extraction.
+    """Cross-platform file stem extraction matching preprocessing's folder naming.
 
     The filelist may come from Windows (UNC paths like
     ``\\\\allen\\programs\\...\\file.czi``) but be loaded on Linux/WSL,
     where ``pathlib.Path`` treats backslashes as part of the filename.
     Normalize both separators before stripping directories + extension.
+
+    Double extensions need the OME infix stripped too: ``Path.stem`` of
+    ``X.ome.zarr`` / ``X.ome.tif`` is ``X.ome`` (only the last suffix is
+    removed), but preprocessing names scene folders ``{stem}_S{n}`` with the
+    OME infix stripped (``raw_extraction`` uses ``get_path_stem(...).replace(
+    ".ome", "")``). Without this, OME-Zarr/OME-TIFF rows produce keys like
+    ``X.ome_S0`` that never match the actual ``X_S0`` scene folders, so every
+    selected row is dropped and segmentation/tracking/features refuse to run.
     """
-    return Path(str(path_str).replace("\\", "/")).stem
+    stem = Path(str(path_str).replace("\\", "/")).stem
+    return stem.replace(".ome", "")
 
 
 def coerce_bool_series(series: pd.Series) -> pd.Series:
