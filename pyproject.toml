@@ -65,6 +65,9 @@ dependencies = [
     "ome-zarr>=0.13",
     "ome-types>=0.6",
     "zarr>=3.1",
+    # Imported directly by bfs2/io/remote_file_utils.py (remote ND2/CZI/zarr
+    # reads); also pulled transitively by bioio/dask/ome-zarr.
+    "fsspec>=2026.2",
 
     # Segmentation (Cellpose 4)
     "cellpose>=4.1.1",
