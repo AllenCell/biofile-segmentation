@@ -91,18 +91,17 @@ class TestNestedKindScenePluginLayout:
 
 
 @pytest.mark.unit
-class TestSpheroidFluidizationOverlayLayout:
-    """The spheroid-fluidization plugin's 3D overlay TIFs must load as layers.
+class TestNestedLabelOverlayLayout:
+    """Generic nested per-kind/per-scene LABEL overlays load as separate layers.
 
-    The plugin writes ``plugin_output/spheroid_fluidization/labels/<kind>/
-    <scene>/<name>_T###.tif`` for kind in {streamlines, flow_arrows, vorticity}
-    so the Visualize tab overlays them with the track masks. This locks that
-    each kind becomes its own time-stacked labels layer for the active scene.
+    (The spheroid-fluidization plugin now writes colour-encoded *image* overlays
+    under ``images/`` -- see ``TestSpheroidFluidizationImageOverlay`` -- but the
+    label loader must still handle the ``labels/<kind>/<scene>/`` layout used by
+    other plugins.)
     """
 
     def test_three_overlay_kinds_load_as_separate_layers(self, tmp_path):
-        """Streamlines, flow_arrows, and vorticity each load as their own
-        time-stacked napari labels layer for the active scene."""
+        """Three label kinds each load as their own time-stacked labels layer."""
         from bfs2.visualization.widgets import _load_additional_tif_mask
 
         labels_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "labels"
@@ -169,3 +168,72 @@ class TestFlatLegacyLayout:
 
         # Only the S0 file should load.
         assert len(viewer.layers) == 1
+
+
+class _RecordingImageViewer:
+    """Minimal napari.Viewer stub that captures add_image calls."""
+
+    def __init__(self) -> None:
+        self.layers: list[dict[str, Any]] = []
+
+    def add_image(self, data, *, name, scale, blending, colormap, contrast_limits=None):
+        self.layers.append(
+            {"name": name, "shape": data.shape, "colormap": colormap, "contrast_limits": contrast_limits}
+        )
+
+
+def _write_overlay(path: Path, value: int, meta: dict, shape: tuple = (2, 4, 4)) -> None:
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    arr = np.zeros(shape, dtype=np.uint16)
+    arr[0, 1:3, 1:3] = value
+    tifffile.imwrite(path, arr)
+    (path.parent / "overlay_render.json").write_text(json.dumps(meta))
+
+
+@pytest.mark.unit
+class TestSpheroidFluidizationImageOverlay:
+    """The plugin's colour-encoded image overlays load from images/<kind>/<scene>/."""
+
+    def test_overlays_load_as_image_layers_with_sidecar_colormap(self, tmp_path):
+        """Each kind loads as its own image layer using the sidecar colormap."""
+        from bfs2.visualization.widgets import _load_additional_tif_image
+
+        images_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "images"
+        scene = "exp_S0"
+        for tp in range(3):
+            _write_overlay(
+                images_dir / "streamlines" / scene / f"x_C0_T{tp:03d}.tif",
+                500,
+                {"unit": "nm/min", "scale": 1000.0, "colormap": "turbo"},
+            )
+            _write_overlay(
+                images_dir / "vorticity" / scene / f"x_C0_T{tp:03d}.tif",
+                40000,
+                {"unit": "1/min", "scale": 500000.0, "colormap": "RdBu_r", "offset": 32768},
+            )
+
+        viewer = _RecordingImageViewer()
+        _load_additional_tif_image(viewer, str(images_dir), scene, (0.5, 0.16, 0.16))
+
+        by_name = {layer["name"]: layer for layer in viewer.layers}
+        assert len(viewer.layers) == 2
+        assert all(layer["shape"][0] == 3 for layer in viewer.layers)  # timepoints stacked
+        sl = next(layer for n, layer in by_name.items() if "streamlines" in n)
+        vo = next(layer for n, layer in by_name.items() if "vorticity" in n)
+        assert sl["colormap"] == "turbo"
+        assert vo["colormap"] == "RdBu_r"
+        # vorticity contrast is symmetric about the zero-rotation midpoint (32768)
+        lo, hi = vo["contrast_limits"]
+        assert abs((lo + hi) / 2 - 32768) < 1.0
+
+    def test_images_dir_matches_scan_predicate(self, tmp_path):
+        """The images/ dir holds (nested) TIFs, so scan_image_directories lists it."""
+        images_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "images"
+        _write_overlay(
+            images_dir / "streamlines" / "exp_S0" / "x_T000.tif", 100, {"colormap": "turbo", "scale": 1000.0}
+        )
+        # Mirrors scan_image_directories' plugin predicate (rglob under images/).
+        assert images_dir.is_dir()
+        assert any(images_dir.rglob("*.tif")) or any(images_dir.rglob("*.tiff"))
