@@ -39,6 +39,7 @@ from typing import Any, TypedDict
 
 import numpy as np
 
+from bfs2.plugins._naming import ensure_channel_token as _ensure_channel_token
 from bfs2.plugins.base import BFS2Plugin, PluginResult, PluginWidget
 from bfs2.plugins.output_layout import PluginOutputLayout
 from bfs2.utils.xp import (
@@ -949,6 +950,7 @@ class SpheroidThicknessPlugin(BFS2Plugin):
                     measure_compartment_intensity=measure_compartment_intensity,
                     intensity_dir=intensity_dir_param,
                     intensity_channels=intensity_channels_param,
+                    channel_filter=mask_channel_filter,
                 )
         except Exception as exc:
             logger.exception("Spheroid thickness analysis failed")
@@ -959,11 +961,14 @@ class SpheroidThicknessPlugin(BFS2Plugin):
             if labels_path.is_dir():
                 output_paths["compartment_intensity_csv"] = layout.tables / "compartment_intensity_all.csv"
             else:
-                # Single-file mode: _process_file writes <_safe_basename(labels_path)>_compartment_intensity.csv.
-                # Path(result_csv).stem yields <base>_spheroid_metrics, which does not match the
-                # filename _process_file actually wrote, so the exposed path would be wrong.
-                base = _safe_basename(str(labels_path))
-                output_paths["compartment_intensity_csv"] = layout.tables / f"{base}_compartment_intensity.csv"
+                # Single-file mode: _process_file writes the channel-injected stem
+                # under tables/compartment_intensity/<scene>/. Mirror that exact
+                # path here so the exposed path points at the file it actually wrote.
+                comp_scene = _scene_from_labels_path(labels_path)
+                comp_base = _ensure_channel_token(_safe_basename(str(labels_path)), mask_channel_filter)
+                output_paths["compartment_intensity_csv"] = (
+                    layout.tables / "compartment_intensity" / comp_scene / f"{comp_base}_compartment_intensity.csv"
+                )
 
         return PluginResult(
             success=True,
@@ -2330,6 +2335,7 @@ def _ensure_labeled_volume(
     connectivity: int = 1,
     save_labels_tif: bool = True,
     spacing: tuple[float, float, float] | None = None,
+    output_stem: str | None = None,
 ) -> np.ndarray:
     """Return a connected-component-labeled volume, running CC if needed.
 
@@ -2352,7 +2358,7 @@ def _ensure_labeled_volume(
 
     if save_labels_tif and n > 0:
         try:
-            stem = Path(source_path).stem
+            stem = output_stem or Path(source_path).stem
             out_path = Path(outdir) / f"{stem}_cc_labels.tif"
             _write_labels_tif(out_path, labels, spacing=spacing)
             logger.info("Saved connected-component labels to %s", out_path)
@@ -2435,6 +2441,7 @@ def _split_cells_and_colonies(
     max_hole_area: int = 100,
     excluded_cell_ids: set[int] | None = None,
     spacing: tuple[float, float, float] | None = None,
+    output_stem: str | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """Return ``(colony_labels, cell_mask, lumen_reference_union)``.
 
@@ -2483,6 +2490,7 @@ def _split_cells_and_colonies(
             connectivity=connectivity,
             save_labels_tif=save_labels_tif,
             spacing=spacing,
+            output_stem=output_stem,
         )
         return colony_labels, None, None
 
@@ -2542,7 +2550,7 @@ def _split_cells_and_colonies(
 
     if save_labels_tif and n > 0:
         try:
-            stem = Path(source_path).stem
+            stem = output_stem or Path(source_path).stem
             out_path = Path(outdir) / f"{stem}_cc_labels.tif"
             _write_labels_tif(out_path, colony_labels, spacing=spacing)
             logger.info("Saved colony CC labels (derived from cell mask) to %s", out_path)
@@ -4048,6 +4056,7 @@ def _process_file(
     measure_compartment_intensity: bool = False,
     intensity_dir: str | None = None,
     intensity_channels: str = "",
+    channel_filter: str = "",
 ) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
     if spacing is not None:
         sp = _parse_spacing(spacing)
@@ -4142,7 +4151,10 @@ def _process_file(
     # parent directory name (e.g. ``..._S0``) and falls back to the ``_S<n>``
     # token from the filename.
     scene = _scene_from_labels_path(labels_path)
-    base = _safe_basename(labels_path)
+    # Label-free masks carry no ``_C<n>_`` token, so inject the resolved mask
+    # channel into the output stem; otherwise the OME-Zarr converter's channel
+    # filter drops every derived TIFF (classification / cc_labels / interface).
+    base = _ensure_channel_token(_safe_basename(labels_path), channel_filter)
 
     # Split the input into (colony CCs, optional per-cell instance mask,
     # optional pre-exclusion binary union for lumen detection).
@@ -4153,6 +4165,7 @@ def _process_file(
         raw,
         source_path=labels_path,
         outdir=str(cc_labels_dir),
+        output_stem=base,
         min_colony_voxels=min_colony_voxels,
         opening_radius=opening_radius,
         fill_holes_2d=fill_holes_2d,
@@ -4610,6 +4623,7 @@ def _batch_process(
             measure_compartment_intensity,
             intensity_dir,
             intensity_channels,
+            channel_filter,
         )
         for p in paths
     ]
