@@ -509,10 +509,8 @@ def collect_track_widgets() -> dict[str, str]:
         "track_max_gap",
         "track_gap_frames",
         "track_anisotropy",
-        # Cost weights (consumed by params_adapter.params_to_tracking_request)
-        "track_distance_weight",
+        # Cost weights (IoU-overlap cost model)
         "track_size_weight",
-        "track_intensity_weight",
         "track_motion_weight",
         # Advanced settings
         "track_global_window",
@@ -522,11 +520,8 @@ def collect_track_widgets() -> dict[str, str]:
         "track_min_overlap_fraction",
         "track_split_on_outlier_step",
         "track_outlier_k_sigma",
-        # Division & merge (consumed by params_adapter.params_to_tracking_request)
+        # Division
         "track_allow_division",
-        "track_division_penalty",
-        "track_allow_merge",
-        "track_merge_penalty",
         # Track filtering
         "track_min_length",
         "track_max_length",

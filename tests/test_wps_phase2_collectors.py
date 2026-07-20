@@ -166,10 +166,9 @@ _TRACK_PHANTOM_KEYS = [
     "track_div_dist_factor",
     "track_div_intensity_drop",
     "track_max_merge_parents",
-]
-
-# Keys that have NO registry row but ARE consumed by params_adapter — must stay.
-_TRACK_ADAPTER_CONSUMED_KEYS = [
+    # Vestigial pre-2.0 Hungarian cost-model knobs. Their only reader was the
+    # dead params_to_tracking_request adapter path; the live IoU-overlap cost
+    # uses track_dist_weight_in_cost / track_size_weight / track_motion_weight.
     "track_distance_weight",
     "track_intensity_weight",
     "track_division_penalty",
@@ -185,15 +184,6 @@ def test_collect_track_drops_phantom_keys():
     values = _patched_collector(widget_collectors.collect_track_widgets, session)
     for key in _TRACK_PHANTOM_KEYS:
         assert key not in values, f"phantom track key {key} should not be collected"
-
-
-@pytest.mark.unit
-def test_collect_track_keeps_adapter_consumed_keys():
-    """M-TRK5: keys consumed by params_adapter (a real consumer) are retained."""
-    session = dict.fromkeys(_TRACK_ADAPTER_CONSUMED_KEYS, "0.5")
-    values = _patched_collector(widget_collectors.collect_track_widgets, session)
-    for key in _TRACK_ADAPTER_CONSUMED_KEYS:
-        assert key in values, f"adapter-consumed key {key} must still be collected"
 
 
 @pytest.mark.unit

@@ -2388,6 +2388,12 @@ DEFAULT_PARAMS = [
         "Description": "Maximum total displacement (0=unlimited)",
     },
     {
+        "Parameter": "track_min_volume_um3",
+        "Value": "0.0",
+        "Stage": "track",
+        "Description": "Drop nuclei below this volume (µm³) at extraction; 0=no filter",
+    },
+    {
         "Parameter": "track_start_before",
         "Value": "0",
         "Stage": "track",

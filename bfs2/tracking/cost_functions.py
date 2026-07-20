@@ -30,52 +30,6 @@ except ImportError:
     cp = None
 
 
-def calculate_single_cost(n_prev, n_curr, search_radius: float, cost_weights: list[float]) -> float:
-    """Calculate cost for a single nucleus pair (legacy matcher).
-
-    Uses weighted combination of normalized distance and area difference.
-
-    Original lines: 1535-1548
-
-    Parameters
-    ----------
-    n_prev
-        Previous nucleus object with centroid and area attributes.
-    n_curr
-        Current nucleus object with centroid and area attributes.
-    search_radius : float
-        Maximum search distance for normalization.
-    cost_weights : list[float]
-        [distance_weight, area_weight, ...] for cost calculation.
-
-    Returns
-    -------
-    float
-        Assignment cost (lower is better).
-    """
-    try:
-        if USE_GPU and cp is not None:
-            a = cp.asarray(n_prev.centroid, dtype=cp.float32)
-            b = cp.asarray(n_curr.centroid, dtype=cp.float32)
-            dist = float(cp.sqrt(cp.sum((a - b) ** 2)).get())
-        else:
-            # GPU-ready using xp_ functions
-            a = np.array(n_prev.centroid)
-            b = np.array(n_curr.centroid)
-            xp = get_array_module_from_array(a)
-            dist = float(xp.sqrt(xp_sum((a - b) ** 2)))
-    except Exception:
-        a = np.array(n_prev.centroid)
-        b = np.array(n_curr.centroid)
-        xp = get_array_module_from_array(a)
-        dist = float(xp.sqrt(xp_sum((a - b) ** 2)))
-
-    area_diff = abs(n_prev.area - n_curr.area) / max(n_prev.area, n_curr.area, 1)
-    cost = cost_weights[0] * (dist / search_radius) + cost_weights[1] * area_diff
-
-    return cost
-
-
 def build_overlap_cost_matrix(
     prev_mask: np.ndarray,
     curr_mask: np.ndarray,

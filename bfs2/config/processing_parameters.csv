@@ -139,6 +139,7 @@ track_min_length,1,track,Minimum track length (frames); 1=disabled
 track_max_length,0,track,Maximum track length (0=unlimited)
 track_min_displacement,0.0,track,Minimum total displacement (pixels)
 track_max_displacement,0.0,track,Maximum total displacement (0=unlimited)
+track_min_volume_um3,0.0,track,Drop nuclei below this volume (µm³) at extraction; 0=no filter
 track_start_before,0,track,Must start before this frame (0=disabled)
 track_end_after,0,track,Must end after this frame (0=disabled)
 track_max_gap_frac,1.0,track,Max fraction of track that can be gaps
