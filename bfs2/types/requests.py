@@ -732,6 +732,11 @@ class LabelFreeTrainingRequest(BaseRequest):
     seg_eval: bool = True
     seg_eval_save_predictions: bool = True  # write rescaled uint16 predicted stacks
     seg_eval_save_float32: bool = False  # also write raw float32 predictions (for histogram/clip tuning)
+    # Cell eval only: segment a (real-nuclei + predicted-cyto) COMPOSITE, matching how the gold cell
+    # masks were made (2-channel), instead of the single predicted cyto channel. Only the cyto is the
+    # label-free prediction, so the eval stays honest while being apples-to-apples with the gold.
+    # No effect on the nuclei compartment (already single-channel gold == single-channel eval).
+    seg_eval_cell_composite: bool = True
     # float32 -> uint16 contrast stretch (mirrors the GUI label-free inference tab). When
     # out_min/out_max are None they are sampled once off the first held-out volume (modal
     # floor + ``seg_eval_out_max_percentile``) and held constant across the dataset.
