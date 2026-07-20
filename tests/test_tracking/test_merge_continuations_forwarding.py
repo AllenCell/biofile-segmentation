@@ -100,6 +100,22 @@ def test_tuning_helper_keys_are_all_real_tracking_request_fields(tmp_path):
 
 
 @pytest.mark.unit
+def test_tuning_csv_keys_are_registered_in_default_params():
+    """Parity guard: every CSV key the tuning mapper reads must be a row in
+    DEFAULT_PARAMS. Otherwise ``bfs batch`` reads it from the CSV but the GUI
+    Save button (which only serializes DEFAULT_PARAMS) silently drops it, so a
+    value set in the GUI never reaches a headless run. This is exactly how
+    ``track_min_volume_um3`` slipped through before being registered."""
+    from bfs2.adapters.params_adapter import _TRACKING_TUNING_PARAMS
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    registered = {p["Parameter"] for p in DEFAULT_PARAMS}
+    csv_keys = {csv_key for _attr, csv_key, _default in _TRACKING_TUNING_PARAMS}
+    missing = csv_keys - registered
+    assert not missing, f"tuning CSV keys not in DEFAULT_PARAMS (GUI Save would drop them): {sorted(missing)}"
+
+
+@pytest.mark.unit
 def test_tuning_helper_parses_csv_values_and_defaults_blanks():
     """Set cells parse; missing/blank cells fall back to the dataclass default."""
     from bfs2.adapters import tracking_tuning_params_from_csv

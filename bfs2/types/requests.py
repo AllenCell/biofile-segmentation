@@ -820,9 +820,7 @@ class TrackingRequest(BaseRequest):
     iou_threshold: float = 0.1
 
     # Cost weights
-    distance_weight: float = 1.0
     size_weight: float = 0.5
-    intensity_weight: float = 0.2
     shape_weight: float = 0.0
     overlap_weight: float = 0.0
     motion_weight: float = 0.0
@@ -830,7 +828,6 @@ class TrackingRequest(BaseRequest):
 
     # Division handling
     allow_division: bool = True
-    division_penalty: float = 10.0
     min_division_interval: int = 5
     max_daughters: int = 2
     division_size_ratio: float = 0.3
@@ -860,8 +857,6 @@ class TrackingRequest(BaseRequest):
     continuation_max_dist_um: float = 15.0  # max parent-child centroid distance (µm)
 
     # Merge handling
-    allow_merge: bool = False
-    merge_penalty: float = 20.0
     max_merge_parents: int = 2
 
     # Post-filtering

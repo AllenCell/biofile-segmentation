@@ -365,16 +365,10 @@ def params_to_tracking_request(
         gap_frames=_get_param(params, "track_gap_frames", 2),
         min_track_length=_get_param(params, "track_min_length", 1),
         # Cost weights
-        distance_weight=_get_param(params, "track_distance_weight", 1.0),
         size_weight=_get_param(params, "track_size_weight", 0.5),
-        intensity_weight=_get_param(params, "track_intensity_weight", 0.2),
         # Division handling
         allow_division=_get_param(params, "track_allow_division", True),
-        division_penalty=_get_param(params, "track_division_penalty", 10.0),
         min_division_interval=_get_param(params, "track_min_division_separation", 5),
-        # Merge handling
-        allow_merge=_get_param(params, "track_allow_merge", False),
-        merge_penalty=_get_param(params, "track_merge_penalty", 20.0),
         # Post-filtering (Post-Filtering tab). cli.py forwards these 10 keys into
         # the TrackingRequest already; the adapter path (params_to_pipeline_request)
         # previously dropped every filter except min_track_length, so a pipeline

@@ -17,7 +17,6 @@ import pytest
 # Import the module under test
 from bfs2.tracking.cost_functions import (
     build_overlap_cost_matrix,
-    calculate_single_cost,
     distance_rescue,
     solve_assignment,
     swap_if_better,
@@ -77,81 +76,6 @@ def simple_masks():
     curr_mask[3:7, 62:82, 62:82] = 2
 
     return prev_mask, curr_mask
-
-
-# ============================================================================
-# calculate_single_cost Tests
-# ============================================================================
-
-
-class TestCalculateSingleCost:
-    """Tests for calculate_single_cost function."""
-
-    @pytest.mark.unit
-    def test_identical_nuclei(self):
-        """Test cost for identical nuclei is minimal."""
-        n_prev = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1000)
-        n_curr = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1000)
-
-        cost = calculate_single_cost(n_prev, n_curr, search_radius=50.0, cost_weights=[0.7, 0.3])
-        assert cost == 0.0
-
-    @pytest.mark.unit
-    def test_nearby_similar_nuclei(self):
-        """Test cost for nearby nuclei with similar area."""
-        n_prev = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1000)
-        n_curr = MockNucleus(centroid=(5.0, 55.0, 55.0), area=1050)
-
-        cost = calculate_single_cost(n_prev, n_curr, search_radius=50.0, cost_weights=[0.7, 0.3])
-
-        # Cost should be low for nearby similar nuclei
-        assert 0.0 < cost < 0.5
-
-    @pytest.mark.unit
-    def test_distant_nuclei(self):
-        """Test cost for distant nuclei."""
-        n_prev = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1000)
-        n_curr = MockNucleus(centroid=(5.0, 150.0, 150.0), area=1000)
-
-        cost = calculate_single_cost(n_prev, n_curr, search_radius=50.0, cost_weights=[0.7, 0.3])
-
-        # Cost should be high (distance > search_radius)
-        assert cost > 1.0
-
-    @pytest.mark.unit
-    def test_different_area_nuclei(self):
-        """Test cost for nuclei with different areas."""
-        n_prev = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1000)
-        n_curr = MockNucleus(centroid=(5.0, 50.0, 50.0), area=2000)
-
-        cost = calculate_single_cost(n_prev, n_curr, search_radius=50.0, cost_weights=[0.0, 1.0])
-
-        # Area difference is 1000/2000 = 0.5, so cost should be 0.5
-        assert cost == pytest.approx(0.5, abs=0.01)
-
-    @pytest.mark.unit
-    def test_cost_weights_distance(self):
-        """Test that cost_weights correctly weight distance."""
-        n_prev = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1000)
-        n_curr = MockNucleus(centroid=(5.0, 100.0, 50.0), area=1000)  # 50 units away in Y
-
-        # Distance-only weighting
-        cost = calculate_single_cost(n_prev, n_curr, search_radius=50.0, cost_weights=[1.0, 0.0])
-
-        # Distance is 50, search_radius is 50, so normalized distance = 1.0
-        assert cost == pytest.approx(1.0, abs=0.01)
-
-    @pytest.mark.unit
-    def test_cost_weights_area(self):
-        """Test that cost_weights correctly weight area difference."""
-        n_prev = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1000)
-        n_curr = MockNucleus(centroid=(5.0, 50.0, 50.0), area=1500)
-
-        # Area-only weighting
-        cost = calculate_single_cost(n_prev, n_curr, search_radius=50.0, cost_weights=[0.0, 1.0])
-
-        # Area diff is 500/1500 ≈ 0.333
-        assert cost == pytest.approx(500 / 1500, abs=0.01)
 
 
 # ============================================================================
