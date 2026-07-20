@@ -501,6 +501,87 @@ class TestSwapIfBetter:
         assert curr_nuclei[1].parent_id == 1
 
     @pytest.mark.unit
+    def test_swap_if_better_mitosis_does_not_rewire_first_daughter_twice(self):
+        """ISSUE 3: clearing the stale parent mapping prevents a second bogus mitosis.
+
+        After mitosis rewires curr[0] (first daughter) and curr[1] (second
+        daughter) to fresh tracks, the parent row is no longer linked to any
+        current nucleus. With the stale ``row_to_curr[best_row]`` left in place,
+        a later iteration (curr[2], whose argmin is the same parent row) would
+        re-read the obsolete cost of the already-rewired first daughter and
+        trigger a *second* mitosis on it, corrupting that daughter's lineage.
+        Popping best_row from ``row_to_curr`` (while keeping it in
+        ``matched_prev`` so the divided parent stays consumed) makes curr[2] take
+        the clean unlinked branch instead.
+        """
+        # prev[0] (the parent) is the argmin for all three current columns.
+        cost_matrix = np.array(
+            [
+                [0.30, 0.35, 0.40],  # parent row: best for curr 0, 1 AND 2
+                [0.90, 0.90, 0.90],
+            ],
+            dtype=np.float32,
+        )
+
+        prev_nuclei = [
+            MockNucleus(label_id=1, track_id=1, track_length=5, area=2000),
+            MockNucleus(label_id=2, track_id=2, track_length=3),
+        ]
+        curr_nuclei = [
+            MockNucleus(label_id=1, timepoint=1, area=1000),  # first child (pre-linked)
+            MockNucleus(label_id=2, timepoint=1, area=900),  # second child -> mitosis
+            MockNucleus(label_id=3, timepoint=1, area=950),  # third, processed later
+        ]
+
+        # Initial state: parent prev[0] linked to curr[0].
+        matched_prev = {0}
+        matched_curr = {0}
+        row_to_curr = {0: 0}
+        curr_nuclei[0].track_id = 1
+
+        tracks_dict = {1: [prev_nuclei[0], curr_nuclei[0]], 2: [prev_nuclei[1]]}
+        track_history_dict = {1: [0, 1], 2: [0]}
+        next_track_id_container = [3]
+
+        def plausibility_fn(prev, curr):
+            return True
+
+        swap_if_better(
+            cost_matrix=cost_matrix,
+            prev_nuclei=prev_nuclei,
+            curr_nuclei=curr_nuclei,
+            matched_prev=matched_prev,
+            matched_curr=matched_curr,
+            row_to_curr=row_to_curr,
+            plausibility_check_fn=plausibility_fn,
+            tracks_dict=tracks_dict,
+            track_history_dict=track_history_dict,
+            next_track_id_container=next_track_id_container,
+            mitosis_cost_threshold=0.7,
+        )
+
+        # Mitosis happened: first and second child got fresh, distinct tracks
+        # parented by the original parent (track 1).
+        d1_id = curr_nuclei[0].track_id
+        d2_id = curr_nuclei[1].track_id
+        assert curr_nuclei[0].parent_id == 1
+        assert curr_nuclei[1].parent_id == 1
+        assert d1_id != d2_id
+        assert d1_id != 1 and d2_id != 1
+
+        # The first daughter must NOT have been re-rewired by curr[2]: its fresh
+        # track still holds exactly that one nucleus, and the parent recorded
+        # exactly two children (no third spurious mitosis split).
+        assert tracks_dict[d1_id] == [curr_nuclei[0]]
+        assert prev_nuclei[0].children_ids == [d1_id, d2_id]
+
+        # The divided parent's row must be cleared from row_to_curr (no stale
+        # mapping) yet stay in matched_prev so a later pass (e.g. distance_rescue,
+        # which scans rows NOT in matched_prev) cannot re-link the parent.
+        assert 0 not in row_to_curr
+        assert 0 in matched_prev
+
+    @pytest.mark.unit
     def test_swap_better_assignment(self):
         """Test that assignment is swapped when better match exists."""
         cost_matrix = np.array(

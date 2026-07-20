@@ -278,9 +278,11 @@ def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | Non
         length = n * plane
 
         m = masks_flat[off : off + length]
-        # Derive fg mask per chunk (float32, 1.0 on foreground) instead of
-        # materializing a full-volume fg_mask — saves ~2.5 GB on big scenes.
-        fg_chunk = (m > 0).astype(cp.float32)
+        # Derive fg mask per chunk instead of materializing a full-volume
+        # fg_mask — saves ~2.5 GB on big scenes. Kept as bool: multiplying by
+        # float32 promotes to float32 (0.0/1.0) without an explicit .astype()
+        # copy, avoiding a redundant chunk-sized float32 allocation.
+        fg_chunk = m > 0
         w = pixels_flat[off : off + length] * fg_chunk
 
         z_vals = cp.repeat(cp.arange(z0, z1, dtype=cp.float32), plane)

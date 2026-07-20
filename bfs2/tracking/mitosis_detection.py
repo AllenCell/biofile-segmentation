@@ -170,7 +170,7 @@ def detect_mitosis_by_volume(
         # Find nearby current-frame nuclei (anisotropic distance)
         parent_centroid = np.array(prev_n.centroid, dtype=float)
         deltas = curr_centroids - parent_centroid
-        deltas[:, 0] /= z_scale  # Normalize z-axis
+        deltas[:, 0] *= z_scale  # Scale z-axis to physical units (anisotropy)
         distances = np.sqrt(np.sum(deltas**2, axis=1))
 
         nearby_indices = np.where(distances <= distance_gate)[0]

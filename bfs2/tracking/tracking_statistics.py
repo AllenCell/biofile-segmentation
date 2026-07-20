@@ -201,7 +201,9 @@ def compute_track_statistics_gpu(
     # all_centroids[i] = centroid of nucleus i (flat across tracks);
     # track_boundaries[t] = (track_id, start_idx, end_idx) for track t.
     all_centroids = xp.zeros((total_nuclei, 3), dtype=xp.float32)
-    track_boundaries: list[tuple[int, int, int]] = []  # (track_id, start, end)
+    # (track_id, start, end, sorted_nuclei) — carry the nuclei list so the
+    # per-track loop below doesn't do an O(T) scan of track_data per track.
+    track_boundaries: list[tuple[int, int, int, list[Nucleus]]] = []
 
     idx = 0
     for track_id, sorted_nuclei in track_data:
@@ -210,7 +212,7 @@ def compute_track_statistics_gpu(
             if nucleus.centroid is not None:
                 all_centroids[idx] = xp.asarray(nucleus.centroid, dtype=xp.float32)
             idx += 1
-        track_boundaries.append((track_id, start_idx, idx))
+        track_boundaries.append((track_id, start_idx, idx, sorted_nuclei))
 
     # Scale centroids by voxel spacing for physical distance computation
     spacing = xp.asarray(spacing_zyx, dtype=xp.float32)
@@ -218,7 +220,7 @@ def compute_track_statistics_gpu(
 
     results = {}
 
-    for track_id, start_idx, end_idx in track_boundaries:
+    for track_id, start_idx, end_idx, sorted_nuclei in track_boundaries:
         n_frames = end_idx - start_idx
         if n_frames == 0:
             continue
@@ -252,10 +254,8 @@ def compute_track_statistics_gpu(
             integrated_dists = cp.asnumpy(integrated_dists)
             linearity = cp.asnumpy(linearity)
 
-        # Build per-frame statistics
-        # Get the original nuclei list for this track
-        _, sorted_nuclei = next((td for td in track_data if td[0] == track_id), (None, []))
-
+        # Build per-frame statistics using this track's nuclei (carried in the
+        # boundary tuple, so no O(T) scan of track_data per track).
         per_frame = []
         for i, nucleus in enumerate(sorted_nuclei):
             centroid = nucleus.centroid if nucleus.centroid is not None else (0.0, 0.0, 0.0)

@@ -116,6 +116,11 @@ def measure_structure_for_scene(
 
     rows: dict[tuple[int, int], dict[str, float]] = {}
 
+    # Cache loaded compartment masks (+ derived per-label voxel counts) keyed by
+    # (comp_label, tp). The compartment mask depends only on (comp_label, tp), so
+    # it is otherwise re-read and re-bincounted once per (method, channel).
+    comp_cache: dict[tuple[str, int], tuple[np.ndarray, np.ndarray, np.ndarray, int] | None] = {}
+
     def _row(tp: int, obj_id: int) -> dict[str, float]:
         return rows.setdefault((tp, int(obj_id)), {"timepoint": tp, "object_id": int(obj_id)})
 
@@ -145,14 +150,37 @@ def measure_structure_for_scene(
                     struct_inst, _ = ndi.label(struct_bin)
 
             for comp_label, comp_dir in compartment_dirs.items():
-                pattern = compartment_patterns.get(comp_label, "*_cp_masks*.tif")
-                cmp_path = _find_compartment_mask(comp_dir, pattern, tp)
-                if cmp_path is None:
+                cache_key = (comp_label, tp)
+                if cache_key in comp_cache:
+                    cached = comp_cache[cache_key]
+                else:
+                    pattern = compartment_patterns.get(comp_label, "*_cp_masks*.tif")
+                    cmp_path = _find_compartment_mask(comp_dir, pattern, tp)
+                    if cmp_path is None:
+                        comp_cache[cache_key] = None
+                        cached = None
+                    else:
+                        try:
+                            comp = _load_zyx(cmp_path).astype(np.int64)
+                        except Exception:
+                            comp_cache[cache_key] = None
+                            cached = None
+                        else:
+                            labels = np.unique(comp)
+                            labels = labels[labels > 0]
+                            if labels.size == 0:
+                                comp_cache[cache_key] = None
+                                cached = None
+                            else:
+                                lmax = int(comp.max())
+                                comp_vox = np.bincount(comp.ravel(), minlength=lmax + 1)
+                                cached = (comp, labels, comp_vox, lmax)
+                                comp_cache[cache_key] = cached
+
+                if cached is None:
                     continue
-                try:
-                    comp = _load_zyx(cmp_path).astype(np.int64)
-                except Exception:
-                    continue
+                comp, labels, comp_vox, lmax = cached
+
                 if comp.shape != struct_bin.shape:
                     logger.warning(
                         "Structure/%s shape mismatch (%s vs %s) for %s; skipping",
@@ -162,12 +190,6 @@ def measure_structure_for_scene(
                         struct_path.name,
                     )
                     continue
-                labels = np.unique(comp)
-                labels = labels[labels > 0]
-                if labels.size == 0:
-                    continue
-                lmax = int(comp.max())
-                comp_vox = np.bincount(comp.ravel(), minlength=lmax + 1)
                 sel = struct_bin
                 struct_per_label = np.bincount(comp[sel].ravel(), minlength=lmax + 1)
 
@@ -204,7 +226,10 @@ def measure_structure_for_scene(
                     vols: dict[int, list[int]] = {}
                     if inst_ids.size and ndi is not None:
                         centroids = ndi.center_of_mass(struct_bin, struct_inst, index=inst_ids)
-                        sizes = ndi.sum(np.ones_like(struct_inst, dtype=np.int64), struct_inst, index=inst_ids)
+                        # Per-instance voxel counts via bincount (avoids allocating
+                        # a full int64 volume just to sum ones).
+                        inst_vox = np.bincount(struct_inst.ravel())
+                        sizes = inst_vox[inst_ids]
                         for cen, sz, _iid in zip(centroids, np.atleast_1d(sizes), inst_ids):
                             cz, cy, cx = (int(round(c)) for c in cen)
                             if 0 <= cz < comp.shape[0] and 0 <= cy < comp.shape[1] and 0 <= cx < comp.shape[2]:
