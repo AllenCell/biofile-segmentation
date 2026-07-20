@@ -5737,7 +5737,12 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         import pandas as pd
 
         from bfs2.analytics import lineage_qc
-        from bfs2.analytics.lineage import lineage_layout, load_lineage, load_track_time_spans
+        from bfs2.analytics.lineage import (
+            lineage_layout,
+            load_frame_statistics,
+            load_lineage,
+            load_track_time_spans,
+        )
         from bfs2.analytics.lineage_svg import class_color_map, failure_mode_color_map, render_lineage_qc_svg
         from bfs2.analytics.track_diagnostics import build_instance_diagnostics
         from bfs2.analytics.track_diagnostics_io import (
@@ -5762,6 +5767,11 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         viols = lineage_qc.find_conservation_violations(
             cons, graph=graph, first_volumes=first_vol, last_volumes=last_vol, time_spans=spans
         )
+        # Full track accounting (why the unique-track count is what it is) + the
+        # tracker's authoritative per-frame merge/split/lost counts from
+        # frame_statistics.csv, so the QC md surfaces segmentation-stability errors.
+        track_accounting = lineage_qc.compute_track_accounting(graph, spans)
+        frame_statistics = lineage_qc.summarize_frame_statistics(load_frame_statistics(cfg.project_root, scene))
 
         # Provenance gathered in this impure layer and passed into the pure report
         # builder: tracking config snapshot, classifier version, git/config-hash stamp.
@@ -5838,6 +5848,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             instance_diagnostics=diags,
             classifier=clf,
             reproducibility=repro,
+            track_accounting=track_accounting,
+            frame_statistics=frame_statistics,
         )
         paths = lineage_qc.write_lineage_qc_report(report, Path(cfg.project_root) / "lineage_qc", svg=svg)
         return "Wrote " + "; ".join(str(p) for p in paths)

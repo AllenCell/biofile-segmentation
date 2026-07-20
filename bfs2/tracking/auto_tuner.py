@@ -287,10 +287,18 @@ TRACKING_PROFILES: dict[str, _ProfileEntry] = {
     "lattice": {
         "description": "Lattice lightsheet 3D, ~5-min interval, isotropic-after-deskew, oversampled Z (voxel_z ~0.14 um)",
         "settings": {
-            "track_max_jump_factor": 1.5,
+            # search radius is the dominant lever for fast nuclei on isotropic lattice
+            # data: the r80 sweep (AICS61 H2B, 2026-07) found 80 µm is the clean knee —
+            # the largest radius before over-merging begins — cutting fragmentation
+            # (continuation relabels) ~43% vs the size-based ~25 µm auto estimate.
+            "track_search_radius_um": 80.0,
+            "track_max_jump_factor": 2.0,
             "track_dist_weight_in_cost": 0.10,
             "track_max_z_step": 5.0,
             "track_size_weight": 0.3,
+            # 0.15 in the validated r80 config; motion prediction currently contributes
+            # nothing (motion term measured 0), kept to match the validated set exactly.
+            "track_motion_weight": 0.15,
             "track_global_window": 6,
             "track_min_overlap_fraction": 0.03,
             "track_split_on_outlier_step": True,

@@ -1589,6 +1589,12 @@ def run_tracking(
                     "motion_weight": getattr(request, "motion_weight", 0.0),
                     # Division handling
                     "allow_division": request.allow_division,
+                    # Mitosis-precision gates (formerly hardcoded orchestrator defaults)
+                    "mitosis_cost_threshold": getattr(request, "mitosis_cost_threshold", 0.7),
+                    "daughter_max_distance_factor": getattr(request, "daughter_max_distance_factor", 2.0),
+                    "daughter_volume_ratio_max": getattr(request, "daughter_volume_ratio_max", 3.0),
+                    "mitosis_volume_percentile": getattr(request, "mitosis_volume_percentile", 25.0),
+                    "min_track_length_for_mitosis": getattr(request, "min_track_length_for_mitosis", 3),
                     # Post-filtering
                     "max_track_length": getattr(request, "max_track_length", 0),
                     "min_displacement": getattr(request, "min_displacement", 0.0),

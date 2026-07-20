@@ -2326,6 +2326,36 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Enable tracking of dividing cells",
     },
+    {
+        "Parameter": "track_mitosis_cost_threshold",
+        "Value": "0.7",
+        "Stage": "track",
+        "Description": "Mitosis: both parent→daughter link costs must be below this to call a division (lower = stricter)",
+    },
+    {
+        "Parameter": "track_daughter_max_distance_factor",
+        "Value": "2.0",
+        "Stage": "track",
+        "Description": "Mitosis: max daughter-from-parent distance as a factor of the base link distance",
+    },
+    {
+        "Parameter": "track_daughter_volume_ratio_max",
+        "Value": "3.0",
+        "Stage": "track",
+        "Description": "Mitosis: max allowed volume ratio between the two daughters",
+    },
+    {
+        "Parameter": "track_mitosis_volume_percentile",
+        "Value": "25.0",
+        "Stage": "track",
+        "Description": "Mitosis: percentile of a track's volumes defining its normal pre-division volume",
+    },
+    {
+        "Parameter": "track_min_track_length_for_mitosis",
+        "Value": "3",
+        "Stage": "track",
+        "Description": "Mitosis: a parent must persist at least this many frames before it may divide",
+    },
     # Tracking - Track Filtering
     {
         "Parameter": "track_min_length",

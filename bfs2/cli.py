@@ -4293,6 +4293,26 @@ class BFS2CLI:
                     motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight)
                     or track_defaults.motion_weight,
                     allow_division=optional_param_bool("track_allow_division", default=track_defaults.allow_division),
+                    mitosis_cost_threshold=optional_param_float(
+                        "track_mitosis_cost_threshold", default=track_defaults.mitosis_cost_threshold
+                    )
+                    or track_defaults.mitosis_cost_threshold,
+                    daughter_max_distance_factor=optional_param_float(
+                        "track_daughter_max_distance_factor", default=track_defaults.daughter_max_distance_factor
+                    )
+                    or track_defaults.daughter_max_distance_factor,
+                    daughter_volume_ratio_max=optional_param_float(
+                        "track_daughter_volume_ratio_max", default=track_defaults.daughter_volume_ratio_max
+                    )
+                    or track_defaults.daughter_volume_ratio_max,
+                    mitosis_volume_percentile=optional_param_float(
+                        "track_mitosis_volume_percentile", default=track_defaults.mitosis_volume_percentile
+                    )
+                    or track_defaults.mitosis_volume_percentile,
+                    min_track_length_for_mitosis=optional_param_int(
+                        "track_min_track_length_for_mitosis", default=track_defaults.min_track_length_for_mitosis
+                    )
+                    or track_defaults.min_track_length_for_mitosis,
                     max_track_length=optional_param_int("track_max_length", default=track_defaults.max_track_length)
                     or track_defaults.max_track_length,
                     min_displacement=optional_param_float(
