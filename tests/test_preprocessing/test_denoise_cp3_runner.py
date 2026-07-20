@@ -1,6 +1,8 @@
 """Unit tests for CP3 denoise runner concurrency guards."""
 
+import sys
 import time
+import types
 
 import numpy as np
 import pytest
@@ -137,8 +139,11 @@ def test_plan_filename_encodes_channels_for_denoise():
 
 
 @pytest.mark.unit
-def test_apply_tensorrt_returns_false_without_cache_dir():
-    """TensorRT cannot run without a cache dir, so it must decline (return False)."""
+def test_apply_tensorrt_returns_false_without_cache_dir(monkeypatch):
+    """No cache dir and no resolvable Cellpose model dir → decline (return False)."""
+    # Force the model-dir fallback to be unavailable so the result is
+    # deterministic regardless of whether cellpose is installed in the env.
+    monkeypatch.setattr(runner, "_resolve_denoise_trt_cache_dir", lambda _name: None)
     model = _FakeModel()
     original_net = model.net
     ok = runner._apply_tensorrt(
@@ -153,6 +158,29 @@ def test_apply_tensorrt_returns_false_without_cache_dir():
     )
     assert ok is False
     assert model.net is original_net  # net untouched
+
+
+@pytest.mark.unit
+def test_resolve_denoise_trt_cache_dir_uses_cellpose_model_dir(monkeypatch, tmp_path):
+    """Cache dir derives as <cellpose MODEL_DIR>/<model>_trt."""
+    fake_models = types.ModuleType("cellpose.models")
+    fake_models.MODEL_DIR = tmp_path
+    fake_cellpose = types.ModuleType("cellpose")
+    fake_cellpose.models = fake_models
+    monkeypatch.setitem(sys.modules, "cellpose", fake_cellpose)
+    monkeypatch.setitem(sys.modules, "cellpose.models", fake_models)
+
+    result = runner._resolve_denoise_trt_cache_dir("denoise_cyto3")
+    assert result == tmp_path / "denoise_cyto3_trt"
+
+
+@pytest.mark.unit
+def test_resolve_denoise_trt_cache_dir_returns_none_when_cellpose_missing(monkeypatch):
+    """When cellpose can't be imported, the resolver returns None (graceful decline)."""
+    # Mapping a module name to None in sys.modules makes `import` raise ImportError.
+    monkeypatch.setitem(sys.modules, "cellpose", None)
+    monkeypatch.setitem(sys.modules, "cellpose.models", None)
+    assert runner._resolve_denoise_trt_cache_dir("denoise_cyto3") is None
 
 
 @pytest.mark.unit

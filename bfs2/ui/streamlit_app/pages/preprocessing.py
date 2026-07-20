@@ -1886,7 +1886,9 @@ def render_denoise_tab(params: dict):
                 default="",
                 help=(
                     "Override where TensorRT .plan engines are cached. Leave blank to use the "
-                    "default (<preprocessed>/trt_cache), which is shared across scenes and runs."
+                    "default (the Cellpose model dir, <cellpose_models>/<model>_trt), so the "
+                    "engine is built once and reused across datasets and runs. The Cellpose "
+                    "model dir honors the CELLPOSE_LOCAL_MODELS_PATH environment variable."
                 ),
             )
 

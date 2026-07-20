@@ -586,7 +586,7 @@ DEFAULT_PARAMS = [
         "Parameter": "denoise_trt_cache_dir",
         "Value": "",
         "Stage": "denoise",
-        "Description": "Override TensorRT .plan cache location (default: <preprocessed>/trt_cache)",
+        "Description": "Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)",
     },
     {
         "Parameter": "cp3_python",

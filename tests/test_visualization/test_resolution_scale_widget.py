@@ -15,7 +15,17 @@ from typing import Any
 import numpy as np
 import pytest
 
-pytest.importorskip("qtpy", reason="qtpy not installed")
+# qtpy raises QtBindingsNotFoundError (NOT ImportError) when it is installed but
+# no Qt bindings are present — which importorskip("qtpy") would not catch, turning
+# a headless CI run into a collection error. Guard the import directly so the
+# module skips cleanly when qtpy is missing OR has no usable bindings.
+try:
+    import qtpy  # noqa: F401
+except Exception as _qtpy_import_exc:  # pragma: no cover — CI without qtpy/bindings
+    pytest.skip(
+        f"qtpy unavailable: {_qtpy_import_exc}",
+        allow_module_level=True,
+    )
 
 # Qt apps need an offscreen platform in headless CI runners.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
