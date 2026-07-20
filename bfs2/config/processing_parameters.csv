@@ -154,6 +154,7 @@ track_save_data,True,track,Save tracking data files
 track_save_csv,True,track,Save tracking CSV output
 track_save_merged_masks,False,track,Save merged-nuclei masks for inspection
 track_save_mitosis_masks,False,track,Save mitotic-nuclei masks for inspection
+track_export_geff,False,track,Export tracking lineage graph as geff (Graph Exchange File Format) Zarr store
 track_verbose_logging,False,track,Verbose logging
 track_debug_mode,False,track,Debug mode
 track_async_io,True,track,Async I/O operations

@@ -28,6 +28,7 @@ from bfs2.utils.gpu_scheduler import (
 from bfs2.utils.path_utils import win_safe_path
 
 from .file_utils import estimate_search_radius, find_mask_files, group_files_by_position_and_channel, load_single_mask
+from .geff_export import write_geff
 from .nucleus_tracker import NucleusTracker, extract_nuclei_from_mask
 from .track_postprocessing import run_post_filter
 
@@ -860,6 +861,30 @@ def process_position_group(
                 tracker.save_tracking_data(str(output_dir), position_output_dir.name)
         except Exception as e:
             logger.warning(f"Failed to save tracking data: {e}")
+
+    # Optional geff export (reads the JSON written just above). CSV/UI values may
+    # arrive as strings ("True"/"0.5"), so coerce like the other tracking params.
+    export_geff_raw = params.get("export_geff", False)
+    export_geff = (
+        str(export_geff_raw).strip().lower() in ("true", "1", "yes")
+        if not isinstance(export_geff_raw, bool)
+        else export_geff_raw
+    )
+    geff_voxel_xy_um = float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else None
+    geff_voxel_z_um = float(voxel_z_raw_for_vol) if voxel_z_raw_for_vol not in (None, "") else None
+    if write_outputs and export_geff:
+        try:
+            json_path = position_output_dir / "tracking_data.json"
+            if json_path.exists():
+                tracking_data = json.loads(json_path.read_text())
+                write_geff(
+                    tracking_data,
+                    position_output_dir / "tracking_graph.geff",
+                    voxel_xy_um=geff_voxel_xy_um,
+                    voxel_z_um=geff_voxel_z_um,
+                )
+        except Exception as e:
+            logger.warning(f"geff export failed: {e}")
 
     # Optional post-filtering (reads from saved JSON)
     if write_outputs and post_filter:

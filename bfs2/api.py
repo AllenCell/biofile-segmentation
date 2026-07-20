@@ -1294,6 +1294,7 @@ def run_tracking(
                     "output_format": getattr(request, "output_format", "parquet"),
                     "save_lineage": getattr(request, "save_lineage", True),
                     "save_cost_matrix": getattr(request, "save_cost_matrix", False),
+                    "export_geff": getattr(request, "export_geff", False),
                     "track_skip_existing": getattr(request, "skip_existing", False),
                     # Physical calibration (for statistics)
                     "voxel_xy_um": getattr(request, "voxel_xy_um", None),

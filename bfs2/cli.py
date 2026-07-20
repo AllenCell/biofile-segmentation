@@ -1048,6 +1048,7 @@ class BFS2CLI:
         search_radius: float = 50.0,
         gap_frames: int = 2,
         min_track_length: int = 1,
+        export_geff: bool = False,
         gpu: bool = True,
         gpu_device: int = 0,
         gpu_devices: str = "",
@@ -1065,6 +1066,7 @@ class BFS2CLI:
             search_radius: Maximum search radius for linking (pixels)
             gap_frames: Maximum gap for gap closing
             min_track_length: Minimum track length to keep
+            export_geff: Also write tracking_graph.geff (geff spatial-graph format)
             gpu: Use GPU acceleration
             verbose: Show detailed output
 
@@ -1083,6 +1085,7 @@ class BFS2CLI:
             search_radius=search_radius,
             gap_frames=gap_frames,
             min_track_length=min_track_length,
+            export_geff=export_geff,
             use_gpu=gpu,
             gpu_device=gpu_device,
             gpu_devices=_parse_gpu_devices(gpu_devices, fallback=gpu_device),
@@ -3771,6 +3774,7 @@ class BFS2CLI:
                     or track_defaults.output_format,
                     save_lineage=optional_param_bool("track_save_lineage", default=track_defaults.save_lineage),
                     save_cost_matrix=optional_param_bool("track_save_costs", default=track_defaults.save_cost_matrix),
+                    export_geff=optional_param_bool("track_export_geff", default=track_defaults.export_geff),
                     skip_existing=track_skip_existing,
                     # Phenotype-based track splitting (uses classify stage output)
                     phenotype_split=optional_param_bool("phenotype_split", default=False),

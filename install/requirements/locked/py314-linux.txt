@@ -28,7 +28,9 @@ annotated-doc==0.0.4
     #   fastapi
     #   typer
 annotated-types==0.7.0
-    # via pydantic
+    # via
+    #   geff-spec
+    #   pydantic
 antlr4-python3-runtime==4.9.3
     # via
     #   hydra-core
@@ -67,7 +69,7 @@ bioio-nd2==1.8.0
     # via bfs2 (pyproject.toml)
 bioio-ome-tiff==1.4.0
     # via bfs2 (pyproject.toml)
-bioio-ome-zarr==3.5.0
+bioio-ome-zarr==3.5.1
     # via bfs2 (pyproject.toml)
 bioio-tifffile==1.3.0
     # via bfs2 (pyproject.toml)
@@ -126,7 +128,7 @@ cryptography==49.0.0
     # via pyjwt
 cuda-bindings==13.3.1
     # via torch
-cuda-pathfinder==1.5.5
+cuda-pathfinder==1.5.6
     # via
     #   bfs2 (pyproject.toml)
     #   cuda-bindings
@@ -226,6 +228,10 @@ fsspec==2026.6.0
     #   s3fs
     #   tifffile
     #   torch
+geff==1.1.5.1.1
+    # via bfs2 (pyproject.toml)
+geff-spec==1.1.1
+    # via geff
 gitdb==4.0.12
     # via gitpython
 gitpython==3.1.50
@@ -437,6 +443,7 @@ nest-asyncio==1.6.0
 networkx==3.6.1
     # via
     #   bfs2 (pyproject.toml)
+    #   geff
     #   scikit-image
     #   torch
 npe2==0.8.3
@@ -447,6 +454,7 @@ numba==0.65.1
     # via napari
 numcodecs==0.16.5
     # via
+    #   geff
     #   kerchunk
     #   zarr
 numpy==2.4.6
@@ -467,6 +475,8 @@ numpy==2.4.6
     #   dask
     #   fastremap
     #   fill-voids
+    #   geff
+    #   geff-spec
     #   imagecodecs
     #   imageio
     #   kerchunk
@@ -591,7 +601,7 @@ packaging==26.2
     #   vispy
     #   xarray
     #   zarr
-pandas==3.0.4
+pandas==3.0.3
     # via
     #   bfs2 (pyproject.toml)
     #   napari
@@ -680,6 +690,8 @@ pydantic==2.13.4
     #   bioio-ome-tiff
     #   dash
     #   fastapi
+    #   geff
+    #   geff-spec
     #   mcp
     #   napari
     #   npe2
@@ -801,7 +813,7 @@ rich==15.0.0
     #   typer
 roifile==2026.2.10
     # via cellpose
-rpds-py==2026.5.1
+rpds-py==2026.6.3
     # via
     #   jsonschema
     #   referencing
@@ -931,7 +943,9 @@ traitlets==5.15.1
 triton==3.7.1
     # via torch
 typer==0.26.8
-    # via npe2
+    # via
+    #   geff
+    #   npe2
 typing-extensions==4.15.0
     # via
     #   altair
@@ -986,7 +1000,7 @@ vispy==0.16.2
     #   napari-svg
 watchdog==6.0.0
     # via streamlit
-wcwidth==0.8.1
+wcwidth==0.8.2
     # via prompt-toolkit
 webencodings==0.5.1
     # via tinycss2
@@ -1010,7 +1024,7 @@ xarray==2026.4.0
     #   bioio-ome-tiff
     #   bioio-ome-zarr
     #   bioio-tifffile
-xmlschema==4.3.1
+xmlschema==4.3.2
     # via bioio-ome-tiff
 xmltodict==1.0.4
     # via pylibczirw
@@ -1022,6 +1036,8 @@ zarr==3.2.1
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-zarr
+    #   geff
+    #   geff-spec
     #   kerchunk
     #   napari
     #   napari-ome-zarr

@@ -106,6 +106,8 @@ dependencies = [
     "pyyaml>=6.0",
     "joblib>=1.5",
     "networkx>=3.6",
+    # geff (Graph Exchange File Format) — Zarr-based tracking-graph export
+    "geff>=1.0",
     "natsort>=8.4",
 
     # PyQt for napari (Windows/Linux GUI)

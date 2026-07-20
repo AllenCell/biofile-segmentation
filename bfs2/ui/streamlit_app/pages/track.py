@@ -2088,6 +2088,15 @@ def render_performance_tab(params: dict):
         default="csv",
     )
 
+    sm.checkbox(
+        "Export geff tracking graph",
+        "track_export_geff",
+        default=False,
+        help="Write the tracking lineage graph as a geff (Graph Exchange File Format) "
+        "Zarr store (tracking_graph.geff) next to tracking_data.json. Interoperable with "
+        "napari tracking, motile, and Trackmate.",
+    )
+
     st.divider()
     st.markdown("### Debug Mask Export")
     st.caption("Save isolated masks for napari inspection of detection events.")
@@ -2461,6 +2470,7 @@ def run_tracking_action(params: dict):
                 num_workers=get_param(params, "track_workers", 8),
                 # Output options
                 output_format=get_param(params, "track_output_format", "csv"),
+                export_geff=get_param(params, "track_export_geff", False),
                 # Debug logging (M-TRK3): UI Debug toggle -> orchestrator debug_mode
                 debug=bool(get_param(params, "track_debug", False)),
                 # Debug mask export
