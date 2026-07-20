@@ -1,0 +1,53 @@
+{
+  "_help": "Config for the /process-datasets fully-automated watcher (--auto). Copy to ~/.bfs-issue-watcher/config.json and edit. JSON has no comments, so documentation lives in _help_* keys the watcher ignores.",
+
+  "repo": "AllenCell/lumenoid-program",
+  "scope": "label",
+  "label": "dataset",
+  "skip_done": true,
+
+  "_help_params_csv": "Tuned processing_parameters.csv (from /tune-pipeline). Required.",
+  "params_csv": "/allen/aics/.../configs/processing_parameters.csv",
+
+  "stages": "preprocess,segment,features,track,postprocess",
+  "output_root": "/data/project",
+  "target": "local",
+  "file_types": "nd2,czi",
+  "exclude_channels": "cam2 back,dummy,em b525/50",
+  "variants": "windows,linux,beaker",
+
+  "_help_state_mode": "local | labels | both. 'labels' writes bfs-processing/bfs-done/bfs-failed to the shared tracker (opt-in).",
+  "state_mode": "labels",
+  "state_file": "~/.bfs-issue-watcher/processed.json",
+
+  "_help_auto_skip": "In --auto there is no human to stop-and-ask. Each policy is 'flag' (skip + record + bfs-failed comment) or 'skip' (skip silently).",
+  "auto_skip": {
+    "zero_position": "flag",
+    "validation_error": "flag",
+    "missing_role": "flag"
+  },
+
+  "_help_training": "Chain label-free training after bfs batch (Step 6c). enabled=false to process only.",
+  "training": {
+    "enabled": true,
+    "target": "local",
+    "compartments": "nuclei,cell",
+    "scope": "both",
+    "init_nuclei": "/models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,/models/labelfree/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,/models/labelfree/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt",
+    "init_cell": "/models/labelfree/Nikon_40x_WI_case1/cell/epoch_707.ckpt,/models/labelfree/Nikon_40x_WI_case2/cell/epoch_707.ckpt,/models/labelfree/Nikon_40x_WI_case3/cell/epoch_707.ckpt",
+    "output_dir": "/data/training",
+    "gpu_devices": "0,1"
+  },
+
+  "_help_beaker": "Only used when target=beaker (batch) or training.target=beaker. workspace is required to submit.",
+  "beaker": {
+    "cluster": "ai2/jupiter-cirrascale-2",
+    "budget": "ai2/bfs2",
+    "workspace": "ai2/bfs2",
+    "gpu_count": 8,
+    "gpu_type": "h100",
+    "num_nodes": 1,
+    "projects_source": "",
+    "zoo_source": ""
+  }
+}
