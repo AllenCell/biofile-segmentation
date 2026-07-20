@@ -1,0 +1,161 @@
+"""Tracking output options: tracked-mask toggle (default on) + geff default-on."""
+
+from __future__ import annotations
+
+import pytest
+
+from bfs2.types.requests import TrackingRequest
+
+
+@pytest.mark.unit
+def test_tracked_masks_on_by_default_geff_on_by_default(tmp_path):
+    r = TrackingRequest(output_dir=tmp_path)
+    assert r.save_tracked_masks is True  # masks written by default
+    assert r.export_geff is True  # geff exported by default
+
+
+@pytest.mark.unit
+def test_tracked_masks_can_be_disabled_for_fast_iteration(tmp_path):
+    r = TrackingRequest(output_dir=tmp_path, save_tracked_masks=False)
+    assert r.save_tracked_masks is False
+
+
+@pytest.mark.unit
+def test_orchestrator_coerces_save_tracked_masks_string_values():
+    # the CSV/UI deliver strings; exercise the orchestrator's actual coercion helper
+    from bfs2.tracking.orchestrator import _coerce_bool
+
+    for raw, expected in [
+        ("False", False),
+        ("false", False),
+        ("0", False),
+        ("True", True),
+        (True, True),
+        (False, False),
+    ]:
+        assert _coerce_bool(raw) is expected
+    # missing/blank falls back to the provided default
+    assert _coerce_bool("", default=True) is True
+    assert _coerce_bool(None, default=True) is True
+
+
+@pytest.mark.unit
+def test_debug_mask_export_forces_tracked_mask_writing():
+    # _save_debug_masks reads *_tracked.tif, so requesting merged/mitosis debug masks
+    # must force save_tracked_masks on even if it was explicitly disabled.
+    from bfs2.tracking.orchestrator import _resolve_mask_flags
+
+    # default: tracked on, debug off
+    assert _resolve_mask_flags({}) == (True, False, False)
+    # merged requested while tracked explicitly off -> tracked forced back on
+    assert _resolve_mask_flags({"save_tracked_masks": False, "save_merged_masks": True}) == (True, True, False)
+    # mitosis requested (string, from CSV) likewise forces tracked on
+    assert _resolve_mask_flags({"save_tracked_masks": "False", "save_mitosis_masks": "true"}) == (True, False, True)
+    # no debug export -> an explicit disable is respected
+    assert _resolve_mask_flags({"save_tracked_masks": False}) == (False, False, False)
+
+
+def _write_synthetic_masks(tmp_path, n_frames=3):
+    """Write n_frames tiny 3D *_cp_masks.tif with two stable blobs; return file_list."""
+    import numpy as np
+    import tifffile
+
+    def frame():
+        m = np.zeros((4, 32, 32), np.uint16)
+        m[1:3, 5:9, 5:9] = 1
+        m[1:3, 20:24, 20:24] = 2
+        return m
+
+    file_list = []
+    for t in range(n_frames):
+        p = tmp_path / f"S0_T{t:03d}_cp_masks.tif"
+        tifffile.imwrite(p, frame())
+        file_list.append((str(p), t))
+    return file_list
+
+
+@pytest.mark.integration
+def test_async_writer_writes_tracked_masks_when_enabled(tmp_path):
+    # Drives the real per-timepoint AsyncTiffWriter path (setup, submit, drain) end to end.
+    pytest.importorskip("tifffile")
+    from bfs2.tracking.orchestrator import process_position_group
+
+    file_list = _write_synthetic_masks(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+        "mask_writer_workers": 2,
+    }
+    process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+    written = sorted(p.name for p in out.rglob("*_tracked.tif*"))
+    assert written == ["S0_T000_tracked.tif", "S0_T001_tracked.tif", "S0_T002_tracked.tif"]
+
+
+@pytest.mark.integration
+def test_disabling_tracked_masks_writes_none(tmp_path):
+    # save_tracked_masks=False must skip the writer entirely (no *_tracked.tif on disk).
+    pytest.importorskip("tifffile")
+    from bfs2.tracking.orchestrator import process_position_group
+
+    file_list = _write_synthetic_masks(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": False,
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+    }
+    process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+    assert list(out.rglob("*_tracked.tif*")) == []
+
+
+@pytest.mark.integration
+def test_async_writer_failure_is_handled_at_batch_level(tmp_path, monkeypatch, caplog):
+    # AsyncTiffWriter.write re-raises a prior background error on the next call; a single
+    # failure must surface once as a writer-level error and stop further submits — not
+    # repeat as a per-timepoint warning for every remaining frame.
+    pytest.importorskip("tifffile")
+    import logging
+
+    from bfs2.tracking import orchestrator
+    from bfs2.tracking.orchestrator import process_position_group
+    from bfs2.utils.tiff_writer import AsyncTiffWriter
+
+    def _boom(self, path, data, **kwargs):
+        raise RuntimeError("simulated disk failure")
+
+    monkeypatch.setattr(AsyncTiffWriter, "write", _boom)
+
+    file_list = _write_synthetic_masks(tmp_path)
+    out = tmp_path / "out"
+    out.mkdir()
+    params = {
+        "use_gpu": False,
+        "write_outputs": True,
+        "save_tracked_masks": True,
+        "save_merged_masks": True,  # forces tracked-mask writing; must be skipped on failure
+        "search_radius": 30.0,
+        "voxel_xy_um": "0.16",
+        "voxel_z_um": "0.5",
+        "tracking_method": "overlap",
+    }
+    with caplog.at_level(logging.WARNING, logger=orchestrator.__name__):
+        process_position_group(position_key=("S0", "C0"), file_list=file_list, output_dir=out, params=params)
+
+    # No masks on disk, and exactly one writer-level error (not one warning per frame).
+    assert list(out.rglob("*_tracked.tif*")) == []
+    writer_errors = [r for r in caplog.records if "tracked-mask writer failed" in r.message]
+    assert len(writer_errors) == 1
+    # The partial-series guard must skip the debug-mask export (it reads *_tracked.tif).
+    assert any("Debug mask export skipped" in r.message for r in caplog.records)

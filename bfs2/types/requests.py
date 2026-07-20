@@ -844,6 +844,11 @@ class TrackingRequest(BaseRequest):
     daughter_volume_ratio_max: float = 3.0  # max daughter/daughter volume ratio
     mitosis_volume_percentile: float = 25.0  # percentile defining the "normal" parent volume
     min_track_length_for_mitosis: int = 3  # parent must persist ≥ N frames before it may divide
+    # Opt-in orthogonal phenotype validation of divisions (WS1 Tier 1): the parent's
+    # pre-division phenotype (from the mitotic classifier) softens/tightens the daughter
+    # volume gates. Reuses phenotype_split_predictions when its own path is empty.
+    mitosis_phenotype_validation: bool = False
+    mitosis_phenotype_predictions: str = ""
 
     # Merge handling
     allow_merge: bool = False
@@ -890,8 +895,11 @@ class TrackingRequest(BaseRequest):
     output_format: Literal["parquet", "csv", "hdf5"] = "parquet"
     save_lineage: bool = True
     save_cost_matrix: bool = False
+    # Per-timepoint *_tracked.tif label masks. On by default; set False for fast
+    # param-tuning iterations where only the lineage (tracking_data.json / geff) is needed.
+    save_tracked_masks: bool = True
     skip_existing: bool = False
-    export_geff: bool = False  # Write tracking_graph.geff (geff spatial-graph format)
+    export_geff: bool = True  # Write tracking_graph.geff (geff spatial-graph format); off if geff pkg absent
 
     # Debug mask export
     save_merged_masks: bool = False  # Write isolated merged-object masks to subfolder

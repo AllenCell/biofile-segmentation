@@ -247,6 +247,7 @@ class NucleusTracker:
         daughter_volume_ratio_max: float = 3.0,
         min_track_length_for_mitosis: int = 3,
         dump_diagnostics: bool = False,
+        predictions_by_obj: dict[tuple[int, int], tuple[str, float]] | None = None,
     ):
         """Initialize NucleusTracker.
 
@@ -325,6 +326,10 @@ class NucleusTracker:
         self.daughter_max_distance_factor = float(daughter_max_distance_factor)
         self.daughter_volume_ratio_max = float(daughter_volume_ratio_max)
         self.min_track_length_for_mitosis = int(min_track_length_for_mitosis)
+        # Opt-in orthogonal phenotype validation of divisions (WS1 Tier 1). When set,
+        # the parent's pre-division phenotype modulates the daughter volume gates.
+        # None → detect_mitosis_by_volume uses its exact default gates.
+        self.predictions_by_obj = predictions_by_obj or None
 
         # Optional per-link diagnostics dump (plan §5.3). Built lazily on first
         # frame transition only when enabled; None (and inert) by default.
@@ -740,6 +745,7 @@ class NucleusTracker:
                             mitosis_cost_threshold=self.mitosis_cost_threshold,
                             max_daughter_parent_ratio=0.80,
                             min_daughter_volume_um3=0.0,
+                            predictions_by_obj=self.predictions_by_obj,
                         )
                         self.next_track_id = next_id_container[0]
 
@@ -789,6 +795,7 @@ class NucleusTracker:
                             daughter_max_distance_factor=self.daughter_max_distance_factor,
                             daughter_volume_ratio_max=self.daughter_volume_ratio_max,
                             min_track_length=self.min_track_length_for_mitosis,
+                            predictions_by_obj=self.predictions_by_obj,
                         )
                         self.next_track_id = next_id_container[0]
 
@@ -863,6 +870,7 @@ class NucleusTracker:
             mitosis_cost_threshold=self.mitosis_cost_threshold,
             max_daughter_parent_ratio=0.80,
             min_daughter_volume_um3=0.0,
+            predictions_by_obj=self.predictions_by_obj,
         )
         self.next_track_id = next_id_container[0]
 
@@ -912,6 +920,7 @@ class NucleusTracker:
                 daughter_max_distance_factor=self.daughter_max_distance_factor,
                 daughter_volume_ratio_max=self.daughter_volume_ratio_max,
                 min_track_length=self.min_track_length_for_mitosis,
+                predictions_by_obj=self.predictions_by_obj,
             )
             self.next_track_id = next_id_container[0]
 

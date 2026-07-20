@@ -58,6 +58,7 @@ def detect_mitosis_by_volume(
     daughter_max_distance_factor: float = 2.0,
     daughter_volume_ratio_max: float = 2.5,
     min_track_length: int = 5,
+    predictions_by_obj: dict[tuple[int, int], tuple[str, float]] | None = None,
 ) -> int:
     """Detect mitosis events using nuclear volume condensation.
 
@@ -98,6 +99,13 @@ def detect_mitosis_by_volume(
         Maximum volume ratio between the two daughters.
     min_track_length : int
         Minimum number of frames in a track before mitosis can be detected.
+    predictions_by_obj : dict[(timepoint, label_id) -> (phenotype, confidence)], optional
+        When provided (opt-in ``mitosis_phenotype_validation``), the parent's
+        pre-division phenotype softens/tightens the daughter min-volume + combined-
+        volume band via :func:`bfs2.tracking.phenotype_gate.parent_phenotype_state`:
+        a mitotic parent recovers under-segmented daughters; an interphase parent
+        suppresses volume-only false positives. ``None`` (default) → exact behavior
+        as before.
 
     Returns
     -------
@@ -177,6 +185,16 @@ def detect_mitosis_by_volume(
         if prev_n.area > 0.7 * normal_volume:
             continue
 
+        # Orthogonal phenotype cross-check (opt-in). The "unknown"/off band comes
+        # from phenotype_gate.gate_bounds (single source of truth), so the default
+        # can't drift from _GATE_BOUNDS["unknown"].
+        from .phenotype_gate import gate_bounds, parent_phenotype_state
+
+        combined_low, combined_high, min_daughter_factor = gate_bounds("unknown")
+        if predictions_by_obj:
+            state = parent_phenotype_state(track, predictions_by_obj)
+            combined_low, combined_high, min_daughter_factor = gate_bounds(state)
+
         # Find nearby current-frame nuclei (anisotropic distance)
         parent_centroid = np.array(prev_n.centroid, dtype=float)
         deltas = curr_centroids - parent_centroid
@@ -202,8 +220,10 @@ def detect_mitosis_by_volume(
         if not daughter1.area or not daughter2.area or daughter1.area <= 0 or daughter2.area <= 0:
             continue
 
-        # Each daughter must be a substantial nucleus (not a fragment)
-        min_daughter_volume = 0.15 * normal_volume
+        # Each daughter must be a substantial nucleus (not a fragment). The floor is
+        # phenotype-modulated: relaxed for a mitotic parent (recover under-segmented
+        # daughters), tightened for an interphase parent.
+        min_daughter_volume = min_daughter_factor * normal_volume
         if daughter1.area < min_daughter_volume or daughter2.area < min_daughter_volume:
             continue
 
@@ -220,7 +240,7 @@ def detect_mitosis_by_volume(
         # Combined daughter volume should approximate the parent's
         # pre-condensation normal volume (the material splits in two)
         combined_volume = daughter1.area + daughter2.area
-        if combined_volume < 0.8 * normal_volume or combined_volume > 1.3 * normal_volume:
+        if combined_volume < combined_low * normal_volume or combined_volume > combined_high * normal_volume:
             continue
 
         # --- Mitosis confirmed: rewire tracks ---

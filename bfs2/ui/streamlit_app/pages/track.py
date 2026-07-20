@@ -1912,6 +1912,18 @@ def render_division_merge_tab(params: dict):
                 step=5.0,
                 help="Percentile of a track's volumes defining its normal pre-division volume.",
             )
+        st.markdown("#### Phenotype validation (orthogonal to volume)")
+        sm.checkbox(
+            "Validate divisions with the mitotic classifier",
+            "track_mitosis_phenotype_validation",
+            default=False,
+            help=(
+                "Use the classifier phenotype (metaphase/anaphase) as a volume-independent "
+                "check: recover under-segmented daughters when the parent looks mitotic, and "
+                "reject volume-only 'divisions' when the parent is confidently interphase. "
+                "Requires classifier predictions (reuses the phenotype-split predictions path)."
+            ),
+        )
     else:
         st.caption("Division detection disabled. All new nuclei start independent tracks.")
 
@@ -2142,12 +2154,21 @@ def render_performance_tab(params: dict):
     )
 
     sm.checkbox(
+        "Save tracked mask TIFFs",
+        "track_save_tracked_masks",
+        default=True,
+        help="Write the per-timepoint *_tracked.tif label masks (track-ID coloured). On by "
+        "default. Turn OFF for fast parameter-tuning iterations where you only need the "
+        "lineage tree / geff — this skips the largest, slowest output writes.",
+    )
+
+    sm.checkbox(
         "Export geff tracking graph",
         "track_export_geff",
-        default=False,
+        default=True,
         help="Write the tracking lineage graph as a geff (Graph Exchange File Format) "
         "Zarr store (tracking_graph.geff) next to tracking_data.json. Interoperable with "
-        "napari tracking, motile, and Trackmate.",
+        "napari tracking, motile, and Trackmate. On by default (skipped if geff isn't installed).",
     )
 
     st.divider()
@@ -2523,7 +2544,7 @@ def run_tracking_action(params: dict):
                 num_workers=get_param(params, "track_workers", 8),
                 # Output options
                 output_format=get_param(params, "track_output_format", "csv"),
-                export_geff=get_param(params, "track_export_geff", False),
+                export_geff=get_param(params, "track_export_geff", True),
                 # Debug logging (M-TRK3): UI Debug toggle -> orchestrator debug_mode
                 debug=bool(get_param(params, "track_debug", False)),
                 # Debug mask export

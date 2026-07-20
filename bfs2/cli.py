@@ -4447,6 +4447,9 @@ class BFS2CLI:
                         "track_min_track_length_for_mitosis", default=track_defaults.min_track_length_for_mitosis
                     )
                     or track_defaults.min_track_length_for_mitosis,
+                    mitosis_phenotype_validation=optional_param_bool(
+                        "track_mitosis_phenotype_validation", default=track_defaults.mitosis_phenotype_validation
+                    ),
                     max_track_length=optional_param_int("track_max_length", default=track_defaults.max_track_length)
                     or track_defaults.max_track_length,
                     min_displacement=optional_param_float(
@@ -4498,6 +4501,9 @@ class BFS2CLI:
                     output_format=optional_param("track_output_format", default=track_defaults.output_format)
                     or track_defaults.output_format,
                     save_lineage=optional_param_bool("track_save_lineage", default=track_defaults.save_lineage),
+                    save_tracked_masks=optional_param_bool(
+                        "track_save_tracked_masks", default=track_defaults.save_tracked_masks
+                    ),
                     save_cost_matrix=optional_param_bool("track_save_costs", default=track_defaults.save_cost_matrix),
                     export_geff=optional_param_bool("track_export_geff", default=track_defaults.export_geff),
                     skip_existing=track_skip_existing,
