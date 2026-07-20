@@ -129,6 +129,14 @@
          <lastmod>2026-07-20</lastmod>
     </url>
     <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/labelfree-from-issues-runbook/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/labelfree-quickstart-5stack/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/nellie_structure_tuning/</loc>
          <lastmod>2026-07-20</lastmod>
     </url>
@@ -366,6 +374,34 @@
     </url>
     <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/zeiss-20x-labelfree-epithelium/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/experiments/labelfree-loss-sweep/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/experiments/labelfree-loss-sweep/recipes/p1_l1/recipe/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/experiments/labelfree-loss-sweep/recipes/p1_l1gb_dice_mask/recipe/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/experiments/labelfree-loss-sweep/recipes/p1_l1grad_boundary/recipe/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/experiments/labelfree-loss-sweep/recipes/p2_raw_l1/recipe/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/experiments/labelfree-loss-sweep/recipes/p2_raw_l1gb_dice_mask/recipe/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/experiments/labelfree-loss-sweep/recipes/p2_raw_l1grad_boundary/recipe/</loc>
          <lastmod>2026-07-20</lastmod>
     </url>
 </urlset>
