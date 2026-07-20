@@ -49,9 +49,12 @@ def _get_bioimage_class() -> tuple[type | None, Exception | None]:
 _zarr_dir_cache: dict[str, bool] = {}
 _zarr_dir_cache_lock = threading.Lock()
 
-# Zarr store markers that live at the store root: .zgroup/.zattrs for groups
-# (e.g. OME-Zarr multiscale roots), .zarray when the path is itself an array.
-_ZARR_ROOT_MARKERS = (".zgroup", ".zattrs", ".zarray")
+# Zarr store markers that live at the store root. Zarr v2: .zgroup/.zattrs for
+# groups (e.g. OME-Zarr multiscale roots), .zarray when the path is itself an
+# array. Zarr v3 (OME-Zarr 0.5+): a single consolidated zarr.json for both
+# groups and arrays. Without the v3 marker, v3 stores are misrouted as TIFF
+# folders by extract_metadata's directory fast-path.
+_ZARR_ROOT_MARKERS = (".zgroup", ".zattrs", ".zarray", "zarr.json")
 
 
 def clear_zarr_directory_cache() -> None:
@@ -65,8 +68,9 @@ def is_zarr_directory(path: str) -> bool:
     Check if a directory is a zarr dataset by looking for zarr metadata files.
 
     Valid zarr stores carry their metadata at the root: ``.zgroup`` /
-    ``.zattrs`` for groups (OME-Zarr multiscale roots) or ``.zarray`` when the
-    path is itself an array. Only those immediate root markers are checked —
+    ``.zattrs`` for v2 groups (OME-Zarr multiscale roots), ``.zarray`` when the
+    path is itself a v2 array, or ``zarr.json`` for v3 (OME-Zarr 0.5+) groups
+    and arrays alike. Only those immediate root markers are checked —
     the previous implementation recursively walked the entire tree on every
     call, which is O(files) per check on large stores (code-review finding
     I19). Positive results are cached per path; negative results are NOT
@@ -701,8 +705,7 @@ def _extract_dimensions(bio: BioImage, scene: int | None) -> dict[str, Any]:
         # downstream stage (channel/scene counts, crop bounds, memory budgets)
         # while making extraction appear to succeed. Fail loudly instead.
         raise ValueError(
-            f"Could not extract image dimensions: {e}. "
-            "The file dimensions are required for downstream processing."
+            f"Could not extract image dimensions: {e}. The file dimensions are required for downstream processing."
         ) from e
 
 

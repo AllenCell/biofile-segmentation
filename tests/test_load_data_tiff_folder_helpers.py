@@ -88,3 +88,26 @@ class TestDirectoryIsTiffFolder:
         (tmp_path / "scene_b").mkdir()
         (tmp_path / "scene_b" / "RAW.ND2").write_bytes(b"")
         assert helper(str(tmp_path)) is False
+
+    def test_folder_of_zarr_stores_returns_false(self, tmp_path: Path):
+        """A directory of zarr stores (v3) is not a TIFF folder."""
+        helper = self._import()
+        for name in ("a.zarr", "b.zarr"):
+            store = tmp_path / name
+            store.mkdir()
+            (store / "zarr.json").write_text("{}")
+        assert helper(str(tmp_path)) is False
+
+    def test_does_not_descend_into_zarr_store(self, tmp_path: Path):
+        """A .tif buried inside a zarr store's chunk tree must not count.
+
+        The walk prunes zarr stores, so it never sees files inside them —
+        which both avoids the O(chunks) hang on large stores and prevents a
+        stray chunk from being misread as a TIFF-folder input.
+        """
+        helper = self._import()
+        store = tmp_path / "img.zarr"
+        (store / "0").mkdir(parents=True)
+        (store / "zarr.json").write_text("{}")
+        _write_tif(store / "0" / "stray.tif")
+        assert helper(str(tmp_path)) is False
