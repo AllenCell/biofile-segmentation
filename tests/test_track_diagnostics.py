@@ -385,6 +385,23 @@ def test_build_instance_diagnostics_end_to_end_proxy():
 
 
 @pytest.mark.unit
+def test_build_instance_diagnostics_candidate_object_ids_align_with_tracks():
+    """Each candidate track id resolves to its previous-frame object id.
+
+    Covers the per-timepoint candidate index: track 2 (object_id 201 at t0) is the
+    sole in-radius alternative for track 1 at t1, so its object id must be carried
+    through in candidate_object_ids alongside candidate_track_ids.
+    """
+    cfg = _cfg(search_radius=10.0, frame_interval_min=5.0)
+    spans = {1: (0, 2), 2: (0, 1)}
+    diags = build_instance_diagnostics(_rows(), {}, spans, cfg)
+    t1 = {(d.track_id, d.timepoint): d for d in diags}[(1, 1)]
+    assert t1.candidate_track_ids == [2]
+    assert t1.candidate_object_ids == [201]
+    assert t1.n_candidates == 1
+
+
+@pytest.mark.unit
 def test_build_instance_diagnostics_prefers_dump_then_mask():
     cfg = _cfg(search_radius=10.0)
     spans = {1: (0, 2), 2: (0, 1)}
