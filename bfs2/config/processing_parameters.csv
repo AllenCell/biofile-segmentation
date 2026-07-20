@@ -154,6 +154,11 @@ track_output_format,csv,track,"Output format: parquet, csv, hdf5"
 track_skip_existing,False,track,Skip if tracking output exists
 track_debug,False,track,Debug mode for tracking
 track_dump_diagnostics,False,track,Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results
+track_merge_continuations,False,track,Post-tracking cleanup: merge single-child continuation-relabel tracks (fragmentation) into one track. Only clean relabels merge; ratio~0.5 half-divisions are left alone
+track_continuation_max_gap,2,track,Continuation merge: max frame gap between parent end and child start
+track_continuation_ratio_lo,0.7,track,Continuation merge: min child/parent volume ratio to treat a single-child link as a relabel
+track_continuation_ratio_hi,1.4,track,Continuation merge: max child/parent volume ratio to treat a single-child link as a relabel
+track_continuation_max_dist_um,15.0,track,Continuation merge: max parent-child centroid distance (micrometers) to merge
 track_save_visualization,True,track,Save tracking visualizations
 track_save_data,True,track,Save tracking data files
 track_save_csv,True,track,Save tracking CSV output

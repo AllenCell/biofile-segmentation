@@ -7,7 +7,7 @@ aicspylibczi==3.3.1
     # via bioio-czi
 aiobotocore==3.7.0
     # via s3fs
-aiohappyeyeballs==2.6.2
+aiohappyeyeballs==2.7.1
     # via aiohttp
 aiohttp==3.14.1
     # via
@@ -37,9 +37,6 @@ antlr4-python3-runtime==4.9.3
     #   omegaconf
 anyio==4.14.1
     # via
-    #   httpx
-    #   mcp
-    #   sse-starlette
     #   starlette
     #   streamlit
 app-model==0.5.1
@@ -65,7 +62,7 @@ bioio-base==3.4.0
     #   bioio-tifffile
 bioio-czi==2.8.0
     # via bfs2 (pyproject.toml)
-bioio-nd2==1.8.0
+bioio-nd2==2.1.0
     # via bfs2 (pyproject.toml)
 bioio-ome-tiff==1.4.0
     # via bfs2 (pyproject.toml)
@@ -95,15 +92,11 @@ centrosome==1.3.3
     #   cp-measure
 certifi==2026.6.17
     # via
-    #   httpcore
-    #   httpx
     #   napari
     #   requests
-cffi==2.0.0
-    # via
-    #   clr-loader
-    #   cryptography
-charset-normalizer==3.4.7
+cffi==2.1.0
+    # via clr-loader
+charset-normalizer==3.4.9
     # via requests
 choreographer==1.3.0
     # via kaleido
@@ -135,8 +128,6 @@ contourpy==1.3.3
     # via matplotlib
 cp-measure==0.1.19
     # via bfs2 (pyproject.toml)
-cryptography==49.0.0
-    # via pyjwt
 cuda-pathfinder==1.5.6
     # via
     #   bfs2 (pyproject.toml)
@@ -145,7 +136,7 @@ cupy-cuda13x==14.1.1
     # via bfs2 (pyproject.toml)
 cycler==0.12.1
     # via matplotlib
-dash==4.3.0
+dash==4.4.0
     # via
     #   bfs2 (pyproject.toml)
     #   dash-ag-grid
@@ -158,7 +149,7 @@ dash-iconify==0.1.2
     # via bfs2 (pyproject.toml)
 dash-mantine-components==2.8.0
     # via bfs2 (pyproject.toml)
-dask==2026.6.0
+dask==2026.7.0
     # via
     #   bfs2 (pyproject.toml)
     #   bioio
@@ -181,7 +172,7 @@ deprecated==1.3.1
     # via ome-zarr
 deprecation==2.1.0
     # via centrosome
-distributed==2026.6.0
+distributed==2026.7.0
     # via dask
 docstring-parser==0.18.0
     # via magicgui
@@ -193,13 +184,13 @@ elementpath==5.1.3
     # via xmlschema
 executing==2.2.1
     # via stack-data
-fastapi==0.138.2
+fastapi==0.139.0
     # via bfs2 (pyproject.toml)
 fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.29.4
+filelock==3.29.6
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -245,27 +236,18 @@ gitpython==3.1.50
 google-crc32c==1.8.0
     # via zarr
 h11==0.16.0
-    # via
-    #   httpcore
-    #   uvicorn
+    # via uvicorn
 heapdict==1.0.1
     # via cachey
 hsluv==5.0.4
     # via vispy
-httpcore==1.0.9
-    # via httpx
 httptools==0.8.0
     # via streamlit
-httpx==0.28.1
-    # via mcp
-httpx-sse==0.4.3
-    # via mcp
-hydra-core==1.3.3
+hydra-core==1.3.4
     # via bfs2 (pyproject.toml)
 idna==3.18
     # via
     #   anyio
-    #   httpx
     #   requests
     #   yarl
 imagecodecs==2026.6.26
@@ -326,7 +308,6 @@ joblib==1.5.3
 jsonschema==4.26.0
     # via
     #   altair
-    #   mcp
     #   napari
 jsonschema-specifications==2025.9.1
     # via jsonschema
@@ -351,7 +332,7 @@ lazy-loader==0.5
     # via
     #   napari
     #   scikit-image
-llvmlite==0.47.0
+llvmlite==0.48.0
     # via numba
 locket==1.0.0
     # via
@@ -389,8 +370,6 @@ matplotlib-inline==0.2.2
     # via
     #   ipykernel
     #   ipython
-mcp==1.28.1
-    # via dash
 mdurl==0.1.2
     # via markdown-it-py
 monai==1.6.0
@@ -419,7 +398,7 @@ napari-matplotlib==3.0.2
     # via napari-arboretum
 napari-metadata==0.3.0
     # via napari
-napari-ome-zarr==0.8.2
+napari-ome-zarr==0.9.0
     # via bfs2 (pyproject.toml)
 napari-plugin-engine==0.2.1
     # via napari
@@ -427,7 +406,7 @@ napari-plugin-manager==0.1.11
     # via napari
 napari-svg==0.2.1
     # via napari
-narwhals==2.22.1
+narwhals==2.23.0
     # via
     #   altair
     #   plotly
@@ -456,7 +435,7 @@ npe2==0.8.3
     # via
     #   napari
     #   napari-plugin-manager
-numba==0.65.1
+numba==0.66.0
     # via napari
 numcodecs==0.16.5
     # via
@@ -535,7 +514,7 @@ omegaconf==2.3.1
     # via
     #   bfs2 (pyproject.toml)
     #   hydra-core
-opencv-python-headless==4.13.0.92
+opencv-python-headless==5.0.0.93
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
@@ -653,7 +632,6 @@ pydantic==2.13.4
     #   fastapi
     #   geff
     #   geff-spec
-    #   mcp
     #   napari
     #   npe2
     #   ome-types
@@ -672,12 +650,10 @@ pydantic-extra-types==2.11.1
     #   npe2
     #   ome-types
 pydantic-settings==2.14.2
-    # via
-    #   mcp
-    #   napari
+    # via napari
 pydantic-zarr==0.10.0
     # via ome-zarr-models
-pydeck==0.9.2
+pydeck==0.9.3
     # via streamlit
 pygments==2.20.0
     # via
@@ -687,9 +663,7 @@ pygments==2.20.0
     #   qtconsole
     #   rich
     #   superqt
-pyjwt==2.13.0
-    # via mcp
-pylibczirw==6.0.1
+pylibczirw==6.1.0
     # via bioio-czi
 pyopengl==3.1.10
     # via napari
@@ -718,17 +692,13 @@ python-dateutil==2.9.0.post0
 python-dotenv==1.2.2
     # via pydantic-settings
 python-multipart==0.0.32
-    # via
-    #   mcp
-    #   streamlit
+    # via streamlit
 pythonnet==3.1.0
     # via pywebview
 pywebview==6.2.1
     # via bfs2 (pyproject.toml)
 pywin32==312
-    # via
-    #   mcp
-    #   napari
+    # via napari
 pyyaml==6.0.3
     # via
     #   bfs2 (pyproject.toml)
@@ -828,17 +798,13 @@ smmap==5.0.3
     # via gitdb
 sortedcontainers==2.4.0
     # via distributed
-sse-starlette==3.4.5
-    # via mcp
 stack-data==0.6.3
     # via ipython
 starlette==1.3.1
     # via
     #   fastapi
-    #   mcp
-    #   sse-starlette
     #   streamlit
-streamlit==1.58.0
+streamlit==1.59.0
     # via bfs2 (pyproject.toml)
 structlog==26.1.0
     # via bfs2 (pyproject.toml)
@@ -894,7 +860,7 @@ tornado==6.5.7
     #   distributed
     #   ipykernel
     #   jupyter-client
-tqdm==4.68.3
+tqdm==4.68.4
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
@@ -911,7 +877,7 @@ typer==0.26.8
     # via
     #   geff
     #   npe2
-typing-extensions==4.15.0
+typing-extensions==4.16.0
     # via
     #   altair
     #   app-model
@@ -921,7 +887,6 @@ typing-extensions==4.15.0
     #   flexparser
     #   jupyter-client
     #   magicgui
-    #   mcp
     #   napari
     #   napari-metadata
     #   nd2
@@ -941,7 +906,6 @@ typing-extensions==4.15.0
 typing-inspection==0.4.2
     # via
     #   fastapi
-    #   mcp
     #   pydantic
     #   pydantic-settings
 tzdata==2026.2
@@ -952,10 +916,9 @@ urllib3==2.7.0
     # via
     #   botocore
     #   requests
-uvicorn==0.49.0
+uvicorn==0.50.2
     # via
     #   bfs2 (pyproject.toml)
-    #   mcp
     #   streamlit
 validators==0.35.0
     # via pylibczirw
