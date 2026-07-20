@@ -693,6 +693,11 @@ class LabelFreeTrainingRequest(BaseRequest):
     torch_compile: bool = True  # torch.compile the training forward (CUDA, single-device)
     channels_last: bool = True  # channels_last_3d memory format for faster cuDNN 3D convs
     cache_normalized_stacks: bool = True  # cache z-scored stacks as fp16 to skip re-decode+zscore
+    # Evaluate the held-out loss every N epochs instead of every epoch (1 = every epoch). The
+    # per-epoch eval tiles + forwards the held-out volumes, a sizable between-epoch gap on large
+    # volumes; every-5 keeps the loss curve readable while reclaiming most of that time. The final
+    # epoch is always evaluated. Only affects the monitoring loss curve, not the trained model.
+    eval_every_n_epochs: int = 1
 
     # --- High-performance tiled training (GPU-resident full-coverage z-stack tiling). ---
     # "tile" tiles each stack to full coverage and trains on batches of its tiles;
@@ -778,6 +783,10 @@ class LabelFreeTrainingRequest(BaseRequest):
         self.holdout_stems = [s.strip() for s in self.holdout_stems if s and s.strip()]
         self.include_stems = [s.strip() for s in self.include_stems if s and s.strip()]
         self.eval_skip_classes = [c.strip() for c in self.eval_skip_classes if c and c.strip()]
+        if self.eval_every_n_epochs < 1:
+            raise ValueError(
+                f"eval_every_n_epochs must be >= 1 (1 = evaluate every epoch), got {self.eval_every_n_epochs}."
+            )
 
         if not (self.project_dirs or self.training_csv or self.dataset_dirs):
             raise ValueError(

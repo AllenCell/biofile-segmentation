@@ -330,7 +330,11 @@ def _plot_loss_curve(train_losses: list[float], test_losses: list[float], out_pa
         fig, ax = plt.subplots(figsize=(6, 4))
         ax.plot(range(1, len(train_losses) + 1), train_losses, label="train")
         if test_losses:
-            ax.plot(range(1, len(test_losses) + 1), test_losses, label="test")
+            # Skip NaN (epochs not evaluated under eval_every_n_epochs) so the test line connects
+            # the evaluated epochs at their true x positions instead of breaking into gaps.
+            te = [(i + 1, v) for i, v in enumerate(test_losses) if v == v]
+            if te:
+                ax.plot([e for e, _ in te], [v for _, v in te], marker="o", label="test")
         ax.set_xlabel("epoch")
         ax.set_ylabel("loss")
         ax.set_title("Label-free fine-tuning loss")
@@ -396,15 +400,24 @@ def _random_patch(
     return out_in, out_tgt
 
 
-def _chunk_coords(coords: list[tuple[int, ...]], batch_size: int) -> list[list[tuple[int, ...]]]:
+def _chunk_coords(
+    coords: list[tuple[int, ...]], batch_size: int, drop_last: bool = False
+) -> list[list[tuple[int, ...]]]:
     """Split a flat list of tile-start coords into consecutive batches of ``batch_size``.
 
-    The final chunk may be shorter when ``len(coords)`` is not a multiple of
-    ``batch_size``. ``batch_size`` is floored at 1. This is the pure, testable core
-    of the GPU tile-batching loop (which shuffles coords, then chunks them here).
+    The final chunk may be shorter when ``len(coords)`` is not a multiple of ``batch_size``.
+    ``drop_last`` drops that trailing partial chunk so every training batch has a FIXED shape,
+    which keeps ``torch.compile`` from recompiling once per stack (a different final-batch size
+    per stack otherwise blows dynamo's recompile limit and falls back to eager). Never drops the
+    only chunk -- a stack with fewer than ``batch_size`` tiles must still train -- and reshuffling
+    each epoch means the few dropped tiles are covered across epochs. ``batch_size`` is floored at
+    1. Pure, testable core of the GPU tile-batching loop.
     """
     bs = max(1, batch_size)
-    return [coords[i : i + bs] for i in range(0, len(coords), bs)]
+    chunks = [coords[i : i + bs] for i in range(0, len(coords), bs)]
+    if drop_last and len(chunks) > 1 and len(chunks[-1]) < bs:
+        chunks = chunks[:-1]
+    return chunks
 
 
 def _should_early_stop(test_losses: list[float], patience: int, min_delta: float) -> bool:
@@ -413,12 +426,14 @@ def _should_early_stop(test_losses: list[float], patience: int, min_delta: float
     ``patience <= 0`` disables early stopping (always ``False``). "Improvement" is measured
     against the best (lowest) test loss seen *before* the trailing ``patience`` window: if no
     epoch in that window beat the prior best by at least ``min_delta``, the run has plateaued.
-    Pure/testable; the GPU loop calls it after each epoch's test pass.
+    NaN entries (epochs skipped by ``eval_every_n_epochs``) are dropped first, so ``patience``
+    counts evaluated epochs. Pure/testable; the GPU loop calls it after each epoch's test pass.
     """
-    if patience <= 0 or len(test_losses) <= patience:
+    evaluated = [v for v in test_losses if v == v]  # drop NaN (skipped-eval epochs)
+    if patience <= 0 or len(evaluated) <= patience:
         return False
-    best_before = min(test_losses[:-patience])
-    recent_best = min(test_losses[-patience:])
+    best_before = min(evaluated[:-patience])
+    recent_best = min(evaluated[-patience:])
     return recent_best > best_before - min_delta
 
 
@@ -1064,6 +1079,7 @@ def finetune_labelfree(
         tile_flags: list[bool] | None = None,
         stack_w: torch.Tensor | None = None,
         stack_fg: torch.Tensor | None = None,
+        drop_last: bool = False,
     ):
         """Yield ``(x, y, w, fg)`` GPU tile batches covering the resident stacks.
 
@@ -1089,7 +1105,7 @@ def finetune_labelfree(
         else:
             order = list(rng.permutation(len(coords)))
         shuffled = [coords[i] for i in order]
-        for chunk in _chunk_coords(shuffled, request.batch_size):
+        for chunk in _chunk_coords(shuffled, request.batch_size, drop_last=drop_last):
             xs, ys, ws, fgs = [], [], [], []
             for combo in chunk:
                 sl = (slice(None),) + tuple(slice(st, st + roi[i]) for i, st in enumerate(combo))
@@ -1111,6 +1127,7 @@ def finetune_labelfree(
         tile_flags: list[bool] | None = None,
         stack_w: torch.Tensor | None = None,
         stack_fg: torch.Tensor | None = None,
+        drop_last: bool = False,
     ):
         """Per-epoch-resampled random crops (legacy ``patch_sampling='random'`` path).
 
@@ -1125,7 +1142,7 @@ def finetune_labelfree(
         for _ in range(n_patches):
             combo = tuple(int(rng.integers(0, max(1, d - r) + 1)) for d, r in zip(spatial, roi))
             coords.append(combo)
-        for chunk in _chunk_coords(coords, request.batch_size):
+        for chunk in _chunk_coords(coords, request.batch_size, drop_last=drop_last):
             xs, ys, fgs = [], [], []
             for combo in chunk:
                 sl = (slice(None),) + tuple(
@@ -1312,6 +1329,13 @@ def finetune_labelfree(
                     yield pair, stack_in, stack_tgt
 
     # Estimate steps/epoch for the cosine schedule (sum of tile-batches across stacks).
+    # Drop the trailing partial batch per stack ONLY when compilation is actually active, so every
+    # training batch is the same shape and torch.compile does not recompile once per stack.
+    # forward_model is the compiled wrapper only when compile succeeded (not CPU / DataParallel /
+    # a setup failure); in those eager paths keep partial batches -- they cost nothing and preserve
+    # full per-epoch tile coverage.
+    drop_partial = forward_model is not model
+
     def _estimate_steps_per_epoch() -> int:
         from bfs2.preprocessing.label_free_prediction import tile_starts
 
@@ -1322,7 +1346,11 @@ def finetune_labelfree(
         for p in staging.train_pairs:
             spatial = _load_volume(p.input_path).shape
             total += len(
-                _chunk_coords(tile_starts(tuple(spatial), tuple(roi), request.tile_overlap), request.batch_size)
+                _chunk_coords(
+                    tile_starts(tuple(spatial), tuple(roi), request.tile_overlap),
+                    request.batch_size,
+                    drop_last=drop_partial,
+                )
             )
         return max(1, total)
 
@@ -1451,7 +1479,9 @@ def finetune_labelfree(
             _tgt_spatial = tuple(stack_tgt.shape[1:])
             stack_w = _load_boundary_weight_cpu(pair, _tgt_spatial) if needs_weight else None
             stack_fg = _load_foreground_cpu(pair, _tgt_spatial) if needs_fg else None
-            for x, y, w, fg in iter_tiles(stack_in, stack_tgt, oversample_flags.get(pair.stem), stack_w, stack_fg):
+            for x, y, w, fg in iter_tiles(
+                stack_in, stack_tgt, oversample_flags.get(pair.stem), stack_w, stack_fg, drop_last=drop_partial
+            ):
                 if request.augment:
                     from bfs2.training.labelfree_augment import augment_batch
 
@@ -1530,7 +1560,12 @@ def finetune_labelfree(
                 scheduler.step()
         train_losses.append(epoch_loss / max(1, n))
 
-        if staging.test_pairs:
+        # Held-out loss every eval_every_n_epochs (always the final epoch); skipped epochs append
+        # NaN so the curve/report/early-stop stay epoch-aligned. This is the big between-epoch gap
+        # on large volumes -- tiling + forwarding the held-out stacks -- and only feeds monitoring.
+        _eval_every = max(1, getattr(request, "eval_every_n_epochs", 1))
+        _do_eval = ((epoch + 1) % _eval_every == 0) or (epoch + 1 == request.n_epochs)
+        if staging.test_pairs and _do_eval:
             model.eval()
             t_loss, t_n = 0.0, 0
             with torch.no_grad():
@@ -1546,6 +1581,8 @@ def finetune_labelfree(
                         del x, y, loss
                     del stack_in, stack_tgt
             test_losses.append(t_loss / max(1, t_n))
+        elif staging.test_pairs:
+            test_losses.append(float("nan"))  # skipped-eval epoch; keeps lists epoch-aligned
 
         if scheduler is not None and not sched_per_step:
             if request.lr_schedule == "plateau":
@@ -1560,7 +1597,7 @@ def finetune_labelfree(
             epoch + 1,
             request.n_epochs,
             train_losses[-1],
-            f" test_loss={test_losses[-1]:.5f}" if test_losses else "",
+            f" test_loss={test_losses[-1]:.5f}" if (test_losses and test_losses[-1] == test_losses[-1]) else "",
             cur_lr,
             peak_gb,
         )

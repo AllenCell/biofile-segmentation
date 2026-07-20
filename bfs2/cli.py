@@ -1247,6 +1247,7 @@ class BFS2CLI:
         torch_compile: bool = True,
         channels_last: bool = True,
         cache_normalized_stacks: bool = True,
+        eval_every_n_epochs: int = 1,
         test_split: float = 0.1,
         holdout_stems: str = "",
         include_stems: str = "",
@@ -1346,6 +1347,9 @@ class BFS2CLI:
             torch_compile: torch.compile the training forward (CUDA single-device; eager fallback).
             channels_last: Use channels_last_3d memory format for faster cuDNN 3D convs.
             cache_normalized_stacks: Cache z-scored stacks as fp16 to skip re-decode+zscore.
+            eval_every_n_epochs: Evaluate the held-out loss every N epochs (1 = every epoch; >1
+                skips intermediate epochs to reclaim the between-epoch eval gap). The final epoch
+                is always evaluated. Only affects the monitoring loss curve, not the trained model.
             msssim_weight: Weight on the (1 - SSIM) term when loss="l1_msssim" (default 0.1).
             msssim_warmup_epochs: Ramp the SSIM weight 0->target over N epochs (0 = constant).
                 Use ~1.0 to stably train a larger weight (constant large weights diverge).
@@ -1502,6 +1506,7 @@ class BFS2CLI:
             torch_compile=torch_compile,
             channels_last=channels_last,
             cache_normalized_stacks=cache_normalized_stacks,
+            eval_every_n_epochs=eval_every_n_epochs,
             test_split=test_split,
             holdout_stems=[h.strip() for h in re.split(r"[,;]", str(holdout_stems)) if h.strip()],
             include_stems=[h.strip() for h in re.split(r"[,;]", str(include_stems)) if h.strip()],
@@ -1585,6 +1590,7 @@ class BFS2CLI:
         torch_compile: bool = True,
         channels_last: bool = True,
         cache_normalized_stacks: bool = True,
+        eval_every_n_epochs: int = 1,
         test_split: float = 0.1,
         oversample_fraction: float = 0.0,
         interphase_class: str = "interphase",
@@ -1644,6 +1650,8 @@ class BFS2CLI:
                 candidate; tversky_gate selects the intensity or gold-mask target foreground.
             deep_supervision/deep_supr_num: DynUNet multi-scale training heads (sharper edges).
             torch_compile/channels_last/cache_normalized_stacks: Shared throughput options.
+            eval_every_n_epochs: Evaluate the held-out loss every N epochs (1 = every epoch; >1
+                skips intermediate epochs; the final epoch is always evaluated). Monitoring-only.
             oversample_fraction/interphase_class/class_fraction_rules/class_min_confidence/predictions_csv:
                 Shared phenotype-oversampling config applied to every candidate (see
                 `bfs train_labelfree`); class_fraction_rules is a comma/semicolon-separated string.
@@ -1747,6 +1755,7 @@ class BFS2CLI:
             torch_compile=torch_compile,
             channels_last=channels_last,
             cache_normalized_stacks=cache_normalized_stacks,
+            eval_every_n_epochs=eval_every_n_epochs,
             test_split=test_split,
             oversample_fraction=oversample_fraction,
             interphase_class=interphase_class,

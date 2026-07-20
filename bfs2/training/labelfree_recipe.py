@@ -211,6 +211,8 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
             parts += ["--early-stop-min-delta", str(request.early_stop_min_delta)]
     if request.snapshot_every_n_epochs:
         parts += ["--snapshot-every-n-epochs", str(request.snapshot_every_n_epochs)]
+    if getattr(request, "eval_every_n_epochs", 1) != 1:
+        parts += ["--eval-every-n-epochs", str(request.eval_every_n_epochs)]
 
     return " ".join(parts)
 
