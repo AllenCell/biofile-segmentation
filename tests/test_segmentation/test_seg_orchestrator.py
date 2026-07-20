@@ -250,7 +250,344 @@ class TestNucleiByCell:
             f"IoU (Nucleus 1), got labels {np.unique(result_cyto[c1_region])}"
         )
         # Nucleus 2 must NOT capture the shared cytoplasm.
-        assert not np.any(result_cyto[c1_region] == 2), "Nucleus 2 must not win the shared cytoplasm (last-writer-wins bug)"
+        assert not np.any(result_cyto[c1_region] == 2), (
+            "Nucleus 2 must not win the shared cytoplasm (last-writer-wins bug)"
+        )
+
+    def test_nuclei_by_cell_max_overlap_wins_not_last_writer(self):
+        """Regression: a nucleus straddling two cells is assigned to its MAX-overlap
+        cell, not whichever cell is iterated last.
+
+        Scenario (the real-data failure shape): nucleus 1 has 900 voxels in Cell 1
+        and a 1-voxel sliver in Cell 2. The old last-writer-wins LUT could assign the
+        nucleus to Cell 2 and then clip ``cyto == candidate``, deleting the 900-voxel
+        body and leaving a single voxel. The fix assigns it to Cell 1 (max overlap).
+        """
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        cyto_masks[0:9, :, :] = 1  # Cell 1: 900 voxels
+        cyto_masks[9, :, :] = 2  # Cell 2: 100 voxels
+
+        nuclei_masks[0:9, :, :] = 1  # 900 voxels in Cell 1
+        nuclei_masks[9, 0, 0] = 1  # 1-voxel sliver in Cell 2
+
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        # The whole nucleus is relabeled to its max-overlap cell (1), never Cell 2.
+        assert np.all(result_nuclei[nuclei_masks == 1] == 1), "Nucleus must be assigned to its max-overlap cell (1)"
+        assert not np.any(result_nuclei == 2), "Sliver overlap must not steal the nucleus (last-writer-wins bug)"
+
+    def test_nuclei_by_cell_boundary_none_loses_no_voxels(self):
+        """With boundary_mode='none' the nucleus keeps every voxel (no shaving).
+
+        The nucleus extends past its cell into background; 'none' means no boundary
+        adjustment, so all voxels survive (relabeled to the cell ID).
+        """
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        cyto_masks[0:5, :, :] = 1  # Cell 1 covers z=0-4 only
+        nuclei_masks[0:8, :, :] = 1  # Nucleus extends to z=0-7 (z=5-7 outside any cell)
+
+        n_voxels_in = int((nuclei_masks > 0).sum())
+
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        assert int((result_nuclei > 0).sum()) == n_voxels_in, "boundary_mode='none' must not drop any nucleus voxels"
+        assert np.all(result_nuclei[nuclei_masks == 1] == 1), "All nucleus voxels relabeled to Cell 1"
+        # nuclei_by_cell must not touch the cytoplasm masks.
+        assert np.array_equal(result_cyto, cyto_masks), "nuclei_by_cell must leave cyto masks unchanged"
+
+    def test_nuclei_by_cell_shave_trims_voxels_outside_cell(self):
+        """With boundary_mode='shave' nucleus voxels outside the assigned cell ARE
+        removed — clipping is opt-in via boundary_mode, not baked into the relabel."""
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        cyto_masks[0:5, :, :] = 1  # Cell 1 covers z=0-4
+        nuclei_masks[0:8, :, :] = 1  # Nucleus z=0-7; z=5-7 are outside Cell 1
+
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="shave",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        assert np.all(result_nuclei[0:5, :, :] == 1), "Voxels inside the cell are kept and relabeled to Cell 1"
+        assert not np.any(result_nuclei[5:8, :, :]), (
+            "Voxels outside the cell are shaved away under boundary_mode='shave'"
+        )
+
+    def test_nuclei_by_cell_merges_fragments_in_same_cell(self):
+        """Two nucleus fragments sharing one cell are merged into that cell's ID."""
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        cyto_masks[:, :, :] = 1  # Single cell over the whole volume
+        nuclei_masks[0:3, :, :] = 1  # Fragment 1
+        nuclei_masks[7:10, :, :] = 2  # Fragment 2
+
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        assert result_nuclei[1, 0, 0] == 1, "Fragment 1 merged into Cell 1"
+        assert result_nuclei[8, 0, 0] == 1, "Fragment 2 merged into Cell 1"
+        assert set(np.unique(result_nuclei)) == {0, 1}, "Both fragments collapse to a single cell label"
+
+    def test_nuclei_by_cell_drops_nucleus_with_no_overlapping_cell(self):
+        """A nucleus that overlaps no cell has no cell to merge into and maps to 0.
+
+        This documents failure-mode (a): such nuclei are dropped (long-standing
+        behavior of this mode), while nuclei that DO overlap a cell are preserved.
+        """
+        nuclei_masks = np.zeros((10, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((10, 10, 10), dtype=np.int32)
+
+        cyto_masks[0:5, :, :] = 1  # Cell 1 covers z=0-4
+        nuclei_masks[0:5, :, :] = 1  # Nucleus 1 inside Cell 1
+        nuclei_masks[8:10, :, :] = 2  # Nucleus 2 entirely in background (no cell)
+
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        assert np.all(result_nuclei[0:5, :, :] == 1), "Nucleus overlapping a cell is preserved"
+        assert not np.any(result_nuclei[8:10, :, :]), "Nucleus with no overlapping cell is dropped"
+
+    def test_nuclei_by_cell_ensure_sequential_compacts_labels(self):
+        """ensure_sequential=True remaps BOTH masks to a contiguous 1..N range via
+        one shared LUT, keeping matched nuclei/cyto IDs aligned."""
+        nuclei_masks = np.zeros((4, 4, 9), dtype=np.int32)
+        cyto_masks = np.zeros((4, 4, 9), dtype=np.int32)
+        # Two cells with non-contiguous IDs (5 and 9), one nucleus in each; x=8 is
+        # background so 0 stays present in the output.
+        cyto_masks[:, :, 0:4] = 5
+        cyto_masks[:, :, 4:8] = 9
+        nuclei_masks[:, :, 0:4] = 1
+        nuclei_masks[:, :, 4:8] = 2
+
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=True,
+            use_gpu=False,
+        )
+
+        assert set(np.unique(result_cyto).tolist()) == {0, 1, 2}, "cyto compacted to sequential 1..N"
+        assert set(np.unique(result_nuclei).tolist()) == {0, 1, 2}, "nuclei compacted to sequential 1..N"
+        # The shared relabel keeps nuclei and their cell aligned.
+        fg = result_nuclei > 0
+        assert np.all(result_nuclei[fg] == result_cyto[fg]), "nuclei stay aligned with their cell after compaction"
+
+    def test_nuclei_by_cell_wide_cell_id_not_truncated(self):
+        """A cell ID larger than the nuclei dtype's range must not wrap in the LUT.
+
+        nuclei_masks is uint8 (max 255) but the cell ID is 300; the LUT must be
+        sized to both masks or 300 would wrap to 44 (300 % 256).
+        """
+        nuclei_masks = np.ones((2, 2, 4), dtype=np.uint8)
+        cyto_masks = np.full((2, 2, 4), 300, dtype=np.int32)
+
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert int(result_nuclei.max()) == 300, "cell ID 300 must survive, not wrap to 44"
+
+    def test_nuclei_by_cell_expand_wide_cell_id_not_truncated(self):
+        """Same dtype-overflow guard for the expand mode's LUT."""
+        nuclei_masks = np.ones((2, 2, 4), dtype=np.uint8)
+        cyto_masks = np.full((2, 2, 4), 300, dtype=np.int32)
+
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert int(result_nuclei.max()) == 300, "cell ID 300 must survive under expand, not wrap to 44"
+
+
+def _volume_with_nucleus_spilling_into_neighbor_cell():
+    """Build (nuclei, cyto, blob_slice): nucleus 1 fills Cell 1 and spills a blob
+    into the interior of neighbor Cell 2, which is otherwise owned by nucleus 2.
+
+    Geometry (8x8x8):
+      - Cell 1: z[0:4]   Cell 2: z[4:8]  (two slabs, no background)
+      - Nucleus 1: all of z[0:4] (256 voxels in Cell 1) PLUS a blob at
+        z[5:7], y[2:6], x[2:6] (32 voxels) interior to Cell 2 — every 6-neighbour
+        of every blob voxel has cyto == 2.
+      - Nucleus 2: the rest of z[4:8] (224 voxels), so Cell 2's dominant nucleus
+        is 2 (and in cell_by_nuclei Cell 2 is matched to nucleus 2, not 1).
+
+    Nucleus 1's primary (max-overlap) cell is Cell 1 (256 > 32), and the blob is
+    "outside" Cell 1 (it sits in Cell 2) — the case boundary_mode must handle.
+    """
+    nuc = np.zeros((8, 8, 8), dtype=np.int32)
+    cyto = np.zeros((8, 8, 8), dtype=np.int32)
+    cyto[0:4, :, :] = 1
+    cyto[4:8, :, :] = 2
+    nuc[0:4, :, :] = 1
+    nuc[4:8, :, :] = 2
+    blob = (slice(5, 7), slice(2, 6), slice(2, 6))
+    nuc[blob] = 1
+    return nuc, cyto, blob
+
+
+@pytest.mark.unit
+class TestHarmonizeBoundaryModes:
+    """boundary_mode (shave/reassign) across all three relabel modes.
+
+    Complements TestNucleiByCell (which covers boundary_mode='none' and the
+    nuclei_by_cell shave path) so the full relabel x boundary matrix is locked in.
+    """
+
+    def test_cell_by_nuclei_shave_removes_spill(self):
+        """cell_by_nuclei + shave: nucleus voxels outside their cell are removed."""
+        nuc, cyto, blob = _volume_with_nucleus_spilling_into_neighbor_cell()
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="cell_by_nuclei",
+            boundary_mode="shave",
+            keep_unmatched=True,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert not np.any(result_nuclei[blob]), "spill into neighbor cell is shaved away"
+        assert np.all(result_nuclei[0:4, :, :] == 1), "in-cell nucleus body is kept"
+
+    def test_cell_by_nuclei_reassign_donates_spill_to_neighbor(self):
+        """cell_by_nuclei + reassign: spill voxels go to the neighbor cell, not removed."""
+        nuc, cyto, blob = _volume_with_nucleus_spilling_into_neighbor_cell()
+        none_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="cell_by_nuclei",
+            boundary_mode="none",
+            keep_unmatched=True,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="cell_by_nuclei",
+            boundary_mode="reassign",
+            keep_unmatched=True,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert np.all(result_nuclei[blob] == 2), "spill voxels donated to neighbor Cell 2"
+        assert int((result_nuclei > 0).sum()) == int((none_nuclei > 0).sum()), "reassign preserves voxel count"
+
+    def test_nuclei_by_cell_reassign_donates_spill_to_neighbor(self):
+        """nuclei_by_cell + reassign: body -> primary cell, spill -> neighbor cell."""
+        nuc, cyto, blob = _volume_with_nucleus_spilling_into_neighbor_cell()
+        result_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="nuclei_by_cell",
+            boundary_mode="reassign",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert np.all(result_nuclei[0:4, :, :] == 1), "body assigned to primary Cell 1"
+        assert np.all(result_nuclei[blob] == 2), "spill donated to neighbor Cell 2"
+        assert int((result_nuclei > 0).sum()) == 512, "reassign loses no voxels (whole volume retained)"
+
+    def test_nuclei_by_cell_expand_shave_is_noop(self):
+        """nuclei_by_cell_expand + shave: a no-op — expand already contains the nucleus."""
+        nuc, cyto, blob = _volume_with_nucleus_spilling_into_neighbor_cell()
+        none_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        shave_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="shave",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert np.array_equal(shave_nuclei, none_nuclei), "shave is a no-op after expand (no outside voxels)"
+        assert np.all(shave_nuclei[blob] == 1), "spill voxels retained, labeled as primary Cell 1"
+
+    def test_nuclei_by_cell_expand_reassign_is_noop(self):
+        """nuclei_by_cell_expand + reassign: a no-op — expand already contains the nucleus."""
+        nuc, cyto, _blob = _volume_with_nucleus_spilling_into_neighbor_cell()
+        none_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        reassign_nuclei, _ = harmonize_nuclei_cell_masks_fast(
+            nuc.copy(),
+            cyto.copy(),
+            relabel_mode="nuclei_by_cell_expand",
+            boundary_mode="reassign",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+        assert np.array_equal(reassign_nuclei, none_nuclei), "reassign is a no-op after expand"
 
 
 # ---------------------------------------------------------------------------
