@@ -32,6 +32,13 @@ ARG DEBIAN_FRONTEND=noninteractive
 # (docker-compose volume or Beaker DataMount — see docs/docker-beaker.md).
 ARG MODELS_SRC=install/.empty-models
 
+# Whether to bake cellpose's built-in models (cpsam, cpsam_v2, cpdino,
+# cpdino-vitb) into the image so segmentation works offline with no first-run
+# HuggingFace download. Adds several GB to the image; pass
+#   docker build --build-arg CACHE_CELLPOSE_MODELS=0 .
+# for slim CI images that download/mount models at runtime instead.
+ARG CACHE_CELLPOSE_MODELS=1
+
 # System dependencies for building native extensions
 RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
@@ -56,6 +63,7 @@ WORKDIR /app
 COPY pyproject.toml .
 COPY bfs2/ bfs2/
 COPY install/ install/
+COPY scripts/cache_cellpose_models.py scripts/cache_cellpose_models.py
 
 # Optional: bake models into the image when MODELS_SRC points at a real bundle.
 # The default sentinel (install/.empty-models) keeps the slim image tiny.
@@ -89,6 +97,16 @@ RUN uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --no-cache --python /app/.venv/bin/python fsspec[s3] s3fs boto3 && \
     /app/.venv/bin/python -m compileall -q bfs2/ && \
     /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')"
+
+# Bake cellpose's built-in models into the bundle so the runtime image segments
+# offline. Writes into the models tree the runtime stage COPYs; runtime sets
+# CELLPOSE_LOCAL_MODELS_PATH to this dir. Gated by CACHE_CELLPOSE_MODELS so slim
+# images can skip the multi-GB download.
+ARG CACHE_CELLPOSE_MODELS
+RUN if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
+        /app/.venv/bin/python scripts/cache_cellpose_models.py \
+            --cache-dir /app/models/cellpose_cache --no-gpu; \
+    fi
 
 # Create Cellpose 3 environment for denoising (separate venv because CP3 and
 # CP4 are incompatible — different Python API, different dependency pins).
@@ -235,6 +253,11 @@ ENV BFS2_DEFAULT_OUTPUT="/results"
 # Root for bundled Cellpose/label-free/classification models. Runtime code
 # (and Beaker specs) can override with a volume mount + BFS2_MODELS_DIR env.
 ENV BFS2_MODELS_DIR="/app/models"
+
+# Where cellpose looks for its built-in model weights. Matches the cache dir the
+# builder baked the models into (CACHE_CELLPOSE_MODELS) so segmentation runs
+# offline; override at runtime to point at a mounted cache.
+ENV CELLPOSE_LOCAL_MODELS_PATH="/app/models/cellpose_cache"
 
 # Create standard mount points
 RUN mkdir -p /data /config /results /input

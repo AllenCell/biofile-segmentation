@@ -45,6 +45,9 @@ Thumbs.db
 .claude/
 .github/
 scripts/
+# ...except the cellpose model-cache helper, which the image build runs to bake
+# the built-in models (see Dockerfile CACHE_CELLPOSE_MODELS).
+!scripts/cache_cellpose_models.py
 *.bat
 *.ps1
 *.spec

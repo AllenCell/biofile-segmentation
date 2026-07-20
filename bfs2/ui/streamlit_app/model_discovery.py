@@ -35,6 +35,44 @@ BUILTIN_DEFAULTS: dict[Role, str] = {
     "cell": "cpsam",
 }
 
+#: Fallback for :func:`builtin_cellpose_model_names` when cellpose isn't
+#: importable (CI ships no cellpose). Mirrors ``cellpose.models.MODEL_NAMES``
+#: for the pinned 4.2.1.1 release.
+_BUILTIN_MODEL_NAMES_FALLBACK: tuple[str, ...] = ("cpsam_v2", "cpdino", "cpdino-vitb", "cpsam")
+
+
+def builtin_cellpose_model_names() -> list[str]:
+    """Return cellpose's built-in ``MODEL_NAMES``, with a pinned fallback.
+
+    Imports lazily from ``cellpose.models`` so this module stays importable in
+    environments without cellpose (CI). Any import/attribute failure falls back
+    to the names shipped with the pinned cellpose release.
+    """
+    try:
+        from cellpose.models import MODEL_NAMES  # pragma: no cover - cellpose absent in CI
+
+        return list(MODEL_NAMES)  # pragma: no cover - cellpose absent in CI
+    except Exception:
+        return list(_BUILTIN_MODEL_NAMES_FALLBACK)
+
+
+def add_builtin_model_options(
+    options: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Insert one selectbox option per built-in cellpose model.
+
+    ``options`` is the output of :func:`list_cellpose_models` — its first entry
+    is the ``("(built-in {role}: cpsam)", "")`` default sentinel, followed by
+    any bundled custom models. The built-in name options are inserted right
+    after the sentinel (so the empty-string default stays first and bundled
+    models keep trailing). Each option's stored value is the bare model name so
+    the orchestrator passes it through as ``model_type=`` (see
+    ``_resolve_model_path``).
+    """
+    builtin_options = [(f"built-in: {name}", name) for name in builtin_cellpose_model_names()]
+    return [options[0], *builtin_options, *options[1:]] if options else builtin_options
+
+
 #: Sentinel option value shown when the user hasn't picked a variant (and used
 #: by flat-layout fallback so the selectbox always has a consistent value).
 FLAT_VARIANT = ""

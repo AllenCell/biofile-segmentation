@@ -8,7 +8,10 @@ import pytest
 
 from bfs2.classification.model_paths import _resolve_root, resolve_classification_model
 from bfs2.ui.streamlit_app.model_discovery import (
+    _BUILTIN_MODEL_NAMES_FALLBACK,
     _resolve_models_root,
+    add_builtin_model_options,
+    builtin_cellpose_model_names,
     discover_cellpose_variants,
     ensure_option_for_value,
     list_cellpose_models,
@@ -669,6 +672,109 @@ def test_discover_cellpose_variants_cache_hit(tmp_path: Path) -> None:
     discover_cellpose_variants.clear()
     fresh = discover_cellpose_variants(str(tmp_path))
     assert fresh == ["variant_a", "variant_b"]
+
+
+# ---------------------------------------------------------------------------
+# Built-in cellpose model options
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_builtin_cellpose_model_names_uses_cellpose_when_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When cellpose imports, the helper returns its MODEL_NAMES verbatim."""
+    import sys
+    import types
+
+    fake = types.ModuleType("cellpose.models")
+    fake.MODEL_NAMES = ["model_x", "model_y"]
+    monkeypatch.setitem(sys.modules, "cellpose", types.ModuleType("cellpose"))
+    monkeypatch.setitem(sys.modules, "cellpose.models", fake)
+
+    assert builtin_cellpose_model_names() == ["model_x", "model_y"]
+
+
+@pytest.mark.unit
+def test_builtin_cellpose_model_names_falls_back_when_import_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When cellpose is absent (CI), the pinned fallback list is returned."""
+    import builtins
+    import sys
+
+    monkeypatch.delitem(sys.modules, "cellpose", raising=False)
+    monkeypatch.delitem(sys.modules, "cellpose.models", raising=False)
+
+    real_import = builtins.__import__
+
+    def _block_cellpose(name: str, *args: object, **kwargs: object) -> object:
+        if name == "cellpose.models" or name == "cellpose":
+            raise ImportError("cellpose not installed")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _block_cellpose)
+
+    assert builtin_cellpose_model_names() == list(_BUILTIN_MODEL_NAMES_FALLBACK)
+
+
+@pytest.mark.unit
+def test_builtin_model_names_fallback_matches_cellpose_4211() -> None:
+    """Fallback list mirrors cellpose 4.2.1.1's MODEL_NAMES exactly."""
+    assert _BUILTIN_MODEL_NAMES_FALLBACK == ("cpsam_v2", "cpdino", "cpdino-vitb", "cpsam")
+
+
+@pytest.mark.unit
+def test_add_builtin_model_options_inserts_after_sentinel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Built-in options land right after the "" sentinel, before bundled models."""
+    monkeypatch.setattr(
+        "bfs2.ui.streamlit_app.model_discovery.builtin_cellpose_model_names",
+        lambda: ["cpsam", "cpdino"],
+    )
+    discovered = [("(built-in nuclei: cpsam)", ""), ("nuclei: my_model", "/abs/my_model")]
+
+    result = add_builtin_model_options(discovered)
+
+    assert result == [
+        ("(built-in nuclei: cpsam)", ""),
+        ("built-in: cpsam", "cpsam"),
+        ("built-in: cpdino", "cpdino"),
+        ("nuclei: my_model", "/abs/my_model"),
+    ]
+
+
+@pytest.mark.unit
+def test_add_builtin_model_options_values_are_bare_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each built-in option stores the bare model name (so the orchestrator uses model_type=)."""
+    monkeypatch.setattr(
+        "bfs2.ui.streamlit_app.model_discovery.builtin_cellpose_model_names",
+        lambda: ["cpdino-vitb"],
+    )
+    result = add_builtin_model_options([("(built-in cell: cpsam)", "")])
+
+    assert ("built-in: cpdino-vitb", "cpdino-vitb") in result
+    # The "" sentinel stays first so an empty CSV value keeps meaning the default.
+    assert result[0] == ("(built-in cell: cpsam)", "")
+
+
+@pytest.mark.unit
+def test_add_builtin_model_options_keeps_builtin_value_out_of_custom_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A built-in name selected as the current value does not become a 'custom:' row."""
+    monkeypatch.setattr(
+        "bfs2.ui.streamlit_app.model_discovery.builtin_cellpose_model_names",
+        lambda: ["cpdino"],
+    )
+    options = add_builtin_model_options([("(built-in nuclei: cpsam)", "")])
+
+    result = ensure_option_for_value(options, "cpdino")
+
+    assert result == options  # "cpdino" already present, no custom append
 
 
 @pytest.mark.unit
