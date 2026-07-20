@@ -12,27 +12,28 @@ from typing import Any
 
 import pandas as pd
 
+from bfs2.utils.path_utils import scene_stem
+
 _TRUTHY_STRINGS = frozenset(("true", "1", "yes", "t", "y"))
 
 
 def _path_stem(path_str: Any) -> str:
-    """Cross-platform file stem extraction matching preprocessing's folder naming.
+    """Scene-folder stem for a file-list ``path``, matching the extractor exactly.
 
-    The filelist may come from Windows (UNC paths like
-    ``\\\\allen\\programs\\...\\file.czi``) but be loaded on Linux/WSL,
-    where ``pathlib.Path`` treats backslashes as part of the filename.
-    Normalize both separators before stripping directories + extension.
+    Delegates to :func:`bfs2.utils.path_utils.scene_stem`, the single source of
+    truth shared with the preprocessing namer so "name the folder" and "predict
+    the folder" can never drift.
 
-    Double extensions need the OME infix stripped too: ``Path.stem`` of
-    ``X.ome.zarr`` / ``X.ome.tif`` is ``X.ome`` (only the last suffix is
-    removed), but preprocessing names scene folders ``{stem}_S{n}`` with the
-    OME infix stripped (``raw_extraction`` uses ``get_path_stem(...).replace(
-    ".ome", "")``). Without this, OME-Zarr/OME-TIFF rows produce keys like
-    ``X.ome_S0`` that never match the actual ``X_S0`` scene folders, so every
-    selected row is dropped and segmentation/tracking/features refuse to run.
+    The scene-folder convention keeps the OME infix for LOCAL inputs:
+    ``fused.ome.zarr`` extracts to ``fused.ome_S0`` (``Path.stem`` removes only
+    the final ``.zarr``/``.tif`` suffix). URL inputs strip ``.ome`` to match the
+    URL branch of ``raw_extraction.extract_scenes_to_tiff``. An earlier version
+    stripped ``.ome`` unconditionally here, so local OME-Zarr/OME-TIFF rows
+    produced keys like ``fused_S0`` that never matched the actual
+    ``fused.ome_S0`` folders — every selected row was dropped and
+    segmentation/tracking/features refused to run.
     """
-    stem = Path(str(path_str).replace("\\", "/")).stem
-    return stem.replace(".ome", "")
+    return scene_stem(path_str)
 
 
 def coerce_bool_series(series: pd.Series) -> pd.Series:
@@ -66,7 +67,9 @@ def get_selected_scene_keys(dataset_df: pd.DataFrame | None) -> set[str] | None:
 
     The folder convention used across preprocessing/segmentation/tracking/
     features is ``{file_stem}_S{scene_index}`` — for example
-    ``"3500007355_20250509_20X_Timelapse_S8"``. Both ``path`` and
+    ``"3500007355_20250509_20X_Timelapse_S8"``, or ``"fused.ome_S0"`` for a
+    local OME-Zarr (the ``.ome`` infix is retained for local inputs; see
+    :func:`bfs2.utils.path_utils.scene_stem`). Both ``path`` and
     ``scene_index`` are required to disambiguate single-scene-per-file
     datasets (varied path, same scene_index) from multi-scene-per-file
     datasets (same path, varied scene_index).

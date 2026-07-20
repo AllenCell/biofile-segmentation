@@ -51,25 +51,32 @@ class TestCoerceInputPath:
 class TestSceneFileStem:
     """_scene_file_stem matches the preprocessing scene-dir naming."""
 
-    def test_ome_zarr_strips_double_extension(self):
-        """OME-Zarr stem must match extraction's `{stem}_S{n}` dir (no `.ome`)."""
+    def test_ome_zarr_url_strips_double_extension(self):
+        """URL OME-Zarr stem strips `.ome` to match extraction's URL branch."""
         from bfs2.cli import _scene_file_stem
 
         url = "https://allencell.s3.amazonaws.com/aics/3500006256_19_raw_converted.ome.zarr"
-        # Path(url).stem would leave 'foo.ome' and never match 'foo_S0'.
         assert _scene_file_stem(url) == "3500006256_19_raw_converted"
 
-    def test_matches_raw_extraction_stem(self):
-        """Stem must equal raw_extraction's scene-dir derivation exactly."""
+    def test_local_ome_zarr_keeps_infix(self):
+        """LOCAL OME-Zarr keeps `.ome` — extraction names the folder `foo.ome_S0`."""
         from bfs2.cli import _scene_file_stem
-        from bfs2.preprocessing.raw_extraction import get_path_stem
+
+        # `Path("/data/foo.ome.zarr").stem` == "foo.ome" and the extractor keeps
+        # it for local inputs; stripping here would miss the `foo.ome_S0` folder.
+        assert _scene_file_stem("/data/foo.ome.zarr") == "foo.ome"
+
+    def test_matches_scene_stem_namer(self):
+        """Stem must equal the shared scene_stem namer exactly."""
+        from bfs2.cli import _scene_file_stem
+        from bfs2.utils.path_utils import scene_stem
 
         for p in (
             "/data/foo.ome.zarr",
             "/data/bar.nd2",
             "s3://b/baz.ome.zarr",
         ):
-            assert _scene_file_stem(p) == get_path_stem(p).replace(".ome", "")
+            assert _scene_file_stem(p) == scene_stem(p)
 
     def test_cli_version(self, capsys):
         """Test version command output."""

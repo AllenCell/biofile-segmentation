@@ -185,6 +185,23 @@ label-free = [
     "monai>=1.3",
 ]
 
+# CPDINO segmentation backbone (Cellpose `cpdino` / `cpdino-vitb` models).
+# Meta's dinov3 supplies the backbone CODE — the checkpoint downloads at runtime
+# like cpsam. dinov3 is a VCS/archive source, NOT a published PyPI wheel, so pip
+# rejects a direct URL in `[project.dependencies]`; it lives here and installs
+# only via `pip install .[cpdino]` from a source tree or the standalone
+# installer's dedicated post-resolve step (install/bfs2_installer.py:
+# _install_cpdino_backbone), which uses the archive URL so a box without git on
+# PATH can still install it. Kept OUT of `all` for the same reason (git needed).
+#
+# Pinned to a reviewed commit (dinov3 has no tagged releases) so installs are
+# reproducible and a force-push to upstream `main` can't silently change the
+# backbone. Bump this SHA and DINOV3_ARCHIVE_URL in install/bfs2_installer.py
+# together when advancing the revision.
+cpdino = [
+    "dinov3 @ git+https://github.com/facebookresearch/dinov3@346f38fee679c56a6888f91c51670fae61d364e0",
+]
+
 # TensorRT optimization stack (~1.5-2x faster Cellpose inference; also powers
 # the label-free TRT backend). NOT optional in practice — the installer ALWAYS
 # installs this stack on GPU installs via a dedicated post-resolve step

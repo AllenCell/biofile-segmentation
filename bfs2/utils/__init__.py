@@ -78,6 +78,7 @@ _LAZY_IMPORTS = {
     "is_url_path": (".path_utils", "is_url_path"),
     "join_paths": (".path_utils", "join_paths"),
     "get_path_stem": (".path_utils", "get_path_stem"),
+    "scene_stem": (".path_utils", "scene_stem"),
     "get_path_name": (".path_utils", "get_path_name"),
     "get_path_parent": (".path_utils", "get_path_parent"),
     "sanitize_filename": (".path_utils", "sanitize_filename"),

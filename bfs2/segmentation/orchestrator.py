@@ -212,6 +212,51 @@ def _model_or_builtin(model: str, channel_label: str) -> str:
     return "cpsam"
 
 
+# Built-in Cellpose models whose backbone code lives in Meta's ``dinov3`` package.
+# ``cpdino`` and ``cpdino-vitb`` both match this prefix.
+_DINO_MODEL_PREFIX = "cpdino"
+
+
+class ModelDependencyError(RuntimeError):
+    """An explicitly selected built-in model's runtime dependency is missing.
+
+    Raised instead of letting Cellpose silently substitute a different model
+    (e.g. ``cpsam_v2`` for ``cpdino`` when ``dinov3`` is absent), which would
+    mislabel the run and corrupt model comparisons.
+    """
+
+
+def _assert_builtin_model_available(role: str, model_name: str, is_custom: bool) -> None:
+    """Fail fast when an explicitly selected built-in ``cpdino*`` model can't load.
+
+    When ``pretrained_model="cpdino"`` is requested but Meta's ``dinov3`` package
+    (which supplies the DINO backbone code) is not importable, Cellpose logs a
+    warning and silently downloads/runs ``cpsam_v2`` in its place. The run is
+    then recorded as cpdino but actually executed a different model — worse than
+    a crash because it produces plausible-but-wrong metrics. Raise before any
+    compute or long I/O so the mismatch surfaces immediately.
+
+    Only fires for BUILT-IN ``cpdino*`` selections (``is_custom=False``). An
+    empty model resolves to ``cpsam`` upstream, so there is no "auto" path that
+    lands on cpdino — reaching here with a cpdino name means it was explicitly
+    selected. Custom weights paths are left to Cellpose's own file-not-found
+    handling.
+    """
+    name = str(model_name).strip().lower()
+    if is_custom or not name.startswith(_DINO_MODEL_PREFIX):
+        return
+    import importlib.util
+
+    if importlib.util.find_spec("dinov3") is None:
+        raise ModelDependencyError(
+            f"Selected built-in {role} model '{model_name}' requires Meta's "
+            f"'dinov3' package, which is not installed. Cellpose would silently "
+            f"fall back to 'cpsam_v2' and mislabel the run. Install it with:\n"
+            f'    pip install "https://github.com/facebookresearch/dinov3/archive/refs/heads/main.zip"\n'
+            f"or select a different model (e.g. cpsam, cpsam_v2)."
+        )
+
+
 def _extract_model_name(model_path_or_type: str) -> str:
     """Extract model name for TRT engine cache key.
 
@@ -2743,6 +2788,7 @@ def run_segmentation(
     if run_nuclei and nuclei_cp_model is None and model_cache is None:
         log_step("Loading Cellpose models", debug_mode)
         nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model)
+        _assert_builtin_model_available("nuclei", nuclei_model, nuclei_is_custom)
         nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, project_root)
         logger.info(f"Loading {_format_model_source('nuclei', nuclei_model)}")
         logger.info(f"Using GPU: {gpu}, device: {cp_device}")
@@ -2776,6 +2822,7 @@ def run_segmentation(
 
     if run_cyto and cyto_cp_model is None and model_cache is None:
         cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model)
+        _assert_builtin_model_available("cell", cyto_model, cyto_is_custom)
         cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, project_root)
         logger.info(f"Loading {_format_model_source('cell', cyto_model)}")
         with PerformanceTimer(f"Loading cytoplasm model ({cyto_resolved})", debug_mode):
@@ -4540,6 +4587,7 @@ def run_segmentation_batch(
         nuclei_model_pool: dict[int, Queue] = {}
         if run_nuclei:
             nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model)
+            _assert_builtin_model_available("nuclei", nuclei_model, nuclei_is_custom)
             _trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, project_root)
 
             logger.info(
@@ -4584,6 +4632,7 @@ def run_segmentation_batch(
         cyto_model_pool: dict[int, Queue] = {}
         if run_cyto:
             cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model)
+            _assert_builtin_model_available("cell", cyto_model, cyto_is_custom)
             _trt_cache_cyto = _trt_cache_for(cyto_resolved, cyto_is_custom, project_root)
 
             logger.info(
@@ -5492,6 +5541,10 @@ def preload_segmentation_models(
 
     nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model) if run_nuclei else ("", False)
     cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model) if run_cyto else ("", False)
+    if run_nuclei:
+        _assert_builtin_model_available("nuclei", nuclei_model, nuclei_is_custom)
+    if run_cyto:
+        _assert_builtin_model_available("cell", cyto_model, cyto_is_custom)
     nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, Path.cwd())
     cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, Path.cwd())
 
