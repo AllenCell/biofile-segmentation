@@ -533,7 +533,6 @@ DEFAULT_PARAMS = [
         "Stage": "denoise",
         "Description": "Custom input path (used when input_source=custom)",
     },
-    {"Parameter": "denoise_black_offset", "Value": "100", "Stage": "denoise", "Description": "Black offset value"},
     {
         "Parameter": "denoise_compression",
         "Value": "zstd",

@@ -911,7 +911,6 @@ def build_denoise_command(
         - gpu_workers: max parallel GPU workers
         - io_workers: file I/O workers
         - denoise_channels: channel specification
-        - denoise_black_offset: black reference offset (constant mode)
         - denoise_eval_mode: "slice" or "3d"
         - denoise_save_raw: save raw image data
         - tp_range: timepoint range string
@@ -946,7 +945,6 @@ def build_denoise_command(
     channels_spec = str(params.get("denoise_channels", "0")).strip()
     max_workers = int(params.get("gpu_workers", 2))
     file_workers = int(params.get("io_workers", 2))
-    black_offset = int(params.get("denoise_black_offset", 100))
     eval_mode = str(params.get("denoise_eval_mode", "3d")).lower()
     # NOTE: denoise_save_raw is NOT used here - only for Raw Extraction
     tp_range = parse_timepoint_range(params.get("tp_range", ""))
@@ -974,8 +972,6 @@ def build_denoise_command(
         str(max_workers),
         "--file_workers",
         str(file_workers),
-        "--black_offset",
-        str(black_offset),
         "--eval_mode",
         eval_mode,
         "--denoise_model",

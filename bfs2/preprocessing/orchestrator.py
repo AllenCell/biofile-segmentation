@@ -1568,6 +1568,20 @@ def _process_single_stage(
 
             za_folder = get_output_folder_name_with_crop(output_base, file_params)
             za_output = output_dir / za_folder
+
+            # Orchestrator-level skip check (mirrors save_raw/black_reference): if every
+            # expected per-scene output already exists, skip the whole stage — including
+            # the gain-fit prepass — instead of relying solely on the inner function's
+            # check (which false-misses when the channel filter or naming diverges).
+            skip_zatt = str(file_params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
+            if skip_zatt:
+                zatt_skip_params = dict(file_params)
+                zatt_channels_param = file_params.get("zatt_channels", "")
+                if zatt_channels_param and str(zatt_channels_param).lower() != "all":
+                    zatt_skip_params["channels_to_process"] = str(zatt_channels_param)
+                if _evaluate_scene_skip("z_attenuation", za_output, file_stem, scenes, zatt_skip_params, logger):
+                    return {"success": True, "stage": stage}
+
             za_output.mkdir(parents=True, exist_ok=True)
 
             # Filter to only requested scenes to avoid processing stale folders

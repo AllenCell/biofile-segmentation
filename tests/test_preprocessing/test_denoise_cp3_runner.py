@@ -413,7 +413,6 @@ def test_threaded_denoiser_lazy_loads_tiff_from_input_path(tmp_path, monkeypatch
             task=task,
             mode="constant",
             eval_mode="3d",
-            black_offset=0,
         )
         assert result == 1
     finally:

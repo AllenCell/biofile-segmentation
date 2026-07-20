@@ -15,7 +15,6 @@ denoise_norm,percentile,denoise,Normalization: none|minmax|percentile
 denoise_p_low,1.0,denoise,Lower percentile
 denoise_p_high,99.0,denoise,Upper percentile
 denoise_channels,"0,1",denoise,"Channels to denoise (0 or 0,1 or all)"
-denoise_black_offset,100,denoise,Black reference pixel offset
 denoise_eval_mode,3d,denoise,Evaluation mode: slice|3d
 const_raw_max,2000,denoise,Raw max (constant mode)
 const_p99,8000,denoise,99th percentile (constant mode)

@@ -405,6 +405,51 @@ def test_process_single_stage_z_attenuation_honors_input_source_override(tmp_pat
 
 
 @pytest.mark.unit
+def test_process_single_stage_z_attenuation_skips_when_outputs_exist(tmp_path, monkeypatch):
+    """Regression: the zatt stage must skip the whole step — including the gain-fit
+    prepass — when every per-scene output already exists, mirroring the
+    save_raw/black_reference orchestrator-level early-skip. Previously zatt had no
+    such gate and re-ran the compute on every retry.
+    """
+    import pandas as pd
+
+    from bfs2.preprocessing import orchestrator
+
+    raw = tmp_path / "sample.nd2"
+    raw.touch()
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    _seed_scene(out_dir / "BROffsetCorrected", "sample")
+    # A complete zatt output already on disk -> the stage must skip entirely.
+    _seed_scene(out_dir / "BROffsetCorrected_AttenuationCorrected", "sample")
+
+    def _fail_runner(**kwargs):
+        raise AssertionError("z_attenuation runner must NOT run when outputs already exist")
+
+    monkeypatch.setattr(orchestrator, "_run_z_attenuation_or_passthrough", _fail_runner)
+
+    row = pd.Series({"path": str(raw)})
+    result = orchestrator._process_single_stage(
+        row=row,
+        path_col="path",
+        output_dir=out_dir.resolve(),
+        params={"zatt_skip_if_exists": "True"},
+        stage="z_attenuation",
+        black_reference=True,
+        black_reference_mode="image",
+        black_reference_offset=0,
+        black_reference_path=None,
+        z_attenuation=True,
+        z_attenuation_model="exp",
+        denoise=False,
+        denoise_model="denoise_cyto3",
+    )
+
+    assert result == {"success": True, "stage": "z_attenuation"}
+
+
+@pytest.mark.unit
 def test_process_single_stage_z_attenuation_falls_back_when_override_missing(tmp_path, monkeypatch, caplog):
     """If zatt_input_source points at a non-existent folder, fall back to auto and warn."""
     import pandas as pd

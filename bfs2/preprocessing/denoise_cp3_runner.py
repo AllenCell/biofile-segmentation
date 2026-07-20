@@ -974,7 +974,6 @@ class ThreadedDenoiser:
         eval_mode: str,
         p_low: float = 1.0,
         p_high: float = 99.0,
-        black_offset: int = 0,
     ) -> int:
         """Process a single denoising task.
 
@@ -1020,11 +1019,9 @@ class ThreadedDenoiser:
                 use_out_min, use_out_max = None, None
                 pre_normalized = False
             else:
-                # Constant mode: apply the black-offset correction in place so
-                # we don't allocate a second full-volume buffer (vol_corr).
-                if black_offset > 0:
-                    vol -= float(black_offset)
-                    np.clip(vol, 0, None, out=vol)
+                # Constant mode: fixed raw_max scaling to [0, 1]. No black-offset
+                # subtraction here — offset correction belongs solely to the
+                # black-reference step; denoise consumes that step's output.
                 rescaled_f32, scale = self._rescale_input_constant(vol, float(ch_raw_max))
                 use_out_min, use_out_max = ch_out_min, ch_out_max
                 pre_normalized = True
@@ -1101,7 +1098,6 @@ class ThreadedDenoiser:
         eval_mode: str,
         p_low: float,
         p_high: float,
-        black_offset: int,
         semaphore: Semaphore,
     ) -> int:
         """Process a single task and release semaphore when done (success or failure).
@@ -1110,7 +1106,7 @@ class ThreadedDenoiser:
         can be in-flight at once, preventing memory exhaustion.
         """
         try:
-            return self.process_task(task, mode, eval_mode, p_low, p_high, black_offset)
+            return self.process_task(task, mode, eval_mode, p_low, p_high)
         finally:
             # Always release the semaphore to allow next task to start
             semaphore.release()
@@ -1124,7 +1120,6 @@ class ThreadedDenoiser:
         eval_mode: str,
         p_low: float = 1.0,
         p_high: float = 99.0,
-        black_offset: int = 0,
     ) -> int:
         """Process denoising tasks with bounded parallel dispatch.
 
@@ -1160,7 +1155,6 @@ class ThreadedDenoiser:
                 eval_mode,
                 p_low,
                 p_high,
-                black_offset,
                 semaphore,
             )
             futures.append(future)
@@ -1316,7 +1310,6 @@ def main():
     ap.add_argument("--p_low", type=float, default=1.0)
     ap.add_argument("--p_high", type=float, default=99.0)
     # legacy constant parameters (deprecated, use per-channel)
-    ap.add_argument("--black_offset", type=int, default=0)
     ap.add_argument("--raw_max", type=int, default=2000)
     ap.add_argument("--p99", type=int, default=8000)
     ap.add_argument("--out_min", type=float, default=0.0)
@@ -2200,7 +2193,6 @@ def main():
                                 args.eval_mode,
                                 args.p_low,
                                 args.p_high,
-                                args.black_offset,
                                 inflight_sem,
                             )
                             all_futures.append((fut, scene_key, ch, t_idx))
@@ -2387,14 +2379,10 @@ def main():
                         # For dynamic mode, output conversion uses image statistics
                         use_out_min, use_out_max = None, None
                     else:
-                        # Constant: fixed raw_max scaling to [0, 1]
-                        # Apply black offset correction if specified (legacy, usually 0)
-                        if args.black_offset > 0:
-                            vol_corr = vol - float(args.black_offset)
-                            vol_corr[vol_corr < 0] = 0
-                        else:
-                            vol_corr = vol
-                        rescaled_f32, scale = rescale_input_constant(vol_corr, float(ch_raw_max))
+                        # Constant: fixed raw_max scaling to [0, 1]. No black-offset
+                        # subtraction — offset correction belongs solely to the
+                        # black-reference step; denoise consumes that step's output.
+                        rescaled_f32, scale = rescale_input_constant(vol, float(ch_raw_max))
                         print(
                             f"[CP3 Runner] constant rescale scale={scale:.6f} raw_max={ch_raw_max} out_min={ch_out_min} out_max={ch_out_max}",
                             flush=True,
