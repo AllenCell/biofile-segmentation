@@ -665,7 +665,6 @@ def run_segmentation(
                         # ROI Detection
                         "seg_roi_enable": str(getattr(request, "roi_enable", True)).lower(),
                         "seg_roi_threshold_method": getattr(request, "roi_threshold_method", "robust"),
-                        "seg_roi_timeout": getattr(request, "roi_timeout", 15),
                         "seg_roi_tile_size": getattr(request, "roi_tile_size", 512),
                         "seg_roi_threshold": getattr(request, "roi_threshold", 0.1),
                         "seg_roi_min_size": getattr(request, "roi_min_area", 10000),
@@ -1066,10 +1065,14 @@ def run_tracking(
                     "max_displacement_filter": getattr(request, "max_displacement_filter", 0.0),
                     "must_start_before": getattr(request, "must_start_before", 0),
                     "must_end_after": getattr(request, "must_end_after", 0),
-                    "max_gap_fraction": getattr(request, "max_gap_fraction", 0.2),
-                    "remove_edge": getattr(request, "remove_edge", True),
+                    "max_gap_fraction": getattr(request, "max_gap_fraction", 1.0),
+                    "remove_edge": getattr(request, "remove_edge", False),
                     "remove_incomplete": getattr(request, "remove_incomplete", False),
-                    "remove_division_artifacts": getattr(request, "remove_division_artifacts", True),
+                    "remove_division_artifacts": getattr(request, "remove_division_artifacts", False),
+                    # Post-processing (global linking + outlier-step splitting)
+                    "global_window": getattr(request, "global_window", 6),
+                    "split_on_outlier_step": getattr(request, "split_on_outlier_step", True),
+                    "outlier_k_sigma": getattr(request, "outlier_k_sigma", 3.0),
                     # Processing options
                     "use_gpu": request.use_gpu,
                     "gpu_device": getattr(request, "gpu_device", 0),
@@ -1091,6 +1094,8 @@ def run_tracking(
                     # Debug mask export
                     "save_merged_masks": getattr(request, "save_merged_masks", False),
                     "save_mitosis_masks": getattr(request, "save_mitosis_masks", False),
+                    # Debug logging (M-TRK3): orchestrator reads `debug_mode`
+                    "debug_mode": getattr(request, "debug", False),
                     # Phenotype-based track splitting
                     "phenotype_split": getattr(request, "phenotype_split", False),
                     "phenotype_split_predictions": getattr(request, "phenotype_split_predictions", None),
@@ -1454,6 +1459,9 @@ def run_features(
                     "csv_compression": getattr(request, "csv_compression", "none"),
                     "split_by_timepoint": getattr(request, "split_by_timepoint", False),
                     "split_by_scene": getattr(request, "split_by_scene", False),
+                    "feat_compartment_encoding": getattr(
+                        request, "compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"
+                    ),
                     "include_metadata": getattr(request, "include_metadata", True),
                     "feat_skip_if_exists": getattr(request, "skip_existing", False),
                     # Filename options

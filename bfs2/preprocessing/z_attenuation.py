@@ -1373,9 +1373,7 @@ def apply_and_write_full_async(
     saver.save_async(out_path, out_np, compress, photometric=photometric)
 
 
-def _oblique_gain_fields(
-    info, Z: int, H: int, W: int
-) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+def _oblique_gain_fields(info, Z: int, H: int, W: int) -> tuple[np.ndarray, np.ndarray, float, float, float]:
     """Precompute the separable oblique gain factors shared by the full and
     streaming apply paths.
 
@@ -1461,8 +1459,17 @@ def apply_and_write_oblique_streaming(
             buf = np.empty((e - s, H, W), dtype=dtype)
             for z in range(s, e):
                 buf[z - s] = _apply_oblique_slice(
-                    vol3d[z], z, g_z_factor, yx_gain, lower, max_gain, bg_scalar,
-                    t_gain, scale_factor, dtype, dtype_max_val,
+                    vol3d[z],
+                    z,
+                    g_z_factor,
+                    yx_gain,
+                    lower,
+                    max_gain,
+                    bg_scalar,
+                    t_gain,
+                    scale_factor,
+                    dtype,
+                    dtype_max_val,
                 )
             # metadata=None keeps tifffile from emitting per-write shaped
             # series metadata, so every chunk lands in one uniform series and
@@ -1527,8 +1534,17 @@ def apply_and_write_oblique_full(
     out_np = np.empty(vol3d.shape, dtype=dtype)
     for z in range(Z):
         out_np[z] = _apply_oblique_slice(
-            vol3d[z], z, g_z_factor, yx_gain, lower, max_gain, bg_scalar,
-            t_gain, scale_factor, dtype, dtype_max_val,
+            vol3d[z],
+            z,
+            g_z_factor,
+            yx_gain,
+            lower,
+            max_gain,
+            bg_scalar,
+            t_gain,
+            scale_factor,
+            dtype,
+            dtype_max_val,
         )
 
     out_np = np.squeeze(out_np)

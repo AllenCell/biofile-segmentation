@@ -261,7 +261,7 @@ def run_tracking_stage() -> TrackingResult:
             channel=get_state("seg_channel", ""),
             search_radius=get_state("track_search_radius", 50.0),
             gap_frames=get_state("track_gap_frames", 2),
-            min_track_length=get_state("track_min_length", 3),
+            min_track_length=get_state("track_min_length", 1),
             use_gpu=get_state("track_use_gpu", True),
             gpu_device=_primary_gpu(get_state("track_gpu_devices", get_state("track_gpu_device", 0))),
             gpu_devices=_parse_gpu_ids(get_state("track_gpu_devices", get_state("track_gpu_device", "0"))),
@@ -327,6 +327,7 @@ def run_features_stage() -> FeatureResult:
             gpu_slots_per_device=int(get_state("feat_gpu_slots", 1)),
             gpu_auto_tune=_as_bool(get_state("feat_gpu_auto_tune", True), default=True),
             output_format=get_state("feat_output_format", "parquet"),
+            compartment_encoding=get_state("feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"),
         )
 
         result = run_features(

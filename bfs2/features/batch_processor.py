@@ -50,6 +50,7 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
+from ..config.params_io import get_param
 from ..utils.path_utils import safe_path_exists, win_safe_path
 from ..utils.stop_flag import StopProcessing, is_stop_requested
 from .image_readers import MaskReader, RawReader
@@ -1741,10 +1742,7 @@ def _process_timepoint_cp_unified(
                         # object_id is the unique per-object key here.
                         src = first_channel_df.set_index("object_id")
                         aligned = src.reindex(cp_df["object_id"].to_numpy())
-                        new_cols = {
-                            new_col: aligned[src_col].to_numpy()
-                            for new_col, src_col in col_map.items()
-                        }
+                        new_cols = {new_col: aligned[src_col].to_numpy() for new_col, src_col in col_map.items()}
                         cp_df = pd.concat([cp_df, pd.DataFrame(new_cols, index=cp_df.index)], axis=1)
 
                 results.append(cp_df)
@@ -2065,6 +2063,37 @@ def _map_neighbor_method(display_value: str) -> str:
         "Within distance": "within",
     }
     return mapping.get(str(display_value), "adjacent")
+
+
+def _emit_separate_compartment_tables(
+    output_file: Path,
+    compartments: list[dict],
+    params: dict,
+) -> list[Path]:
+    """Sidecar emitter: write one CSV per compartment, grouped by ``_{label}`` column suffix.
+
+    Mirrors the existing ``split_by_scene`` post-hoc splitter. No-op unless
+    ``feat_compartment_encoding`` selects "Separate tables per compartment".
+    Does NOT modify ``output_file`` (the canonical column-prefixed table is always
+    written). Returns the list of written sidecar Paths.
+    """
+    enc = str(get_param(params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"))
+    out: list[Path] = []
+    if "separate" not in enc.lower() or not safe_path_exists(output_file):
+        return out
+    full_df = pd.read_csv(win_safe_path(output_file))
+    id_cols = [c for c in ("scene_id", "timepoint", "object_id", "track_id") if c in full_df.columns]
+    for label in sorted({c["label"] for c in compartments}):
+        comp_cols = [c for c in full_df.columns if c not in id_cols and (c.endswith(f"_{label}") or f"_{label}_" in c)]
+        if not comp_cols:
+            continue
+        comp_csv = output_file.with_name(f"{output_file.stem}_{label}.csv")
+        full_df[id_cols + comp_cols].to_csv(win_safe_path(comp_csv), index=False)
+        out.append(comp_csv)
+        sys.stderr.write(
+            f"[info] Separate compartment table '{label}': {len(comp_cols)} feature cols -> {comp_csv.name}\n"
+        )
+    return out
 
 
 def run_feature_extraction_pipeline(
@@ -3049,6 +3078,13 @@ def run_feature_extraction_pipeline(
         except Exception as e:
             sys.stderr.write(f"[warn] Failed to split output by scene: {e}\n")
 
+    # Emit per-compartment sidecar tables if requested (no-op at default encoding)
+    per_compartment_files: list[Path] = []
+    try:
+        per_compartment_files = _emit_separate_compartment_tables(output_file, compartments, params)
+    except Exception as e:
+        sys.stderr.write(f"[warn] Failed to emit separate compartment tables: {e}\n")
+
     # Copy the latest timestamped processing_parameters CSV to features dir
     _copy_latest_params_csv(output_dir, masks_dir)
 
@@ -3074,4 +3110,6 @@ def run_feature_extraction_pipeline(
     }
     if per_scene_files:
         result["per_scene_files"] = [str(p) for p in per_scene_files]
+    if per_compartment_files:
+        result["per_compartment_files"] = [str(p) for p in per_compartment_files]
     return result

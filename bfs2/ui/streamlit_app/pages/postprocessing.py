@@ -949,15 +949,17 @@ def render_postprocessing_page():
 
         row3_c1, row3_c2, row3_c3, row3_c4 = st.columns(4)
         with row3_c1:
-            _zarr_format_options = ["v2 (napari compatible)", "v3"]
+            # Persist the canonical value ("2"/"3"); show friendly labels via format_func.
+            _zarr_format_labels = {"2": "v2 (napari compatible)", "3": "v3"}
             sm.selectbox(
                 "Zarr Format",
                 "post_zarr_format",
-                options=_zarr_format_options,
-                default="v2 (napari compatible)",
+                options=["2", "3"],
+                default="2",
+                format_func=lambda v: _zarr_format_labels.get(str(v), str(v)),
                 help="v2 is recommended for maximum compatibility with napari and other viewers",
             )
-            zarr_format_val = 2 if "v2" in str(sm.get("post_zarr_format", "v2 (napari compatible)")) else 3
+            zarr_format_val = 3 if str(sm.get("post_zarr_format", "2")) == "3" else 2
 
         with row3_c2:
             sm.checkbox(
@@ -1051,7 +1053,6 @@ def render_postprocessing_page():
             _resolve_tiff_targets(tiff_targets, sm.get("post_selected_tiff_targets", [])),
         )
         selected_channel_indices: list[int] = []
-        selected_channel_names: list[str] = []
 
         if available_channels:
             st.markdown("**Channels to Include**")
@@ -1069,16 +1070,10 @@ def render_postprocessing_page():
                     )
                     if sm.get(f"post_channel_select_{option['index']}"):
                         selected_channel_indices.append(int(option["index"]))
-                        selected_channel_names.append(str(option["name"]))
 
             set_param(
                 "post_selected_channel_indices",
                 ",".join(str(idx) for idx in selected_channel_indices),
-                save=False,
-            )
-            set_param(
-                "post_selected_channels",
-                ",".join(selected_channel_names),
                 save=False,
             )
             if not selected_channel_indices:
@@ -1086,15 +1081,17 @@ def render_postprocessing_page():
         else:
             st.info("Channel names were not detected from the selected TIFF folders. All channels will be included.")
 
-        _compression_options = ["Blosc Zstd (default)", "nvCOMP Zstd (experimental)"]
+        # Persist the canonical value ("blosc"/"nvcomp"); show friendly labels via format_func.
+        _compression_labels = {"blosc": "Blosc Zstd (default)", "nvcomp": "nvCOMP Zstd (experimental)"}
         sm.selectbox(
             "Compression Backend",
             "post_compression_backend",
-            options=_compression_options,
-            default="Blosc Zstd (default)",
+            options=["blosc", "nvcomp"],
+            default="blosc",
+            format_func=lambda v: _compression_labels.get(str(v), str(v)),
             help="nvCOMP is only used for Zarr v2 and requires the optional nvidia-nvcomp Python package. Keep this off unless you control the reader environment.",
         )
-        compression_backend = "nvcomp" if "nvCOMP" in str(sm.get("post_compression_backend", "")) else "blosc"
+        compression_backend = "nvcomp" if str(sm.get("post_compression_backend", "blosc")) == "nvcomp" else "blosc"
 
         detected_gpus = _cached_detect_gpus()
         if detected_gpus:

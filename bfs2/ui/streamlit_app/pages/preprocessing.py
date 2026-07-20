@@ -81,7 +81,6 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "zatt_time_model",
     "zatt_time_window",
     "zatt_max_gain",
-    "zatt_boost_only",
     "zatt_apply_gain",
     "zatt_boost_only_z",
     "zatt_boost_only_t",
@@ -1446,12 +1445,6 @@ def render_z_attenuation_tab(params: dict):
                 min_value=1.0,
                 max_value=50.0,
                 step=0.5,
-            )
-
-            sm.checkbox(
-                "Boost Only (no attenuation)",
-                "zatt_boost_only",
-                default=False,
             )
 
     # Advanced Z-Attenuation Settings

@@ -1120,13 +1120,6 @@ def render_roi_settings(params: dict):
                 set_param("seg_roi_source_channel_index", _new_ch_idx, save=True)
 
         sm.number_input(
-            "ROI Timeout (s)",
-            "seg_roi_timeout",
-            default=15,
-            min_value=1,
-        )
-
-        sm.number_input(
             "ROI Min Size",
             "seg_roi_min_size",
             default=5000,
@@ -1185,12 +1178,6 @@ def render_roi_settings(params: dict):
             min_value=1,
         )
 
-        sm.checkbox(
-            "Skip ROI If Slow",
-            "seg_skip_roi_if_slow",
-            default=False,
-        )
-
     # Multi-ROI Configuration
     with st.expander("Multi-ROI (Multi-Colony) Configuration"):
         st.markdown("**Multi-Colony Detection**")
@@ -1221,25 +1208,6 @@ def render_roi_settings(params: dict):
                 "seg_multi_roi_open_radius",
                 default=1,
                 min_value=0,
-            )
-
-    # ROI Temporal Smoothing
-    with st.expander("ROI Temporal Smoothing"):
-        temp_cols = st.columns(2)
-
-        with temp_cols[0]:
-            sm.checkbox(
-                "ROI Temporal Smoothing",
-                "seg_roi_temporal_smoothing",
-                default=True,
-            )
-
-        with temp_cols[1]:
-            sm.number_input(
-                "Smoothing Window",
-                "seg_roi_smoothing_window",
-                default=5,
-                min_value=1,
             )
 
 
@@ -1567,13 +1535,6 @@ def render_filtering_settings(params: dict):
             min_value=1,
         )
 
-    with filter_cols[2]:
-        sm.checkbox(
-            "Use GPU Filtering",
-            "seg_use_gpu_filtering",
-            default=True,
-        )
-
 
 def render_performance_settings(params: dict):
     """Render performance and I/O settings."""
@@ -1700,17 +1661,9 @@ def render_performance_settings(params: dict):
             ),
         )
 
-    perf_cols = st.columns(3)
+    perf_cols = st.columns(2)
 
     with perf_cols[0]:
-        resize_methods = ["nearest", "bilinear", "bicubic"]
-        sm.selectbox(
-            "Resize Method",
-            "seg_resize_method",
-            options=resize_methods,
-            default="nearest",
-        )
-
         sm.checkbox(
             "Save Individual Slices",
             "seg_save_individual_slices",
@@ -1719,16 +1672,6 @@ def render_performance_settings(params: dict):
 
     with perf_cols[1]:
         sm.checkbox("Save 3D Masks", "seg_save_3d_masks", default=True)
-
-        sm.checkbox("Async Write", "seg_write_async", default=True)
-
-    with perf_cols[2]:
-        sm.number_input(
-            "I/O Max Workers",
-            "seg_io_max_workers",
-            default=2,
-            min_value=1,
-        )
 
     # Debug Configuration
     with st.expander("Debug Configuration"):
@@ -2893,7 +2836,6 @@ def run_segmentation_action(params: dict):
                 downsample=get_param(params, "seg_downsample", 2),
                 # ROI Detection
                 roi_enable=get_param(params, "seg_roi_enable", True),
-                roi_timeout=get_param(params, "seg_roi_timeout", 15),
                 roi_threshold_method=get_param(params, "seg_roi_threshold_method", "robust"),
                 roi_padding=get_param(params, "seg_roi_padding", "1,10,10"),
                 # Multi-ROI

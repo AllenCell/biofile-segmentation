@@ -1830,7 +1830,7 @@ def render_cost_weights_tab(params: dict):
     sm.number_input(
         "Global Window Size",
         "track_global_window",
-        default=5,
+        default=6,
         min_value=0,
         max_value=20,
         step=1,
@@ -1873,10 +1873,10 @@ def render_postfilter_tab(params: dict):
         sm.number_input(
             "Minimum Track Length (frames)",
             "track_min_length",
-            default=3,
+            default=1,
             min_value=1,
             max_value=100,
-            help="Remove tracks shorter than this",
+            help="Remove tracks shorter than this (1=disabled)",
         )
 
         sm.number_input(
@@ -1937,11 +1937,11 @@ def render_postfilter_tab(params: dict):
         sm.slider(
             "Max Gap Fraction",
             "track_max_gap_frac",
-            default=0.2,
+            default=1.0,
             min_value=0.0,
-            max_value=0.5,
+            max_value=1.0,
             step=0.05,
-            help="Max fraction of track that can be gaps",
+            help="Max fraction of track that can be gaps (1.0 = disabled)",
         )
 
     st.divider()
@@ -1953,7 +1953,7 @@ def render_postfilter_tab(params: dict):
         sm.checkbox(
             "Remove Edge Tracks",
             "track_remove_edge",
-            default=True,
+            default=False,
             help="Remove tracks touching image edges",
         )
 
@@ -1968,7 +1968,7 @@ def render_postfilter_tab(params: dict):
         sm.checkbox(
             "Remove Division Artifacts",
             "track_remove_div_artifacts",
-            default=True,
+            default=False,
             help="Remove very short daughter tracks",
         )
 
@@ -2414,7 +2414,7 @@ def run_tracking_action(params: dict):
                 search_radius=float(search_radius_px),
                 max_displacement=float(max_gap_dist_px),
                 gap_frames=get_param(params, "track_gap_frames", 2),
-                min_track_length=get_param(params, "track_min_length", 3),
+                min_track_length=get_param(params, "track_min_length", 1),
                 max_gap_distance=float(max_gap_dist_px),
                 physical_units=use_physical_units,
                 search_radius_um=get_param(params, "track_search_radius_um", 25.0),
@@ -2442,10 +2442,14 @@ def run_tracking_action(params: dict):
                 max_displacement_filter=get_param(params, "track_max_displacement", 0.0),
                 must_start_before=get_param(params, "track_start_before", 0),
                 must_end_after=get_param(params, "track_end_after", 0),
-                max_gap_fraction=get_param(params, "track_max_gap_frac", 0.2),
-                remove_edge=get_param(params, "track_remove_edge", True),
+                max_gap_fraction=get_param(params, "track_max_gap_frac", 1.0),
+                remove_edge=get_param(params, "track_remove_edge", False),
                 remove_incomplete=get_param(params, "track_remove_incomplete", False),
-                remove_division_artifacts=get_param(params, "track_remove_div_artifacts", True),
+                remove_division_artifacts=get_param(params, "track_remove_div_artifacts", False),
+                # Post-processing (global linking + outlier-step splitting)
+                global_window=int(get_param(params, "track_global_window", 6)),
+                split_on_outlier_step=bool(get_param(params, "track_split_on_outlier_step", True)),
+                outlier_k_sigma=float(get_param(params, "track_outlier_k_sigma", 3.0)),
                 # Processing options
                 use_gpu=get_param(params, "track_use_gpu", True),
                 gpu_device=get_param(params, "track_gpu_device", 0),
@@ -2457,6 +2461,8 @@ def run_tracking_action(params: dict):
                 num_workers=get_param(params, "track_workers", 8),
                 # Output options
                 output_format=get_param(params, "track_output_format", "csv"),
+                # Debug logging (M-TRK3): UI Debug toggle -> orchestrator debug_mode
+                debug=bool(get_param(params, "track_debug", False)),
                 # Debug mask export
                 save_merged_masks=get_param(params, "track_save_merged_masks", False),
                 save_mitosis_masks=get_param(params, "track_save_mitosis_masks", False),

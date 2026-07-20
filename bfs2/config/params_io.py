@@ -164,6 +164,7 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
         "seg_cellprob_threshold",  # Use seg_nuclei_cellprob_threshold
         "seg_min_size",  # Use seg_nuclei_min_size
         "seg_method",  # Use seg_nuclei_method / seg_cell_method
+        "classify_type",  # Use cls_model_type (M-CLS2)
     }
 
     # Parameters that should default to True (skip_if_exists should be True by default)
@@ -177,9 +178,50 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
     df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
     _validate_params_columns(df, csv_path)
 
+    # Force the Value column to object/string dtype. pandas (>=3) infers a
+    # numeric/bool dtype when every row in a (small) CSV is numeric-looking,
+    # and then ``df.at[idx, "Value"] = "<string>"`` raises TypeError. Params
+    # are always stored as strings, so cast up front before the heal loops.
+    df["Value"] = df["Value"].astype(object)
+
     stages_updated = 0
     duplicates_removed = 0
     params_added = 0
+
+    # M-CLS2: collapse legacy classify_type into the canonical cls_model_type.
+    # Mirror the post_zarr_pyramid rename-heal precedent: copy the legacy value
+    # over BEFORE duplicate-removal drops classify_type, but only when
+    # cls_model_type is absent/empty/default so a deliberate user choice (e.g.
+    # "xgboost") survives the rename rather than resetting to "random_forest".
+    if "classify_type" in set(df["Parameter"]):
+        # Use the LAST occurrence to match the CSV loader, which resolves
+        # duplicate parameter rows by last-wins (a stale earlier value must
+        # not migrate over the canonical one).
+        legacy_cls_val = str(df.loc[df["Parameter"] == "classify_type", "Value"].iloc[-1]).strip()
+        cls_model_mask = df["Parameter"] == "cls_model_type"
+        if legacy_cls_val:
+            if cls_model_mask.any():
+                existing_raw = df.loc[cls_model_mask, "Value"].iloc[-1]
+                existing_val = "" if pd.isna(existing_raw) else str(existing_raw).strip()
+                if existing_val in ("", "random_forest"):
+                    df.loc[cls_model_mask, "Value"] = legacy_cls_val
+            else:
+                df = pd.concat(
+                    [
+                        df,
+                        pd.DataFrame(
+                            [
+                                {
+                                    "Parameter": "cls_model_type",
+                                    "Value": legacy_cls_val,
+                                    "Stage": "classification",
+                                    "Description": "Classifier model type",
+                                }
+                            ]
+                        ),
+                    ],
+                    ignore_index=True,
+                )
 
     # Remove duplicates
     original_len = len(df)
@@ -194,6 +236,72 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
             current_val = "" if pd.isna(raw_value) else str(raw_value).strip().lower()
             if current_val in ("false", "0", "no", ""):
                 df.at[idx, "Value"] = "True"
+
+    # Heal widget<->param sync keys: coerce legacy/empty/label values to the
+    # canonical token + dtype the runners expect. These keys were historically
+    # missing from DEFAULT_PARAMS or stored a human-readable display label, so
+    # old CSVs may carry empty/invalid/label values that the headless runners
+    # parse raw. Coerce them here so reload yields the canonical value.
+    for idx, row in df.iterrows():
+        param_name = row["Parameter"]
+        raw_value = row.get("Value", "")
+        current_val = "" if pd.isna(raw_value) else str(raw_value).strip()
+
+        if param_name == "denoise_compression":
+            if current_val.lower() not in ("zstd", "zlib", "none"):
+                df.at[idx, "Value"] = "zstd"
+            else:
+                df.at[idx, "Value"] = current_val.lower()
+        elif param_name in ("denoise_cudnn_benchmark", "denoise_force_device_sharding"):
+            # Default-on flags: empty or unrecognized -> "true"; otherwise
+            # normalize to the canonical "true"/"false" tokens.
+            low = current_val.lower()
+            if low in ("true", "1", "yes"):
+                df.at[idx, "Value"] = "true"
+            elif low in ("false", "0", "no"):
+                df.at[idx, "Value"] = "false"
+            else:
+                df.at[idx, "Value"] = "true"
+        elif param_name == "post_zarr_format":
+            # Display label -> canonical int string ("v2 (napari compatible)" -> "2").
+            if current_val not in ("2", "3"):
+                df.at[idx, "Value"] = "3" if "v3" in current_val.lower() else "2"
+        elif param_name == "post_compression_backend":
+            # Display label -> canonical backend token.
+            if current_val not in ("blosc", "nvcomp"):
+                df.at[idx, "Value"] = "nvcomp" if "nvcomp" in current_val.lower() else "blosc"
+        elif param_name == "crop_threshold_mode":
+            # Align legacy capitalized/display vocabulary to canonical lowercase
+            # tokens: percentile, otsu, manual, auto.
+            low = current_val.lower()
+            if "percentile" in low:
+                df.at[idx, "Value"] = "percentile"
+            elif "otsu" in low:
+                df.at[idx, "Value"] = "otsu"
+            elif "manual" in low:
+                df.at[idx, "Value"] = "manual"
+            elif "auto" in low or "robust" in low:
+                df.at[idx, "Value"] = "auto"
+            elif low == "":
+                df.at[idx, "Value"] = "percentile"
+        elif param_name == "denoise_black_offset":
+            # M-PRE1: the runner default is 100 (denoise_parallel.py uses
+            # int(params.get("denoise_black_offset", 100))), but old CSVs
+            # carried the stale registry default 0. Only heal an empty/blank
+            # legacy value to the runner-intended 100; NEVER rewrite an explicit
+            # numeric value (0 is a deliberate "no offset" choice).
+            if current_val == "":
+                df.at[idx, "Value"] = "100"
+        elif param_name == "track_search_radius":
+            # M-TRK2: canonical sentinel is the lowercase string "auto"; any
+            # numeric value passes through unchanged. Normalize case/blank of
+            # the sentinel so the CSV carries a consistent representation that
+            # the CLI/adapter consumers ("auto" -> auto, else float) can match.
+            low = current_val.lower()
+            if low in ("auto", ""):
+                df.at[idx, "Value"] = "auto"
+            else:
+                df.at[idx, "Value"] = current_val
 
     # Update stages from defaults
     for idx, row in df.iterrows():

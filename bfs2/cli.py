@@ -685,7 +685,7 @@ class BFS2CLI:
         channel: str = "",
         search_radius: float = 50.0,
         gap_frames: int = 2,
-        min_track_length: int = 3,
+        min_track_length: int = 1,
         gpu: bool = True,
         gpu_device: int = 0,
         gpu_devices: str = "",
@@ -1291,12 +1291,16 @@ class BFS2CLI:
         compression_backend: str = "blosc",
         nvcomp_devices: str | None = None,
         prefetch_readers: int = 4,
+        gpu_batch_size: int = 8,
         chunk_mode: str = "fixed",
         layer_name_components: list[str] | None = None,
         # --- Network copy filtering ---
         selected_zarr_dirs: list[str] | None = None,
         selected_artifact_items: list[str] | None = None,
         manifest_grouping: str = "per_scene",
+        # --- Artifact inclusion toggles (postprocess CSV) ---
+        include_performance_report_artifacts: bool = True,
+        include_config_artifacts: bool = True,
         # --- Pyramid / sharding ---
         pyramid_levels: int = 0,
         enable_sharding: bool = False,
@@ -1578,6 +1582,7 @@ class BFS2CLI:
                     "chunk_mode": chunk_mode,
                     "compression_backend": compression_backend,
                     "prefetch_readers": prefetch_readers,
+                    "gpu_batch_size": gpu_batch_size,
                     "layer_name_prefix": built_prefix,
                     "include_position_in_prefix": include_position,
                     "pyramid_levels": pyramid_levels,
@@ -1666,7 +1671,11 @@ class BFS2CLI:
             artifact_items = _build_artifact_items()
             if not artifact_items and not selected_artifact_items:
                 # Auto-discover only when no explicit selection was provided
-                artifact_items = self._discover_project_artifacts(project_path)
+                artifact_items = self._discover_project_artifacts(
+                    project_path,
+                    include_performance_report_artifacts=include_performance_report_artifacts,
+                    include_config_artifacts=include_config_artifacts,
+                )
             copy_items = zarr_items + artifact_items
             if copy_items:
                 print(f"{indent}  Copying {len(copy_items)} item(s) to network...")
@@ -1697,7 +1706,11 @@ class BFS2CLI:
             artifact_items = _build_artifact_items()
             if not artifact_items and not selected_artifact_items:
                 # Auto-discover only when no explicit selection was provided
-                artifact_items = self._discover_project_artifacts(project_path)
+                artifact_items = self._discover_project_artifacts(
+                    project_path,
+                    include_performance_report_artifacts=include_performance_report_artifacts,
+                    include_config_artifacts=include_config_artifacts,
+                )
 
             all_manifest_items = zarr_items + artifact_items
             if all_manifest_items:
@@ -1752,7 +1765,11 @@ class BFS2CLI:
         return not failed_folders
 
     @staticmethod
-    def _discover_project_artifacts(project_path: Path) -> list[dict]:
+    def _discover_project_artifacts(
+        project_path: Path,
+        include_performance_report_artifacts: bool = True,
+        include_config_artifacts: bool = True,
+    ) -> list[dict]:
         """Discover non-zarr artifacts for manifest + network copy.
 
         Covers ``FEATURES/``, ``features/``, ``CLASSIFICATION/``,
@@ -1761,6 +1778,10 @@ class BFS2CLI:
         ``plugin_output/<slug>/`` (tables, plots, metadata, arrays). Raster
         plugin outputs (``images``, ``labels``) are handled by the zarr
         conversion pass and are intentionally excluded here.
+
+        ``include_performance_report_artifacts`` /
+        ``include_config_artifacts`` gate the ``performance_reports/`` and
+        ``configs/`` groups so the headless toggles change what gets packaged.
         """
         artifacts: list[dict] = []
         seen_paths: set[Path] = set()
@@ -1807,18 +1828,20 @@ class BFS2CLI:
                 _add_file(file_path, "tracking")
 
         # Performance reports
-        perf_root = project_path / "performance_reports"
-        if perf_root.exists():
-            for file_path in sorted(perf_root.rglob("*")):
-                if file_path.is_file():
-                    _add_file(file_path, "performance_reports")
+        if include_performance_report_artifacts:
+            perf_root = project_path / "performance_reports"
+            if perf_root.exists():
+                for file_path in sorted(perf_root.rglob("*")):
+                    if file_path.is_file():
+                        _add_file(file_path, "performance_reports")
 
         # Config files
-        config_root = project_path / "configs"
-        if config_root.exists():
-            for file_path in sorted(config_root.rglob("*")):
-                if file_path.is_file():
-                    _add_file(file_path, "config")
+        if include_config_artifacts:
+            config_root = project_path / "configs"
+            if config_root.exists():
+                for file_path in sorted(config_root.rglob("*")):
+                    if file_path.is_file():
+                        _add_file(file_path, "config")
 
         # Plugin outputs (non-raster kinds only — images/labels are routed to
         # the zarr conversion pass separately). This uses the same
@@ -2788,7 +2811,6 @@ class BFS2CLI:
                         batch_size=require_param_int("seg_batch_size"),
                         downsample=require_param_int("seg_downsample"),
                         roi_enable=require_param_bool("seg_roi_enable"),
-                        roi_timeout=require_param_int("seg_roi_timeout"),
                         roi_threshold_method=require_param("seg_roi_threshold_method"),
                         roi_padding=require_param("seg_roi_padding"),
                         multi_roi=optional_param_bool("seg_multi_roi_enable", default=True),
@@ -2893,7 +2915,6 @@ class BFS2CLI:
                     batch_size=require_param_int("seg_batch_size"),
                     downsample=require_param_int("seg_downsample"),
                     roi_enable=require_param_bool("seg_roi_enable"),
-                    roi_timeout=require_param_int("seg_roi_timeout"),
                     roi_threshold_method=require_param("seg_roi_threshold_method"),
                     roi_padding=require_param("seg_roi_padding"),
                     multi_roi=optional_param_bool("seg_multi_roi_enable", default=True),
@@ -3035,14 +3056,33 @@ class BFS2CLI:
             else:
                 # Use indexed mask params from GUI (feat_mask_dir_0, feat_mask_dir_1, ...)
                 # This ensures headless mode uses the same masks as the GUI
-                masks_count = optional_param_int("feat_masks_count", default=0) or 0
-                masks_dir = None
+                mask_dirs: list[str] = []
+                try:
+                    masks_count = optional_param_int("feat_masks_count", default=0) or 0
+                except (ValueError, TypeError):
+                    # Malformed value in a headless CSV must not abort the run; fall
+                    # back to 0 (then the feat_mask_sets blob / auto-discovery below).
+                    masks_count = 0
                 if masks_count > 0:
-                    for idx in range(masks_count):
-                        dir_name = optional_param(f"feat_mask_dir_{idx}", default="")
-                        if dir_name and (output_path / dir_name).is_dir():
-                            masks_dir = output_path / dir_name
-                            break  # Use first valid mask dir as primary
+                    mask_dirs = [optional_param(f"feat_mask_dir_{idx}", default="") or "" for idx in range(masks_count)]
+                if not any(d for d in mask_dirs):
+                    # Indexed feat_mask_dir_{i} rows are unregistered and get pruned on a
+                    # fresh-defaults reload; the registered feat_mask_sets JSON blob survives.
+                    blob = optional_param("feat_mask_sets", default="", allow_empty=True) or ""
+                    if blob.strip():
+                        import json
+
+                        try:
+                            entries = json.loads(blob)
+                        except (ValueError, TypeError):
+                            entries = []
+                        if isinstance(entries, list):
+                            mask_dirs = [str(e.get("dir", "")) for e in entries if isinstance(e, dict) and e.get("dir")]
+                masks_dir = None
+                for dir_name in mask_dirs:
+                    if dir_name and (output_path / dir_name).is_dir():
+                        masks_dir = output_path / dir_name
+                        break  # Use first valid mask dir as primary
 
                 if masks_dir is None:
                     # Fallback: find ALL segmentation subdirs (not just the first)
@@ -3059,7 +3099,7 @@ class BFS2CLI:
             feat_input_source = require_param("feat_input_source")
             raw_dir = output_path / feat_input_source
             feat_output_format = optional_param("feature_output_format", default="parquet") or "parquet"
-            feat_skip_existing = optional_param_bool("feat_skip_existing", default=False)
+            feat_skip_existing = optional_param_bool("feat_skip_if_exists", "feat_skip_existing", default=False)
             _skip_features = False
             if feat_skip_existing:
                 existing_features = _find_existing_features_output(output_path, feat_input_source, feat_output_format)
@@ -3340,6 +3380,15 @@ class BFS2CLI:
                     remove_division_artifacts=optional_param_bool(
                         "track_remove_div_artifacts", default=track_defaults.remove_division_artifacts
                     ),
+                    global_window=optional_param_int("track_global_window", default=track_defaults.global_window)
+                    or track_defaults.global_window,
+                    split_on_outlier_step=optional_param_bool(
+                        "track_split_on_outlier_step", default=track_defaults.split_on_outlier_step
+                    ),
+                    outlier_k_sigma=optional_param_float(
+                        "track_outlier_k_sigma", default=track_defaults.outlier_k_sigma
+                    )
+                    or track_defaults.outlier_k_sigma,
                     use_gpu=gpu and optional_param_bool("track_use_gpu", default=track_defaults.use_gpu),
                     gpu_device=optional_param_int("track_gpu_device", default=track_defaults.gpu_device)
                     or track_defaults.gpu_device,
@@ -3467,12 +3516,24 @@ class BFS2CLI:
                 optional_param("post_layer_name_components", default="Subfolder|Position") or "Subfolder|Position"
             )
             _layer_name_components = [s.strip() for s in _layer_components_raw.split("|") if s.strip()]
+            _gpu_batch_size = optional_param_int("post_gpu_batch_size", default=8) or 8
+            # Full-extent chunking: when the user opted into a single chunk per
+            # stack, substitute a sentinel that the converter clamps to the real
+            # volume extent (mirrors the GUI's _run_zarr_conversion).
+            _FULL_EXTENT_SENTINEL = 2_147_483_647
+            _xy_chunk = require_param_int("post_xy_chunk")
+            _z_chunk = require_param_int("post_z_chunk")
+            if optional_param_bool("post_full_xy_chunk", default=False):
+                _xy_chunk = _FULL_EXTENT_SENTINEL
+            if optional_param_bool("post_full_z_chunk", default=False):
+                _z_chunk = _FULL_EXTENT_SENTINEL
 
             # Build a lightweight log of postprocess parameters
             _post_params = {
                 "output_dir_name": require_param("post_output_dir_name"),
-                "xy_chunk": require_param_int("post_xy_chunk"),
-                "z_chunk": require_param_int("post_z_chunk"),
+                "xy_chunk": _xy_chunk,
+                "z_chunk": _z_chunk,
+                "gpu_batch_size": _gpu_batch_size,
                 "clevel": require_param_int("post_clevel"),
                 "threads": require_param_int("post_threads"),
                 "workers": require_param_int("post_workers"),
@@ -3499,8 +3560,8 @@ class BFS2CLI:
             ok = self._do_postprocess(
                 project_path=output_path,
                 output_dir_name=require_param("post_output_dir_name"),
-                xy_chunk=require_param_int("post_xy_chunk"),
-                z_chunk=require_param_int("post_z_chunk"),
+                xy_chunk=_xy_chunk,
+                z_chunk=_z_chunk,
                 clevel=require_param_int("post_clevel"),
                 threads=require_param_int("post_threads"),
                 workers=require_param_int("post_workers"),
@@ -3525,11 +3586,16 @@ class BFS2CLI:
                 compression_backend=_compression_backend,
                 nvcomp_devices=_nvcomp_devices,
                 prefetch_readers=_prefetch_readers,
+                gpu_batch_size=_gpu_batch_size,
                 chunk_mode=_chunk_mode,
                 layer_name_components=_layer_name_components,
                 selected_zarr_dirs=_selected_zarr_dirs,
                 selected_artifact_items=_selected_artifact_items,
                 manifest_grouping=optional_param("post_manifest_grouping", default="per_scene") or "per_scene",
+                include_performance_report_artifacts=optional_param_bool(
+                    "post_include_performance_report_artifacts", default=False
+                ),
+                include_config_artifacts=optional_param_bool("post_include_config_artifacts", default=True),
                 pyramid_levels=(optional_param_int("post_pyramid_levels", default=0) or -1)
                 if optional_param_bool("post_pyramid_enabled", default=False)
                 else 0,

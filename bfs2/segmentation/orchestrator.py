@@ -36,6 +36,7 @@ from bfs2.utils.gpu_scheduler import (
 if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
+from bfs2.config.params_io import get_param
 from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.timer import performance_timer
 
@@ -47,9 +48,71 @@ from .channel_utils import (
 )
 from .percentile_stretch import compute_background_noise_floor, preprocess_flow_volume, preprocess_stitched_volume
 from .postprocessing import filter_single_slice_objects, fix_plane_disconnected_fragments
-from .roi_detection import detect_roi_smart
+from .roi_detection import detect_multi_roi_smart, detect_roi_smart
 
 logger = logging.getLogger(__name__)
+
+
+def select_compartment_preproc_prefix(params: dict[str, Any], compartment: str) -> tuple[str, str]:
+    """Select the segmentation method and preprocessing key prefix for a compartment.
+
+    The UI writes per-compartment preprocessing parameters under method-specific
+    prefixes (see ``_render_compartment_preprocessing`` in the segment page):
+
+    - nuclei + ``2d_stitched`` -> ``seg_stitch_``
+    - nuclei + ``3d_flows``     -> ``seg_flow_``
+    - cell   + ``2d_stitched`` -> ``seg_cell_stitch_``
+    - cell   + ``3d_flows``     -> ``seg_cell_flow_``
+
+    The cyto/cell compartment's method comes from ``seg_cell_method`` (independent of
+    the nuclei ``seg_method``), so the cyto path must NOT silently reuse the nuclei
+    method/prefix. Reads are empty-safe via :func:`get_param` (blank value -> default).
+
+    Parameters
+    ----------
+    params : dict
+        Parameters dictionary.
+    compartment : str
+        Either ``"nuclei"`` or ``"cell"`` (``"cyto"`` is accepted as an alias of
+        ``"cell"``).
+
+    Returns
+    -------
+    tuple of (str, str)
+        ``(method, prefix)`` where ``method`` is ``"2d_stitched"`` or ``"3d_flows"``
+        and ``prefix`` is the parameter-key prefix for that compartment+method.
+    """
+    if compartment in ("cell", "cyto"):
+        method = str(get_param(params, "seg_cell_method", "2d_stitched"))
+    else:
+        method = str(get_param(params, "seg_method", "2d_stitched"))
+
+    method_suffix = "stitch" if method == "2d_stitched" else "flow"
+    if compartment in ("cell", "cyto"):
+        prefix = f"seg_cell_{method_suffix}_"
+    else:
+        prefix = f"seg_{method_suffix}_"
+    return method, prefix
+
+
+def _union_roi(
+    rois: list[tuple[int, int, int, int, int, int]],
+) -> tuple[int, int, int, int, int, int] | None:
+    """Return the single ROI that encloses every ROI in ``rois``.
+
+    Each ROI is ``(z_min, z_max, y_min, y_max, x_min, x_max)``. The union takes the
+    min of all lower bounds and the max of all upper bounds so a multi-colony crop
+    contains all detected colonies (H5). Returns ``None`` for an empty list.
+    """
+    if not rois:
+        return None
+    z_min = min(r[0] for r in rois)
+    z_max = max(r[1] for r in rois)
+    y_min = min(r[2] for r in rois)
+    y_max = max(r[3] for r in rois)
+    x_min = min(r[4] for r in rois)
+    x_max = max(r[5] for r in rois)
+    return (z_min, z_max, y_min, y_max, x_min, x_max)
 
 
 def _resolve_optional_positive_float(
@@ -1731,6 +1794,7 @@ def _run_merge_detection_and_resegmentation(
     reseg_batch_size: int,
     save_analysis: bool,
     save_crops: bool,
+    crop_preprocess_kwargs: dict | None = None,
 ) -> np.ndarray:
     """Detect merged nuclei and split them via targeted 3D-flow re-segmentation (S1).
 
@@ -1786,9 +1850,8 @@ def _run_merge_detection_and_resegmentation(
 
             crop_preprocessed = preprocess_merged_nucleus_crop(
                 volume_crop,
-                enable=True,
-                smooth_radius=merged_smoothing_sigma,
                 gpu_device=gpu_device,
+                **(crop_preprocess_kwargs or {}),
             )
 
             try:
@@ -1929,11 +1992,26 @@ def run_segmentation(
     roi_padding = tuple(int(x.strip()) for x in roi_padding_str.split(","))
     roi_min_component_size = int(params.get("seg_roi_min_size", "5000"))
     roi_top_z_include_margin = int(params.get("seg_roi_top_z_include_margin", "2"))
+    # Multi-ROI (H5): when enabled, detect all spatially-separated colonies and crop
+    # to the union ROI that encloses them, so every colony is segmented rather than
+    # only the single dominant component detect_roi_smart would return. Empty-safe.
+    multi_roi_enable = get_param(params, "seg_multi_roi_enable", False)
+    multi_roi_max_components = get_param(params, "seg_multi_roi_max_components", 4)
+    multi_roi_open_radius = get_param(params, "seg_multi_roi_open_radius", 1)
+    # WPS-M-SEG1: GPU toggle for ROI detection. detect_roi_smart /
+    # detect_multi_roi_smart both accept gpu_roi_detection (default True), so this
+    # is a no-op at the current default and only disables the GPU path when set
+    # False. Empty-safe via get_param.
+    gpu_roi_detection = get_param(params, "seg_gpu_roi", True)
 
     # Filtering parameters
     enable_filtering = params.get("seg_obj_filtering", "False").lower() == "true"
     min_z_slices = int(params.get("seg_min_z_slices", "4"))
     min_volume = int(params.get("seg_min_object_volume", "5000"))
+    # WPS-M-SEG1: GPU toggle for object filtering. filter_single_slice_objects
+    # accepts use_gpu (default True); no-op at the current default, only disables
+    # the GPU path when set False. Empty-safe via get_param.
+    use_gpu_filtering = get_param(params, "seg_use_gpu_filtering", True)
 
     # Cellpose parameters - Nuclei-specific
     nuclei_flow_threshold = float(params.get("seg_nuclei_flow_threshold", "0.0"))
@@ -2025,12 +2103,82 @@ def run_segmentation(
     stitch_noise_floor_scale = float(params.get("seg_stitch_noise_floor_scale", "2.0"))
     stitch_noise_floor_min = float(params.get("seg_stitch_noise_floor_min", "0"))
 
+    # Cell/Cyto preprocessing parameters (H4). The cyto channel has its own
+    # segmentation method (seg_cell_method) and its own preprocessing prefix
+    # (seg_cell_stitch_* / seg_cell_flow_*); it must NOT silently reuse the nuclei
+    # seg_method / seg_stitch_* / seg_flow_* values. Reads fall back to the matching
+    # nuclei-prefix value so behavior is unchanged for CSVs that don't carry the
+    # cell-preprocessing keys yet (those keys are registered separately).
+    cell_method, _cell_prefix = select_compartment_preproc_prefix(params, "cell")
+    cell_preprocess_enable = (
+        str(params.get(f"{_cell_prefix}enable_percentile_stretch", "")).lower() == "true"
+        if f"{_cell_prefix}enable_percentile_stretch" in params
+        and params.get(f"{_cell_prefix}enable_percentile_stretch", "") != ""
+        else (stitch_preprocess_enable if cell_method == "2d_stitched" else flow_preprocess_enable)
+    )
+    _nuc_fallback = stitch_stretch_method if cell_method == "2d_stitched" else flow_stretch_method
+    cell_stretch_method = params.get(f"{_cell_prefix}stretch_method", _nuc_fallback) or _nuc_fallback
+    cell_percentile_low = float(
+        get_param(
+            params,
+            f"{_cell_prefix}percentile_low",
+            stitch_percentile_low if cell_method == "2d_stitched" else flow_percentile_low,
+        )
+    )
+    cell_percentile_high = float(
+        get_param(
+            params,
+            f"{_cell_prefix}percentile_high",
+            stitch_percentile_high if cell_method == "2d_stitched" else flow_percentile_high,
+        )
+    )
+    cell_norm3d = get_param(
+        params, f"{_cell_prefix}norm3d", stitch_norm3d if cell_method == "2d_stitched" else flow_norm3d
+    )
+    cell_invert = get_param(
+        params, f"{_cell_prefix}invert", stitch_invert if cell_method == "2d_stitched" else flow_invert
+    )
+    cell_smooth_radius = float(
+        get_param(
+            params,
+            f"{_cell_prefix}smooth_radius",
+            stitch_smooth_radius if cell_method == "2d_stitched" else flow_smooth_radius,
+        )
+    )
+    cell_sharpen_radius = float(
+        get_param(
+            params,
+            f"{_cell_prefix}sharpen_radius",
+            stitch_sharpen_radius if cell_method == "2d_stitched" else flow_sharpen_radius,
+        )
+    )
+    cell_noise_floor_enable = get_param(
+        params,
+        f"{_cell_prefix}noise_floor_enable",
+        stitch_noise_floor_enable if cell_method == "2d_stitched" else flow_noise_floor_enable,
+    )
+    cell_noise_floor_scale = float(
+        get_param(
+            params,
+            f"{_cell_prefix}noise_floor_scale",
+            stitch_noise_floor_scale if cell_method == "2d_stitched" else flow_noise_floor_scale,
+        )
+    )
+    cell_noise_floor_min = float(
+        get_param(
+            params,
+            f"{_cell_prefix}noise_floor_min",
+            stitch_noise_floor_min if cell_method == "2d_stitched" else flow_noise_floor_min,
+        )
+    )
+
     # Debug output parameters
     save_preprocess_crops = params.get("seg_save_preprocess_crops", "False").lower() == "true"
     save_preprocess_seg_crops = params.get("seg_save_preprocess_seg_crops", "False").lower() == "true"
-    load_from_seg_crops_raw = params.get("seg_load_from_seg_crops", "False")
-    load_from_seg_crops = load_from_seg_crops_raw.lower() == "true"
-    logger.info(f"seg_load_from_seg_crops param: raw='{load_from_seg_crops_raw}', parsed={load_from_seg_crops}")
+    # Empty-safe read (H3): a present-but-empty "" must not crash/disable; get_param
+    # returns the default when the key is missing OR the value is blank.
+    load_from_seg_crops = get_param(params, "seg_load_from_seg_crops", False)
+    logger.info(f"seg_load_from_seg_crops param: parsed={load_from_seg_crops}")
 
     # Mask harmonization parameters
     relabel_mode = params.get("seg_relabel_mode", "cell_by_nuclei")
@@ -2059,6 +2207,9 @@ def run_segmentation(
     save_merged_analysis_enabled = True
     save_merged_crops_enabled = True
     reseg_batch_size = 16
+    # WPS-M-SEG1: crop-preprocessing knobs for the merged-nucleus reseg path.
+    # Default {} so the call-site name always exists (mirrors merged_* defaults).
+    crop_preprocess_kwargs: dict[str, Any] = {}
     if enable_merged:
         merged_volume_threshold = float(params.get("seg_merged_volume_threshold", "2.0"))
         merged_z_peak_threshold = int(params.get("seg_merged_z_peak_threshold", "2"))
@@ -2072,11 +2223,41 @@ def run_segmentation(
         save_merged_analysis_enabled = params.get("seg_save_merged_analysis", "True").lower() == "true"
         save_merged_crops_enabled = params.get("seg_save_merged_crops", "True").lower() == "true"
         reseg_batch_size = int(params.get("seg_reseg_batch_size", "16"))
+        # WPS-M-SEG1: thread the 8 GUI-exposed crop-preprocessing knobs into the
+        # reseg crop step. Function defaults equal CSV defaults, so this is a
+        # no-op at defaults EXCEPT smooth_radius: the call previously hardcoded
+        # smooth_radius=merged_smoothing_sigma (default 1.0), so we keep that as
+        # the fallback (option A) to preserve current reseg output at defaults.
+        #
+        # The shipped CSV row is ``seg_crop_smooth_radius="0"`` (a PRESENT value),
+        # so a plain ``get_param(..., merged_smoothing_sigma)`` returns 0.0 — the
+        # fallback only fires when the key is missing/blank, not when it is 0.
+        # That silently dropped the default smoothing and regressed reseg output.
+        # Treat 0/blank as "unset": fall back to merged_smoothing_sigma, and only
+        # honor an explicit POSITIVE value as a deliberate override.
+        crop_smooth_radius = get_param(params, "seg_crop_smooth_radius", merged_smoothing_sigma)
+        if crop_smooth_radius <= 0:
+            crop_smooth_radius = merged_smoothing_sigma
+        crop_preprocess_kwargs = {
+            "enable": get_param(params, "seg_enable_crop_preprocessing", True),
+            "normalize": get_param(params, "seg_crop_normalize", True),
+            "norm3D": get_param(params, "seg_crop_norm3d", True),
+            "invert": get_param(params, "seg_crop_invert", False),
+            "percentile": (
+                get_param(params, "seg_crop_percentile_low", 1.0),
+                get_param(params, "seg_crop_percentile_high", 90.0),
+            ),
+            "smooth_radius": crop_smooth_radius,
+            "sharpen_radius": get_param(params, "seg_crop_sharpen_radius", 0.0),
+            "tile_norm_blocksize": get_param(params, "seg_crop_tile_norm_blocksize", 0.0),
+        }
 
-    # Fragment fixing parameters (corrects Cellpose flow artifacts)
-    fix_fragments_before = params.get("seg_fix_fragments_before", "False").lower() == "true"
-    fix_fragments_after = params.get("seg_fix_fragments_after", "False").lower() == "true"
-    fragment_max_pct = float(params.get("seg_fragment_max_pct", "10")) / 100.0  # Convert percentage to fraction
+    # Fragment fixing parameters (corrects Cellpose flow artifacts).
+    # Empty-safe reads (H3): a present-but-empty "seg_fragment_max_pct" would crash
+    # float(""); get_param falls back to the default for missing/blank values.
+    fix_fragments_before = get_param(params, "seg_fix_fragments_before", False)
+    fix_fragments_after = get_param(params, "seg_fix_fragments_after", False)
+    fragment_max_pct = get_param(params, "seg_fragment_max_pct", 10.0) / 100.0  # Convert percentage to fraction
 
     # Derive scene/timepoint for performance tracking
     _perf_scene = Path(raw_path).name if Path(raw_path).is_dir() else ""
@@ -2498,10 +2679,13 @@ def run_segmentation(
             f"Cellpose import failed due to a dependency error: {e}. Check Pillow/torchvision version compatibility."
         ) from e
 
-    # Enable verbose Cellpose logging (only once, not for each file in batch)
+    # Enable verbose Cellpose logging (only once, not for each file in batch).
+    # Gated on the persisted seg_verbose_logging flag (empty-safe; default on)
+    # so disabling it in the UI actually suppresses Cellpose's verbose logger.
     from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
 
-    if nuclei_cp_model is None and cyto_cp_model is None:
+    verbose_logging = get_param(params, "seg_verbose_logging", True)
+    if verbose_logging and nuclei_cp_model is None and cyto_cp_model is None:
         enable_cellpose_verbose_logging()
 
     # Load models (skip if already provided - for batch processing efficiency)
@@ -2713,16 +2897,41 @@ def run_segmentation(
                     brightfield_channel=int(params.get("seg_brightfield_channel", "0")),
                 )
                 logger.info(f"ROI detection with padding (z,y,x)={roi_padding}")
-                roi, roi_mask_2d = detect_roi_smart(
-                    roi_vol,
-                    method=roi_method,
-                    roi_percentile_value=roi_percentile,
-                    padding=roi_padding,
-                    roi_min_component_size=roi_min_component_size,
-                    roi_top_z_include_margin=roi_top_z_include_margin,
-                    z_extra_volumes=z_extra_vols,
-                    return_mask=True,
-                )
+                if multi_roi_enable:
+                    # H5: detect every colony and crop to the union ROI enclosing them
+                    # all, so multiple spatially-separated colonies are segmented rather
+                    # than only the dominant component. The multi-ROI detector does not
+                    # return a 2D foreground mask; downstream percentile computation
+                    # falls back to whole-subvolume percentiles when roi_mask_2d is None.
+                    multi_rois = detect_multi_roi_smart(
+                        roi_vol,
+                        method=roi_method,
+                        roi_percentile_value=roi_percentile,
+                        padding=roi_padding,
+                        min_size=roi_min_component_size,
+                        max_components=int(multi_roi_max_components),
+                        multi_roi_open_radius=int(multi_roi_open_radius),
+                        roi_top_z_include_margin=roi_top_z_include_margin,
+                        gpu_roi_detection=gpu_roi_detection,
+                    )
+                    roi = _union_roi(multi_rois)
+                    roi_mask_2d = None
+                    logger.info(
+                        f"Multi-ROI detection (max_components={int(multi_roi_max_components)}): "
+                        f"found {len(multi_rois)} colonies -> union ROI {roi}"
+                    )
+                else:
+                    roi, roi_mask_2d = detect_roi_smart(
+                        roi_vol,
+                        method=roi_method,
+                        roi_percentile_value=roi_percentile,
+                        padding=roi_padding,
+                        roi_min_component_size=roi_min_component_size,
+                        roi_top_z_include_margin=roi_top_z_include_margin,
+                        z_extra_volumes=z_extra_vols,
+                        gpu_roi_detection=gpu_roi_detection,
+                        return_mask=True,
+                    )
             if roi is not None:
                 z_min, z_max, y_min, y_max, x_min, x_max = roi
                 roi_volume_percent = ((z_max - z_min) * (y_max - y_min) * (x_max - x_min)) / nuclei_vol.size * 100
@@ -2935,43 +3144,46 @@ def run_segmentation(
                         cyto_roi_pix_high = float(np.percentile(cyto_roi_subvol, p_high))
                         logger.info(f"Cyto ROI percentile values: [{cyto_roi_pix_low:.1f}, {cyto_roi_pix_high:.1f}]")
 
-                    if seg_method == "2d_stitched":
-                        if stitch_preprocess_enable:
+                    # H4: cyto uses its OWN method (cell_method from seg_cell_method) and its
+                    # OWN preprocessing values (cell_* from the seg_cell_* prefix) instead of
+                    # silently reusing the nuclei seg_method / seg_stitch_* / seg_flow_* values.
+                    if cell_method == "2d_stitched":
+                        if cell_preprocess_enable:
                             logger.info(
                                 "Applying 2D stitched preprocessing to FULL cytoplasm volume (before ROI crop)..."
                             )
                             cyto_vol = preprocess_stitched_volume(
                                 cyto_vol,
                                 enable=True,
-                                stretch_method=stitch_stretch_method,
-                                norm3D=stitch_norm3d,
-                                percentile=(stitch_percentile_low, stitch_percentile_high),
+                                stretch_method=cell_stretch_method,
+                                norm3D=cell_norm3d,
+                                percentile=(cell_percentile_low, cell_percentile_high),
                                 percentile_values=(cyto_roi_pix_low, cyto_roi_pix_high),
-                                invert=stitch_invert,
-                                smooth_radius=stitch_smooth_radius,
-                                sharpen_radius=stitch_sharpen_radius,
-                                noise_floor_enable=stitch_noise_floor_enable,
-                                noise_floor_scale=stitch_noise_floor_scale,
-                                noise_floor_min=stitch_noise_floor_min,
+                                invert=cell_invert,
+                                smooth_radius=cell_smooth_radius,
+                                sharpen_radius=cell_sharpen_radius,
+                                noise_floor_enable=cell_noise_floor_enable,
+                                noise_floor_scale=cell_noise_floor_scale,
+                                noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
                                 gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
-                        if flow_preprocess_enable:
+                        if cell_preprocess_enable:
                             logger.info("Applying 3D flows preprocessing to FULL cytoplasm volume (before ROI crop)...")
                             cyto_vol = preprocess_flow_volume(
                                 cyto_vol,
                                 enable=True,
-                                stretch_method=flow_stretch_method,
-                                norm3D=flow_norm3d,
-                                percentile=(flow_percentile_low, flow_percentile_high),
+                                stretch_method=cell_stretch_method,
+                                norm3D=cell_norm3d,
+                                percentile=(cell_percentile_low, cell_percentile_high),
                                 percentile_values=(cyto_roi_pix_low, cyto_roi_pix_high),
-                                invert=flow_invert,
-                                smooth_radius=flow_smooth_radius,
-                                sharpen_radius=flow_sharpen_radius,
-                                noise_floor_enable=flow_noise_floor_enable,
-                                noise_floor_scale=flow_noise_floor_scale,
-                                noise_floor_min=flow_noise_floor_min,
+                                invert=cell_invert,
+                                smooth_radius=cell_smooth_radius,
+                                sharpen_radius=cell_sharpen_radius,
+                                noise_floor_enable=cell_noise_floor_enable,
+                                noise_floor_scale=cell_noise_floor_scale,
+                                noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
                                 gpu_device=gpu_device,
                             )
@@ -3090,36 +3302,37 @@ def run_segmentation(
                 # Create composite early (both volumes are already preprocessed when ROI is enabled)
                 if not roi_enable or roi is None:
                     # Cyto preprocessing for no-ROI case
-                    if seg_method == "2d_stitched":
-                        if stitch_preprocess_enable:
+                    # H4: cyto uses its OWN method/preprocessing (seg_cell_method / seg_cell_* prefix)
+                    if cell_method == "2d_stitched":
+                        if cell_preprocess_enable:
                             cyto_vol = preprocess_stitched_volume(
                                 cyto_vol,
                                 enable=True,
-                                stretch_method=stitch_stretch_method,
-                                norm3D=stitch_norm3d,
-                                percentile=(stitch_percentile_low, stitch_percentile_high),
-                                invert=stitch_invert,
-                                smooth_radius=stitch_smooth_radius,
-                                sharpen_radius=stitch_sharpen_radius,
-                                noise_floor_enable=stitch_noise_floor_enable,
-                                noise_floor_scale=stitch_noise_floor_scale,
-                                noise_floor_min=stitch_noise_floor_min,
+                                stretch_method=cell_stretch_method,
+                                norm3D=cell_norm3d,
+                                percentile=(cell_percentile_low, cell_percentile_high),
+                                invert=cell_invert,
+                                smooth_radius=cell_smooth_radius,
+                                sharpen_radius=cell_sharpen_radius,
+                                noise_floor_enable=cell_noise_floor_enable,
+                                noise_floor_scale=cell_noise_floor_scale,
+                                noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=None,
                                 gpu_device=_cyto_device,
                             )
-                    elif flow_preprocess_enable:
+                    elif cell_preprocess_enable:
                         cyto_vol = preprocess_flow_volume(
                             cyto_vol,
                             enable=True,
-                            stretch_method=flow_stretch_method,
-                            norm3D=flow_norm3d,
-                            percentile=(flow_percentile_low, flow_percentile_high),
-                            invert=flow_invert,
-                            smooth_radius=flow_smooth_radius,
-                            sharpen_radius=flow_sharpen_radius,
-                            noise_floor_enable=flow_noise_floor_enable,
-                            noise_floor_scale=flow_noise_floor_scale,
-                            noise_floor_min=flow_noise_floor_min,
+                            stretch_method=cell_stretch_method,
+                            norm3D=cell_norm3d,
+                            percentile=(cell_percentile_low, cell_percentile_high),
+                            invert=cell_invert,
+                            smooth_radius=cell_smooth_radius,
+                            sharpen_radius=cell_sharpen_radius,
+                            noise_floor_enable=cell_noise_floor_enable,
+                            noise_floor_scale=cell_noise_floor_scale,
+                            noise_floor_min=cell_noise_floor_min,
                             precomputed_noise_floor=None,
                             gpu_device=_cyto_device,
                         )
@@ -3177,10 +3390,12 @@ def run_segmentation(
                     if cyt_model is None:
                         raise RuntimeError(f"No cyto model for device {_cyto_device}")
                     try:
+                        # H4: cyto inference method follows seg_cell_method (cell_method),
+                        # not the nuclei seg_method.
                         with performance_timer(
-                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=cell_method
                         ):
-                            if seg_method == "2d_stitched":
+                            if cell_method == "2d_stitched":
                                 masks, _, _ = eval_2d_stitched(
                                     model=cyt_model,
                                     volume=composite,
@@ -3304,6 +3519,7 @@ def run_segmentation(
                     nuclei_masks,
                     min_z_slices=min_z_slices,
                     min_volume=min_volume,
+                    use_gpu=use_gpu_filtering,
                 )
                 filtered_count = nuclei_masks.max()
                 logger.info(
@@ -3366,6 +3582,7 @@ def run_segmentation(
                             reseg_batch_size=reseg_batch_size,
                             save_analysis=save_merged_analysis_enabled,
                             save_crops=save_merged_crops_enabled,
+                            crop_preprocess_kwargs=crop_preprocess_kwargs,
                         )
                 except Exception as merge_e:
                     # Merge re-segmentation is an enhancement; never fail the
@@ -3417,41 +3634,44 @@ def run_segmentation(
             log_step(f"Running cytoplasm segmentation (method={seg_method})", debug_mode)
             logger.info("Running cytoplasm segmentation...")
             try:
-                # Apply preprocessing only if ROI was NOT used (preprocessing was already applied before ROI crop)
+                # Apply preprocessing only if ROI was NOT used (preprocessing was already applied before ROI crop).
+                # H4: the cyto channel uses its OWN method (cell_method from seg_cell_method)
+                # and its OWN preprocessing values (cell_* from the seg_cell_* prefix) instead of
+                # silently reusing the nuclei seg_method / seg_stitch_* / seg_flow_* values.
                 if not roi_enable or roi is None:
-                    if seg_method == "2d_stitched":
-                        if stitch_preprocess_enable:
+                    if cell_method == "2d_stitched":
+                        if cell_preprocess_enable:
                             logger.info("Applying 2D stitched preprocessing to cytoplasm volume (no ROI)...")
                             cyto_vol = preprocess_stitched_volume(
                                 cyto_vol,
                                 enable=True,
-                                stretch_method=stitch_stretch_method,
-                                norm3D=stitch_norm3d,
-                                percentile=(stitch_percentile_low, stitch_percentile_high),
-                                invert=stitch_invert,
-                                smooth_radius=stitch_smooth_radius,
-                                sharpen_radius=stitch_sharpen_radius,
-                                noise_floor_enable=stitch_noise_floor_enable,
-                                noise_floor_scale=stitch_noise_floor_scale,
-                                noise_floor_min=stitch_noise_floor_min,
+                                stretch_method=cell_stretch_method,
+                                norm3D=cell_norm3d,
+                                percentile=(cell_percentile_low, cell_percentile_high),
+                                invert=cell_invert,
+                                smooth_radius=cell_smooth_radius,
+                                sharpen_radius=cell_sharpen_radius,
+                                noise_floor_enable=cell_noise_floor_enable,
+                                noise_floor_scale=cell_noise_floor_scale,
+                                noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=None,
                                 gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
-                        if flow_preprocess_enable:
+                        if cell_preprocess_enable:
                             logger.info("Applying 3D flows preprocessing to cytoplasm volume (no ROI)...")
                             cyto_vol = preprocess_flow_volume(
                                 cyto_vol,
                                 enable=True,
-                                stretch_method=flow_stretch_method,
-                                norm3D=flow_norm3d,
-                                percentile=(flow_percentile_low, flow_percentile_high),
-                                invert=flow_invert,
-                                smooth_radius=flow_smooth_radius,
-                                sharpen_radius=flow_sharpen_radius,
-                                noise_floor_enable=flow_noise_floor_enable,
-                                noise_floor_scale=flow_noise_floor_scale,
-                                noise_floor_min=flow_noise_floor_min,
+                                stretch_method=cell_stretch_method,
+                                norm3D=cell_norm3d,
+                                percentile=(cell_percentile_low, cell_percentile_high),
+                                invert=cell_invert,
+                                smooth_radius=cell_smooth_radius,
+                                sharpen_radius=cell_sharpen_radius,
+                                noise_floor_enable=cell_noise_floor_enable,
+                                noise_floor_scale=cell_noise_floor_scale,
+                                noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=None,
                                 gpu_device=gpu_device,
                             )
@@ -3583,10 +3803,12 @@ def run_segmentation(
                         )
 
                     try:
+                        # H4: cyto inference method follows seg_cell_method (cell_method),
+                        # not the nuclei seg_method.
                         with performance_timer(
-                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                            "cyto_cellpose_inference", scene=_perf_scene, timepoint=_perf_tp, method=cell_method
                         ):
-                            if seg_method == "2d_stitched":
+                            if cell_method == "2d_stitched":
                                 cyto_masks, _, _ = eval_2d_stitched(
                                     model=cyto_cp_model,
                                     volume=composite,
@@ -3632,6 +3854,7 @@ def run_segmentation(
                         cyto_masks,
                         min_z_slices=min_z_slices,
                         min_volume=min_volume,
+                        use_gpu=use_gpu_filtering,
                     )
                     filtered_count = cyto_masks.max()
                     logger.info(
@@ -4408,7 +4631,10 @@ def run_segmentation_batch(
 
     from bfs2.segmentation.cellpose_wrapper import enable_cellpose_verbose_logging
 
-    enable_cellpose_verbose_logging()
+    # Gated on the persisted seg_verbose_logging flag (empty-safe; default on) so
+    # disabling it in the UI/CLI also suppresses Cellpose logging in batch flows.
+    if get_param(params, "seg_verbose_logging", True):
+        enable_cellpose_verbose_logging()
 
     gpu = params.get("seg_use_gpu", "True").lower() == "true"
     use_bfloat16 = params.get("seg_use_bfloat16", "False").lower() == "true"
@@ -5654,7 +5880,10 @@ def run_segmentation_pipeline(
             project_root=str(output_dir.parent),
             params=params,
             nuclei_channel=channel_idx,
-            debug_mode=False,
+            # Forward the persisted seg_debug_mode flag to run_segmentation's
+            # existing debug_mode consumer (log_step / PerformanceTimer gating)
+            # instead of hardcoding False, which silently dropped the toggle.
+            debug_mode=get_param(params, "seg_debug_mode", False),
             nuclei_input_override=nuclei_input_override,
             cyto_input_override=cyto_input_override,
             gpu_device=gpu_device,

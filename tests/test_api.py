@@ -42,7 +42,7 @@ class TestRequestTypes:
 
         assert request.search_radius == 50.0
         assert request.gap_frames == 2
-        assert request.min_track_length == 3
+        assert request.min_track_length == 1
 
     @pytest.mark.unit
     def test_feature_request_defaults(self, tmp_path):

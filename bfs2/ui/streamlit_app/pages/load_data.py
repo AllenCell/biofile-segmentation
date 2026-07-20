@@ -359,6 +359,8 @@ def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = Fals
         br_path_val = df["br_path"].iloc[0]
         if pd.notna(br_path_val) and str(br_path_val).strip():
             set_state("br_path_input", str(br_path_val))
+            # Persist canonical br_path so the collector/runner pick it up.
+            set_param("br_path", str(br_path_val))
 
     if show_feedback:
         st.success(f"Loaded {len(df)} paths from {csv_path.name}")
@@ -1674,6 +1676,8 @@ def render_single_path_mode(params: dict):
     )
     if br_path != current_br:
         set_state("br_path_input", br_path)
+        # Persist canonical br_path so the collector/runner pick it up.
+        set_param("br_path", br_path)
         # Update br_path in dataset_paths if it exists
         dataset_df = get_state("dataset_paths")
         if dataset_df is not None and len(dataset_df) > 0:
@@ -3541,11 +3545,14 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     # Timepoint selector (shown when specific timepoint enabled)
     if use_specific_tp:
         crop_tp_max = max(1, meta.get("num_timepoints", 1))
+        # Widget displays 1-based; canonical crop_timepoint is 0-based (+1 display / -1 persist).
+        # Use a display-only key so the canonical "crop_timepoint" session key is never
+        # polluted with the 1-based value (the generic collector would persist it un-converted).
         crop_tp_val = min(int(get_param(params, "crop_timepoint", 0)) + 1, crop_tp_max)
         # Clear stale session state that exceeds new max
-        if "crop_timepoint" in st.session_state and st.session_state["crop_timepoint"] > crop_tp_max:
-            st.session_state["crop_timepoint"] = crop_tp_val
-        crop_tp_display = st.number_input("Crop Timepoint", 1, crop_tp_max, crop_tp_val, key="crop_timepoint")
+        if "crop_tp_single" in st.session_state and st.session_state["crop_tp_single"] > crop_tp_max:
+            st.session_state["crop_tp_single"] = crop_tp_val
+        crop_tp_display = st.number_input("Crop Timepoint", 1, crop_tp_max, crop_tp_val, key="crop_tp_single")
         crop_tp = crop_tp_display - 1  # 0-based for internal use
         if crop_tp != get_param(params, "crop_timepoint", 0):
             set_param("crop_timepoint", crop_tp)
@@ -5342,9 +5349,7 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
     # parameter signature instead of regenerating on every rerun. The preview
     # is only reloaded on an explicit "Load Preview" click OR when the signature
     # actually changes, so toggling unrelated widgets no longer re-reads data.
-    current_preview_sig = preview_param_signature(
-        file_path, preview_tp, selected_channels, preview_z, preview_scene
-    )
+    current_preview_sig = preview_param_signature(file_path, preview_tp, selected_channels, preview_z, preview_scene)
     stored_preview_sig = st.session_state.get("preview_signature")
     auto_update = "preview_image" in st.session_state and current_preview_sig != stored_preview_sig
     if auto_update:
@@ -6164,9 +6169,7 @@ def render_file_table(df: pd.DataFrame, params: dict):
 
                     # Diff against current params; persist only genuine changes.
                     _current_params = get_params()
-                    changed_meta = {
-                        k: v for k, v in meta_updates.items() if str(_current_params.get(k, "")) != str(v)
-                    }
+                    changed_meta = {k: v for k, v in meta_updates.items() if str(_current_params.get(k, "")) != str(v)}
                     if changed_meta:
                         from ..params import batch_update_params
 

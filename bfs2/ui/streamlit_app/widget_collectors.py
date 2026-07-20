@@ -85,10 +85,18 @@ def _collect_from_session(keys: list[str]) -> dict[str, str]:
 
         # Check if the params dict has a more recent value.
         # set_param() always updates params, but can only update session_state
-        # for string-typed keys (params.py line 2982).  Non-string values
+        # for string-typed keys (params.py:176).  Non-string values
         # (bools, ints, floats from sync_widget_state_from_params) can become
         # stale when an aliased widget's on_change fires set_param().
-        if value is not None and key in params:
+        #
+        # Mode-E guard (WPS-M-S3): only let the params dict override the live
+        # session_state value when the session value is a NON-STRING mirror
+        # (bool/int/float) — exactly the case set_param() cannot keep in sync,
+        # so params is the fresher value.  For string-typed session values
+        # set_param() re-mirrors them, so a divergence means the widget itself
+        # was just edited and is the fresher value; reverting it to the stale
+        # params value would silently discard the user's edit.
+        if value is not None and key in params and not isinstance(value, str):
             params_val = params.get(key)
             if params_val is not None:
                 # Normalize session_state value for comparison
@@ -226,9 +234,7 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_roi_percentile_value",
         "seg_roi_padding",
         "seg_roi_min_size",
-        "seg_roi_timeout",
         "seg_roi_top_z_include_margin",
-        "seg_skip_roi_if_slow",
         "seg_gpu_roi",
         "seg_save_roi_visualization",
         "seg_save_roi_binary_mask",
@@ -238,15 +244,6 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_multi_roi_max_components",
         "seg_multi_roi_min_gap_vox",
         "seg_multi_roi_open_radius",
-        "seg_roi_temporal_smoothing",
-        "seg_roi_smoothing_window",
-        # Nuclei 2D preprocessing
-        "seg_nuclei_2d_stretch_method",
-        "seg_nuclei_2d_enable_percentile_stretch",
-        "seg_nuclei_2d_percentile_low",
-        "seg_nuclei_2d_percentile_high",
-        "seg_nuclei_2d_norm3d",
-        "seg_nuclei_2d_invert",
         # Nuclei 3D preprocessing
         "seg_nuclei_3d_stretch_method",
         "seg_nuclei_3d_enable_percentile_stretch",
@@ -254,13 +251,6 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_nuclei_3d_percentile_high",
         "seg_nuclei_3d_norm3d",
         "seg_nuclei_3d_invert",
-        # Cell 2D preprocessing
-        "seg_cell_2d_stretch_method",
-        "seg_cell_2d_enable_percentile_stretch",
-        "seg_cell_2d_percentile_low",
-        "seg_cell_2d_percentile_high",
-        "seg_cell_2d_norm3d",
-        "seg_cell_2d_invert",
         # Cell 3D preprocessing
         "seg_cell_3d_stretch_method",
         "seg_cell_3d_enable_percentile_stretch",
@@ -270,10 +260,6 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_cell_3d_invert",
         # Merge detection
         "seg_enable_merged",
-        "seg_merged_threshold",
-        "seg_merged_min_volume",
-        "seg_merged_max_volume",
-        "seg_merged_reseg_method",
         "seg_merged_volume_threshold",
         "seg_merged_z_peak_threshold",
         "seg_merged_score_threshold",
@@ -299,12 +285,8 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_save_merged_crops",
         # Use cropped input
         "seg_use_cropped",
-        # GPU device selection
-        "seg_gpu_devices_select",
         # I/O and performance
         "seg_workers",
-        "seg_io_max_workers",
-        "seg_write_async",
         "seg_save_individual_slices",
         "seg_save_3d_masks",
         "seg_use_gpu",
@@ -317,7 +299,6 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_compile_model",
         "seg_generate_performance_report",
         "seg_use_gpu_filtering",
-        "seg_resize_method",
         "seg_verbose_logging",
         "seg_save_preprocess_crops",
         "seg_save_preprocess_seg_crops",
@@ -384,7 +365,6 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "blackref_enabled",
         "blackref_mode",
         "blackref_pixel_offset",
-        "blackref_auto_detect",
         "blackref_nd2_pattern",
         "blackref_save_projections",
         "blackref_skip_if_exists",
@@ -397,7 +377,6 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "zatt_time_model",
         "zatt_time_window",
         "zatt_max_gain",
-        "zatt_boost_only",
         "zatt_save_plots",
         "zatt_save_fits",
         "zatt_skip_if_exists",
@@ -415,15 +394,7 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "zatt_prepass_fast",
         "zatt_xy_stride",
         "zatt_save_z_fits",
-        "zatt_nz_samples",
-        "zatt_full_xy_stride",
-        "zatt_z_apply_chunk",
-        "zatt_safety_headroom",
-        "zatt_snr_lo_q",
-        "zatt_snr_hi_q",
         "zatt_stream_write",
-        "zatt_read_memmap",
-        "zatt_tiff_compress",
         # LLS / fit-window controls
         "zatt_time_fit_auto",
         "zatt_nuclei_zrange_auto",
@@ -447,7 +418,6 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "denoise_input_source",
         "denoise_input_path",
         "denoise_black_offset",
-        "denoise_save_raw",
         "cp3_python",
         "cp3_env_name",
         "cp3_env_type",
@@ -535,51 +505,29 @@ def collect_track_widgets() -> dict[str, str]:
         "track_masks_folder",
         "track_mask_channel_index",
         "track_max_tracking_distance",
-        "track_cost_weights",
         "track_mitosis_detection",
         "track_gap_closing",
         "track_max_gap",
         "track_gap_frames",
         "track_anisotropy",
-        # Cost weights
+        # Cost weights (consumed by params_adapter.params_to_tracking_request)
         "track_distance_weight",
         "track_size_weight",
         "track_intensity_weight",
-        "track_shape_weight",
-        "track_overlap_weight",
         "track_motion_weight",
-        "track_normalize_costs",
-        "track_min_track_length",
-        "track_max_workers",
         # Advanced settings
-        "track_solver_time_limit",
         "track_global_window",
         "track_max_jump_factor",
         "track_max_z_step",
-        "track_z_scale",
         "track_dist_weight_in_cost",
         "track_min_overlap_fraction",
         "track_split_on_outlier_step",
         "track_outlier_k_sigma",
-        "track_relabel_cyto",
-        "track_nuc_cell_enforcement",
-        # Post-filtering
-        "track_post_filter_enabled",
-        "track_post_filter_min_length",
-        "track_post_filter_max_gap",
-        "track_post_filter_smooth",
-        "track_post_filter_smooth_window",
-        # Division & merge
+        # Division & merge (consumed by params_adapter.params_to_tracking_request)
         "track_allow_division",
         "track_division_penalty",
-        "track_min_div_interval",
-        "track_max_daughters",
-        "track_div_size_ratio",
-        "track_div_dist_factor",
-        "track_div_intensity_drop",
         "track_allow_merge",
         "track_merge_penalty",
-        "track_max_merge_parents",
         # Track filtering
         "track_min_length",
         "track_max_length",
@@ -609,15 +557,50 @@ def collect_track_widgets() -> dict[str, str]:
         "track_debug_mode",
         "track_async_io",
         "track_io_workers",
-        # Phenotype splitting
-        "pheno_split_predictions_model",
-        "pheno_split_preset",
-        "pheno_split_from_labels",
-        "pheno_split_to_labels",
-        "pheno_split_confidence",
-        "pheno_split_tracking_folder",
+        # Phenotype splitting (canonical registry keys consumed by the orchestrator)
+        "phenotype_split_predictions",
+        "phenotype_split_transitions",
+        "phenotype_split_confidence",
     ]
-    return _collect_from_session(keys)
+    values = _collect_from_session(keys)
+    _resolve_phenotype_split(values)
+    return values
+
+
+# Transition preset labels (track.py phenotype-splitting tab) mapped to the
+# "from:to,from:to" string format consumed by the orchestrator's
+# _parse_transition_string / phenotype_split_transitions param.
+_PHENOTYPE_SPLIT_PRESETS = {
+    "Mitotic -> Interphase": "late_anaphase:interphase,telophase:interphase,cytokinesis:interphase,mitotic:interphase",
+    "Error Detection": "metaphase:prophase,anaphase:metaphase,telophase:anaphase,interphase:telophase",
+}
+
+
+def _resolve_phenotype_split(values: dict[str, str]) -> dict[str, str]:
+    """Map the UI ``pheno_split_*`` widgets onto canonical ``phenotype_split_*`` keys.
+
+    The track page's phenotype-splitting tab uses widget keys prefixed
+    ``pheno_split_`` (a transition *preset* selectbox plus custom from/to
+    multiselects and a confidence slider), but the orchestrator consumes the
+    registry keys ``phenotype_split_transitions`` / ``phenotype_split_confidence``
+    (``bfs2/tracking/orchestrator.py``).  Derive the canonical values so the
+    in-pipeline phenotype split is reachable headless.
+    """
+    confidence = st.session_state.get("pheno_split_confidence")
+    if confidence is not None:
+        values["phenotype_split_confidence"] = _serialize_session_value(confidence)
+
+    preset = st.session_state.get("pheno_split_preset")
+    if preset in _PHENOTYPE_SPLIT_PRESETS:
+        values["phenotype_split_transitions"] = _PHENOTYPE_SPLIT_PRESETS[preset]
+    elif preset == "Custom":
+        from_labels = st.session_state.get("pheno_split_from_labels") or []
+        to_labels = st.session_state.get("pheno_split_to_labels") or []
+        pairs = [f"{f}:{t}" for f in from_labels for t in to_labels if f != t]
+        if pairs:
+            values["phenotype_split_transitions"] = ",".join(pairs)
+
+    return values
 
 
 def collect_features_widgets() -> dict[str, str]:
@@ -757,9 +740,13 @@ def collect_load_data_widgets() -> dict[str, str]:
         "br_path",
         # Channel indices
         "nuclei_channel_index",
+        "nuclei_channel_index_secondary",
         "cyto_channel_index",
         "bf_channel_index",
         "channel_count",
+        # TIFF scene/filename parsing (set via Apply)
+        "tiff_scene_layout",
+        "tiff_filename_regex",
         # Channel names
         "ch0_name",
         "ch1_name",
@@ -883,6 +870,17 @@ def collect_postprocessing_widgets() -> dict[str, str]:
         "post_gpu_batch_size",
         "post_zarr_format",
         "post_output_dir_name",
+        # OME-Zarr conversion (advanced chunking / compression / sharding)
+        "post_chunk_mode",
+        "post_full_xy_chunk",
+        "post_full_z_chunk",
+        "post_compression_backend",
+        "post_nvcomp_devices",
+        "post_prefetch_readers",
+        "post_pyramid_enabled",
+        "post_pyramid_levels",
+        "post_sharding_enabled",
+        "post_shard_z_blocks",
         # Network copy
         "post_network_base",
         "post_copy_workers",
@@ -891,14 +889,24 @@ def collect_postprocessing_widgets() -> dict[str, str]:
         "post_manifest_output",
         "post_manifest_format",
         "post_manifest_name",
+        "post_manifest_grouping",
+        # Manifest artifact inclusion toggles
+        "post_include_feature_artifacts",
+        "post_include_tracking_artifacts",
+        "post_include_classification_artifacts",
+        "post_include_performance_report_artifacts",
+        "post_include_config_artifacts",
         # Folder selection filters
         "post_include_image_folders",
         "post_include_mask_folders",
         "post_include_image_zarrs",
         "post_include_mask_zarrs",
-        # Explicit folder selections
-        "post_selected_tiff_folders",
+        # Explicit folder/channel/artifact selections
+        "post_selected_tiff_targets",
         "post_selected_zarr_dirs",
+        "post_selected_artifact_items",
+        "post_selected_channel_indices",
+        "post_layer_name_components",
     ]
     return _collect_from_session(keys)
 
@@ -929,11 +937,8 @@ def collect_classification_widgets() -> dict[str, str]:
         "cls_annotation_image_sources",
         "cls_annotation_mask_sources",
         # Additional classification settings
-        "classify_type",
         "classify_n_estimators",
         "cls_template_type",
-        "cls_annotation_image_source",
-        "cls_annotation_mask_source",
         "cls_ann_add_timestamp",
         "cls_ann_file_mode",
         "cls_ann_existing_file",

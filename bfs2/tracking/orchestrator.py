@@ -279,9 +279,18 @@ def process_position_group(
     # (T4): the CSV column is `track_method` while the orchestrator/tracker use
     # `tracking_method`, so an unmapped CSV value was silently ignored.
     tracking_method = params.get("tracking_method", params.get("track_method", "overlap"))
-    gap_closing = params.get("gap_closing", True)
-    max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", 3)))
-    global_window = int(params.get("global_window", 0))
+    # M-TRK4: the UI/CSV persist the prefixed keys `track_gap_closing` /
+    # `track_max_gap`, while this consumer reads the un-prefixed `gap_closing` /
+    # `max_gap_length`. Accept the prefixed UI spellings as aliases (after the
+    # request-derived un-prefixed keys) so the UI toggle/value reaches the tracker.
+    gap_closing_raw = params.get("gap_closing", params.get("track_gap_closing", True))
+    gap_closing = (
+        str(gap_closing_raw).strip().lower() in ("true", "1", "yes")
+        if not isinstance(gap_closing_raw, bool)
+        else gap_closing_raw
+    )
+    max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", params.get("track_max_gap", 3))))
+    global_window = int(params.get("global_window", 6))
     max_jump_factor = params.get("max_jump_factor", 1.8)
     max_z_step_raw = params.get("max_z_step", None)
     # Hard-require z_scale — wrong values silently corrupt tracking. Centralized
@@ -359,9 +368,16 @@ def process_position_group(
     else:
         tracking_voxel_size = (1.0, 1.0, 1.0)
 
-    # Post-processing options
-    split_on_outlier = params.get("split_on_outlier_step", False)
-    outlier_k_sigma = params.get("outlier_k_sigma", 4.0)
+    # Post-processing options. Registry defaults: split_on_outlier_step=True,
+    # outlier_k_sigma=3.0 (api.py forwards the request fields under these keys).
+    # CSV/UI values may arrive as strings ("True"/"3.0"), so coerce explicitly.
+    split_on_outlier_raw = params.get("split_on_outlier_step", True)
+    split_on_outlier = (
+        str(split_on_outlier_raw).strip().lower() in ("true", "1", "yes")
+        if not isinstance(split_on_outlier_raw, bool)
+        else split_on_outlier_raw
+    )
+    outlier_k_sigma = float(params.get("outlier_k_sigma", 3.0))
     post_filter = params.get("post_filter", False)
     post_filter_params = {
         "batch_size": int(params.get("post_filter_batch_size", 1000)),
@@ -373,8 +389,64 @@ def process_position_group(
         "max_displacement_cv": float(params.get("post_filter_max_disp_cv", 1.0)),
     }
 
+    # WPS-H7 track quality post-filters (10 keys forwarded end-to-end but, until
+    # now, dropped by every tracking consumer). Read empty-safe + coerced; each
+    # gate is a NO-OP at its disabled sentinel (see filter_tracks_by_rules), so
+    # with the registry defaults flipped to disabled the block leaves scientific
+    # output unchanged unless a scientist opts in.
+    def _flt_int(key: str, default: int) -> int:
+        v = params.get(key, default)
+        try:
+            return int(v) if str(v).strip() != "" else default
+        except (TypeError, ValueError):
+            return default
+
+    def _flt_float(key: str, default: float) -> float:
+        v = params.get(key, default)
+        try:
+            return float(v) if str(v).strip() != "" else default
+        except (TypeError, ValueError):
+            return default
+
+    def _flt_bool(key: str, default: bool) -> bool:
+        v = params.get(key, default)
+        if isinstance(v, bool):
+            return v
+        return str(v).strip().lower() in ("true", "1", "yes")
+
+    flt_min_len = _flt_int("min_track_length", 1)
+    flt_max_len = _flt_int("max_track_length", 0)
+    flt_min_disp = _flt_float("min_displacement", 0.0)
+    flt_max_disp = _flt_float("max_displacement_filter", 0.0)
+    flt_start_before = _flt_int("must_start_before", 0)
+    flt_end_after = _flt_int("must_end_after", 0)
+    flt_gap_frac = _flt_float("max_gap_fraction", 1.0)
+    flt_remove_edge = _flt_bool("remove_edge", False)
+    flt_remove_incomplete = _flt_bool("remove_incomplete", False)
+    flt_remove_div = _flt_bool("remove_division_artifacts", False)
+    any_filter_enabled = (
+        flt_min_len > 1
+        or flt_max_len > 0
+        or flt_min_disp > 0.0
+        or flt_max_disp > 0.0
+        or flt_start_before > 0
+        or flt_end_after > 0
+        or (0.0 <= flt_gap_frac < 1.0)
+        or flt_remove_edge
+        or flt_remove_incomplete
+        or flt_remove_div
+    )
+
     write_outputs = params.get("write_outputs", True)
-    debug_mode = params.get("debug_mode", False)
+    # M-TRK3: the UI persists `track_debug` (canonical UI key) but this consumer
+    # reads `debug_mode`. Accept `track_debug` as an alias so the UI toggle reaches
+    # the orchestrator. CSV values arrive as strings, so coerce "False"/"0".
+    debug_mode_raw = params.get("debug_mode", params.get("track_debug", False))
+    debug_mode = (
+        str(debug_mode_raw).strip().lower() in ("true", "1", "yes")
+        if not isinstance(debug_mode_raw, bool)
+        else debug_mode_raw
+    )
 
     if gpu_device is None:
         use_gpu = bool(params.get("use_gpu", True))
@@ -620,6 +692,47 @@ def process_position_group(
                 logger.info(f"Mitosis cleanup: {cleanup_stats}")
         except Exception as e:
             logger.warning(f"Mitosis cleanup failed: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
+    # WPS-H7: track quality post-filters. Runs AFTER mitosis cleanup (so the
+    # division-artifact gate sees the cleaned lineage) and BEFORE statistics are
+    # computed (so stats/tracking_data.json reflect the filtered set). NOTE: the
+    # per-timepoint tracked-mask TIFFs were already written earlier in this loop,
+    # so they are NOT retroactively filtered — this affects analysis tables only.
+    # The whole block is skipped unless at least one gate is enabled, so it is a
+    # true no-op at disabled defaults.
+    if write_outputs and any_filter_enabled and tracker.tracks:
+        try:
+            from .track_postprocessing import filter_tracks_by_rules
+
+            try:
+                _probe = load_single_mask(file_list[0][0], debug_mode=debug_mode)
+                image_shape = tuple(_probe.shape) if _probe is not None else (1, 1, 1)
+                del _probe
+            except Exception:
+                image_shape = (1, 1, 1)
+            n_timepoints = len({tp for _, tp in file_list})
+            before_n = len(tracker.tracks)
+            kept, removed_counts = filter_tracks_by_rules(
+                tracker.tracks,
+                image_shape=image_shape,
+                min_track_length=flt_min_len,
+                max_track_length=flt_max_len,
+                min_displacement=flt_min_disp,
+                max_displacement=flt_max_disp,
+                must_start_before=flt_start_before,
+                must_end_after=flt_end_after,
+                max_gap_fraction=flt_gap_frac,
+                remove_edge=flt_remove_edge,
+                remove_incomplete=flt_remove_incomplete,
+                remove_division_artifacts=flt_remove_div,
+                n_timepoints=n_timepoints,
+            )
+            tracker.tracks = kept
+            logger.info(f"Track post-filter: kept {len(kept)}/{before_n} tracks; removed={removed_counts}")
+        except Exception as e:
+            logger.warning(f"Track post-filter failed: {e}")
             if debug_mode:
                 logger.debug(traceback.format_exc())
 

@@ -8,7 +8,6 @@ cyto_channel_index,0,io,"Cytoplasm channel index (e.g., 1 for GFP)"
 io_workers,8,preprocessing,I/O workers for downloads/file operations
 cpu_workers,4,preprocessing,CPU workers for black ref/z-attenuation
 gpu_workers,2,preprocessing,GPU workers for denoising
-denoise_save_raw,True,preprocessing,Save raw image data to project/Raw
 denoise_enabled,False,denoise,Run CP3 denoising
 denoise_skip_if_exists,True,denoise,Skip denoising if output already exists
 denoise_method,Dynamic Rescaling,denoise,Dynamic Rescaling|Constant Rescaling
@@ -46,7 +45,6 @@ seg_roi_enable,True,segment,Enable ROI detection
 seg_gpu_roi,True,segment,GPU ROI detection
 seg_enable_merged,False,segment,Enable merged nuclei detection
 seg_obj_filtering,False,segment,Object filtering
-seg_roi_timeout,15,segment,ROI detection timeout (seconds)
 seg_roi_min_size,5000,segment,ROI minimum size (voxels)
 seg_roi_threshold_method,percentile,segment,otsu|percentile|manual
 seg_roi_percentile_value,95.0,segment,ROI percentile threshold value
@@ -56,13 +54,10 @@ seg_roi_top_z_include_margin,2,segment,Top Z include margin
 seg_save_roi_visualization,True,segment,Save ROI visualization
 seg_save_roi_binary_mask,True,segment,Save ROI binary mask
 seg_roi_viz_every_n,1,segment,Visualize ROI every N timepoints
-seg_skip_roi_if_slow,False,segment,Skip ROI if detection is slow
 seg_multi_roi_enable,False,segment,Enable multi-ROI (multi-colony)
 seg_multi_roi_max_components,6,segment,Max ROI components
 seg_multi_roi_min_gap_vox,0,segment,Min gap between ROIs (voxels)
 seg_multi_roi_open_radius,1,segment,ROI morphological open radius
-seg_roi_temporal_smoothing,True,segment,Enable ROI temporal smoothing
-seg_roi_smoothing_window,5,segment,ROI temporal smoothing window
 seg_stitch_enable_percentile_stretch,True,segment,Enable percentile stretch (2D)
 seg_stitch_percentile_low,1.0,segment,Percentile low (2D)
 seg_stitch_percentile_high,90.0,segment,Percentile high (2D)
@@ -106,11 +101,8 @@ seg_crop_tile_norm_smooth3d,0,segment,Crop tile norm smooth 3D
 seg_min_z_slices,4,segment,Minimum Z slices per object
 seg_min_object_volume,5000,segment,Minimum object volume
 seg_use_gpu_filtering,True,segment,Use GPU for object filtering
-seg_resize_method,nearest,segment,nearest|bilinear|bicubic
 seg_save_individual_slices,False,segment,Save individual Z slices
 seg_save_3d_masks,True,segment,Save 3D segmentation masks
-seg_write_async,True,segment,Asynchronous I/O writing
-seg_io_max_workers,2,segment,Max I/O worker threads
 seg_skip_if_exists,False,segment,Skip if output exists
 seg_verbose_logging,True,segment,Enable verbose logging
 seg_debug_mode,True,segment,Enable debug mode
@@ -138,16 +130,16 @@ track_min_overlap_fraction,0.03,track,Minimum overlap fraction for linking
 track_split_on_outlier_step,True,track,Split tracks on outlier steps
 track_outlier_k_sigma,3.0,track,Outlier detection threshold (sigma)
 track_allow_division,True,track,Enable tracking of dividing cells
-track_min_length,3,track,Minimum track length (frames)
+track_min_length,1,track,Minimum track length (frames); 1=disabled
 track_max_length,0,track,Maximum track length (0=unlimited)
 track_min_displacement,0.0,track,Minimum total displacement (pixels)
 track_max_displacement,0.0,track,Maximum total displacement (0=unlimited)
 track_start_before,0,track,Must start before this frame (0=disabled)
 track_end_after,0,track,Must end after this frame (0=disabled)
-track_max_gap_frac,0.2,track,Max fraction of track that can be gaps
-track_remove_edge,True,track,Remove tracks touching image edges
+track_max_gap_frac,1.0,track,Max fraction of track that can be gaps
+track_remove_edge,False,track,Remove tracks touching image edges
 track_remove_incomplete,False,track,Remove tracks not spanning full series
-track_remove_div_artifacts,True,track,Remove short daughter tracks
+track_remove_div_artifacts,False,track,Remove short daughter tracks
 track_use_gpu,True,track,GPU acceleration for tracking
 track_gpu_device,auto,track,GPU device ID
 track_gpu_devices,auto,track,"GPU device IDs (comma-separated, or 'auto' for all)"
@@ -160,6 +152,8 @@ track_debug,False,track,Debug mode for tracking
 track_save_visualization,True,track,Save tracking visualizations
 track_save_data,True,track,Save tracking data files
 track_save_csv,True,track,Save tracking CSV output
+track_save_merged_masks,False,track,Save merged-nuclei masks for inspection
+track_save_mitosis_masks,False,track,Save mitotic-nuclei masks for inspection
 track_verbose_logging,False,track,Verbose logging
 track_debug_mode,False,track,Debug mode
 track_async_io,True,track,Async I/O operations

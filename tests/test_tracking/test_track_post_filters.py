@@ -1,0 +1,219 @@
+"""Tests for filter_tracks_by_rules track quality post-filter (WPS-H7)."""
+
+import pytest
+
+from bfs2.tracking.nucleus_tracker import Nucleus
+from bfs2.tracking.track_postprocessing import filter_tracks_by_rules
+
+
+def _make_nucleus(label_id, timepoint, centroid=(5.0, 5.0, 5.0), area=1000, parent_id=None):
+    """Create a Nucleus with the minimal attributes the filter reads."""
+    n = Nucleus(label_id, None, timepoint, centroid, area)
+    n.parent_id = parent_id
+    return n
+
+
+def _track(timepoints, centroid=(5.0, 5.0, 5.0), parent_id=None):
+    """Build a single track (list of Nucleus) over the given timepoints.
+
+    Only the first nucleus carries parent_id (daughter-track convention).
+    """
+    pts = []
+    for i, tp in enumerate(timepoints):
+        pts.append(_make_nucleus(1, tp, centroid=centroid, parent_id=parent_id if i == 0 else None))
+    return pts
+
+
+# Image is 10x10x10; an interior centroid is far from every border.
+_SHAPE = (10, 10, 10)
+
+# All-disabled sentinel kwargs; individual tests override one gate at a time.
+_DISABLED = {
+    "min_track_length": 1,
+    "max_track_length": 0,
+    "min_displacement": 0.0,
+    "max_displacement": 0.0,
+    "must_start_before": 0,
+    "must_end_after": 0,
+    "max_gap_fraction": 1.0,
+    "remove_edge": False,
+    "remove_incomplete": False,
+    "remove_division_artifacts": False,
+    "n_timepoints": 0,
+}
+
+
+def _run(tracks, **overrides):
+    kw = {**_DISABLED, **overrides}
+    return filter_tracks_by_rules(tracks, image_shape=_SHAPE, **kw)
+
+
+@pytest.mark.unit
+class TestFilterTracksByRules:
+    def test_no_op_at_disabled_sentinels(self):
+        """All gates disabled keeps every track unchanged."""
+        tracks = {
+            1: _track([1]),  # 1-frame
+            2: _track([1, 2, 3]),  # interior
+            3: _track([1, 2], centroid=(0.0, 5.0, 5.0)),  # border centroid
+        }
+        kept, counts = _run(tracks)
+        assert set(kept.keys()) == {1, 2, 3}
+        assert all(v == 0 for v in counts.values())
+
+    def test_min_track_length_drops_short(self):
+        """min_track_length=3 drops a 2-frame track, keeps a 3-frame track."""
+        tracks = {1: _track([1, 2]), 2: _track([1, 2, 3])}
+        kept, counts = _run(tracks, min_track_length=3)
+        assert set(kept.keys()) == {2}
+        assert counts["short"] == 1
+
+    def test_min_track_length_le_1_is_noop(self):
+        """min_track_length=1 keeps a 1-frame track."""
+        tracks = {1: _track([1])}
+        kept, counts = _run(tracks, min_track_length=1)
+        assert set(kept.keys()) == {1}
+        assert counts["short"] == 0
+
+    def test_max_track_length_drops_long(self):
+        """max_track_length=5 drops a 6-frame track; 0 keeps it."""
+        long_track = {1: _track([1, 2, 3, 4, 5, 6])}
+        kept, counts = _run(long_track, max_track_length=5)
+        assert kept == {}
+        assert counts["long"] == 1
+
+        kept0, counts0 = _run({1: _track([1, 2, 3, 4, 5, 6])}, max_track_length=0)
+        assert set(kept0.keys()) == {1}
+        assert counts0["long"] == 0
+
+    def test_min_displacement_drops_stationary(self):
+        """Stationary track (start==end centroid) dropped when min_displacement>0."""
+        stationary = _track([1, 2, 3], centroid=(5.0, 5.0, 5.0))
+        kept, counts = _run({1: stationary}, min_displacement=1.0)
+        assert kept == {}
+        assert counts["low_displacement"] == 1
+
+        # Same track is kept at the disabled sentinel.
+        kept0, counts0 = _run({1: _track([1, 2, 3])}, min_displacement=0.0)
+        assert set(kept0.keys()) == {1}
+
+    def test_max_displacement_drops_fast(self):
+        """Large net centroid shift dropped when max_displacement set; kept at 0.0."""
+        pts = [
+            _make_nucleus(1, 1, centroid=(1.0, 1.0, 1.0)),
+            _make_nucleus(1, 2, centroid=(8.0, 8.0, 8.0)),
+        ]
+        kept, counts = _run({1: pts}, max_displacement=1.0)
+        assert kept == {}
+        assert counts["high_displacement"] == 1
+
+        pts2 = [
+            _make_nucleus(1, 1, centroid=(1.0, 1.0, 1.0)),
+            _make_nucleus(1, 2, centroid=(8.0, 8.0, 8.0)),
+        ]
+        kept0, _ = _run({1: pts2}, max_displacement=0.0)
+        assert set(kept0.keys()) == {1}
+
+    def test_must_start_before_drops_late_start(self):
+        """Track starting at tp=5 dropped when must_start_before=3; kept at 0."""
+        tracks = {1: _track([5, 6, 7])}
+        kept, counts = _run(tracks, must_start_before=3)
+        assert kept == {}
+        assert counts["late_start"] == 1
+
+        kept0, _ = _run({1: _track([5, 6, 7])}, must_start_before=0)
+        assert set(kept0.keys()) == {1}
+
+    def test_must_end_after_drops_early_end(self):
+        """Track ending at tp=2 dropped when must_end_after=8; kept at 0."""
+        tracks = {1: _track([1, 2])}
+        kept, counts = _run(tracks, must_end_after=8)
+        assert kept == {}
+        assert counts["early_end"] == 1
+
+        kept0, _ = _run({1: _track([1, 2])}, must_end_after=0)
+        assert set(kept0.keys()) == {1}
+
+    def test_max_gap_fraction_drops_gappy(self):
+        """Track observed at tp [1,5] (gap_frac 0.6) dropped at 0.2; kept at >=1.0."""
+        gappy = {1: _track([1, 5])}  # span=5, observed=2 -> gap_frac=0.6
+        kept, counts = _run(gappy, max_gap_fraction=0.2)
+        assert kept == {}
+        assert counts["gappy"] == 1
+
+        kept0, _ = _run({1: _track([1, 5])}, max_gap_fraction=1.0)
+        assert set(kept0.keys()) == {1}
+
+    def test_remove_edge_drops_border_centroid(self):
+        """Centroid at (0,y,x) dropped when remove_edge=True; interior kept; False keeps border."""
+        border = {1: _track([1, 2], centroid=(0.0, 5.0, 5.0))}
+        kept, counts = _run(border, remove_edge=True)
+        assert kept == {}
+        assert counts["edge"] == 1
+
+        interior = {2: _track([1, 2], centroid=(5.0, 5.0, 5.0))}
+        kept_i, counts_i = _run(interior, remove_edge=True)
+        assert set(kept_i.keys()) == {2}
+        assert counts_i["edge"] == 0
+
+        kept_off, _ = _run({1: _track([1, 2], centroid=(0.0, 5.0, 5.0))}, remove_edge=False)
+        assert set(kept_off.keys()) == {1}
+
+    def test_remove_edge_2d_image_shape(self):
+        """2D (Y,X) promotes to (1,Y,X); the degenerate z-dim must NOT count as edge.
+
+        A track whose centroid is interior in Y/X (5,5 within a 10x10 frame) is kept
+        even though its promoted z==0: the z-edge gate is skipped when z_max<=1, so a
+        2D run with remove_edge=True no longer drops every track.
+        """
+        interior = {1: _track([1, 2], centroid=(0.0, 5.0, 5.0))}
+        kept, counts = filter_tracks_by_rules(
+            interior,
+            image_shape=(10, 10),
+            **{**_DISABLED, "remove_edge": True},
+        )
+        assert set(kept.keys()) == {1}
+        assert counts["edge"] == 0
+
+    def test_remove_incomplete_drops_partial(self):
+        """With n_timepoints=10, a tp 1..4 track dropped; full-span gapless kept."""
+        partial = {1: _track([1, 2, 3, 4])}
+        kept, counts = _run(partial, remove_incomplete=True, n_timepoints=10)
+        assert kept == {}
+        assert counts["incomplete"] == 1
+
+        full = {2: _track([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])}
+        kept_f, counts_f = _run(full, remove_incomplete=True, n_timepoints=10)
+        assert set(kept_f.keys()) == {2}
+        assert counts_f["incomplete"] == 0
+
+    def test_remove_division_artifacts_drops_short_daughter(self):
+        """1-frame daughter (parent_id set) dropped; non-daughter 1-frame not dropped by this gate."""
+        daughter = {1: _track([5], parent_id=99)}
+        kept, counts = _run(daughter, remove_division_artifacts=True)
+        assert kept == {}
+        assert counts["division_artifact"] == 1
+
+        non_daughter = {2: _track([5], parent_id=None)}
+        kept_nd, counts_nd = _run(non_daughter, remove_division_artifacts=True)
+        assert set(kept_nd.keys()) == {2}
+        assert counts_nd["division_artifact"] == 0
+
+    def test_returns_removed_counts(self):
+        """removed_counts sums to (input - kept) and tags each reason."""
+        tracks = {
+            1: _track([1, 2]),  # short (len 2 < 3)
+            2: _track([1, 2, 6]),  # len 3, span 6 -> gap_frac 0.5 > 0.2
+            3: _track([1, 2, 3]),  # kept
+        }
+        kept, counts = _run(tracks, min_track_length=3, max_gap_fraction=0.2)
+        assert set(kept.keys()) == {3}
+        assert counts["short"] == 1
+        assert counts["gappy"] == 1
+        assert sum(counts.values()) == len(tracks) - len(kept)
+
+    def test_empty_tracks_returns_empty(self):
+        """filter_tracks_by_rules({}, ...) returns ({}, all-zero counts)."""
+        kept, counts = _run({})
+        assert kept == {}
+        assert all(v == 0 for v in counts.values())
