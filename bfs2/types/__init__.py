@@ -24,6 +24,7 @@ _LAZY_IMPORTS = {
     "BaseRequest": (".requests", "BaseRequest"),
     "PreprocessRequest": (".requests", "PreprocessRequest"),
     "SegmentationRequest": (".requests", "SegmentationRequest"),
+    "TrainingRequest": (".requests", "TrainingRequest"),
     "TrackingRequest": (".requests", "TrackingRequest"),
     "FeatureRequest": (".requests", "FeatureRequest"),
     "ClassificationRequest": (".requests", "ClassificationRequest"),
@@ -32,6 +33,7 @@ _LAZY_IMPORTS = {
     "BaseResult": (".results", "BaseResult"),
     "PreprocessResult": (".results", "PreprocessResult"),
     "SegmentationResult": (".results", "SegmentationResult"),
+    "TrainingResult": (".results", "TrainingResult"),
     "TrackingResult": (".results", "TrackingResult"),
     "FeatureResult": (".results", "FeatureResult"),
     "ClassificationResult": (".results", "ClassificationResult"),
@@ -59,6 +61,7 @@ if TYPE_CHECKING:
         PreprocessRequest,
         SegmentationRequest,
         TrackingRequest,
+        TrainingRequest,
     )
     from .results import (
         ArtifactManifest,
@@ -69,6 +72,7 @@ if TYPE_CHECKING:
         PreprocessResult,
         SegmentationResult,
         TrackingResult,
+        TrainingResult,
     )
 
 

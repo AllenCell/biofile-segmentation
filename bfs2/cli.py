@@ -38,6 +38,7 @@ from .api import (
     run_preprocessing,
     run_segmentation,
     run_tracking,
+    run_training,
 )
 from .types import (
     ClassificationRequest,
@@ -46,6 +47,7 @@ from .types import (
     PreprocessRequest,
     SegmentationRequest,
     TrackingRequest,
+    TrainingRequest,
 )
 
 
@@ -70,6 +72,18 @@ def _print_result(result, verbose: bool = False):
             print(f"Tracks: {result.num_tracks}")
         if hasattr(result, "features_path") and result.features_path:
             print(f"Features: {result.features_path}")
+        if hasattr(result, "model_path") and result.model_path:
+            print(f"Model: {result.model_path}")
+        if getattr(result, "loss_curve_path", None):
+            print(f"Loss curve: {result.loss_curve_path}")
+        if getattr(result, "eval_metrics", None):
+            print("Eval AP@IoU:")
+            for mode, by_threshold in result.eval_metrics.items():
+                if isinstance(by_threshold, dict):
+                    aps = ", ".join(f"IoU {thr}: {ap:.4f}" for thr, ap in by_threshold.items())
+                    print(f"  [{mode}] {aps}")
+                else:  # flat fallback
+                    print(f"  IoU {mode}: {by_threshold:.4f}")
 
         if verbose and hasattr(result, "summary_metrics") and result.summary_metrics:
             print("\nMetrics:")
@@ -677,6 +691,236 @@ class BFS2CLI:
         _print_result(result, verbose)
 
         return 0 if result.success else 1
+
+    def train(
+        self,
+        dataset_dirs: str,
+        output_dir: str = "project",
+        compartment: str = "nuclei",
+        base_model: str = "cpsam",
+        model_name: str = "bfs_custom_model",
+        mask_suffix: str = "_masks.tif",
+        image_suffix: str = ".tif",
+        nuclei_suffix: str = "_nuclei.tif",
+        cell_suffix: str = "_cell.tif",
+        anisotropy: float = 1.0,
+        planes: str = "YX,YZ,XZ",
+        crop_size: int = 0,
+        min_objects_per_slice: int = 2,
+        max_objects_per_slice: int = 0,
+        nimg_per_volume: int = 0,
+        total_slices: int = 0,
+        frac_xy: float = 0.0,
+        frac_yz: float = 0.0,
+        frac_xz: float = 0.0,
+        frac_class: str = "",
+        skip_class: str = "",
+        boost_class: str = "",
+        classification_csv: str = "",
+        class_min_confidence: float = 0.0,
+        test_split: float = 0.1,
+        eval_mode: str = "slice",
+        n_epochs: int = 100,
+        learning_rate: float = 1e-5,
+        weight_decay: float = 0.1,
+        batch_size: int = 1,
+        recursive: bool = True,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        seed: int = 0,
+        dry_run: bool = False,
+        verbose: bool = False,
+    ) -> int:
+        """
+        Fine-tune a custom Cellpose model from 3D masks and images.
+
+        Pools (image, mask) pairs across one or more dataset directories, slices the
+        3D volumes into 2D crops (YX/YZ/XZ planes), fine-tunes a base Cellpose model,
+        and evaluates a held-out split. The saved model can be passed back to
+        ``bfs segment`` via ``--model <path>``.
+
+        Args:
+            dataset_dirs: Comma-separated directories holding paired image/mask TIFFs.
+            output_dir: Output directory (default: project).
+            compartment: "nuclei" (single image) or "cell" (nuclei+cell composited).
+            base_model: Base model to fine-tune (e.g. cpsam, cpsam_v2, cpdino,
+                cpdino-vitb, or a custom model path).
+            model_name: Name for the saved fine-tuned model.
+            mask_suffix: Filename suffix identifying mask files.
+            image_suffix: Image suffix for the nuclei compartment.
+            nuclei_suffix: Nuclei-channel suffix for the cell compartment.
+            cell_suffix: Cell-channel suffix for the cell compartment.
+            anisotropy: Z anisotropy (ratio of Z spacing to XY spacing).
+            planes: Comma-separated planes to slice (subset of YX,YZ,XZ).
+            crop_size: Random crop size in pixels (0 = full plane).
+            min_objects_per_slice: Drop slices with fewer object masks than this.
+            max_objects_per_slice: Drop slices with more object masks than this
+                (0 = no upper bound).
+            nimg_per_volume: Max slices kept per source volume/FOV after filtering
+                (0 = keep all surviving slices).
+            total_slices: Global training-slice budget across all FOVs (0 = keep all).
+            frac_xy: Target fraction of selected slices from the YX plane (0 = auto).
+            frac_yz: Target fraction from the YZ plane.
+            frac_xz: Target fraction from the XZ plane.
+            frac_class: Comma-separated "class OP n:fraction" targets, e.g.
+                "metaphase>=1:0.3" (>=30% of selected slices contain metaphase).
+            skip_class: Comma-separated class rules; drop a slice if any is satisfied,
+                e.g. "apoptosis>3,artifact>5". Uses BFS classification predictions.
+            boost_class: Comma-separated class rules; slices satisfying any are sampled
+                first under nimg_per_volume, e.g. "metaphase>=2".
+            classification_csv: Explicit predictions.csv path (else auto-discovered
+                from each mask's project at classification/predictions.csv).
+            class_min_confidence: Ignore class predictions below this confidence.
+            test_split: Fraction of source volumes held out for evaluation.
+            eval_mode: "slice" (2D AP, fast), "volume" (3D do_3D AP on held-out
+                whole volumes), or "both".
+            n_epochs: Number of training epochs.
+            learning_rate: Learning rate.
+            weight_decay: Weight decay.
+            batch_size: Training batch size.
+            recursive: Search dataset_dirs recursively.
+            gpu: Use GPU acceleration.
+            gpu_device: GPU device index.
+            seed: RNG seed for splitting/cropping reproducibility.
+            dry_run: Stage the dataset only; skip the actual training.
+            verbose: Show detailed output.
+
+        Returns:
+            Exit code (0 = success, 1 = failure).
+        """
+        if not dataset_dirs:
+            print("Error: dataset_dirs is required")
+            sys.exit(1)
+
+        dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
+        plane_tuple = tuple(p.strip().upper() for p in str(planes).split(",") if p.strip())
+        skip_class_rules = [r.strip() for r in str(skip_class).split(",") if r.strip()]
+        boost_class_rules = [r.strip() for r in str(boost_class).split(",") if r.strip()]
+        class_fraction_rules = [r.strip() for r in str(frac_class).split(",") if r.strip()]
+
+        request = TrainingRequest(
+            dataset_dirs=dirs,
+            output_dir=Path(output_dir).resolve(),
+            compartment=compartment,
+            base_model=base_model,
+            model_name=model_name,
+            mask_suffix=mask_suffix,
+            image_suffix=image_suffix,
+            nuclei_suffix=nuclei_suffix,
+            cell_suffix=cell_suffix,
+            anisotropy=anisotropy,
+            planes=plane_tuple,
+            crop_size=crop_size,
+            min_objects_per_slice=min_objects_per_slice,
+            max_objects_per_slice=max_objects_per_slice,
+            nimg_per_volume=nimg_per_volume,
+            total_slices=total_slices,
+            frac_xy=frac_xy,
+            frac_yz=frac_yz,
+            frac_xz=frac_xz,
+            class_fraction_rules=class_fraction_rules,
+            skip_class_rules=skip_class_rules,
+            boost_class_rules=boost_class_rules,
+            classification_csv=classification_csv,
+            class_min_confidence=class_min_confidence,
+            test_split=test_split,
+            eval_mode=eval_mode,
+            n_epochs=n_epochs,
+            learning_rate=learning_rate,
+            weight_decay=weight_decay,
+            batch_size=batch_size,
+            recursive=recursive,
+            use_gpu=gpu,
+            gpu_device=gpu_device,
+            seed=seed,
+            dry_run=dry_run,
+        )
+
+        print(f"Training {compartment} model '{model_name}' from {len(dirs)} dataset dir(s)")
+        result = run_training(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def train_sweep(
+        self,
+        dataset_dirs: str,
+        sizes: str = "0.1,0.25,0.5,1.0",
+        output_dir: str = "project",
+        compartment: str = "nuclei",
+        base_model: str = "cpsam",
+        model_name: str = "bfs_custom_model",
+        gpu_devices: str = "",
+        eval_mode: str = "volume",
+        anisotropy: float = 1.0,
+        planes: str = "YX,YZ,XZ",
+        total_slices: int = 0,
+        n_epochs: int = 100,
+        learning_rate: float = 1e-5,
+        weight_decay: float = 0.1,
+        batch_size: int = 1,
+        gpu: bool = True,
+        seed: int = 0,
+    ) -> int:
+        """
+        Learning-curve sweep: fine-tune at increasing training-set sizes.
+
+        Trains the same recipe on progressively larger random subsets of the staged
+        training slices against a fixed held-out eval set, then plots AP/IoU vs the
+        number of training images and training mask objects so you can see where
+        accuracy plateaus. Independent per-size runs are distributed across
+        ``--gpu-devices`` (cellpose training itself is single-GPU).
+
+        Args:
+            dataset_dirs: Comma-separated directories holding paired image/mask TIFFs.
+            sizes: Comma-separated fractions (0-1) or absolute slice counts, e.g.
+                "0.1,0.25,0.5,1.0" or "50,100,200".
+            output_dir: Output directory (default: project).
+            gpu_devices: Comma-separated GPU ids to spread runs over, e.g. "0,1,2,3".
+            eval_mode: "slice", "volume" (default), or "both".
+            (other args mirror `bfs train`).
+
+        Returns:
+            Exit code (0 = success, 1 = failure).
+        """
+        if not dataset_dirs:
+            print("Error: dataset_dirs is required")
+            sys.exit(1)
+
+        from .training.sweep import run_sweep
+
+        dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
+        size_list = [float(s.strip()) for s in str(sizes).split(",") if s.strip()]
+        devices = _parse_gpu_devices(gpu_devices, fallback=0) if gpu_devices else None
+        plane_tuple = tuple(p.strip().upper() for p in str(planes).split(",") if p.strip())
+
+        request = TrainingRequest(
+            dataset_dirs=dirs,
+            output_dir=Path(output_dir).resolve(),
+            compartment=compartment,
+            base_model=base_model,
+            model_name=model_name,
+            anisotropy=anisotropy,
+            planes=plane_tuple,
+            total_slices=total_slices,
+            eval_mode=eval_mode,
+            n_epochs=n_epochs,
+            learning_rate=learning_rate,
+            weight_decay=weight_decay,
+            batch_size=batch_size,
+            use_gpu=gpu,
+            seed=seed,
+        )
+
+        output_root = Path(output_dir).resolve() / "training" / f"{model_name}_sweep"
+        print(f"Learning-curve sweep: sizes={size_list} devices={devices or 'single'}")
+        df = run_sweep(request, size_list, output_root, gpu_devices=devices)
+        if df.empty:
+            print("Sweep produced no results (no training slices?).")
+            return 1
+        print(f"\nSweep complete: {len(df)} points -> {output_root / 'sweep_results.csv'}")
+        print(df.to_string(index=False))
+        return 0
 
     def track(
         self,

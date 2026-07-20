@@ -22,6 +22,7 @@ __all__ = [
     "ArtifactManifest",
     "PreprocessResult",
     "SegmentationResult",
+    "TrainingResult",
     "TrackingResult",
     "FeatureResult",
     "ClassificationResult",
@@ -173,6 +174,61 @@ class SegmentationResult(BaseResult):
                 "num_objects": self.num_objects,
                 "num_timepoints": self.num_timepoints,
                 "objects_per_timepoint": self.objects_per_timepoint,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
+        return result
+
+
+@dataclass
+class TrainingResult(BaseResult):
+    """
+    Result from fine-tuning a custom Cellpose model.
+
+    Attributes:
+        model_path: Path to the saved fine-tuned model weights
+        compartment: Which compartment the model was trained for ("nuclei"/"cell")
+        base_model: Base model the fine-tune started from
+        n_source_volumes: Number of 3D source (image, mask) pairs collected
+        n_train_samples: Number of 2D training slices
+        n_test_samples: Number of 2D held-out evaluation slices
+        train_losses: Per-epoch training loss
+        test_losses: Per-epoch held-out loss
+        loss_curve_path: Path to the saved loss-curve PNG (if rendered)
+        eval_metrics: Average precision per eval mode and IoU threshold
+            (e.g. {"slice": {"0.5": 0.83}, "volume": {"0.5": 0.79}})
+        artifacts: Output artifact manifest
+        summary_metrics: Summary statistics
+    """
+
+    model_path: Path | None = None
+    compartment: str = ""
+    base_model: str = ""
+    n_source_volumes: int = 0
+    n_train_samples: int = 0
+    n_test_samples: int = 0
+    train_losses: list[float] = field(default_factory=list)
+    test_losses: list[float] = field(default_factory=list)
+    loss_curve_path: Path | None = None
+    eval_metrics: dict[str, Any] = field(default_factory=dict)
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "model_path": str(self.model_path) if self.model_path else None,
+                "compartment": self.compartment,
+                "base_model": self.base_model,
+                "n_source_volumes": self.n_source_volumes,
+                "n_train_samples": self.n_train_samples,
+                "n_test_samples": self.n_test_samples,
+                "train_losses": self.train_losses,
+                "test_losses": self.test_losses,
+                "loss_curve_path": str(self.loss_curve_path) if self.loss_curve_path else None,
+                "eval_metrics": self.eval_metrics,
                 "artifacts": self.artifacts.to_dict() if self.artifacts else None,
                 "summary_metrics": self.summary_metrics,
             }

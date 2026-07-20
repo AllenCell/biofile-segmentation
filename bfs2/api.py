@@ -46,6 +46,7 @@ from .types.requests import (
     PreprocessRequest,
     SegmentationRequest,
     TrackingRequest,
+    TrainingRequest,
 )
 from .types.results import (
     ArtifactManifest,
@@ -56,12 +57,14 @@ from .types.results import (
     PreprocessResult,
     SegmentationResult,
     TrackingResult,
+    TrainingResult,
 )
 from .utils.path_utils import is_url_path
 
 __all__ = [
     "run_preprocessing",
     "run_segmentation",
+    "run_training",
     "run_tracking",
     "run_features",
     "run_classification",
@@ -859,6 +862,183 @@ def run_segmentation(
     # Write manifest
     result.manifest_path = _write_manifest(request, result)
 
+    return result
+
+
+def _warn_if_gpu_unavailable(request: TrainingRequest, log: Any) -> None:
+    """Warn (don't fail) when GPU training is requested but no CUDA device is visible.
+
+    Cellpose fine-tuning is impractically slow on CPU, so surface a clear heads-up rather
+    than letting a multi-hour CPU run start silently.
+    """
+    if not getattr(request, "use_gpu", True):
+        log.warning("Training requested with use_gpu=False; cellpose fine-tuning on CPU is very slow.")
+        return
+    try:
+        from .utils.gpu_scheduler import detect_available_gpu_count
+
+        if detect_available_gpu_count() <= 0:
+            log.warning("use_gpu=True but no GPU is visible; cellpose training will fall back to CPU and be very slow.")
+    except Exception as e:  # pragma: no cover - detection is best-effort
+        log.debug("GPU availability check skipped: %s", e)
+
+
+def run_training(
+    request: TrainingRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> TrainingResult:
+    """
+    Fine-tune a custom Cellpose model from BFS 3D masks.
+
+    Source (image, mask) volumes are pooled across ``request.dataset_dirs``, sliced
+    into 2D crops (YX/YZ/XZ planes), and used to fine-tune ``request.base_model`` via
+    ``cellpose.train.train_seg``. A held-out split is evaluated with average
+    precision. The saved model can be passed back to a SegmentationRequest as a
+    custom nuclei/cell model.
+
+    Args:
+        request: TrainingRequest with dataset dirs and hyperparameters.
+        progress_callback: Optional callback for progress updates.
+        output_callback: Optional callback for log messages.
+
+    Returns:
+        TrainingResult with the model path, loss curves and evaluation metrics.
+    """
+    from .utils.context import context_scope
+    from .utils.run_logger import get_run_logger
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    run_logger = get_run_logger()
+    is_pipeline_run = run_logger.has_active_run()
+    if not is_pipeline_run:
+        run_logger.start_run(
+            run_id=request.run_id,
+            analysis_id=request.analysis_id,
+            output_dir=request.output_dir,
+            input_file=",".join(str(d) for d in request.dataset_dirs),
+            config_csv_path=_get_config_csv_path(request),
+        )
+
+    with context_scope(run_id=request.run_id, analysis_id=request.analysis_id, stage="training"):
+        log.info(
+            "Starting training: compartment=%s base_model=%s dataset_dirs=%s",
+            request.compartment,
+            request.base_model,
+            [str(d) for d in request.dataset_dirs],
+        )
+        _warn_if_gpu_unavailable(request, log)
+        _processing_log_path = _write_processing_log(request, "training")
+        run_logger.start_step("training")
+
+        try:
+            from .training.trainer import finetune, prepare_staging
+
+            output_root = request.output_dir / "training" / request.model_name
+            output_root.mkdir(parents=True, exist_ok=True)
+
+            if progress_callback:
+                progress_callback("training", 0, 3, "staging dataset")
+            staging = prepare_staging(request, output_root)
+            log.info(
+                "Staged %d train / %d test slice(s) from %d source volume(s).",
+                staging.n_train_slices,
+                staging.n_test_slices,
+                staging.n_source_volumes,
+            )
+            if staging.n_train_slices == 0:
+                raise RuntimeError(
+                    "No training slices were produced. Check that masks contain objects "
+                    "and that anisotropy/plane settings are correct."
+                )
+
+            if request.dry_run:
+                outcome = None
+            else:
+                if progress_callback:
+                    progress_callback("training", 1, 3, "fine-tuning")
+                outcome = finetune(request, staging, output_root)
+
+            artifacts = ArtifactManifest()
+            if staging.training_set_csv:
+                artifacts.add_artifact("training_set", staging.training_set_csv)
+            if outcome is not None:
+                artifacts.add_artifact("model", outcome.model_path)
+                if outcome.loss_curve_path:
+                    artifacts.add_artifact("loss_curve", outcome.loss_curve_path)
+                if outcome.eval_metrics:
+                    from .training.reporting import plot_eval_metrics, write_eval_metrics_csv
+
+                    eval_csv = write_eval_metrics_csv(outcome.eval_metrics, output_root / "eval_metrics.csv")
+                    artifacts.add_artifact("eval_metrics", eval_csv)
+                    eval_plot = plot_eval_metrics(outcome.eval_metrics, output_root / "eval_metrics.png")
+                    if eval_plot:
+                        artifacts.add_artifact("eval_plot", eval_plot)
+                if outcome.volumetric_eval_csv:
+                    artifacts.add_artifact("volumetric_object_eval", outcome.volumetric_eval_csv)
+                for i, plot_path in enumerate(outcome.volumetric_plots):
+                    artifacts.add_artifact(f"volumetric_plot_{i}", plot_path)
+
+            if progress_callback:
+                progress_callback("training", 3, 3, "done")
+
+            run_logger.complete_step(
+                "training",
+                metadata={
+                    "n_source_volumes": staging.n_source_volumes,
+                    "n_train_slices": staging.n_train_slices,
+                    "n_test_slices": staging.n_test_slices,
+                },
+            )
+
+            result = TrainingResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=True,
+                model_path=outcome.model_path if outcome else None,
+                compartment=request.compartment,
+                base_model=request.base_model,
+                n_source_volumes=staging.n_source_volumes,
+                n_train_samples=staging.n_train_slices,
+                n_test_samples=staging.n_test_slices,
+                train_losses=outcome.train_losses if outcome else [],
+                test_losses=outcome.test_losses if outcome else [],
+                loss_curve_path=outcome.loss_curve_path if outcome else None,
+                eval_metrics=outcome.eval_metrics if outcome else {},
+                artifacts=artifacts,
+                summary_metrics={
+                    "n_train_volumes": staging.n_train_volumes,
+                    "n_test_volumes": staging.n_test_volumes,
+                },
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+            if not is_pipeline_run:
+                run_logger.complete_run()
+
+        except Exception as e:
+            log.error(f"Training failed: {e}")
+            run_logger.fail_step("training", str(e))
+            if not is_pipeline_run:
+                run_logger.fail_run(str(e))
+
+            result = TrainingResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+    result.manifest_path = _write_manifest(request, result)
     return result
 
 
