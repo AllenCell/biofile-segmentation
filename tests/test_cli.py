@@ -203,6 +203,66 @@ class TestCLIFeaturesCommand:
 
         mock_run_feat.assert_called_once()
 
+    @patch("bfs2.cli.run_features")
+    def test_features_cli_forwards_cellprofiler_flags(self, mock_run_feat, tmp_path):
+        """The CLI must expose the CellProfiler flags the GUI/config path has (parity)."""
+        from bfs2.cli import BFS2CLI
+        from bfs2.types import FeatureResult
+
+        (tmp_path / "masks").mkdir()
+        (tmp_path / "raw").mkdir()
+        mock_run_feat.return_value = FeatureResult(run_id="t", success=True, num_objects=1, num_features=1)
+
+        BFS2CLI().features(
+            masks_dir=str(tmp_path / "masks"),
+            raw_dir=str(tmp_path / "raw"),
+            output_dir=str(tmp_path / "out"),
+            channels="1",
+            cp_enabled=True,
+            cp_enable_sizeshape=True,
+            cp_enable_texture=True,
+            cp_texture_gray_levels=64,
+            gpu_slots_per_device=3,
+        )
+
+        req = mock_run_feat.call_args[0][0]
+        assert req.cp_enabled is True
+        assert req.cp_enable_sizeshape is True
+        assert req.cp_enable_texture is True
+        assert req.cp_texture_gray_levels == 64
+        assert req.gpu_slots_per_device == 3
+
+    @patch("bfs2.features.batch_processor.run_feature_extraction_pipeline")
+    def test_features_flags_and_gpu_slots_reach_cp_batch(self, mock_batch, tmp_path):
+        """CLI flags + gpu_slots must reach the CP batch's params (full CLI->api->batch path).
+
+        Guards the run_features key-mapping fix: batch_processor reads feat_gpu_slots, not
+        gpu_slots_per_device, so the request slot count must be aliased or the CP step is
+        stuck at 1 slot (one GPU idle).
+        """
+        from bfs2.cli import BFS2CLI
+        from bfs2.types import FeatureResult
+
+        (tmp_path / "m").mkdir()
+        (tmp_path / "r").mkdir()
+        mock_batch.return_value = FeatureResult(run_id="t", success=True, num_objects=1, num_features=1)
+
+        BFS2CLI().features(
+            masks_dir=str(tmp_path / "m"),
+            raw_dir=str(tmp_path / "r"),
+            output_dir=str(tmp_path / "out"),
+            channels="1",
+            cp_enabled=True,
+            cp_enable_texture=True,
+            gpu_slots_per_device=4,
+        )
+
+        params = mock_batch.call_args.kwargs["params"]
+        assert params["cp_enabled"] is True
+        assert params["cp_enable_texture"] is True
+        assert params["feat_gpu_slots"] == 4  # the key batch_processor actually reads
+        assert params["gpu_slots"] == 4
+
 
 class TestCLIPipelineCommand:
     """Tests for pipeline command."""

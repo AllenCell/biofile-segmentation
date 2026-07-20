@@ -1647,6 +1647,14 @@ class BFS2CLI:
         measurements: str = "intensity,shape,texture",
         gpu: bool = True,
         output_format: str = "parquet",
+        cp_enabled: bool = False,
+        cp_enable_intensity: bool = False,
+        cp_enable_sizeshape: bool = False,
+        cp_enable_texture: bool = False,
+        cp_use_gpu: bool = True,
+        cp_texture_scale: int = 3,
+        cp_texture_gray_levels: int = 256,
+        gpu_slots_per_device: int | None = None,
         verbose: bool = False,
     ) -> int:
         """
@@ -1660,6 +1668,16 @@ class BFS2CLI:
             measurements: Comma-separated list of measurements
             gpu: Use GPU acceleration
             output_format: Output format (parquet or csv)
+            cp_enabled: Enable CellProfiler measurements (parity with the GUI /
+                config path). Off by default; turn on with the cp_enable_* toggles.
+            cp_enable_intensity: CellProfiler intensity statistics.
+            cp_enable_sizeshape: CellProfiler size/shape morphology.
+            cp_enable_texture: CellProfiler Haralick texture (GLCM) — slow.
+            cp_use_gpu: Use GPU for CellProfiler measurements.
+            cp_texture_scale: Haralick texture scale (encoded in feature names).
+            cp_texture_gray_levels: Haralick gray levels (encoded in feature names,
+                e.g. 64). Must match what a downstream classifier was trained on.
+            gpu_slots_per_device: Max concurrent GPU users per device (None = auto).
             verbose: Show detailed output
 
         Returns:
@@ -1673,6 +1691,14 @@ class BFS2CLI:
             measurements=measurements.split(",") if measurements else [],
             use_gpu=gpu,
             output_format=cast("Literal['parquet', 'csv', 'hdf5']", output_format),
+            cp_enabled=cp_enabled,
+            cp_enable_intensity=cp_enable_intensity,
+            cp_enable_sizeshape=cp_enable_sizeshape,
+            cp_enable_texture=cp_enable_texture,
+            cp_use_gpu=cp_use_gpu,
+            cp_texture_scale=cp_texture_scale,
+            cp_texture_gray_levels=cp_texture_gray_levels,
+            gpu_slots_per_device=gpu_slots_per_device,
         )
 
         print(f"Extracting features: {masks_dir}")
