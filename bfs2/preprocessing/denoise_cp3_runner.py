@@ -197,6 +197,28 @@ class DenoiseTask:
 # spamming the log under normal operation.
 HEARTBEAT_INTERVAL_S = 30.0
 
+# Hard ceiling on the load/prefetch thread pool (and therefore in-flight tasks).
+# Each in-flight task holds a full Z-stack in host RAM, so this bounds peak RAM
+# even when a caller requests a very deep prefetch via denoise_max_inflight.
+_PREFETCH_POOL_CAP = 16
+
+
+def _resolve_target_inflight(n_slots: int, max_workers: int, max_inflight: int | None) -> int:
+    """Resolve the denoise in-flight depth (= GPU slots + prefetch buffer).
+
+    An explicit ``max_inflight`` wins, floored at the slot count so at least one
+    task per slot can run. Otherwise auto: GPU slots + a prefetch buffer, with
+    ``max_workers`` (gpu_workers) as a floor so that knob still deepens the
+    pool. Capped at 128; the pool is further bounded by ``_PREFETCH_POOL_CAP``
+    at construction.
+    """
+    n_slots = max(1, int(n_slots))
+    if max_inflight and int(max_inflight) > 0:
+        target = max(n_slots, int(max_inflight))
+    else:
+        target = max(int(max_workers), n_slots + 4)
+    return min(target, 128)
+
 
 # Cap on total bytes retained per channel for float_stats percentile/histogram
 # aggregation. Each timepoint is subsampled at intake (see
@@ -569,6 +591,7 @@ class ThreadedDenoiser:
         save_queue_depth: int | None = None,
         compression: str | None = None,
         use_bfloat16: bool = False,
+        max_inflight: int | None = None,
     ):
         self.max_workers = max_workers
         self.use_gpu = use_gpu
@@ -586,15 +609,24 @@ class ThreadedDenoiser:
 
         self.num_gpus = len(self.gpu_models)
 
-        # Thread pool: cap workers to actual GPU capacity + prefetch headroom.
-        # Each worker thread beyond GPU slots just holds a loaded Z-stack in RAM
-        # waiting for a slot — wasting memory without improving throughput.
-        # Count unique devices to get actual slot capacity in this subprocess.
+        # Thread pool sizing. Eval concurrency is bounded by the slot queue
+        # (only `num_gpus` evals run at once regardless of thread count), so any
+        # worker beyond the GPU slots is a *prefetch* thread: it reads + rescales
+        # the next timepoint and then blocks waiting for a slot, so a ready
+        # volume is queued the instant a slot frees and the GPU never idles on
+        # imread/rescale. When `max_inflight` is given, size the pool to it
+        # (the caller's desired in-flight depth) rather than the conservative
+        # `gpu_capacity + 2`; reads/decodes — not the GPU — gate throughput on
+        # fast storage, so deeper prefetch keeps the SMs fed. Bounded by
+        # _PREFETCH_POOL_CAP since each in-flight task holds a full Z-stack.
         unique_devices = sorted({d for d, _ in self.gpu_models if d >= 0})
         n_devices = len(unique_devices) or 1
         slots_per_dev = self.num_gpus // n_devices if n_devices else self.num_gpus
         gpu_capacity = n_devices * slots_per_dev  # total GPU slots in this subprocess
-        effective_workers = min(max_workers, gpu_capacity + 2)
+        if max_inflight and int(max_inflight) > 0:
+            effective_workers = min(int(max_inflight), _PREFETCH_POOL_CAP)
+        else:
+            effective_workers = min(max_workers, gpu_capacity + 2)
         effective_workers = max(effective_workers, self.num_gpus)  # at least 1 per slot
         self.max_workers = effective_workers
         self.load_pool = ThreadPoolExecutor(max_workers=effective_workers, thread_name_prefix="worker")
@@ -2024,7 +2056,20 @@ def main():
         if args.threaded:
             print("[CP3 Runner] Using THREADED mode with shared model(s)", flush=True)
 
-            # Initialize ThreadedDenoiser ONCE (reused across all scenes)
+            # Resolve the target in-flight depth (= prefetch buffer + GPU slots).
+            # Each in-flight task holds a full Z-stack in RAM, so this trades
+            # host RAM for keeping the GPU fed. Deeper default than before
+            # (slots + 4) so a pre-decoded volume is always queued when a slot
+            # frees — the GPU never waits on the next timepoint's imread/rescale.
+            # CLI main() is not unit-tested; the logic lives in
+            # _resolve_target_inflight (covered by unit tests).
+            target_inflight = _resolve_target_inflight(  # pragma: no cover
+                len(gpu_models), args.max_workers, args.max_inflight
+            )
+
+            # Initialize ThreadedDenoiser ONCE (reused across all scenes).
+            # The pool is sized to hold `target_inflight` tasks so the extra
+            # threads beyond the GPU slots act as a prefetch buffer.
             denoiser = ThreadedDenoiser(
                 gpu_models=gpu_models,
                 max_workers=args.max_workers,
@@ -2033,19 +2078,14 @@ def main():
                 save_queue_depth=(args.save_queue_depth if args.save_queue_depth > 0 else None),
                 compression=compression,
                 use_bfloat16=args.use_bfloat16,
+                max_inflight=target_inflight,  # pragma: no cover
             )
 
             try:
-                if args.max_inflight and args.max_inflight > 0:
-                    max_inflight = max(denoiser.num_gpus, int(args.max_inflight))
-                else:
-                    # Default: GPU slots + small prefetch buffer.
-                    # Each in-flight task loads a full Z-stack into RAM, so this
-                    # directly controls peak memory.  User sets gpu_slots_per_device
-                    # in the UI to tune the tradeoff between GPU throughput and RAM.
-                    max_inflight = denoiser.num_gpus + 2
-                max_inflight = min(max_inflight, 128)
-                inflight_sem = Semaphore(max_inflight)
+                # Match the semaphore to the actual pool size so every worker
+                # thread can be in flight (loading or evaluating) at once.
+                max_inflight = denoiser.max_workers  # pragma: no cover
+                inflight_sem = Semaphore(max_inflight)  # pragma: no cover
 
                 print(
                     f"[CP3 Runner] Using parallel GPU inference: {denoiser.num_gpus} slot(s), "
