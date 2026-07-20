@@ -293,8 +293,18 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
         value={"Scene ID": [], "Object ID": [], "Track ID": [], "Timepoint": [], "Training Class": []}
     )
 
+    # Column index -> annotation field, and which columns sort numerically.
+    # Order must match the table value dict below.
+    _COL_FIELDS = {0: "scene_id", 1: "object_id", 2: "track_id", 3: "timepoint", 4: "label"}
+    _NUMERIC_COLS = {1, 2, 3}
+    # Header-click sort state. column=None means the default (scene, obj, tp)
+    # grouping. We sort the underlying data and repopulate instead of relying
+    # on a Qt proxy/model swap — magicgui's table backend does not reliably
+    # accept one, which is why header clicks were falling back to lexicographic
+    # order ("10" before "2").
+    _sort_state = {"column": None, "ascending": True}
+
     # Configure table to expand and show more rows
-    _proxy_model_ref = [None]
     try:
         native = annotations_table.native
         from qtpy.QtWidgets import QAbstractItemView, QSizePolicy
@@ -310,25 +320,26 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
         # Enable stretching to fill available space
         native.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-        # Install a numeric-aware proxy model so clicking Object ID / Timepoint
-        # column headers gives numeric order (not "10"<"2" string order) and
-        # clicking Scene ID keeps within-scene rows grouped by their existing
-        # (object_id, timepoint) pre-sort (stable sort in Qt).
-        try:
-            proxy_cls = _make_numeric_sort_proxy_model({"Object ID", "Track ID", "Timepoint"})
-            proxy_model = proxy_cls()
-            proxy_model.setSourceModel(native.model())
-            native.setModel(proxy_model)
-            native.setSortingEnabled(True)
-            _proxy_model_ref[0] = proxy_model
-        except Exception as proxy_err:
-            logger.debug(f"Could not install numeric sort proxy: {proxy_err}")
+        # Let Qt's own sort stay off; we handle header clicks ourselves so the
+        # numeric columns sort numerically regardless of table backend.
+        native.setSortingEnabled(False)
 
         # Stretch last column to fill width
         header = native.horizontalHeader()
         if header is not None:
             header.setStretchLastSection(True)
             header.setSectionsClickable(True)
+            header.setSortIndicatorShown(True)
+
+            def _on_header_clicked(col_index):
+                if _sort_state["column"] == col_index:
+                    _sort_state["ascending"] = not _sort_state["ascending"]
+                else:
+                    _sort_state["column"] = col_index
+                    _sort_state["ascending"] = True
+                update_summary()
+
+            header.sectionClicked.connect(_on_header_clicked)
         # Enable extended selection mode (Ctrl+click, Shift+click for multi-select)
         native.setSelectionMode(QAbstractItemView.ExtendedSelection)
         native.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -410,7 +421,34 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
                 tp = 0
             return (str(ann.get("scene_id", "")), obj_id, tp)
 
+        # Stable base order, then (if a header was clicked) a stable sort by the
+        # chosen column — numeric for Object ID / Track ID / Timepoint so "10"
+        # sorts after "2", with (scene, object, timepoint) preserved as the tie
+        # breaker.
         visible = sorted(visible, key=_sort_key)
+        sort_col = _sort_state["column"]
+        if sort_col is not None:
+            field = _COL_FIELDS.get(sort_col, "scene_id")
+            numeric = sort_col in _NUMERIC_COLS
+            descending = not _sort_state["ascending"]
+
+            if numeric:
+                # Partition so missing/non-numeric rows always stay last,
+                # regardless of sort direction; only the numeric values flip.
+                # (A single sorted(..., reverse=True) would float the "missing"
+                # rows to the top instead.) Both partitions keep the stable
+                # (scene, object, timepoint) base order as the tie breaker.
+                valid: list[tuple[float, dict]] = []
+                missing: list[dict] = []
+                for ann in visible:
+                    try:
+                        valid.append((float(ann.get(field)), ann))
+                    except (TypeError, ValueError):
+                        missing.append(ann)
+                valid.sort(key=lambda item: item[0], reverse=descending)
+                visible = [ann for _, ann in valid] + missing
+            else:
+                visible = sorted(visible, key=lambda ann: str(ann.get(field) or "").lower(), reverse=descending)
 
         # Build table data
         scene_ids = []
@@ -433,8 +471,8 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
         # index without recomputing the same sort/filter.
         state._summary_visible_annotations = visible
 
-        # Update table (reassigning value may replace the source model —
-        # re-install the proxy afterwards so header sorting keeps working).
+        # Repopulate the table in the freshly sorted order, then reflect the
+        # active sort column/direction in the header indicator.
         try:
             annotations_table.value = {
                 "Scene ID": scene_ids,
@@ -443,7 +481,14 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
                 "Timepoint": timepoints,
                 "Training Class": classes,
             }
-            _reattach_proxy()
+            if sort_col is not None:
+                from qtpy.QtCore import Qt
+
+                hdr = annotations_table.native.horizontalHeader()
+                if hdr is not None:
+                    hdr.setSortIndicator(
+                        sort_col, Qt.AscendingOrder if _sort_state["ascending"] else Qt.DescendingOrder
+                    )
         except Exception as e:
             logger.debug(f"Could not update table: {e}")
 
@@ -460,28 +505,6 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
         totals_label.value = f"Class Totals: {totals_str}"
         count_label.value = f"Total annotations: {n_total}"
         filter_status_label.value = _filter_status_text(len(visible), n_total)
-
-    def _reattach_proxy():
-        """Re-install the proxy model after the table value is reassigned.
-
-        magicgui's Table replaces the source model when .value is set, which
-        detaches our proxy — sorting and our source/proxy row mapping would
-        silently stop working. Reinstall after every update.
-        """
-        try:
-            native = annotations_table.native
-            if _proxy_model_ref[0] is None:
-                return
-            current = native.model()
-            # If the proxy is already the current model and its source is
-            # still wired correctly, nothing to do.
-            if current is _proxy_model_ref[0]:
-                return
-            _proxy_model_ref[0].setSourceModel(current)
-            native.setModel(_proxy_model_ref[0])
-            native.setSortingEnabled(True)
-        except Exception as e:
-            logger.debug(f"Could not reattach proxy model: {e}")
 
     # Filter callbacks — each flips a bit in filter_state and triggers a
     # re-render. Keep the handlers tiny so they're easy to follow.
@@ -575,6 +598,7 @@ class AnnotationState:
         self.current_track_id: int | None = None  # Track ID from tracked layer
         self.current_timepoint: int = 0
         self.current_scene_id: str = ""  # Scene identifier
+        self.tracking_dir: Path | str | None = None  # Explicit Track ID LUT dir (GUI/CLI override)
         self.annotation_callback: Callable | None = None
         self.features_df: Any = None  # pandas DataFrame
         self._click_callback_connected: bool = False
@@ -584,6 +608,41 @@ class AnnotationState:
         self.object_id_to_track_id_lut: dict = {}
         # Reverse lookup: {(scene_id, timepoint, track_id): object_id}
         self.track_id_to_object_id_lut: dict = {}
+
+
+def discover_lut_path(mask_dir: Path, scene_id: str, tracking_dir: Path | str | None = None) -> Path | None:
+    """Locate the object_id_to_track_id.csv LUT for a scene.
+
+    Features are computed on segmentation masks, but tracking writes the LUT
+    into its own output (tracked/{name}_tracked/{scene}/), so the annotator's
+    mask_dir often does not contain it. Search, in priority order:
+
+    1. An explicit tracking_dir (GUI/CLI override): tracking_dir/scene_id/...
+    2. mask_dir/scene_id/... (works when mask_dir IS the tracked dir)
+    3. Auto-discover: walk up from mask_dir to a project root containing a
+       ``tracked/`` folder and match tracked/*/scene_id/object_id_to_track_id.csv.
+
+    Returns the first existing path, or None.
+    """
+    fname = "object_id_to_track_id.csv"
+
+    if tracking_dir:
+        candidate = Path(tracking_dir) / scene_id / fname
+        if candidate.exists():
+            return candidate
+
+    candidate = Path(mask_dir) / scene_id / fname
+    if candidate.exists():
+        return candidate
+
+    # Auto-discover via a sibling/ancestor tracked/ folder.
+    for parent in [Path(mask_dir), *Path(mask_dir).parents]:
+        tracked_root = parent / "tracked"
+        if tracked_root.is_dir():
+            matches = sorted(tracked_root.glob(f"*/{scene_id}/{fname}"))
+            if matches:
+                return matches[0]
+    return None
 
 
 def load_object_id_track_id_lut(mask_dir: Path, scene_id: str, state: AnnotationState) -> bool:
@@ -610,11 +669,16 @@ def load_object_id_track_id_lut(mask_dir: Path, scene_id: str, state: Annotation
     state.object_id_to_track_id_lut.clear()
     state.track_id_to_object_id_lut.clear()
 
-    # Look for object_id_to_track_id.csv in the scene directory
-    lut_path = Path(mask_dir) / scene_id / "object_id_to_track_id.csv"
-    if not lut_path.exists():
-        logger.debug(f"No object_id_to_track_id.csv found at {lut_path}")
-        print(f"[DEBUG] No object_id_to_track_id.csv found at {lut_path}")
+    # Look for object_id_to_track_id.csv in the tracking output (auto-discovered
+    # from the project's tracked/ folder, or an explicit state.tracking_dir).
+    lut_path = discover_lut_path(mask_dir, scene_id, getattr(state, "tracking_dir", None))
+    if lut_path is None:
+        msg = (
+            f"No {scene_id}/object_id_to_track_id.csv found in mask_dir, tracking_dir, "
+            f"or any tracked/ folder under {mask_dir}; Track ID column will be empty."
+        )
+        logger.debug(msg)
+        print(f"[DEBUG] {msg}")
         return False
 
     try:
@@ -818,6 +882,10 @@ def create_annotation_widgets(
                 trk_id = int(track_id)
             except ValueError:
                 trk_id = None
+        # Fall back to the LUT if the (read-only) widget field is empty — e.g.
+        # the user typed the object id or annotated without a mask click.
+        if trk_id is None:
+            trk_id = lookup_track_id(state, scene_id, storage_timepoint, obj_id)
 
         state.annotation_manager.add_annotation(
             object_id=obj_id,
@@ -1025,12 +1093,17 @@ def create_annotation_widgets(
             if selection_model is not None:
                 selected_indexes = selection_model.selectedRows()
                 if selected_indexes:
-                    all_annotations = state.annotation_manager.get_all_annotations()
+                    # Resolve row indices against the same sorted/filtered list
+                    # used to populate the table, not raw insertion order, or a
+                    # clear could remove the wrong record.
+                    visible_annotations = getattr(state, "_summary_visible_annotations", None)
+                    if not visible_annotations:
+                        visible_annotations = state.annotation_manager.get_all_annotations()
                     # Collect ALL selected rows
                     for idx in selected_indexes:
                         row_idx = idx.row()
-                        if row_idx < len(all_annotations):
-                            ann = all_annotations[row_idx]
+                        if row_idx < len(visible_annotations):
+                            ann = visible_annotations[row_idx]
                             obj_id = ann.get("object_id", ann.get("track_id"))
                             timepoint = ann.get("timepoint")
                             scene_id_val = str(ann.get("scene_id", "") or "")
@@ -1175,12 +1248,14 @@ def create_annotation_widgets(
                     label_id_int, storage_t, scene_id=current_pos if current_pos else ""
                 )
                 if existing is None:
-                    # Add annotation with selected class
+                    # Add annotation with selected class, linking the track_id
+                    # from the LUT so the Track ID column is populated.
                     state.annotation_manager.add_annotation(
                         object_id=label_id_int,
                         timepoint=storage_t,
                         label=selected_class,
                         scene_id=current_pos,
+                        track_id=lookup_track_id(state, current_pos, storage_t, label_id_int),
                     )
                     newly_annotated += 1
                 else:
@@ -1390,14 +1465,13 @@ def create_annotation_widgets(
                                 vis_state.current_selected_track_id = None
                             print(f"[DEBUG] Segmentation layer: object_id={object_id_val}, no track_id mapping found")
 
-                    # Auto-enable "show selected" when an object is clicked
-                    # This keeps all masks visible on startup but highlights when selecting
-                    try:
-                        if hasattr(layer, "show_selected_label") and not layer.show_selected_label:
-                            layer.show_selected_label = True
-                            print(f"[INFO] Enabled 'show selected' on labels layer: {layer_name}")
-                    except Exception:
-                        pass
+                    # NOTE: intentionally do NOT toggle layer.show_selected_label on
+                    # click. Auto-enabling it isolated the clicked mask and hid every
+                    # other one, so clicking an unannotated mask (the "no match" sync
+                    # path never reset it) left the canvas showing a single label and
+                    # the user had to manually toggle "show selected" off before they
+                    # could see/pick the next mask. Masks now stay visible and
+                    # selectable; isolation stays entirely user-driven.
 
                     # Check for existing annotation — strict (scene_id,
                     # object_id, timepoint) match. Pass scene_id="" (not
@@ -1529,6 +1603,7 @@ def setup_keyboard_shortcuts(
                             timepoint=storage_timepoint,
                             label=cn,
                             scene_id=scene_id_value,
+                            track_id=lookup_track_id(state, scene_id_value, storage_timepoint, obj_id),
                         )
                         print(
                             f"[INFO] Quick annotated {obj_id} at t={storage_timepoint} scene={scene_id_value} as '{cn}'"
@@ -2500,12 +2575,30 @@ def create_full_annotation_interface(
                     annotation_widget.scene_id.value = current_scene
                 state.current_scene_id = current_scene
 
-                # Load object_id_to_track_id LUT if scene changed
+                # Load object_id_to_track_id LUT if scene changed. The LUT
+                # populates track_id for NEW annotations (via lookup_track_id at
+                # the bulk/single/shortcut call sites) AND is back-filled onto
+                # existing/loaded annotations in this scene whose track_id is
+                # still missing — auto-discovered whenever the record exists.
                 if current_scene and current_scene != _last_loaded_scene[0]:
+                    # Carry any explicit tracking dir (GUI/CLI override) onto the
+                    # annotation state so discover_lut_path can use it.
+                    state.tracking_dir = getattr(visualization_state, "tracking_dir", None)
                     mask_dir = getattr(visualization_state, "mask_dir", None)
-                    if mask_dir:
-                        load_object_id_track_id_lut(Path(mask_dir), current_scene, state)
-                        _last_loaded_scene[0] = current_scene
+                    if mask_dir and load_object_id_track_id_lut(Path(mask_dir), current_scene, state):
+                        filled = state.annotation_manager.backfill_track_ids(state.object_id_to_track_id_lut)
+                        if filled:
+                            print(f"[INFO] Back-filled track_id for {filled} annotation(s) in {current_scene}")
+                            refresh = getattr(state, "_update_summary", None)
+                            if refresh is not None:
+                                refresh()
+                    _last_loaded_scene[0] = current_scene
+
+                # Repaint annotation-class colors for the new scene if active.
+                if getattr(state, "_annotation_coloring_active", False):
+                    fn = getattr(state, "_apply_annotation_colors", None)
+                    if fn is not None:
+                        fn()
             except Exception as e:
                 logger.debug(f"Could not update scene_id field or load LUT: {e}")
 
@@ -2534,6 +2627,12 @@ def create_full_annotation_interface(
         refresh = getattr(state, "_summary_filter_refresh", None)
         if refresh is not None:
             refresh()
+        # Repaint masks by annotation class after the table updates (e.g. a new
+        # annotation/shortcut/load) so newly-labeled cells recolor immediately.
+        if getattr(state, "_annotation_coloring_active", False):
+            fn = getattr(state, "_apply_annotation_colors", None)
+            if fn is not None:
+                fn()
 
     # Store the update function for use by other widgets
     summary_widget._update_summary = update_summary_with_state
@@ -2563,6 +2662,15 @@ def create_full_annotation_interface(
 
     def load_with_summary(*args, **kwargs):
         result = original_load_call(*args, **kwargs)
+        # A loaded file may predate the LUT (or come from bulk-assign) and lack
+        # track_ids — back-fill from the current scene's LUT so the Track ID
+        # column auto-populates for existing records without re-annotating.
+        try:
+            lut = getattr(state, "object_id_to_track_id_lut", None)
+            if lut and state.annotation_manager is not None:
+                state.annotation_manager.backfill_track_ids(lut)
+        except Exception as e:
+            logger.debug(f"Could not back-fill track_ids after load: {e}")
         update_summary_with_state()
         return result
 
@@ -2951,6 +3059,124 @@ def create_full_annotation_interface(
                 if selected_object_ids:
                     _labels_layer_ref[0].selected_label = selected_object_ids[0]
 
+        def apply_annotation_colors():
+            """Color every annotated mask at the current scene/timepoint by its class.
+
+            The annotation analog of apply_prediction_colors: lets the user see
+            at a glance which cells are labeled (and as what) before training,
+            without clicking each one. Mirrors the prediction path so the two
+            panes behave identically.
+            """
+            import numpy as np
+            from napari.utils.colormaps import DirectLabelColormap
+
+            _ll = _labels_layer_ref[0]
+            if _ll is None or state.annotation_manager is None:
+                return
+            try:
+                # Turn off "show only selected label" so ALL annotated cells
+                # render, not just the last-clicked one.
+                try:
+                    if hasattr(_ll, "show_selected_label") and _ll.show_selected_label:
+                        _ll.show_selected_label = False
+                except Exception as ssl_err:
+                    logger.debug(f"Could not disable show_selected_label: {ssl_err}")
+
+                # Capture the true original palette only once.
+                if _original_colormap[0] is None:
+                    _original_colormap[0] = _ll.colormap
+
+                current_t = int(viewer.dims.current_step[0]) if viewer.dims.ndim >= 1 else 0
+                storage_t = current_t + 1
+                current_scene = getattr(state, "current_scene_id", "") or ""
+
+                annotations = state.annotation_manager.get_annotations_for_scene_timepoint(current_scene, storage_t)
+                class_colors = get_class_colors()
+
+                color_map = {}
+                for obj_id, label in annotations.items():
+                    color = class_colors.get(label, (1.0, 1.0, 0.0, 1.0))  # Yellow default
+                    color_map[int(obj_id)] = np.array(color, dtype=np.float32)
+                # Opaque mid-gray for unannotated cells so their outlines stay visible.
+                color_map[None] = np.array([0.45, 0.45, 0.45, 0.85], dtype=np.float32)
+
+                try:
+                    _ll.colormap = DirectLabelColormap(color_dict=color_map)
+                except Exception as cmap_err:
+                    logger.debug(f"DirectLabelColormap failed, using color dict: {cmap_err}")
+                    try:
+                        _ll.color = color_map
+                    except Exception as color_err:
+                        print(f"[WARN] Annotation colormap fallback also failed: {color_err}")
+                try:
+                    _ll.refresh()
+                except Exception as refresh_err:
+                    logger.debug(f"labels_layer.refresh() failed: {refresh_err}")
+                print(f"[INFO] Colored {len(color_map) - 1} annotated cells at t={storage_t}, scene={current_scene}")
+            except Exception as e:
+                print(f"[ERROR] Failed to apply annotation colors: {e}")
+
+        def restore_annotation_colors():
+            """Restore the original colormap (re-applying predictions if still on)."""
+            _ll = _labels_layer_ref[0]
+            try:
+                if _original_colormap[0] is not None and _ll is not None:
+                    _ll.colormap = _original_colormap[0]
+            except Exception as e:
+                logger.debug(f"Could not restore colormap: {e}")
+            if getattr(state, "_prediction_coloring_active", False):
+                fn = getattr(state, "_apply_prediction_colors", None)
+                if fn is not None:
+                    fn()
+
+        # Expose so update_summary_with_state / scene-change hooks can repaint.
+        state._apply_annotation_colors = apply_annotation_colors
+
+        # Toggle to color all annotated masks by their class. Appended to the
+        # Annotation Summary dock (kept after the table so its stretch index
+        # stays valid) — co-located with the list of what's labeled.
+        #
+        # The ENTIRE color-widget setup is wrapped in its own try/except: it
+        # lives inside the broad "bidirectional sync" try block below, and a
+        # failure constructing/wiring this widget must NOT propagate up and
+        # skip connecting the row-click navigation handler. (That swallow was
+        # how clicking annotation rows silently stopped navigating.)
+        try:
+            from magicgui.widgets import CheckBox as _CheckBox
+
+            color_by_annotation_checkbox = _CheckBox(value=False, text="Color cells by annotation class")
+
+            def on_annotation_color_toggle(value):
+                state._annotation_coloring_active = bool(value)
+                if value:
+                    apply_annotation_colors()
+                else:
+                    restore_annotation_colors()
+
+            color_by_annotation_checkbox.changed.connect(on_annotation_color_toggle)
+            state._annotation_coloring_active = bool(color_by_annotation_checkbox.value)
+            summary_widget.append(color_by_annotation_checkbox)
+
+            # Recolor on timepoint scrub (gated to the T axis only — like the
+            # prediction path — so Z/Y/X changes don't rebuild the colormap or
+            # bounce the table selection).
+            _last_t_anno = [int(viewer.dims.current_step[0]) if viewer.dims.ndim >= 1 else None]
+
+            def on_timepoint_changed_anno(event=None):
+                try:
+                    current_t = int(viewer.dims.current_step[0]) if viewer.dims.ndim >= 1 else None
+                except Exception:
+                    return
+                if current_t == _last_t_anno[0]:
+                    return
+                _last_t_anno[0] = current_t
+                if color_by_annotation_checkbox.value:
+                    apply_annotation_colors()
+
+            viewer.dims.events.current_step.connect(on_timepoint_changed_anno)
+        except Exception as e:
+            print(f"[WARN] Could not set up annotation-class coloring widget: {e}")
+
         def sync_canvas_to_table_selection():
             """When user clicks rows in the table, update the canvas selection."""
             print(f"[DEBUG] sync_canvas_to_table_selection called, _syncing[0]={_syncing[0]}")
@@ -3101,6 +3327,27 @@ def create_full_annotation_interface(
                     viewer_t = max(0, first_timepoint - 1)
                     viewer.dims.set_current_step(axis=0, value=viewer_t)
 
+                # Navigate to the Z-plane of the first selected object so a row
+                # click jumps to the slice where the cell actually is, not just
+                # its timepoint — mirrors the predictions table. Best-effort:
+                # any failure here must not block selection/highlighting.
+                _nav_ll = _labels_layer_ref[0]
+                if selected_object_ids and _nav_ll is not None:
+                    try:
+                        from scipy import ndimage
+
+                        _data = _nav_ll.data
+                        _t_idx = max(0, first_timepoint - 1) if first_timepoint is not None else 0
+                        _vol = _data[_t_idx] if getattr(_data, "ndim", 0) == 4 else _data
+                        if hasattr(_vol, "compute"):
+                            _vol = _vol.compute()
+                        _mask = _vol == selected_object_ids[0]
+                        if _mask.any() and viewer.dims.ndim >= 2:
+                            _z_center = ndimage.center_of_mass(_mask)[0]
+                            viewer.dims.set_current_step(axis=1, value=int(round(_z_center)))
+                    except Exception:
+                        pass  # Z navigation is best-effort
+
                 # Highlight only the current-scene (relevant) objects with
                 # class-specific colors.
                 highlight_selected_objects(selected_object_ids, selected_class_labels)
@@ -3223,7 +3470,17 @@ def create_full_annotation_interface(
                         # the user's prediction overlay will silently vanish
                         # the first time they click an unannotated cell.
                         _ll_reset = _labels_layer_ref[0]
-                        if getattr(state, "_prediction_coloring_active", False):
+                        if getattr(state, "_annotation_coloring_active", False):
+                            # Color-by-annotation-class is on — keep the class
+                            # palette painted rather than reverting to the raw
+                            # original after clicking an unannotated mask.
+                            _apply_anno = getattr(state, "_apply_annotation_colors", None)
+                            if _apply_anno is not None:
+                                try:
+                                    _apply_anno()
+                                except Exception as anno_err:
+                                    print(f"[WARN] Could not re-apply annotation colors: {anno_err}")
+                        elif getattr(state, "_prediction_coloring_active", False):
                             # Prediction coloring is on — ask it to repaint
                             # from scratch so the prediction map (not the
                             # stale annotation DirectLabelColormap) is what's
@@ -3443,8 +3700,8 @@ def create_full_annotation_interface(
     except Exception as exc:
         logger.debug(f"Could not connect summary timepoint refresh: {exc}")
 
-    # Note: show_selected_label is enabled when an object is clicked/selected
-    # (handled in _update_object_id_on_select) to keep all masks visible on startup
+    # Note: show_selected_label is left entirely under user control — clicking a
+    # mask no longer toggles it, so all masks stay visible/selectable while annotating.
 
     # Add widgets to viewer as separate dock widgets (following working example pattern)
     # Re-enable floating/movable on each dock widget so users can detach
