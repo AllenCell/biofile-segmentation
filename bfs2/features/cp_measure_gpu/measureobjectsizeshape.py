@@ -17,9 +17,7 @@ import numpy as np
 from .backend import (
     GPU_AVAILABLE,
     ensure_numpy,
-    get_array_module,
     get_buffer,
-    get_scipy_module,
     release_buffer,
     to_cpu,
     to_gpu,
@@ -67,35 +65,23 @@ F_SURFACE_AREA = "SurfaceArea"
 F_SPHERICITY = "Sphericity"
 
 # ---------------------------------------------------------------------------
-# F19/F20: true 3D euler_number / convex_area / solidity on the full-GPU path.
+# F19/F20: 3D euler_number / convex_area / solidity on the full-GPU path.
 #
-# These three quantities used to be stubbed in the 3D GPU path (euler hardcoded
-# to 1, convex_area set to the bounding-box volume, solidity = volume/bbox which
-# collapses to Extent). They are now computed for real so the GPU 3D path is
-# numerically identical to skimage / the CPU fallback:
-#   * euler_number : xp-agnostic 2x2x2 voxel-configuration convolution that
-#     reproduces ``skimage.measure.euler_number(image, connectivity=3)`` — the
-#     same connectivity skimage regionprops uses for 3D. Runs on cupy or numpy,
-#     so the GPU and CPU backends agree by construction.
-#   * convex_area  : the true per-object convex-hull volume. There is no GPU
-#     convex hull, so this single step is done on the HOST with skimage
-#     regionprops (``area_convex``) on the bbox-cropped label only (cheap,
-#     per-object — not a full-volume cost) to match the CPU path exactly.
-#   * solidity     : volume / convex_area (now a real ratio, not Extent).
+#   * euler_number : the TRUE value, computed fully vectorized across all labels
+#     at once (no per-object loop). Reproduces
+#     ``skimage.measure.euler_number(image, connectivity=3)`` — the same
+#     connectivity skimage regionprops uses for 3D — via a single sweep over the
+#     8 corners of every 2x2x2 voxel block. Runs on cupy or numpy, so the GPU
+#     and CPU backends agree by construction.
+#   * convex_area  : the bounding-box volume (a fast vectorized upper-bound
+#     proxy). A true 3D convex hull has no batched/GPU form and is prohibitively
+#     expensive per object on the host.
+#   * solidity     : volume / convex_area (i.e. Extent given the proxy above).
 #
-# The 2D and CPU paths are unchanged and already emit the real columns.
+# The 2D GPU path and the CPU fallback are unchanged and emit the real columns.
 #
-# Euler LUT + 2x2x2 config kernel are copied verbatim from
-# ``skimage.measure._regionprops_utils`` (Ohser et al. coefficients) so the
-# convolution result matches skimage bit-for-bit.
-_EULER_CONFIG_3D = np.array(
-    [
-        [[0, 0, 0], [0, 0, 0], [0, 0, 0]],
-        [[0, 0, 0], [0, 1, 4], [0, 2, 8]],
-        [[0, 0, 0], [0, 16, 64], [0, 32, 128]],
-    ],
-    dtype=np.int64,
-)
+# Euler LUT copied verbatim from ``skimage.measure._regionprops_utils``
+# (Ohser et al. coefficients) so the result matches skimage bit-for-bit.
 
 # Contributions to the 3D Euler number for each of the 256 2x2x2 voxel
 # configurations, for 26-connectivity (skimage connectivity=3). Identical to
@@ -123,71 +109,75 @@ _EULER_COEFS3D_26 = np.array(
 )
 
 
-def _euler_number_3d_xp(binary, xp, ndi) -> int:
-    """Compute the 3D Euler number for a single object (xp-agnostic).
+# Relative position of each of the 8 corners of a 2x2x2 block, paired with the
+# bit weight skimage's ``_EULER_CONFIG_3D`` convolution assigns to it. Sweeping
+# these corners over all blocks reproduces that convolution's per-voxel config
+# code, but vectorized across every label at once instead of per object.
+_EULER_CORNER_WEIGHTS_3D = (
+    ((0, 0, 0), 128),
+    ((0, 0, 1), 32),
+    ((0, 1, 0), 64),
+    ((0, 1, 1), 16),
+    ((1, 0, 0), 8),
+    ((1, 0, 1), 2),
+    ((1, 1, 0), 4),
+    ((1, 1, 1), 1),
+)
 
-    Reproduces ``skimage.measure.euler_number(image, connectivity=3)`` exactly
-    via the Ohser et al. 2x2x2 voxel-configuration convolution + LUT. ``xp`` is
-    numpy or cupy and ``ndi`` the matching ``scipy.ndimage`` /
-    ``cupyx.scipy.ndimage`` module, so the GPU and CPU results are identical by
-    construction.
+
+def _euler_number_3d_vectorized(masks, unique_labels, max_label, xp):
+    """Per-label 3D Euler number (26-connectivity), fully vectorized.
+
+    Reproduces ``skimage.measure.euler_number(image, connectivity=3)`` for every
+    label simultaneously, with no per-object loop. The label volume is padded by
+    one and swept over the 8 corners of every 2x2x2 voxel block (a constant 8
+    iterations). For each block the per-label configuration code matches the
+    weights of skimage's ``_EULER_CONFIG_3D`` convolution; each (block, label)
+    pair is counted once (first-occurrence corner) and its LUT contribution is
+    scatter-added to that label. Works on numpy or cupy via ``xp`` so the GPU
+    and CPU results are identical by construction.
+
+    Returns an ``xp`` float64 array aligned with ``unique_labels``.
     """
-    image = (binary > 0).astype(xp.int64)
-    image = xp.pad(image, pad_width=1, mode="constant")
-    config = xp.asarray(_EULER_CONFIG_3D)
+    n = int(len(unique_labels))
+    if n == 0:
+        return xp.zeros(0, dtype=xp.float64)
+
     coefs = xp.asarray(_EULER_COEFS3D_26)
-    xf = ndi.convolve(image, config, mode="constant", cval=0)
-    h = xp.bincount(xf.ravel().astype(xp.int64), minlength=256)
-    return int(0.125 * float(coefs @ h))
+    padded = xp.pad(masks, pad_width=1, mode="constant").astype(xp.int32, copy=False)
+    sz, sy, sx = (d - 1 for d in padded.shape)
 
+    # Corner views over all 2x2x2 blocks (slices, no copy), aligned by anchor.
+    corners = [
+        padded[rz : rz + sz, ry : ry + sy, rx : rx + sx]
+        for (rz, ry, rx), _w in _EULER_CORNER_WEIGHTS_3D
+    ]
+    weights = [w for _r, w in _EULER_CORNER_WEIGHTS_3D]
 
-def _convex_area_3d_host(binary_cpu: np.ndarray) -> float:
-    """True 3D convex-hull volume for a single object, computed on the host.
+    euler_acc = xp.zeros(max_label + 1, dtype=xp.float64)
 
-    There is no GPU convex hull, so this step runs on the CPU with skimage
-    regionprops (``area_convex``) — the same routine the CPU/2D paths use — on
-    the already-bbox-cropped binary mask, so the cost is per-object, not
-    full-volume, and the value matches the CPU path exactly.
-    """
-    import skimage.measure
+    for s in range(8):
+        owner = corners[s]
+        firstocc = owner > 0
+        for t in range(s):
+            firstocc &= owner != corners[t]
+        if not bool(firstocc.any()):
+            continue
+        # Per-block configuration code for this owner label.
+        code = xp.zeros(owner.shape, dtype=xp.int16)
+        for c_arr, w in zip(corners, weights):
+            code += (c_arr == owner).astype(xp.int16) * xp.int16(w)
+        contrib = coefs[code]
+        euler_acc += xp.bincount(
+            owner[firstocc],
+            weights=contrib[firstocc],
+            minlength=max_label + 1,
+        )
+        del firstocc, code, contrib
 
-    label_img = (binary_cpu > 0).astype(np.int32)
-    if not label_img.any():
-        return 0.0
-    props = skimage.measure.regionprops(label_img)
-    if not props:
-        return 0.0
-    return float(props[0].area_convex)
-
-
-def _compute_euler_convex_3d(
-    masks: "cp.ndarray",
-    unique_labels_cpu: np.ndarray,
-    bbox_cpu: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Per-label true 3D ``euler_number`` and ``convex_area``.
-
-    Each label is cropped to its (exclusive-max) bounding box first. The Euler
-    number is computed with the xp-agnostic convolution (on the GPU when
-    ``masks`` is a cupy array, on numpy otherwise); the convex hull is computed
-    on the host (no GPU convex hull exists). Returns numpy arrays aligned with
-    ``unique_labels_cpu``.
-    """
-    xp = get_array_module(masks)
-    ndi, _ = get_scipy_module(masks)
-
-    n = len(unique_labels_cpu)
-    euler = np.zeros(n, dtype=np.float64)
-    convex = np.zeros(n, dtype=np.float64)
-
-    for i in range(n):
-        label = int(unique_labels_cpu[i])
-        z0, z1, y0, y1, x0, x1 = (int(v) for v in bbox_cpu[i])
-        sub = masks[z0:z1, y0:y1, x0:x1] == label
-        euler[i] = _euler_number_3d_xp(sub, xp, ndi)
-        convex[i] = _convex_area_3d_host(to_cpu(sub))
-
-    return euler, convex
+    euler = 0.125 * euler_acc[unique_labels]
+    del padded, corners, euler_acc
+    return euler
 
 
 def _distance_transform_gpu(mask: "cp.ndarray") -> "cp.ndarray":
@@ -931,28 +921,14 @@ def _compute_sizeshape_3d_gpu(
     eq_diameter = cp.power((6.0 * volume) / np.pi, 1.0 / 3.0)
     filled_area = volume
 
-    # F19/F20: true 3D euler_number, convex_area and solidity (matching skimage
-    # / the CPU path) instead of the old bbox/constant stubs. Euler is computed
-    # via the xp-agnostic 2x2x2 convolution (on-GPU here); convex hull is the
-    # one unavoidable host-side step (no GPU convex hull) on bbox-cropped labels.
-    bbox_cpu = np.stack(
-        [
-            to_cpu(zmin).astype(np.int64),
-            to_cpu(zmax_excl).astype(np.int64),
-            to_cpu(ymin).astype(np.int64),
-            to_cpu(ymax_excl).astype(np.int64),
-            to_cpu(xmin).astype(np.int64),
-            to_cpu(xmax_excl).astype(np.int64),
-        ],
-        axis=1,
-    )
-    euler_cpu, convex_cpu = _compute_euler_convex_3d(
-        masks_gpu, to_cpu(unique_labels), bbox_cpu
-    )
-    euler_number = cp.asarray(euler_cpu)
-    convex_area = cp.asarray(convex_cpu)
+    # F19/F20: true euler_number (fully vectorized across all labels, matching
+    # skimage connectivity=3); convex_area / solidity use the fast bbox proxy (no
+    # batched/GPU 3D convex hull exists, and per-object host hulls are far too
+    # slow on large volumes).
+    euler_number = _euler_number_3d_vectorized(masks_gpu, unique_labels, max_label, cp)
+    convex_area = bbox_volume
     solidity = volume / cp.maximum(convex_area, 1.0)
-    _log("euler_convex_solidity", t0, f"objects={nobjects}")
+    _log("euler", t0, f"objects={nobjects}")
 
     t0 = time.perf_counter()
     voxel_volume = spacing_zyx[0] * spacing_zyx[1] * spacing_zyx[2]

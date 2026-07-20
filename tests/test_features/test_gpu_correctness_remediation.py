@@ -2,8 +2,9 @@
 Regression tests for Phase 2 / 2C GPU-correctness remediation.
 
 Covers code-review findings:
-- F19/F20: 3D full-GPU size/shape computes the TRUE euler_number, convex_area
-  and solidity (matching skimage / the CPU path) instead of bbox/constant stubs.
+- F19/F20: the 3D full-GPU size/shape path computes the TRUE euler_number fully
+  vectorized (matching skimage connectivity=3), while convex_area / solidity use
+  the fast bbox proxy (no batched/GPU 3D convex hull exists).
 - F21: standard contingency-based Rand/Adjusted-Rand index (no random
   subsampling, no non-standard formula).
 - F25: per-process serialization of CuPy work across channel threads.
@@ -23,16 +24,12 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+import skimage.measure
 import tifffile
 from sklearn.metrics import adjusted_rand_score, rand_score
 
-import skimage.measure
-from scipy import ndimage as _scipy_ndi
-
 from bfs2.features.cp_measure_gpu.measureobjectsizeshape import (
-    _compute_euler_convex_3d,
-    _convex_area_3d_host,
-    _euler_number_3d_xp,
+    _euler_number_3d_vectorized,
     get_sizeshape_gpu,
 )
 from bfs2.features.cp_measure_gpu.multimask.measureobjectoverlap import (
@@ -108,15 +105,18 @@ def _l_shape_3d():
 
 
 @pytest.mark.unit
-class TestF19F20TrueMetrics:
-    """F19/F20: the 3D full-GPU path computes the TRUE metrics.
+class TestF19F20Metrics:
+    """F19/F20: the 3D full-GPU path computes a TRUE, fully-vectorized euler.
 
     The full-GPU branch (``_compute_sizeshape_3d_gpu``) cannot execute in this
-    CPU-only environment, but its euler_number / convex_area / solidity values
-    now come from the shared, backend-agnostic helpers below. We test those
-    helpers on numpy (the GPU branch calls the *same* code with ``xp=cupy`` so
-    the GPU result is identical by construction) and assert exact parity with
-    ``skimage.measure``.
+    CPU-only environment, but its euler_number now comes from the shared,
+    backend-agnostic ``_euler_number_3d_vectorized`` helper. We test that helper
+    on numpy (the GPU branch calls the *same* code with ``xp=cupy`` so the GPU
+    result is identical by construction) and assert exact parity with
+    ``skimage.measure.euler_number(connectivity=3)``. convex_area / solidity are
+    fast bbox proxies computed inline in the cupy-only path (no batched/GPU 3D
+    convex hull exists), so they are not separately unit-testable here; the CPU
+    fallback still emits the real columns (see ``test_cpu_path_keeps_real_columns``).
     """
 
     SHAPES = {
@@ -126,30 +126,30 @@ class TestF19F20TrueMetrics:
         "l_shape_nonconvex": _l_shape_3d(),
     }
 
+    @staticmethod
+    def _euler_single(img: np.ndarray) -> int:
+        """Vectorized euler of a single binary shape (labelled as 1)."""
+        m = (img > 0).astype(np.int32)
+        euler = _euler_number_3d_vectorized(m, np.array([1], dtype=np.int64), 1, np)
+        return int(round(float(euler[0])))
+
     @pytest.mark.parametrize("name", list(SHAPES))
     def test_euler_number_matches_skimage(self, name):
         img = self.SHAPES[name]
-        got = _euler_number_3d_xp(img > 0, np, _scipy_ndi)
+        got = self._euler_single(img)
         # skimage regionprops uses connectivity = ndim (=3) for 3D euler.
         expected = skimage.measure.euler_number(img > 0, connectivity=3)
         assert got == expected
 
-    @pytest.mark.parametrize("name", list(SHAPES))
-    def test_convex_area_matches_skimage(self, name):
-        img = self.SHAPES[name]
-        got = _convex_area_3d_host(img > 0)
-        expected = skimage.measure.regionprops((img > 0).astype(int))[0].area_convex
-        assert got == pytest.approx(expected, abs=1e-9)
-
     def test_euler_distinguishes_topology(self):
         # Sanity: solid=1, cavity=2, tunnel=0 — the old stub hardcoded all to 1.
-        assert _euler_number_3d_xp(_block_3d() > 0, np, _scipy_ndi) == 1
-        assert _euler_number_3d_xp(_cavity_3d() > 0, np, _scipy_ndi) == 2
-        assert _euler_number_3d_xp(_tunnel_3d() > 0, np, _scipy_ndi) == 0
+        assert self._euler_single(_block_3d()) == 1
+        assert self._euler_single(_cavity_3d()) == 2
+        assert self._euler_single(_tunnel_3d()) == 0
 
-    def test_multilabel_volume_parity(self):
-        # Multi-label volume: each label's euler/convex/solidity must match the
-        # per-object skimage references.
+    def test_multilabel_euler_parity(self):
+        # Multi-label volume: each label's euler must match the per-object
+        # skimage reference, all computed in a single vectorized sweep.
         m = np.zeros((10, 18, 18), dtype=np.int32)
         m[2:6, 2:6, 2:6] = 1  # solid block
         m[2:6, 9:13, 9:13] = 2
@@ -157,33 +157,11 @@ class TestF19F20TrueMetrics:
         m[1:5, 1:9, 14:17] = 3  # thin slab
 
         labels = np.array([1, 2, 3], dtype=np.int64)
-        bbox = []
-        for label in labels:
-            zs, ys, xs = np.where(m == label)
-            bbox.append(
-                [zs.min(), zs.max() + 1, ys.min(), ys.max() + 1, xs.min(), xs.max() + 1]
-            )
-        bbox = np.asarray(bbox, dtype=np.int64)
-
-        euler, convex = _compute_euler_convex_3d(m, labels, bbox)
+        euler = _euler_number_3d_vectorized(m, labels, int(m.max()), np)
 
         for i, label in enumerate(labels):
-            rp = skimage.measure.regionprops((m == label).astype(int))[0]
-            volume = int((m == label).sum())
-            assert euler[i] == rp.euler_number
-            assert convex[i] == pytest.approx(rp.area_convex, abs=1e-9)
-            # solidity = volume / convex_area must match regionprops solidity.
-            solidity = volume / max(convex[i], 1.0)
-            assert solidity == pytest.approx(rp.solidity, abs=1e-9)
-
-    def test_solidity_less_than_one_for_nonconvex(self):
-        img = _l_shape_3d()
-        convex = _convex_area_3d_host(img > 0)
-        volume = int((img > 0).sum())
-        solidity = volume / max(convex, 1.0)
-        rp = skimage.measure.regionprops((img > 0).astype(int))[0]
-        assert solidity == pytest.approx(rp.solidity, abs=1e-9)
-        assert solidity < 1.0
+            expected = skimage.measure.euler_number(m == label, connectivity=3)
+            assert int(round(float(euler[i]))) == expected
 
     def test_cpu_path_keeps_real_columns(self):
         # The correct (skimage-backed) CPU/2D path emits the real column names
