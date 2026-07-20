@@ -65,6 +65,39 @@ def _abort_if_fatal_cuda(exc: BaseException, *, context: str) -> None:
         raise SystemExit(1) from exc
 
 
+def _intensity_norm_scale(image: np.ndarray) -> float:
+    """Return a dtype/range-aware divisor that maps ``image`` to ~[0, 1].
+
+    cp_measure expects images in the 0-1 range. A fixed ``/65535.0`` only
+    matches uint16 inputs: it crushes 8-bit data to <=0.004, and for float
+    inputs (already-normalized or percentile-scaled) it is either a no-op-ish
+    or a gross mis-scale that breaks magnitude-dependent features (texture,
+    granularity, intensity thresholds).
+
+    Rules:
+    - Integer dtypes -> divide by the dtype's max (uint8->255, uint16->65535, ...).
+    - Float dtypes already within [0, 1] -> divide by 1.0 (leave as-is).
+    - Other float dtypes -> divide by the finite max so the peak maps to 1.0.
+
+    A scale of 1.0 is returned for empty/all-nonfinite/non-positive data so the
+    caller never divides by zero.
+    """
+    if np.issubdtype(image.dtype, np.integer):
+        info = np.iinfo(image.dtype)
+        return float(info.max) if info.max > 0 else 1.0
+
+    # Floating point (or other) input: inspect the finite value range.
+    finite = image[np.isfinite(image)]
+    if finite.size == 0:
+        return 1.0
+    vmin = float(finite.min())
+    vmax = float(finite.max())
+    if vmin >= 0.0 and vmax <= 1.0:
+        # Already normalized (e.g. reader-normalized or probability map).
+        return 1.0
+    return vmax if vmax > 0.0 else 1.0
+
+
 # Check for cp_measure availability
 try:
     from cp_measure.bulk import (
@@ -895,15 +928,18 @@ def run_cp_measurements(
     # Auto-reduce texture gray levels for 3D volumes (GLCM cost is O(levels^2))
     config = config.optimize_for_3d(image.ndim)
 
-    # Normalize image to 0-1 range as required by cp_measure
-    # Always use 65535 (uint16 max) as divisor for absolute 0-1 scale
-    # This ensures: normalized_value * 65535 = original pixel intensity
-    NORM_SCALE = 65535.0
-    image_norm = image.astype(np.float32) / NORM_SCALE
+    # Normalize image to 0-1 range as required by cp_measure.
+    # Use a dtype/range-aware divisor instead of a fixed /65535: uint16 still
+    # maps via 65535, but 8-bit (255), float [0,1] (1.0), and other float
+    # ranges (finite max) are handled correctly so magnitude-dependent
+    # features (texture/granularity/intensity) are not silently mis-scaled.
+    norm_scale = _intensity_norm_scale(image)
+    image_norm = image.astype(np.float32) / norm_scale
 
-    # Normalize second image if provided (same absolute normalization)
+    # Normalize second image if provided (independent dtype/range-aware scale)
     if second_image is not None:
-        second_image_norm = second_image.astype(np.float32) / NORM_SCALE
+        second_norm_scale = _intensity_norm_scale(second_image)
+        second_image_norm = second_image.astype(np.float32) / second_norm_scale
     else:
         second_image_norm = None
     _log_timing("normalize_images", t0)
@@ -911,6 +947,8 @@ def run_cp_measurements(
     t0 = time.perf_counter()
     # Relabel mask to have sequential labels (required by cp_measure)
     # Use GPU relabeling when available for large masks, CPU fallback otherwise.
+    mask_relabeled_gpu = None
+    second_mask_relabeled_gpu = None
     _use_gpu_relabel = config.use_gpu
     if _use_gpu_relabel:
         try:
@@ -923,24 +961,23 @@ def run_cp_measurements(
             # matching the CPU relabel_sequential contract used downstream.
             unique_labels = unique_labels[unique_labels > 0]
             unique_labels_cpu = unique_labels.get()
-            # Build forward map: original_label -> sequential_label (1-based)
-            max_label = int(unique_labels_cpu[-1]) + 1 if unique_labels_cpu.size > 0 else 1
-            forward_map_gpu = _cp_relabel.zeros(max_label, dtype=_cp_relabel.int32)
-            forward_map_gpu[unique_labels] = _cp_relabel.arange(1, len(unique_labels) + 1, dtype=_cp_relabel.int32)
-            # Apply mapping on GPU (vectorized, no per-pixel Python loop)
-            mask_relabeled = forward_map_gpu[mask_gpu].get()
+            # Compact relabel via searchsorted — avoids a dense forward_map of
+            # size max(sparse_label_ids)+1 when track IDs are large but sparse.
+            mask_relabeled_gpu = _cp_relabel.zeros_like(mask_gpu, dtype=_cp_relabel.int32)
+            fg = mask_gpu > 0
+            if bool(fg.any()):
+                mask_relabeled_gpu[fg] = _cp_relabel.searchsorted(unique_labels, mask_gpu[fg]) + 1
+            mask_relabeled = mask_relabeled_gpu.get()
             # inverse_map[i] = original label for sequential label i (0 = background)
             inverse_map = np.concatenate(
                 (np.array([0], dtype=np.int32), unique_labels_cpu.astype(np.int32, copy=False))
             )
-            # Drop the full-volume GPU relabel temporaries now that the CPU
-            # mask_relabeled is built, so the pre-transfer free_all_blocks() can
-            # actually reclaim their VRAM (mask_gpu is full-volume).
-            del mask_gpu, unique_labels, forward_map_gpu  # pragma: no cover
+            del mask_gpu, unique_labels  # pragma: no cover
         except Exception as e:
             _abort_if_fatal_cuda(e, context="relabel_primary")
             # Fallback to CPU if GPU relabel fails
             _use_gpu_relabel = False
+            mask_relabeled_gpu = None
 
     if not _use_gpu_relabel:
         mask_relabeled = mask.astype(np.int32)
@@ -961,17 +998,18 @@ def run_cp_measurements(
                 # Exclude background (0) so real labels start at sequential 1.
                 sm_unique = sm_unique[sm_unique > 0]
                 sm_unique_cpu = sm_unique.get()
-                sm_max = int(sm_unique_cpu[-1]) + 1 if sm_unique_cpu.size > 0 else 1
-                sm_fwd = _cp_relabel.zeros(sm_max, dtype=_cp_relabel.int32)
-                sm_fwd[sm_unique] = _cp_relabel.arange(1, len(sm_unique) + 1, dtype=_cp_relabel.int32)
-                second_mask_relabeled = sm_fwd[sm_gpu].get()
+                second_mask_relabeled_gpu = _cp_relabel.zeros_like(sm_gpu, dtype=_cp_relabel.int32)
+                sm_fg = sm_gpu > 0
+                if bool(sm_fg.any()):
+                    second_mask_relabeled_gpu[sm_fg] = _cp_relabel.searchsorted(sm_unique, sm_gpu[sm_fg]) + 1
+                second_mask_relabeled = second_mask_relabeled_gpu.get()
                 second_inverse_map = np.concatenate(
                     (np.array([0], dtype=np.int32), sm_unique_cpu.astype(np.int32, copy=False))
                 )
-                # Drop full-volume second-mask GPU temporaries before transfer.
-                del sm_gpu, sm_unique, sm_fwd  # pragma: no cover
+                del sm_gpu, sm_unique  # pragma: no cover
             except Exception as e:
                 _abort_if_fatal_cuda(e, context="relabel_second_mask")
+                second_mask_relabeled_gpu = None
                 second_mask_relabeled = second_mask.astype(np.int32)
                 second_mask_relabeled, _, second_inverse_map = relabel_sequential(second_mask_relabeled)
                 second_inverse_map = np.asarray(second_inverse_map)
@@ -1013,6 +1051,7 @@ def run_cp_measurements(
     # since the arrays already have __cuda_array_interface__
     second_image_gpu = second_image_norm
     second_mask_gpu = second_mask_relabeled
+    _gpu_arrays_active = False
     if config.use_gpu and check_cp_measure_gpu_available():
         try:
             import cupy as _cp
@@ -1023,12 +1062,18 @@ def run_cp_measurements(
             # is not reusable here and would otherwise force a fresh device
             # allocation and OOM on large volumes.
             _cp.get_default_memory_pool().free_all_blocks()  # pragma: no cover
-            mask_gpu = _cp.asarray(mask_relabeled)
+            if mask_relabeled_gpu is not None:
+                mask_gpu = mask_relabeled_gpu
+            else:
+                mask_gpu = _cp.asarray(mask_relabeled)
             image_gpu = _cp.asarray(image_norm)
             if second_image_norm is not None:
                 second_image_gpu = _cp.asarray(second_image_norm)
-            if second_mask_relabeled is not None:
+            if second_mask_relabeled_gpu is not None:
+                second_mask_gpu = second_mask_relabeled_gpu
+            elif second_mask_relabeled is not None:
                 second_mask_gpu = _cp.asarray(second_mask_relabeled)
+            _gpu_arrays_active = True
         except Exception as e:
             _abort_if_fatal_cuda(e, context="gpu_transfer")
             mask_gpu = mask_relabeled
@@ -1348,6 +1393,26 @@ def run_cp_measurements(
                 _log_timing("neighbors", t_stage)
 
     _log_timing("total", t_total)
+
+    # F1/F2: free full-volume GPU measurement arrays before returning so the
+    # device memory pool can reclaim their VRAM (large-volume OOM safety).
+    if _gpu_arrays_active:  # pragma: no cover
+        try:
+            import cupy as _cp_cleanup
+
+            del mask_gpu, image_gpu
+            if second_image_gpu is not None:
+                del second_image_gpu
+            if second_mask_gpu is not None:
+                del second_mask_gpu
+            if mask_relabeled_gpu is not None:
+                del mask_relabeled_gpu
+            if second_mask_relabeled_gpu is not None:
+                del second_mask_relabeled_gpu
+            _cp_cleanup.get_default_memory_pool().free_all_blocks()
+        except Exception:
+            pass
+
     return results
 
 

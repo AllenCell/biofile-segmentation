@@ -120,9 +120,9 @@ def get_granularity_gpu(
 
         return get_granularity(mask, pixels, subsample_size, image_sample_size, element_size, granular_spectrum_length)
 
-    # GPU implementation
-    mask_gpu = to_gpu(mask.copy())
-    pixels_gpu = to_gpu(pixels.copy())
+    # GPU implementation — avoid full-volume copies; to_gpu owns the upload.
+    mask_gpu = to_gpu(mask)
+    pixels_gpu = to_gpu(pixels)
 
     is_2d = pixels_gpu.ndim == 2
 
@@ -166,16 +166,18 @@ def get_granularity_gpu(
     if nobjects == 0:
         return {}
 
-    # Compute starting mean for each label
-    label_range = cp.arange(1, cp.max(mask_gpu) + 1)
+    max_label = int(cp.max(mask_gpu))
 
-    # Compute per-label means using labeled statistics
-    start_mean = cp.zeros(len(label_range), dtype=cp.float64)
-    for i, label in enumerate(label_range):
-        label_mask = mask_gpu == label
-        if cp.any(label_mask):
-            start_mean[i] = cp.mean(pixels_gpu[label_mask])
+    def _labeled_means(values_gpu: "cp.ndarray") -> "cp.ndarray":
+        flat_m = mask_gpu.ravel()
+        flat_v = values_gpu.ravel()
+        fg = flat_m > 0
+        lab = flat_m[fg]
+        sums = cp.bincount(lab, weights=flat_v[fg], minlength=max_label + 1)
+        counts = cp.bincount(lab, minlength=max_label + 1)
+        return sums[1:] / cp.maximum(counts[1:], 1)
 
+    start_mean = _labeled_means(pixels_gpu)
     start_mean = cp.maximum(start_mean, cp.finfo(cp.float64).eps)
     current_mean = start_mean.copy()
 
@@ -190,12 +192,7 @@ def get_granularity_gpu(
         # Reconstruction
         rec = _morphological_reconstruction_gpu(ero, pixels_gpu, footprint_small)
 
-        # Compute new means for each label
-        new_mean = cp.zeros(len(label_range), dtype=cp.float64)
-        for i, label in enumerate(label_range):
-            label_mask = mask_gpu == label
-            if cp.any(label_mask):
-                new_mean[i] = cp.mean(rec[label_mask])
+        new_mean = _labeled_means(rec)
 
         # Granularity spectrum
         gss = (current_mean - new_mean) * 100 / start_mean

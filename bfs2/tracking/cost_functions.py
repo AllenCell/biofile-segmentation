@@ -92,6 +92,7 @@ def build_overlap_cost_matrix(
     motion_weight: float = 0.0,
     predicted_positions: dict[int, tuple] | None = None,
     z_scale: float = 1.0,
+    sparse_intersections: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Build dense cost matrix using IoU + distance + size + motion prediction.
 
@@ -152,15 +153,30 @@ def build_overlap_cost_matrix(
     max_curr_label = int(curr_mask.max())
 
     # --- Overlap-based costs ---
-    if intersection_counts is not None and intersection_counts.size:
+    # T17: accept a sparse (prev_labels, curr_labels, counts) triplet so the
+    # caller can avoid materializing the dense (max_prev+1)*(max_curr+1) array
+    # sized by the label-ID space. The dense `intersection_counts` path is kept
+    # for backward compatibility; both derive the identical non-zero overlap
+    # entries (same lexicographic (pid, cid) order), so the resulting costs are
+    # bit-for-bit identical.
+    overlap_labels = None  # (p_labels, c_labels, inter_vals) pre-filter
+    if sparse_intersections is not None:
+        sp_p, sp_c, sp_counts = sparse_intersections
+        sp_p = np.asarray(sp_p)
+        sp_c = np.asarray(sp_c)
+        if sp_p.size:
+            overlap_labels = (sp_p, sp_c, np.asarray(sp_counts, dtype=np.float32))
+    elif intersection_counts is not None and intersection_counts.size:
         inter_mat = intersection_counts.reshape((max_prev_label + 1, max_curr_label + 1))
+        p_all, c_all = np.nonzero(inter_mat)
+        overlap_labels = (p_all, c_all, inter_mat[p_all, c_all].astype(np.float32))
+
+    if overlap_labels is not None:
+        p_labels, c_labels, inter_vals = overlap_labels
 
         # Build label-to-index maps
         prev_label_to_idx = {n.label_id: i for i, n in enumerate(prev_nuclei)}
         curr_label_to_idx = {n.label_id: i for i, n in enumerate(curr_nuclei)}
-
-        # Get nonzero intersections
-        p_labels, c_labels = np.nonzero(inter_mat)
 
         # Filter to valid labels
         mask_keep = (
@@ -170,10 +186,9 @@ def build_overlap_cost_matrix(
         )
         p_labels = p_labels[mask_keep]
         c_labels = c_labels[mask_keep]
+        inter_vals = inter_vals[mask_keep]
 
         if p_labels.size:
-            inter_vals = inter_mat[p_labels, c_labels].astype(np.float32)
-
             # Compute overlaps (GPU-ready)
             xp = get_array_module_from_array(inter_vals)
             overlap_prev = inter_vals / xp.maximum(areas_prev[p_labels], 1)
@@ -233,7 +248,15 @@ def build_overlap_cost_matrix(
         cent_prev_s[:, 0] *= z_scale
         cent_curr_s = cent_curr.copy()
         cent_curr_s[:, 0] *= z_scale
-        dist_all = np.sqrt(((cent_prev_s[:, None, :] - cent_curr_s[None, :, :]) ** 2).sum(axis=2))
+        # T11: accumulate the squared distance per axis instead of building the
+        # (n_prev, n_curr, 3) broadcast intermediate. The per-element squares,
+        # the z+y+x summation order, and the float32 dtype are all unchanged, so
+        # dist_all is bit-identical to the dense form while using ~3x less peak
+        # memory for the temporary.
+        dz = cent_prev_s[:, 0][:, None] - cent_curr_s[:, 0][None, :]
+        dy = cent_prev_s[:, 1][:, None] - cent_curr_s[:, 1][None, :]
+        dx = cent_prev_s[:, 2][:, None] - cent_curr_s[:, 2][None, :]
+        dist_all = np.sqrt(dz**2 + dy**2 + dx**2)
 
         needs_fallback = cost_mat >= dummy_cost - 1e-6
         within_range = dist_all < search_radius
@@ -645,11 +668,26 @@ def distance_rescue(
 
     next_track_id = next_track_id_container[0]
 
+    # T9: require mutual nearest-neighbor agreement before a rescue link.
+    # Each previous nucleus picks its nearest current nucleus (row argmin); a
+    # purely one-directional pick is greedy and order-dependent, letting one
+    # parent steal a daughter that is actually closest to a different parent
+    # (or letting two parents contend for the same daughter). A link is only
+    # accepted when the chosen current nucleus also picks this previous nucleus
+    # as ITS nearest (column argmin), i.e. the pair are mutual nearest
+    # neighbors. This is the second-pass filter from the finding.
+    nearest_prev_for_curr = np.argmin(dists_np, axis=0)
+
     for ip, prev_idx in enumerate(indices_prev):
         jc = int(np.argmin(dists_np[ip]))
         dist_val = float(dists_np[ip, jc])
 
         if dist_val > proximity_gate:
+            continue
+
+        # Mutual-NN gate: the nearest current nucleus must also have this
+        # previous nucleus as its nearest candidate, otherwise skip the link.
+        if int(nearest_prev_for_curr[jc]) != ip:
             continue
 
         curr_idx = indices_curr[jc]

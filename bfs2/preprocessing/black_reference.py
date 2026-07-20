@@ -42,6 +42,7 @@ import csv
 import json
 import logging
 import re
+import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -631,13 +632,31 @@ def save_br_column_analysis(
         bio = BioImage(str(br_file))
         bio.set_scene(bio.scenes[scene_index] if scene_index < len(bio.scenes) else bio.scenes[0])
 
-        for ch_idx, (ch_name, _) in enumerate(br_channel_map.items()):
+        # Map channel names to their actual metadata index. Enumerating
+        # br_channel_map (which can interleave named keys with "C0"/"C1"
+        # index-fallback keys) does NOT yield the correct BioImage C index,
+        # so resolve each name against the reader's channel_names.
+        try:
+            meta_channel_names = list(bio.channel_names) if bio.channel_names else []
+        except Exception:
+            meta_channel_names = []
+        name_to_index = {name: idx for idx, name in enumerate(meta_channel_names)}
+
+        for ch_name in br_channel_map:
             # Skip index-based keys (C0, C1) - only process named channels
             if ch_name.startswith("C") and ch_name[1:].isdigit():
                 continue
 
+            ch_idx = name_to_index.get(ch_name)
+            if ch_idx is None:
+                logger.warning(
+                    f"Channel '{ch_name}' not found in BR metadata channels "
+                    f"{meta_channel_names}; skipping column analysis for it."
+                )
+                continue
+
             try:
-                # Get channel index from name
+                # Read the resolved metadata channel index
                 stack = bio.get_image_data("ZYX", C=ch_idx, T=0)
                 profiles = compute_column_profiles(stack)
 
@@ -717,6 +736,67 @@ def subtract_black_reference_inplace(
         cv2.subtract(raw_stack[z], br_image, dst=out[z])
 
     return out
+
+
+# Z-stacks whose output buffer would exceed this many bytes are subtracted and
+# written z-chunk by z-chunk (see ``subtract_black_reference_streaming_write``),
+# so a per-worker full (Z, Y, X) output buffer is never allocated alongside the
+# input stack. Below the budget the single-shot path is kept (cheaper for the
+# small volumes exercised by the unit tests).
+_BR_STREAM_WRITE_BYTE_BUDGET = 1 * 1024**3
+# Z-chunk used by the streaming subtract+write path.
+_BR_STREAM_WRITE_Z_CHUNK = 64
+
+
+def subtract_black_reference_streaming_write(
+    raw_stack: np.ndarray,
+    br_image: np.ndarray,
+    out_path: Path | str,
+    *,
+    bigtiff: bool = True,
+    compression: str | None = "zstd",
+    compressionargs: dict | None = None,
+    metadata: dict | None = None,
+    z_chunk: int = _BR_STREAM_WRITE_Z_CHUNK,
+) -> None:
+    """Subtract a 2D BR image per Z-slice and write each chunk straight to disk.
+
+    Mirrors :func:`subtract_black_reference_inplace` voxel-for-voxel (same
+    ``cv2.subtract`` saturating arithmetic, same dtype) but never materializes
+    a full ``(Z, Y, X)`` output buffer: only one ``z_chunk``-deep slab is
+    resident at a time. The written volume reads back identical to
+    ``imwrite(subtract_black_reference_inplace(raw_stack, br_image))``.
+    """
+    raw_y, raw_x = raw_stack.shape[1], raw_stack.shape[2]
+    br_y, br_x = br_image.shape[0], br_image.shape[1]
+    if br_y != raw_y or br_x != raw_x:
+        raise ValueError(
+            f"BR image ({br_y}, {br_x}) does not match raw stack ({raw_y}, {raw_x}). "
+            f"BR images should be pre-cropped before calling this function."
+        )
+
+    Z = int(raw_stack.shape[0])
+
+    def _subtracted_planes():
+        # Yield Z-planes one at a time so only a single (Y, X) plane is resident;
+        # tifffile consumes the generator and writes each plane as a page of ONE
+        # uniform series (shape/dtype/metadata are supplied to the single
+        # ``write`` call below, so no per-write shaped metadata is emitted and
+        # ``imread`` returns the full (Z, Y, X) volume). ``cv2.subtract`` is the
+        # same saturating arithmetic as ``subtract_black_reference_inplace``.
+        for z in range(Z):
+            yield cv2.subtract(raw_stack[z], br_image)
+
+    with tifffile.TiffWriter(win_safe_path(out_path), bigtiff=bigtiff) as tw:
+        tw.write(
+            _subtracted_planes(),
+            shape=(Z, raw_y, raw_x),
+            dtype=raw_stack.dtype,
+            photometric="minisblack",
+            compression=compression,
+            compressionargs=compressionargs,
+            metadata=metadata,
+        )
 
 
 def subtract_pixel_offset_inplace(
@@ -951,6 +1031,39 @@ def find_black_reference_files(input_dir: Path, pattern: str = "*_BR*") -> dict[
     return channel_map
 
 
+# Y-band height for the chunked median projection (P15). Each band holds only
+# a ``(Z, _BR_MEDIAN_Y_BAND, X)`` sub-stack instead of the full ``(Z, Y, X)``
+# mosaic while producing a result identical to ``np.median(full_stack, axis=0)``
+# — the per-pixel median over Z is independent per ``(y, x)``, so banding the
+# work along Y changes no output value.
+_BR_MEDIAN_Y_BAND = 512
+
+
+def _zmedian_project_in_bands(read_band, height: int, y_band: int | None = None) -> np.ndarray:
+    """Per-pixel median over Z, computed band-by-band along Y.
+
+    ``read_band(y0, y1)`` must return the ``(Z, y1 - y0, X)`` sub-stack for rows
+    ``[y0, y1)``. The result equals ``np.median(full_stack, axis=0).astype(dtype)``
+    exactly: the median along Z is computed independently per pixel, so splitting
+    the work into Y-bands never changes any output value while keeping only one
+    band of the stack resident at a time.
+    """
+    height = int(height)
+    step = max(1, int(_BR_MEDIAN_Y_BAND if y_band is None else y_band))
+    out: np.ndarray | None = None
+    for y0 in range(0, height, step):
+        y1 = min(height, y0 + step)
+        band = np.asarray(read_band(y0, y1))
+        med = np.median(band, axis=0).astype(band.dtype)
+        if out is None:
+            out = np.empty((height, med.shape[1]), dtype=band.dtype)
+        out[y0:y1] = med
+        del band, med
+    if out is None:
+        raise ValueError("_zmedian_project_in_bands: height must be > 0")
+    return out
+
+
 def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
     """Load file and median-project Z-stack to 2D.
 
@@ -1003,21 +1116,38 @@ def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
 
             czi = CziFile(str(file_path))
 
-            # Get mosaic data for scene 0, all Z slices
-            # CZI dims are typically like "BCZYX" (B=scene)
-            data = czi.read_mosaic(C=0, S=scene_index)  # Read first channel
+            # Read the Z-stack in Y-bands so the full (Z, Y, X) mosaic is never
+            # materialized before ``np.median`` (P15). The banded per-pixel
+            # Z-median is identical to projecting the whole stack. If the reader
+            # can't do bounding-box region reads, fall back to a single full
+            # read so behavior is preserved on older/edge CZIs.
+            try:
+                bbox = czi.get_mosaic_bounding_box()
+                x_off, y_off = int(bbox.x), int(bbox.y)
+                width, height = int(bbox.w), int(bbox.h)
 
-            # data shape should be (Z, Y, X) or similar
-            if data.ndim == 3:
-                stack = data
-            elif data.ndim == 4:
-                # Squeeze extra dim
-                stack = np.squeeze(data)
-            else:
-                raise ValueError(f"Unexpected CZI data shape: {data.shape}")
+                def _read_czi_band(y0: int, y1: int) -> np.ndarray:
+                    band = czi.read_mosaic(region=(x_off, y_off + y0, width, y1 - y0), C=0, S=scene_index)
+                    band = np.squeeze(band)
+                    if band.ndim == 2:
+                        band = band[np.newaxis, ...]
+                    elif band.ndim != 3:
+                        raise ValueError(f"Unexpected CZI band shape: {band.shape}")
+                    return band
 
-            median_img = np.median(stack, axis=0).astype(stack.dtype)
-            return median_img
+                return _zmedian_project_in_bands(_read_czi_band, height)
+            except Exception as band_err:
+                logger.warning(
+                    f"Banded CZI median read failed ({band_err}); falling back to full-stack read for {file_path.name}"
+                )
+                data = czi.read_mosaic(C=0, S=scene_index)  # Read first channel
+                if data.ndim == 3:
+                    stack = data
+                elif data.ndim == 4:
+                    stack = np.squeeze(data)
+                else:
+                    raise ValueError(f"Unexpected CZI data shape: {data.shape}") from band_err
+                return np.median(stack, axis=0).astype(stack.dtype)
 
         elif suffix in [".tif", ".tiff"]:
             # Use tifffile for TIFF
@@ -1324,18 +1454,6 @@ def process_single_file(
                     debug_mode,
                 )
 
-        # Subtract BR using optimized in-place function
-        t_sub = time.time()
-        log_step(f"Subtracting BR image (shape={br_image.shape})", debug_mode)
-        subtracted = subtract_black_reference_inplace(raw_stack, br_image)
-        log_array_operation(
-            "BR subtraction complete", subtracted.shape, str(subtracted.dtype), time.time() - t_sub, debug_mode
-        )
-
-        # Save with optimized compression
-        t_write = time.time()
-        log_step(f"Writing output TIFF: {output_file.name} (compression={compression})", debug_mode)
-
         # Prepare compression args
         if compression == "zstd" and compress_level is not None:
             compressionargs = {"level": compress_level}
@@ -1343,15 +1461,48 @@ def process_single_file(
             compressionargs = {"level": compress_level}
         else:
             compressionargs = None
+        write_compression = compression if compression != "none" else None
 
-        tifffile.imwrite(
-            win_safe_path(output_file),
-            subtracted,
-            bigtiff=bigtiff,
-            compression=compression if compression != "none" else None,
-            compressionargs=compressionargs,
-            metadata={"axes": "ZYX"},
-        )
+        # Subtract + write. For large stacks, stream z-chunks straight to disk
+        # so a full (Z, Y, X) output buffer is never allocated alongside the
+        # input stack (peak host RAM ~= input + one chunk instead of 2x stack
+        # per worker). The streamed file reads back identical to the single-shot
+        # subtract+imwrite path. Small stacks keep the single-shot path.
+        t_sub = time.time()
+        t_write = time.time()
+        log_step(f"Subtracting BR image (shape={br_image.shape})", debug_mode)
+        if int(getattr(raw_stack, "nbytes", 0)) > _BR_STREAM_WRITE_BYTE_BUDGET:
+            log_step(f"Streaming BR subtract+write: {output_file.name}", debug_mode)
+            subtract_black_reference_streaming_write(
+                raw_stack,
+                br_image,
+                output_file,
+                bigtiff=bigtiff,
+                compression=write_compression,
+                compressionargs=compressionargs,
+                metadata={"axes": "ZYX"},
+            )
+            log_array_operation(
+                "BR subtraction complete (streamed)",
+                raw_stack.shape,
+                str(raw_stack.dtype),
+                time.time() - t_sub,
+                debug_mode,
+            )
+        else:
+            subtracted = subtract_black_reference_inplace(raw_stack, br_image)
+            log_array_operation(
+                "BR subtraction complete", subtracted.shape, str(subtracted.dtype), time.time() - t_sub, debug_mode
+            )
+            log_step(f"Writing output TIFF: {output_file.name} (compression={compression})", debug_mode)
+            tifffile.imwrite(
+                win_safe_path(output_file),
+                subtracted,
+                bigtiff=bigtiff,
+                compression=write_compression,
+                compressionargs=compressionargs,
+                metadata={"axes": "ZYX"},
+            )
         if debug_mode:
             file_size_mb = output_file.stat().st_size / (1024**2)
             log_file_io("Wrote", output_file, file_size_mb, time.time() - t_write, debug_mode)
@@ -1606,7 +1757,7 @@ def run_black_reference_subtraction(
     # Filter raw files by channel selection
     if channels_to_correct is not None:
         selected_files = []
-        skipped_count = 0
+        excluded_files = []
         for f in raw_files:
             match = re.search(r"_C(\d+)_", f.name)
             if match:
@@ -1614,11 +1765,26 @@ def run_black_reference_subtraction(
                 if ch_idx in channels_to_correct:
                     selected_files.append(f)
                 else:
-                    skipped_count += 1
+                    excluded_files.append(f)
             else:
                 selected_files.append(f)
 
-        logger.info(f"Channel filter: {len(selected_files)} to correct, {skipped_count} excluded")
+        # Excluded channels are not corrected but must still be passed through to
+        # the output (mirror of the offset path), otherwise downstream stages see
+        # an output missing those channels entirely.
+        copied_excluded = 0
+        for f in excluded_files:
+            output_file = out_path / f.relative_to(in_path)
+            output_file.parent.mkdir(parents=True, exist_ok=True)
+            if skip_if_exists and output_file.exists():
+                continue
+            shutil.copy2(f, output_file)
+            copied_excluded += 1
+
+        logger.info(
+            f"Channel filter: {len(selected_files)} to correct, "
+            f"{len(excluded_files)} excluded ({copied_excluded} copied to output)"
+        )
         raw_files = selected_files
 
         if not raw_files:
@@ -1646,13 +1812,15 @@ def run_black_reference_subtraction(
             cropped = br_channel_map[ch_key]
             cr_y, cr_x = cropped.shape[0], cropped.shape[1]
             if cr_y != target_y or cr_x != target_x:
-                logger.error(
+                # Fail fast before launching parallel workers: a dimension
+                # mismatch here means every file would raise in
+                # subtract_black_reference_inplace, so surface it once up front.
+                raise ValueError(
                     f"BR '{ch_key}' crop mismatch: crop_region={crop_region} "
                     f"produced ({cr_y},{cr_x}) but raw is ({target_y},{target_x}). "
                     f"The file list crop coords may not match what was used to crop the raw."
                 )
-            else:
-                logger.info(f"Cropped BR '{ch_key}' from ({br_y},{br_x}) to ({cr_y},{cr_x}) using crop region")
+            logger.info(f"Cropped BR '{ch_key}' from ({br_y},{br_x}) to ({cr_y},{cr_x}) using crop region")
         elif br_y != target_y or br_x != target_x:
             raise ValueError(
                 f"BR '{ch_key}' ({br_y},{br_x}) does not match raw ({target_y},{target_x}) "
@@ -1987,17 +2155,53 @@ def process_single_file_offset(
                     f"Loaded {suffix} file: {len(num_scenes)} scene(s), {num_channels} channel(s), {num_timepoints} timepoint(s)"
                 )
 
-                if len(num_scenes) > 1:
-                    logger.warning(f"Multi-scene file detected ({len(num_scenes)} scenes). Only processing scene 0.")
-                if num_channels > 1:
-                    logger.warning(f"Multi-channel file detected ({num_channels} channels). Only processing channel 0.")
-                if num_timepoints > 1:
-                    logger.warning(
-                        f"Multi-timepoint file detected ({num_timepoints} timepoints). Only processing timepoint 0."
-                    )
+                # Honor the scene/channel/timepoint encoded in the filename. The
+                # extraction stage names outputs ``_S{n}_C{c}_T{t:04d}`` (T is
+                # 1-based), so a per-(S,C,T) ND2/CZI input must load THAT slab.
+                # Without this the offset stage silently loaded scene 0 / C0 / T0
+                # for every file, mislabeling the output with the wrong index.
+                ch_match = re.search(r"_C(\d+)_", raw_file.name)
+                tp_match = re.search(r"_T(\d+)", raw_file.name)
+                file_channel = int(ch_match.group(1)) if ch_match else None
+                file_tp_1based = int(tp_match.group(1)) if tp_match else None
+                file_scene = int(scene_match.group(1)) if scene_match else None
 
-                log_step("Computing dask array to numpy (C=0, T=0)", debug_mode)
-                raw_stack = img.get_image_dask_data("ZYX", C=0, T=0).compute()
+                target_scene = file_scene if file_scene is not None else 0
+                target_channel = file_channel if file_channel is not None else 0
+                target_tp = (file_tp_1based - 1) if file_tp_1based else 0
+
+                # Clamp to the file's actual extent so a stray/over-range index
+                # falls back to the first valid slab rather than raising.
+                if not (0 <= target_scene < len(num_scenes)):
+                    if file_scene is not None:
+                        logger.warning(
+                            f"Filename scene S{file_scene} out of range (file has {len(num_scenes)} scene(s)); using scene 0."
+                        )
+                    target_scene = 0
+                if not (0 <= target_channel < num_channels):
+                    if file_channel is not None:
+                        logger.warning(
+                            f"Filename channel C{file_channel} out of range (file has {num_channels} channel(s)); using C0."
+                        )
+                    target_channel = 0
+                if not (0 <= target_tp < num_timepoints):
+                    if file_tp_1based is not None:
+                        logger.warning(
+                            f"Filename timepoint T{file_tp_1based} out of range (file has {num_timepoints} timepoint(s)); using T0."
+                        )
+                    target_tp = 0
+
+                if len(num_scenes) > 1:
+                    try:
+                        img.set_scene(num_scenes[target_scene])
+                    except Exception as scene_exc:
+                        logger.warning(f"Failed to set scene index {target_scene}: {scene_exc}; using default scene.")
+
+                log_step(
+                    f"Computing dask array to numpy (S={target_scene}, C={target_channel}, T={target_tp})",
+                    debug_mode,
+                )
+                raw_stack = img.get_image_dask_data("ZYX", C=target_channel, T=target_tp).compute()
                 logger.info(f"Loaded {suffix} file with bioio: {raw_stack.shape}")
                 log_array_operation(
                     f"Loaded {suffix.upper()} file",

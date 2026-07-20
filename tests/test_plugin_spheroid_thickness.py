@@ -448,6 +448,62 @@ class TestSurfaceNormalThickness:
         assert finite.size > 0
         assert 6.0 <= float(np.mean(finite)) <= 8.0
 
+    def test_measured_thickness_map_is_unfilled(self):
+        """SP3: the map exposes a measured-only thickness array (no nearest-fill)
+        separate from the gap-filled ``thickness`` map. The measured map must
+        have no more finite bins than the filled map, and the filled map must
+        cover every measured bin.
+        """
+        mask = _make_spherical_shell(grid=60, r_inner=15.0, r_outer=22.0)
+        sph = _spherical_thickness_map(mask, spacing=(1.0, 1.0, 1.0), n_theta=91, n_phi=180)
+
+        assert "thickness_measured" in sph
+        measured = sph["thickness_measured"]
+        filled = sph["thickness"]
+        assert measured.shape == filled.shape
+
+        measured_finite = np.isfinite(measured)
+        filled_finite = np.isfinite(filled)
+        # Nearest-fill only adds coverage, never removes it.
+        assert measured_finite.sum() <= filled_finite.sum()
+        # Every measured bin is preserved (same value) in the filled map.
+        assert np.all(filled_finite[measured_finite])
+        np.testing.assert_allclose(filled[measured_finite], measured[measured_finite])
+
+    def test_asymmetry_detected_from_measured_bins(self):
+        """SP3: top/bottom asymmetry (computed from measured bins) reflects a
+        genuinely asymmetric closed shell — a thick top wall and a thin bottom
+        wall yield top_mean > bottom_mean.
+        """
+        # Closed hollow sphere (lumen present everywhere) with an asymmetric
+        # wall: inner radius 10 all around; outer radius 18 on top, 14 on bottom.
+        grid = 60
+        zz, yy, xx = np.indices((grid, grid, grid), dtype=np.float64)
+        c = (grid - 1) / 2.0
+        r = np.sqrt((zz - c) ** 2 + (yy - c) ** 2 + (xx - c) ** 2)
+        r_outer = np.where(zz <= c, 18.0, 14.0)
+        shell = (r >= 10.0) & (r < r_outer)
+        labels = np.zeros((grid, grid, grid), dtype=np.int32)
+        labels[shell] = 1
+
+        result = _compute_metrics_for_label(
+            label_id=1,
+            labels=labels,
+            spacing=(1.0, 1.0, 1.0),
+            n_theta=91,
+            n_phi=180,
+            cell_volumes=None,
+        )
+        top = float(result["top_mean_thickness_um"])
+        bot = float(result["bottom_mean_thickness_um"])
+        assert np.isfinite(top) and np.isfinite(bot), f"top={top}, bot={bot}"
+        # One hemisphere has a ~8-voxel wall, the other ~4-voxel; the measured
+        # asymmetry must be clearly non-zero and in the thick->thin direction.
+        assert abs(float(result["top_minus_bottom_um"])) > 1.5
+        thick = max(top, bot)
+        thin = min(top, bot)
+        assert thick > thin + 1.5
+
     def test_heatmaps_are_dense_for_spherical_shell(self):
         """Both radial and surface-normal heatmaps should have >90% coverage
         for a well-resolved spherical shell (no patchy NaN gaps).
@@ -1192,6 +1248,29 @@ class TestClassificationVolume:
         # Shell → 3 (first CC), two lumens both → 2, exterior → 1.
         assert int((vol == 2).sum()) == 16  # 8 + 8 cavity voxels
         assert int((vol == 3).sum()) == int(mask.sum())
+
+    def test_min_lumen_voxels_decoupled_from_max_gap_area(self):
+        """SP2: a small lumen is kept by default (min_lumen_voxels=0) regardless
+        of max_gap_area, and only the dedicated min_lumen_voxels threshold can
+        discard it. Previously max_gap_area doubled as the lumen voxel floor.
+        """
+        # Small hollow shell: an 8-voxel interior cavity.
+        mask = np.zeros((20, 20, 20), dtype=bool)
+        mask[5:15, 5:15, 5:15] = True
+        mask[9:11, 9:11, 9:11] = False  # 2x2x2 = 8-voxel lumen
+        labels = np.zeros(mask.shape, dtype=np.int32)
+        labels[mask] = 1
+
+        # With the SAME gap-fill setting (max_gap_area=0, no hole filling), the
+        # lumen voxel floor is now independently controllable. Default keeps the
+        # 8-voxel lumen; a dedicated min_lumen_voxels floor discards it.
+        # Pre-fix, min_lumen_voxels was hardwired to max_gap_area, so you could
+        # not raise the lumen floor without also turning on hole filling.
+        vol_keep = _build_classification_volume(labels, max_gap_area=0, min_lumen_voxels=0)
+        assert int((vol_keep == 2).sum()) == 8
+
+        vol_drop = _build_classification_volume(labels, max_gap_area=0, min_lumen_voxels=100)
+        assert int((vol_drop == 2).sum()) == 0
 
     def test_save_classification_volume_writes_tif(self, tmp_path):
         import tifffile as tiff

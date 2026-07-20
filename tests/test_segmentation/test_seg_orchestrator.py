@@ -209,6 +209,49 @@ class TestNucleiByCell:
         assert fragment1_label == 1, "Fragment 1 should be assigned to Cell 1"
         assert fragment2_label == 1, "Fragment 2 should be assigned to Cell 1"
 
+    def test_cell_by_nuclei_assigns_shared_cyto_to_best_nucleus(self):
+        """S2: when two nuclei pick the same best cytoplasm, that cyto must be
+        assigned to the nucleus it overlaps MOST (highest IoU), not whichever
+        nucleus happens to be processed last.
+
+        Scenario (single cytoplasm C1):
+        - C1 covers x in [0:8] (size 320).
+        - Nucleus 1 (id=1): x in [0:6] -> fully inside C1, overlap 240, IoU 0.75.
+        - Nucleus 2 (id=2): x in [6:10] -> overlap with C1 only x[6:8] = 80, IoU 0.2.
+        Both nuclei's single best cyto is C1. Correct reverse mapping assigns
+        C1 -> Nucleus 1. The old last-writer-wins logic processed nuclei in
+        ascending id order and wrote C1 -> Nucleus 2 (wrong).
+        """
+        nuclei_masks = np.zeros((4, 10, 10), dtype=np.int32)
+        cyto_masks = np.zeros((4, 10, 10), dtype=np.int32)
+
+        # Cytoplasm C1: x in [0:8]
+        cyto_masks[:, :, 0:8] = 1
+
+        # Nucleus 1: x in [0:6] (240 voxels, all inside C1)
+        nuclei_masks[:, :, 0:6] = 1
+        # Nucleus 2: x in [6:10] (160 voxels; 80 inside C1, 80 in background)
+        nuclei_masks[:, :, 6:10] = 2
+
+        result_nuclei, result_cyto = harmonize_nuclei_cell_masks_fast(
+            nuclei_masks.copy(),
+            cyto_masks.copy(),
+            relabel_mode="cell_by_nuclei",
+            boundary_mode="none",
+            keep_unmatched=False,
+            ensure_sequential=False,
+            use_gpu=False,
+        )
+
+        # C1's voxels should all be relabeled to Nucleus 1 (max-IoU nucleus).
+        c1_region = cyto_masks == 1
+        assert np.all(result_cyto[c1_region] == 1), (
+            "Shared cytoplasm must be assigned to the nucleus with the highest "
+            f"IoU (Nucleus 1), got labels {np.unique(result_cyto[c1_region])}"
+        )
+        # Nucleus 2 must NOT capture the shared cytoplasm.
+        assert not np.any(result_cyto[c1_region] == 2), "Nucleus 2 must not win the shared cytoplasm (last-writer-wins bug)"
+
 
 # ---------------------------------------------------------------------------
 # Tests for preload_segmentation_models — warmup_torch_device integration

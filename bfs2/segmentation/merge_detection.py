@@ -311,6 +311,17 @@ def calculate_merge_score_gpu(volume_stats: dict[str, Any], z_stats: dict[str, A
     return volume_component + peak_component + shape_component
 
 
+def _bbox_z_bounds_finite(z_min, z_max) -> bool:
+    """Return True when both Z bbox bounds are finite.
+
+    Empty-object labels keep their initialized sentinels (+inf for z_min,
+    -inf for z_max). This check must run on the raw float bounds BEFORE any
+    ``.astype(int)`` cast, because casting ±inf to int yields a garbage
+    integer that silently passes an ``== inf`` comparison (S3).
+    """
+    return bool(np.isfinite(z_min) and np.isfinite(z_max))
+
+
 def _compute_object_stats_vectorized(mask_gpu, volume_gpu):
     """
     Compute volumes and bounding boxes for ALL objects in a single pass.
@@ -441,6 +452,90 @@ def _batch_z_profiles(volume_gpu, mask_gpu, max_label):
     z_profiles_smooth = cp_ndimage.gaussian_filter1d(z_profiles.astype(cp.float32), sigma=1.0, axis=1)
 
     return z_profiles, z_profiles_smooth
+
+
+def _batch_z_profiles_for_candidates(volume_gpu, mask_gpu, candidate_ids):
+    """Compute smoothed Z-profiles for ONLY the candidate labels (S7/S11).
+
+    ``_batch_z_profiles`` allocates a dense ``(max_label + 1, Z)`` matrix and
+    transfers the whole thing to the host even though only ~10-50 candidate rows
+    are ever analyzed. This builds a compact ``(n_candidates, Z)`` matrix by
+    remapping candidate label IDs to contiguous rows, and transfers only those
+    rows.
+
+    Numerical parity: the per-``(label, z)`` intensity means come from the exact
+    same bincount reduction, and ``gaussian_filter1d`` is applied along the Z
+    axis independently per row, so each candidate's smoothed profile is
+    bit-identical to the corresponding row of the dense matrix.
+
+    Parameters
+    ----------
+    volume_gpu : cupy.ndarray
+        Input volume on GPU (Z, Y, X).
+    mask_gpu : cupy.ndarray
+        Segmentation mask on GPU (Z, Y, X).
+    candidate_ids : cupy.ndarray
+        1D array of candidate label IDs to profile.
+
+    Returns
+    -------
+    tuple
+        (z_profiles_smooth_cpu, id_to_row) where ``z_profiles_smooth_cpu`` is a
+        host ``(n_candidates, Z)`` float32 array and ``id_to_row`` maps a label
+        ID to its row index. Returns ``(None, None)`` when there are no
+        candidates.
+    """
+    import cupy as cp
+    import cupyx.scipy.ndimage as cp_ndimage
+
+    Z, Y, X = volume_gpu.shape
+
+    candidate_ids = cp.asarray(candidate_ids).astype(cp.int64)
+    n_cand = int(candidate_ids.size)
+    if n_cand == 0:
+        return None, None
+
+    max_label = int(mask_gpu.max())
+
+    # label_id -> compact row index in [0, n_cand); -1 for non-candidate labels.
+    remap = cp.full(max_label + 1, -1, dtype=cp.int64)
+    remap[candidate_ids] = cp.arange(n_cand, dtype=cp.int64)
+
+    mask_flat = mask_gpu.ravel().astype(cp.int64)
+    volume_flat = volume_gpu.ravel().astype(cp.float32)
+
+    fg_indices = cp.nonzero(mask_flat)[0]
+    if fg_indices.size == 0:
+        return None, None
+
+    rows_all = remap[mask_flat[fg_indices]]
+    keep = rows_all >= 0
+
+    if not bool(keep.any()):
+        # No candidate voxels at all -> all-zero profiles (smoothing preserves 0).
+        z_profiles_smooth = cp.zeros((n_cand, Z), dtype=cp.float32)
+    else:
+        rows = rows_all[keep]
+        kept_fg = fg_indices[keep]
+        z_fg = kept_fg // (Y * X)
+        intensities_fg = volume_flat[kept_fg]
+
+        # pair = row * Z + z (same stride convention as the dense path).
+        pairs = rows * Z + z_fg
+        n_pairs = n_cand * Z
+        intensity_sums = cp.bincount(pairs, weights=intensities_fg, minlength=n_pairs)
+        pixel_counts = cp.bincount(pairs, minlength=n_pairs)
+
+        intensity_sums = intensity_sums.reshape((n_cand, Z))
+        pixel_counts = pixel_counts.reshape((n_cand, Z))
+
+        z_profiles = cp.where(pixel_counts > 0, intensity_sums / pixel_counts.astype(cp.float32), cp.float32(0))
+        z_profiles_smooth = cp_ndimage.gaussian_filter1d(z_profiles.astype(cp.float32), sigma=1.0, axis=1)
+
+    z_profiles_smooth_cpu = cp.asnumpy(z_profiles_smooth)
+    candidate_ids_cpu = cp.asnumpy(candidate_ids)
+    id_to_row = {int(lbl): i for i, lbl in enumerate(candidate_ids_cpu)}
+    return z_profiles_smooth_cpu, id_to_row
 
 
 def _analyze_z_profile_batch(
@@ -635,17 +730,26 @@ def detect_merged_nuclei_gpu(
 
         logger.info(f"Found {len(candidate_ids)} candidates exceeding volume threshold")
 
-        # === VECTORIZED STEP 3: Batch compute Z-profiles for ALL objects ===
-        _, z_profiles_smooth = _batch_z_profiles(volume_gpu, mask_gpu, max_label)
-        if z_profiles_smooth is None:
+        # === VECTORIZED STEP 3: Batch compute Z-profiles for CANDIDATES only ===
+        # S7/S11: build + transfer a compact (n_candidates, Z) matrix instead of
+        # the dense (max_label+1, Z) one. Each candidate row is numerically
+        # identical to its row in the dense matrix (see _batch_z_profiles_for_candidates).
+        z_profiles_smooth_cpu, profile_row_by_id = _batch_z_profiles_for_candidates(
+            volume_gpu, mask_gpu, candidate_ids
+        )
+        if z_profiles_smooth_cpu is None:
             logger.warning("Failed to compute Z-profiles")
             return []
 
         # Transfer to CPU for candidate analysis (single transfer)
-        z_profiles_smooth_cpu = cp.asnumpy(z_profiles_smooth)
         volumes_cpu = cp.asnumpy(volumes_all)
-        z_min_cpu = cp.asnumpy(z_min_all).astype(int)
-        z_max_cpu = cp.asnumpy(z_max_all).astype(int)
+        # S3: keep the raw float bounds so finiteness can be checked BEFORE the
+        # int cast. Casting ±inf to int yields garbage integers, so the later
+        # `== inf` guard never fired and invalid bboxes slipped through.
+        z_min_cpu_f = cp.asnumpy(z_min_all)
+        z_max_cpu_f = cp.asnumpy(z_max_all)
+        z_min_cpu = z_min_cpu_f.astype(int)
+        z_max_cpu = z_max_cpu_f.astype(int)
         y_min_cpu = cp.asnumpy(y_min_all).astype(int)
         y_max_cpu = cp.asnumpy(y_max_all).astype(int)
         x_min_cpu = cp.asnumpy(x_min_all).astype(int)
@@ -665,8 +769,9 @@ def detect_merged_nuclei_gpu(
             x_min = x_min_cpu[obj_id]
             x_max = x_max_cpu[obj_id]
 
-            # Check for valid bbox
-            if z_min == np.inf or z_max == -np.inf:
+            # Check for valid bbox: test finiteness on the raw float bounds
+            # before relying on the int-cast values (S3).
+            if not _bbox_z_bounds_finite(z_min_cpu_f[obj_id], z_max_cpu_f[obj_id]):
                 continue
 
             bbox = (z_min, y_min, x_min, z_max + 1, y_max + 1, x_max + 1)
@@ -686,10 +791,11 @@ def detect_merged_nuclei_gpu(
                 "z_elongation_ratio": z_elongation_ratio,
             }
 
-            # Analyze Z-profile (already computed, extract relevant z-range)
-            # z_profiles_smooth_cpu[obj_id] spans full Z, extract [z_min:z_max+1]
+            # Analyze Z-profile (already computed, extract relevant z-range).
+            # Row is the compact candidate index; the profile spans full Z and
+            # _analyze_z_profile_batch extracts [z_min:z_max+1].
             z_stats = _analyze_z_profile_batch(
-                z_profiles_smooth_cpu[obj_id],
+                z_profiles_smooth_cpu[profile_row_by_id[obj_id]],
                 z_min,  # Start of object's Z-range
                 z_max,  # End of object's Z-range
                 merged_peak_height_ratio=merged_peak_height_ratio,

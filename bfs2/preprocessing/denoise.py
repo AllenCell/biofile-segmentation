@@ -406,7 +406,9 @@ def check_denoise_output_exists(
     # spans an unknown range.
     if timepoint_range is not None:
         timepoints = list(range(timepoint_range[0], timepoint_range[1] + 1))
-        expected_patterns = [f"_C{ch}_T{tp:04d}.tif" for ch in (channels or []) for tp in timepoints]
+        # Trailing dot so the substring check matches both ``_C0_T0001.tif`` and
+        # ``_C0_T0001.ome.tif`` while still rejecting ``_C0_T00010.tif`` (different TP).
+        expected_patterns = [f"_C{ch}_T{tp:04d}." for ch in (channels or []) for tp in timepoints]
         expected_label = f"{len(expected_patterns)} expected TIFF(s)"
     else:
         # Match any TP per requested channel.
@@ -785,6 +787,58 @@ def resolve_denoise_input_path(
     return None
 
 
+def _resolve_all_channel_indices(raw_path: str, params: dict[str, Any]) -> list[int]:
+    """Resolve concrete channel indices for a ``channels="all"`` selection.
+
+    The constant-rescale path needs explicit per-channel indices to look up the
+    per-channel rescaling parameters. Hardcoding ``[0, 1, 2, 3]`` silently
+    mis-rescales datasets whose channel count differs (e.g. >4 channels are
+    dropped, <4 channels read bogus params), so resolve the count from, in
+    priority order: an explicit channel-count param, a scan of extracted TIFF
+    filenames, or the image metadata. Falls back to ``[0, 1, 2, 3]`` only if
+    none of those are available.
+    """
+    for key in ("channel_count", "num_channels", "n_channels"):
+        raw_val = params.get(key)
+        if raw_val not in (None, ""):
+            try:
+                count = int(raw_val)
+            except (ValueError, TypeError):
+                continue
+            if count > 0:
+                return list(range(count))
+
+    try:
+        p = Path(raw_path)
+        if p.is_dir():
+            found: set[int] = set()
+            for tif in p.rglob("*.tif"):
+                m = re.search(r"_C(\d+)_", tif.name)
+                if m:
+                    found.add(int(m.group(1)))
+            if found:
+                return sorted(found)
+    except Exception as e:
+        logger.debug(f"Channel scan of {raw_path!r} failed: {e}")
+
+    try:
+        from bfs2.io.metadata_extractor import extract_metadata
+
+        meta = extract_metadata(str(raw_path))
+        count = int(getattr(meta, "n_channels", 0) or 0)
+        if count > 0:
+            return list(range(count))
+    except Exception as e:
+        logger.debug(f"Metadata channel resolution for {raw_path!r} failed: {e}")
+
+    logger.warning(
+        "Could not resolve channel count for channels='all' from params, TIFF scan, "
+        "or metadata; falling back to [0, 1, 2, 3]. Datasets with a different channel "
+        "count may be mis-rescaled."
+    )
+    return [0, 1, 2, 3]
+
+
 def build_denoise_command(
     raw_path: str,
     output_dir: Path,
@@ -898,8 +952,8 @@ def build_denoise_command(
 
         # Parse channels to get per-channel params
         if channels_spec.lower() == "all":
-            # Assume channels 0-3 for "all"
-            channel_indices = [0, 1, 2, 3]
+            # Resolve the real channel count instead of assuming 4 channels.
+            channel_indices = _resolve_all_channel_indices(raw_path, params)
         else:
             channel_indices = [int(c.strip()) for c in channels_spec.split(",") if c.strip().isdigit()]
 
@@ -1629,14 +1683,35 @@ def denoise_cp3_batched(
     if not scene_entries:
         return []
 
-    # Filter out scenes that already exist (skip_if_exists)
+    # Filter out scenes that already exist (skip_if_exists). Use the strict
+    # per-(channel, timepoint) completeness check rather than "any *.tif exists",
+    # which would false-skip a scene whose previous run produced only a partial
+    # set of output TIFFs.
     skip = str(params.get("denoise_skip_if_exists", "False")).lower() in ("true", "1", "yes")
+    channels_spec = str(params.get("denoise_channels", "0")).strip()
+    tp_range = parse_timepoint_range(params.get("tp_range", ""))
+    base_channel_count: int | None = None
+    try:
+        cc = int(params.get("channel_count", 0) or 0)
+        if cc > 0:
+            base_channel_count = cc
+    except (TypeError, ValueError):
+        base_channel_count = None
+
     remaining = []
     results: list[tuple[int, Path]] = []
     for entry in scene_entries:
         out_dir = Path(entry["output_dir"])
-        if skip and out_dir.exists() and any(out_dir.glob("*.tif")):
-            logger.info(f"[Denoise batch] Skipping {out_dir.name} (output exists)")
+        expected_channel_count = base_channel_count
+        if skip and expected_channel_count is None and channels_spec.lower() == "all":
+            try:
+                expected_channel_count = len(_resolve_all_channel_indices(entry["raw_path"], params))
+            except Exception:
+                expected_channel_count = None
+        if skip and check_denoise_output_exists(
+            out_dir, channels_spec, tp_range, expected_channel_count=expected_channel_count
+        ):
+            logger.info(f"[Denoise batch] Skipping {out_dir.name} (complete output exists)")
             results.append((0, out_dir))
         else:
             remaining.append(entry)

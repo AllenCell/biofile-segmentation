@@ -275,7 +275,10 @@ def process_position_group(
     # Extract parameters
     search_radius = _resolve_search_radius(params.get("search_radius", 20.0), [fp for fp, _ in file_list])
     params["search_radius"] = search_radius
-    tracking_method = params.get("tracking_method", "overlap")
+    # Accept the CSV/UI spelling `track_method` as an alias for `tracking_method`
+    # (T4): the CSV column is `track_method` while the orchestrator/tracker use
+    # `tracking_method`, so an unmapped CSV value was silently ignored.
+    tracking_method = params.get("tracking_method", params.get("track_method", "overlap"))
     gap_closing = params.get("gap_closing", True)
     max_gap_length = int(params.get("max_gap_length", params.get("gap_frames", 3)))
     global_window = int(params.get("global_window", 0))
@@ -328,7 +331,19 @@ def process_position_group(
     min_overlap_fraction = params.get("min_overlap_fraction", 0.05)
     size_weight = float(params.get("size_weight", 0.2))
     motion_weight = float(params.get("motion_weight", 0.0))
-    enable_mitosis = params.get("enable_mitosis", True)
+    # T2: the API/UI pass division control as `allow_division` (UI key
+    # `track_allow_division`), but the orchestrator historically only read
+    # `enable_mitosis`, so `track_allow_division=False` had no effect. Honor
+    # `enable_mitosis` first, then fall back to the division-control aliases.
+    enable_mitosis_raw = params.get("enable_mitosis")
+    if enable_mitosis_raw in (None, ""):
+        enable_mitosis_raw = params.get("allow_division", params.get("track_allow_division", True))
+    # CSV/UI values arrive as strings, so "False"/"0" must not stay truthy.
+    enable_mitosis = (
+        str(enable_mitosis_raw).lower() in ("true", "1", "yes")
+        if not isinstance(enable_mitosis_raw, bool)
+        else enable_mitosis_raw
+    )
     mitosis_cost_threshold = float(params.get("mitosis_cost_threshold", 0.7))
     mitosis_volume_percentile = float(params.get("mitosis_volume_percentile", 25.0))
     daughter_max_distance_factor = float(params.get("daughter_max_distance_factor", 2.0))
@@ -380,7 +395,7 @@ def process_position_group(
             enable_mitosis=enable_mitosis,
             enable_gap_closing=gap_closing,
             max_gap_length=max_gap_length,
-            matcher=tracking_method if tracking_method != "hybrid" else "overlap",
+            matcher=tracking_method,
             global_window=global_window,
             max_jump_factor=max_jump_factor,
             max_z_step=max_z_step,

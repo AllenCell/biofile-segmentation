@@ -31,8 +31,21 @@ from ..params import (
     set_param,
     update_params_in_csv,
 )
+from ..perf_helpers import (
+    file_table_signature,
+    lru_put,
+    preview_param_signature,
+    resolve_stale_selection,
+    tiff_layout_signature,
+)
 from ..state import add_completed_stage, get_state, set_state
 from ..state_manager import sm
+
+# Bound for the module-level label-free caches (U22): keeps the most-recent
+# predictions/predictors and evicts the oldest so they no longer grow without
+# limit during long sessions.
+_LF_PREDICTION_CACHE_MAX = 8
+_LF_PREDICTOR_CACHE_MAX = 4
 
 
 def _bump_file_table_version() -> None:
@@ -238,7 +251,7 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
         meta = None
         if is_url_path(file_path) or safe_path_exists(file_path):
             try:
-                meta = get_cached_metadata(file_path, nd2_mode)
+                meta = get_cached_metadata(file_path, nd2_mode, _current_tiff_layout_sig())
             except Exception:
                 meta = None
 
@@ -462,10 +475,30 @@ def get_cached_bioimage(file_path: str, scene: int = 0):
         return None
 
 
+def _current_tiff_layout_sig() -> str:
+    """Signature of the current TIFF-folder layout params (U30).
+
+    Passed as an explicit cache-key argument to ``get_cached_metadata`` so the
+    cached result is invalidated when the layout (regex / scene layout / voxel
+    sizes) changes — these were previously read via ``get_params()`` *inside*
+    the cached body, so they stayed stale until the TTL expired.
+    """
+    try:
+        params = get_params()
+        regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
+        kind = str(get_param(params, "tiff_scene_layout", "auto") or "auto")
+        vxy = str(get_param(params, "voxel_xy_um", "") or "").strip()
+        vz = str(get_param(params, "voxel_z_um", "") or "").strip()
+        return tiff_layout_signature(regex, kind, vxy, vz)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def get_cached_metadata(
     file_path: str,
     nd2_reader_mode: str = "nd2_direct",  # Cache key includes reader mode for proper invalidation
+    tiff_layout_sig: str = "",  # Cache key includes TIFF-folder layout signature (U30)
 ) -> dict | None:
     """Get cached metadata from a bioimage file.
 
@@ -973,7 +1006,7 @@ def _run_lf_prediction_cached(
                     sw_batch_size=4,
                 )
             with _lf_predictor_lock:
-                _lf_predictor_cache[_predictor_cache_key] = predictors
+                lru_put(_lf_predictor_cache, _predictor_cache_key, predictors, _LF_PREDICTOR_CACHE_MAX)
         else:
             print(f"[CROP LF] Using cached predictors: {list(predictors.keys())}")
 
@@ -1009,9 +1042,9 @@ def _run_lf_prediction_cached(
         _lf_elapsed = _lf_time.perf_counter() - _lf_start
         print(f"[CROP LF] All predictions complete in {_lf_elapsed:.1f}s (backend={backend}, GPUs={gpu_devices})")
 
-        # Cache in module-level dict (thread-safe)
+        # Cache in module-level dict (thread-safe, LRU-bounded — U22)
         with _lf_prediction_lock:
-            _lf_prediction_cache[cache_key] = results
+            lru_put(_lf_prediction_cache, cache_key, results, _LF_PREDICTION_CACHE_MAX)
         return results
     except Exception as e:
         print(f"[CROP LF] Prediction failed: {e}")
@@ -1415,6 +1448,24 @@ def clear_file_caches():
     except (ImportError, AttributeError):
         pass
 
+    # Clear the module-level CZI metadata cache (I9). clear_file_caches
+    # previously dropped only the ND2 cache, so stale CZI metadata could be
+    # served after switching files.
+    try:
+        from bfs2.io.czi_reader import clear_czi_metadata_cache
+
+        clear_czi_metadata_cache()
+    except (ImportError, AttributeError):
+        pass
+
+    # Evict the module-level label-free caches (U22). These are keyed by
+    # file/timepoint/scene and grow without bound during a session; clear them
+    # when switching files so they cannot leak large prediction volumes.
+    with _lf_prediction_lock:
+        _lf_prediction_cache.clear()
+    with _lf_predictor_lock:
+        _lf_predictor_cache.clear()
+
     # Clear session state variables related to per-file metadata/preview
     # NOTE: Do NOT clear dataset_paths here - that's the loaded file list for CSV mode
     # and should persist when switching between files within the list
@@ -1671,7 +1722,7 @@ def render_single_file_mode(file_path: str, params: dict):
 
     nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
     sys.stderr.write(f"[metadata] render_single_file_mode calling get_cached_metadata for {Path(file_path).name}\n")
-    meta = get_cached_metadata(file_path, nd2_mode)
+    meta = get_cached_metadata(file_path, nd2_mode, _current_tiff_layout_sig())
     if not meta:
         st.warning("Could not load metadata")
         return
@@ -2234,6 +2285,14 @@ def _sync_metadata_to_all_files(params: dict):
     if dataset_df is None or len(dataset_df) == 0:
         return
 
+    # U12: this previously ran on every CSV-mode render. Skip the (recursive,
+    # per-file) metadata scan when the file table is unchanged since the last
+    # successful sync. The sync only mutates the table when a value is missing,
+    # so re-running on an unchanged signature can never produce new writes.
+    _sync_sig = file_table_signature(dataset_df)
+    if st.session_state.get("_metadata_sync_signature") == _sync_sig:
+        return
+
     changed = False
     nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
 
@@ -2257,7 +2316,7 @@ def _sync_metadata_to_all_files(params: dict):
             sys.stderr.write(
                 f"[metadata] scene_normalization calling get_cached_metadata for {Path(str(file_path)).name}\n"
             )
-            meta = get_cached_metadata(str(file_path), nd2_mode)
+            meta = get_cached_metadata(str(file_path), nd2_mode, _current_tiff_layout_sig())
             if meta:
                 scene_names = meta.get("scene_names", [])
                 estimated_well_ids = meta.get("estimated_well_ids") or []
@@ -2322,6 +2381,10 @@ def _sync_metadata_to_all_files(params: dict):
         # Bump table version so data_editor refreshes with new values
         set_state("file_table_version", get_state("file_table_version", 0) + 1)
 
+    # Record the post-sync signature so an unchanged table is skipped next
+    # render (U12). Recompute because a sync may have mutated the table.
+    st.session_state["_metadata_sync_signature"] = file_table_signature(dataset_df)
+
 
 def render_processing_params(meta: dict, params: dict, file_path: str = ""):
     """Render processing parameters section."""
@@ -2383,7 +2446,12 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
 
     # Parse current selection from CSV or params
     current_ch_str = csv_channels if csv_channels else get_param(params, "channels_to_process", "all")
-    if str(current_ch_str).strip().lower() == "all" or not str(current_ch_str).strip():
+    _current_ch_norm = str(current_ch_str).strip().lower()
+    if _current_ch_norm == "none":
+        # Explicit "process no channels" sentinel -> re-seed an empty selection
+        # (distinct from "all"/missing, which select every channel).
+        current_ch_indices = []
+    elif _current_ch_norm == "all" or not _current_ch_norm:
         current_ch_indices = list(range(num_channels))
     else:
         try:
@@ -2392,19 +2460,35 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
         except ValueError:
             current_ch_indices = list(range(num_channels))
 
+    # Pre-seed the widget's session_state once and omit ``default=``: mixing a
+    # dynamic ``key=`` with ``default=`` desyncs (Streamlit ignores ``default``
+    # whenever the key already exists, and warns). Pre-seeding also lets us
+    # prune stale options if the channel count shrank for this file.
+    _ch_key = f"channels_to_process_input_{file_key}"
+    _ch_options = list(range(num_channels))
+    if _ch_key in st.session_state:
+        _existing = st.session_state[_ch_key]
+        if isinstance(_existing, list):
+            _pruned = [c for c in _existing if c in _ch_options]
+            if _pruned != _existing:
+                st.session_state[_ch_key] = _pruned
+    else:
+        st.session_state[_ch_key] = current_ch_indices
     channels_to_process_sel = st.multiselect(
         "Channels to Process",
-        options=list(range(num_channels)),
-        default=current_ch_indices,
+        options=_ch_options,
         format_func=lambda x: proc_channel_names[x] if x < len(proc_channel_names) else f"Channel {x}",
-        key=f"channels_to_process_input_{file_key}",
+        key=_ch_key,
         help="Select which channels to include in preprocessing. Deselect channels you don't need to save time.",
     )
     # Convert selection to string for storage.
     # Preserve original CSV string when selection hasn't changed to avoid
     # normalizing "0,1,2" → "all" on round-trip (user didn't change anything).
     if not channels_to_process_sel:
-        channels_to_process = "all"
+        # An explicit empty selection means "process NO channels" — emit the
+        # "none" sentinel so preprocessing can distinguish it from a missing
+        # value (which defaults to all). See orchestrator._parse_channel_filter.
+        channels_to_process = "none"
     elif set(channels_to_process_sel) == set(current_ch_indices):
         # Selection matches what was loaded — preserve the original string
         channels_to_process = current_ch_str
@@ -3503,15 +3587,23 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
 
     # Resolve effective ROI selection: prefer widget session_state (user's
     # interactive choice), then fall back to CSV params value.  Delete the
-    # key before creating the widget to avoid Streamlit's key/default
+    # key before creating the widget to avoid Streamlit's key/index
     # conflict (same pattern as sm.checkbox / sm.multiselect).
-    _roi_sel = [current_roi_ch]
+    #
+    # A single-choice control must be a selectbox, not a
+    # ``multiselect(max_selections=1)``: the multiselect can hold an empty
+    # list whose state does not survive a Streamlit rerun, so the ROI channel
+    # silently snaps back to the default.
+    _roi_default = current_roi_ch
     if "crop_roi_channel" in st.session_state:
         _ss_val = st.session_state["crop_roi_channel"]
         if isinstance(_ss_val, list):
+            # Migrate any stale multiselect state (list) to a scalar choice.
             _valid = [v for v in _ss_val if v in channel_options]
             if _valid:
-                _roi_sel = _valid
+                _roi_default = _valid[0]
+        elif _ss_val in channel_options:
+            _roi_default = _ss_val
         try:
             del st.session_state["crop_roi_channel"]
         except KeyError:
@@ -3520,27 +3612,29 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     # When LF crop is enabled, always use the LF channel from params
     if crop_use_lf:
         _param_roi = int(get_param(params, "crop_roi_channel", 0))
-        if _param_roi >= num_channels and _param_roi not in _roi_sel:
-            _roi_sel = [_param_roi]
+        if _param_roi >= num_channels:
+            _roi_default = _param_roi
+
+    _roi_index = channel_options.index(_roi_default) if _roi_default in channel_options else 0
 
     def _on_roi_channel_change():
-        _sel = st.session_state.get("crop_roi_channel", [])
-        _ch = _sel[0] if _sel else current_roi_ch
-        if _ch != int(get_param(get_params(), "crop_roi_channel", 0)):
-            set_param("crop_roi_channel", str(_ch))
+        _ch = st.session_state.get("crop_roi_channel", current_roi_ch)
+        if _ch is None:
+            _ch = current_roi_ch
+        if int(_ch) != int(get_param(get_params(), "crop_roi_channel", 0)):
+            set_param("crop_roi_channel", str(int(_ch)))
             set_state("crop_histogram_data", None)
 
-    roi_channel_sel = st.multiselect(
+    roi_channel_sel = st.selectbox(
         "ROI Detection Channel",
         options=channel_options,
-        default=_roi_sel,
-        max_selections=1,
+        index=_roi_index,
         format_func=lambda x: channel_names.get(x, f"Channel {x}"),
         key="crop_roi_channel",
         on_change=_on_roi_channel_change,
         help="Channel to use for XY bounding box detection (fluorescent or label-free channels)",
     )
-    roi_channel = roi_channel_sel[0] if roi_channel_sel else current_roi_ch
+    roi_channel = roi_channel_sel if roi_channel_sel is not None else current_roi_ch
 
     # Z Detection Channels — combine multiple channels for Z-extent detection
     # Load saved selection from CSV
@@ -3553,8 +3647,9 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             saved_z_chs = []
     else:
         saved_z_chs = []
-    if not saved_z_chs:
-        saved_z_chs = [roi_channel] if roi_channel in channel_options else channel_options[:1]
+    # An empty selection is allowed ("clear all"): the crop runner falls back to
+    # the ROI channel at execution time, so we no longer force-seed the widget
+    # with a default here (doing so made "clear all" impossible).
 
     # Resolve effective Z selection: prefer widget session_state, then CSV
     _z_sel = saved_z_chs
@@ -3570,10 +3665,11 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
             pass
 
     def _on_z_channels_change():
-        _sel = st.session_state.get("crop_z_channels", [])
-        if not _sel:
-            _sel = [roi_channel] if roi_channel in channel_options else channel_options[:1]
-        _sel = sorted(dict.fromkeys(_sel))
+        # Allow an empty selection to persist ("clear all"). We do NOT
+        # repopulate a default here — the crop runner applies the ROI channel
+        # fallback at execution time, so silently re-selecting it would make
+        # clearing the field impossible.
+        _sel = sorted(dict.fromkeys(st.session_state.get("crop_z_channels", [])))
         _new_str = ",".join(str(c) for c in _sel)
         st.session_state["crop_z_detect_channels"] = _new_str
         _saved = str(get_param(get_params(), "crop_z_detect_channels", ""))
@@ -3587,13 +3683,13 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         format_func=lambda x: channel_names.get(x, f"Channel {x}"),
         key="crop_z_channels",
         on_change=_on_z_channels_change,
-        help="Channels to combine for Z-extent detection. Use multiple channels if signal decays differently across Z. Label-free channels can be used.",
+        help="Channels to combine for Z-extent detection. Use multiple channels if signal decays differently across Z. Label-free channels can be used. Leave empty to use the ROI detection channel.",
     )
-    if not z_detect_channels:
-        z_detect_channels = [roi_channel] if roi_channel in channel_options else channel_options[:1]
+    # Honor an empty selection ("clear all"); the crop runner falls back to the
+    # ROI channel at execution time.
     z_detect_channels = sorted(dict.fromkeys(z_detect_channels))
     # Keep string mirror in sync for collectors
-    new_z_str = ",".join(str(c) for c in sorted(z_detect_channels))
+    new_z_str = ",".join(str(c) for c in z_detect_channels)
     st.session_state["crop_z_detect_channels"] = new_z_str
 
     # =========================================================================
@@ -4264,14 +4360,21 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     if current_roi_ch not in channel_options:
         current_roi_ch = channel_options[0] if channel_options else 0
 
-    # Resolve effective ROI selection: prefer widget session_state, then CSV
-    _roi_sel = [current_roi_ch]
+    # Resolve effective ROI selection: prefer widget session_state, then CSV.
+    # A single-choice control must be a selectbox, not a
+    # ``multiselect(max_selections=1)``: the multiselect can hold an empty
+    # list whose state does not survive a Streamlit rerun, so the ROI channel
+    # silently snaps back to the default.
+    _roi_default = current_roi_ch
     if "csv_crop_roi_channel_sel" in st.session_state:
         _ss_val = st.session_state["csv_crop_roi_channel_sel"]
         if isinstance(_ss_val, list):
+            # Migrate any stale multiselect state (list) to a scalar choice.
             _valid = [v for v in _ss_val if v in channel_options]
             if _valid:
-                _roi_sel = _valid
+                _roi_default = _valid[0]
+        elif _ss_val in channel_options:
+            _roi_default = _ss_val
         try:
             del st.session_state["csv_crop_roi_channel_sel"]
         except KeyError:
@@ -4280,27 +4383,29 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     # When LF crop is enabled, always use the LF channel from params
     if crop_use_lf:
         _param_roi = int(get_param(params, "crop_roi_channel", 0))
-        if _param_roi >= num_channels and _param_roi not in _roi_sel:
-            _roi_sel = [_param_roi]
+        if _param_roi >= num_channels:
+            _roi_default = _param_roi
+
+    _roi_index = channel_options.index(_roi_default) if _roi_default in channel_options else 0
 
     def _on_csv_roi_channel_change():
-        _sel = st.session_state.get("csv_crop_roi_channel_sel", [])
-        _ch = _sel[0] if _sel else current_roi_ch
-        if _ch != int(get_param(get_params(), "crop_roi_channel", 0)):
-            set_param("crop_roi_channel", str(_ch))
+        _ch = st.session_state.get("csv_crop_roi_channel_sel", current_roi_ch)
+        if _ch is None:
+            _ch = current_roi_ch
+        if int(_ch) != int(get_param(get_params(), "crop_roi_channel", 0)):
+            set_param("crop_roi_channel", str(int(_ch)))
             set_state("csv_crop_histogram_data", None)
 
-    roi_channel_sel = st.multiselect(
+    roi_channel_sel = st.selectbox(
         "ROI Detection Channel",
         options=channel_options,
-        default=_roi_sel,
-        max_selections=1,
+        index=_roi_index,
         format_func=lambda x: channel_names[x] if x < len(channel_names) else f"Channel {x}",
         key="csv_crop_roi_channel_sel",
         on_change=_on_csv_roi_channel_change,
         help="Channel to use for XY bounding box detection (fluorescent or label-free channels)",
     )
-    roi_channel = roi_channel_sel[0] if roi_channel_sel else current_roi_ch
+    roi_channel = roi_channel_sel if roi_channel_sel is not None else current_roi_ch
 
     # Z Detection Channels — combine multiple channels for Z-extent detection
     # Load saved selection from CSV
@@ -4313,8 +4418,8 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
             csv_saved_z_chs = []
     else:
         csv_saved_z_chs = []
-    if not csv_saved_z_chs:
-        csv_saved_z_chs = [roi_channel] if roi_channel in channel_options else channel_options[:1]
+    # An empty selection is allowed ("clear all"): the crop runner falls back to
+    # the ROI channel at execution time, so we no longer force-seed a default.
 
     # Resolve effective Z selection: prefer widget session_state, then CSV
     _z_sel = csv_saved_z_chs
@@ -4330,10 +4435,9 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
             pass
 
     def _on_csv_z_channels_change():
-        _sel = st.session_state.get("csv_crop_z_channels", [])
-        if not _sel:
-            _sel = [roi_channel] if roi_channel in channel_options else channel_options[:1]
-        _sel = sorted(dict.fromkeys(_sel))
+        # Allow an empty selection to persist ("clear all"); the crop runner
+        # applies the ROI channel fallback at execution time.
+        _sel = sorted(dict.fromkeys(st.session_state.get("csv_crop_z_channels", [])))
         _new_str = ",".join(str(c) for c in _sel)
         st.session_state["crop_z_detect_channels"] = _new_str
         _saved = str(get_param(get_params(), "crop_z_detect_channels", ""))
@@ -4347,13 +4451,13 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
         format_func=lambda x: channel_names[x] if x < len(channel_names) else f"Channel {x}",
         key="csv_crop_z_channels",
         on_change=_on_csv_z_channels_change,
-        help="Channels to combine for Z-extent detection. Use multiple channels if signal decays differently across Z (e.g., 488 + 640/H2B).",
+        help="Channels to combine for Z-extent detection. Use multiple channels if signal decays differently across Z (e.g., 488 + 640/H2B). Leave empty to use the ROI detection channel.",
     )
-    if not z_detect_channels:
-        z_detect_channels = [roi_channel] if roi_channel in channel_options else channel_options[:1]
+    # Honor an empty selection ("clear all"); the crop runner falls back to the
+    # ROI channel at execution time.
     z_detect_channels = sorted(dict.fromkeys(z_detect_channels))
     # Keep string mirror in sync for collectors
-    csv_new_z_str = ",".join(str(c) for c in sorted(z_detect_channels))
+    csv_new_z_str = ",".join(str(c) for c in z_detect_channels)
     st.session_state["crop_z_detect_channels"] = csv_new_z_str
 
     # =========================================================================
@@ -5233,16 +5337,16 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
     with btn_col1:
         load_clicked = st.button("Load Preview", key="load_preview_btn", type="primary")
 
-    # Auto-update preview when parameters change (e.g., timepoint slider)
-    # Check if stored preview_info matches current parameters
-    preview_info = st.session_state.get("preview_info", {})
-    auto_update = "preview_image" in st.session_state and (
-        preview_info.get("path") != file_path
-        or preview_info.get("tp") != preview_tp
-        or preview_info.get("channels") != selected_channels
-        or preview_info.get("z") != preview_z
-        or preview_info.get("scene_index", 0) != preview_scene
+    # Auto-update preview when parameters change (e.g., timepoint slider).
+    # U2: debounce the (potentially full-stack) reload by comparing a single
+    # parameter signature instead of regenerating on every rerun. The preview
+    # is only reloaded on an explicit "Load Preview" click OR when the signature
+    # actually changes, so toggling unrelated widgets no longer re-reads data.
+    current_preview_sig = preview_param_signature(
+        file_path, preview_tp, selected_channels, preview_z, preview_scene
     )
+    stored_preview_sig = st.session_state.get("preview_signature")
+    auto_update = "preview_image" in st.session_state and current_preview_sig != stored_preview_sig
     if auto_update:
         print(
             f"[PREVIEW] Auto-updating: T={preview_tp}, channels={selected_channels}, z={z_param}, scene={preview_scene}"
@@ -5369,6 +5473,10 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
             "scene_index": preview_scene,
             "cropped": crop_enabled and crop_coords,
         }
+        # U24: tag the cached preview with the param signature so the debounce
+        # gate above knows the current image is up to date (no reload until the
+        # signature changes again).
+        st.session_state["preview_signature"] = current_preview_sig
 
         elapsed = (time.perf_counter() - t_start) * 1000
         crop_str = " (Cropped)" if crop_enabled and crop_coords else ""
@@ -5981,8 +6089,15 @@ def render_file_table(df: pd.DataFrame, params: dict):
                 previous_selected_idx = get_state("csv_selected_idx")
                 # Guard against stale session state from a previous file load
                 # that had different row indices — prevents InvalidOptionValue crash.
-                if "inspect_sel" in st.session_state and st.session_state["inspect_sel"] not in inspect_options:
-                    del st.session_state["inspect_sel"]
+                # Rather than deleting the key (which left the widget unset, U27),
+                # snap it to the first valid option so the selectbox keeps a
+                # usable default after the option set changes.
+                if "inspect_sel" in st.session_state:
+                    _resolved_sel = resolve_stale_selection(st.session_state["inspect_sel"], inspect_options)
+                    if _resolved_sel is None:
+                        del st.session_state["inspect_sel"]
+                    else:
+                        st.session_state["inspect_sel"] = _resolved_sel
                 selected_idx = st.selectbox(
                     "Inspect",
                     inspect_options,
@@ -6007,40 +6122,59 @@ def render_file_table(df: pd.DataFrame, params: dict):
                 nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
                 sys.stderr.write(f"[metadata] file_table calling get_cached_metadata for {Path(selected_path).name}\n")
                 with st.spinner(f"Reading metadata from {Path(selected_path).name}..."):
-                    meta = get_cached_metadata(selected_path, nd2_mode)
+                    meta = get_cached_metadata(selected_path, nd2_mode, _current_tiff_layout_sig())
                 if meta:
                     set_state("bio_metadata", meta)
 
-                    # Always update channel count and names from current file's metadata
+                    # Collect channel/voxel params derived from this file's
+                    # metadata, then persist only the ones that actually changed
+                    # in a single batched CSV write. Previously every field
+                    # called set_param(save=True), firing one CSV write each on
+                    # *every* rerun even when nothing changed — redundant disk
+                    # I/O plus spurious save callbacks.
                     channels = meta.get("channels", [])
                     num_channels = meta.get("num_channels", len(channels))
+                    meta_updates: dict[str, str] = {}
                     if num_channels > 0:
-                        set_param("channel_count", str(num_channels))
+                        meta_updates["channel_count"] = str(num_channels)
                         # Update label-free virtual channel indices to match new channel count
                         if get_param(params, "lf_nuclei_channel_index", None) is not None:
-                            set_param("lf_nuclei_channel_index", str(num_channels))
-                            set_param("lf_cell_channel_index", str(num_channels + 1))
+                            meta_updates["lf_nuclei_channel_index"] = str(num_channels)
+                            meta_updates["lf_cell_channel_index"] = str(num_channels + 1)
                         # Build channel name map for BR matching
                         channel_name_map = {}
-                        # Always overwrite channel names from metadata
                         for i, ch_name in enumerate(channels):
-                            set_param(f"ch{i}_name", ch_name)
+                            meta_updates[f"ch{i}_name"] = ch_name
                             channel_name_map[f"C{i}"] = ch_name
                         # Store channel name map as JSON for BR batch processing
-                        set_param("channel_name_map", json.dumps(channel_name_map))
+                        meta_updates["channel_name_map"] = json.dumps(channel_name_map)
                         # Clear extra channel names beyond current file's count
                         for i in range(num_channels, 4):
-                            set_param(f"ch{i}_name", "")
+                            meta_updates[f"ch{i}_name"] = ""
 
-                    # Auto-save voxel sizes and anisotropy
+                    # Auto-save voxel sizes and anisotropy (only when unset)
                     if "voxel_size_x_um" in meta and get_param(params, "voxel_xy_um", "") == "":
-                        set_param("voxel_xy_um", str(meta["voxel_size_x_um"]))
+                        meta_updates["voxel_xy_um"] = str(meta["voxel_size_x_um"])
                     if "voxel_size_z_um" in meta and get_param(params, "voxel_z_um", "") == "":
-                        set_param("voxel_z_um", str(meta["voxel_size_z_um"]))
+                        meta_updates["voxel_z_um"] = str(meta["voxel_size_z_um"])
                     if "anisotropy_ratio" in meta:
                         current_aniso = get_param(params, "anisotropy_ratio", "")
                         if current_aniso == "" or current_aniso is None:
-                            set_param("anisotropy_ratio", str(meta["anisotropy_ratio"]))
+                            meta_updates["anisotropy_ratio"] = str(meta["anisotropy_ratio"])
+
+                    # Diff against current params; persist only genuine changes.
+                    _current_params = get_params()
+                    changed_meta = {
+                        k: v for k, v in meta_updates.items() if str(_current_params.get(k, "")) != str(v)
+                    }
+                    if changed_meta:
+                        from ..params import batch_update_params
+
+                        # Update session_state (+ string mirrors) without per-key
+                        # CSV writes, then write all changes in one CSV write.
+                        for k, v in changed_meta.items():
+                            set_param(k, v, save=False)
+                        batch_update_params(changed_meta, save=True)
 
                     # Scene selector for this file (per-file scene selection)
                     n_scenes = meta.get("num_scenes", 1)

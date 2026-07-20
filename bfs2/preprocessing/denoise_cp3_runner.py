@@ -1140,6 +1140,35 @@ def _load_allowed_tasks(tasks_file: str | None) -> set[tuple[int, int]] | None:
         return None
 
 
+def _validate_denoise_channel(ch: int, num_channels: int) -> int:
+    """Validate a requested denoise channel against the image channel count.
+
+    Silently remapping an out-of-range channel to C0 would denoise the wrong
+    channel, so raise instead.
+    """
+    if ch < 0 or ch >= num_channels:
+        raise ValueError(
+            f"Requested denoise channel {ch} is out of range for this image "
+            f"(found {num_channels} channel(s); valid indices 0..{num_channels - 1})."
+        )
+    return ch
+
+
+def _set_scene_or_raise(bio, scene_index: int) -> None:
+    """Set the active scene, failing fast if it cannot be honored.
+
+    A ``--scene`` was explicitly requested; silently continuing would denoise
+    the wrong scene of a multi-scene file.
+    """
+    try:
+        bio.set_scene(scene_index)
+    except Exception as e:
+        raise RuntimeError(
+            f"Requested scene index {scene_index} but set_scene failed: {e}. "
+            f"Refusing to continue on a possibly-incorrect scene."
+        ) from e
+
+
 def main():
     ap = argparse.ArgumentParser(description="CP3 denoise runner")
     ap.add_argument("--raw", required=False, default=None)
@@ -1589,14 +1618,12 @@ def main():
         bio = BioImage(path)
         # Optional scene selection (0-based)
         if scene_index is not None:
-            try:
-                bio.set_scene(scene_index)
-                print(
-                    f"[CP3 Runner] set scene index={scene_index} current={getattr(bio, 'current_scene', None)}",
-                    flush=True,
-                )
-            except Exception as e:
-                print(f"[CP3 Runner] WARN: could not set scene {scene_index}: {e}", flush=True)
+            # A --scene was explicitly requested; fail fast if it can't be honored.
+            _set_scene_or_raise(bio, scene_index)
+            print(
+                f"[CP3 Runner] set scene index={scene_index} current={getattr(bio, 'current_scene', None)}",
+                flush=True,
+            )
         try:
             print(
                 f"[CP3 Runner] dims.order={getattr(bio.dims, 'order', 'unknown')} shape={getattr(bio, 'shape', 'unknown')}",
@@ -1640,8 +1667,9 @@ def main():
         except Exception:
             # Fallback if .data unavailable; assume at least one frame/channel
             T, C = 1, 1
-        if ch < 0 or ch >= C:
-            ch = 0
+        # Silently remapping an invalid channel to C0 would denoise the wrong
+        # channel; surface the mismatch instead.
+        _validate_denoise_channel(ch, C)
         # Determine zero-based iteration window from 1-based tp_range
         if tp_range is not None:
             s1, e1 = tp_range
@@ -1670,10 +1698,10 @@ def main():
                 )
             except Exception:
                 pass
-            try:
-                lazy_zyx = lazy_czyx[ch]  # select channel lazily
-            except Exception:
-                lazy_zyx = lazy_czyx[0]
+            # Select the requested channel lazily. ``ch`` was already validated
+            # against the channel count above, so do not silently fall back to C0
+            # (that would denoise the wrong channel).
+            lazy_zyx = lazy_czyx[ch]
             try:
                 print(
                     f"[CP3 Runner] lazy_zyx before compute: shape={getattr(lazy_zyx, 'shape', None)} chunks={getattr(lazy_zyx, 'chunks', None)}",

@@ -215,6 +215,12 @@ class NucleusTracker:
         Weight for distance term in cost = (1-IoU) + w*(d/R).
     """
 
+    # Matchers we can actually run. "legacy" is accepted but only partially
+    # implemented (its frame linking is a documented no-op fallback).
+    _VALID_MATCHERS = {"overlap", "legacy"}
+    # Documented external aliases that map onto an implemented matcher.
+    _MATCHER_ALIASES = {"hungarian": "overlap", "hybrid": "overlap"}
+
     def __init__(
         self,
         search_radius: float = 20.0,
@@ -283,7 +289,17 @@ class NucleusTracker:
         self.prev_frame_shift = np.array([0.0, 0.0, 0.0], dtype=np.float32)
         self.avg_diameter: float | None = None
         self.proximity_factor = 0.6
-        self.matcher = matcher
+        # T4: only the "overlap" matcher actually links frames. The documented
+        # CSV values "hungarian"/"hybrid" were not aliased, so selecting them
+        # silently produced an unlinked result. Alias them to "overlap" and
+        # reject anything we cannot honor at construction (i.e. at startup).
+        matcher_normalized = self._MATCHER_ALIASES.get(matcher, matcher)
+        if matcher_normalized not in self._VALID_MATCHERS:
+            raise ValueError(
+                f"Unknown tracking matcher {matcher!r}. "
+                f"Valid values: {sorted(self._VALID_MATCHERS | set(self._MATCHER_ALIASES))}."
+            )
+        self.matcher = matcher_normalized
 
         # Global window (K>0 uses sliding-window optimization)
         self.global_window = int(global_window) if global_window is not None else 0
@@ -336,7 +352,19 @@ class NucleusTracker:
                 if timepoint - old_t > self.max_gap_length:
                     self.timepoint_masks.pop(old_t, None)
         else:
-            self.timepoint_masks = {timepoint: mask_np}
+            # T16-latent: overlap matching for the next frame still needs the
+            # immediately preceding frame's mask (``_track_overlap`` reads
+            # ``timepoint_masks[prev_timepoint]``), and sliding-window mode
+            # commits the OLDEST two frames in the window. Resetting to only the
+            # current frame dropped the previous mask and KeyError'd multi-frame
+            # tracking whenever gap closing was disabled. Retain just the most
+            # recent frames overlap can reference (2 for local matching, the
+            # window size otherwise) — bounded, so it does not reintroduce the
+            # unbounded gap-window retention gap closing avoided.
+            keep_count = max(2, self.global_window)
+            if len(self.timepoint_masks) > keep_count:
+                for old_t in sorted(self.timepoint_masks.keys())[:-keep_count]:
+                    self.timepoint_masks.pop(old_t, None)
 
     def track_timepoint(self, timepoint: int) -> list[int]:
         """Track nuclei for a new timepoint.
@@ -386,6 +414,17 @@ class NucleusTracker:
 
         if self.matcher == "overlap":
             self._track_overlap(prev_timepoint, timepoint, prev_nuclei, current_nuclei)
+            # T1: gap closing previously only ran in the sliding-window path
+            # (global_window > 0). With the default global_window=0 (local
+            # matching) enable_gap_closing was a silent no-op. Run gap closing
+            # here so tracks that ended on an earlier frame can be re-linked to
+            # a nucleus that reappears at this timepoint after a short gap.
+            if self.enable_gap_closing and self.max_gap_length >= 2:
+                # skip == t - t_prev; a skip of 2 bridges one missing frame.
+                for skip in range(2, self.max_gap_length + 1):
+                    t_prev_gap = timepoint - skip
+                    if t_prev_gap >= 0 and t_prev_gap in self.timepoint_nuclei:
+                        self._gap_close_across_skip(t_prev_gap, timepoint)
             return [timepoint]
         else:
             # Legacy matcher (not fully implemented in this refactor)
@@ -556,7 +595,14 @@ class NucleusTracker:
             )
 
         gap_closing.close_gaps_across_skip(
-            t_prev, t_next, self.timepoint_nuclei, self.tracks, plausibility_fn, self.avg_diameter, self.search_radius
+            t_prev,
+            t_next,
+            self.timepoint_nuclei,
+            self.tracks,
+            plausibility_fn,
+            self.avg_diameter,
+            self.search_radius,
+            z_scale=self.z_scale,
         )
 
     def _track_overlap(
@@ -715,16 +761,12 @@ class NucleusTracker:
         areas_curr = iou_matching.compute_areas_gpu(curr_mask)
 
         # Compute intersections
-        max_prev_label = int(prev_mask.max())
-        max_curr_label = int(curr_mask.max())
-
-        intersection_counts = iou_matching.compute_intersection_counts_gpu(
-            prev_mask, curr_mask, max_prev_label, max_curr_label
-        )
-        if intersection_counts is None:
-            intersection_counts = iou_matching.compute_intersection_counts_cpu(
-                prev_mask, curr_mask, max_prev_label, max_curr_label
-            )
+        # T17: use the sparse intersection triplet so we never allocate the dense
+        # (max_prev+1)*(max_curr+1) array sized by the label-ID space. Costs are
+        # identical to the dense path (same non-zero overlap entries/order).
+        sparse_intersections = iou_matching.compute_intersection_counts_sparse_gpu(prev_mask, curr_mask)
+        if sparse_intersections is None:
+            sparse_intersections = iou_matching.compute_intersection_counts_sparse_cpu(prev_mask, curr_mask)
 
         # Build cost matrix
         cost_mat = cost_functions.build_overlap_cost_matrix(
@@ -736,13 +778,14 @@ class NucleusTracker:
             areas_curr,
             self.search_radius,
             self.dist_weight_in_cost,
-            intersection_counts,
+            None,
             DUMMY_COST,
             min_overlap_fraction=self.min_overlap_fraction,
             size_weight=self.size_weight,
             motion_weight=self.motion_weight,
             predicted_positions=predicted_positions,
             z_scale=self.z_scale,
+            sparse_intersections=sparse_intersections,
         )
 
         # Solve assignment
@@ -1148,6 +1191,48 @@ class NucleusTracker:
         return num_splits
 
 
+def _nuclei_from_label_stats(
+    areas: np.ndarray,
+    sum_z: np.ndarray,
+    sum_y: np.ndarray,
+    sum_x: np.ndarray,
+    max_label: int,
+    timepoint: int,
+    voxel_vol: float,
+    min_volume_um3: float,
+) -> tuple[list[Nucleus], int]:
+    """Build Nucleus objects from per-label bincount arrays (host numpy).
+
+    Shared by the GPU and CPU extraction paths so both yield identical results.
+    The GPU path (T13) transfers the four bincount arrays to the host exactly
+    once before calling this, rather than syncing each label with a per-element
+    ``.get()`` (thousands of tiny device->host transfers per timepoint).
+
+    Each centroid divides a float32 sum by an int area; this is the same
+    IEEE-float32 division used by the original per-label code on either backend,
+    so the resulting centroids are bit-identical.
+    """
+    nuclei: list[Nucleus] = []
+    skipped = 0
+    for lbl in range(1, max_label + 1):
+        area = int(areas[lbl])
+        if area == 0:
+            continue
+        vol_um3 = area * voxel_vol
+        if min_volume_um3 > 0 and vol_um3 < min_volume_um3:
+            skipped += 1
+            continue
+        centroid = (
+            float(sum_z[lbl] / area),
+            float(sum_y[lbl] / area),
+            float(sum_x[lbl] / area),
+        )
+        n = Nucleus(lbl, None, timepoint, centroid, area)
+        n.volume_um3 = vol_um3
+        nuclei.append(n)
+    return nuclei, skipped
+
+
 def extract_nuclei_from_mask(
     mask: np.ndarray,
     timepoint: int,
@@ -1201,24 +1286,19 @@ def extract_nuclei_from_mask(
         sum_y_gpu = cp.bincount(labels_gpu, weights=y_idx.astype(cp.float32), minlength=max_label + 1)
         sum_x_gpu = cp.bincount(labels_gpu, weights=x_idx.astype(cp.float32), minlength=max_label + 1)
 
-        nuclei = []
-        skipped = 0
-        for lbl in range(1, max_label + 1):
-            area = int(areas_gpu[lbl].get())
-            if area == 0:
-                continue
-            vol_um3 = area * voxel_vol
-            if min_volume_um3 > 0 and vol_um3 < min_volume_um3:
-                skipped += 1
-                continue
-            centroid = (
-                float(sum_z_gpu[lbl] / area),
-                float(sum_y_gpu[lbl] / area),
-                float(sum_x_gpu[lbl] / area),
-            )
-            n = Nucleus(lbl, None, timepoint, centroid, area)
-            n.volume_um3 = vol_um3
-            nuclei.append(n)
+        # T13: transfer the four bincount arrays to the host ONCE, then build the
+        # nuclei on the host. The previous loop did `areas_gpu[lbl].get()` (plus
+        # implicit per-element syncs on the centroid divisions) for every label
+        # 1..max_label -> thousands of tiny device->host round-trips per
+        # timepoint. The values are unchanged.
+        areas_np = cp.asnumpy(areas_gpu)
+        sum_z_np = cp.asnumpy(sum_z_gpu)
+        sum_y_np = cp.asnumpy(sum_y_gpu)
+        sum_x_np = cp.asnumpy(sum_x_gpu)
+
+        nuclei, skipped = _nuclei_from_label_stats(
+            areas_np, sum_z_np, sum_y_np, sum_x_np, max_label, timepoint, voxel_vol, min_volume_um3
+        )
 
         if skipped:
             logger.debug(f"Timepoint {timepoint}: skipped {skipped} nuclei below {min_volume_um3:.0f} µm³")
@@ -1239,24 +1319,9 @@ def extract_nuclei_from_mask(
     sum_y = np.bincount(labels_np, weights=y_idx.astype(np.float32), minlength=max_label + 1)
     sum_x = np.bincount(labels_np, weights=x_idx.astype(np.float32), minlength=max_label + 1)
 
-    nuclei = []
-    skipped = 0
-    for lbl in range(1, max_label + 1):
-        area = int(areas[lbl])
-        if area == 0:
-            continue
-        vol_um3 = area * voxel_vol
-        if min_volume_um3 > 0 and vol_um3 < min_volume_um3:
-            skipped += 1
-            continue
-        centroid = (
-            float(sum_z[lbl] / area),
-            float(sum_y[lbl] / area),
-            float(sum_x[lbl] / area),
-        )
-        n = Nucleus(lbl, None, timepoint, centroid, area)
-        n.volume_um3 = vol_um3
-        nuclei.append(n)
+    nuclei, skipped = _nuclei_from_label_stats(
+        areas, sum_z, sum_y, sum_x, max_label, timepoint, voxel_vol, min_volume_um3
+    )
 
     if skipped:
         logger.debug(f"Timepoint {timepoint}: skipped {skipped} nuclei below {min_volume_um3:.0f} µm³")

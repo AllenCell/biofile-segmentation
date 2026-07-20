@@ -201,6 +201,88 @@ def parse_scene_selection(scene_str: str, num_scenes: int) -> list[int]:
         return list(range(num_scenes))
 
 
+def _resolve_channels_to_process(channels_str: Any, num_channels: int, debug_mode: bool = False) -> list[int]:
+    """Resolve the ``channels_to_process`` value into a list of channel indices.
+
+    Disambiguates an explicit empty UI selection from a missing config value:
+      * ``"none"`` -> ``[]`` — explicit empty selection: process NO channels.
+      * ``"all"`` / ``""`` / missing -> ``list(range(num_channels))`` — the
+        default, preserving the CLI/CSV "missing == all" contract.
+      * ``"0,2"`` -> ``[0, 2]`` — parsed and validated against ``num_channels``.
+      * unparseable -> all channels (with a warning), matching prior behavior.
+    """
+    # Reserve the empty-selection sentinel for the literal string "none" only.
+    # A missing value (Python ``None``) means "missing == all", and must not
+    # collapse to ``str(None) == "None" -> "none"`` and silently process nothing.
+    if channels_str is None:
+        channels = list(range(num_channels))
+        logger.info(f"[!] No channels_to_process specified -> Processing ALL {num_channels} channel(s): {channels}")
+        return channels
+
+    channels_str = str(channels_str).strip().strip("[]")
+
+    if channels_str.lower() == "none":
+        logger.info(
+            "[OK] Channel filtering: channels_to_process='none' -> Processing NO channels (explicit empty selection)"
+        )
+        return []
+    if channels_str.lower() == "all":
+        channels = list(range(num_channels))
+        logger.info(
+            f"[OK] Channel filtering: channels_to_process='all' -> Processing all channels {channels} ({num_channels} channel(s))"
+        )
+        return channels
+    if channels_str:
+        try:
+            channels = [int(c.strip()) for c in channels_str.split(",") if c.strip()]
+            channels = [c for c in channels if 0 <= c < num_channels]
+            # A non-empty spec that yields no valid in-range channels is a
+            # malformed/out-of-range selection, not an explicit empty one:
+            # fall back to all channels rather than processing nothing.
+            if not channels:
+                logger.warning(
+                    f"[!] channels_to_process='{channels_str}' has no valid in-range channels "
+                    f"(0..{num_channels - 1}); defaulting to all channels"
+                )
+                return list(range(num_channels))
+            logger.info(
+                f"[OK] Channel filtering: channels_to_process='{channels_str}' -> Processing channels {channels} ({len(channels)} channel(s))"
+            )
+            if debug_mode:
+                logger.info(f"[DEBUG] channels parsed from '{channels_str}': {channels}")
+            return channels
+        except ValueError as e:
+            logger.warning(f"[!] Invalid channels_to_process='{channels_str}', defaulting to all channels: {e}")
+            return list(range(num_channels))
+
+    channels = list(range(num_channels))
+    logger.info(f"[!] No channels_to_process specified -> Processing ALL {num_channels} channel(s): {channels}")
+    return channels
+
+
+def _resolve_channel_br(
+    br_image: "np.ndarray | dict[int, np.ndarray] | None",
+    ch: int,
+) -> np.ndarray | None:
+    """Resolve the black-reference image to subtract for channel ``ch``.
+
+    ``br_image`` may be either:
+      * ``None`` — no black-reference subtraction.
+      * a single ``np.ndarray`` — legacy single-channel behaviour, applied as-is
+        (only correct when one channel is extracted).
+      * a ``dict[int, np.ndarray]`` keyed by channel index — the correct
+        multi-channel behaviour, where each channel gets its OWN dark-frame.
+
+    Returns the per-channel BR array, or ``None`` when there is no BR for this
+    channel (missing dict key) or no BR at all.
+    """
+    if br_image is None:
+        return None
+    if isinstance(br_image, dict):
+        return br_image.get(ch)
+    return br_image
+
+
 def _read_and_correct_zstack(
     raw_path_str: str,
     raw_path_stem: str,
@@ -212,7 +294,7 @@ def _read_and_correct_zstack(
     crop_enabled: bool,
     crop_params: dict[str, int],
     apply_offset: int | None,
-    br_image: np.ndarray | None,
+    br_image: "np.ndarray | dict[int, np.ndarray] | None",
     skip_if_exists: bool,
     debug_mode: bool = False,
     use_nd2_reader_local: bool = True,
@@ -352,11 +434,12 @@ def _read_and_correct_zstack(
             time.time() - t_start,
             debug_mode,
         )
-    elif br_image is not None:
+    elif _resolve_channel_br(br_image, ch) is not None:
+        ch_br = _resolve_channel_br(br_image, ch)
         log_step(f"Applying BR subtraction to S{scene_idx}_C{ch}_T{tp + 1:04d}", debug_mode)
         z_stack_32 = z_stack.astype(np.int32)
         del z_stack
-        z_stack_32 -= br_image
+        z_stack_32 -= ch_br
         np.clip(z_stack_32, 0, 65535, out=z_stack_32)
         z_stack = z_stack_32.astype(np.uint16)
         del z_stack_32
@@ -434,7 +517,7 @@ def _extract_single_channel_timepoint(
     crop_enabled: bool,
     crop_params: dict[str, int],
     apply_offset: int | None,
-    br_image: np.ndarray | None,
+    br_image: "np.ndarray | dict[int, np.ndarray] | None",
     skip_if_exists: bool,
     debug_mode: bool = False,
     use_nd2_reader_local: bool = True,
@@ -489,7 +572,7 @@ def _extract_multi_channel_timepoint(
     crop_enabled: bool,
     crop_params: dict[str, int],
     apply_offset: int | None,
-    br_image: np.ndarray | None,
+    br_image: "np.ndarray | dict[int, np.ndarray] | None",
     skip_if_exists: bool,
     debug_mode: bool = False,
     use_nd2_reader_local: bool = True,
@@ -626,10 +709,14 @@ def _extract_multi_channel_timepoint(
             np.clip(z_stack_32, 0, 65535, out=z_stack_32)
             z_stack = z_stack_32.astype(np.uint16)
             del z_stack_32
-        elif br_image is not None:
+        elif _resolve_channel_br(br_image, ch) is not None:
+            # Per-channel black reference: each channel has its own dark-frame,
+            # so resolve the BR for THIS channel rather than reusing a single
+            # image across the whole multi-channel batch.
+            ch_br = _resolve_channel_br(br_image, ch)
             z_stack_32 = z_stack.astype(np.int32)
             del z_stack
-            z_stack_32 -= br_image
+            z_stack_32 -= ch_br
             np.clip(z_stack_32, 0, 65535, out=z_stack_32)
             z_stack = z_stack_32.astype(np.uint16)
             del z_stack_32
@@ -646,6 +733,18 @@ def _extract_multi_channel_timepoint(
         results.append((output_file.name, False))
 
     return results
+
+
+def _read_staging_tiff_plane(f: Any) -> np.ndarray:
+    """Read a single TIFF slice for TIFF-folder staging as a 2D (Y, X) plane.
+
+    A leading singleton Z axis (shape ``(1, Y, X)``) is squeezed so the plane
+    matches the per-page shape expected by the streamed staging writer (P20).
+    """
+    arr = tifffile.imread(win_safe_path(f))
+    if arr.ndim == 3 and arr.shape[0] == 1:
+        arr = arr[0]
+    return np.asarray(arr)
 
 
 def stage_tiff_folder_to_canonical(
@@ -767,10 +866,17 @@ def stage_tiff_folder_to_canonical(
     # extract_scenes_to_tiff applies to ND2/CZI inputs, so a TIFF folder
     # row that requests a subset doesn't stage the full acquisition.
     selected_channels: set[int] | None = None
-    channels_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
-    if channels_str and channels_str.lower() != "all":
+    channels_raw = params.get("channels_to_process", "all")
+    # ``None`` (missing) means "all", not the explicit-empty "none" sentinel.
+    channels_str = str("all" if channels_raw is None else channels_raw).strip().strip("[]")
+    if channels_str.lower() == "none":
+        # Explicit empty selection -> stage no channels (empty set matches none).
+        selected_channels = set()
+    elif channels_str and channels_str.lower() != "all":
         try:
-            selected_channels = {int(c.strip()) for c in channels_str.split(",") if c.strip()}
+            parsed = {int(c.strip()) for c in channels_str.split(",") if c.strip()}
+            # A malformed/empty parse falls back to all channels rather than none.
+            selected_channels = parsed or None
         except ValueError:
             selected_channels = None
 
@@ -818,16 +924,30 @@ def stage_tiff_folder_to_canonical(
                 continue
 
             if z_present and len(group) > 1:
-                # Z-slices spread across multiple files — read & stack.
+                # Z-slices spread across multiple files — stream each slice
+                # straight into the writer page-by-page instead of reading and
+                # ``np.stack``-ing the whole (Z, Y, X) volume in RAM (P20). The
+                # streamed file reads back identical to the stacked-then-written
+                # version (one uniform series; shape/dtype/metadata supplied to
+                # the single ``write`` call so no per-page shaped metadata splits
+                # the series).
                 ordered = group.sort_values("z")
-                slices = []
-                for f in ordered["file_path"]:
-                    arr = tifffile.imread(win_safe_path(f))
-                    if arr.ndim == 3 and arr.shape[0] == 1:
-                        arr = arr[0]
-                    slices.append(np.asarray(arr))
-                vol = np.stack(slices, axis=0)
-                tifffile.imwrite(win_safe_path(out_path), vol, ome=embed_ome, metadata=ome_meta if embed_ome else None)
+                z_paths = list(ordered["file_path"])
+                first_plane = _read_staging_tiff_plane(z_paths[0])
+                n_z = len(z_paths)
+
+                def _plane_iter(paths=z_paths, head=first_plane):
+                    yield head
+                    for f in paths[1:]:
+                        yield _read_staging_tiff_plane(f)
+
+                with tifffile.TiffWriter(win_safe_path(out_path), ome=embed_ome) as tw:
+                    tw.write(
+                        _plane_iter(),
+                        shape=(n_z, int(first_plane.shape[0]), int(first_plane.shape[1])),
+                        dtype=first_plane.dtype,
+                        metadata=ome_meta if embed_ome else None,
+                    )
             elif embed_ome:
                 # Single source file, re-write with embedded OME voxel sizes
                 # (either user overrides or values discovered from source).
@@ -858,7 +978,7 @@ def extract_scenes_to_tiff(
     params: dict[str, Any],
     scenes: str | None = None,
     apply_offset: int | None = None,
-    br_image: np.ndarray | None = None,
+    br_image: "np.ndarray | dict[int, np.ndarray] | None" = None,
 ) -> None:
     """Extract scenes from raw files to single-channel TIFF Z-stacks.
 
@@ -874,8 +994,11 @@ def extract_scenes_to_tiff(
         Scene selection string ("all", "0", "0,2,4", etc.)
     apply_offset : Optional[int]
         If provided, subtract this constant value from all pixels
-    br_image : Optional[np.ndarray]
-        If provided, subtract this black reference image
+    br_image : Optional[np.ndarray | dict[int, np.ndarray]]
+        If provided, subtract this black reference. Pass a ``dict`` keyed by
+        channel index to apply a per-channel dark-frame (correct for
+        multi-channel extraction); a bare ndarray is applied to every channel
+        (only correct for single-channel extraction).
     """
     # Check if it's a URL - if so, keep as string; otherwise convert to Path
     is_url = is_url_path(raw_path)
@@ -949,16 +1072,23 @@ def extract_scenes_to_tiff(
             except ValueError:
                 expected_channels = None
 
-        expected_tp_count = 1
+        # Track the actual start/end timepoint indices, not just the count, so the
+        # skip-if-exists glob checks the requested indices (e.g. tp_range="5-10"
+        # must look for T0005..T0010, not T0001..T0006).
+        tp_start = 1
+        tp_end = 1
         tp_range = params.get("tp_range") or params.get("timepoint_range")
         if tp_range:
             try:
                 s, _, e = str(tp_range).partition("-")
-                start = int(s)
-                end = int(e) if e else start
-                expected_tp_count = max(1, end - start + 1)
+                tp_start = int(s)
+                tp_end = int(e) if e else tp_start
+                if tp_end < tp_start:
+                    tp_start, tp_end = tp_end, tp_start
             except (ValueError, TypeError):
-                expected_tp_count = 1
+                tp_start = 1
+                tp_end = 1
+        expected_tp_count = max(1, tp_end - tp_start + 1)
 
         def _scene_complete(sd: Path) -> tuple[bool, str]:
             if not safe_path_exists(sd):
@@ -970,7 +1100,7 @@ def extract_scenes_to_tiff(
                 return True, f"scene dir has {tif_count} *.tif file(s)"
             missing: list[str] = []
             for ch in sorted(expected_channels):
-                for tp in range(1, expected_tp_count + 1):
+                for tp in range(tp_start, tp_end + 1):
                     if not any(sd.glob(f"*_S*_C{ch}_T{tp:04d}.tif")):
                         missing.append(f"C{ch}_T{tp:04d}")
                         if len(missing) >= 3:
@@ -1368,32 +1498,7 @@ def extract_scenes_to_tiff(
         logger.info(f"[!] No tp_range specified -> Processing ALL {num_timepoints} timepoint(s): {timepoints}")
 
     # Parse channel selection parameter (CRITICAL FIX)
-    channels_str = params.get("channels_to_process", "all").strip().strip("[]")
-
-    if channels_str.lower() == "all":
-        # Process all channels
-        channels = list(range(num_channels))
-        logger.info(
-            f"[OK] Channel filtering: channels_to_process='all' -> Processing all channels {channels} ({num_channels} channel(s))"
-        )
-    elif channels_str:
-        # Parse comma-separated channel indices
-        try:
-            channels = [int(c.strip()) for c in channels_str.split(",") if c.strip()]
-            # Validate channel indices
-            channels = [c for c in channels if 0 <= c < num_channels]
-            logger.info(
-                f"[OK] Channel filtering: channels_to_process='{channels_str}' -> Processing channels {channels} ({len(channels)} channel(s))"
-            )
-            if debug_mode:
-                logger.info(f"[DEBUG] channels parsed from '{channels_str}': {channels}")
-        except ValueError as e:
-            logger.warning(f"[!] Invalid channels_to_process='{channels_str}', defaulting to all channels: {e}")
-            channels = list(range(num_channels))
-    else:
-        # Empty or missing - process all channels
-        channels = list(range(num_channels))
-        logger.info(f"[!] No channels_to_process specified -> Processing ALL {num_channels} channel(s): {channels}")
+    channels = _resolve_channels_to_process(params.get("channels_to_process", "all"), num_channels, debug_mode)
 
     if debug_mode:
         logger.info(f"[DEBUG] File has {num_timepoints} total timepoints, filtering to: {timepoints}")

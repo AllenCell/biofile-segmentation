@@ -1724,12 +1724,27 @@ def _process_timepoint_cp_unified(
                     # avoid DataFrame fragmentation warnings.
                     first_suffix = f"_C{first_channel_idx}_{label}"
                     this_suffix = f"_C{ch['idx']}_{label}"
-                    new_cols = {}
-                    for col in mask_only_cols:
-                        new_col = col.replace(first_suffix, this_suffix)
-                        if new_col not in cp_df.columns:
-                            new_cols[new_col] = first_channel_df[col].values
-                    if new_cols:
+                    # Map renamed target column -> source column, skipping any
+                    # that already exist on this channel's DataFrame.
+                    col_map = {
+                        col.replace(first_suffix, this_suffix): col
+                        for col in mask_only_cols
+                        if col.replace(first_suffix, this_suffix) not in cp_df.columns
+                    }
+                    if col_map:
+                        # Align mask-only values by (timepoint, object_id) rather
+                        # than positional row order. Channel DataFrames share the
+                        # same mask but are built independently, so their row
+                        # ordering is not guaranteed to match; a positional copy
+                        # would silently assign one object's morphology to
+                        # another. timepoint is constant within this loop, so
+                        # object_id is the unique per-object key here.
+                        src = first_channel_df.set_index("object_id")
+                        aligned = src.reindex(cp_df["object_id"].to_numpy())
+                        new_cols = {
+                            new_col: aligned[src_col].to_numpy()
+                            for new_col, src_col in col_map.items()
+                        }
                         cp_df = pd.concat([cp_df, pd.DataFrame(new_cols, index=cp_df.index)], axis=1)
 
                 results.append(cp_df)

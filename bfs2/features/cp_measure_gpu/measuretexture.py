@@ -39,6 +39,11 @@ DIRECTIONS_3D = [
     (1, -1, -1),
 ]
 
+# Max objects per batched-GLCM kernel launch. Bounds the GLCM batch tensor to
+# chunk × gray_levels² × 4 B (512 × 256² ≈ 134 MB) instead of materializing
+# all objects at once (10k × 256² ≈ 2.6 GB → OOM on large scenes).
+_GLCM_CHUNK_SIZE = 512
+
 
 if GPU_AVAILABLE:
     # CUDA kernel for GLCM computation
@@ -315,6 +320,76 @@ if GPU_AVAILABLE:
     """,
         "compute_glcm_3d_batched",
     )
+
+
+def _accumulate_glcm_batch(
+    glcm_batch: "cp.ndarray",
+    pixels_flat: "cp.ndarray",
+    masks_flat: "cp.ndarray",
+    label_map: "cp.ndarray",
+    is_3d: bool,
+    width: int,
+    height: int,
+    depth: int,
+    dx_s: int,
+    dy_s: int,
+    dz_s: int,
+    gray_levels: int,
+    chunk_n: int,
+) -> None:
+    """Zero-fill and populate ``glcm_batch`` for one direction via the batched kernel.
+
+    Routing the kernel launch through this helper keeps ``get_texture_gpu`` free
+    of GPU-only call details and lets tests monkeypatch the kernels with numpy
+    stubs. ``label_map`` maps a label value to its slice index ``0..chunk_n-1``
+    (``-1`` for labels outside the current chunk), so each object's GLCM is
+    computed independently of how objects are chunked.
+    """
+    glcm_batch.fill(0)
+    if is_3d:
+        block = (8, 8, 8)
+        grid = (
+            (width + block[0] - 1) // block[0],
+            (height + block[1] - 1) // block[1],
+            (depth + block[2] - 1) // block[2],
+        )
+        _glcm_3d_batched_kernel(
+            grid,
+            block,
+            (
+                pixels_flat,
+                masks_flat,
+                glcm_batch,
+                label_map,
+                width,
+                height,
+                depth,
+                dx_s,
+                dy_s,
+                dz_s,
+                gray_levels,
+                chunk_n,
+            ),
+        )
+    else:
+        block = (16, 16)
+        grid = ((width + block[0] - 1) // block[0], (height + block[1] - 1) // block[1])
+        _glcm_2d_batched_kernel(
+            grid,
+            block,
+            (
+                pixels_flat,
+                masks_flat,
+                glcm_batch,
+                label_map,
+                width,
+                height,
+                dx_s,
+                dy_s,
+                gray_levels,
+                chunk_n,
+            ),
+        )
 
 
 def _compute_glcm_gpu(
@@ -731,17 +806,14 @@ def get_texture_gpu(
         pixels_uint8 = (pixels_uint8.astype(cp.float32) / 255 * (gray_levels - 1)).astype(cp.uint8)
 
     # ====================================================================
-    # FULLY BATCHED GLCM COMPUTATION
-    # Process ALL labels in a SINGLE kernel launch per direction
-    # This reduces kernel launches from O(n_objects × n_directions) to O(n_directions)
+    # BATCHED GLCM COMPUTATION, CHUNKED OVER OBJECTS
+    # One kernel launch per (object chunk × direction); the GLCM batch
+    # tensor is bounded at _GLCM_CHUNK_SIZE slices instead of nobjects
+    # (10k × 256² int32 ≈ 2.6 GB → OOM). Each object's GLCM depends only
+    # on its own pixels, so chunking is numerically identical.
     # ====================================================================
 
-    # Create label map: label_value -> 0-based index
-    # This allows the kernel to write to the correct GLCM slice
     max_label = int(masks_gpu.max())
-    label_map = cp.full(max_label + 1, -1, dtype=cp.int32)
-    for idx, label in enumerate(unique_labels):
-        label_map[int(label)] = idx
 
     # Get image dimensions
     if is_3d:
@@ -753,79 +825,55 @@ def get_texture_gpu(
     # Prepare mask as int32 for kernel; copy=False avoids a full-volume
     # allocation when the wrapper already uploaded the mask as int32.
     masks_int32 = masks_gpu.astype(cp.int32, copy=False)
+    pixels_flat = pixels_uint8.ravel()
+    masks_flat = masks_int32.ravel()
 
-    # Initialize features array: (n_directions, 13, nobjects)
+    # Full per-object feature accumulator stays small: (n_directions, 13, nobjects)
     features = cp.zeros((n_directions, 13, nobjects), dtype=cp.float64)
 
-    # Pre-allocate GLCM batch tensor ONCE (reused across all directions)
-    glcm_batch = cp.zeros((nobjects, gray_levels, gray_levels), dtype=cp.int32)
+    # Pre-allocate chunk-sized GLCM batch tensor ONCE (reused across chunks/directions)
+    chunk_size = min(nobjects, _GLCM_CHUNK_SIZE)
+    glcm_batch = cp.zeros((chunk_size, gray_levels, gray_levels), dtype=cp.int32)
 
-    # Process each direction with a SINGLE batched kernel launch
-    for dir_idx, direction in enumerate(directions):
-        if is_3d:
-            dz, dy, dx = direction
-        else:
-            dy, dx = direction
-            dz = 0
+    for c0 in range(0, nobjects, chunk_size):
+        c1 = min(c0 + chunk_size, nobjects)
+        chunk_n = c1 - c0
 
-        # Scale the direction
-        dx_s = dx * scale
-        dy_s = dy * scale
-        dz_s = dz * scale
+        # Per-chunk label map: label value -> 0-based GLCM slice index for
+        # labels in this chunk; -1 elsewhere so the kernel skips them.
+        label_map = cp.full(max_label + 1, -1, dtype=cp.int32)
+        label_map[unique_labels[c0:c1]] = cp.arange(chunk_n, dtype=cp.int32)
 
-        # Zero-fill instead of re-allocating (much cheaper)
-        glcm_batch.fill(0)
+        for dir_idx, direction in enumerate(directions):
+            if is_3d:
+                dz, dy, dx = direction
+            else:
+                dy, dx = direction
+                dz = 0
 
-        # Launch SINGLE kernel that processes ALL pixels for ALL objects
-        if is_3d:
-            block = (8, 8, 8)
-            grid = (
-                (width + block[0] - 1) // block[0],
-                (height + block[1] - 1) // block[1],
-                (depth + block[2] - 1) // block[2],
+            # Scale the direction
+            dx_s = dx * scale
+            dy_s = dy * scale
+            dz_s = dz * scale
+
+            _accumulate_glcm_batch(
+                glcm_batch,
+                pixels_flat,
+                masks_flat,
+                label_map,
+                is_3d,
+                width,
+                height,
+                depth,
+                dx_s,
+                dy_s,
+                dz_s,
+                gray_levels,
+                chunk_n,
             )
 
-            _glcm_3d_batched_kernel(
-                grid,
-                block,
-                (
-                    pixels_uint8.ravel(),
-                    masks_int32.ravel(),
-                    glcm_batch,
-                    label_map,
-                    width,
-                    height,
-                    depth,
-                    dx_s,
-                    dy_s,
-                    dz_s,
-                    gray_levels,
-                    nobjects,
-                ),
-            )
-        else:
-            block = (16, 16)
-            grid = ((width + block[0] - 1) // block[0], (height + block[1] - 1) // block[1])
-
-            _glcm_2d_batched_kernel(
-                grid,
-                block,
-                (
-                    pixels_uint8.ravel(),
-                    masks_int32.ravel(),
-                    glcm_batch,
-                    label_map,
-                    width,
-                    height,
-                    dx_s,
-                    dy_s,
-                    gray_levels,
-                    nobjects,
-                ),
-            )
-
-        # Compute Haralick features for ALL objects at once (vectorized)
-        features[dir_idx, :, :] = _compute_haralick_batched(glcm_batch, nobjects, gray_levels)
+            # Compute Haralick features for this chunk of objects (vectorized)
+            features[dir_idx, :, c0:c1] = _compute_haralick_batched(glcm_batch[:chunk_n], chunk_n, gray_levels)
 
     # Build result dictionary - single batch transfer at end
     results = {}

@@ -41,6 +41,24 @@ except ImportError:
     _cp = None
     _GPU_AVAILABLE = False
 
+# Above this many voxels, keep percentile/reduction work on the CPU even when a
+# GPU is present. Uploading the whole flattened volume to the device (P32)
+# spikes VRAM (and cupy's percentile sort allocates more on top); the CPU path
+# yields the EXACT same percentile values (numerically identical, just slower).
+# Typical single-timepoint volumes stay well under this, so the default GPU
+# fast-path is unchanged — only oversized volumes fall back to the CPU.
+_GPU_PERCENTILE_MAX_VALUES = 256 * 1024 * 1024
+
+
+def _use_gpu_for(n_values: int) -> bool:
+    """Whether to run percentile/reduction work on the GPU for ``n_values`` voxels.
+
+    ``False`` (CPU) whenever a GPU isn't available OR the volume exceeds
+    ``_GPU_PERCENTILE_MAX_VALUES`` — the CPU path is exact, so this is a pure
+    memory guard with no effect on the returned statistics.
+    """
+    return _GPU_AVAILABLE and int(n_values) <= _GPU_PERCENTILE_MAX_VALUES
+
 
 def _compute_per_file_stats(img: np.ndarray) -> tuple[dict[str, Any], np.ndarray]:
     """Single-pass stats for one volume + the flat float32 CPU copy used for histogram accumulation.
@@ -51,8 +69,11 @@ def _compute_per_file_stats(img: np.ndarray) -> tuple[dict[str, Any], np.ndarray
     path that ran ~7 full-volume scans per file (min, max, mean, median,
     and three separate ``np.percentile`` calls).
     """
-    xp = _cp if _GPU_AVAILABLE else np
-    on_gpu = _GPU_AVAILABLE
+    # Guard the full-volume GPU upload (P32): oversized volumes stay on the CPU
+    # to bound VRAM. The CPU percentile is exact, so the returned stats are
+    # numerically identical regardless of which branch runs.
+    on_gpu = _use_gpu_for(getattr(img, "size", 0))
+    xp = _cp if on_gpu else np
     arr = xp.asarray(img) if on_gpu else img
     flat = arr.ravel()
 
@@ -104,7 +125,7 @@ def _compute_trimmed_histogram(full_flat: np.ndarray, bins: int = 400) -> tuple[
     available so multi-timepoint histograms over hundreds of millions of
     voxels don't bottleneck on CPU percentile/histogram.
     """
-    if _GPU_AVAILABLE:
+    if _use_gpu_for(getattr(full_flat, "size", 0)):
         flat_gpu = _cp.asarray(full_flat)
         trim_hi = float(_cp.percentile(flat_gpu, OUTLIER_TRIM_HI_PERCENTILE).get())
         if trim_hi < float(flat_gpu.max().get()):

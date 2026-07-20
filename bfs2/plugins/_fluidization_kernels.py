@@ -356,13 +356,16 @@ def pair_correlation_per_time(
 
     # Per-frame counts of present cells and bounding-box volumes.
     n_per_t = asnumpy(mask_xp.sum(axis=-1)).astype(float)
-    # Bounding-box volume on host: compute from masked positions; cells
-    # where mask is False are replaced by NaN to keep min/max sensible.
-    pos_host = asnumpy(pos_xp).astype(float)
-    mask_host = asnumpy(mask_xp).astype(bool)
-    pos_with_nan = np.where(mask_host[..., None], pos_host, np.nan)
+    # SP13: compute the per-frame bbox extent on the active backend and copy only
+    # the small (T, 3) result to host, instead of pulling the whole (T, N, 3)
+    # position tensor (+ (T, N) mask) back to the host. Cast to float64 first so
+    # the nan-aware min/max + subtraction are bit-identical to the old host path.
+    # Cells where mask is False become NaN so they don't bias min/max.
+    pos64 = pos_xp.astype(xp.float64)
+    pos_with_nan = xp.where(mask_xp[..., None], pos64, xp.asarray(np.nan, dtype=xp.float64))
     with np.errstate(invalid="ignore"):
-        extent = np.nanmax(pos_with_nan, axis=1) - np.nanmin(pos_with_nan, axis=1)
+        extent_dev = xp.nanmax(pos_with_nan, axis=1) - xp.nanmin(pos_with_nan, axis=1)
+    extent = asnumpy(extent_dev).astype(float)
     extent = np.where(np.isfinite(extent), extent, 1.0)
     extent = np.maximum(extent, 1.0)
     volumes = np.maximum(np.prod(extent, axis=-1), 1.0)  # (T,)
@@ -442,25 +445,35 @@ def steinhardt_ql_per_cell(
 
     lpmv = _sp.lpmv
 
-    flat_cos = asnumpy(cos_theta).reshape(-1)
-    flat_phi = asnumpy(phi).reshape(-1)
-    # Build (2l+1, T*N*K) Plm and exp(i*m*phi) factors on host.
-    Plm_host = np.stack(
-        [np.asarray(lpmv(int(abs(m)), ell, flat_cos)) for m in asnumpy(ms).tolist()],
-        axis=0,
-    )
-    exp_host = np.exp(1j * asnumpy(ms)[:, None] * flat_phi[None, :])  # (2l+1, T*N*K)
     # Normalisation N_lm = sqrt((2l+1)/(4 pi) * (l-|m|)! / (l+|m|)!), with
-    # Condon-Shortley phase (-1)^m for m>0.
+    # Condon-Shortley phase (-1)^m for m>0. These per-m factors are constant
+    # across all bonds, so build them once (SP12) rather than per element.
     import math as _math
 
-    abs_m = np.abs(asnumpy(ms))
+    ms_host = asnumpy(ms)
+    abs_m = np.abs(ms_host)
     fact = np.array([_math.factorial(ell - int(am)) / _math.factorial(ell + int(am)) for am in abs_m])
     norm = np.sqrt((2 * ell + 1) / (4.0 * np.pi) * fact)
-    cs = np.where(asnumpy(ms) > 0, (-1.0) ** asnumpy(ms), 1.0)
-    coef = (norm * cs).astype(complex)[:, None]
-    Y_host = (coef * Plm_host * exp_host).reshape(2 * ell + 1, T, N, K)
-    Y = xp.asarray(Y_host)  # (2l+1, T, N, K)
+    cs = np.where(ms_host > 0, (-1.0) ** ms_host, 1.0)
+    coef = (norm * cs).astype(complex)[:, None]  # (2l+1, 1)
+    m_list = ms_host.tolist()
+
+    # SP12/SP25: scipy's CPU ``lpmv`` requires host arrays (cupyx's ufunc rejects
+    # numpy input), so the harmonics are built on the host either way. Process T
+    # in chunks and write each chunk straight into the device ``Y`` buffer so the
+    # host-side ``(2l+1, T*N*K)`` complex allocation never materialises in full --
+    # only ``(2l+1, chunk*N*K)`` at a time. The per-element values are unchanged.
+    Y = xp.empty((2 * ell + 1, T, N, K), dtype=complex)  # (2l+1, T, N, K)
+    chunk = _t_chunk_size(N)
+    for t0 in range(0, T, chunk):
+        t1 = min(t0 + chunk, T)
+        tc = t1 - t0
+        flat_cos = asnumpy(cos_theta[t0:t1]).reshape(-1)
+        flat_phi = asnumpy(phi[t0:t1]).reshape(-1)
+        Plm_host = np.stack([np.asarray(lpmv(int(abs(m)), ell, flat_cos)) for m in m_list], axis=0)
+        exp_host = np.exp(1j * ms_host[:, None] * flat_phi[None, :])  # (2l+1, tc*N*K)
+        Y_chunk = (coef * Plm_host * exp_host).reshape(2 * ell + 1, tc, N, K)
+        Y[:, t0:t1] = xp.asarray(Y_chunk)
 
     # Per-cell q_lm = (1/k_eff) sum_neighbours Y_lm; mask absent bonds.
     valid_f = valid.astype(Y.dtype)
@@ -689,16 +702,29 @@ def cell_axes_from_label(
     lbl: np.ndarray,
     label_id: int,
     voxel_size: tuple[float, float, float],
+    bbox: tuple[slice, ...] | None = None,
 ) -> tuple[np.ndarray, float]:
     """Return (long_axis_unit_vector, aspect_ratio) for one labeled cell.
 
     Computed from a PCA on the cell's voxel cloud, scaled by voxel size to
     micrometers. Returns (None-shaped vector, NaN) when the cell has fewer
     than 3 voxels.
+
+    SP7: pass ``bbox`` (the label's ``scipy.ndimage.find_objects`` slice) to scan
+    only the label's bounding box instead of the full volume. The local
+    coordinates are shifted back by the bbox origin, so the resulting voxel cloud
+    -- and therefore the PCA axes / aspect ratio -- is bit-identical to scanning
+    the whole array.
     """
-    coords = np.argwhere(lbl == label_id)
-    if coords.shape[0] < 3:
-        return np.zeros(3, dtype=float), float("nan")
+    if bbox is not None:
+        local = np.argwhere(lbl[bbox] == label_id)
+        if local.shape[0] < 3:
+            return np.zeros(3, dtype=float), float("nan")
+        coords = local + np.array([s.start for s in bbox], dtype=local.dtype)
+    else:
+        coords = np.argwhere(lbl == label_id)
+        if coords.shape[0] < 3:
+            return np.zeros(3, dtype=float), float("nan")
     # Scale to physical units; coords are in (z, y, x).
     scaled = coords * np.array(voxel_size)
     cov = np.cov(scaled, rowvar=False)

@@ -700,3 +700,84 @@ def test_visualize_roi_writes_png_via_win_safe_path(tmp_path):
     assert png_path.stat().st_size > 1000, "PNG should be non-trivial size"
     mask_path = roi_viz_dir / "testcase_S0_C0_T0001_roi_binary_mask.tif"
     assert mask_path.is_file(), f"Expected binary mask at {mask_path}"
+
+
+# ---------------------------------------------------------------------------
+# S4: ROI mask returned explicitly instead of via a thread-unsafe module global
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_roi_detection_has_no_module_global_mask():
+    """The module global / accessor that concurrent batch workers could clobber
+    must be gone (S4): the 2D ROI mask is now returned explicitly."""
+    from bfs2.segmentation import roi_detection
+
+    assert not hasattr(roi_detection, "get_last_roi_mask"), "get_last_roi_mask must be removed (use return_mask instead)"
+    assert not hasattr(roi_detection, "_last_roi_mask_2d"), "module-global ROI mask must be removed"
+
+
+@pytest.mark.unit
+def test_detect_roi_smart_return_mask_returns_pair():
+    """``detect_roi_smart(..., return_mask=True)`` returns ``(roi, mask)``.
+
+    On the CPU connected-components path there is no GPU mask, so the second
+    element is None — but callers still receive it explicitly rather than via a
+    global. Without ``return_mask`` the legacy single-value return is preserved.
+    """
+    from unittest.mock import patch
+
+    from bfs2.segmentation import roi_detection
+
+    expected_roi = (0, 2, 0, 2, 0, 2)
+
+    def _fake_cpu(vol, threshold=None, padding=(5, 8, 8), min_size=100, method="robust", **kwargs):
+        return expected_roi
+
+    volume = np.zeros((4, 8, 8), dtype=np.uint16)
+    volume[1:3, 2:6, 2:6] = 5000
+
+    with patch.object(roi_detection, "detect_roi_connected_components", side_effect=_fake_cpu):
+        # CPU path (gpu_roi_detection=False)
+        paired = roi_detection.detect_roi_smart(volume, gpu_roi_detection=False, return_mask=True)
+        assert isinstance(paired, tuple) and len(paired) == 2
+        roi, mask = paired
+        assert roi == expected_roi
+        assert mask is None
+
+        # Backward compatibility: no return_mask -> single value, not a (roi, mask) pair
+        single = roi_detection.detect_roi_smart(volume, gpu_roi_detection=False)
+        assert single == expected_roi
+
+
+@pytest.mark.unit
+def test_detect_roi_gpu_return_mask_falls_back_to_none_mask_without_cupy():
+    """When CuPy is unavailable, ``detect_roi_gpu(..., return_mask=True)`` returns
+    the CPU-fallback ROI paired with a None mask (no global mutation)."""
+    from unittest.mock import patch
+
+    from bfs2.segmentation import roi_detection
+
+    expected_roi = (0, 2, 0, 2, 0, 2)
+
+    def _fake_cpu(vol, threshold=None, padding=(5, 8, 8), min_size=100, method="robust", **kwargs):
+        return expected_roi
+
+    real_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
+
+    def _import_raising_cupy(name, *args, **kwargs):
+        if name == "cupy":
+            raise ImportError("no cupy")
+        return real_import(name, *args, **kwargs)
+
+    volume = np.zeros((4, 8, 8), dtype=np.uint16)
+    volume[1:3, 2:6, 2:6] = 5000
+
+    with patch.object(roi_detection, "detect_roi_connected_components", side_effect=_fake_cpu):
+        with patch("builtins.__import__", side_effect=_import_raising_cupy):
+            result = roi_detection.detect_roi_gpu(volume, return_mask=True)
+
+    assert isinstance(result, tuple) and len(result) == 2
+    roi, mask = result
+    assert roi == expected_roi
+    assert mask is None

@@ -30,6 +30,22 @@ DENOISE_METHOD_DISPLAY = {"dynamic": "Dynamic Rescaling", "constant": "Constant 
 _PARAM_DEFAULTS = {entry["Parameter"]: entry["Value"] for entry in DEFAULT_PARAMS}
 
 
+@st.cache_resource(ttl=30)
+def _cached_detect_gpus():
+    """Cached NVML GPU probe (U16).
+
+    ``detect_gpus()`` queries NVML on every call; running it in the page body
+    re-probed the GPUs on every rerun. Caching the result (30s TTL) keeps the
+    probe out of the hot rerun path while still refreshing periodically.
+    """
+    try:
+        from bfs2.utils.gpu_scheduler import detect_gpus
+
+        return detect_gpus()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def build_label_free_request_kwargs(params: dict) -> dict:
     """Map params to the label-free PreprocessRequest fields (Issue #234).
 
@@ -254,12 +270,7 @@ def _sync_preprocessing_widget_state_from_params(params: dict) -> None:
 
     saved_ids_str = str(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0")))
     saved_ids = {int(x.strip()) for x in saved_ids_str.split(",") if x.strip().isdigit()}
-    try:
-        from bfs2.utils.gpu_scheduler import detect_gpus
-
-        gpus = detect_gpus()
-    except Exception:
-        gpus = []
+    gpus = _cached_detect_gpus()
     if gpus:
         gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
         st.session_state["gpu_devices_select"] = [
@@ -2428,9 +2439,7 @@ def render_performance_tab(params: dict):
     st.markdown("**Multi-GPU Scheduler**")
     st.caption("Used by GPU preprocessing stages (z-attenuation and denoise).")
 
-    from bfs2.utils.gpu_scheduler import detect_gpus
-
-    gpus = detect_gpus()
+    gpus = _cached_detect_gpus()
     if gpus:
         gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
         gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}

@@ -127,17 +127,34 @@ except ImportError:
             return False
 
 
+# Default ceiling on the *bytes* held by in-flight async writes. The saver
+# queues numpy arrays that the background threads still reference until the
+# TIFF write completes, so a pure count-based ``max_pending`` let peak host
+# RAM scale with volume size (4 queued 3 GB stacks -> ~12 GB). Bounding the
+# queue by total queued bytes keeps the backpressure independent of volume
+# size; large volumes simply queue fewer (down to 1) at a time.
+_SAVER_MAX_PENDING_BYTES = 2 * 1024**3
+
+
 class PipelinedTiffSaver:
     """Async saver for z-attenuation output files.
 
     Writes TIFF files in background threads to overlap I/O with compute,
     improving overall throughput by keeping disk utilization high.
+
+    Backpressure is bounded by BOTH a queue depth (``max_pending``) and a
+    total in-flight byte budget (``max_pending_bytes``) so peak host memory
+    from queued-but-unwritten arrays does not grow with volume size. The
+    written bytes are unaffected — this only throttles how many writes may be
+    in flight concurrently.
     """
 
-    def __init__(self, max_pending: int = 4):
+    def __init__(self, max_pending: int = 4, max_pending_bytes: int = _SAVER_MAX_PENDING_BYTES):
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="zatt_saver")
-        self.futures: list[Future] = []
+        # Track (future, nbytes) so backpressure can reason about queued bytes.
+        self.futures: list[tuple[Future, int]] = []
         self.max_pending = max_pending
+        self.max_pending_bytes = int(max_pending_bytes)
 
     def save_async(
         self,
@@ -148,15 +165,31 @@ class PipelinedTiffSaver:
         photometric: str = "minisblack",
     ):
         """Queue a save operation to run in background."""
-        # Limit queue depth to avoid memory accumulation
-        while len([f for f in self.futures if not f.done()]) >= self.max_pending:
+        data_bytes = int(getattr(data, "nbytes", 0))
+        # Effective depth for THIS array: never queue so many that the queued
+        # bytes exceed the budget. Always allow at least one in flight so a
+        # single volume larger than the budget still streams through.
+        if data_bytes > 0:
+            byte_cap = max(1, self.max_pending_bytes // data_bytes)
+            effective_pending = min(self.max_pending, byte_cap)
+        else:
+            effective_pending = self.max_pending
+
+        # Limit queue depth/bytes to avoid memory accumulation
+        while True:
+            pending = [(f, n) for (f, n) in self.futures if not f.done()]
+            pending_bytes = sum(n for _, n in pending)
+            if len(pending) < effective_pending and (
+                len(pending) == 0 or pending_bytes + data_bytes <= self.max_pending_bytes
+            ):
+                break
             time.sleep(0.01)
 
         future = self.executor.submit(self._write_tiff, path, data, compress, compression, photometric)
-        self.futures.append(future)
+        self.futures.append((future, data_bytes))
 
         # Clean up completed futures
-        self.futures = [f for f in self.futures if not f.done()]
+        self.futures = [(f, n) for (f, n) in self.futures if not f.done()]
 
     @staticmethod
     def _write_tiff(path: Path, data: np.ndarray, compress: bool, compression: str, photometric: str):
@@ -187,7 +220,7 @@ class PipelinedTiffSaver:
 
     def wait_all(self):
         """Wait for all pending saves to complete."""
-        for future in self.futures:
+        for future, _ in self.futures:
             try:
                 future.result()
             except Exception as e:
@@ -744,6 +777,18 @@ def compute_oblique_z_gain(
         qhi = cp.asnumpy(qhi_b).astype(np.float32)
         centers_np = cp.asnumpy(centers).astype(np.float32)
         counts_np = cp.asnumpy(counts).astype(np.int64)
+        # All per-bin stats now live on the host; drop the references to the
+        # full-volume GPU working set (the upsampled volume, the per-voxel
+        # t-coordinate grid and their flattened views + bin index) before the
+        # remaining host-side fitting. Otherwise these full-volume arrays stayed
+        # live until function return, multiplying peak VRAM across timepoints.
+        # NOTE: deliberately NO ``free_all_blocks()`` here — dropping the
+        # references returns the blocks to CuPy's pool for reuse by the next
+        # allocation in THIS worker, which is what bounds peak VRAM. A
+        # per-worker pool free is the exact race that produced
+        # cudaErrorIllegalAddress with concurrent slots-per-device; the single
+        # post-loop ``_release_gpu_pools`` cleanup remains the only pool free.
+        del a, t, t_flat, a_flat, bin_idx, bg_b, hi_b, qlo_b, qhi_b, counts, centers
     else:
         bg = np.asarray(bg_b, dtype=np.float32)
         hi = np.asarray(hi_b, dtype=np.float32)

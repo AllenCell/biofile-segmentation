@@ -921,8 +921,6 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
     import re
     from pathlib import Path
 
-    import tifffile
-
     from .dask_loaders import create_lazy_stack
 
     add_mask_path = Path(add_mask_dir)
@@ -1030,11 +1028,17 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
             stripped = re.sub(r".*_T\d+_?", "", stem)
         return stripped or stem
 
+    from .dask_loaders import create_lazy_array
+
     for mf in mask_files_to_load:
-        try:
-            arr = tifffile.imread(str(mf))
-        except Exception as e:
-            print(f"[WARN] Could not load {mf}: {e}")
+        # U5/U32: load each flat mask lazily (Dask) instead of an eager
+        # tifffile.imread, and pass cache=True to add_labels so 3D mode works
+        # with the lazy array. Flat files are distinct derived masks (not a
+        # timepoint series), so each gets its own lazy array/layer rather than
+        # being stacked via create_lazy_stack.
+        arr = create_lazy_array(str(mf))
+        if arr is None:
+            print(f"[WARN] Could not load {mf}")
             continue
 
         # Promote 3D (Z, Y, X) to 4D (T=1, Z, Y, X) so it aligns with the
@@ -1046,7 +1050,7 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
         suffix = _derive_suffix(mf.name)
         layer_name = f"{scene_id} {layer_name_base}{channel_tag} {suffix}".strip()
         try:
-            viewer.add_labels(stack, name=layer_name, scale=full_scale, blending="additive")
+            viewer.add_labels(stack, name=layer_name, scale=full_scale, blending="additive", cache=True)
             print(f"[INFO] Added mask layer: {layer_name} with shape {stack.shape}")
         except Exception as e:
             print(f"[WARN] Could not add mask layer {layer_name} (shape {stack.shape}): {e}")

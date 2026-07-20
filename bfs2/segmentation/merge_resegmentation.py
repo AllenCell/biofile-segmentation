@@ -100,10 +100,12 @@ def create_merged_nucleus_crop_gpu(
         else:
             mask_gpu = mask
 
-        # Extract crops on GPU
-        volume_crop = volume_gpu[z_min_crop:z_max_crop, y_min_crop:y_max_crop, x_min_crop:x_max_crop].copy()
+        # Extract crops on GPU. S10: no redundant `.copy()` here — `cp.asnumpy`
+        # below already materializes an independent host copy, so the extra
+        # device-side duplication of the crop was pure allocation overhead.
+        volume_crop = volume_gpu[z_min_crop:z_max_crop, y_min_crop:y_max_crop, x_min_crop:x_max_crop]
 
-        mask_crop = mask_gpu[z_min_crop:z_max_crop, y_min_crop:y_max_crop, x_min_crop:x_max_crop].copy()
+        mask_crop = mask_gpu[z_min_crop:z_max_crop, y_min_crop:y_max_crop, x_min_crop:x_max_crop]
 
         # Create binary mask for just this object
         obj_id = merged_info["obj_id"]
@@ -116,6 +118,21 @@ def create_merged_nucleus_crop_gpu(
         binary_mask_cpu = cp.asnumpy(binary_mask)
 
         crop_coords = (z_min_crop, y_min_crop, x_min_crop, z_max_crop, y_max_crop, x_max_crop)
+
+        # S10: release the per-object GPU temporaries before returning so peak
+        # VRAM does not accumulate across the merged-object loop. Host copies are
+        # already made above, so the device arrays are safe to drop. Only delete
+        # the full-volume arrays we allocated here (when the caller handed us
+        # host arrays); never free the caller's own device arrays.
+        del volume_crop, mask_crop, binary_mask
+        if not isinstance(volume, cp.ndarray):
+            del volume_gpu
+        if not isinstance(mask, cp.ndarray):
+            del mask_gpu
+        try:
+            cp.get_default_memory_pool().free_all_blocks()
+        except Exception:
+            pass
 
         return volume_crop_cpu, binary_mask_cpu, crop_coords
 

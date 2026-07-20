@@ -1140,38 +1140,36 @@ def harmonize_nuclei_cell_masks_fast(
     overlap_counts, nuc_sizes, cyto_sizes = compute_overlap_matrix_gpu(nuclei_masks, cyto_masks, use_gpu=use_gpu)
 
     if relabel_mode == "cell_by_nuclei":
-        # For each nucleus, find best matching cytoplasm by IoU
-        # Build cyto->nuc LUT, then remap in a single vectorized pass
-
-        # Group overlaps by nucleus ID and find best cyto by IoU
-        nuc_to_cyto: dict[int, list[tuple[int, int]]] = {}
+        # Assign each cytoplasm to its single best nucleus (reverse mapping).
+        #
+        # The previous approach iterated per nucleus, picked that nucleus's best
+        # cyto, and wrote ``cyto_to_nuc_lut[best_cyto] = nuc_id``. That is
+        # last-writer-wins: when two nuclei share the same best cytoplasm, the
+        # cyto was relabeled to whichever nucleus happened to be processed last
+        # (dict insertion order) rather than the nucleus it actually overlaps
+        # most. Build the LUT keyed by cytoplasm and keep, for each cyto, the
+        # nucleus with the highest IoU so the assignment is unambiguous.
+        cyto_best_match: dict[int, tuple[float, int]] = {}  # cyto_id -> (best_iou, nuc_id)
         for (nuc_id, cyto_id), overlap in overlap_counts.items():
-            if nuc_id not in nuc_to_cyto:
-                nuc_to_cyto[nuc_id] = []
-            nuc_to_cyto[nuc_id].append((cyto_id, overlap))
-
-        matched_count = 0
-        used_cyto_ids = set()
-        cyto_to_nuc_lut: dict[int, int] = {}  # cyto_id -> nuc_id
-
-        for nuc_id, cyto_overlaps in nuc_to_cyto.items():
-            best_iou = 0
-            best_cyto_id = None
             nuc_size = nuc_sizes.get(nuc_id, 0)
+            cyto_size = cyto_sizes.get(cyto_id, 0)
+            union = nuc_size + cyto_size - overlap
+            if union <= 0:
+                continue
+            iou = overlap / union
+            if iou <= 0:
+                continue
+            prev = cyto_best_match.get(cyto_id)
+            # Tie-break on the smaller nucleus ID for deterministic output.
+            if prev is None or iou > prev[0] or (iou == prev[0] and nuc_id < prev[1]):
+                cyto_best_match[cyto_id] = (iou, nuc_id)
 
-            for cyto_id, overlap in cyto_overlaps:
-                cyto_size = cyto_sizes.get(cyto_id, 0)
-                union = nuc_size + cyto_size - overlap
-                if union > 0:
-                    iou = overlap / union
-                    if iou > best_iou:
-                        best_iou = iou
-                        best_cyto_id = cyto_id
-
-            if best_cyto_id is not None:
-                cyto_to_nuc_lut[best_cyto_id] = nuc_id
-                used_cyto_ids.add(best_cyto_id)
-                matched_count += 1
+        cyto_to_nuc_lut: dict[int, int] = {}  # cyto_id -> nuc_id
+        used_cyto_ids = set()
+        for cyto_id, (_iou, nuc_id) in cyto_best_match.items():
+            cyto_to_nuc_lut[cyto_id] = nuc_id
+            used_cyto_ids.add(cyto_id)
+        matched_count = len(cyto_to_nuc_lut)
 
         # Handle unmatched cells
         if keep_unmatched:
@@ -1711,6 +1709,139 @@ def visualize_roi(
         logger.debug(traceback.format_exc())
 
 
+def _run_merge_detection_and_resegmentation(
+    nuclei_masks: np.ndarray,
+    volume: np.ndarray,
+    *,
+    model: Any | None,
+    model_cache: tuple | None,
+    gpu_device: int | None,
+    anisotropy: float,
+    output_dir: Path,
+    base_name: str,
+    merged_volume_threshold: float,
+    merged_z_peak_threshold: int,
+    merged_score_threshold: float,
+    merged_smoothing_sigma: float,
+    merged_peak_height_ratio: float,
+    merged_peak_prominence_ratio: float,
+    merged_peak_distance: int,
+    merged_padding: tuple[int, int, int],
+    merged_min_overlap_ratio: float,
+    reseg_batch_size: int,
+    save_analysis: bool,
+    save_crops: bool,
+) -> np.ndarray:
+    """Detect merged nuclei and split them via targeted 3D-flow re-segmentation (S1).
+
+    Operates on the cropped/preprocessed nuclei ``volume`` and its matching
+    (filtered) ``nuclei_masks`` — i.e. before un-cropping/upsampling so that the
+    crop coordinates line up. Returns the (possibly updated) mask. All steps are
+    GPU-only; on a system without CuPy the detector returns no candidates and
+    the mask is returned unchanged.
+    """
+    from .cellpose_wrapper import eval_3d_flows_for_resegmentation
+    from .merge_detection import detect_merged_nuclei_gpu, save_merged_analysis
+    from .merge_resegmentation import (
+        create_merged_nucleus_crop_gpu,
+        integrate_resegmented_results_gpu,
+        save_merged_nucleus_crops,
+    )
+    from .percentile_stretch import preprocess_merged_nucleus_crop
+
+    merged_nuclei = detect_merged_nuclei_gpu(
+        volume,
+        nuclei_masks,
+        merged_volume_threshold=merged_volume_threshold,
+        merged_z_peak_threshold=merged_z_peak_threshold,
+        merged_score_threshold=merged_score_threshold,
+        merged_smoothing_sigma=merged_smoothing_sigma,
+        merged_peak_height_ratio=merged_peak_height_ratio,
+        merged_peak_prominence_ratio=merged_peak_prominence_ratio,
+        merged_peak_distance=merged_peak_distance,
+    )
+    if not merged_nuclei:
+        logger.info("Merge detection: no merged nuclei found; skipping re-segmentation")
+        return nuclei_masks
+
+    logger.info(f"Merge detection: found {len(merged_nuclei)} merged nuclei -> re-segmenting")
+
+    # Re-segmentation needs a nuclei model. Primary inference already returned
+    # its borrowed model to the pool, so re-borrow one here unless the caller
+    # still holds a directly-supplied model.
+    reseg_model = model if model is not None else _borrow_model_from_pool(model_cache, gpu_device, "nuclei")
+    if reseg_model is None:
+        logger.warning("Merge re-segmentation skipped: no nuclei model available to re-segment crops")
+        return nuclei_masks
+    borrowed = reseg_model is not model
+
+    try:
+        new_id_start = int(nuclei_masks.max()) + 1
+        for merged_info in merged_nuclei:
+            volume_crop, binary_mask_crop, crop_coords = create_merged_nucleus_crop_gpu(
+                volume, nuclei_masks, merged_info, padding=merged_padding
+            )
+            if volume_crop is None or crop_coords is None:
+                continue
+
+            crop_preprocessed = preprocess_merged_nucleus_crop(
+                volume_crop,
+                enable=True,
+                smooth_radius=merged_smoothing_sigma,
+                gpu_device=gpu_device,
+            )
+
+            try:
+                split_masks, _flows, _styles = eval_3d_flows_for_resegmentation(
+                    reseg_model,
+                    crop_preprocessed,
+                    batch_size=reseg_batch_size,
+                    anisotropy=anisotropy,
+                    gpu_device=gpu_device,
+                )
+                del _flows, _styles
+            except Exception as reseg_e:
+                logger.warning(f"Re-segmentation of object {merged_info.get('obj_id')} failed: {reseg_e}")
+                continue
+
+            nuclei_masks, new_ids = integrate_resegmented_results_gpu(
+                nuclei_masks,
+                split_masks,
+                crop_coords,
+                merged_info["obj_id"],
+                new_id_start,
+                merged_min_overlap_ratio=merged_min_overlap_ratio,
+            )
+            merged_info["new_object_ids"] = new_ids
+            new_id_start = int(nuclei_masks.max()) + 1
+
+            if save_crops:
+                save_merged_nucleus_crops(
+                    volume_crop,
+                    binary_mask_crop,
+                    merged_info,
+                    base_name,
+                    str(output_dir),
+                    split_mask=split_masks,
+                    final_object_ids=new_ids,
+                    preprocessed_crop=crop_preprocessed,
+                    save_merged_crops=True,
+                    merged_volume_threshold=merged_volume_threshold,
+                    merged_z_peak_threshold=merged_z_peak_threshold,
+                    merged_score_threshold=merged_score_threshold,
+                    merged_smoothing_sigma=merged_smoothing_sigma,
+                    merged_padding=merged_padding,
+                )
+    finally:
+        if borrowed:
+            _return_model_to_pool(model_cache, gpu_device, "nuclei", reseg_model)
+
+    if save_analysis:
+        save_merged_analysis(merged_nuclei, str(output_dir), base_name, save_merged_analysis=True)
+
+    return nuclei_masks
+
+
 def run_segmentation(
     raw_path: str,
     project_root: str,
@@ -1907,6 +2038,40 @@ def run_segmentation(
     keep_unmatched = params.get("seg_keep_unmatched", "False").lower() == "true"
     ensure_sequential = params.get("seg_ensure_sequential", "True").lower() == "true"
     filter_cyto_by_nuclei_enabled = params.get("seg_filter_cyto_by_nuclei", "False").lower() == "true"
+
+    # Merged-nuclei detection + re-segmentation parameters (S1). These flow in
+    # from the UI/CLI/API but were never consumed; run_segmentation now invokes
+    # the detect -> crop -> re-segment -> integrate pipeline when enabled.
+    enable_merged = params.get("seg_enable_merged", "False").lower() == "true"
+    # Only parse the merged-only settings when the feature is enabled. These keys
+    # may already exist (blank or legacy) in params CSVs; parsing them
+    # unconditionally would abort segmentation on float()/int() even though the
+    # feature is off by default.
+    merged_volume_threshold = 2.0
+    merged_z_peak_threshold = 2
+    merged_score_threshold = 0.4
+    merged_smoothing_sigma = 1.0
+    merged_peak_height_ratio = 0.15
+    merged_peak_prominence_ratio = 0.1
+    merged_peak_distance = 4
+    merged_padding: tuple[int, ...] = (1, 1, 1)
+    merged_min_overlap_ratio = 0.5
+    save_merged_analysis_enabled = True
+    save_merged_crops_enabled = True
+    reseg_batch_size = 16
+    if enable_merged:
+        merged_volume_threshold = float(params.get("seg_merged_volume_threshold", "2.0"))
+        merged_z_peak_threshold = int(params.get("seg_merged_z_peak_threshold", "2"))
+        merged_score_threshold = float(params.get("seg_merged_score_threshold", "0.4"))
+        merged_smoothing_sigma = float(params.get("seg_merged_smoothing_sigma", "1.0"))
+        merged_peak_height_ratio = float(params.get("seg_merged_peak_height_ratio", "0.15"))
+        merged_peak_prominence_ratio = float(params.get("seg_merged_peak_prominence_ratio", "0.1"))
+        merged_peak_distance = int(params.get("seg_merged_peak_distance", "4"))
+        merged_padding = tuple(int(x.strip()) for x in params.get("seg_merged_padding", "1,1,1").split(","))
+        merged_min_overlap_ratio = float(params.get("seg_merged_min_overlap_ratio", "0.5"))
+        save_merged_analysis_enabled = params.get("seg_save_merged_analysis", "True").lower() == "true"
+        save_merged_crops_enabled = params.get("seg_save_merged_crops", "True").lower() == "true"
+        reseg_batch_size = int(params.get("seg_reseg_batch_size", "16"))
 
     # Fragment fixing parameters (corrects Cellpose flow artifacts)
     fix_fragments_before = params.get("seg_fix_fragments_before", "False").lower() == "true"
@@ -2472,6 +2637,10 @@ def run_segmentation(
 
     # 5. ROI detection (optional, on downsampled volume)
     roi = None
+    # 2D foreground mask returned by detect_roi_smart (S4): received explicitly
+    # rather than read from a thread-unsafe module-level global, so concurrent
+    # batch workers can't clobber each other's masks.
+    roi_mask_2d = None
     precomputed_noise_floor = None  # Will be computed from background outside ROI if enabled
 
     if roi_enable:
@@ -2544,7 +2713,7 @@ def run_segmentation(
                     brightfield_channel=int(params.get("seg_brightfield_channel", "0")),
                 )
                 logger.info(f"ROI detection with padding (z,y,x)={roi_padding}")
-                roi = detect_roi_smart(
+                roi, roi_mask_2d = detect_roi_smart(
                     roi_vol,
                     method=roi_method,
                     roi_percentile_value=roi_percentile,
@@ -2552,6 +2721,7 @@ def run_segmentation(
                     roi_min_component_size=roi_min_component_size,
                     roi_top_z_include_margin=roi_top_z_include_margin,
                     z_extra_volumes=z_extra_vols,
+                    return_mask=True,
                 )
             if roi is not None:
                 z_min, z_max, y_min, y_max, x_min, x_max = roi
@@ -2667,16 +2837,14 @@ def run_segmentation(
 
                 # Compute percentile VALUES from ROI subvolume for use in preprocessing
                 # This ensures the stretch uses nucleus-appropriate intensity range, not background-dominated
-                from bfs2.segmentation.roi_detection import get_last_roi_mask
-
                 roi_subvol = nuclei_vol[z_min:z_max, y_min:y_max, x_min:x_max]
                 if seg_method == "2d_stitched":
                     p_low, p_high = stitch_percentile_low, stitch_percentile_high
                 else:
                     p_low, p_high = flow_percentile_low, flow_percentile_high
 
-                # Use 2D foreground mask for tissue-only percentiles (avoids ring hollow center)
-                roi_mask_2d = get_last_roi_mask()
+                # Use 2D foreground mask for tissue-only percentiles (avoids ring hollow center).
+                # ``roi_mask_2d`` was returned by detect_roi_smart (S4) instead of a global.
                 mask_cropped = None
                 if roi_mask_2d is not None:
                     mask_cropped = roi_mask_2d[y_min:y_max, x_min:x_max]
@@ -3168,6 +3336,41 @@ def run_segmentation(
                 base_name = base_name + scene_match.group(0)
             base_name = base_name + channel_suffix + timepoint_suffix
             method_suffix = "_2d_stitched" if seg_method == "2d_stitched" else "_3d_flows"
+
+            # Merged-nuclei detection + re-segmentation (S1). Runs on the cropped,
+            # preprocessed nuclei volume/mask BEFORE un-cropping so crop coords
+            # line up. Previously fully plumbed but never invoked.
+            if enable_merged:
+                try:
+                    with performance_timer(
+                        "nuclei_merge_resegmentation", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
+                    ):
+                        nuclei_masks = _run_merge_detection_and_resegmentation(
+                            nuclei_masks,
+                            nuclei_vol,
+                            model=nuclei_cp_model,
+                            model_cache=model_cache,
+                            gpu_device=gpu_device,
+                            anisotropy=anisotropy,
+                            output_dir=output_dir,
+                            base_name=base_name,
+                            merged_volume_threshold=merged_volume_threshold,
+                            merged_z_peak_threshold=merged_z_peak_threshold,
+                            merged_score_threshold=merged_score_threshold,
+                            merged_smoothing_sigma=merged_smoothing_sigma,
+                            merged_peak_height_ratio=merged_peak_height_ratio,
+                            merged_peak_prominence_ratio=merged_peak_prominence_ratio,
+                            merged_peak_distance=merged_peak_distance,
+                            merged_padding=merged_padding,
+                            merged_min_overlap_ratio=merged_min_overlap_ratio,
+                            reseg_batch_size=reseg_batch_size,
+                            save_analysis=save_merged_analysis_enabled,
+                            save_crops=save_merged_crops_enabled,
+                        )
+                except Exception as merge_e:
+                    # Merge re-segmentation is an enhancement; never fail the
+                    # whole segmentation run if it errors.
+                    logger.warning(f"Merged-nuclei re-segmentation failed: {merge_e}")
 
             # Save preprocessed segmentation crops for debugging if enabled (before un-cropping/upsampling)
             if save_preprocess_seg_crops:

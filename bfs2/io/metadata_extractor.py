@@ -5,7 +5,9 @@ Extracts voxel sizes, dimensions, channel names, etc.
 
 from __future__ import annotations
 
+import logging
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -15,7 +17,6 @@ from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
 from bfs2.utils.path_utils import (
     get_path_name,
     get_path_parent,
-    is_unc_path,
     is_url_path,
     join_paths,
     safe_glob,
@@ -25,6 +26,8 @@ from bfs2.utils.path_utils import (
 
 if TYPE_CHECKING:
     from bioio import BioImage
+
+logger = logging.getLogger(__name__)
 
 
 def _get_bioimage_class() -> tuple[type | None, Exception | None]:
@@ -41,40 +44,62 @@ def _get_bioimage_class() -> tuple[type | None, Exception | None]:
         return None, exc
 
 
+# Per-path result cache for is_zarr_directory — the check used to walk the
+# ENTIRE directory tree on every call (code-review finding I19).
+_zarr_dir_cache: dict[str, bool] = {}
+_zarr_dir_cache_lock = threading.Lock()
+
+# Zarr store markers that live at the store root: .zgroup/.zattrs for groups
+# (e.g. OME-Zarr multiscale roots), .zarray when the path is itself an array.
+_ZARR_ROOT_MARKERS = (".zgroup", ".zattrs", ".zarray")
+
+
+def clear_zarr_directory_cache() -> None:
+    """Clear the per-path is_zarr_directory cache (e.g. after creating stores)."""
+    with _zarr_dir_cache_lock:
+        _zarr_dir_cache.clear()
+
+
 def is_zarr_directory(path: str) -> bool:
     """
-    Check if a directory is a zarr dataset by looking for .zarray files.
+    Check if a directory is a zarr dataset by looking for zarr metadata files.
 
-    Zarr datasets are directories containing .zarray metadata files.
-    This function searches for .zarray files anywhere in the directory tree,
-    enabling flexible detection of zarr datasets regardless of directory naming.
+    Valid zarr stores carry their metadata at the root: ``.zgroup`` /
+    ``.zattrs`` for groups (OME-Zarr multiscale roots) or ``.zarray`` when the
+    path is itself an array. Only those immediate root markers are checked —
+    the previous implementation recursively walked the entire tree on every
+    call, which is O(files) per check on large stores (code-review finding
+    I19). Positive results are cached per path; negative results are NOT
+    cached so a store created after a failed check is still detected (e.g.
+    raw_extraction validating a freshly written canonical zarr).
 
     Args:
         path: Path to check (local or UNC)
 
     Returns:
-        True if directory contains .zarray files (is a zarr dataset), False otherwise
+        True if the directory is a zarr dataset, False otherwise
     """
     if not safe_path_exists(path) or not safe_is_dir(path):
         return False
 
-    # Search for .zarray files in the directory tree
+    with _zarr_dir_cache_lock:
+        if _zarr_dir_cache.get(path):
+            return True
+
+    result = False
     try:
-        if is_unc_path(path):
-            # Use os.walk for UNC paths
-            for _root, _dirs, files in os.walk(path):
-                if ".zarray" in files:
-                    return True
-        else:
-            # Use pathlib for local paths
-            zarr_files = list(Path(path).rglob(".zarray"))
-            if zarr_files:
-                return True
+        for marker in _ZARR_ROOT_MARKERS:
+            if safe_path_exists(join_paths(path, marker)):
+                result = True
+                break
     except Exception:
         # If we can't read the directory, it's not a valid zarr
-        return False
+        result = False
 
-    return False
+    if result:
+        with _zarr_dir_cache_lock:
+            _zarr_dir_cache[path] = True
+    return result
 
 
 def get_zarr_parent_if_resolution_level(path: str) -> str:
@@ -276,7 +301,7 @@ def extract_metadata(
 
     # Use RemoteND2Reader for ALL ND2 files (local and remote) - much faster than BioImage
     if get_file_extension(path) == "nd2":
-        return _extract_metadata_remote_nd2(path)
+        return _extract_metadata_remote_nd2(path, scene=scene)
 
     # TIFF-folder fast path — no bioio required. Check before requiring bioio
     # so TIFF-only deployments work without installing the bioio stack.
@@ -308,9 +333,10 @@ def extract_metadata(
                 print(f"Zarr directory detected: {os.path.basename(path)}")
                 # Path will be passed to BioImage (either original or parent)
             else:
-                # Not zarr, scan directory for other supported file types
-                nd2_files = safe_glob(path, "*.nd2")
-                czi_files = safe_glob(path, "*.czi")
+                # Not zarr, scan directory for other supported file types.
+                # safe_glob signature is safe_glob(pattern, root_dir): pattern first.
+                nd2_files = safe_glob("*.nd2", path)
+                czi_files = safe_glob("*.czi", path)
 
                 # If ND2 or CZI files found, extract metadata from first file
                 if nd2_files:
@@ -335,6 +361,13 @@ def extract_metadata(
         bio = BioImage(path, **remote_kwargs)
     except Exception as e:
         raise ValueError(f"Could not open file {path}: {e}") from e
+
+    # Select the requested scene BEFORE reading dims/channels. Without this,
+    # BioImage always reports scene 0, so multi-scene files (e.g. CZI mosaics)
+    # silently returned scene-0 dimensions regardless of the scene= argument
+    # (code-review finding I15).
+    if scene is not None:
+        _apply_scene(bio, scene)
 
     # Extract physical pixel sizes
     voxel_sizes = _extract_voxel_sizes(bio, file_type)
@@ -390,7 +423,40 @@ def _detect_file_type(path: str) -> str:
         return "unknown"
 
 
-def _extract_metadata_remote_nd2(url: str) -> ImageMetadata:
+def _apply_scene(bio: BioImage, scene: int) -> None:
+    """Select ``scene`` on a BioImage so later reads reflect it.
+
+    BioImage exposes the active scene via ``set_scene``; without calling it the
+    reader stays on scene 0 and every dimension/channel query returns scene-0
+    values regardless of the requested scene (code-review finding I15).
+
+    The index is validated against ``bio.scenes`` when that list is available so
+    an out-of-range request fails loudly instead of silently reading scene 0.
+    """
+    if not hasattr(bio, "set_scene"):
+        raise ValueError(
+            f"Requested scene {scene}, but this BioImage reader does not support "
+            "scene selection (no set_scene); reading it would silently return scene 0."
+        )
+
+    try:
+        n_scenes = len(bio.scenes) if getattr(bio, "scenes", None) else None
+    except (TypeError, ValueError, StopIteration):
+        n_scenes = None
+
+    if n_scenes is not None and not (0 <= scene < n_scenes):
+        raise ValueError(
+            f"Requested scene {scene} is out of range for this file "
+            f"(found {n_scenes} scene(s): valid indices 0-{n_scenes - 1})."
+        )
+
+    try:
+        bio.set_scene(scene)
+    except Exception as exc:
+        raise ValueError(f"Could not select scene {scene}: {exc}") from exc
+
+
+def _extract_metadata_remote_nd2(url: str, scene: int | None = None) -> ImageMetadata:
     """
     Extract metadata from a remote ND2 file using RemoteND2Reader.
 
@@ -413,7 +479,7 @@ def _extract_metadata_remote_nd2(url: str) -> ImageMetadata:
     ImageMetadata
         Extracted metadata from the remote ND2 file
     """
-    from bfs2.io.remote_file_utils import RemoteND2Reader, get_nd2_metadata_remote
+    from bfs2.io.remote_file_utils import RemoteND2Reader
 
     try:
         # Use RemoteND2Reader for accurate dimension parsing
@@ -428,6 +494,16 @@ def _extract_metadata_remote_nd2(url: str) -> ImageMetadata:
             num_scenes = int(reader.num_scenes)
             channel_names = reader.channels if reader.channels else [f"Channel_{i}" for i in range(num_channels)]
 
+            # Validate the requested scene up front so scene= is no longer
+            # silently ignored for ND2 (code-review finding I15). ND2 frame
+            # dimensions are scene-invariant, but the scene's name/position must
+            # reflect the selection rather than always reporting scene 0.
+            if scene is not None and not (0 <= scene < num_scenes):
+                raise ValueError(
+                    f"Requested scene {scene} is out of range for this ND2 file "
+                    f"(found {num_scenes} scene(s): valid indices 0-{num_scenes - 1})."
+                )
+
             # Get scene names and positions (with XY coordinates)
             # These come from _parse_position_arrays() which uses actual frame data
             scene_names = reader.scene_names if reader.scene_names else [f"Scene_{i}" for i in range(num_scenes)]
@@ -436,15 +512,36 @@ def _extract_metadata_remote_nd2(url: str) -> ImageMetadata:
             # Get estimated well IDs from XY positions
             estimated_well_ids = reader.estimated_well_ids if reader.estimated_well_ids else None
 
+            # When a specific scene is requested, surface that scene's
+            # name/position/well first so downstream consumers reflect the
+            # selection instead of defaulting to scene 0 (I15).
+            if scene is not None:
+                if scene_names and scene < len(scene_names):
+                    scene_names = [scene_names[scene]]
+                if scene_positions and scene < len(scene_positions):
+                    scene_positions = [scene_positions[scene]]
+                if estimated_well_ids and scene < len(estimated_well_ids):
+                    estimated_well_ids = [estimated_well_ids[scene]]
+
             # Get time interval between timepoints
             time_interval_ms = reader.time_interval_ms
 
-        # Get voxel sizes from the simpler metadata function
-        # (RemoteND2Reader doesn't parse voxel sizes)
-        meta = get_nd2_metadata_remote(url)
-        voxel_x = meta.get("voxel_size_x_um") or 1.0  # Default to 1.0 if missing
-        voxel_y = meta.get("voxel_size_y_um") or 1.0
-        voxel_z = meta.get("voxel_size_z_um") or 1.0
+            # Voxel sizes are parsed by RemoteND2Reader itself (no second file open).
+            voxel_x = reader.voxel_size_x_um
+            voxel_y = reader.voxel_size_y_um
+            voxel_z = reader.voxel_size_z_um
+
+        # Fail loudly when voxel sizes are absent rather than silently defaulting
+        # to 1.0 µm, which corrupts Cellpose anisotropy and tracking z_scale while
+        # making the pipeline appear to succeed. Callers must supply explicit
+        # voxel_xy_um / voxel_z_um overrides in that case.
+        missing = [axis for axis, val in (("X", voxel_x), ("Y", voxel_y), ("Z", voxel_z)) if not val]
+        if missing:
+            raise ValueError(
+                f"The remote ND2 file is missing physical voxel size for axes: {', '.join(missing)}. "
+                "Set voxel_xy_um and voxel_z_um in processing_parameters.csv "
+                "(or on the GUI Load Data page) to provide them explicitly."
+            )
 
         # Build shape tuple (TCZYX order) - use native Python ints
         shape = (num_timepoints, num_channels, num_z, height, width)
@@ -600,51 +697,54 @@ def _extract_dimensions(bio: BioImage, scene: int | None) -> dict[str, Any]:
         }
 
     except Exception as e:
-        print(f"Warning: Could not extract dimensions: {e}")
-        return {
-            "shape": (1, 1, 1, 512, 512),
-            "dims": "TCZYX",
-            "n_timepoints": 1,
-            "n_channels": 1,
-            "n_scenes": 1,
-        }
+        # Returning a dummy (1,1,1,512,512) shape silently corrupts every
+        # downstream stage (channel/scene counts, crop bounds, memory budgets)
+        # while making extraction appear to succeed. Fail loudly instead.
+        raise ValueError(
+            f"Could not extract image dimensions: {e}. "
+            "The file dimensions are required for downstream processing."
+        ) from e
 
 
 def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
-    """Extract channel names if available."""
+    """Extract channel names if available.
+
+    Diagnostic output goes through ``logger.debug`` rather than ``print`` so
+    every metadata extraction doesn't spam stdout (code-review finding I31).
+    """
     try:
-        print(f"DEBUG _extract_channel_names: Extracting channel names for {n_channels} channels")
-        print(
-            f"DEBUG _extract_channel_names: bio.channel_names = {bio.channel_names if hasattr(bio, 'channel_names') else 'ATTRIBUTE MISSING'}"
+        logger.debug("_extract_channel_names: Extracting channel names for %d channels", n_channels)
+        logger.debug(
+            "_extract_channel_names: bio.channel_names = %s",
+            bio.channel_names if hasattr(bio, "channel_names") else "ATTRIBUTE MISSING",
         )
 
-        print("DEBUG _extract_channel_names: About to check OME metadata...")
+        logger.debug("_extract_channel_names: About to check OME metadata...")
         # Try to get from OME metadata
         # Wrap in try-except because some readers raise NotImplementedError for ome_metadata
         try:
             if hasattr(bio, "ome_metadata") and bio.ome_metadata:
                 # OME-XML parsing intentionally skipped; rely on the BioImage attrs below.
-                print("DEBUG _extract_channel_names: OME metadata exists but not parsing it")
-                pass
+                logger.debug("_extract_channel_names: OME metadata exists but not parsing it")
         except (NotImplementedError, AttributeError) as e:
-            print(f"DEBUG _extract_channel_names: OME metadata not available ({type(e).__name__}), skipping")
-        print("DEBUG _extract_channel_names: Passed OME metadata check")
+            logger.debug("_extract_channel_names: OME metadata not available (%s), skipping", type(e).__name__)
+        logger.debug("_extract_channel_names: Passed OME metadata check")
 
         # Try BioImage channel_names attribute
-        print(
-            f"DEBUG _extract_channel_names: Checking if hasattr(bio, 'channel_names'): {hasattr(bio, 'channel_names')}"
+        logger.debug(
+            "_extract_channel_names: Checking if hasattr(bio, 'channel_names'): %s", hasattr(bio, "channel_names")
         )
         if hasattr(bio, "channel_names"):
-            print(f"DEBUG _extract_channel_names: bio.channel_names is truthy: {bool(bio.channel_names)}")
+            logger.debug("_extract_channel_names: bio.channel_names is truthy: %s", bool(bio.channel_names))
             if bio.channel_names:
-                print(f"DEBUG _extract_channel_names: Type of bio.channel_names: {type(bio.channel_names)}")
+                logger.debug("_extract_channel_names: Type of bio.channel_names: %s", type(bio.channel_names))
 
                 # Handle dict-like structures (with numeric keys mapping to channel names)
                 if isinstance(bio.channel_names, dict):
                     # Sort by numeric keys and extract values
-                    print("DEBUG _extract_channel_names: bio.channel_names is a dict")
+                    logger.debug("_extract_channel_names: bio.channel_names is a dict")
                     result = [bio.channel_names[k] for k in sorted(bio.channel_names.keys())]
-                    print(f"DEBUG _extract_channel_names: SUCCESS - Extracted from dict: {result}")
+                    logger.debug("_extract_channel_names: SUCCESS - Extracted from dict: %s", result)
                     return result
 
                 # Try treating as dict-like even if not strictly a dict
@@ -652,66 +752,66 @@ def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:
                     # Check if it has keys() method (dict-like)
                     if hasattr(bio.channel_names, "keys"):
                         keys = list(bio.channel_names.keys())
-                        print(f"DEBUG _extract_channel_names: Has keys() method, keys: {keys}")
+                        logger.debug("_extract_channel_names: Has keys() method, keys: %s", keys)
                         # If keys are numeric, sort and extract values
                         if keys and all(
                             isinstance(k, (int, float)) or (isinstance(k, str) and k.isdigit()) for k in keys
                         ):
                             sorted_keys = sorted(keys, key=lambda x: int(x) if isinstance(x, str) else x)
                             result = [bio.channel_names[k] for k in sorted_keys]
-                            print(f"DEBUG _extract_channel_names: SUCCESS - Extracted using keys: {result}")
+                            logger.debug("_extract_channel_names: SUCCESS - Extracted using keys: %s", result)
                             return result
                         # If keys are already channel names, return them
                         elif keys and isinstance(keys[0], str) and not keys[0].isdigit():
                             result = list(keys)
-                            print(f"DEBUG _extract_channel_names: SUCCESS - Using keys as names: {result}")
+                            logger.debug("_extract_channel_names: SUCCESS - Using keys as names: %s", result)
                             return result
                 except (AttributeError, TypeError, KeyError) as e:
-                    print(f"DEBUG _extract_channel_names: Dict-like access failed: {e}")
+                    logger.debug("_extract_channel_names: Dict-like access failed: %s", e)
 
                 # Try standard list conversion
-                print("DEBUG _extract_channel_names: Converting bio.channel_names to list...")
+                logger.debug("_extract_channel_names: Converting bio.channel_names to list...")
                 result = list(bio.channel_names)
-                print(f"DEBUG _extract_channel_names: Result after list(): {result}")
+                logger.debug("_extract_channel_names: Result after list(): %s", result)
 
                 # Check if result contains actual names or generic placeholders
                 if result and not all("Channel:" in str(ch) for ch in result):
-                    print(f"DEBUG _extract_channel_names: SUCCESS - Using bio.channel_names: {result}")
+                    logger.debug("_extract_channel_names: SUCCESS - Using bio.channel_names: %s", result)
                     return result
                 else:
-                    print("DEBUG _extract_channel_names: Result contains generic names, trying other methods...")
+                    logger.debug("_extract_channel_names: Result contains generic names, trying other methods...")
             else:
-                print("DEBUG _extract_channel_names: bio.channel_names exists but is falsy (empty or None)")
+                logger.debug("_extract_channel_names: bio.channel_names exists but is falsy (empty or None)")
 
         # Try from xarray data (use dask_data for lazy loading)
-        print("DEBUG _extract_channel_names: bio.channel_names not available, trying xarray coords...")
+        logger.debug("_extract_channel_names: bio.channel_names not available, trying xarray coords...")
         data = bio.dask_data
         if hasattr(data, "coords") and "C" in data.coords:
             coords = data.coords["C"]
             if hasattr(coords, "values"):
                 names = [str(v) for v in coords.values]
                 if names and names[0] != "0":  # Not just indices
-                    print(f"DEBUG _extract_channel_names: SUCCESS - Using xarray coords: {names}")
+                    logger.debug("_extract_channel_names: SUCCESS - Using xarray coords: %s", names)
                     return names
                 else:
-                    print("DEBUG _extract_channel_names: xarray coords are just indices, skipping")
+                    logger.debug("_extract_channel_names: xarray coords are just indices, skipping")
         else:
-            print("DEBUG _extract_channel_names: No xarray coords available")
+            logger.debug("_extract_channel_names: No xarray coords available")
 
         # Fallback: generate generic placeholder names (will be filtered by downstream code)
         fallback = [f"Channel_{i}" for i in range(n_channels)]
-        print(f"DEBUG _extract_channel_names: Generating generic placeholder names: {fallback}")
+        logger.debug("_extract_channel_names: Generating generic placeholder names: %s", fallback)
         return fallback
 
     except Exception as e:
-        import traceback
-
         fallback = [f"Channel_{i}" for i in range(n_channels)]
-        print(f"WARNING _extract_channel_names: Exception occurred: {e}")
-        print(f"WARNING _extract_channel_names: Exception type: {type(e).__name__}")
-        print("WARNING _extract_channel_names: Full traceback:")
-        traceback.print_exc()
-        print(f"DEBUG _extract_channel_names: Generating generic placeholder names: {fallback}")
+        logger.warning(
+            "_extract_channel_names: %s occurred: %s — falling back to generic placeholder names %s",
+            type(e).__name__,
+            e,
+            fallback,
+            exc_info=True,
+        )
         return fallback
 
 

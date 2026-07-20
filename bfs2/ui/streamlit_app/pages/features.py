@@ -15,6 +15,7 @@ import streamlit as st
 from bfs2.utils.gpu_scheduler import detect_gpus as _detect_gpus
 
 from ..params import get_param, get_params, set_param
+from ..perf_helpers import dir_mtime_token, scan_channel_indices
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
 
@@ -127,6 +128,18 @@ def _get_expected_input_sources(params: dict) -> list[tuple[str, str]]:
 _CHANNEL_FILENAME_RE = re.compile(r"_C(\d+)_")
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def _cached_scan_channel_indices(source_dir: str, _mtime_token: int) -> set[int]:
+    """Cached per-directory channel-index scan (U14).
+
+    ``_detect_channel_indices`` previously ``rglob``-ed every TIFF on every
+    render. This wraps the pure scan in a 30s TTL cache keyed on the directory
+    and a cheap mtime token so the recursive walk runs at most once per change
+    (or every 30s).
+    """
+    return scan_channel_indices(source_dir, _CHANNEL_FILENAME_RE)
+
+
 def _resolve_lf_channel_indices(params: dict) -> tuple[int | None, int | None]:
     """Return the virtual channel indices for label-free (nuclei, cell).
 
@@ -191,12 +204,7 @@ def _detect_channel_indices(
             continue
         source_dir = project_root / source
         if source_dir.exists():
-            found: set[int] = set()
-            for pattern in ("*.tif", "*.tiff"):
-                for tif_file in source_dir.rglob(pattern):
-                    match = _CHANNEL_FILENAME_RE.search(tif_file.name)
-                    if match:
-                        found.add(int(match.group(1)))
+            found = _cached_scan_channel_indices(str(source_dir), dir_mtime_token(source_dir))
             if found:
                 indices.update(found)
                 continue

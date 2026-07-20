@@ -791,3 +791,87 @@ class TestDistanceRescue:
         # Should not match due to volume threshold
         assert len(matched_prev) == 0
         assert len(matched_curr) == 0
+
+    @pytest.mark.unit
+    def test_rescue_requires_mutual_nearest_neighbor(self):
+        """T9: a rescue link requires mutual nearest-neighbor agreement.
+
+        prev A (y=50) and prev B (y=70) both have curr X (y=68) as their
+        nearest current nucleus, but X is far closer to B. The old greedy
+        one-directional rule let whichever prev appeared first (A) claim X,
+        producing the wrong link A->X and starving B. The mutual-NN second
+        pass only accepts the link when the current nucleus also picks that
+        previous nucleus as its nearest, so X links to B (its true nearest)
+        and A is left unmatched.
+        """
+        prev_nuclei = [
+            MockNucleus(label_id=1, centroid=(5.0, 50.0, 50.0), area=1000, track_id=1),
+            MockNucleus(label_id=2, centroid=(5.0, 70.0, 50.0), area=1000, track_id=2),
+        ]
+        curr_nuclei = [
+            MockNucleus(label_id=1, centroid=(5.0, 68.0, 50.0), area=1000, timepoint=1),
+        ]
+
+        matched_prev: set[int] = set()
+        matched_curr: set[int] = set()
+        tracks_dict = {1: [prev_nuclei[0]], 2: [prev_nuclei[1]]}
+        track_history_dict = {1: [0], 2: [0]}
+        next_track_id_container = [3]
+
+        def plausibility_fn(prev, curr):
+            return True
+
+        distance_rescue(
+            prev_nuclei=prev_nuclei,
+            curr_nuclei=curr_nuclei,
+            matched_prev=matched_prev,
+            matched_curr=matched_curr,
+            proximity_gate=30.0,  # both A->X (18) and B->X (2) are within gate
+            min_volume_threshold=100,
+            plausibility_check_fn=plausibility_fn,
+            tracks_dict=tracks_dict,
+            track_history_dict=track_history_dict,
+            next_track_id_container=next_track_id_container,
+        )
+
+        # X links to its mutual nearest neighbor B (index 1), not the greedy A.
+        assert 1 in matched_prev
+        assert 0 not in matched_prev
+        assert 0 in matched_curr
+        assert curr_nuclei[0].track_id == prev_nuclei[1].track_id == 2
+
+    @pytest.mark.unit
+    def test_rescue_mutual_pair_still_links(self):
+        """Control: an isolated mutual-NN pair still gets rescued."""
+        prev_nuclei = [
+            MockNucleus(label_id=1, centroid=(5.0, 50.0, 50.0), area=1000, track_id=1),
+        ]
+        curr_nuclei = [
+            MockNucleus(label_id=1, centroid=(5.0, 54.0, 50.0), area=1000, timepoint=1),
+        ]
+
+        matched_prev: set[int] = set()
+        matched_curr: set[int] = set()
+        tracks_dict = {1: [prev_nuclei[0]]}
+        track_history_dict = {1: [0]}
+        next_track_id_container = [2]
+
+        def plausibility_fn(prev, curr):
+            return True
+
+        distance_rescue(
+            prev_nuclei=prev_nuclei,
+            curr_nuclei=curr_nuclei,
+            matched_prev=matched_prev,
+            matched_curr=matched_curr,
+            proximity_gate=30.0,
+            min_volume_threshold=100,
+            plausibility_check_fn=plausibility_fn,
+            tracks_dict=tracks_dict,
+            track_history_dict=track_history_dict,
+            next_track_id_container=next_track_id_container,
+        )
+
+        assert 0 in matched_prev
+        assert 0 in matched_curr
+        assert curr_nuclei[0].track_id == 1

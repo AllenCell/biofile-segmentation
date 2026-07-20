@@ -224,19 +224,35 @@ def measure_structure_for_scene(
                     inst_ids = inst_ids[inst_ids > 0]
                     counts: dict[int, int] = {}
                     vols: dict[int, list[int]] = {}
-                    if inst_ids.size and ndi is not None:
-                        centroids = ndi.center_of_mass(struct_bin, struct_inst, index=inst_ids)
+                    if inst_ids.size:
+                        # F28: assign each structure instance to the compartment
+                        # object it overlaps *most* (majority/overlap-based), not
+                        # the single voxel under its centroid. A centroid can fall
+                        # in background or a neighbouring object for concave or
+                        # straddling instances, silently mis-assigning the whole
+                        # instance. We tally instance-vs-compartment voxel overlap
+                        # and take the dominant compartment per instance.
                         # Per-instance voxel counts via bincount (avoids allocating
                         # a full int64 volume just to sum ones).
                         inst_vox = np.bincount(struct_inst.ravel())
-                        sizes = inst_vox[inst_ids]
-                        for cen, sz, _iid in zip(centroids, np.atleast_1d(sizes), inst_ids):
-                            cz, cy, cx = (int(round(c)) for c in cen)
-                            if 0 <= cz < comp.shape[0] and 0 <= cy < comp.shape[1] and 0 <= cx < comp.shape[2]:
-                                owner = int(comp[cz, cy, cx])
-                                if owner > 0:
+                        flat_inst = struct_inst.ravel()
+                        flat_comp = comp.ravel()
+                        overlap = (flat_inst > 0) & (flat_comp > 0)
+                        n_inst = inst_ids.size
+                        n_comp = labels.size
+                        if overlap.any() and n_comp:
+                            inst_pos = np.searchsorted(inst_ids, flat_inst[overlap])
+                            comp_pos = np.searchsorted(labels, flat_comp[overlap])
+                            # contingency[instance, compartment] = overlap voxels
+                            contingency = np.zeros((n_inst, n_comp), dtype=np.int64)
+                            np.add.at(contingency, (inst_pos, comp_pos), 1)
+                            best_comp = contingency.argmax(axis=1)
+                            best_overlap = contingency[np.arange(n_inst), best_comp]
+                            for k in range(n_inst):
+                                if best_overlap[k] > 0:
+                                    owner = int(labels[best_comp[k]])
                                     counts[owner] = counts.get(owner, 0) + 1
-                                    vols.setdefault(owner, []).append(int(sz))
+                                    vols.setdefault(owner, []).append(int(inst_vox[inst_ids[k]]))
                     for lab in labels:
                         r = _row(tp, lab)
                         n = counts.get(int(lab), 0)

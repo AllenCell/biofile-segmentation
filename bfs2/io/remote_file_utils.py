@@ -26,6 +26,9 @@ from bfs2.utils.path_utils import is_url_path
 # Module-level cache for ND2 metadata (chunkmap, dimensions, etc.)
 # Key: URL, Value: dict with metadata
 _nd2_metadata_cache: dict[str, dict[str, Any]] = {}
+# Guards _nd2_metadata_cache against concurrent ThreadPool init (mirrors the
+# CZI metadata cache's _cache_lock in czi_reader.py — code-review finding I8).
+_nd2_cache_lock = threading.Lock()
 
 # Module-level cache is cleared by clear_file_caches() in load_data.py when switching files
 
@@ -79,6 +82,86 @@ def _get_http_session(url: str, max_connections: int = 64) -> requests.Session:
         return _http_session_pool[base_url]
 
 
+def _fetch_byte_range(url: str, offset: int, size: int) -> bytes:
+    """Fetch the byte range ``[offset, offset + size)`` from a remote URL.
+
+    HTTP/HTTPS reads use a pooled :class:`requests.Session` with a ``Range``
+    header. Every other scheme (``s3://``, ``gs://``, ``az://`` ...) is routed
+    through fsspec, which signs/authenticates requests via the standard
+    credential chain. A plain ``requests.get`` cannot fetch an ``s3://`` URL,
+    so those reads previously failed at read time even though metadata parsing
+    (which already used fsspec) succeeded — see code-review finding I1.
+    """
+    if url.startswith(("http://", "https://")):
+        session = _get_http_session(url)
+        headers = {"Range": f"bytes={offset}-{offset + size - 1}"}
+        resp = session.get(url, headers=headers, timeout=60)
+        resp.raise_for_status()
+        # A server/proxy that ignores Range answers 200 OK with the *entire*
+        # object instead of the requested window. For the multi-GB/TB files this
+        # reader targets that silently buffers the whole file into memory, so
+        # reject any non-partial response rather than returning the wrong bytes.
+        if resp.status_code != 206:
+            raise OSError(
+                f"Remote server did not honor Range request for {url} "
+                f"(status {resp.status_code}, expected 206 Partial Content); "
+                "refusing to buffer the full object."
+            )
+        return resp.content
+
+    import fsspec
+
+    storage_options = _s3_storage_options() if url.startswith("s3://") else {}
+    fs, path = fsspec.core.url_to_fs(url, **storage_options)
+    return fs.cat_file(path, start=offset, end=offset + size)
+
+
+def _fetch_chunk_remote(url: str, offset: int, known_total: int | None) -> bytes:
+    """Fetch exactly one ND2 chunk (16-byte header + name + data) from a URL.
+
+    When the chunkmap already knows the chunk length (``known_total``) we fetch
+    exactly that many bytes in a single ranged read. Otherwise we read the
+    16-byte header first to compute ``16 + name_len + data_len`` and then fetch
+    exactly that range. This avoids the previous fixed ``16 + 8192 + frame +
+    1024`` estimate, which over-read every chunk and could truncate chunks with
+    long names or larger-than-expected payloads — see code-review finding I2.
+    """
+    if known_total is not None and known_total >= 16:
+        return _fetch_byte_range(url, offset, known_total)
+
+    header = _fetch_byte_range(url, offset, 16)
+    if len(header) < 16:
+        raise ValueError(f"ND2 chunk header truncated at offset {offset}: got {len(header)} bytes")
+    signature = struct.unpack("<I", header[0:4])[0]
+    if signature != 0x0ABECEDA:
+        raise ValueError(f"Invalid ND2 signature at offset {offset}: {hex(signature)}")
+    name_length = struct.unpack("<I", header[4:8])[0]
+    data_length = struct.unpack("<Q", header[8:16])[0]
+    return _fetch_byte_range(url, offset, 16 + name_length + data_length)
+
+
+def _read_chunk_from_handle(f: Any, offset: int, known_total: int | None) -> bytes:
+    """Read exactly one ND2 chunk from an open local file handle.
+
+    Mirrors :func:`_fetch_chunk_remote` for local/UNC files: an exact read
+    using the cached chunkmap length when known, otherwise a two-step
+    header-then-exact read. Replaces the over-reading fixed estimate (I2).
+    """
+    f.seek(offset)
+    if known_total is not None and known_total >= 16:
+        return f.read(known_total)
+
+    header = f.read(16)
+    if len(header) < 16:
+        raise ValueError(f"ND2 chunk header truncated at offset {offset}: got {len(header)} bytes")
+    signature = struct.unpack("<I", header[0:4])[0]
+    if signature != 0x0ABECEDA:
+        raise ValueError(f"Invalid ND2 signature at offset {offset}: {hex(signature)}")
+    name_length = struct.unpack("<I", header[4:8])[0]
+    data_length = struct.unpack("<Q", header[8:16])[0]
+    return header + f.read(name_length + data_length)
+
+
 def _read_and_decode_chunk_mp(args: tuple) -> tuple[int, np.ndarray]:
     """Module-level function for ProcessPoolExecutor (can't pickle methods).
 
@@ -124,10 +207,11 @@ def _read_and_decode_chunk_mp(args: tuple) -> tuple[int, np.ndarray]:
 
     dtype = np.dtype(dtype_str)
 
-    # Read chunk from file
+    # Read exactly one chunk. ``chunk_size`` now carries the cached chunkmap
+    # total length (16 + name + data) or None when unknown, in which case the
+    # helper reads the header first and then exactly the right range (I2).
     with open(file_path, "rb") as f:
-        f.seek(offset)
-        chunk_bytes = f.read(chunk_size)
+        chunk_bytes = _read_chunk_from_handle(f, offset, chunk_size)
 
     # Parse and decode using shared helper
     z_idx, frame = _parse_and_decode_chunk(
@@ -197,11 +281,10 @@ def _fetch_and_decode_chunk_mp(args: tuple) -> tuple[int, np.ndarray]:
 
     dtype = np.dtype(dtype_str)
 
-    # Fetch chunk via HTTP Range request (each process has own connection)
-    headers = {"Range": f"bytes={offset}-{offset + chunk_size - 1}"}
-    resp = requests.get(url, headers=headers, timeout=60)
-    resp.raise_for_status()
-    chunk_bytes = resp.content
+    # Fetch exactly one chunk through the fsspec-aware helper so that s3:// URLs
+    # are read via s3fs rather than a raw requests.get that cannot sign them
+    # (I1). ``chunk_size`` carries the cached chunkmap total or None (I2).
+    chunk_bytes = _fetch_chunk_remote(url, offset, chunk_size)
 
     # Parse and decode using shared helper
     z_idx, frame = _parse_and_decode_chunk(
@@ -345,10 +428,11 @@ def clear_nd2_metadata_cache(url: str | None = None) -> None:
         url: If provided, clear only cache for this URL. If None, clear all.
     """
     global _nd2_metadata_cache
-    if url is None:
-        _nd2_metadata_cache.clear()
-    elif url in _nd2_metadata_cache:
-        del _nd2_metadata_cache[url]
+    with _nd2_cache_lock:
+        if url is None:
+            _nd2_metadata_cache.clear()
+        elif url in _nd2_metadata_cache:
+            del _nd2_metadata_cache[url]
 
 
 if TYPE_CHECKING:
@@ -752,6 +836,12 @@ class RemoteND2Reader:
         # Time info
         self.time_interval_ms: float | None = None  # Interval between timepoints in ms
 
+        # Physical voxel sizes in micrometers (parsed during init, None if absent).
+        # Parsed here so callers don't reopen the file via get_nd2_metadata_remote().
+        self.voxel_size_x_um: float | None = None
+        self.voxel_size_y_um: float | None = None
+        self.voxel_size_z_um: float | None = None
+
         # Loop order for frame index calculation
         self._loop_order: list[str] = []  # e.g., ['Z', 'T'] or ['T', 'Z']
         self._loop_counts: dict[str, int] = {}
@@ -772,10 +862,11 @@ class RemoteND2Reader:
         import fsspec
         from nd2._parse._chunk_decode import get_chunkmap, get_version
 
-        # Check cache first
+        # Check cache first (read under lock — I8)
         # Cache is cleared by clear_file_caches() when switching files
-        if self.url in _nd2_metadata_cache:
-            cached = _nd2_metadata_cache[self.url]
+        with _nd2_cache_lock:
+            cached = _nd2_metadata_cache.get(self.url)
+        if cached is not None:
             # Load from cache
             self._chunkmap = cached["chunkmap"]
             self._version = cached["version"]
@@ -794,6 +885,9 @@ class RemoteND2Reader:
             self.scene_positions = cached["scene_positions"]
             self.estimated_well_ids = cached["estimated_well_ids"]
             self.time_interval_ms = cached["time_interval_ms"]
+            self.voxel_size_x_um = cached.get("voxel_size_x_um")
+            self.voxel_size_y_um = cached.get("voxel_size_y_um")
+            self.voxel_size_z_um = cached.get("voxel_size_z_um")
             self._loop_order = cached["loop_order"]
             self._loop_counts = cached["loop_counts"]
             self._channels_interleaved = cached.get("channels_interleaved", False)
@@ -849,8 +943,8 @@ class RemoteND2Reader:
         if self._channels_interleaved and self.num_channels > 1:
             self._verify_channel_mapping()
 
-        # Cache the metadata
-        _nd2_metadata_cache[self.url] = {
+        # Cache the metadata (write under lock — I8)
+        meta = {
             "chunkmap": self._chunkmap,
             "version": self._version,
             "width": self.width,
@@ -868,12 +962,23 @@ class RemoteND2Reader:
             "scene_positions": self.scene_positions,
             "estimated_well_ids": self.estimated_well_ids,
             "time_interval_ms": self.time_interval_ms,
+            "voxel_size_x_um": self.voxel_size_x_um,
+            "voxel_size_y_um": self.voxel_size_y_um,
+            "voxel_size_z_um": self.voxel_size_z_um,
             "loop_order": self._loop_order,
             "loop_counts": self._loop_counts,
             "channels_interleaved": self._channels_interleaved,
             "channel_to_component": self._channel_to_component,
             "channel_stats": self.channel_stats,
         }
+        with _nd2_cache_lock:
+            _nd2_metadata_cache[self.url] = meta
+
+        # Metadata is fully parsed and cached: close the parse-time file handle
+        # so it doesn't linger for the reader's lifetime (code-review finding
+        # I12). read_frame() lazily reopens via _ensure_file_open() when needed;
+        # read_zstack() uses direct byte-range reads and never needs it.
+        self.close()
 
         logger.info(
             f"RemoteND2Reader initialized: {self.num_timepoints}T x {self.num_scenes}S x "
@@ -931,6 +1036,12 @@ class RemoteND2Reader:
             try:
                 raw = decode_chunk(meta_data)
                 raw = raw.get("SLxPictureMetadata", raw)
+
+                # XY voxel size (µm). nd2 uses top-level dCalibration for both X and Y.
+                xy_calibration = raw.get("dCalibration")
+                if xy_calibration is not None and float(xy_calibration) > 0:
+                    self.voxel_size_x_um = float(xy_calibration)
+                    self.voxel_size_y_um = float(xy_calibration)
 
                 planes = raw.get("sPicturePlanes", {})
                 plane_list = planes.get("sPlaneNew", planes.get("sPlane", {}))
@@ -1060,6 +1171,16 @@ class RemoteND2Reader:
                         if self.num_z == 1 and count > 1:
                             self.num_z = count
                             logger.debug(f"Z-slices from ImageMetadataLV!: {count}")
+                        # Z voxel size (µm): prefer dZStep, else derive from dZLow/dZHigh.
+                        if self.voxel_size_z_um is None and isinstance(loop_pars, dict):
+                            z_step = loop_pars.get("dZStep")
+                            if z_step is not None and float(z_step) != 0:
+                                self.voxel_size_z_um = abs(float(z_step))
+                            else:
+                                z_low = loop_pars.get("dZLow", 0.0)
+                                z_high = loop_pars.get("dZHigh", 0.0)
+                                if count > 1 and z_high != z_low:
+                                    self.voxel_size_z_um = abs(float(z_high) - float(z_low)) / (count - 1)
                     # TimeLoop: eType=1,8(NE),9(Man), or string match
                     elif (
                         loop_type_str in ("1", "8", "9")
@@ -1347,23 +1468,15 @@ class RemoteND2Reader:
                 logger.debug(f"nd2 frame shape {nd2_frame.shape} doesn't match expected format")
                 return
 
-            # METHOD 2: Read using byte-range (raw component order)
-            # Use local file I/O or HTTP based on path type
-            single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
-            frame_bytes = single_channel_frame_bytes * self.component_count
-            chunk_size_estimate = 16 + 8192 + frame_bytes + 1024  # Header (16) + name (up to 8K) + data + padding
-
+            # METHOD 2: Read using byte-range (raw component order).
+            # Exact-length read via the cached chunkmap; fsspec-aware so s3://
+            # is read through s3fs rather than a raw requests.get (I1/I2).
+            known_total = self._chunk_total_bytes(chunk_key)
             if self._is_local:
-                # Read from local file
                 with open(self.url, "rb") as f:
-                    f.seek(offset)
-                    chunk_bytes = f.read(chunk_size_estimate)
+                    chunk_bytes = _read_chunk_from_handle(f, offset, known_total)
             else:
-                # Read via HTTP byte-range
-                headers = {"Range": f"bytes={offset}-{offset + chunk_size_estimate - 1}"}
-                resp = requests.get(self.url, headers=headers, timeout=60)
-                resp.raise_for_status()
-                chunk_bytes = resp.content
+                chunk_bytes = _fetch_chunk_remote(self.url, offset, known_total)
 
             if len(chunk_bytes) < 12:
                 logger.debug("Chunk too small for verification")
@@ -2089,6 +2202,21 @@ class RemoteND2Reader:
 
         return buffer[data_start:data_end], data_end
 
+    def _chunk_total_bytes(self, chunk_key: bytes) -> int | None:
+        """Exact on-disk length of a chunk (16-byte header + name + data).
+
+        Derived from the cached chunkmap ``(offset, size)`` entry, where
+        ``size`` is the chunk length excluding the 16-byte header. Returns
+        ``None`` when the chunkmap stores the unknown sentinel (negative size),
+        in which case callers read the header first to compute the exact
+        length. Using this exact length replaces the old over-reading
+        ``16 + 8192 + frame_bytes + 1024`` estimate (finding I2).
+        """
+        _, size = self._chunkmap[chunk_key]
+        if size is None or size < 0:
+            return None
+        return 16 + int(size)
+
     def read_zstack(
         self,
         t: int = 0,
@@ -2175,11 +2303,10 @@ class RemoteND2Reader:
             return result
 
         if not self._is_local:
-            # TODO: implement for remote files. For now, fall back.
-            result = {}
-            for c in channels:
-                result[c] = self.read_zstack(t, c, s, max_workers, crop=crop)
-            return result
+            # Remote interleaved data: fetch each frame once over the network and
+            # extract every requested channel, instead of re-fetching the same
+            # bytes per channel via read_zstack (code-review finding I3).
+            return self._read_zstack_remote_multichannel(t, channels, s, max_workers, crop=crop)
 
         return self._read_zstack_local_multichannel(t, channels, s, max_workers, crop=crop)
 
@@ -2251,35 +2378,35 @@ class RemoteND2Reader:
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
-            chunk_info.append((output_z_idx, file_z_idx, offset))
+            chunk_info.append((output_z_idx, file_z_idx, offset, self._chunk_total_bytes(chunk_key)))
 
         single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
-        frame_bytes = single_channel_frame_bytes * self.component_count
         data_size_mb = (len(chunk_info) * single_channel_frame_bytes * len(channels)) / (1024 * 1024)
-        chunk_size_estimate = 16 + 8192 + frame_bytes + 1024
-
         logger.info(
             f"Fetching T={t} [{','.join(ch_names)}] S={s}: {len(chunk_info)} Z-slices, "
             f"{data_size_mb:.1f} MB across {len(channels)} channels with {max_workers} threads "
             f"(single-pass interleaved read, {len(channels)}x I/O savings)"
         )
 
-        # Thread-local file handles
+        # Thread-local file handles (tracked so they can be closed — I11)
         thread_local = threading.local()
+        open_handles: list[Any] = []
+        open_handles_lock = threading.Lock()
         raw_bytes_total = [0]
 
         def get_file_handle():
             if not hasattr(thread_local, "file"):
                 thread_local.file = open(self.url, "rb")
+                with open_handles_lock:
+                    open_handles.append(thread_local.file)
             return thread_local.file
 
         def read_and_decode_chunk_multi(z_info: tuple[int, int, int]) -> tuple[int, dict[int, np.ndarray]]:
             """Read single frame and extract all requested channels."""
-            output_z_idx, file_z_idx, offset = z_info
+            output_z_idx, file_z_idx, offset, known_total = z_info
             f = get_file_handle()
 
-            f.seek(offset)
-            chunk_bytes = f.read(chunk_size_estimate)
+            chunk_bytes = _read_chunk_from_handle(f, offset, known_total)
             raw_bytes_total[0] += len(chunk_bytes)
 
             if len(chunk_bytes) < 16:
@@ -2312,9 +2439,159 @@ class RemoteND2Reader:
         for c in channels:
             outputs[c] = np.empty((output_z_size, output_y_size, output_x_size), dtype=self.dtype)
 
-        # Parallel read all Z-slices
+        # Parallel read all Z-slices; close thread-local handles after the
+        # executor shuts down so worker FDs don't leak (I11).
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {executor.submit(read_and_decode_chunk_multi, zi): zi[0] for zi in chunk_info}
+
+                for future in concurrent.futures.as_completed(futures):
+                    z_idx, channel_frames = future.result()
+                    for c, frame in channel_frames.items():
+                        outputs[c][z_idx] = frame
+        finally:
+            for fh in open_handles:
+                try:
+                    fh.close()
+                except Exception:
+                    pass
+
+        elapsed = time.time() - start_time
+        raw_bytes_mb = raw_bytes_total[0] / (1024 * 1024)
+        throughput_mbps = (data_size_mb * 8) / elapsed if elapsed > 0 else 0
+        raw_throughput_mbps = (raw_bytes_mb * 8) / elapsed if elapsed > 0 else 0
+
+        logger.info(
+            f"Z-stack multichannel read complete (local): T={t} [{','.join(ch_names)}] S={s}, "
+            f"{data_size_mb:.1f} MB extracted ({raw_bytes_mb:.1f} MB raw) in {elapsed:.1f}s "
+            f"({throughput_mbps:.0f} Mbit/s effective, {raw_throughput_mbps:.0f} Mbit/s raw), "
+            f"{len(channels)}x I/O savings vs separate reads"
+        )
+
+        return outputs
+
+    def _read_zstack_remote_multichannel(
+        self,
+        t: int,
+        channels: list[int],
+        s: int,
+        max_workers: int,
+        crop: tuple[int, int, int, int, int, int] | None = None,
+    ) -> dict[int, np.ndarray]:
+        """Read a remote Z-stack extracting multiple channels per frame fetch.
+
+        Mirrors :meth:`_read_zstack_local_multichannel` for remote URLs: each
+        interleaved frame is fetched exactly once via the fsspec-aware byte-range
+        helper (so ``s3://`` works — I1) using the cached chunk length (I2), then
+        every requested channel is extracted from that single download. This
+        replaces the previous per-channel ``read_zstack`` fallback that fetched
+        the same bytes N times (code-review finding I3).
+        """
+        import concurrent.futures
+        import time
+
+        start_time = time.time()
+
+        # Parse crop parameters
+        if crop is not None:
+            z_min, z_max, y_min, y_max, x_min, x_max = crop
+            z_min = max(0, z_min)
+            z_max = min(self.num_z, z_max)
+            y_min = max(0, y_min)
+            y_max = min(self.height, y_max)
+            x_min = max(0, x_min)
+            x_max = min(self.width, x_max)
+            z_range = range(z_min, z_max)
+            output_z_size = z_max - z_min
+            output_y_size = y_max - y_min
+            output_x_size = x_max - x_min
+            crop_info = f", CROP Z[{z_min}:{z_max}] Y[{y_min}:{y_max}] X[{x_min}:{x_max}]"
+        else:
+            z_range = range(self.num_z)
+            z_min, z_max = 0, self.num_z
+            y_min, y_max = 0, self.height
+            x_min, x_max = 0, self.width
+            output_z_size = self.num_z
+            output_y_size = self.height
+            output_x_size = self.width
+            crop_info = ""
+
+        # Resolve component indices for each channel
+        comp_indices = {}
+        ch_names = []
+        for c in channels:
+            if self._channel_to_component and c < len(self._channel_to_component):
+                comp_indices[c] = self._channel_to_component[c]
+            else:
+                comp_indices[c] = c
+            ch_name = self.channels[c] if c < len(self.channels) else f"Ch{c}"
+            ch_names.append(f"C{c}({ch_name})")
+
+        logger.info(
+            f"read_zstack_multichannel (remote): T={t}, channels=[{','.join(ch_names)}], S={s} "
+            f"(file has {self.num_timepoints}T x {self.num_channels}C x {self.num_z}Z){crop_info}"
+        )
+
+        # Frames are shared across channels for interleaved data; use c=0.
+        chunk_info: list[tuple[int, int, int, int | None]] = []
+        for output_z_idx, file_z_idx in enumerate(z_range):
+            frame_idx = self._get_frame_index(t, 0, file_z_idx, s)
+            chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
+            if chunk_key not in self._chunkmap:
+                raise KeyError(f"Frame not found: t={t}, z={file_z_idx}, s={s}")
+            offset, _ = self._chunkmap[chunk_key]
+            chunk_info.append((output_z_idx, file_z_idx, offset, self._chunk_total_bytes(chunk_key)))
+
+        single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
+        data_size_mb = (len(chunk_info) * single_channel_frame_bytes * len(channels)) / (1024 * 1024)
+        logger.info(
+            f"Fetching T={t} [{','.join(ch_names)}] S={s}: {len(chunk_info)} Z-slices, "
+            f"{data_size_mb:.1f} MB across {len(channels)} channels with {max_workers} connections "
+            f"(single-pass interleaved read, {len(channels)}x I/O savings)"
+        )
+
+        raw_bytes_total = [0]
+
+        def fetch_and_decode_chunk_multi(
+            z_info: tuple[int, int, int, int | None],
+        ) -> tuple[int, dict[int, np.ndarray]]:
+            """Fetch one frame over the network and extract all channels."""
+            output_z_idx, file_z_idx, offset, known_total = z_info
+
+            # Single fsspec-aware fetch of the exact chunk length (I1/I2).
+            chunk_bytes = _fetch_chunk_remote(self.url, offset, known_total)
+            raw_bytes_total[0] += len(chunk_bytes)
+
+            if len(chunk_bytes) < 16:
+                raise ValueError(f"Chunk too small: {len(chunk_bytes)} bytes")
+
+            signature = struct.unpack("<I", chunk_bytes[0:4])[0]
+            if signature != 0x0ABECEDA:
+                raise ValueError(f"Invalid ND2 signature at Z={file_z_idx}: {hex(signature)}")
+
+            name_length = struct.unpack("<I", chunk_bytes[4:8])[0]
+            data_length = struct.unpack("<Q", chunk_bytes[8:16])[0]
+            data_start = 16 + name_length
+            raw_bytes = chunk_bytes[data_start : data_start + data_length]
+
+            frame = self._decode_frame(raw_bytes)
+
+            channel_frames = {}
+            for c in channels:
+                comp_idx = comp_indices[c]
+                ch_frame = frame[:, :, comp_idx].copy()
+                if crop is not None:
+                    ch_frame = ch_frame[y_min:y_max, x_min:x_max].copy()
+                channel_frames[c] = ch_frame
+
+            return (output_z_idx, channel_frames)
+
+        outputs: dict[int, np.ndarray] = {}
+        for c in channels:
+            outputs[c] = np.empty((output_z_size, output_y_size, output_x_size), dtype=self.dtype)
+
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = {executor.submit(read_and_decode_chunk_multi, zi): zi[0] for zi in chunk_info}
+            futures = {executor.submit(fetch_and_decode_chunk_multi, zi): zi[0] for zi in chunk_info}
 
             for future in concurrent.futures.as_completed(futures):
                 z_idx, channel_frames = future.result()
@@ -2327,7 +2604,7 @@ class RemoteND2Reader:
         raw_throughput_mbps = (raw_bytes_mb * 8) / elapsed if elapsed > 0 else 0
 
         logger.info(
-            f"Z-stack multichannel read complete (local): T={t} [{','.join(ch_names)}] S={s}, "
+            f"Z-stack multichannel read complete (remote): T={t} [{','.join(ch_names)}] S={s}, "
             f"{data_size_mb:.1f} MB extracted ({raw_bytes_mb:.1f} MB raw) in {elapsed:.1f}s "
             f"({throughput_mbps:.0f} Mbit/s effective, {raw_throughput_mbps:.0f} Mbit/s raw), "
             f"{len(channels)}x I/O savings vs separate reads"
@@ -2389,17 +2666,11 @@ class RemoteND2Reader:
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
-            chunk_info.append((output_z_idx, file_z_idx, offset))
+            chunk_info.append((output_z_idx, file_z_idx, offset, self._chunk_total_bytes(chunk_key)))
 
         # Calculate expected data size (for the slices we're actually fetching)
         single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
-        if self._channels_interleaved:
-            frame_bytes = single_channel_frame_bytes * self.component_count
-        else:
-            frame_bytes = single_channel_frame_bytes
         data_size_mb = (len(chunk_info) * single_channel_frame_bytes) / (1024 * 1024)
-        chunk_size_estimate = 16 + 8192 + frame_bytes + 1024
-
         channel_mode = "interleaved" if self._channels_interleaved else "separate_frames"
         if self._channels_interleaved and self._channel_to_component and c < len(self._channel_to_component):
             comp_idx = self._channel_to_component[c]
@@ -2413,24 +2684,27 @@ class RemoteND2Reader:
             f"(channel_mode={channel_mode}{comp_info})"
         )
 
-        # Thread-local file handles for parallel reads
+        # Thread-local file handles for parallel reads (tracked for close — I11)
         thread_local = threading.local()
+        open_handles: list[Any] = []
+        open_handles_lock = threading.Lock()
         raw_bytes_total = [0]  # Use list to allow modification in nested function
 
         def get_file_handle():
             """Get thread-local file handle."""
             if not hasattr(thread_local, "file"):
                 thread_local.file = open(self.url, "rb")
+                with open_handles_lock:
+                    open_handles.append(thread_local.file)
             return thread_local.file
 
         def read_and_decode_chunk(z_info: tuple[int, int, int]) -> tuple[int, np.ndarray]:
             """Read single chunk from local file and decode."""
-            output_z_idx, file_z_idx, offset = z_info
+            output_z_idx, file_z_idx, offset, known_total = z_info
             f = get_file_handle()
 
             # Seek and read chunk
-            f.seek(offset)
-            chunk_bytes = f.read(chunk_size_estimate)
+            chunk_bytes = _read_chunk_from_handle(f, offset, known_total)
             raw_bytes_total[0] += len(chunk_bytes)
 
             # Parse ND2 chunk header
@@ -2468,13 +2742,21 @@ class RemoteND2Reader:
         # Pre-allocate output array with cropped dimensions
         output = np.empty((output_z_size, output_y_size, output_x_size), dtype=self.dtype)
 
-        # Parallel read all Z-slices
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
-            futures = {executor.submit(read_and_decode_chunk, zi): zi[0] for zi in chunk_info}
+        # Parallel read all Z-slices; close thread-local handles after the
+        # executor shuts down so worker FDs don't leak (I11).
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as executor:
+                futures = {executor.submit(read_and_decode_chunk, zi): zi[0] for zi in chunk_info}
 
-            for future in concurrent.futures.as_completed(futures):
-                z_idx, frame = future.result()
-                output[z_idx] = frame
+                for future in concurrent.futures.as_completed(futures):
+                    z_idx, frame = future.result()
+                    output[z_idx] = frame
+        finally:
+            for fh in open_handles:
+                try:
+                    fh.close()
+                except Exception:
+                    pass
 
         elapsed = time.time() - start_time
         raw_bytes_mb = raw_bytes_total[0] / (1024 * 1024)
@@ -2548,17 +2830,11 @@ class RemoteND2Reader:
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
-            chunk_info.append((output_z_idx, file_z_idx, offset))
+            chunk_info.append((output_z_idx, file_z_idx, offset, self._chunk_total_bytes(chunk_key)))
 
         # Calculate sizes
         single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
-        if self._channels_interleaved:
-            frame_bytes = single_channel_frame_bytes * self.component_count
-        else:
-            frame_bytes = single_channel_frame_bytes
         data_size_mb = (len(chunk_info) * single_channel_frame_bytes) / (1024 * 1024)
-        chunk_size_estimate = 16 + 8192 + frame_bytes + 1024
-
         logger.info(
             f"Fetching T={t} C={c} S={s}: {len(chunk_info)} Z-slices (of {self.num_z}), "
             f"{data_size_mb:.1f} MB with {max_workers} parallel PROCESSES"
@@ -2570,7 +2846,7 @@ class RemoteND2Reader:
                 output_z_idx,
                 self.url,
                 offset,
-                chunk_size_estimate,
+                known_total,
                 self.height,
                 self.width,
                 str(self.dtype),
@@ -2580,7 +2856,7 @@ class RemoteND2Reader:
                 c,
                 crop_yx,
             )
-            for output_z_idx, file_z_idx, offset in chunk_info
+            for output_z_idx, file_z_idx, offset, known_total in chunk_info
         ]
 
         # Pre-allocate output with cropped dimensions
@@ -2661,17 +2937,11 @@ class RemoteND2Reader:
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
-            chunk_info.append((output_z_idx, file_z_idx, offset))
+            chunk_info.append((output_z_idx, file_z_idx, offset, self._chunk_total_bytes(chunk_key)))
 
         # Calculate sizes
         single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
-        if self._channels_interleaved:
-            frame_bytes = single_channel_frame_bytes * self.component_count
-        else:
-            frame_bytes = single_channel_frame_bytes
         data_size_mb = (len(chunk_info) * single_channel_frame_bytes) / (1024 * 1024)
-        chunk_size_estimate = 16 + 8192 + frame_bytes + 1024
-
         logger.info(
             f"Fetching T={t} C={c} S={s}: {len(chunk_info)} Z-slices (of {self.num_z}), "
             f"{data_size_mb:.1f} MB with {max_workers} parallel PROCESSES (remote)"
@@ -2684,7 +2954,7 @@ class RemoteND2Reader:
                 output_z_idx,
                 self.url,
                 offset,
-                chunk_size_estimate,
+                known_total,
                 self.height,
                 self.width,
                 str(self.dtype),
@@ -2694,7 +2964,7 @@ class RemoteND2Reader:
                 c,
                 crop_yx,
             )
-            for output_z_idx, file_z_idx, offset in chunk_info
+            for output_z_idx, file_z_idx, offset, known_total in chunk_info
         ]
 
         # Pre-allocate output with cropped dimensions
@@ -2753,24 +3023,19 @@ class RemoteND2Reader:
         )
         logger.info(f"Pipeline config: {io_workers} I/O threads -> queue -> {decode_workers} decode processes")
 
-        # Get all chunk offsets
-        chunk_info: list[tuple[int, int]] = []
+        # Get all chunk offsets (with exact chunk lengths from the chunkmap)
+        chunk_info: list[tuple[int, int, int | None]] = []
         for z in range(self.num_z):
             frame_idx = self._get_frame_index(t, c, z, s)
             chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={z}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
-            chunk_info.append((z, offset))
+            chunk_info.append((z, offset, self._chunk_total_bytes(chunk_key)))
 
         # Calculate sizes
         single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
-        if self._channels_interleaved:
-            frame_bytes = single_channel_frame_bytes * self.component_count
-        else:
-            frame_bytes = single_channel_frame_bytes
         data_size_mb = (self.num_z * single_channel_frame_bytes) / (1024 * 1024)
-        chunk_size_estimate = 16 + 8192 + frame_bytes + 1024
 
         # Queue to buffer raw bytes between I/O and decode stages
         # Size limit prevents memory bloat if I/O is faster than decode
@@ -2780,36 +3045,35 @@ class RemoteND2Reader:
         raw_bytes_total = [0]
 
         # I/O function (runs in threads)
+        open_handles: list[Any] = []
+        open_handles_lock = threading.Lock()
         if self._is_local:
-            # Local file I/O
+            # Local file I/O (handles tracked for close — I11)
             thread_local = threading.local()
 
             def get_file():
                 if not hasattr(thread_local, "f"):
                     thread_local.f = open(self.url, "rb")
+                    with open_handles_lock:
+                        open_handles.append(thread_local.f)
                 return thread_local.f
 
-            def fetch_chunk(z_offset: tuple[int, int]) -> None:
-                z_idx, offset = z_offset
+            def fetch_chunk(z_offset: tuple[int, int, int | None]) -> None:
+                z_idx, offset, known_total = z_offset
                 try:
                     f = get_file()
-                    f.seek(offset)
-                    chunk_bytes = f.read(chunk_size_estimate)
+                    chunk_bytes = _read_chunk_from_handle(f, offset, known_total)
                     raw_bytes_total[0] += len(chunk_bytes)
                     raw_queue.put((z_idx, chunk_bytes))
                 except Exception as e:
                     io_errors.append(e)
         else:
-            # Remote HTTP I/O - use shared session pool (64 connections for 2 concurrent Z-stacks)
-            session = _get_http_session(self.url, max_connections=64)
 
-            def fetch_chunk(z_offset: tuple[int, int]) -> None:
-                z_idx, offset = z_offset
+            def fetch_chunk(z_offset: tuple[int, int, int | None]) -> None:
+                z_idx, offset, known_total = z_offset
                 try:
-                    headers = {"Range": f"bytes={offset}-{offset + chunk_size_estimate - 1}"}
-                    resp = session.get(self.url, headers=headers, timeout=60)
-                    resp.raise_for_status()
-                    chunk_bytes = resp.content
+                    # fsspec-aware exact-length read: s3:// works (I1), no over-read (I2).
+                    chunk_bytes = _fetch_chunk_remote(self.url, offset, known_total)
                     raw_bytes_total[0] += len(chunk_bytes)
                     raw_queue.put((z_idx, chunk_bytes))
                 except Exception as e:
@@ -2831,9 +3095,17 @@ class RemoteND2Reader:
 
         def io_producer():
             """Thread that runs I/O pool and signals when done."""
-            with ThreadPoolExecutor(max_workers=io_workers) as io_executor:
-                list(io_executor.map(fetch_chunk, chunk_info))
-            io_done.set()
+            try:
+                with ThreadPoolExecutor(max_workers=io_workers) as io_executor:
+                    list(io_executor.map(fetch_chunk, chunk_info))
+            finally:
+                # Close thread-local handles after executor shutdown (I11).
+                for fh in open_handles:
+                    try:
+                        fh.close()
+                    except Exception:
+                        pass
+                io_done.set()
 
         def decode_consumer():
             """Process that decodes raw bytes from queue."""
@@ -2965,18 +3237,11 @@ class RemoteND2Reader:
             if chunk_key not in self._chunkmap:
                 raise KeyError(f"Frame not found: t={t}, c={c}, z={file_z_idx}, s={s}")
             offset, _ = self._chunkmap[chunk_key]
-            chunk_info.append((output_z_idx, file_z_idx, offset))
+            chunk_info.append((output_z_idx, file_z_idx, offset, self._chunk_total_bytes(chunk_key)))
 
         # Calculate expected data size based on channel storage mode
         single_channel_frame_bytes = self.height * self.width * self.dtype.itemsize
-        if self._channels_interleaved:
-            # All channels in each frame - must fetch full frame, extract channel
-            frame_bytes = single_channel_frame_bytes * self.component_count
-        else:
-            # Each channel has its own frame - fetch only single channel data
-            frame_bytes = single_channel_frame_bytes
         data_size_mb = (len(chunk_info) * single_channel_frame_bytes) / (1024 * 1024)
-        chunk_size_estimate = 16 + 8192 + frame_bytes + 1024  # Header (16) + name (up to 8K) + data + padding
 
         channel_mode = "interleaved" if self._channels_interleaved else "separate_frames"
         # Log component mapping for debugging
@@ -2992,22 +3257,16 @@ class RemoteND2Reader:
             f"(channel_mode={channel_mode}, component_count={self.component_count}{comp_info})"
         )
 
-        # Use shared session pool to prevent connection proliferation
-        # Creating new sessions for each read causes TCP socket exhaustion over time
-        # 64 connections supports 2 concurrent Z-stack reads (e.g., 2 channels in parallel)
-        session = _get_http_session(self.url, max_connections=64)
-
         raw_bytes_total = [0]  # Track compressed bytes downloaded
 
-        def fetch_and_decode_chunk(z_info: tuple[int, int, int]) -> tuple[int, np.ndarray]:
-            """Fetch single chunk via HTTP byte-range and decode."""
-            output_z_idx, file_z_idx, offset = z_info
+        def fetch_and_decode_chunk(z_info: tuple[int, int, int, int | None]) -> tuple[int, np.ndarray]:
+            """Fetch single chunk via fsspec-aware byte-range read and decode."""
+            output_z_idx, file_z_idx, offset, known_total = z_info
 
-            # Fetch chunk bytes via HTTP Range request
-            headers = {"Range": f"bytes={offset}-{offset + chunk_size_estimate - 1}"}
-            resp = session.get(self.url, headers=headers, timeout=60)
-            resp.raise_for_status()
-            chunk_bytes = resp.content
+            # Fetch exactly one chunk. _fetch_chunk_remote routes s3:// through
+            # s3fs (I1) and reads the exact chunk length from the cached
+            # chunkmap (or a header probe) rather than an over-read estimate (I2).
+            chunk_bytes = _fetch_chunk_remote(self.url, offset, known_total)
             raw_bytes_total[0] += len(chunk_bytes)
 
             # Parse ND2 chunk header:

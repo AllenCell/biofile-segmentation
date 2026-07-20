@@ -52,9 +52,81 @@ def _compute_overlap_stats_gpu(ground_truth: "cp.ndarray", test: "cp.ndarray") -
     return precision, recall, f_factor
 
 
+def _rand_scores_from_labels(gt_flat, test_flat, xp) -> tuple[float, float]:
+    """
+    Standard contingency-table Rand Index and Adjusted Rand Index.
+
+    Backend-agnostic: ``xp`` is the array module (``numpy`` or ``cupy``) so the
+    exact same numerics run on CPU (tested directly) and GPU (parity by
+    construction). Uses the standard pair-counting definition matching
+    ``sklearn.metrics.rand_score`` / ``adjusted_rand_score``:
+
+        a       = sum_ij C(n_ij, 2)        (pairs grouped together in both)
+        sum_a   = sum_i  C(a_i, 2)         (pairs together in ground truth)
+        sum_b   = sum_j  C(b_j, 2)         (pairs together in test)
+        RI      = (total_pairs + 2a - sum_a - sum_b) / total_pairs
+        ARI     = (a - sum_a*sum_b/total_pairs)
+                  / (0.5*(sum_a+sum_b) - sum_a*sum_b/total_pairs)
+
+    Parameters
+    ----------
+    gt_flat, test_flat : array-like (1-D)
+        Cluster labels for the pixel set under comparison (same length).
+    xp : module
+        Array backend (numpy or cupy).
+
+    Returns
+    -------
+    tuple
+        (rand_index, adjusted_rand_index)
+    """
+    n = int(gt_flat.shape[0])
+    if n < 2:
+        return 1.0, 1.0
+
+    # Compact label encodings and a single combined key per pixel.
+    _, gt_idx = xp.unique(gt_flat, return_inverse=True)
+    _, test_idx = xp.unique(test_flat, return_inverse=True)
+    gt_idx = gt_idx.astype(xp.int64).ravel()
+    test_idx = test_idx.astype(xp.int64).ravel()
+    n_test = int(test_idx.max()) + 1
+
+    cell_counts = xp.bincount(gt_idx * n_test + test_idx).astype(xp.float64)
+    a_i = xp.bincount(gt_idx).astype(xp.float64)
+    b_j = xp.bincount(test_idx).astype(xp.float64)
+
+    def _comb2(x):
+        return x * (x - 1.0) / 2.0
+
+    sum_comb = float(_comb2(cell_counts).sum())
+    sum_a = float(_comb2(a_i).sum())
+    sum_b = float(_comb2(b_j).sum())
+    total_pairs = n * (n - 1) / 2.0
+
+    rand_index = (total_pairs + 2.0 * sum_comb - sum_a - sum_b) / total_pairs
+
+    expected = sum_a * sum_b / total_pairs
+    max_index = 0.5 * (sum_a + sum_b)
+    denom = max_index - expected
+    if denom == 0.0:
+        # Degenerate clusterings (e.g. a single cluster); ARI is 1 when the
+        # observed agreement equals the expected, else 0.
+        adjusted_rand = 1.0 if sum_comb == expected else 0.0
+    else:
+        adjusted_rand = (sum_comb - expected) / denom
+
+    return float(rand_index), float(adjusted_rand)
+
+
 def _compute_rand_index_gpu(ground_truth: "cp.ndarray", test: "cp.ndarray") -> tuple[float, float]:
     """
-    Compute Rand Index and Adjusted Rand Index on GPU.
+    Compute the standard Rand Index and Adjusted Rand Index on GPU.
+
+    F21: the previous implementation randomly subsampled to 10k pixels (making
+    the result non-deterministic), used a Python per-pixel loop to build the
+    contingency table, and applied a non-standard Rand formula. This now uses
+    the full pixel set and the standard pair-counting definition via the shared
+    :func:`_rand_scores_from_labels` helper (validated against sklearn on CPU).
 
     Parameters
     ----------
@@ -68,65 +140,12 @@ def _compute_rand_index_gpu(ground_truth: "cp.ndarray", test: "cp.ndarray") -> t
     tuple
         (rand_index, adjusted_rand_index)
     """
-    # Get all foreground pixels
+    # Compare over the union of foreground pixels (preserves prior pixel set).
     fg_mask = (ground_truth > 0) | (test > 0)
-    n_pixels = int(cp.sum(fg_mask))
-
-    if n_pixels < 2:
+    if int(cp.sum(fg_mask)) < 2:
         return 1.0, 1.0
 
-    gt_flat = ground_truth[fg_mask]
-    test_flat = test[fg_mask]
-
-    # Count pairs
-    # Same cluster in both = a
-    # Different cluster in both = d
-    # Same in gt, different in test = b
-    # Different in gt, same in test = c
-
-    # For efficiency, we'll use a sampling approach for large images
-    max_samples = 10000
-    if n_pixels > max_samples:
-        # Random sampling
-        indices = cp.random.choice(n_pixels, max_samples, replace=False)
-        gt_sample = gt_flat[indices]
-        test_sample = test_flat[indices]
-    else:
-        gt_sample = gt_flat
-        test_sample = test_flat
-
-    n = len(gt_sample)
-
-    # Compute contingency table efficiently
-    gt_unique, gt_inverse = cp.unique(gt_sample, return_inverse=True)
-    test_unique, test_inverse = cp.unique(test_sample, return_inverse=True)
-
-    # Build contingency matrix
-    contingency = cp.zeros((len(gt_unique), len(test_unique)), dtype=cp.int64)
-    for i in range(n):
-        contingency[gt_inverse[i], test_inverse[i]] += 1
-
-    # Compute sums
-    a = cp.sum(contingency**2)
-    sum_gt = cp.sum(contingency.sum(axis=1) ** 2)
-    sum_test = cp.sum(contingency.sum(axis=0) ** 2)
-
-    n_pairs = n * (n - 1) / 2
-
-    # Rand index
-    rand_index = float((a - n) / 2 + (n_pairs - sum_gt / 2 - sum_test / 2 + a / 2)) / n_pairs
-
-    # Adjusted Rand Index
-    expected = float(sum_gt * sum_test) / (4 * n_pairs**2) if n_pairs > 0 else 0
-    max_index = float(sum_gt + sum_test) / (4 * n_pairs) if n_pairs > 0 else 0
-    observed = float(a - n) / (2 * n_pairs) if n_pairs > 0 else 0
-
-    if max_index - expected != 0:
-        adjusted_rand = (observed - expected) / (max_index - expected)
-    else:
-        adjusted_rand = 0.0
-
-    return rand_index, adjusted_rand
+    return _rand_scores_from_labels(ground_truth[fg_mask], test[fg_mask], cp)
 
 
 def _compute_emd_approximation_gpu(source: "cp.ndarray", destination: "cp.ndarray", n_points: int = 50) -> float:

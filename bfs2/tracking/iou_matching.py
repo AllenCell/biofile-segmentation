@@ -161,6 +161,93 @@ def compute_intersection_counts_cpu(
         return None
 
 
+def compute_intersection_counts_sparse_gpu(
+    prev_mask: np.ndarray, curr_mask: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """Compute sparse intersection counts between two labeled masks on GPU.
+
+    T17: the dense :func:`compute_intersection_counts_gpu` allocates a flat array
+    of length ``(max_prev + 1) * (max_curr + 1)`` — sized by the label-ID space,
+    not the number of objects — which blows up when label IDs are large/sparse.
+    This variant returns only the non-zero overlap triplet
+    ``(prev_labels, curr_labels, counts)`` using ``unique(..., return_counts=True)``
+    on the encoded pairs, so memory scales with the number of overlapping pairs.
+
+    The returned entries (and their order: ascending by encoded ``pid * base + cid``,
+    i.e. lexicographic ``(pid, cid)``) are identical to the non-zero entries that
+    ``np.nonzero`` would recover from the dense matrix, so downstream costs match
+    bit-for-bit.
+
+    Returns
+    -------
+    Optional[tuple]
+        ``(prev_labels, curr_labels, counts)`` host arrays, or ``None`` if GPU is
+        unavailable, an error occurs, or there are no overlapping foreground voxels.
+    """
+    if not USE_GPU:
+        return None
+
+    try:
+        prev_gpu = cp.asarray(prev_mask, dtype=cp.int32)
+        curr_gpu = cp.asarray(curr_mask, dtype=cp.int32)
+        prev_flat = prev_gpu.ravel()
+        curr_flat = curr_gpu.ravel()
+
+        valid = (prev_flat > 0) & (curr_flat > 0)
+        if not bool(valid.any()):
+            return None
+
+        pid = prev_flat[valid].astype(cp.int64)
+        cid = curr_flat[valid].astype(cp.int64)
+
+        max_curr_label = int(curr_gpu.max())
+        base = int(max_curr_label + 1)
+        pairs = pid * base + cid
+
+        unique_pairs, counts = cp.unique(pairs, return_counts=True)
+        p_labels = cp.asnumpy(unique_pairs // base)
+        c_labels = cp.asnumpy(unique_pairs % base)
+        counts_np = cp.asnumpy(counts)
+        return p_labels, c_labels, counts_np
+
+    except Exception as e:
+        logger.debug(f"GPU sparse intersection count failed: {e}")
+        return None
+
+
+def compute_intersection_counts_sparse_cpu(
+    prev_mask: np.ndarray, curr_mask: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+    """CPU fallback for :func:`compute_intersection_counts_sparse_gpu` (T17).
+
+    Returns the same ``(prev_labels, curr_labels, counts)`` sparse triplet using
+    NumPy ``unique`` so memory scales with overlapping pairs rather than the
+    label-ID space.
+    """
+    try:
+        prev_flat = prev_mask.ravel().astype(np.int32, copy=False)
+        curr_flat = curr_mask.ravel().astype(np.int32, copy=False)
+
+        valid = (prev_flat > 0) & (curr_flat > 0)
+        if not np.any(valid):
+            return None
+
+        pid = prev_flat[valid].astype(np.int64)
+        cid = curr_flat[valid].astype(np.int64)
+
+        base = int(curr_mask.max()) + 1
+        pairs = pid * base + cid
+
+        unique_pairs, counts = np.unique(pairs, return_counts=True)
+        p_labels = unique_pairs // base
+        c_labels = unique_pairs % base
+        return p_labels, c_labels, counts
+
+    except Exception as e:
+        logger.debug(f"CPU sparse intersection count failed: {e}")
+        return None
+
+
 def compute_areas_gpu(mask: np.ndarray) -> np.ndarray:
     """Compute per-label areas (voxel counts) on GPU.
 
@@ -349,7 +436,14 @@ def gpu_overlap_hungarian(
             cent_prev_s[:, 0] *= z_scale
             cent_curr_s = cent_curr.copy()
             cent_curr_s[:, 0] *= z_scale
-            dist_all = cp.sqrt(((cent_prev_s[:, None, :] - cent_curr_s[None, :, :]) ** 2).sum(axis=2))
+            # T11: accumulate squared distance per axis instead of materializing
+            # the (n_prev, n_curr, 3) broadcast intermediate. Per-element squares,
+            # z+y+x summation order, and float32 dtype are unchanged -> identical
+            # dist_all, ~3x lower peak memory for the temporary.
+            dz = cent_prev_s[:, 0][:, None] - cent_curr_s[:, 0][None, :]
+            dy = cent_prev_s[:, 1][:, None] - cent_curr_s[:, 1][None, :]
+            dx = cent_prev_s[:, 2][:, None] - cent_curr_s[:, 2][None, :]
+            dist_all = cp.sqrt(dz**2 + dy**2 + dx**2)
 
             needs_fallback = cost_gpu >= dummy_cost - 1e-6
             within_range = dist_all < search_radius

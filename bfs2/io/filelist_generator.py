@@ -173,6 +173,24 @@ def _coerce_crop_coords(row: dict[str, Any]) -> tuple[int, int, int, int, int, i
     return (coords[0], coords[1], coords[2], coords[3], coords[4], coords[5])
 
 
+def _close_scene_loader_cache(cache: dict[str, Any]) -> None:
+    """Close any readers/handles cached by :func:`_load_zstack_for_scene` (I14)."""
+    reader = cache.pop("nd2_reader", None)
+    if reader is not None:
+        try:
+            reader.close()
+        except Exception:  # noqa: BLE001
+            pass
+    cache.pop("czi_file", None)
+    handle = cache.pop("czi_handle", None)
+    if handle is not None:
+        try:
+            handle.close()
+        except Exception:  # noqa: BLE001
+            pass
+    cache.pop("tiff_df", None)
+
+
 def _load_zstack_for_scene(
     file_path: str,
     scene_idx: int,
@@ -180,6 +198,7 @@ def _load_zstack_for_scene(
     timepoint: int,
     channel: int,
     tiff_layout: Any = None,
+    cache: dict[str, Any] | None = None,
 ) -> np.ndarray | None:
     """Load a 3D Z-stack (Z, Y, X) for crop computation. Returns ``None`` on error.
 
@@ -188,23 +207,34 @@ def _load_zstack_for_scene(
       * ``.czi``  → ``aicspylibczi.CziFile`` (handles non-zero S/T/C offsets)
       * folder of TIFs → ``tiff_folder.load_zstack_from_tiff_folder``
       * other files → ``bioio.BioImage`` with ``get_image_dask_data("ZYX", T=, C=)``
+
+    When ``cache`` is provided (one dict per input file), the reader / folder
+    scan is created once and reused for every scene of that file instead of
+    being rebuilt per scene, and the CZI file handle is closed when the caller
+    invokes :func:`_close_scene_loader_cache` (code-review findings I14/I20).
     """
     from bfs2.io.remote_file_utils import get_file_extension
 
     # TIFF folder branch first — no bioio import required.
     if Path(file_path).is_dir():
-        from bfs2.io.tiff_folder import TiffFolderLayout, load_zstack_from_tiff_folder
+        from bfs2.io.tiff_folder import TiffFolderLayout, load_zstack_from_tiff_folder, scan_tiff_folder
 
         layout = tiff_layout if tiff_layout is not None else TiffFolderLayout()
         # filelist uses 1-based timepoints; TIF filenames typically encode the
         # same convention, so pass through unchanged.
         try:
+            df = cache.get("tiff_df") if cache is not None else None
+            if df is None and cache is not None:
+                # Scan the folder once per file and reuse for every scene (I20).
+                df = scan_tiff_folder(Path(file_path), layout)
+                cache["tiff_df"] = df
             return load_zstack_from_tiff_folder(
                 Path(file_path),
                 scene_idx=scene_idx,
                 t=timepoint,
                 c=channel,
                 layout=layout,
+                df=df,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("TIFF-folder z-stack load failed (%s scene %d): %s", file_path, scene_idx, exc)
@@ -216,6 +246,14 @@ def _load_zstack_for_scene(
         try:
             from bfs2.io.remote_file_utils import RemoteND2Reader
 
+            if cache is not None:
+                # One reader per file, reused across scenes; closed by
+                # _close_scene_loader_cache (I14).
+                reader = cache.get("nd2_reader")
+                if reader is None:
+                    reader = RemoteND2Reader(file_path)
+                    cache["nd2_reader"] = reader
+                return reader.read_zstack(t=timepoint, c=channel, s=scene_idx)
             with RemoteND2Reader(file_path) as reader:
                 return reader.read_zstack(t=timepoint, c=channel, s=scene_idx)
         except Exception as exc:  # noqa: BLE001 — surface any reader error as None
@@ -223,10 +261,20 @@ def _load_zstack_for_scene(
             return None
 
     if ext == "czi":
+        handle = None
         try:
             from aicspylibczi import CziFile
 
-            czi = CziFile(file_path)
+            czi = cache.get("czi_file") if cache is not None else None
+            if czi is None:
+                # Open the underlying handle explicitly so it can be closed —
+                # CziFile(path) keeps the file open with no close() API (I14).
+                handle = open(win_safe_path(file_path), "rb")
+                czi = CziFile(handle)
+                if cache is not None:
+                    cache["czi_file"] = czi
+                    cache["czi_handle"] = handle
+                    handle = None  # ownership transferred to the cache
             dims_shape = czi.get_dims_shape()
             d = dims_shape[0] if dims_shape else {}
             kwargs: dict[str, int] = {"C": channel + d.get("C", [0])[0]}
@@ -243,6 +291,12 @@ def _load_zstack_for_scene(
         except Exception as exc:  # noqa: BLE001
             logger.warning("CZI z-stack load failed (%s scene %d): %s", file_path, scene_idx, exc)
             return None
+        finally:
+            if handle is not None:
+                try:
+                    handle.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     try:
         from bioio import BioImage
@@ -401,51 +455,57 @@ def _expand_single_file(
     rows: list[dict[str, Any]] = []
     crop_errors: list[tuple[str, int, str]] = []
 
-    for scene_idx in range(n_scenes):
-        scene_label = scene_names[scene_idx] if scene_idx < len(scene_names) else f"Scene {scene_idx}"
-        is_selected = file_selected and scene_idx in selected_indices
+    # One reader / folder scan per file, shared across all scenes (I14/I20).
+    loader_cache: dict[str, Any] = {}
+    try:
+        for scene_idx in range(n_scenes):
+            scene_label = scene_names[scene_idx] if scene_idx < len(scene_names) else f"Scene {scene_idx}"
+            is_selected = file_selected and scene_idx in selected_indices
 
-        coords: tuple[int, int, int, int, int, int] | None = None
-        if pre_supplied_coords is not None:
-            coords = pre_supplied_coords
-        elif crop_enabled and is_selected and crop_params is not None:
-            if progress_callback is not None:
-                progress_callback(scene_idx, n_scenes, f"Computing crop for {scene_label}")
-            volume = _load_zstack_for_scene(
-                file_path,
-                scene_idx,
-                timepoint=int(crop_params.crop_timepoint or 0),
-                channel=int(crop_params.crop_roi_channel or 0),
-                tiff_layout=effective_layout,
+            coords: tuple[int, int, int, int, int, int] | None = None
+            if pre_supplied_coords is not None:
+                coords = pre_supplied_coords
+            elif crop_enabled and is_selected and crop_params is not None:
+                if progress_callback is not None:
+                    progress_callback(scene_idx, n_scenes, f"Computing crop for {scene_label}")
+                volume = _load_zstack_for_scene(
+                    file_path,
+                    scene_idx,
+                    timepoint=int(crop_params.crop_timepoint or 0),
+                    channel=int(crop_params.crop_roi_channel or 0),
+                    tiff_layout=effective_layout,
+                    cache=loader_cache,
+                )
+                if volume is None:
+                    crop_errors.append((file_path, scene_idx, "z-stack load failed"))
+                else:
+                    try:
+                        coords = _compute_crop_for_scene(volume, crop_params)
+                    except Exception as exc:  # noqa: BLE001
+                        crop_errors.append((file_path, scene_idx, str(exc)))
+
+            rows.append(
+                {
+                    "path": file_path,
+                    "br_path": br_path_value,
+                    "scene_index": scene_idx,
+                    "valid": True,
+                    "selected": is_selected,
+                    "scenes": scene_label,
+                    "tp_start": tp_start_value if tp_start_value is not None else "",
+                    "tp_end": tp_end_value if tp_end_value is not None else "",
+                    "channels": channels_value,
+                    "crop_z_min": coords[0] if coords else pd.NA,
+                    "crop_z_max": coords[1] if coords else pd.NA,
+                    "crop_y_min": coords[2] if coords else pd.NA,
+                    "crop_y_max": coords[3] if coords else pd.NA,
+                    "crop_x_min": coords[4] if coords else pd.NA,
+                    "crop_x_max": coords[5] if coords else pd.NA,
+                    "tiff_layout_json": _layout_to_json(effective_layout),
+                }
             )
-            if volume is None:
-                crop_errors.append((file_path, scene_idx, "z-stack load failed"))
-            else:
-                try:
-                    coords = _compute_crop_for_scene(volume, crop_params)
-                except Exception as exc:  # noqa: BLE001
-                    crop_errors.append((file_path, scene_idx, str(exc)))
-
-        rows.append(
-            {
-                "path": file_path,
-                "br_path": br_path_value,
-                "scene_index": scene_idx,
-                "valid": True,
-                "selected": is_selected,
-                "scenes": scene_label,
-                "tp_start": tp_start_value if tp_start_value is not None else "",
-                "tp_end": tp_end_value if tp_end_value is not None else "",
-                "channels": channels_value,
-                "crop_z_min": coords[0] if coords else pd.NA,
-                "crop_z_max": coords[1] if coords else pd.NA,
-                "crop_y_min": coords[2] if coords else pd.NA,
-                "crop_y_max": coords[3] if coords else pd.NA,
-                "crop_x_min": coords[4] if coords else pd.NA,
-                "crop_x_max": coords[5] if coords else pd.NA,
-                "tiff_layout_json": _layout_to_json(effective_layout),
-            }
-        )
+    finally:
+        _close_scene_loader_cache(loader_cache)
 
     return rows, crop_errors
 
