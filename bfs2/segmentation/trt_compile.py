@@ -95,6 +95,19 @@ def _export_friendly_make_style(x0: torch.Tensor) -> torch.Tensor:
     return style
 
 
+def _network_creation_flags(trt_module: Any) -> int:
+    """Return the ``create_network`` flags for the installed TensorRT version.
+
+    ``EXPLICIT_BATCH`` was removed in TensorRT 10+ (explicit batch is now the
+    only mode), so the flag no longer exists on ``NetworkDefinitionCreationFlag``
+    there and ``create_network()`` takes no flags. On older TRT (<10) implicit
+    batch was still the default, so the flag must be set. Returns the integer
+    flag mask to pass to ``builder.create_network``.
+    """
+    explicit_batch = getattr(trt_module.NetworkDefinitionCreationFlag, "EXPLICIT_BATCH", None)
+    return (1 << int(explicit_batch)) if explicit_batch is not None else 0
+
+
 def _patch_make_style_for_export(net: nn.Module):
     """Temporarily make ``net.make_style`` ONNX-export-friendly.
 
@@ -315,7 +328,7 @@ def _build_trt_engine(
 
     trt_logger = trt.Logger(trt.Logger.WARNING)
     builder = trt.Builder(trt_logger)
-    network = builder.create_network(1 << int(trt.NetworkDefinitionCreationFlag.EXPLICIT_BATCH))
+    network = builder.create_network(_network_creation_flags(trt))
     parser = trt.OnnxParser(network, trt_logger)
 
     if not parser.parse_from_file(str(onnx_path)):
