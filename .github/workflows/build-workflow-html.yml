@@ -120,13 +120,29 @@ jobs:
 
       - name: Regenerate HTML and commit drift
         run: |
-          python scripts/build_workflow_html.py
-          if [[ -n "$(git status --porcelain docs/workflows)" ]]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # Another push to main (e.g. release-please on a release merge) can land
+          # between our checkout and push, making a plain `git push` a non-fast-forward
+          # reject and failing the run. Rebuild against the freshly-fetched origin/main
+          # and retry instead. Rebuilding (rather than rebasing) each attempt keeps this
+          # conflict-free: the HTML is a deterministic function of the .md sources + the
+          # embedded version, so regenerating on top of the latest main always applies.
+          for attempt in 1 2 3 4 5; do
+            python scripts/build_workflow_html.py
+            if [[ -z "$(git status --porcelain docs/workflows)" ]]; then
+              echo "Workflow HTML already in sync."
+              exit 0
+            fi
             git add docs/workflows
             git commit -m "docs(workflows): regenerate HTML [skip ci]"
-            git push
-          else
-            echo "Workflow HTML already in sync."
-          fi
+            if git push origin HEAD:main; then
+              echo "Pushed regenerated HTML on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push rejected on attempt ${attempt}; resyncing to origin/main and rebuilding."
+            git fetch origin main
+            git reset --hard origin/main
+          done
+          echo "::error::Could not push regenerated workflow HTML after 5 attempts."
+          exit 1
