@@ -2422,6 +2422,12 @@ DEFAULT_PARAMS = [
         "Description": "Skip if tracking output exists",
     },
     {"Parameter": "track_debug", "Value": "False", "Stage": "track", "Description": "Debug mode for tracking"},
+    {
+        "Parameter": "track_dump_diagnostics",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results",
+    },
     # Tracking - I/O and Output
     {
         "Parameter": "track_save_visualization",

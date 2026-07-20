@@ -8,6 +8,7 @@ Original source: view_tracked_nuclei_magicgui_fast_nojson_ViewSingleTrack_SetBle
 Lines: 1115-1657
 """
 
+import os
 import time
 from typing import Any
 
@@ -82,6 +83,7 @@ class VisualizationState:
         self.track_filter_widget = None
         self.arboretum_widget = None
         self.lineage_tree_widget = None
+        self.lineage_tree_dock = None
         self.original_track_graph = {}
         self.voxel_size = voxel_size
         self.image_channels = None  # List[int] or None for all
@@ -175,6 +177,7 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
         state.available_track_ids = []
         state.arboretum_widget = None
         state.lineage_tree_widget = None
+        state.lineage_tree_dock = None
 
         # Update track filter to show no tracks available
         update_track_filter_choices(state)
@@ -416,9 +419,18 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
 
                 print(f"[INFO] Loaded {len(np.unique(tr_data[:, 0]))} tracks")
 
-                # Add arboretum AFTER all color setup to avoid triggering
-                # its update_edge_colors callback before a tree is drawn
+                # Add arboretum AFTER all color setup to avoid triggering its
+                # update_edge_colors callback before a tree is drawn.
+                # DISABLED by default (set BFS_NAPARI_ARBORETUM=1 to re-enable): the
+                # matplotlib LineageTreeWidget below fully covers interactive lineage
+                # browsing + SVG export, while arboretum costs ~50-200ms per scene
+                # load, emits a constrained_layout warning, and needs the defensive
+                # monkey-patching below. state.arboretum_widget stays None when off;
+                # the sync block downstream already guards `if arb is not None`.
+                _arboretum_enabled = bool(os.environ.get("BFS_NAPARI_ARBORETUM"))
                 try:
+                    if not _arboretum_enabled:
+                        raise RuntimeError("disabled by default")
                     from napari_arboretum.plugin import Arboretum
 
                     arb = Arboretum(state.viewer)
@@ -488,7 +500,10 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                     state.arboretum_widget = arb
                     print("[INFO] Added napari-arboretum lineage tree widget")
                 except Exception as e:
-                    print(f"[DEBUG] napari-arboretum not available: {e}")
+                    if _arboretum_enabled:
+                        print(f"[DEBUG] napari-arboretum not available: {e}")
+                    else:
+                        print("[INFO] napari-arboretum disabled (set BFS_NAPARI_ARBORETUM=1 to enable)")
 
                 # Add matplotlib lineage tree widget (clickable nodes, SVG export)
                 try:
@@ -503,6 +518,12 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
 
                     _apply_dock_features(dock)
                     state.lineage_tree_widget = ltw
+                    # Keep a handle to the dock so the "Show Lineage Tree" toggle
+                    # can hide/show it (only `ltw`, the inner content, was stored
+                    # before — so unchecking the box left the dock on screen).
+                    # Start hidden: the dock only makes sense with a selection.
+                    state.lineage_tree_dock = dock
+                    dock.setVisible(False)
                     print("[INFO] Added matplotlib lineage tree widget")
                 except Exception as e:
                     print(f"[DEBUG] Could not add lineage tree widget: {e}")
@@ -610,6 +631,25 @@ def _get_subtree_track_ids(graph: dict, track_id: int) -> set[int]:
     return all_ids
 
 
+def _set_lineage_dock_visible(state, visible: bool) -> bool:
+    """Show or hide the persistent Lineage Tree dock.
+
+    The dock is created once per scene (a long-lived ``QDockWidget``); the
+    "Show Lineage Tree" checkbox toggles its visibility rather than recreating
+    it. Returns ``True`` if a toggle was applied, ``False`` if there is no dock
+    handle or the Qt call failed (so the caller never crashes the callback).
+    """
+    dock = getattr(state, "lineage_tree_dock", None)
+    if dock is None:
+        return False
+    try:
+        dock.setVisible(bool(visible))
+        return True
+    except Exception as e:  # pragma: no cover - defensive, Qt-only
+        print(f"[DEBUG] Could not set lineage dock visibility: {e}")
+        return False
+
+
 def create_track_filter_widget(state: VisualizationState):
     """
     Create track filtering widget for selecting individual tracks.
@@ -671,6 +711,13 @@ def create_track_filter_widget(state: VisualizationState):
             f"[DEBUG] Track filter called: show_selected={show_selected}, "
             f"show_lineage={show_lineage}, track_id={parsed_track_id}"
         )
+
+        # Hide the Lineage Tree dock whenever the box is (or was just forced)
+        # off. Read the LIVE widget value, not the arg: the coupling above may
+        # have flipped it False after the callback was invoked with True.
+        # Branch A re-shows it below, so hide-then-maybe-show is safe.
+        if not track_filter_widget.show_lineage.value:
+            _set_lineage_dock_visible(state, False)
 
         try:
             # If show_selected but no track_id entered, try annotation widget state
@@ -762,6 +809,11 @@ def create_track_filter_widget(state: VisualizationState):
                         ltw.show_tree(parsed_track_id)
                     except Exception as e:
                         print(f"[DEBUG] Lineage tree widget sync failed: {e}")
+                # Show the lineage dock now that it has a tree to display.
+                _set_lineage_dock_visible(state, True)
+                # Move the highlighted mask + annotation fields to this track too,
+                # so selecting via the filter/lineage stays in sync with the canvas.
+                select_track_at_timepoint(state, parsed_track_id)
 
                 print(
                     f"[INFO] Lineage of track {parsed_track_id}: "
@@ -786,6 +838,8 @@ def create_track_filter_widget(state: VisualizationState):
                 state.current_tracks_layer.data = filtered_track_data
                 state.current_tracks_layer.properties = filtered_properties
                 state.current_tracks_layer.graph = {}  # Single track, no lineage edges
+                # Move the highlighted mask + annotation fields to this track too.
+                select_track_at_timepoint(state, parsed_track_id)
 
                 print(f"[INFO] Showing single track {parsed_track_id}: {len(filtered_track_data)} points")
 
@@ -889,6 +943,89 @@ def apply_track_filter(state: VisualizationState, track_ids: list[int], mode: st
     }
     layer.refresh()
     return int(len(filtered))
+
+
+def select_track_at_timepoint(state: VisualizationState, track_id: int, timepoint: int | None = None) -> bool:
+    """Highlight one track's mask and drive the annotation widget to it.
+
+    The single place that "selects a track" so a Data Viewer click (over IPC), the
+    Track-ID filter field, and a lineage-node click all converge here. It sets the
+    tracked-Labels layer's ``selected_label`` (its pixel value IS the track id),
+    which fires napari's ``selected_label`` event — and THAT is what populates the
+    annotation widget's object_id/track_id fields and the summary-table row (via the
+    handlers wired in :func:`create_full_annotation_interface`). ``timepoint`` is
+    reserved: the time slider is driven separately (the IPC focus handler / dims),
+    and the annotation handler reads the current frame from the viewer dims.
+
+    Returns ``True`` when a tracked-Labels layer was found and updated.
+    """
+    tid = int(track_id)
+    if tid not in (state.available_track_ids or []):
+        return False
+    viewer = getattr(state, "viewer", None)
+    if viewer is None:
+        return False
+    # Resolve the TRACKED labels layer only (its value is the track id). Never a
+    # "… masks"/segmentation layer (value is object_id) — that would highlight the
+    # wrong cell.
+    layer = next(
+        (
+            lyr
+            for lyr in viewer.layers
+            if hasattr(lyr, "selected_label") and "tracked" in (getattr(lyr, "name", "") or "").lower()
+        ),
+        None,
+    )
+    if layer is None:
+        return False
+    try:
+        layer.show_selected_label = True
+        # Force the selected_label event even when the value is unchanged (a repeat
+        # click, or the cold-launch seed): napari only emits on a CHANGE, so bounce
+        # through the background label (0) so the annotation handlers always re-fire
+        # and refresh object_id/track_id/table row.
+        if int(getattr(layer, "selected_label", -1)) == tid:
+            layer.selected_label = 0
+        layer.selected_label = tid
+    except Exception as exc:
+        print(f"[DEBUG] Could not select track {tid} mask: {exc}")
+        return False
+    state.current_selected_track_id = tid
+    # Reflect the selection in the track-filter field, COMPARE-BEFORE-WRITE so we
+    # never re-enter the magicgui auto_call that may have called us.
+    tfw = getattr(state, "track_filter_widget", None)
+    if tfw is not None:
+        try:
+            if str(getattr(tfw.track_id, "value", "")) != str(tid):
+                tfw.track_id.value = str(tid)
+        except Exception as exc:
+            print(f"[DEBUG] Could not sync track-filter field: {exc}")
+    return True
+
+
+def track_focus_coord(track_data: Any, track_id: int, timepoint: int) -> tuple[float, float, float] | None:
+    """Return the ``(z, y, x)`` coordinate for ``(track_id, timepoint)``.
+
+    ``track_data`` is an ``(N, 5)`` array of ``[track_id, t, z, y, x]`` rows (the
+    napari Tracks layer's ``.data``). Returns the trailing three coordinates of
+    the first matching row, or ``None`` when no row matches or the data is empty
+    / malformed. Pure helper so the IPC zoom-to-track logic is unit-testable
+    without a live napari viewer.
+    """
+    if track_data is None:
+        return None
+    try:
+        arr = np.asarray(track_data)
+    except Exception:
+        return None
+    if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] < 5:
+        return None
+    mask = (arr[:, 0].astype(int) == int(track_id)) & (arr[:, 1].astype(int) == int(timepoint))
+    rows = arr[mask]
+    if len(rows) == 0:
+        return None
+    z, y, x = rows[0, 2], rows[0, 3], rows[0, 4]
+    return (float(z), float(y), float(x))
 
 
 def update_track_filter_choices(state: VisualizationState):

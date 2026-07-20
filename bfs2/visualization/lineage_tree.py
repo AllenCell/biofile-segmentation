@@ -10,8 +10,11 @@ resolution before napari sets up its environment.
 
 from __future__ import annotations
 
+import functools
+import html
 import math
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -148,6 +151,18 @@ def load_track_volumes(
     volumes : dict[int, float]
         Mean volume in um^3 per track_id.
     """
+    # Return a fresh dict each call (values are immutable floats) so callers
+    # can't mutate the cached parse. show_tree/export reparse the same JSON
+    # every time a tree is drawn; the cache collapses that to one parse.
+    return dict(_load_track_volumes_cached(json_path, tuple(voxel_size)))
+
+
+@functools.lru_cache(maxsize=16)
+def _load_track_volumes_cached(
+    json_path: str,
+    voxel_size: tuple[float, float, float],
+) -> dict[int, float]:
+    """Parse + cache mean volume (um^3) per track for ``json_path``/``voxel_size``."""
     import json
 
     if not os.path.exists(json_path):
@@ -179,18 +194,123 @@ def load_track_volumes(
 # ---------------------------------------------------------------------------
 
 
-def render_tree_svg(
-    graph: dict[int, list[int]],
-    track_data: np.ndarray,
-    root: int,
-    volumes: dict[int, float] | None = None,
+# A "soft" flag that thickens a track bar WITHOUT drawing a QC badge — this is the
+# legacy small-volume styling, kept distinct so the default render path stays
+# byte-for-byte identical to before the labels/colors/flags args existed.
+_SMALL_VOLUME_FLAG = "small_volume"
+
+# Auto-sizing geometry (used when a caller does not pass explicit width/height).
+# Each distinct leaf x-position needs enough horizontal room for a marker + a short
+# label without colliding with its neighbour; each timepoint/generation row needs a
+# little vertical room. The canvas grows with the tree so hundreds/thousands of
+# leaves no longer collapse onto each other, capped so an enormous tree stays a
+# finite (if large) document rather than truncating nodes.
+_AUTO_X_PITCH = 28  # px per distinct leaf x-position
+_AUTO_Y_PITCH = 14  # px per timepoint/generation row
+_AUTO_MIN_WIDTH = 800
+_AUTO_MIN_HEIGHT = 600
+_AUTO_MAX_WIDTH = 60000
+_AUTO_MAX_HEIGHT = 40000
+# Margins mirror _emit_tree_svg so the per-leaf pitch maps onto plot width 1:1.
+_AUTO_MARGIN_X = 120  # margin_left (80) + margin_right (40)
+_AUTO_MARGIN_Y = 70  # margin_top (40) + margin_bottom (30)
+
+
+def _auto_svg_size(nodes: dict[int, tuple[float, float, float, float]]) -> tuple[int, int]:
+    """Compute an SVG canvas size that gives the laid-out tree legible spacing.
+
+    ``nodes`` is ``{track_id: (x_center, t_start, t_end, generation)}`` — the shape
+    :func:`layout_tree` / :func:`render_lineage_qc_svg` produce. Width scales with the
+    number of *distinct* leaf x-positions (so each leaf bar gets ~``_AUTO_X_PITCH`` px
+    of horizontal room and labels/markers don't overlap); height scales with the
+    timepoint span (``t_end - t_start`` across all nodes), falling back to the
+    generation count when every span is degenerate.
+
+    The result is clamped to ``[_AUTO_MIN_*, _AUTO_MAX_*]`` so a tiny tree still gets a
+    sensible default and an enormous one stays a finite document (a large canvas, never
+    a truncated/overlapping one). Pure function — no Qt/SVG side effects.
+    """
+    if not nodes:
+        return _AUTO_MIN_WIDTH, _AUTO_MIN_HEIGHT
+
+    n_x = len({round(n[0], 6) for n in nodes.values()})
+
+    t_lo = min(n[1] for n in nodes.values())
+    t_hi = max(n[2] for n in nodes.values())
+    t_span = t_hi - t_lo
+    if t_span <= 0:
+        # Degenerate spans (e.g. all generation-row fallbacks) — size by generations.
+        gens = {round(n[3], 6) for n in nodes.values()}
+        t_span = max(len(gens) - 1, 1)
+
+    width = _AUTO_MARGIN_X + n_x * _AUTO_X_PITCH
+    height = _AUTO_MARGIN_Y + int(math.ceil(t_span)) * _AUTO_Y_PITCH
+
+    width = min(max(width, _AUTO_MIN_WIDTH), _AUTO_MAX_WIDTH)
+    height = min(max(height, _AUTO_MIN_HEIGHT), _AUTO_MAX_HEIGHT)
+    return width, height
+
+
+# Safe color values: #hex (3/4/6/8 digit), hsl()/hsla()/rgb()/rgba() functions, or a
+# bare CSS color word (letters only). Anything else (e.g. a string carrying `"` or `>`
+# that would break out of the attribute) falls back to the computed default hue so a
+# caller-supplied colour can never inject markup into the SVG.
+_SAFE_COLOR_RE = re.compile(
+    r"^(?:#[0-9a-fA-F]{3,8}"
+    r"|(?:hsl|hsla|rgb|rgba)\([0-9.,%\s/]+\)"
+    r"|[a-zA-Z]+)$"
+)
+
+
+def _safe_svg_color(value: str | None, default: str) -> str:
+    """Return ``value`` if it is a safe CSS colour, else ``default``.
+
+    Guards against SVG attribute injection from caller-supplied colour dicts: only
+    ``#hex``, ``hsl()/hsla()/rgb()/rgba()`` functions, or a bare CSS colour word are
+    accepted; anything else falls back to the computed default hue.
+    """
+    if value is not None and _SAFE_COLOR_RE.match(value.strip()):
+        return value.strip()
+    return default
+
+
+def _emit_tree_svg(
+    nodes: dict[int, tuple[float, float, float, float]],
+    edges: list[tuple[int, int]],
+    *,
+    labels: dict[int, str] | None = None,
+    colors: dict[int, str] | None = None,
+    flags: dict[int, str] | None = None,
     width: int = 800,
     height: int = 600,
+    title: str = "Lineage Tree",
 ) -> str:
-    """Render a single lineage tree as an SVG string with timepoint Y axis."""
-    nodes, edges = layout_tree(graph, track_data, root)
+    """Draw a laid-out lineage tree to an SVG string (shared drawing primitives).
+
+    ``nodes`` is ``{track_id: (x_center, t_start, t_end, generation)}`` and
+    ``edges`` is ``[(parent_id, child_id)]`` — the exact shape :func:`layout_tree`
+    returns. This is the pure drawing half of :func:`render_tree_svg` (layout is
+    computed by the caller) so the analytics side can supply its own layout via
+    :func:`bfs2.analytics.lineage_svg.render_lineage_qc_svg`.
+
+    Per-track overrides (all optional; ``None`` reproduces the legacy default):
+
+    - ``colors[tid]`` — track-bar stroke colour (and label fill). Falls back to the
+      legacy hue ``hsl((tid*37)%360, 70%, 45%)``.
+    - ``labels[tid]`` — track-bar text label. Falls back to ``str(tid)``.
+    - ``flags[tid]`` — a non-empty marker string. Any flagged track is thickened
+      (stroke-width 4); every flag EXCEPT the legacy ``"small_volume"`` also gets a
+      small red QC badge (a hollow circle) at the bar's top. ``"small_volume"`` is a
+      *soft* flag — thick stroke, no badge — so it matches the legacy output.
+
+    Returns the SVG document string, or ``""`` for an empty ``nodes``.
+    """
     if not nodes:
         return ""
+
+    labels = labels or {}
+    colors = colors or {}
+    flags = flags or {}
 
     xs = [n[0] for n in nodes.values()]
     ts = [n[1] for n in nodes.values()] + [n[2] for n in nodes.values()]
@@ -222,7 +342,7 @@ def render_tree_svg(
     t_range = t_max - t_min
     if t_range > 0:
         step = max(1, int(math.ceil(t_range / 10)))
-        for t_val in range(t_min, t_max + 1, step):
+        for t_val in range(int(t_min), int(t_max) + 1, step):
             sy = _scale_t(t_val)
             lines.append(
                 f'<line x1="{margin_left - 5}" y1="{sy:.1f}" '
@@ -239,22 +359,22 @@ def render_tree_svg(
         f'transform="rotate(-90, 12, {margin_top + plot_h // 2})">Timepoint</text>'
     )
 
-    # Track bars with volume annotations
-    small_vol_threshold = 200.0  # um^3 — flag potential over-segmentation
+    # Track bars with per-node colour / label / flag styling.
     for tid, (x, t_start, t_end, _gen) in nodes.items():
         sx = _scale_x(x)
         sy1 = _scale_t(t_start)
         sy2 = _scale_t(t_end)
-        vol = volumes.get(tid) if volumes else None
-        is_small = vol is not None and vol < small_vol_threshold
-        color = "hsl(0, 80%, 50%)" if is_small else f"hsl({(tid * 37) % 360}, 70%, 45%)"
-        lw = 4 if is_small else 3
+        flag = flags.get(tid)
+        color = _safe_svg_color(colors.get(tid), f"hsl({(tid * 37) % 360}, 70%, 45%)")
+        lw = 4 if flag else 3
         lines.append(
             f'<line x1="{sx:.1f}" y1="{sy1:.1f}" x2="{sx:.1f}" y2="{sy2:.1f}" stroke="{color}" stroke-width="{lw}"/>'
         )
-        label = str(tid)
-        if vol is not None:
-            label += f" ({vol:.0f}µm³)"
+        # QC badge: a hollow red circle at the bar top for any flag other than the
+        # legacy soft small-volume flag (which thickens only — no badge).
+        if flag and flag != _SMALL_VOLUME_FLAG:
+            lines.append(f'<circle cx="{sx:.1f}" cy="{sy1:.1f}" r="5" fill="none" stroke="#d00" stroke-width="2"/>')
+        label = html.escape(labels.get(tid, str(tid)))
         lines.append(f'<text x="{sx + 4:.1f}" y="{sy1 - 4:.1f}" font-size="9" fill="{color}">{label}</text>')
 
     # Edges
@@ -280,11 +400,72 @@ def render_tree_svg(
 
     # Title
     lines.append(
-        f'<text x="{width // 2}" y="20" text-anchor="middle" '
-        f'font-size="14" font-weight="bold">Lineage Tree #{root}</text>'
+        f'<text x="{width // 2}" y="20" text-anchor="middle" font-size="14" font-weight="bold">'
+        f"{html.escape(title)}</text>"
     )
     lines.append("</svg>")
     return "\n".join(lines)
+
+
+def render_tree_svg(
+    graph: dict[int, list[int]],
+    track_data: np.ndarray,
+    root: int,
+    volumes: dict[int, float] | None = None,
+    width: int = 800,
+    height: int = 600,
+    *,
+    labels: dict[int, str] | None = None,
+    colors: dict[int, str] | None = None,
+    flags: dict[int, str] | None = None,
+) -> str:
+    """Render a single lineage tree as an SVG string with timepoint Y axis.
+
+    Layout is computed from ``graph`` + ``track_data`` (the napari Tracks ndarray)
+    via :func:`layout_tree`, then drawn by :func:`_emit_tree_svg`.
+
+    With no ``labels``/``colors``/``flags`` the output is byte-for-byte identical to
+    the legacy renderer: each bar is coloured by ``volumes`` (red + thick when below
+    the ``200 µm³`` over-segmentation threshold, otherwise the per-track hue) and
+    labelled ``"{tid} ({vol}µm³)"`` when a volume is known. Supplying any of the
+    three dicts overrides that per track (e.g. the lineage QC export colours by
+    predicted class and badges by failure mode); a track absent from a supplied dict
+    falls back to the legacy default for that aspect.
+    """
+    nodes, edges = layout_tree(graph, track_data, root)
+    if not nodes:
+        return ""
+
+    # Build the legacy volume-driven defaults, then let explicit args override.
+    small_vol_threshold = 200.0  # um^3 — flag potential over-segmentation
+    default_colors: dict[int, str] = {}
+    default_labels: dict[int, str] = {}
+    default_flags: dict[int, str] = {}
+    for tid in nodes:
+        vol = volumes.get(tid) if volumes else None
+        is_small = vol is not None and vol < small_vol_threshold
+        if is_small:
+            default_colors[tid] = "hsl(0, 80%, 50%)"
+            default_flags[tid] = _SMALL_VOLUME_FLAG
+        label = str(tid)
+        if vol is not None:
+            label += f" ({vol:.0f}µm³)"
+        default_labels[tid] = label
+
+    # Merge overrides onto the legacy defaults (per key), so a partial override dict
+    # only restyles the tracks it names and every other track keeps its default
+    # volume-driven styling. With no override dicts this is byte-for-byte the legacy
+    # output (each merge is just the defaults).
+    return _emit_tree_svg(
+        nodes,
+        edges,
+        labels={**default_labels, **(labels or {})},
+        colors={**default_colors, **(colors or {})},
+        flags={**default_flags, **(flags or {})},
+        width=width,
+        height=height,
+        title=f"Lineage Tree #{root}",
+    )
 
 
 def render_all_trees_svg(
@@ -294,8 +475,18 @@ def render_all_trees_svg(
     tree_height: int = 500,
     volumes: dict[int, float] | None = None,
     cols: int = 4,
+    *,
+    labels: dict[int, str] | None = None,
+    colors: dict[int, str] | None = None,
+    flags: dict[int, str] | None = None,
 ) -> str:
-    """Render all lineage trees into a single combined SVG."""
+    """Render all lineage trees into a single combined SVG.
+
+    Each cell is one :func:`render_tree_svg`; the optional ``labels``/``colors``/
+    ``flags`` dicts (keyed by ``track_id`` across the whole forest) are passed
+    through unchanged so per-track styling spans all trees. With none supplied the
+    combined SVG is byte-for-byte identical to the legacy output.
+    """
     roots = _get_all_roots(graph)
     if not roots:
         return ""
@@ -313,7 +504,17 @@ def render_all_trees_svg(
         col = idx % cols
         ox = col * tree_width
         oy = row * tree_height
-        inner = render_tree_svg(graph, track_data, root, volumes=volumes, width=tree_width, height=tree_height)
+        inner = render_tree_svg(
+            graph,
+            track_data,
+            root,
+            volumes=volumes,
+            width=tree_width,
+            height=tree_height,
+            labels=labels,
+            colors=colors,
+            flags=flags,
+        )
         if inner:
             # Strip outer <svg> and </svg> tags, wrap in <g transform>
             inner_body = inner.split("\n")
@@ -569,13 +770,11 @@ def _make_widget_class():
                 elif ndisplay == 3:
                     viewer.dims.set_point(0, int(t))
 
-                # Highlight the mask (tracked masks use track_id as label value)
-                import napari.layers
-
-                for layer in viewer.layers:
-                    if isinstance(layer, napari.layers.Labels):
-                        layer.selected_label = track_id
-                        break
+                # The mask highlight is handled by the shared select_track_at_timepoint
+                # routine (driven from _on_pick -> track-filter Branch A/B), which
+                # targets the TRACKED labels layer specifically — the old loop here
+                # could grab a "… masks" segmentation layer (value=object_id) and
+                # highlight the wrong cell, so it is intentionally not done here.
 
                 # Reset camera to fit the data, then it will show the current slice
                 viewer.reset_view()

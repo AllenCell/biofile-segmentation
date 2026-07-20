@@ -17,6 +17,27 @@ from bfs2.utils.logging_setup import HAS_STRUCTLOG, configure_logging
 class TestLoggingSetup:
     """Tests for logging configuration."""
 
+    def setup_method(self):
+        """Snapshot root logger state so configure_logging here can't leak."""
+        self._root = logging.getLogger()
+        self._saved_handlers = list(self._root.handlers)
+        self._saved_level = self._root.level
+        logging_setup._configured = False
+        logging_setup._log_file_path = None
+
+    def teardown_method(self):
+        """Restore root handlers/level so a DEBUG config doesn't bleed into later
+        tests (e.g. metadata_extractor's diagnostic debug logs)."""
+        for handler in list(self._root.handlers):
+            if handler not in self._saved_handlers:
+                try:
+                    handler.close()
+                finally:
+                    self._root.removeHandler(handler)
+        self._root.setLevel(self._saved_level)
+        logging_setup._configured = False
+        logging_setup._log_file_path = None
+
     def test_configure_logging_basic(self, tmp_path):
         """Test basic logging configuration."""
         from bfs2.utils.logging_setup import configure_logging, get_logger
@@ -38,19 +59,33 @@ class TestLoggingSetup:
         assert hasattr(logger, "error")
         assert hasattr(logger, "warning")
 
-    def test_json_logging_format(self, tmp_path):
-        """Test JSON logging format."""
+    @pytest.mark.skipif(not HAS_STRUCTLOG, reason="structlog required")
+    def test_json_logging_writes_structlog_and_stdlib_records(self, tmp_path):
+        """Both structlog and stdlib records land in the JSONL as valid JSON.
+
+        Regression for empty *.jsonl: structlog.get_logger(...).info(...) used to
+        be printed to stdout via PrintLoggerFactory and never reached the file
+        handler. After bridging structlog through stdlib.ProcessorFormatter, both
+        a structlog marker and a stdlib marker must appear in the file.
+        """
+        import json
+
         from bfs2.utils.logging_setup import configure_logging, get_logger
 
         log_dir = tmp_path / "logs"
-        configure_logging(log_dir=log_dir, console_output=False)
+        log_path = configure_logging(log_dir=log_dir, level="DEBUG", console_output=False)
+        assert log_path is not None and log_path.exists()
 
-        logger = get_logger("test_json")
-        logger.info("test message", extra_field="value")
+        get_logger("test_json.structlog").info("structlog-marker", extra_field="value")
+        logging.getLogger("test_json.stdlib").info("stdlib-marker")
 
-        # Check log file exists
-        _log_files = list(log_dir.glob("*.jsonl"))
-        # Note: Log files may or may not be created depending on config
+        text = log_path.read_text(encoding="utf-8")
+        lines = [line for line in text.splitlines() if line.strip()]
+        assert lines, "JSONL file is empty — structlog records are not reaching the file handler"
+        for line in lines:
+            json.loads(line)  # every line is valid JSON
+        assert "structlog-marker" in text
+        assert "stdlib-marker" in text
 
 
 class TestContextManagement:

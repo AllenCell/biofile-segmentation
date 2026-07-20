@@ -204,7 +204,40 @@ SAMPLE_OPT = {
         "pymdown-extensions>=10.21",
         "mkdocs-with-pdf>=0.9",
     ],
+    "analytics": [
+        "duckdb>=1.4",
+        "pyarrow>=23.0",
+        "plotly>=5.0",
+        "dash>=2.18",
+        "pywebview>=5.3",
+        "dash-mantine-components>=1.1",
+        "dash-iconify>=0.1.2",
+        "dash-ag-grid>=31",
+    ],
 }
+
+
+class TestAnalyticsPipLines:
+    @pytest.mark.unit
+    def test_renders_all_analytics_deps_as_pip_lines(self):
+        # The Data Viewer deps must be derived from the [analytics] extra, not
+        # hardcoded, so installing via the conda YAML matches the locked reqs.
+        out = sync_deps._analytics_pip_lines(SAMPLE_OPT)
+        for pkg in (
+            "duckdb>=1.4",
+            "pyarrow>=23.0",
+            "plotly>=5.0",
+            "dash>=2.18",
+            "pywebview>=5.3",
+            "dash-mantine-components>=1.1",
+            "dash-iconify>=0.1.2",
+            "dash-ag-grid>=31",
+        ):
+            assert f"          - {pkg}" in out
+
+    @pytest.mark.unit
+    def test_empty_when_no_analytics_extra(self):
+        assert sync_deps._analytics_pip_lines({}) == ""
 
 
 class TestGenerators:
@@ -225,6 +258,17 @@ class TestGenerators:
     def test_cpu_env_has_cellpose_version(self):
         output = sync_deps.generate_env_bfs2_cpu(SAMPLE_CORE, SAMPLE_OPT)
         assert "cellpose>=4.1.0" in output
+
+    @pytest.mark.unit
+    def test_cpu_env_has_data_viewer_analytics_deps(self):
+        # conda-env installs must include the Data Viewer deps from [analytics],
+        # not just duckdb/pyarrow (regression: they were previously hardcoded).
+        import yaml
+
+        output = sync_deps.generate_env_bfs2_cpu(SAMPLE_CORE, SAMPLE_OPT)
+        yaml.safe_load(output)  # still valid YAML after the templated block
+        for pkg in ("plotly>=5.0", "dash>=2.18", "pywebview>=5.3", "dash-ag-grid>=31"):
+            assert pkg in output
 
     @pytest.mark.unit
     def test_gpu_env_is_valid_yaml(self):
@@ -267,6 +311,15 @@ class TestGenerators:
         output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
         assert "centrosome>=1.3" in output
         assert "mahotas>=1.4" in output
+
+    @pytest.mark.unit
+    def test_gpu_env_has_data_viewer_analytics_deps(self):
+        import yaml
+
+        output = sync_deps.generate_env_bfs2_gpu(SAMPLE_CORE, SAMPLE_OPT)
+        yaml.safe_load(output)  # still valid YAML after the templated block
+        for pkg in ("plotly>=5.0", "dash>=2.18", "pywebview>=5.3", "dash-ag-grid>=31"):
+            assert pkg in output
 
     @pytest.mark.unit
     def test_cp3_env_is_valid_yaml(self):

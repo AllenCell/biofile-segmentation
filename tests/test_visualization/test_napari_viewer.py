@@ -173,6 +173,64 @@ class TestLineageGraph:
         graph = load_lineage_graph_from_json("/nonexistent/tracking_data.json")
         assert graph == {}
 
+    def test_load_lineage_graph_from_json_caches_repeat_calls(self, monkeypatch):
+        """Test the JSON is parsed once then served from cache on repeat calls."""
+        import bfs2.visualization.napari_viewer as nv
+
+        tracking_data = {
+            "tracks": {
+                "1": [{"timepoint": 1, "track_id": 1}],
+                "2": [{"timepoint": 2, "track_id": 2, "parent_id": 1}],
+            }
+        }
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
+            json.dump(tracking_data, tmp)
+            tmp_path = tmp.name
+
+        try:
+            nv._load_lineage_graph_cached.cache_clear()
+
+            calls = []
+            real_load = json.load
+            monkeypatch.setattr(nv.json, "load", lambda fh: calls.append(1) or real_load(fh))
+
+            g1 = load_lineage_graph_from_json(tmp_path)
+            g2 = load_lineage_graph_from_json(tmp_path)
+
+            assert g1 == {2: [1]} and g2 == g1
+            assert len(calls) == 1  # second call hit the lru_cache, no re-parse
+        finally:
+            nv._load_lineage_graph_cached.cache_clear()
+            os.unlink(tmp_path)
+
+    def test_load_lineage_graph_from_json_returns_fresh_copy(self):
+        """Test mutating a returned graph does not corrupt the cached parse."""
+        import bfs2.visualization.napari_viewer as nv
+
+        tracking_data = {
+            "tracks": {
+                "1": [{"timepoint": 1, "track_id": 1}],
+                "2": [{"timepoint": 2, "track_id": 2, "parent_id": 1}],
+            }
+        }
+
+        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as tmp:
+            json.dump(tracking_data, tmp)
+            tmp_path = tmp.name
+
+        try:
+            nv._load_lineage_graph_cached.cache_clear()
+            g1 = load_lineage_graph_from_json(tmp_path)
+            g1[2].append(999)  # mutate the returned (fresh) list
+            g1[42] = [7]  # mutate the returned (fresh) dict
+
+            g2 = load_lineage_graph_from_json(tmp_path)
+            assert g2 == {2: [1]}  # cache unaffected by the mutation above
+        finally:
+            nv._load_lineage_graph_cached.cache_clear()
+            os.unlink(tmp_path)
+
 
 @pytest.mark.unit
 class TestMaskExtraction:

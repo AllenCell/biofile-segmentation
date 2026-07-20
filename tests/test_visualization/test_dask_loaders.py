@@ -183,13 +183,60 @@ class TestLazyStackCreation:
             # (actual computation would require compute() call)
             result = create_lazy_stack([tmp_path])
             assert result is not None
-            assert hasattr(result, 'shape')
-            assert hasattr(result, 'dtype')
+            assert hasattr(result, "shape")
+            assert hasattr(result, "dtype")
             # Should be (T=1, Z=5, Y=50, X=60)
             assert result.shape[0] == 1  # One timepoint
             assert result.shape[1] == 5  # Z dimension
         finally:
             os.unlink(tmp_path)
+
+
+@pytest.mark.unit
+class TestUnusualShapeWarning:
+    """Test that the unusual-shape warning is throttled to once per shape (F78)."""
+
+    def setup_method(self):
+        """Reset the module-level warned-shapes set before each test."""
+        import bfs2.visualization.dask_loaders as dl
+
+        dl._warned_unusual_shapes.clear()
+
+    def test_warn_unusual_shape_once_first_call_warns(self, capsys):
+        """Test that the first call for a shape emits the warning."""
+        from bfs2.visualization.dask_loaders import _warn_unusual_shape_once
+
+        emitted = _warn_unusual_shape_once((500, 100, 100))
+
+        assert emitted is True
+        captured = capsys.readouterr()
+        assert "unusual shape" in captured.out
+        assert "(500, 100, 100)" in captured.out
+
+    def test_warn_unusual_shape_once_repeat_suppressed(self, capsys):
+        """Test that two reads of the same shape warn only once."""
+        from bfs2.visualization.dask_loaders import _warn_unusual_shape_once
+
+        first = _warn_unusual_shape_once((500, 100, 100))
+        capsys.readouterr()  # drop first warning output
+        second = _warn_unusual_shape_once((500, 100, 100))
+
+        assert first is True
+        assert second is False
+        captured = capsys.readouterr()
+        assert captured.out == ""  # no second warning
+
+    def test_warn_unusual_shape_once_distinct_shapes_each_warn(self, capsys):
+        """Test that distinct shapes each get their own single warning."""
+        from bfs2.visualization.dask_loaders import _warn_unusual_shape_once
+
+        first = _warn_unusual_shape_once((500, 100, 100))
+        second = _warn_unusual_shape_once((600, 100, 100))
+
+        assert first is True
+        assert second is True
+        captured = capsys.readouterr()
+        assert captured.out.count("unusual shape") == 2
 
 
 if __name__ == "__main__":

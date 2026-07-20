@@ -120,6 +120,19 @@ def deps_dict(deps: list[str]) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _analytics_pip_lines(opt: dict) -> str:
+    """Render the analytics extra as indented conda pip-section lines.
+
+    Derives from pyproject's [analytics] extra so the Data Viewer deps
+    (plotly, dash, pywebview, dash-mantine-components, dash-iconify,
+    dash-ag-grid) stay in sync instead of being hardcoded. Lines are
+    indented to match the surrounding f-string block so textwrap.dedent
+    still finds the common 4-space prefix.
+    """
+    analytics_deps = deps_dict(opt.get("analytics", []))
+    return "\n".join(f"          - {pkg}{ver}" for pkg, ver in analytics_deps.items())
+
+
 def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
     """Generate CPU-only conda environment YAML."""
     gpu_deps = deps_dict(opt.get("gpu", []))
@@ -127,6 +140,8 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
     # Torch version from gpu optional deps (used for CPU too)
     torch_ver = gpu_deps.get("torch", ">=2.11")
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
+
+    analytics_block = _analytics_pip_lines(opt)
 
     lines = textwrap.dedent(f"""\
     # BFS2 Main Environment (CPU-only)
@@ -231,8 +246,7 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
           - uvicorn>=0.41
 
           # Analytics
-          - duckdb>=1.4
-          - pyarrow>=23.0
+{analytics_block}
 
     # For GPU acceleration, use install/environments/environment-bfs2-gpu.yml instead
     """)
@@ -278,6 +292,8 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
     cupy_ver = gpu_deps.get("cupy-cuda13x", "==14.0.1")
     nvcomp_ver = gpu_deps.get("nvidia-nvcomp-cu13", ">=5.1")
     triton_win_ver = compile_deps.get("triton-windows", "==3.7.0.post26")
+
+    analytics_block = _analytics_pip_lines(opt)
 
     yaml_filename = f"environment-{env_name}.yml"
 
@@ -398,8 +414,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           - uvicorn>=0.41
 
           # Analytics
-          - duckdb>=1.4
-          - pyarrow>=23.0
+{analytics_block}
 
     # GPU Requirements:
     # - NVIDIA GPU with compute capability >= 6.0 (Pascal or newer)

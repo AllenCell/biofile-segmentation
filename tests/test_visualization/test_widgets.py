@@ -10,7 +10,119 @@ import pytest
 # Skip all tests in this module if magicgui is not available
 magicgui = pytest.importorskip("magicgui", reason="magicgui not installed")
 
-from bfs2.visualization.widgets import VisualizationState, update_track_filter_choices
+from bfs2.visualization.widgets import (
+    VisualizationState,
+    _set_lineage_dock_visible,
+    select_track_at_timepoint,
+    update_track_filter_choices,
+)
+
+
+class _FakeLabelsLayer:
+    """Minimal napari-Labels stand-in recording selected_label writes."""
+
+    def __init__(self, name, selected_label=0):
+        self.name = name
+        self._sel = selected_label
+        self.sel_writes = []
+        self.show_selected_label = False
+
+    @property
+    def selected_label(self):
+        return self._sel
+
+    @selected_label.setter
+    def selected_label(self, v):
+        self._sel = v
+        self.sel_writes.append(v)
+
+
+class _FakeViewer:
+    def __init__(self, layers):
+        self.layers = layers
+
+
+class _FakeField:
+    def __init__(self, value=""):
+        self._v = value
+        self.writes = []
+
+    @property
+    def value(self):
+        return self._v
+
+    @value.setter
+    def value(self, v):
+        self._v = v
+        self.writes.append(v)
+
+
+class _FakeTFW:
+    def __init__(self, value=""):
+        self.track_id = _FakeField(value)
+
+
+def _state_with_tracked_layer(tracked, *, available=(5,), other=None, tfw_value=""):
+    state = VisualizationState()
+    state.available_track_ids = list(available)
+    layers = [other, tracked] if other is not None else [tracked]
+    state.viewer = _FakeViewer(layers)
+    state.track_filter_widget = _FakeTFW(tfw_value)
+    return state
+
+
+@pytest.mark.unit
+class TestSelectTrackAtTimepoint:
+    """The single shared 'select a track' routine (pure with fakes, no Qt)."""
+
+    def test_equal_value_forces_toggle(self):
+        # selected_label already == tid -> bounce through 0 so the event re-fires.
+        layer = _FakeLabelsLayer("pos tracked", selected_label=5)
+        state = _state_with_tracked_layer(layer, available=(5,))
+        assert select_track_at_timepoint(state, 5) is True
+        assert layer.sel_writes == [0, 5]
+        assert layer.show_selected_label is True
+        assert state.current_selected_track_id == 5
+
+    def test_distinct_value_single_assign(self):
+        layer = _FakeLabelsLayer("pos tracked", selected_label=2)
+        state = _state_with_tracked_layer(layer, available=(2, 5))
+        assert select_track_at_timepoint(state, 5) is True
+        assert layer.sel_writes == [5]
+
+    def test_unknown_id_returns_false_without_touching_layer(self):
+        layer = _FakeLabelsLayer("pos tracked", selected_label=2)
+        state = _state_with_tracked_layer(layer, available=(2,))
+        assert select_track_at_timepoint(state, 99) is False
+        assert layer.sel_writes == []
+
+    def test_picks_tracked_layer_not_masks(self):
+        masks = _FakeLabelsLayer("pos C0 masks", selected_label=0)
+        tracked = _FakeLabelsLayer("pos tracked", selected_label=0)
+        state = _state_with_tracked_layer(tracked, available=(5,), other=masks)
+        assert select_track_at_timepoint(state, 5) is True
+        assert tracked.sel_writes == [5]
+        assert masks.sel_writes == []  # the segmentation layer is never touched
+
+    def test_compare_before_write_skips_equal_filter_field(self):
+        # tfw field already shows the tid -> NOT rewritten (avoids re-entrant auto_call).
+        layer = _FakeLabelsLayer("pos tracked", selected_label=2)
+        state = _state_with_tracked_layer(layer, available=(5,), tfw_value="5")
+        select_track_at_timepoint(state, 5)
+        assert state.track_filter_widget.track_id.writes == []
+
+    def test_writes_filter_field_when_different(self):
+        layer = _FakeLabelsLayer("pos tracked", selected_label=2)
+        state = _state_with_tracked_layer(layer, available=(5,), tfw_value="2")
+        select_track_at_timepoint(state, 5)
+        assert state.track_filter_widget.track_id.writes == ["5"]
+
+    def test_no_tracked_layer_returns_false(self):
+        masks = _FakeLabelsLayer("pos C0 masks", selected_label=0)
+        state = VisualizationState()
+        state.available_track_ids = [5]
+        state.viewer = _FakeViewer([masks])
+        assert select_track_at_timepoint(state, 5) is False
 
 
 @pytest.mark.unit
@@ -30,6 +142,51 @@ class TestVisualizationState:
         assert state.available_track_ids == []
         assert state.track_filter_widget is None
         assert state.voxel_size == (0.50, 0.16, 0.16)
+
+    def test_initialization_lineage_dock_is_none(self):
+        """The lineage-tree dock handle starts unset (created at scene load)."""
+        assert VisualizationState().lineage_tree_dock is None
+
+
+class _FakeDock:
+    """Minimal stand-in for a napari QtViewerDockWidget with a setVisible spy."""
+
+    def __init__(self, raises: bool = False):
+        self.visible = None
+        self.calls = []
+        self._raises = raises
+
+    def setVisible(self, value):
+        if self._raises:
+            raise RuntimeError("Qt boom")
+        self.visible = value
+        self.calls.append(value)
+
+
+@pytest.mark.unit
+class TestSetLineageDockVisible:
+    """The Show-Lineage-Tree dock visibility toggle (pure, no Qt needed)."""
+
+    def test_show(self):
+        state = VisualizationState()
+        state.lineage_tree_dock = _FakeDock()
+        assert _set_lineage_dock_visible(state, True) is True
+        assert state.lineage_tree_dock.visible is True
+
+    def test_hide(self):
+        state = VisualizationState()
+        state.lineage_tree_dock = _FakeDock()
+        assert _set_lineage_dock_visible(state, False) is True
+        assert state.lineage_tree_dock.visible is False
+
+    def test_no_dock_is_noop(self):
+        # No dock handle (e.g. before scene load) -> returns False, never raises.
+        assert _set_lineage_dock_visible(VisualizationState(), True) is False
+
+    def test_swallows_qt_exception(self):
+        state = VisualizationState()
+        state.lineage_tree_dock = _FakeDock(raises=True)
+        assert _set_lineage_dock_visible(state, False) is False
 
     def test_initialization_custom_voxel_size(self):
         """Test state initialization with custom voxel size."""

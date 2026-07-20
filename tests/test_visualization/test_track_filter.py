@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from bfs2.visualization.widgets import VisualizationState, apply_track_filter
+from bfs2.visualization.widgets import VisualizationState, apply_track_filter, track_focus_coord
 
 
 class _StubTracksLayer:
@@ -97,3 +97,31 @@ def test_apply_unknown_track_returns_zero():
 def test_apply_no_layer_returns_zero():
     state = VisualizationState()
     assert apply_track_filter(state, [1]) == 0
+
+
+@pytest.mark.unit
+def test_track_focus_coord_match():
+    # Columns: track_id, t, z, y, x
+    data = np.array(
+        [
+            [1, 0, 5, 10, 10],
+            [1, 1, 6, 11, 12],
+            [2, 0, 4, 20, 20],
+        ],
+        dtype=float,
+    )
+    assert track_focus_coord(data, 1, 1) == (6.0, 11.0, 12.0)
+
+
+@pytest.mark.unit
+def test_track_focus_coord_no_match():
+    data = np.array([[1, 0, 5, 10, 10]], dtype=float)
+    assert track_focus_coord(data, 1, 99) is None  # timepoint absent
+    assert track_focus_coord(data, 42, 0) is None  # track_id absent
+
+
+@pytest.mark.unit
+def test_track_focus_coord_empty_or_none():
+    assert track_focus_coord(None, 1, 0) is None
+    assert track_focus_coord(np.empty((0, 5)), 1, 0) is None
+    assert track_focus_coord(np.zeros((3, 3)), 1, 0) is None  # too few columns

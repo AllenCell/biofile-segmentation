@@ -19,6 +19,32 @@ from dask import delayed
 # Timepoint extraction pattern (original line 144)
 tp_re = re.compile(r"_T(\d+)", re.IGNORECASE)
 
+# Shapes already flagged as "unusual" — warn once per distinct shape so the
+# diagnostic is still visible but does not spam the console on every volume
+# read (e.g. per MP4 frame / per timepoint navigation). See F78.
+_warned_unusual_shapes: set[tuple[int, ...]] = set()
+
+
+def _warn_unusual_shape_once(shape: tuple[int, ...]) -> bool:
+    """Print the "unusual shape" warning at most once per distinct shape.
+
+    Parameters
+    ----------
+    shape : tuple[int, ...]
+        The array shape that looks like it may need dimension reordering.
+
+    Returns
+    -------
+    bool
+        ``True`` if the warning was emitted on this call, ``False`` if this
+        shape had already been warned about and was therefore suppressed.
+    """
+    if shape in _warned_unusual_shapes:
+        return False
+    _warned_unusual_shapes.add(shape)
+    print(f"[WARN] Detected unusual shape {shape}, may need dimension reordering")
+    return True
+
 
 def extract_timepoint(path: str) -> int:
     """
@@ -149,7 +175,7 @@ def create_lazy_stack(files: list[str]) -> da.Array | None:
         elif data.ndim == 3:  # Already (Z, Y, X)
             # Validate dimension order
             if data.shape[0] > 200:  # If first dim is very large, likely wrong order
-                print(f"[WARN] Detected unusual shape {data.shape}, may need dimension reordering")
+                _warn_unusual_shape_once(tuple(data.shape))
         return data
 
     # Ensure shape is 3D for consistent processing (line 199)
@@ -160,8 +186,7 @@ def create_lazy_stack(files: list[str]) -> da.Array | None:
 
     # Create delayed arrays (line 205)
     delayed_arrays = [load_single_tiff(f) for f in files]
-    arrays = [da.from_delayed(delayed_arr, shape=shape, dtype=dtype)
-              for delayed_arr in delayed_arrays]
+    arrays = [da.from_delayed(delayed_arr, shape=shape, dtype=dtype) for delayed_arr in delayed_arrays]
 
     print("[INFO] Stacking arrays lazily...")
     # Stack along time axis to create (T, Z, Y, X) - still lazy (line 210)
@@ -208,10 +233,7 @@ def create_lazy_array(filepath: str) -> "da.Array | None":
     return da.from_delayed(_load(), shape=shape, dtype=dtype)
 
 
-def validate_file_alignment(
-    raw_files: list[str],
-    mask_files: list[str]
-) -> tuple[list[str], list[str]]:
+def validate_file_alignment(raw_files: list[str], mask_files: list[str]) -> tuple[list[str], list[str]]:
     """
     Align raw and mask files to common timepoints.
 
@@ -280,12 +302,12 @@ def validate_file_alignment(
 
     # Verify perfect alignment (line 988)
     if len(raw_files_filtered) != len(mask_files_filtered):
-        raise ValueError(
-            f"Alignment failed: {len(raw_files_filtered)} raw vs {len(mask_files_filtered)} masks"
-        )
+        raise ValueError(f"Alignment failed: {len(raw_files_filtered)} raw vs {len(mask_files_filtered)} masks")
 
-    print(f"[INFO] AFTER FILTERING: {len(raw_files_filtered)} raw files, "
-          f"{len(mask_files_filtered)} mask files (PERFECTLY ALIGNED)")
+    print(
+        f"[INFO] AFTER FILTERING: {len(raw_files_filtered)} raw files, "
+        f"{len(mask_files_filtered)} mask files (PERFECTLY ALIGNED)"
+    )
     print(f"[INFO] Timepoint range: T{common_timepoints[0]:03d} to T{common_timepoints[-1]:03d}")
 
     return raw_files_filtered, mask_files_filtered

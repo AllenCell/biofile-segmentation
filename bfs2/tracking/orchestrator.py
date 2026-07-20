@@ -360,6 +360,16 @@ def process_position_group(
     min_track_length_for_mitosis = int(params.get("min_track_length_for_mitosis", 3))
     min_volume_um3 = float(params.get("min_volume_um3", 0.0))
 
+    # Optional per-link diagnostics dump (track_link_diagnostics.parquet). Off by
+    # default; CSV/UI values arrive as strings, so coerce. No tracking behavior
+    # change when False (the tracker never builds a collector).
+    dump_diagnostics_raw = params.get("track_dump_diagnostics", params.get("dump_diagnostics", False))
+    dump_diagnostics = (
+        str(dump_diagnostics_raw).strip().lower() in ("true", "1", "yes")
+        if not isinstance(dump_diagnostics_raw, bool)
+        else dump_diagnostics_raw
+    )
+
     # Build voxel_size tuple for volume conversion
     voxel_xy_raw = params.get("voxel_xy_um", None)
     voxel_z_raw_for_vol = params.get("voxel_z_um", None)
@@ -481,6 +491,7 @@ def process_position_group(
             daughter_max_distance_factor=daughter_max_distance_factor,
             daughter_volume_ratio_max=daughter_volume_ratio_max,
             min_track_length_for_mitosis=min_track_length_for_mitosis,
+            dump_diagnostics=dump_diagnostics,
         )
 
     # Determine output directory structure
@@ -631,6 +642,17 @@ def process_position_group(
                                 logger.warning(f"Failed to save tracked mask {tracked_mask_path}: {e}")
         except Exception as e:
             logger.warning(f"Error while flushing global window: {e}")
+            if debug_mode:
+                logger.debug(traceback.format_exc())
+
+    # Optional: write the per-link diagnostics dump (track_link_diagnostics.parquet)
+    # alongside the tracked masks. No-op unless track_dump_diagnostics is on; it
+    # captures the raw tracking-phase link decisions (before post-processing).
+    if write_outputs and dump_diagnostics:
+        try:
+            tracker.write_diagnostics_dump(position_output_dir)
+        except Exception as e:
+            logger.warning(f"Failed to write tracking diagnostics dump: {e}")
             if debug_mode:
                 logger.debug(traceback.format_exc())
 

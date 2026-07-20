@@ -14,10 +14,14 @@ import logging
 import pickle
 from collections import deque
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from bfs2.utils.path_utils import win_safe_path
+
+if TYPE_CHECKING:
+    from .diagnostics_dump import DiagnosticsCollector
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +246,7 @@ class NucleusTracker:
         daughter_max_distance_factor: float = 2.0,
         daughter_volume_ratio_max: float = 3.0,
         min_track_length_for_mitosis: int = 3,
+        dump_diagnostics: bool = False,
     ):
         """Initialize NucleusTracker.
 
@@ -321,12 +326,51 @@ class NucleusTracker:
         self.daughter_volume_ratio_max = float(daughter_volume_ratio_max)
         self.min_track_length_for_mitosis = int(min_track_length_for_mitosis)
 
+        # Optional per-link diagnostics dump (plan §5.3). Built lazily on first
+        # frame transition only when enabled; None (and inert) by default.
+        self.dump_diagnostics = bool(dump_diagnostics)
+        self._diagnostics_collector: DiagnosticsCollector | None = None
+
         logger.info(
             f"Initialized NucleusTracker with search_radius={self.search_radius}, "
             f"matcher={self.matcher}, max_jump_factor={self.max_jump_factor}, "
             f"max_z_step={self.max_z_step}, z_scale={self.z_scale}, "
             f"dist_weight={self.dist_weight_in_cost}"
         )
+
+    def _get_diagnostics_collector(self) -> "DiagnosticsCollector | None":
+        """Return the per-link diagnostics collector, building it on first use.
+
+        Returns ``None`` (and stays inert) unless ``dump_diagnostics`` is on, so
+        no diagnostics machinery exists in the default path. The collector is
+        seeded with this run's cost-function weights so the dump's recovered IoU
+        / cost terms match exactly what the tracker solved.
+        """
+        if not self.dump_diagnostics:
+            return None
+        if self._diagnostics_collector is None:
+            from .diagnostics_dump import DiagnosticsCollector
+
+            self._diagnostics_collector = DiagnosticsCollector(
+                search_radius=self.search_radius,
+                dist_weight=self.dist_weight_in_cost,
+                size_weight=self.size_weight,
+                motion_weight=self.motion_weight,
+                z_scale=self.z_scale,
+            )
+        return self._diagnostics_collector
+
+    def write_diagnostics_dump(self, output_dir: str | Path) -> Path | None:
+        """Write the accumulated per-link diagnostics to ``output_dir`` as parquet.
+
+        No-op (returns ``None``) when diagnostics dumping is disabled or nothing
+        was collected. Called by the orchestrator after a position's frames are
+        tracked; failures are swallowed so a diagnostics write never breaks a run.
+        """
+        collector = self._diagnostics_collector
+        if not self.dump_diagnostics or collector is None:
+            return None
+        return collector.write(output_dir)
 
     def add_timepoint(self, timepoint: int, nuclei_list: list[Nucleus], mask_np: np.ndarray) -> None:
         """Store nuclei and mask for a timepoint.
@@ -748,6 +792,8 @@ class NucleusTracker:
                         )
                         self.next_track_id = next_id_container[0]
 
+                    self._record_diagnostics(curr_timepoint, prev_nuclei, curr_nuclei, cost_mat_np)
+
                     logger.info(
                         f"Timepoint {curr_timepoint}: {len(matched_curr)} matched, "
                         f"{n_curr - len(matched_curr)} new tracks (GPU path)"
@@ -929,6 +975,47 @@ class NucleusTracker:
                     logger.info(f"    label={label_id}, closest_curr_dist={min_dist:.1f}px, volume={vol:.0f}µm³")
         else:
             logger.info(f"Timepoint {curr_timepoint}: {n_matched} matched, {n_new} new tracks, {n_lost} lost")
+
+        self._record_diagnostics(curr_timepoint, prev_nuclei, curr_nuclei, cost_mat)
+
+    def _record_diagnostics(
+        self,
+        curr_timepoint: int,
+        prev_nuclei: list[Nucleus],
+        curr_nuclei: list[Nucleus],
+        cost_matrix: np.ndarray | None,
+    ) -> None:
+        """Feed the optional per-link diagnostics collector for this transition.
+
+        Inert (returns immediately) unless ``dump_diagnostics`` is on. Builds the
+        FINAL committed ``prev_idx -> curr_idx`` assignment from each current
+        nucleus's recorded parent linkage (``parent_object_number`` is the prev
+        frame's ``label_id``) so swaps, rescues, and mitosis daughters are all
+        captured — not just the initial Hungarian match. Reads only; never alters
+        tracking state.
+        """
+        collector = self._get_diagnostics_collector()
+        if collector is None:
+            return
+        prev_label_to_idx = {n.label_id: i for i, n in enumerate(prev_nuclei)}
+        # One parent may link to multiple current nuclei (mitosis), so map each
+        # prev row to the LIST of linked curr indices — a single-index dict would
+        # overwrite and silently drop a daughter link from the dump.
+        row_to_curr: dict[int, list[int]] = {}
+        for curr_idx, curr_n in enumerate(curr_nuclei):
+            parent_label = getattr(curr_n, "parent_object_number", None)
+            parent_tp = getattr(curr_n, "parent_image_number", None)
+            if parent_label is None or parent_tp is None:
+                continue
+            # Only this transition's links (parent in the immediately prev frame).
+            prev_idx = prev_label_to_idx.get(parent_label)
+            if prev_idx is None:
+                continue
+            row_to_curr.setdefault(prev_idx, []).append(curr_idx)
+        try:
+            collector.record_frame(curr_timepoint, prev_nuclei, curr_nuclei, cost_matrix, row_to_curr)
+        except Exception as exc:  # noqa: BLE001 - dump is best-effort, never fatal
+            logger.debug(f"Diagnostics collector skipped frame {curr_timepoint}: {type(exc).__name__}: {exc}")
 
     def build_tracked_mask(self, timepoint: int, original_mask: np.ndarray) -> np.ndarray | None:
         """Build tracked mask with track IDs.
