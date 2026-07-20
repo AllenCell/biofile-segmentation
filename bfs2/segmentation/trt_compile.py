@@ -109,22 +109,41 @@ def _network_creation_flags(trt_module: Any) -> int:
 
 
 def _set_precision_flag(trt_module: Any, config: Any, use_bfloat16: bool) -> str:
-    """Set the builder precision flag, tolerating bindings without BF16.
+    """Set a builder precision flag if the binding exposes one; never fail.
 
-    Some TensorRT bindings (observed on the tensorrt-cu13 11.x wheel) don't
-    expose ``BuilderFlag.BF16``; requesting it raises ``AttributeError`` and the
-    whole engine build falls back to eager. When bf16 is requested but
-    unavailable, fall back to FP16 rather than failing the build. Returns the
-    precision label actually selected ("bf16" / "fp16") for logging.
+    Precision flags are NOT required to build a valid engine — they are hints.
+    Different TensorRT bindings expose different members on ``BuilderFlag``:
+    the tensorrt-cu13 11.x wheel observed here exposes neither ``BF16`` nor
+    ``FP16`` (recent TensorRT favors strongly-typed networks where precision is
+    carried by the ONNX dtypes, not builder flags). Requesting a missing flag
+    raised ``AttributeError`` and dropped the whole build back to eager.
+
+    Strategy: prefer BF16 (if requested and present), else FP16 (if present),
+    else set nothing and let TensorRT build a default-precision (FP32/TF32)
+    engine — still faster than eager via fusion/tactic selection, and it
+    actually builds. Returns the precision label selected for logging.
     """
+    builder_flag = trt_module.BuilderFlag
+
     if use_bfloat16:
-        bf16_flag = getattr(trt_module.BuilderFlag, "BF16", None)
+        bf16_flag = getattr(builder_flag, "BF16", None)
         if bf16_flag is not None:
             config.set_flag(bf16_flag)
             return "bf16"
-        logger.warning("TensorRT BuilderFlag.BF16 unavailable in this binding; building FP16 engine instead.")
-    config.set_flag(trt_module.BuilderFlag.FP16)
-    return "fp16"
+
+    fp16_flag = getattr(builder_flag, "FP16", None)
+    if fp16_flag is not None:
+        config.set_flag(fp16_flag)
+        if use_bfloat16:
+            logger.warning("TensorRT BuilderFlag.BF16 unavailable in this binding; building FP16 engine instead.")
+        return "fp16"
+
+    logger.warning(
+        "TensorRT BuilderFlag.BF16/FP16 unavailable in this binding; "
+        "building a default-precision (FP32/TF32) engine. Precision is taken "
+        "from the ONNX graph (strongly-typed network)."
+    )
+    return "default"
 
 
 def _patch_make_style_for_export(net: nn.Module):
