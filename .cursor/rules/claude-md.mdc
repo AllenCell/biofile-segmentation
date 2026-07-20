@@ -1,0 +1,11 @@
+---
+description: Team conventions, PR workflow, and lessons learned. CLAUDE.md is the single source of truth.
+alwaysApply: true
+---
+
+Always follow the project conventions, PR workflow, architecture patterns, and
+lessons-learned recorded in CLAUDE.md. It is the single source of truth for this
+repo and is shared by Claude Code and Cursor. Do not duplicate its content here —
+edit CLAUDE.md instead.
+
+@CLAUDE.md
