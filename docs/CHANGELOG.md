@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.22.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.22.2...v2.22.3) (2026-06-11)
+
+
+### Fixed
+
+* code review remediation (Phases 1-4) - correctness, dead paths, OOM/throughput, IO leaks & UI perf ([#442](https://github.com/AllenCell/biofile-segmentation/issues/442)) ([c4f8b38](https://github.com/AllenCell/biofile-segmentation/commit/c4f8b38d9f380403473c3f9144520a928fb051d3))
+* correct z-attenuation gain calculation and photobleach baseline anchoring ([#441](https://github.com/AllenCell/biofile-segmentation/issues/441)) ([908e5d5](https://github.com/AllenCell/biofile-segmentation/commit/908e5d564030a6f14af720bdc475e95ee20960b1))
+
+
+### CI/CD
+
+* **sync:** keep vX.Y.Z as Latest on AllenCell + auto-mirror release assets ([41f9640](https://github.com/AllenCell/biofile-segmentation/commit/41f96401aefc97bfbb8958837b0e1ac81354f94c))
+
 ## [2.22.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.22.1...v2.22.2) (2026-06-09)
 
 
