@@ -179,6 +179,8 @@ def run_labelfree_selection(
 
     import torch
 
+    from bfs2.training.labelfree_recipe import export_training_recipe
+    from bfs2.training.labelfree_seg_eval import run_training_seg_eval
     from bfs2.training.labelfree_trainer import finetune_labelfree, prepare_lf_staging
 
     if not candidates:
@@ -206,12 +208,23 @@ def run_labelfree_selection(
             output_dir=cand_dir,
         )
         staging = prepare_lf_staging(cand_request, cand_dir)
+        # Reproducibility record for this candidate: recipe.md + run.sh with the exact,
+        # copy-pasteable `bfs train_labelfree` command (per-candidate base_ckpt/from_scratch).
+        # Written before training so a crashed candidate still documents what was run.
+        try:
+            export_training_recipe(cand_request, cand_dir, extra={"selection_candidate": name})
+        except Exception as exc:  # noqa: BLE001 — recipe is best-effort provenance
+            logger.warning("Could not export recipe for candidate %s: %s", name, exc)
         # Torch-only device bind — never bfs2.utils.gpu_scheduler, which imports CuPy and
         # poisons PyTorch's cuBLAS on Windows + Blackwell. torch.cuda.device restores the
         # previous device on exit (same contract as the old binder, no CuPy).
         device_ctx = torch.cuda.device(device) if torch.cuda.is_available() else nullcontext()
         with device_ctx:
             outcome = finetune_labelfree(cand_request, staging, cand_dir)
+            # Same held-out validation bundle as `bfs train_labelfree` (accuracy_vs_iou,
+            # volumetric_object_eval, depth/CNR, predicted stacks) so each ranked candidate
+            # can be validated, not just compared on regression metrics. Best-effort.
+            run_training_seg_eval(cand_request, staging, cand_dir)
 
         vol_metrics = outcome.eval_metrics.get("volume", {})
         row: dict[str, object] = {

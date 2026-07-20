@@ -319,3 +319,41 @@ class TestRunLoggerMethods:
         rl.complete_run()
         log_files = list(rl._log_dir.glob("timing_T3_*.json"))
         assert len(log_files) == 1
+
+
+@pytest.mark.unit
+def test_find_project_root_survives_unreadable_ancestor(tmp_path, monkeypatch):
+    """Walking up an output dir on a Windows drive can reach the drive root whose
+    listing includes locked system files (DumpStack.log.tmp / $RECYCLE.BIN). The
+    resulting PermissionError must not crash the project-root search (regression)."""
+    import pathlib
+
+    from bfs2.utils.run_logger import _find_project_root
+
+    out = tmp_path / "proj" / "3500008771"
+    out.mkdir(parents=True)
+
+    def boom(self):
+        raise PermissionError(f"[Errno 13] Permission denied: '{self}/DumpStack.log.tmp'")
+
+    monkeypatch.setattr(pathlib.Path, "iterdir", boom)
+    # Must not raise; with no discoverable marker it falls back to the output dir.
+    assert _find_project_root(out) == out
+
+
+@pytest.mark.unit
+def test_find_project_root_survives_unreadable_is_dir(tmp_path, monkeypatch):
+    """The configs/ probe uses Path.is_dir(), which can ALSO raise PermissionError
+    on an unreadable ancestor — it must be guarded too, not just iterdir()."""
+    import pathlib
+
+    from bfs2.utils.run_logger import _find_project_root
+
+    out = tmp_path / "proj" / "3500008771"
+    out.mkdir(parents=True)
+
+    def boom(self):
+        raise PermissionError(f"[Errno 13] Permission denied: '{self}'")
+
+    monkeypatch.setattr(pathlib.Path, "is_dir", boom)
+    assert _find_project_root(out) == out  # must not raise

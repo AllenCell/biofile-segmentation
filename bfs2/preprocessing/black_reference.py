@@ -433,7 +433,7 @@ def save_sensor_metrics_csv(
         "acquisition_date": acquisition_date.isoformat() if acquisition_date else "",
         "scene": scene,
         "channel": channel,
-        "br_file": br_file_path.name,
+        "br_file": _br_basename(br_file_path),
         **metrics,
     }
 
@@ -624,7 +624,7 @@ def save_br_column_analysis(
     """
     from bioio import BioImage
 
-    br_filename = br_file.stem
+    br_filename = _br_stem(br_file)
     results = {}
 
     # Load full Z-stack for column profile analysis
@@ -1206,8 +1206,23 @@ def _save_br_to_disk_cache(cache_file: Path, br_map: dict[str, np.ndarray]) -> N
         logger.warning(f"Failed to save BR cache {cache_file}: {e}")
 
 
+def _br_basename(p: str | Path) -> str:
+    """Basename of a local Path or a remote URL (URL-safe; no Path() mangling)."""
+    if isinstance(p, Path):
+        return p.name
+    return str(p).split("?")[0].rstrip("/").rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+
+
+def _br_stem(p: str | Path) -> str:
+    """Filename stem of a local Path or a remote URL."""
+    if isinstance(p, Path):
+        return p.stem
+    name = _br_basename(p)
+    return name[: name.rfind(".")] if "." in name else name
+
+
 def load_br_all_channels(
-    file_path: Path,
+    file_path: str | Path,
     scene_index: int = 0,
     cache_dir: Path | None = None,
 ) -> dict[str, np.ndarray]:
@@ -1235,26 +1250,29 @@ def load_br_all_channels(
     dict[str, np.ndarray]
         Mapping of channel names to median-projected 2D images (Y, X)
     """
-    file_path = Path(file_path)
+    from bfs2.io.remote_file_utils import is_remote_url
 
-    if not file_path.exists():
-        raise FileNotFoundError(
-            f"Black reference file not found: {file_path}\n"
-            f"Check that the BR path is correct and the file is accessible."
-        )
+    remote = is_remote_url(file_path)
+    if not remote:
+        file_path = Path(file_path)
+        if not file_path.exists():
+            raise FileNotFoundError(
+                f"Black reference file not found: {file_path}\n"
+                f"Check that the BR path is correct and the file is accessible."
+            )
 
-    # Check disk cache first
-    if cache_dir is not None:
+    # Check disk cache first (local BR only — remote reads stream in place)
+    if cache_dir is not None and not remote:
         cache_file = _br_cache_path(file_path, cache_dir)
         cached = _load_br_from_disk_cache(cache_file)
         if cached is not None:
             return cached
 
-    suffix = file_path.suffix.lower()
+    suffix = _br_basename(file_path).rsplit(".", 1)[-1].lower() if "." in _br_basename(file_path) else ""
 
-    logger.info(f"Loading BR file with all channels: {file_path.name}")
+    logger.info(f"Loading BR file with all channels: {_br_basename(file_path)}")
 
-    if suffix == ".nd2":
+    if suffix == "nd2":
         from bfs2.io.remote_file_utils import RemoteND2Reader
 
         reader = RemoteND2Reader(str(file_path))
@@ -1280,8 +1298,8 @@ def load_br_all_channels(
         median_img = median_project_stack(file_path, scene_index)
         result = {"C0": median_img}
 
-    # Save to disk cache for next time
-    if cache_dir is not None:
+    # Save to disk cache for next time (local BR only; cache_file is unset for remote)
+    if cache_dir is not None and not remote:
         _save_br_to_disk_cache(cache_file, result)
 
     return result
@@ -1652,7 +1670,11 @@ def run_black_reference_subtraction(
     else:
         if not br_manual_paths:
             raise ValueError("Manual mode requires br_manual_paths")
-        br_file_map = {ch: Path(p) for ch, p in br_manual_paths.items()}
+        # Keep remote (http/s3) BR URLs as strings — Path() would collapse
+        # ``https://`` to ``https:/`` and break the RemoteND2Reader read.
+        from bfs2.io.remote_file_utils import is_remote_url
+
+        br_file_map = {ch: (p if is_remote_url(p) else Path(p)) for ch, p in br_manual_paths.items()}
         logger.info(f"Using manual BR paths: {br_file_map}")
 
     # Step 2: Load BR files - try multi-channel extraction first, fall back to single-channel
@@ -1668,7 +1690,7 @@ def run_black_reference_subtraction(
         cache_key = str(br_files_list[0])
         cached = get_cached_br_images(cache_key)
         if cached is not None:
-            logger.info(f"Using cached BR images for: {br_files_list[0].name}")
+            logger.info(f"Using cached BR images for: {_br_basename(br_files_list[0])}")
             br_channel_map = cached.copy()
             # Skip to Step 3 (finding raw files) - cache was already cropped for previous scene
             # But we still need to validate dimensions match for this scene
@@ -1681,9 +1703,8 @@ def run_black_reference_subtraction(
         if len(br_files_list) == 1:
             # Single BR file - try multi-channel extraction
             br_file = br_files_list[0]
-            br_filename = br_file.stem
-            _br_cache_key = str(br_file)  # Reserved for future caching
-            logger.info(f"Attempting multi-channel BR extraction from: {br_file.name}")
+            br_filename = _br_stem(br_file)
+            logger.info(f"Attempting multi-channel BR extraction from: {_br_basename(br_file)}")
             try:
                 multi_channel_br = load_br_all_channels(br_file, scene_index=0)
                 # Check if we got meaningful channel names (not just "C0")
@@ -1737,7 +1758,7 @@ def run_black_reference_subtraction(
         f.write(f"SensorQC: {qc_dir}\n\n")
         f.write("BR Files Used:\n")
         for channel, br_file in br_file_map.items():
-            f.write(f"  {channel}: {br_file.name}\n")
+            f.write(f"  {channel}: {_br_basename(br_file)}\n")
         f.write("\nChannel Mapping Available:\n")
         # Show all channels in br_channel_map (includes named channels like "488", "640")
         for ch_key in sorted(br_channel_map.keys()):
@@ -1837,14 +1858,21 @@ def run_black_reference_subtraction(
     br_files_for_qc = list(br_file_map.values())
     if br_files_for_qc and save_br_projections:
         br_file = br_files_for_qc[0]
-        br_filename = br_file.stem
+        # Per-position QC keying (main #510): unique tag from the source folder so
+        # every well/position writes its own BR QC (position-dependent FPN), not just
+        # the first. _br_stem keeps the BR filename URL-safe for remote (https/s3) BR.
+        br_filename = _br_stem(br_file)
         position_id = re.sub(r"_S\d+$", "", in_path.name)
         qc_tag = f"_{position_id}{scene_suffix}" if position_id else scene_suffix
         scene_qc_key = f"{br_file}{qc_tag}"
 
         if not is_br_qc_saved(scene_qc_key):
+            from bfs2.io.remote_file_utils import is_remote_url
+
             microscope_name = extract_microscope_name(str(br_file))
-            acquisition_date = extract_acquisition_date(br_file)
+            # extract_acquisition_date reads local file metadata via Path.suffix; skip for
+            # remote BR URLs (the projection QC still saves, just without the date).
+            acquisition_date = None if is_remote_url(br_file) else extract_acquisition_date(br_file)
 
             # Determine which channels to save QC for (exclude index fallback keys)
             qc_channels = [ch for ch in br_channel_map.keys() if not (ch.startswith("C") and ch[1:].isdigit())]

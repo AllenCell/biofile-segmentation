@@ -448,3 +448,115 @@ def _plot_accuracy_vs_iou(  # pragma: no cover - plotting
     except Exception as e:
         logger.warning("Could not render accuracy-vs-IoU plot: %s", e)
         return None
+
+
+class _NullArtifacts:
+    """Artifact sink for callers (e.g. the selection sweep) that don't keep a manifest."""
+
+    def add_artifact(self, *args: object, **kwargs: object) -> None:  # noqa: D401 - no-op sink
+        return None
+
+
+def run_training_seg_eval(
+    request,
+    staging,
+    output_root: Path,
+    *,
+    artifacts=None,
+    log=None,
+) -> None:  # pragma: no cover - requires torch + cellpose + GPU
+    """Run the segmentation-based label-free eval for a finished training run; best-effort.
+
+    Shared by ``bfs train_labelfree`` (single model) and ``bfs train_labelfree_select``
+    (each ranked candidate) so both produce the same held-out validation bundle
+    (``accuracy_vs_iou.csv`` + ``.png``, ``volumetric_object_eval.csv``, depth/CNR curves,
+    predicted stacks). Synthesizes the target channel from brightfield with the freshly
+    trained model, segments it with the project's Cellpose model, and benchmarks the
+    predicted objects against the project's ground-truth masks. Only runs in project mode
+    with a held-out split and a resolvable Cellpose model; otherwise it logs why it skipped
+    and returns. Never raises — a failed eval must not fail the training run.
+    """
+    log = log or logger
+    artifacts = artifacts or _NullArtifacts()
+
+    if not getattr(request, "seg_eval", True):
+        log.info("Label-free seg eval skipped: disabled via request.seg_eval=False.")
+        return
+    if not staging.test_pairs:
+        log.info("Label-free seg eval skipped: no held-out test volumes.")
+        return
+
+    # Resolve the project from the held-out pairs themselves (set for project mode AND
+    # training_csv mode), falling back to the first project_dirs entry. The ground-truth
+    # masks + Cellpose settings live in that project. NB: a single project's config is used;
+    # mixing projects with different voxel/anisotropy/models in one run is not supported here.
+    pair_dirs = {p.dataset_dir for p in staging.test_pairs if p.dataset_dir}
+    project_dir = next(iter(pair_dirs), None) or (request.project_dirs[0] if request.project_dirs else None)
+    if project_dir is None:
+        log.info("Label-free seg eval skipped: could not resolve a project for the ground-truth masks.")
+        return
+    if len(pair_dirs) > 1:
+        log.warning(
+            "Label-free seg eval: held-out volumes span %d projects; using %s for masks/config.",
+            len(pair_dirs),
+            project_dir,
+        )
+
+    try:
+        from cellpose import models
+
+        from .labelfree_project import discover_seg_eval_config
+
+        cfg = discover_seg_eval_config(project_dir)
+        seg_model_path = cfg.cell_model if request.compartment == "cell" else cfg.nuclei_model
+        min_size = cfg.cell_min_size if request.compartment == "cell" else cfg.nuclei_min_size
+        if seg_model_path is None:
+            log.warning(
+                "Label-free seg eval skipped: no Cellpose %s model resolved from the project config.",
+                request.compartment,
+            )
+            return
+
+        device = f"cuda:{request.gpu_device}" if request.use_gpu else "cpu"
+        seg_model = models.CellposeModel(gpu=request.use_gpu, pretrained_model=str(seg_model_path), device=None)
+        condition = request.fl_source  # preserve the actual source label (raw / preprocessed / folder)
+
+        outcome = run_labelfree_segmentation_eval(
+            output_root,
+            staging.test_pairs,
+            seg_model=seg_model,
+            project_dir=project_dir,
+            device=device,
+            output_root=output_root,
+            model_name=request.model_name,
+            condition=condition,
+            voxel_z_um=cfg.voxel_z_um,
+            compartment=request.compartment,
+            roi_size=request.roi_size or None,
+            overlap=request.overlap,
+            sw_batch_size=request.sw_batch_size,
+            use_amp=request.use_amp,
+            anisotropy=cfg.anisotropy,
+            min_size=min_size,
+            gpu_device=request.gpu_device if request.use_gpu else None,
+            save_predictions=request.seg_eval_save_predictions,
+            save_float32_predictions=request.seg_eval_save_float32,
+            out_min=request.seg_eval_out_min,
+            out_max=request.seg_eval_out_max,
+            out_max_percentile=request.seg_eval_out_max_percentile,
+            out_min_mode_offset_bins=request.seg_eval_out_min_mode_offset_bins,
+        )
+        for key, path in (
+            ("accuracy_vs_iou", outcome.accuracy_vs_iou_csv),
+            ("accuracy_vs_depth_and_cnr", outcome.depth_cnr_csv),
+            ("seg_object_eval", outcome.object_eval_csv),
+        ):
+            if path is not None:
+                artifacts.add_artifact(key, path)
+        for plot in outcome.plots:
+            artifacts.add_artifact(f"plot_{plot.stem}", plot)
+        if outcome.prediction_dir is not None:
+            artifacts.add_artifact("predictions", outcome.prediction_dir)
+        log.info("Label-free seg eval complete (%d volume(s)).", outcome.n_volumes)
+    except Exception as e:
+        log.warning("Label-free seg eval failed (continuing without it): %s", e)

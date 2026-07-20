@@ -31,9 +31,17 @@ def _find_project_root(output_dir: Path) -> Path:
 
     d = output_dir
     for _ in range(5):
-        if (d / "configs").is_dir():
-            return d
-        children = {c.name for c in d.iterdir() if c.is_dir()} if d.is_dir() else set()
+        # Walking up an output dir on a Windows drive can reach the drive root
+        # (e.g. /mnt/c, C:\), whose listing includes locked system files
+        # (DumpStack.log.tmp, $RECYCLE.BIN) that raise PermissionError on stat.
+        # Guard BOTH probes (configs/ and iterdir): an unreadable ancestor is
+        # treated as "no marker here" so the walk keeps going instead of crashing.
+        try:
+            if (d / "configs").is_dir():
+                return d
+            children = {c.name for c in d.iterdir() if c.is_dir()} if d.is_dir() else set()
+        except OSError:
+            children = set()
         if children & _STAGE_DIRS:
             return d
         parent = d.parent

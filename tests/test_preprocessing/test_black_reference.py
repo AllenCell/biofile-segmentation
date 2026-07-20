@@ -852,3 +852,51 @@ def test_subtract_black_reference_broadcast_shape():
     for i in range(z):
         expected = 1000 + i * 100 - 200
         assert np.all(result[i] == expected)
+
+
+# --- remote (S3/HTTPS) black reference support --------------------------------
+
+
+def test_br_basename_and_stem_urls_and_paths():
+    from bfs2.preprocessing.black_reference import _br_basename, _br_stem
+
+    assert _br_basename("https://s3.amazonaws.com/b/br_20260428.nd2?X-Amz=1") == "br_20260428.nd2"
+    assert _br_stem("https://s3.amazonaws.com/b/br_20260428.nd2") == "br_20260428"
+    assert _br_basename(Path("/allen/x/br.nd2")) == "br.nd2"
+    assert _br_stem(Path("/allen/x/br.nd2")) == "br"
+
+
+def test_load_br_all_channels_reads_remote_url_without_exists(monkeypatch):
+    """A remote br_path must be streamed + median-projected via RemoteND2Reader,
+    never Path()-mangled or gated on .exists() (regression for S3/HTTPS BR)."""
+    import bfs2.io.remote_file_utils as rfu
+    from bfs2.preprocessing import black_reference as br
+
+    class _FakeReader:
+        num_channels = 2
+        channels = ["488", "640"]
+        num_timepoints = 1
+        num_z = 3
+        height = 4
+        width = 4
+
+        def __init__(self, path):
+            assert path.startswith("https://"), f"URL must be passed un-mangled, got {path!r}"
+
+        def read_zstack(self, t, c, s):
+            return np.full((3, 4, 4), 10 * (c + 1), dtype=np.uint16)
+
+    monkeypatch.setattr(rfu, "RemoteND2Reader", _FakeReader)
+    # exists() would be False for a URL — if the code calls it, it raises FileNotFoundError.
+    res = br.load_br_all_channels("https://s3.us-west-2.amazonaws.com/bucket/br_x.nd2", scene_index=0)
+    assert set(res) == {"488", "640"}
+    assert res["488"].shape == (4, 4) and int(res["488"][0, 0]) == 10  # median over Z
+    assert int(res["640"][0, 0]) == 20
+
+
+def test_load_br_all_channels_local_missing_still_raises(tmp_path):
+    """Local path handling unchanged: a missing local BR still raises clearly."""
+    from bfs2.preprocessing.black_reference import load_br_all_channels
+
+    with pytest.raises(FileNotFoundError, match="Black reference file not found"):
+        load_br_all_channels(tmp_path / "nope.nd2")

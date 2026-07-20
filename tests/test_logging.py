@@ -48,6 +48,85 @@ class TestLoggingSetup:
         logger = get_logger("test")
         assert logger is not None
 
+    def test_set_console_level_leaves_file_handler(self, tmp_path):
+        """Debug-toggle: set_console_level moves the console handler only; the JSONL
+        file handler keeps its level so nothing is lost from the on-disk log."""
+        from bfs2.utils.logging_setup import configure_logging, set_console_level
+
+        configure_logging(log_dir=tmp_path / "logs", level="INFO", console_output=True)
+        root = logging.getLogger()
+        console = next(
+            h
+            for h in root.handlers
+            if getattr(h, logging_setup._BFS2_HANDLER_ATTR, False)
+            and isinstance(h, logging.StreamHandler)
+            and not isinstance(h, logging.FileHandler)
+        )
+        file_h = next(
+            h
+            for h in root.handlers
+            if getattr(h, logging_setup._BFS2_HANDLER_ATTR, False) and isinstance(h, logging.FileHandler)
+        )
+
+        set_console_level("WARNING")  # debug OFF
+        assert console.level == logging.WARNING
+        assert file_h.level == logging.INFO  # file untouched
+
+        set_console_level("INFO")  # debug ON
+        assert console.level == logging.INFO
+        assert file_h.level == logging.INFO
+
+    def test_debug_console_level_gates_info_keeps_errors_any_module(self, tmp_path, capsys):
+        """The Debug switch (via set_console_level) controls console output for a
+        logger from ANY step module: INFO shown when on, suppressed when off, while
+        errors always show. This is what makes it work on every step."""
+        from bfs2.utils.logging_setup import configure_logging, get_logger, set_console_level
+
+        # Configure INSIDE the test so the console handler binds to capsys's stdout.
+        configure_logging(log_dir=tmp_path / "logs", level="INFO", console_output=True, console_colors=False)
+        log = get_logger("bfs2.segmentation.orchestrator")  # a real "step" module name
+
+        set_console_level("INFO")  # debug ON
+        log.info("STEP_INFO_ON")
+        log.error("STEP_ERR_ON")
+        out_on = capsys.readouterr().out
+
+        set_console_level("WARNING")  # debug OFF
+        log.info("STEP_INFO_OFF")
+        log.error("STEP_ERR_OFF")
+        out_off = capsys.readouterr().out
+
+        assert "STEP_INFO_ON" in out_on and "STEP_ERR_ON" in out_on
+        assert "STEP_INFO_OFF" not in out_off  # info suppressed when debug off
+        assert "STEP_ERR_OFF" in out_off  # errors still shown
+
+    def test_end_to_end_console_toggle_via_app_flow(self, tmp_path, capsys):
+        """Integration: replicate a rerun (configure_logging -> resolve_console_debug
+        -> set_console_level -> step-module log) and confirm the console toggles with
+        the per-page Debug boxes, last-writer-wins, while errors always show."""
+        from bfs2.ui.streamlit_app.app import resolve_console_debug
+        from bfs2.utils.logging_setup import configure_logging, get_logger, set_console_level
+
+        def rerun(session_state) -> str:
+            configure_logging(log_dir=tmp_path / "logs", level="INFO", console_output=True, console_colors=False)
+            set_console_level("INFO" if resolve_console_debug(session_state) else "WARNING")
+            get_logger("bfs2.segmentation.orchestrator").info("STEP_INFO")
+            get_logger("bfs2.preprocessing.pipeline").error("STEP_ERR")
+            return capsys.readouterr().out
+
+        ss: dict = {}
+        out = rerun(ss)  # default: debug_mode on
+        assert "STEP_INFO" in out and "STEP_ERR" in out
+        ss["debug_mode"] = False  # uncheck Load Data
+        out = rerun(ss)
+        assert "STEP_INFO" not in out and "STEP_ERR" in out
+        ss["seg_debug_mode"] = True  # another page's box turns it back on
+        out = rerun(ss)
+        assert "STEP_INFO" in out
+        ss["seg_debug_mode"] = False  # last writer wins -> quiet
+        out = rerun(ss)
+        assert "STEP_INFO" not in out and "STEP_ERR" in out
+
     def test_get_logger_returns_logger(self):
         """Test get_logger returns a logger instance."""
         from bfs2.utils.logging_setup import get_logger

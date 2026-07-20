@@ -1076,94 +1076,12 @@ def run_training(
 def _run_labelfree_seg_eval(request, staging, output_root, artifacts, log) -> None:  # pragma: no cover - GPU
     """Run the segmentation-based label-free eval; best-effort (never fails the run).
 
-    Synthesizes the nuclei (or cell) channel from brightfield with the freshly-trained
-    model, segments it with the project's Cellpose model, and benchmarks predicted objects
-    against the existing ground-truth masks (accuracy vs IoU threshold / depth / CNR). Only
-    runs in project mode with a held-out split and a resolvable Cellpose model; otherwise it
-    logs why it skipped and returns.
+    Thin adapter over :func:`bfs2.training.labelfree_seg_eval.run_training_seg_eval` (shared
+    with the selection sweep so every candidate gets the same held-out validation bundle).
     """
-    if not getattr(request, "seg_eval", True):
-        log.info("Label-free seg eval skipped: disabled via request.seg_eval=False.")
-        return
-    if not staging.test_pairs:
-        log.info("Label-free seg eval skipped: no held-out test volumes.")
-        return
+    from .training.labelfree_seg_eval import run_training_seg_eval
 
-    # Resolve the project from the held-out pairs themselves (set for project mode AND
-    # training_csv mode), falling back to the first project_dirs entry. The ground-truth
-    # masks + Cellpose settings live in that project. NB: a single project's config is used;
-    # mixing projects with different voxel/anisotropy/models in one run is not supported here.
-    pair_dirs = {p.dataset_dir for p in staging.test_pairs if p.dataset_dir}
-    project_dir = next(iter(pair_dirs), None) or (request.project_dirs[0] if request.project_dirs else None)
-    if project_dir is None:
-        log.info("Label-free seg eval skipped: could not resolve a project for the ground-truth masks.")
-        return
-    if len(pair_dirs) > 1:
-        log.warning(
-            "Label-free seg eval: held-out volumes span %d projects; using %s for masks/config.",
-            len(pair_dirs),
-            project_dir,
-        )
-
-    try:
-        from cellpose import models
-
-        from .training.labelfree_project import discover_seg_eval_config
-        from .training.labelfree_seg_eval import run_labelfree_segmentation_eval
-
-        cfg = discover_seg_eval_config(project_dir)
-        seg_model_path = cfg.cell_model if request.compartment == "cell" else cfg.nuclei_model
-        min_size = cfg.cell_min_size if request.compartment == "cell" else cfg.nuclei_min_size
-        if seg_model_path is None:
-            log.warning(
-                "Label-free seg eval skipped: no Cellpose %s model resolved from the project config.",
-                request.compartment,
-            )
-            return
-
-        device = f"cuda:{request.gpu_device}" if request.use_gpu else "cpu"
-        seg_model = models.CellposeModel(gpu=request.use_gpu, pretrained_model=str(seg_model_path), device=None)
-        condition = request.fl_source  # preserve the actual source label (raw / preprocessed / folder)
-
-        outcome = run_labelfree_segmentation_eval(
-            output_root,
-            staging.test_pairs,
-            seg_model=seg_model,
-            project_dir=project_dir,
-            device=device,
-            output_root=output_root,
-            model_name=request.model_name,
-            condition=condition,
-            voxel_z_um=cfg.voxel_z_um,
-            compartment=request.compartment,
-            roi_size=request.roi_size or None,
-            overlap=request.overlap,
-            sw_batch_size=request.sw_batch_size,
-            use_amp=request.use_amp,
-            anisotropy=cfg.anisotropy,
-            min_size=min_size,
-            gpu_device=request.gpu_device if request.use_gpu else None,
-            save_predictions=request.seg_eval_save_predictions,
-            save_float32_predictions=request.seg_eval_save_float32,
-            out_min=request.seg_eval_out_min,
-            out_max=request.seg_eval_out_max,
-            out_max_percentile=request.seg_eval_out_max_percentile,
-            out_min_mode_offset_bins=request.seg_eval_out_min_mode_offset_bins,
-        )
-        for key, path in (
-            ("accuracy_vs_iou", outcome.accuracy_vs_iou_csv),
-            ("accuracy_vs_depth_and_cnr", outcome.depth_cnr_csv),
-            ("seg_object_eval", outcome.object_eval_csv),
-        ):
-            if path is not None:
-                artifacts.add_artifact(key, path)
-        for plot in outcome.plots:
-            artifacts.add_artifact(f"plot_{plot.stem}", plot)
-        if outcome.prediction_dir is not None:
-            artifacts.add_artifact("predictions", outcome.prediction_dir)
-        log.info("Label-free seg eval complete (%d volume(s)).", outcome.n_volumes)
-    except Exception as e:
-        log.warning("Label-free seg eval failed (continuing without it): %s", e)
+    run_training_seg_eval(request, staging, output_root, artifacts=artifacts, log=log)
 
 
 def run_labelfree_training(
@@ -2187,12 +2105,18 @@ def run_classification(
                 class_distribution: dict[str, int] = {}
 
                 # Import and run classification
-                from .classification.batch_classifier import BatchClassifier
-                from .classification.feature_loader import FeatureLoader
+                import pandas as pd
 
-                # Load features
-                loader = FeatureLoader(request.features_path)
-                features_df = loader.load()
+                from .classification.batch_classifier import BatchClassifier
+
+                # Load the features table (Parquet or CSV) into a DataFrame.
+                # BatchClassifier builds its own FeatureLoader from a DataFrame, so
+                # read the file here rather than passing the Path to FeatureLoader
+                # (which expects a DataFrame and fails with 'PosixPath'...'.copy').
+                if request.features_path.suffix.lower() in (".parquet", ".pq"):
+                    features_df = pd.read_parquet(request.features_path)
+                else:
+                    features_df = pd.read_csv(request.features_path)
 
                 # Run classification
                 trained_model_path: Path | None = None

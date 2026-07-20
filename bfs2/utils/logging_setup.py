@@ -217,6 +217,27 @@ def configure_logging(
     return _log_file_path
 
 
+def set_console_level(level: str | int) -> None:
+    """Set the console handler's level only, leaving the JSONL file handler alone.
+
+    Lets the Streamlit "Debug Mode" toggle control terminal verbosity without
+    losing anything from the on-disk log: ``INFO`` shows all info + errors on the
+    console, ``WARNING`` quiets info-level chatter (fast, no per-rerun flood) while
+    still surfacing warnings/errors. The file handler keeps its configured level.
+    Idempotent and safe to call on every rerun.
+    """
+    lvl = getattr(logging, level.upper()) if isinstance(level, str) else level
+    for handler in logging.getLogger().handlers:
+        # the console handler is our stdout StreamHandler; the file handler is a
+        # FileHandler (a StreamHandler subclass) — exclude it so the log file keeps INFO.
+        if (
+            getattr(handler, _BFS2_HANDLER_ATTR, False)
+            and isinstance(handler, logging.StreamHandler)
+            and not isinstance(handler, logging.FileHandler)
+        ):
+            handler.setLevel(lvl)
+
+
 def get_logger(name: str | None = None) -> Any:
     """
     Get a structured logger instance.
