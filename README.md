@@ -142,6 +142,14 @@ End-to-end walkthroughs of every primary BFS2 workflow — pick one and follow i
 | 3D segmentation and cell sorting plugin | [view](docs/workflows/training/seg-cell-sorting-plugin.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/seg-cell-sorting-plugin.html) |
 | 3D spheroid thickness pipeline with VAST export | [view](docs/workflows/training/3d-spheroid-thickness-pipeline.md) | [view](https://allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html) |
 
+**Model fine-tuning**
+
+Fine-tune a custom Cellpose model on your own 3D masks — 3D→2D slicing, class-aware sampling, slice/volumetric evaluation, and a learning-curve sweep — then use it in `bfs segment`.
+
+| Guide | Markdown | Rendered HTML |
+|---|---|---|
+| Fine-Tuning Cellpose Models | [view](docs/cellpose-finetuning.md) | [view](https://allencell.github.io/biofile-segmentation/latest/cellpose-finetuning/) |
+
 > **Why two columns.** GitHub's web UI shows committed `.html` files as raw source code, not rendered pages. The "Rendered HTML" links point at the GitHub Pages site at <https://allencell.github.io/biofile-segmentation/> — `latest` is an alias for whichever release is current (and tracks `dev` between releases). The Pages site is deployed by `.github/workflows/docs.yml` on every push to `main`, with frozen per-release snapshots from `release-please.yml`'s `build-versioned-docs` job on each tag. The Pages site is publicly viewable; the source repo remains private. Click "Suggest an edit" or "Report a problem" on any rendered page to propose changes — the docs evolve with the codebase.
 
 ### Quick Python API Example

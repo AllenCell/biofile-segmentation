@@ -176,6 +176,62 @@ In Docker/Beaker, if `BFS2_MODELS_DIR` is set and a model directory starts with 
 
 ---
 
+## Fine-tuning custom models with bfs train
+
+`bfs train` fine-tunes a Cellpose model from your own 3D masks; `bfs train_sweep` runs a learning-curve sweep across training-set sizes. See the [Fine-Tuning Cellpose Models](cellpose-finetuning.md) guide for the full walkthrough — this is the flag reference.
+
+Pairs are discovered from the filesystem: a mask `<stem>_masks.tif` pairs with image `<stem>.tif` (nuclei) or `<stem>_nuclei.tif` + `<stem>_cell.tif` (cell). The saved weights land at `<output-dir>/training/<model-name>/models/<model-name>` — pass that to `bfs segment --seg-model-nuc` / `--seg-model-cyto`.
+
+```bash
+bfs train \
+  --dataset-dirs /data/finetune/exp_a,/data/finetune/exp_b \
+  --compartment nuclei \
+  --base-model cpsam \
+  --model-name H2B_3D_v1 \
+  --anisotropy 3 \
+  --total-slices 800 --frac-xy 0.5 --frac-yz 0.25 --frac-xz 0.25 \
+  --min-objects-per-slice 3 --max-objects-per-slice 60 \
+  --eval-mode both \
+  --n-epochs 100 \
+  --output-dir /analysis/finetune \
+  --gpu
+```
+
+| Flag | Purpose |
+|------|---------|
+| `--dataset-dirs` | Comma-separated directories of paired image/mask TIFFs (pooled). |
+| `--compartment` | `nuclei` (single image) or `cell` (nuclei+cell composited). |
+| `--base-model` | Built-in (`cpsam`, `cpsam_v2`, `cpdino`, `cpdino-vitb`) or a custom model path. |
+| `--model-name` | Name for the saved fine-tuned model. |
+| `--anisotropy` | Z/XY spacing ratio; governs YZ/XZ plane resampling. |
+| `--planes` | Planes to slice (default `YX,YZ,XZ`). |
+| `--min-objects-per-slice` / `--max-objects-per-slice` | Drop slices outside the object-count range (max `0` = no upper bound). |
+| `--total-slices` | Global cap on staged slices across all FOVs (`0` = keep all). |
+| `--frac-xy` / `--frac-yz` / `--frac-xz` | Target plane composition of the selection. |
+| `--skip-class` / `--boost-class` | Class rules (e.g. `"apoptosis>3"`, `"metaphase>=2"`) using `classification/predictions.csv`; boost = prioritized sampling. |
+| `--frac-class` | Target fraction containing a class, e.g. `"metaphase>=1:0.3"`. |
+| `--classification-csv` / `--class-min-confidence` | Explicit predictions CSV and confidence gate. |
+| `--test-split` | Fraction of source volumes held out for evaluation. |
+| `--eval-mode` | `slice` (2D AP), `volume` (3D `do_3D` AP, with per-object depth/CNR breakdown), or `both`. |
+| `--n-epochs` / `--learning-rate` / `--weight-decay` / `--batch-size` | Training hyperparameters. |
+| `--gpu` / `--gpu-device` | Use GPU; select device index. |
+| `--dry-run` | Stage the dataset and write `training_set.csv` without training. |
+
+Learning-curve sweep (single-GPU training; independent per-size runs spread across `--gpu-devices`):
+
+```bash
+bfs train_sweep \
+  --dataset-dirs /data/finetune/exp_a,/data/finetune/exp_b \
+  --sizes 0.1,0.25,0.5,1.0 \
+  --base-model cpsam \
+  --model-name H2B_3D \
+  --eval-mode volume \
+  --gpu-devices 0,1,2,3 \
+  --output-dir /analysis/finetune
+```
+
+---
+
 ## Full single-file pipeline from CLI args
 
 ```bash

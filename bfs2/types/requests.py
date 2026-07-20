@@ -26,6 +26,7 @@ __all__ = [
     "BaseRequest",
     "PreprocessRequest",
     "SegmentationRequest",
+    "TrainingRequest",
     "TrackingRequest",
     "FeatureRequest",
     "ClassificationRequest",
@@ -400,6 +401,89 @@ class SegmentationRequest(BaseRequest):
         self.use_3d = self.nuclei_method == "3d_flows"
         # Sync legacy seg_method with nuclei_method
         self.seg_method = self.nuclei_method
+
+
+@dataclass
+class TrainingRequest(BaseRequest):
+    """
+    Request for fine-tuning a custom Cellpose model from 3D masks.
+
+    Cellpose models are 2D; "3D training" slices 3D image+mask volumes into 2D
+    crops (YX, YZ, XZ planes) and trains on those. The resulting model is used at
+    inference with ``do_3D=True`` (or 2D stitching). Source (image, mask) pairs can
+    be pooled across multiple project/dataset directories. For the ``cell``
+    compartment, nuclei and cell channels are composited into a 2-channel input.
+    """
+
+    # Source data — one or more directories holding paired image/mask TIFFs.
+    dataset_dirs: list[Path] = field(default_factory=list)
+    compartment: Literal["nuclei", "cell"] = "nuclei"
+    recursive: bool = True  # search dataset_dirs recursively for pairs
+
+    # Pairing conventions (stem + suffix). A mask ``<stem><mask_suffix>`` pairs with
+    # an image ``<stem><image_suffix>`` (nuclei compartment) or with both
+    # ``<stem><nuclei_suffix>`` and ``<stem><cell_suffix>`` (cell compartment).
+    mask_suffix: str = "_masks.tif"
+    image_suffix: str = ".tif"
+    nuclei_suffix: str = "_nuclei.tif"
+    cell_suffix: str = "_cell.tif"
+
+    # Base model to fine-tune from (any cellpose 4.2 built-in or a custom path).
+    base_model: str = "cpsam"
+    model_name: str = "bfs_custom_model"
+
+    # 3D -> 2D slicing
+    anisotropy: float = 1.0
+    planes: tuple[str, ...] = ("YX", "YZ", "XZ")
+    crop_size: int = 0  # 0 = use full plane (no random cropping)
+    # Per-slice filtering to keep only informative slices (cuts training time).
+    # A slice is kept only if min <= object_count <= max, then up to
+    # ``nimg_per_volume`` survivors are randomly retained per source volume/FOV.
+    min_objects_per_slice: int = 2  # drop slices with fewer labels than this
+    max_objects_per_slice: int = 0  # drop slices with more labels (0 = no upper bound)
+    nimg_per_volume: int = 0  # max slices kept per source volume/FOV (0 = keep all)
+    # Class-based filtering using BFS classification results
+    # (project/classification/predictions.csv, joined by object_id + timepoint).
+    # Rules are "class OP threshold" strings (e.g. "apoptosis>3").
+    skip_class_rules: list[str] = field(default_factory=list)  # drop slices matching any
+    boost_class_rules: list[str] = field(default_factory=list)  # sample matching slices first
+    classification_csv: str = ""  # explicit predictions CSV (else auto-discovered)
+    class_min_confidence: float = 0.0  # ignore predictions below this confidence
+    # Global slice sampling across all FOVs (cuts training time; single source of truth
+    # recorded to training_set.csv). total_slices<=0 keeps all slices that pass filters.
+    total_slices: int = 0  # global training-slice budget across all volumes
+    frac_xy: float = 0.0  # target fraction of selected slices from the YX plane
+    frac_yz: float = 0.0  # target fraction from the YZ plane
+    frac_xz: float = 0.0  # target fraction from the XZ plane
+    # "class OP n:fraction" targets, e.g. "metaphase>=1:0.3" (>=30% contain metaphase).
+    class_fraction_rules: list[str] = field(default_factory=list)
+    test_split: float = 0.1  # fraction of source volumes held out for evaluation
+
+    # Training hyperparameters (cellpose train.train_seg defaults)
+    n_epochs: int = 100
+    learning_rate: float = 1e-5
+    weight_decay: float = 0.1
+    batch_size: int = 1
+
+    # Evaluation
+    eval_iou_thresholds: tuple[float, ...] = (0.5, 0.75, 0.9)
+    # "slice" = 2D AP on held-out slices (fast); "volume" = 3D AP via do_3D on
+    # held-out whole volumes (real-world); "both" = report each.
+    eval_mode: Literal["slice", "volume", "both"] = "slice"
+
+    # Compute
+    use_gpu: bool = True
+    gpu_device: int = 0
+    seed: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        validated: list[Path] = []
+        for d in self.dataset_dirs:
+            if not isinstance(d, (str, Path)):
+                raise ValueError(f"dataset_dirs entry {d!r} is not a valid path (expected str or Path).")
+            validated.append(Path(d))
+        self.dataset_dirs = validated
 
 
 @dataclass

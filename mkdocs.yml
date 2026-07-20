@@ -53,6 +53,7 @@ nav:
       - Parameter Guide: BFS2_Parameter_Guide.md
       - Nellie Structure Tuning: nellie_structure_tuning.md
       - CLI Usage: cli.md
+      - Fine-Tuning Cellpose Models: cellpose-finetuning.md
       - Data Viewer: data-viewer.md
       - Plugin System: PLUGINS.md
       - Plugins:
