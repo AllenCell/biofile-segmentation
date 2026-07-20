@@ -116,6 +116,25 @@ def _fetch_byte_range(url: str, offset: int, size: int) -> bytes:
     return fs.cat_file(path, start=offset, end=offset + size)
 
 
+def _chunk_needed_bytes(chunk_bytes: bytes, offset: int) -> int:
+    """Authoritative on-disk length of an ND2 chunk from its 16-byte header.
+
+    Parses ``name_len`` and ``data_len`` from the chunk header and returns
+    ``16 + name_len + data_len`` — the length ``nd2.read_nd2_chunk`` trusts.
+    Used to detect (and top up) a short read when the cached chunkmap ``size``
+    under-reports the true chunk length. Returns ``len(chunk_bytes)`` unchanged
+    when fewer than 16 header bytes are available to parse.
+    """
+    if len(chunk_bytes) < 16:
+        return len(chunk_bytes)
+    signature = struct.unpack("<I", chunk_bytes[0:4])[0]
+    if signature != 0x0ABECEDA:
+        raise ValueError(f"Invalid ND2 signature at offset {offset}: {hex(signature)}")
+    name_length = struct.unpack("<I", chunk_bytes[4:8])[0]
+    data_length = struct.unpack("<Q", chunk_bytes[8:16])[0]
+    return 16 + name_length + data_length
+
+
 def _fetch_chunk_remote(url: str, offset: int, known_total: int | None) -> bytes:
     """Fetch exactly one ND2 chunk (16-byte header + name + data) from a URL.
 
@@ -125,9 +144,19 @@ def _fetch_chunk_remote(url: str, offset: int, known_total: int | None) -> bytes
     exactly that range. This avoids the previous fixed ``16 + 8192 + frame +
     1024`` estimate, which over-read every chunk and could truncate chunks with
     long names or larger-than-expected payloads — see code-review finding I2.
+
+    The cached chunkmap ``size`` is only a hint: some ND2 writers under-report
+    it (e.g. it excludes trailing padding), so a single ``known_total`` read can
+    come up short and truncate the frame. The chunk header's ``data_length`` is
+    authoritative (it is what ``nd2.read_nd2_chunk`` trusts), so when the first
+    read does not cover ``16 + name_len + data_len`` we re-fetch the exact range.
     """
     if known_total is not None and known_total >= 16:
-        return _fetch_byte_range(url, offset, known_total)
+        chunk_bytes = _fetch_byte_range(url, offset, known_total)
+        needed = _chunk_needed_bytes(chunk_bytes, offset)
+        if len(chunk_bytes) < needed:
+            chunk_bytes = _fetch_byte_range(url, offset, needed)
+        return chunk_bytes
 
     header = _fetch_byte_range(url, offset, 16)
     if len(header) < 16:
@@ -146,10 +175,20 @@ def _read_chunk_from_handle(f: Any, offset: int, known_total: int | None) -> byt
     Mirrors :func:`_fetch_chunk_remote` for local/UNC files: an exact read
     using the cached chunkmap length when known, otherwise a two-step
     header-then-exact read. Replaces the over-reading fixed estimate (I2).
+
+    The cached chunkmap ``size`` is only a hint and is occasionally smaller than
+    the true ``name_len + data_len`` (some ND2 writers under-report it), which
+    would truncate the frame. The chunk header's ``data_length`` is
+    authoritative, so when the single ``known_total`` read comes up short we read
+    the remaining bytes (the handle is already positioned right after them).
     """
     f.seek(offset)
     if known_total is not None and known_total >= 16:
-        return f.read(known_total)
+        chunk_bytes = f.read(known_total)
+        needed = _chunk_needed_bytes(chunk_bytes, offset)
+        if len(chunk_bytes) < needed:
+            chunk_bytes += f.read(needed - len(chunk_bytes))
+        return chunk_bytes
 
     header = f.read(16)
     if len(header) < 16:

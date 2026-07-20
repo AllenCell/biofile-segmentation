@@ -90,17 +90,68 @@ class TestI2ExactChunkRead:
     def test_known_total_reads_exact_single_range(self, monkeypatch):
         import bfs2.io.remote_file_utils as rfu
 
+        name = b"ImageDataSeq|0!"
+        data = b"\x00" * 32
+        full = _make_chunk_bytes(name, data)  # 16 + name + data
         ranges = []
 
         def _fake_range(url, offset, size):
             ranges.append((offset, size))
-            return b"x" * size
+            return full[:size]
 
         monkeypatch.setattr(rfu, "_fetch_byte_range", _fake_range)
 
-        rfu._fetch_chunk_remote("s3://b/k.nd2", offset=500, known_total=128)
-        # Single read of exactly the known length — no header probe, no over-read.
-        assert ranges == [(500, 128)]
+        out = rfu._fetch_chunk_remote("s3://b/k.nd2", offset=500, known_total=len(full))
+        # known_total covers the whole chunk -> single read, no top-up.
+        assert ranges == [(500, len(full))]
+        assert out == full
+
+    def test_known_total_short_tops_up_to_authoritative_length(self, monkeypatch):
+        """Regression: chunkmap size under-reports name+data -> re-fetch full chunk.
+
+        Mirrors the real-world ND2 where the cached chunkmap ``size`` was 4072
+        bytes short of the header's ``name_len + data_len``, truncating the frame
+        ("Frame data too small"). The helper must top up to the header length.
+        """
+        import bfs2.io.remote_file_utils as rfu
+
+        name = b"ImageDataSeq|7!"
+        data = b"\xcd" * 200
+        full = _make_chunk_bytes(name, data)
+        short_total = len(full) - 64  # chunkmap under-reports by 64 bytes
+        ranges = []
+
+        def _fake_range(url, offset, size):
+            ranges.append((offset, size))
+            return full[:size]
+
+        monkeypatch.setattr(rfu, "_fetch_byte_range", _fake_range)
+
+        out = rfu._fetch_chunk_remote("s3://b/k.nd2", offset=0, known_total=short_total)
+        # First the short read, then a re-fetch of the authoritative full length.
+        assert ranges == [(0, short_total), (0, len(full))]
+        assert out == full
+
+    def test_known_total_oversized_is_harmless(self, monkeypatch):
+        """chunkmap size larger than the real chunk -> single read, no top-up."""
+        import bfs2.io.remote_file_utils as rfu
+
+        name = b"ImageDataSeq|0!"
+        data = b"\x11" * 48
+        full = _make_chunk_bytes(name, data)
+        ranges = []
+
+        def _fake_range(url, offset, size):
+            ranges.append((offset, size))
+            # Server returns only what exists even if asked for more.
+            return full[:size]
+
+        monkeypatch.setattr(rfu, "_fetch_byte_range", _fake_range)
+
+        out = rfu._fetch_chunk_remote("s3://b/k.nd2", offset=0, known_total=len(full) + 4096)
+        assert ranges == [(0, len(full) + 4096)]
+        # Read already covers the authoritative length -> no second fetch.
+        assert out == full
 
     def test_unknown_total_reads_header_then_exact(self, monkeypatch):
         import bfs2.io.remote_file_utils as rfu
@@ -130,6 +181,37 @@ class TestI2ExactChunkRead:
         monkeypatch.setattr(rfu, "_fetch_byte_range", lambda url, o, s: bad[:s])
         with pytest.raises(ValueError, match="Invalid ND2 signature"):
             rfu._fetch_chunk_remote("s3://b/k.nd2", offset=0, known_total=None)
+
+    def test_local_handle_short_known_total_tops_up(self):
+        """Local/UNC path: short chunkmap size must top up from the file handle.
+
+        This is the exact path in the reported traceback (_read_zstack_local ->
+        read_and_decode_chunk -> _read_chunk_from_handle) where a 4072-byte-short
+        chunkmap size truncated the frame.
+        """
+        import io
+
+        import bfs2.io.remote_file_utils as rfu
+
+        name = b"ImageDataSeq|5!"
+        data = b"\x7e" * 256
+        full = _make_chunk_bytes(name, data)
+        # Place the chunk at a non-zero offset to exercise the seek.
+        f = io.BytesIO(b"\x99" * 10 + full)
+        short_total = len(full) - 4072 if len(full) > 4072 else len(full) - 16
+
+        out = rfu._read_chunk_from_handle(f, offset=10, known_total=short_total)
+        assert out == full
+
+    def test_local_handle_invalid_signature_raises(self):
+        import io
+
+        import bfs2.io.remote_file_utils as rfu
+
+        bad = struct.pack("<I", 0xDEADBEEF) + b"\x00" * 12 + b"payload"
+        f = io.BytesIO(bad)
+        with pytest.raises(ValueError, match="Invalid ND2 signature"):
+            rfu._read_chunk_from_handle(f, offset=0, known_total=16)
 
 
 # ---------------------------------------------------------------------------
