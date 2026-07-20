@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.25.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.25.0...v2.25.1) (2026-07-09)
+
+
+### Fixed
+
+* **preprocessing:** denoise multi-channel 'all', write-rate slowdown, and multi-GPU defaults ([#520](https://github.com/AllenCell/biofile-segmentation/issues/520)) ([4f5e7df](https://github.com/AllenCell/biofile-segmentation/commit/4f5e7df5380ef1ef69ab42c858af6d29c9cc3d9b))
+* prevent window wedging when frame linking fails ([#521](https://github.com/AllenCell/biofile-segmentation/issues/521)) ([27e7c27](https://github.com/AllenCell/biofile-segmentation/commit/27e7c27d1a60a1af88fcb14148ddfff89da98c83))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([e7fdeb8](https://github.com/AllenCell/biofile-segmentation/commit/e7fdeb836ce4e59b4682cd75a43a1f7ba9945315))
+
 ## [2.25.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.24.0...v2.25.0) (2026-07-08)
 
 

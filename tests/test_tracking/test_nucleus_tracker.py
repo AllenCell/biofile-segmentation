@@ -243,6 +243,68 @@ def test_add_timepoint_preserves_prev_mask_when_gap_closing_disabled():
 
 
 @pytest.mark.unit
+def test_window_commit_does_not_wedge_when_overlap_raises():
+    """Regression: a single frame's linking error must not wedge the window.
+
+    Previously, if ``_track_overlap`` raised, ``window_timepoints`` was never
+    advanced (the ``popleft`` sat after the call), so every subsequent frame
+    retried the same head frame and — once its cached mask had been pruned —
+    failed forever with ``KeyError`` on ``timepoint_masks[prev_timepoint]``.
+    The window must always advance, converting a total-position failure into a
+    single-frame warning.
+    """
+    tracker = NucleusTracker(search_radius=50.0, global_window=6)
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated linking failure")
+
+    tracker._track_overlap = _boom  # emulate a per-frame tracking error
+
+    committed = []
+    for t in range(1, 11):
+        mask = np.zeros((10, 10, 10), dtype=np.uint16)
+        mask[3:6, 3:6, 3:6] = 1
+        nuclei = extract_nuclei_from_mask(mask, timepoint=t)
+        tracker.add_timepoint(t, nuclei, mask)
+        committed.extend(tracker.track_timepoint(t))  # must not raise
+
+    # Every frame past the first committed despite the linking failures, and the
+    # window stayed bounded rather than growing unbounded.
+    assert committed == list(range(1, 10))
+    assert len(tracker.window_timepoints) <= max(2, tracker.global_window)
+
+    # No silent data loss: every committed frame's nuclei still received a
+    # track_id (degraded to singleton tracks) so build_tracked_mask keeps them
+    # instead of dropping unlabeled nuclei to background.
+    for t in committed:
+        assert all(n.track_id is not None for n in tracker.timepoint_nuclei[t])
+
+
+@pytest.mark.unit
+def test_window_commit_survives_missing_cached_mask():
+    """Regression for the reported ``KeyError`` on ``timepoint_masks[prev_timepoint]``.
+
+    When the oldest window frame's mask has been pruned, committing it must not
+    raise: the frame is still returned as committed and the window advances.
+    """
+    tracker = NucleusTracker(search_radius=50.0, global_window=6)
+
+    for t in (1, 2):
+        mask = np.zeros((10, 10, 10), dtype=np.uint16)
+        mask[3:6, 3:6, 3:6] = 1
+        tracker.add_timepoint(t, extract_nuclei_from_mask(mask, timepoint=t), mask)
+
+    tracker.window_timepoints.clear()
+    tracker.window_timepoints.extend([1, 2])
+    del tracker.timepoint_masks[1]  # emulate the pruned-mask desync seen in the field
+
+    committed = tracker._optimize_window_and_commit_first()  # must not KeyError
+
+    assert committed == [1]
+    assert list(tracker.window_timepoints) == [2]  # advanced past the stuck frame
+
+
+@pytest.mark.unit
 def test_save_tracking_data_writes_json_pickle_and_lut(tmp_path):
     """save_tracking_data writes tracking_data.json/.pkl + object_id_to_track_id.csv.
 
