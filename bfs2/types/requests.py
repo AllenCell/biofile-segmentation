@@ -32,6 +32,7 @@ __all__ = [
     "FeatureRequest",
     "ClassificationRequest",
     "PluginsRequest",
+    "NullModelRequest",
     "PipelineRequest",
 ]
 
@@ -1160,6 +1161,85 @@ class PluginsRequest(BaseRequest):
         if isinstance(self.project_plugins_dir, str):
             self.project_plugins_dir = Path(self.project_plugins_dir)
         self.input_images = {k: Path(v) if isinstance(v, str) else v for k, v in self.input_images.items()}
+
+
+@dataclass
+class NullModelRequest(BaseRequest):
+    """
+    Request for the ABP-on-sphere migration null model.
+
+    Simulates cells migrating on a hollow acinar spheroid as active Brownian
+    particles constrained to a sphere: soft Hertzian steric exclusion,
+    short-range Morse adhesion, and self-propulsion with tunable persistence.
+    The output ``(T, N, 3)`` ``(z, y, x)`` micrometer trajectory is scored
+    against empirical tracks with the spheroid-fluidization metrics.
+
+    Attributes:
+        n_particles: Number of cells (overridden by the fitted median count when
+            ``fit_from_tracks_path`` is set and this is left at its default).
+        radius_um: Spheroid radius in micrometers (ignored if fitting from tracks).
+        fit_from_tracks_path: Optional tracking JSON to fit radius/centre/count from.
+        seeding: Initial placement ("fibonacci" near-uniform or "random").
+        v0_um_per_min: Self-propulsion speed.
+        tau_min: Directional persistence time (rotational diffusion Dr = 1/tau).
+        sigma_um: Contact diameter (Hertzian cutoff); display radius is sigma/2.
+        k_rep: Hertzian repulsion stiffness.
+        morse_depth: Adhesion well depth D_e (0 disables adhesion).
+        morse_range_um: Adhesion tail range (Morse a = 1/range); keep short.
+        morse_r_e_um: Adhesion equilibrium separation (~sigma).
+        r_cut_um: Adhesion cutoff (0 -> auto = r_e + 4*range).
+        mobility_mu: Force mobility coefficient.
+        trans_noise_D: Translational diffusion (0 = athermal/active-only).
+        dt_min: Integration timestep in minutes.
+        n_steps: Number of integration steps.
+        record_stride: Record a frame every this many steps (T = n_steps//stride).
+        seed: RNG seed (deterministic, CPU/GPU-reproducible).
+        use_gpu: Array backend selector ("auto", "on", "off").
+        write_simularium: Emit a .simularium viewer file if simulariumio is present.
+        frame_interval_min: Minutes per recorded frame (Simularium/metrics time axis).
+        voxel_xy_um: XY voxel spacing (scales tracking centroids to um when fitting).
+        voxel_z_um: Z voxel spacing (canonical name; used when fitting from tracks).
+    """
+
+    n_particles: int = 200
+    radius_um: float = 50.0
+    fit_from_tracks_path: Path | None = None
+    seeding: Literal["fibonacci", "random"] = "fibonacci"
+    v0_um_per_min: float = 1.0
+    tau_min: float = 10.0
+    sigma_um: float = 10.0
+    k_rep: float = 10.0
+    morse_depth: float = 1.0
+    morse_range_um: float = 3.0
+    morse_r_e_um: float = 10.0
+    r_cut_um: float = 0.0
+    mobility_mu: float = 1.0
+    trans_noise_D: float = 0.0
+    dt_min: float = 0.1
+    n_steps: int = 2000
+    record_stride: int = 10
+    seed: int = 0
+    use_gpu: str = "auto"
+    write_simularium: bool = True
+    frame_interval_min: float = 1.0
+    voxel_xy_um: float = 1.0
+    voxel_z_um: float = 1.0
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.fit_from_tracks_path, str):
+            self.fit_from_tracks_path = Path(self.fit_from_tracks_path) if self.fit_from_tracks_path else None
+        for name in ("n_particles", "radius_um", "sigma_um", "dt_min", "n_steps", "record_stride"):
+            value = getattr(self, name)
+            if value <= 0:
+                raise ValueError(f"{name} must be positive; got {value!r}.")
+        if self.record_stride > self.n_steps:
+            raise ValueError(
+                f"record_stride ({self.record_stride}) must be <= n_steps ({self.n_steps}); "
+                f"otherwise n_steps // record_stride == 0 yields an empty trajectory."
+            )
+        if self.tau_min <= 0:
+            raise ValueError(f"tau_min must be positive (Dr = 1/tau); got {self.tau_min!r}.")
 
 
 @dataclass
