@@ -1420,6 +1420,33 @@ def _get_preview_channel_labels(meta: dict, params: dict) -> tuple[list[int], di
     return channel_options, channel_labels, num_real_channels
 
 
+def _resolve_preview_channel_seed(
+    persisted_selection: list[int] | None,
+    last_selection: list[int] | None,
+    channel_options: list[int],
+    channel_labels: dict[int, str],
+    num_real_channels: int,
+) -> list[int]:
+    """Pick which preview channels to pre-check for the current image.
+
+    Prefers this image's own remembered selection, then the last selection used
+    on any image (so switching which image is inspected keeps the same channels
+    checked), each filtered to the current image's valid options. Falls back to
+    fluorescence-channel defaults only when neither yields a valid channel.
+    """
+    skip_names = {"dummy", "tl", "bf", "brightfield", "dic"}
+    for candidate in (persisted_selection, last_selection):
+        if candidate:
+            valid = [ch for ch in candidate if ch in channel_options]
+            if valid:
+                return valid
+    return [
+        ch_idx
+        for ch_idx in channel_options
+        if ch_idx < num_real_channels and channel_labels.get(ch_idx, f"Ch{ch_idx}").lower() not in skip_names
+    ]
+
+
 @st.cache_data(ttl=600, show_spinner=False)
 def _get_nd2_preview_batch(
     file_path: str,
@@ -4328,6 +4355,16 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                     csv_path = str(paths_csv_dir / f"file_list_{timestamp}.csv")
                     set_state("csv_filepath", csv_path)
                 dataset_df.to_csv(csv_path, index=False)
+                # Keep the persistent file_list_csv pointer in sync so detected
+                # crop dims survive a reload, not just an explicit Save CSV.
+                # Best-effort: the crop CSV is already written, so a sync failure
+                # must not be reported as a crop failure by the outer handler.
+                from ..params import ensure_project_dir_synced
+
+                try:
+                    ensure_project_dir_synced(Path(get_state("project_root", "project")), file_list_csv=csv_path)
+                except Exception as sync_err:  # noqa: BLE001 — pointer sync is non-critical
+                    st.warning(f"Could not update project file-list pointer: {sync_err}")
 
                 for msg in results_msgs:
                     st.success(msg)
@@ -5026,6 +5063,18 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
                         csv_path = get_state("csv_filepath")
                         if csv_path:
                             dataset_df.to_csv(csv_path, index=False)
+                            # Best-effort pointer sync: the crop CSV is already
+                            # written, so a sync failure must not be reported as a
+                            # crop failure by the outer handler.
+                            from ..params import ensure_project_dir_synced
+
+                            try:
+                                ensure_project_dir_synced(
+                                    Path(get_state("project_root", "project")),
+                                    file_list_csv=csv_path,
+                                )
+                            except Exception as sync_err:  # noqa: BLE001 — pointer sync is non-critical
+                                st.warning(f"Could not update project file-list pointer: {sync_err}")
                             st.info(f"Saved crop coords to {Path(csv_path).name}")
                         st.rerun()
                 else:
@@ -5372,6 +5421,17 @@ def calculate_crop_for_all_files(params: dict, max_workers: int = 4) -> bool:
     set_state("dataset_paths", dataset_df)
     # Bump table version so data_editor refreshes with new crop data
     _bump_file_table_version()
+    # Keep the persistent file_list_csv pointer in sync so detected crop dims
+    # survive a reload, not just an explicit Save CSV. Best-effort: the per-file
+    # crop CSV is already written in the loop, so a sync failure must not abort
+    # the success summary / error display below.
+    if success_count:
+        from ..params import ensure_project_dir_synced
+
+        try:
+            ensure_project_dir_synced(Path(get_state("project_root", "project")), file_list_csv=csv_path)
+        except Exception as e:  # noqa: BLE001 — pointer sync is non-critical
+            st.warning(f"Could not update project file-list pointer: {e}")
 
     # Show any errors
     if errors:
@@ -5495,23 +5555,16 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
     # Default: check fluorescence channels (skip Dummy/TL/BF)
     st.markdown("**Channels:**")
     channel_options, channel_labels, num_real_channels = _get_preview_channel_labels(meta, params)
-    skip_names = {"dummy", "tl", "bf", "brightfield", "dic"}
     ch_cols = st.columns(min(max(len(channel_options), 1), 3))
     preview_channel_state_by_file = st.session_state.setdefault("preview_selected_channels_by_file", {})
     preview_channel_context = (file_path, tuple(channel_options))
     persisted_selection = preview_channel_state_by_file.get(file_path)
-    if persisted_selection is not None:
-        persisted_selection = [ch for ch in persisted_selection if ch in channel_options]
+    last_selection = st.session_state.get("preview_selected_channels_last")
 
     if st.session_state.get("_preview_channel_widget_context") != preview_channel_context:
-        default_selected_channels = persisted_selection
-        if default_selected_channels is None:
-            default_selected_channels = []
-            for ch_idx in channel_options:
-                ch_name_lower = channel_labels.get(ch_idx, f"Ch{ch_idx}").lower()
-                if ch_idx < num_real_channels and ch_name_lower not in skip_names:
-                    default_selected_channels.append(ch_idx)
-
+        default_selected_channels = _resolve_preview_channel_seed(
+            persisted_selection, last_selection, channel_options, channel_labels, num_real_channels
+        )
         for ch_idx in channel_options:
             st.session_state[f"prev_ch_{ch_idx}"] = ch_idx in default_selected_channels
         st.session_state["_preview_channel_widget_context"] = preview_channel_context
@@ -5525,6 +5578,8 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
                 selected_channels.append(ch_idx)
 
     preview_channel_state_by_file[file_path] = list(selected_channels)
+    if selected_channels:
+        st.session_state["preview_selected_channels_last"] = list(selected_channels)
 
     if not selected_channels:
         st.warning("Select at least one channel")
