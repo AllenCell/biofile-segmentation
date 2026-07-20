@@ -62,6 +62,49 @@ class TestFeatureLoader:
         # ID columns should not be in features
         assert "track_id" not in loader.feature_columns
 
+    def test_auto_detect_rescues_object_column_with_bad_tokens(self):
+        """Test that a numeric feature poisoned by non-finite tokens is kept.
+
+        Feature extraction can serialize non-finite values as text the CSV
+        parser won't read as float (e.g. Windows '1.#INF'/'-1.#IND', or
+        'inf'/empty cells), making pandas read the whole column as object
+        dtype. Such columns must still be detected as features (coerced),
+        not silently dropped.
+        """
+        df = pd.DataFrame(
+            {
+                "track_id": [1, 2, 3, 4, 5, 6, 7],
+                "timepoint": [1, 1, 1, 1, 1, 1, 1],
+                # Object dtype: majority numeric, poisoned by both Windows
+                # tokens and standard inf/-inf strings.
+                "cp_feature": ["1.5", "2.5", "3.5", "4.5", "inf", "-inf", "1.#INF"],
+                "clean_feature": [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7],
+            }
+        )
+        loader = FeatureLoader(df)
+        assert "cp_feature" in loader.feature_columns
+        assert "clean_feature" in loader.feature_columns
+        # The rescued column is now numeric with every bad token -- including
+        # 'inf'/'-inf' -- coerced to NaN (not np.inf, which would break the
+        # downstream sklearn imputer/scaler).
+        assert pd.api.types.is_numeric_dtype(loader.data["cp_feature"])
+        assert not np.isinf(loader.data["cp_feature"]).any()
+        assert loader.data["cp_feature"].notna().sum() == 4
+
+    def test_auto_detect_skips_genuine_text_column(self):
+        """Test that a real text column (no numeric content) is not a feature."""
+        df = pd.DataFrame(
+            {
+                "track_id": [1, 2, 3],
+                "timepoint": [1, 1, 1],
+                "notes": ["good", "bad", "ok"],
+                "int_mean": [0.1, 0.2, 0.3],
+            }
+        )
+        loader = FeatureLoader(df)
+        assert "notes" not in loader.feature_columns
+        assert "int_mean" in loader.feature_columns
+
     def test_explicit_feature_columns(self, sample_features_df):
         """Test explicit feature columns."""
         loader = FeatureLoader(

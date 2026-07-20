@@ -224,7 +224,18 @@ class FeatureLoader:
         raise ValueError("No object identifier column found (object_id, label_id, or track_id)")
 
     def _detect_feature_columns(self) -> list[str]:
-        """Auto-detect feature columns (numeric, non-ID)."""
+        """Auto-detect feature columns (numeric, non-ID).
+
+        Columns that are already numeric are used as-is. Object-dtype columns
+        are coerced with ``pd.to_numeric(errors="coerce")`` and kept when at
+        least half of their non-empty values parse as numbers. This rescues
+        genuine feature columns that pandas read as text because a few of the
+        rows held a token it could not parse as a float -- e.g. ``inf``, empty
+        cells, or the Windows non-finite serializations ``1.#INF`` /
+        ``-1.#IND`` / ``1.#QNAN`` emitted by the feature-extraction step.
+        Without this, a single poisoned row dropped the whole column, so a
+        384-feature table collapsed to ~59 detected features.
+        """
         feature_cols = []
 
         for col in self.data.columns:
@@ -242,8 +253,25 @@ class FeatureLoader:
             if excluded:
                 continue
 
-            # Must be numeric
-            if pd.api.types.is_numeric_dtype(self.data[col]):
+            series = self.data[col]
+
+            # Already numeric: use directly.
+            if pd.api.types.is_numeric_dtype(series):
+                feature_cols.append(col)
+                continue
+
+            # Object/text column: rescue it if it is mostly numeric once
+            # coerced (poisoned by stray non-finite tokens), but skip genuine
+            # text columns (which coerce to all-NaN).
+            coerced = pd.to_numeric(series, errors="coerce")
+            # pd.to_numeric parses "inf"/"-inf" into real np.inf, which would
+            # pass the validity gate below but then break sklearn's imputer /
+            # scaler. Treat infinities as missing, like the bad tokens above.
+            coerced = coerced.replace([np.inf, -np.inf], np.nan)
+            n_present = series.notna().sum()
+            n_valid = coerced.notna().sum()
+            if n_present > 0 and n_valid >= 0.5 * n_present:
+                self.data[col] = coerced
                 feature_cols.append(col)
 
         return feature_cols

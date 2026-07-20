@@ -60,6 +60,24 @@ from .measurement_pipeline import process_timepoint
 # Default CP GPU slot count when caller does not provide cp_gpu_slots.
 _DEFAULT_CP_GPU_SLOTS = 1
 
+
+def _write_feature_csv(df: pd.DataFrame, path, **to_csv_kwargs) -> None:
+    """Write a feature DataFrame to CSV with non-finite values blanked.
+
+    Feature computation can yield +/-inf (e.g. ratios, log transforms). When
+    serialized, those become a platform-dependent token ("inf", or the Windows
+    C-runtime forms "1.#INF" / "-1.#IND" / "1.#QNAN") that pandas re-reads as
+    object dtype -- poisoning the whole column so downstream feature detection
+    silently drops it. Replacing +/-inf with NaN makes pandas write empty cells
+    that round-trip cleanly as numeric NaN on every platform.
+
+    Defaults to LF line endings (overridable) so feature CSVs stay consistent
+    across platforms, per the repo's LF-only convention.
+    """
+    to_csv_kwargs.setdefault("lineterminator", "\n")
+    df.replace([np.inf, -np.inf], np.nan).to_csv(path, **to_csv_kwargs)
+
+
 # Thread-safe image cache for sharing loaded images between CP jobs.
 # When multiple CP jobs need the same raw image (e.g., nuclei-C0 and cell-C0
 # both need the C0 raw file), the second caller gets the cached array instead
@@ -982,7 +1000,7 @@ def run_feature_extraction(args) -> None:
             # Write any ready timepoints in order
             while next_write_tp in pending_by_tp:
                 dfw = pending_by_tp.pop(next_write_tp)
-                dfw.to_csv(fout, index=False, header=need_header, lineterminator="\n")
+                _write_feature_csv(dfw, fout, index=False, header=need_header, lineterminator="\n")
                 need_header = False
                 # Advance to next timepoint in sequence
                 write_idx += 1
@@ -1002,7 +1020,7 @@ def run_feature_extraction(args) -> None:
         # Flush any remaining buffered (should be none, but just in case)
         for tp in sorted(pending_by_tp.keys()):
             dfw = pending_by_tp[tp]
-            dfw.to_csv(fout, index=False, header=need_header, lineterminator="\n")
+            _write_feature_csv(dfw, fout, index=False, header=need_header, lineterminator="\n")
             need_header = False
 
     # Cleanup
@@ -2042,16 +2060,16 @@ def _run_cp_parallel(
                 if key in merged_df.columns:
                     merged_df[key] = pd.to_numeric(merged_df[key], errors="coerce").astype("int32")
             merged_df = merged_df.sort_values(by=merge_keys).reset_index(drop=True)
-            merged_df.to_csv(win_safe_path(output_file), index=False)
+            _write_feature_csv(merged_df, win_safe_path(output_file), index=False)
             sys.stderr.write(f"[info] Merged CP measurements for {scene_id} into {output_file}\n")
 
         except Exception as e:
             cp_output = output_file.parent / f"cp_features_{scene_id}.csv"
-            cp_df.to_csv(win_safe_path(cp_output), index=False)
+            _write_feature_csv(cp_df, win_safe_path(cp_output), index=False)
             sys.stderr.write(f"[warn] Merge failed ({e}), saved CP results to {cp_output}\n")
     else:
         cp_output = output_file.parent / f"cp_features_{scene_id}.csv"
-        cp_df.to_csv(win_safe_path(cp_output), index=False)
+        _write_feature_csv(cp_df, win_safe_path(cp_output), index=False)
         sys.stderr.write(f"[info] Saved CP measurements to {cp_output}\n")
 
 
@@ -2088,7 +2106,7 @@ def _emit_separate_compartment_tables(
         if not comp_cols:
             continue
         comp_csv = output_file.with_name(f"{output_file.stem}_{label}.csv")
-        full_df[id_cols + comp_cols].to_csv(win_safe_path(comp_csv), index=False)
+        _write_feature_csv(full_df[id_cols + comp_cols], win_safe_path(comp_csv), index=False)
         out.append(comp_csv)
         sys.stderr.write(
             f"[info] Separate compartment table '{label}': {len(comp_cols)} feature cols -> {comp_csv.name}\n"
@@ -2740,7 +2758,7 @@ def run_feature_extraction_pipeline(
                 sys.stderr.write(f"[warn] Structure metrics failed for scene {scene}: {_se}\n")
 
         scene_csv = output_dir / f"_scene_tmp_{scene_idx:04d}.csv"
-        scene_df.to_csv(win_safe_path(scene_csv), index=False)
+        _write_feature_csv(scene_df, win_safe_path(scene_csv), index=False)
         scene_csvs.append((scene_idx, scene_csv))
 
     # --- CP measurements: single batched call across ALL scenes ---
@@ -2944,7 +2962,7 @@ def run_feature_extraction_pipeline(
                             for k in ["object_id", "timepoint"]:
                                 if k in merged_df.columns:
                                     merged_df[k] = pd.to_numeric(merged_df[k], errors="coerce").astype("int32")
-                            merged_df.to_csv(win_safe_path(csv_path), index=False)
+                            _write_feature_csv(merged_df, win_safe_path(csv_path), index=False)
                             # Only free after successful write
                             cp_results_by_scene.pop(scene_idx, None)
                             sys.stderr.write(f"[info] Merged CP measurements for {sc_name} into {csv_path.name}\n")
@@ -3049,7 +3067,7 @@ def run_feature_extraction_pipeline(
                 except Exception as _dn_err:
                     sys.stderr.write(f"[warn] Dual nuclei derived features failed: {_dn_err}\n")
 
-            _final_df.to_csv(win_safe_path(output_file), index=False)
+            _write_feature_csv(_final_df, win_safe_path(output_file), index=False)
             sys.stderr.write(f"[info] Combined {len(_dfs)} scene(s) -> {len(_final_df)} rows in {output_file.name}\n")
         for _, _csv_path in scene_csvs:
             try:
@@ -3072,7 +3090,7 @@ def run_feature_extraction_pipeline(
                     safe_scene = _re.sub(r'[<>:"/\\|?*]+', "_", str(scene_name)).strip(" .")
                     safe_scene = safe_scene or "scene"
                     scene_csv = output_file.with_name(f"{output_file.stem}_{safe_scene}.csv")
-                    scene_df.to_csv(win_safe_path(scene_csv), index=False)
+                    _write_feature_csv(scene_df, win_safe_path(scene_csv), index=False)
                     per_scene_files.append(scene_csv)
                     sys.stderr.write(f"[info] Split scene '{scene_name}': {len(scene_df)} rows -> {scene_csv.name}\n")
         except Exception as e:
