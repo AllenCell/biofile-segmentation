@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     paths: ['pyproject.toml']
+  pull_request:
+    paths: ['pyproject.toml']
   workflow_dispatch:
 
 concurrency:
@@ -11,8 +13,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  sync:
-    name: Sync dependency files from pyproject.toml
+  # Post-merge: regenerate the derived dependency files on main and commit them
+  # back. This is the long-standing behaviour that produces the recurring
+  # "chore: sync dependency files from pyproject.toml" commits on main.
+  sync-main:
+    name: Sync dependency files on main
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -51,3 +57,78 @@ jobs:
           git add install/environments/ install/requirements/
           git commit -m "chore: sync dependency files from pyproject.toml"
           git push
+
+  # Pre-merge: when Dependabot bumps a pin in pyproject.toml it does NOT
+  # regenerate the derived files, so the Lint "Verify dependency files are in
+  # sync" check (scripts/sync_deps.py --check --skip-locks) fails on the PR.
+  # Regenerate them and push the sync commit back onto the Dependabot branch so
+  # the check passes before merge.
+  #
+  # Requires a PAT stored as a **Dependabot secret** named DEPS_SYNC_PAT
+  # (Settings -> Secrets and variables -> Dependabot) with `contents: write`.
+  # The default GITHUB_TOKEN is read-only for Dependabot-triggered runs AND a
+  # push made with it would not re-trigger the Lint workflow; the PAT push does
+  # both. The sync commit touches install/requirements/** (and
+  # install/environments/**), which are in test.yml's path filter, so Lint
+  # re-runs on the new commit and goes green.
+  sync-dependabot-pr:
+    name: Sync dependency files on Dependabot PR
+    if: github.event_name == 'pull_request' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout the PR branch
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.head_ref }}
+          # Do NOT persist any token in git config: the PAT must not be exposed
+          # while uv/sync_deps.py resolve the freshly-bumped (untrusted) deps.
+          # The default read-only token is enough to fetch this same-repo branch;
+          # the PAT is supplied only to the final push step below.
+          persist-credentials: false
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        run: pip install uv
+
+      - name: Regenerate dependency files
+        # --skip-locks mirrors what the Lint check verifies; the locked/*.txt
+        # are regenerated post-merge by the sync-main job above.
+        run: python scripts/sync_deps.py --skip-locks
+
+      - name: Commit sync (if any drift)
+        id: commit
+        run: |
+          if git status --porcelain --untracked-files=all -- install/environments/ install/requirements/ | grep -q .; then
+            git config user.name "dependabot[bot]"
+            git config user.email "49699333+dependabot[bot]@users.noreply.github.com"
+            git add install/environments/ install/requirements/
+            git commit -m "chore: sync dependency files from pyproject.toml"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "Dependency files already in sync — nothing to push."
+          fi
+
+      # Separate step so the PAT is in scope ONLY for the push — never present
+      # while the prior steps touch the untrusted (dep-bumped) working tree.
+      - name: Push sync to the PR branch
+        if: steps.commit.outputs.changed == 'true'
+        # Pass GitHub context through env (never interpolate ${{ }} into the
+        # script body) so an attacker-influenced ref cannot inject shell.
+        env:
+          # PAT (Dependabot secret) so the push re-triggers Lint.
+          GH_PAT: ${{ secrets.DEPS_SYNC_PAT }}
+          HEAD_REF: ${{ github.head_ref }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Harden the tokenized push: -c credential.helper= stops any helper
+          # from capturing/persisting the PAT; -c core.hooksPath=/dev/null stops
+          # repo-provided git hooks from running during the authenticated push.
+          git -c core.hooksPath=/dev/null -c credential.helper= \
+            push "https://x-access-token:${GH_PAT}@github.com/${REPO}.git" "HEAD:${HEAD_REF}"
