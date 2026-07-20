@@ -445,3 +445,57 @@ def test_direct_pipeline_requires_input_path_without_params_csv():
     from bfs2.cli_entry import BFS2Console
 
     assert BFS2Console().pipeline(input_path="") == 1
+
+
+@pytest.mark.unit
+def test_console_exposes_train_commands_for_fire():
+    """Fire dispatches only methods present in dir(); train/train_sweep must be explicit.
+
+    Regression: train/train_sweep existed on the base BFS2CLI but were only
+    reachable via __getattr__, so Fire reported "Could not consume arg: train".
+    """
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    assert "train" in dir(cli)
+    assert "train_sweep" in dir(cli)
+
+
+@pytest.mark.unit
+def test_console_train_delegates_to_base(monkeypatch):
+    """BFS2Console.train forwards its arguments to the composed BFS2CLI.train."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+
+    def fake_train(*args, **kwargs):
+        captured["kwargs"] = kwargs
+        return 0
+
+    monkeypatch.setattr(cli._base, "train", fake_train)
+
+    rc = cli.train(dataset_dirs="x", channel=1)
+
+    assert rc == 0
+    assert captured["kwargs"]["channel"] == 1
+
+
+@pytest.mark.unit
+def test_console_train_sweep_delegates_to_base(monkeypatch):
+    """BFS2Console.train_sweep forwards its arguments to BFS2CLI.train_sweep."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+
+    def fake_train_sweep(*args, **kwargs):
+        captured["kwargs"] = kwargs
+        return 0
+
+    monkeypatch.setattr(cli._base, "train_sweep", fake_train_sweep)
+
+    rc = cli.train_sweep(dataset_dirs="x", channel=2)
+
+    assert rc == 0
+    assert captured["kwargs"]["channel"] == 2

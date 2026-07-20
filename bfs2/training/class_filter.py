@@ -164,3 +164,52 @@ def count_classes(labels: Iterable[int], label_class_map: dict[int, str]) -> Cou
 def matches_any(counts: Counter, rules: list[ClassRule]) -> bool:
     """True if any rule is satisfied by the class counts."""
     return any(rule.is_satisfied(counts) for rule in rules)
+
+
+_SCENE_NUM_RE = re.compile(r"(S\d+)")
+
+
+def _scene_num(name: object) -> str:
+    """Extract the scene number token (e.g. ``S0``) from a scene_id or volume name."""
+    m = _SCENE_NUM_RE.search(str(name))
+    return m.group(1) if m else str(name)
+
+
+def load_object_class_lut(predictions_csv, min_confidence: float = 0.0) -> dict[tuple[str, int], str]:
+    """Build ``{(scene_num, object_id): predicted_class}`` from a BFS predictions CSV.
+
+    Keyed by scene NUMBER (``S<n>``) + object id so it joins to per-object eval tables whose
+    ``volume`` carries a dataset-dir prefix and a ``_C<n>_T<n>`` suffix the predictions
+    ``scene_id`` lacks. Object ids are scene-local, so the scene key is required. Rows below
+    ``min_confidence`` are dropped when a ``confidence`` column exists. Classes are lower-cased.
+    """
+    import pandas as pd
+
+    df = pd.read_csv(predictions_csv)
+    if "object_id" not in df.columns or "predicted_class" not in df.columns or "scene_id" not in df.columns:
+        logger.warning("Predictions CSV %s lacks scene_id/object_id/predicted_class; ignoring.", predictions_csv)
+        return {}
+    if min_confidence > 0.0 and "confidence" in df.columns:
+        df = df[df["confidence"] >= min_confidence]
+    return {
+        (_scene_num(s), int(o)): str(c).lower()
+        for s, o, c in zip(df["scene_id"], df["object_id"], df["predicted_class"])
+    }
+
+
+def apply_object_classes(df, class_lut: dict[tuple[str, int], str], skip_classes=None):
+    """Add a ``gt_class`` column to a per-object table and optionally drop skipped classes.
+
+    ``df`` must carry ``volume`` and ``gt_label``; the (scene_num, gt_label) key looks up the
+    class in ``class_lut`` (empty string when absent). When ``skip_classes`` is given, rows in
+    those classes (e.g. ``{"apoptotic"}``) are removed so they are excluded from downstream
+    accuracy / IoU / CNR aggregation. Pure DataFrame transform (no I/O).
+    """
+    if df is None or len(df) == 0:
+        return df
+    df = df.copy()
+    df["gt_class"] = [class_lut.get((_scene_num(v), int(g)), "") for v, g in zip(df["volume"], df["gt_label"])]
+    if skip_classes:
+        skip = {s.lower() for s in skip_classes}
+        df = df[~df["gt_class"].isin(skip)].reset_index(drop=True)
+    return df

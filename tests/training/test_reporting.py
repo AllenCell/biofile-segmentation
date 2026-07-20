@@ -47,3 +47,60 @@ def test_plot_eval_metrics_writes_png(tmp_path):
 def test_plot_eval_metrics_empty_returns_none(tmp_path):
     """Test that no metrics yields no plot."""
     assert plot_eval_metrics({}, tmp_path / "eval.png") is None
+
+
+@pytest.mark.unit
+def test_build_training_command_includes_recipe_and_flags(tmp_path):
+    """build_training_command emits a runnable `bfs train` line with key recipe flags."""
+    from bfs2.training.reporting import build_training_command
+    from bfs2.types import TrainingRequest
+
+    r = TrainingRequest(
+        dataset_dirs=["/data/a"],
+        output_dir=tmp_path / "out",
+        model_name="M1",
+        base_model="cpsam_v2",
+        n_epochs=20,
+        eval_mode="both",
+        eval_resample=True,
+        eval_gpu_devices=[0, 1],
+        voxel_z_um=0.5,
+    )
+    cmd = build_training_command(r)
+    assert cmd.startswith("bfs train ")
+    assert "--model-name M1" in cmd
+    assert "--base-model cpsam_v2" in cmd
+    assert "--n-epochs 20" in cmd
+    assert "--eval-mode both" in cmd
+    assert "--voxel-z-um 0.5" in cmd
+    assert "--eval-resample" in cmd
+    assert "--eval-gpu-devices 0,1" in cmd
+    assert "--training-gpu-device 0" in cmd
+    assert cmd.rstrip().endswith("--gpu")
+
+
+@pytest.mark.unit
+def test_write_training_command_writes_file(tmp_path):
+    """write_training_command writes the command to disk and returns the path."""
+    from bfs2.training.reporting import write_training_command
+    from bfs2.types import TrainingRequest
+
+    r = TrainingRequest(dataset_dirs=["/data/a"], output_dir=tmp_path / "out", model_name="M1")
+    out = write_training_command(r, tmp_path / "training_command.txt")
+    assert out.exists()
+    assert "bfs train" in out.read_text()
+
+
+@pytest.mark.unit
+def test_discover_voxel_z_um_reads_processing_parameters(tmp_path):
+    """_discover_voxel_z_um reads voxel_z_um from a project's processing_parameters.csv."""
+    from bfs2.training.trainer import _discover_voxel_z_um
+
+    cfg = tmp_path / "proj" / "configs"
+    cfg.mkdir(parents=True)
+    (cfg / "processing_parameters.csv").write_text("voxel_xy_um,0.1625,metadata,xy\nvoxel_z_um,0.5,metadata,z step\n")
+    data = tmp_path / "proj" / "Training" / "ds_train"
+    data.mkdir(parents=True)
+    assert _discover_voxel_z_um([data]) == 0.5
+    # No CSV anywhere -> 0.0 (best-effort).
+    assert _discover_voxel_z_um([tmp_path / "nowhere"]) == 0.0
