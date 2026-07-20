@@ -454,6 +454,9 @@ class FirstPassTracker:
         self._area_cvs: list[float] = []
         self._gap_fractions: list[float] = []
         self._total_displacements: list[float] = []
+        # S13: actual number of sampled timepoints processed by run(); used by
+        # the tuner instead of an estimated sample count.
+        self._timepoints_processed: int = 0
 
     def run(self, search_radius: float = 50.0) -> MotionStatistics:
         """Run first-pass tracking and compute motion statistics.
@@ -489,6 +492,7 @@ class FirstPassTracker:
             step = n_files // n_sample
             sample_indices = list(range(0, n_files, step))[:n_sample]
 
+        self._timepoints_processed = len(sample_indices)
         logger.info(f"First-pass tracking: using {len(sample_indices)}/{n_files} frames")
 
         # Initialize tracker with minimal settings
@@ -508,16 +512,19 @@ class FirstPassTracker:
         z_displacements = []
         prev_centroids: dict[int, tuple] = {}
 
-        for i, idx in enumerate(sample_indices):
+        for idx in sample_indices:
             try:
                 file_path = self.mask_files[idx]
                 mask = load_single_mask(file_path)
                 if mask is None:
                     continue
 
-                nuclei = extract_nuclei_from_mask(mask, timepoint=i)
-                tracker.add_timepoint(i, nuclei, mask)
-                tracker.track_timepoint(i)
+                # T7: use the actual sampled frame index as the timepoint, not
+                # the loop counter. The loop counter mislabeled sampled frames
+                # as consecutive (0,1,2,...) when frames are sub-sampled.
+                nuclei = extract_nuclei_from_mask(mask, timepoint=idx)
+                tracker.add_timepoint(idx, nuclei, mask)
+                tracker.track_timepoint(idx)
 
                 # Calculate displacements for tracked nuclei
                 current_centroids = {n.track_id: n.centroid for n in nuclei if n.track_id is not None}
@@ -531,7 +538,10 @@ class FirstPassTracker:
                         dx = centroid[2] - prev[2]
                         dist = np.sqrt(dz**2 + dy**2 + dx**2)
                         displacements.append(dist)
-                        z_displacements.append(abs(centroid[0] - prev[0]))
+                        # S12: report the anisotropy-scaled Z displacement so the
+                        # derived max_z_step / jump factors match the scaled
+                        # metric used by the tracker (raw |Δz| under-counted Z).
+                        z_displacements.append(abs(dz))
 
                 prev_centroids = current_centroids
                 del mask
@@ -553,10 +563,15 @@ class FirstPassTracker:
                 area_cv = np.std(areas) / mean_area if mean_area > 0 else 0.0
                 self._area_cvs.append(area_cv)
 
-                # Calculate total displacement
+                # Calculate total displacement (S12: weight Z by anisotropy so
+                # the metric matches the tracker's scaled distance). Centroids
+                # are ordered (z, y, x).
                 first = track_nuclei[0].centroid
                 last = track_nuclei[-1].centroid
-                total_disp = np.sqrt(sum((a - b) ** 2 for a, b in zip(first, last)))
+                axis_weights = (self.anisotropy_ratio, 1.0, 1.0)
+                total_disp = np.sqrt(
+                    sum((w * (a - b)) ** 2 for w, a, b in zip(axis_weights, first, last))
+                )
                 self._total_displacements.append(total_disp)
 
         logger.info(
@@ -1013,7 +1028,9 @@ class AutoTrackingTuner:
                 "total_tracks": len(first_pass._track_lengths),
                 "total_nuclei": sum(first_pass._track_lengths),
                 "avg_track_length": np.mean(first_pass._track_lengths) if first_pass._track_lengths else 0,
-                "timepoints_processed": int(len(mask_files) * first_pass.sample_fraction),
+                # S13: use the actual number of sampled frames processed rather
+                # than an estimate from sample_fraction (which under/over-counts).
+                "timepoints_processed": first_pass._timepoints_processed,
             }
             result.quality_score = quality_analyzer.compute_quality_score(
                 tracker_stats,
@@ -1589,13 +1606,18 @@ class TrackingResultsAnalyzer:
             lost_rate = total_lost / total_frames
 
             if new_rate > 5 or lost_rate > 5:
+                # T8: the rationale is to accept MORE matches, which requires a
+                # LOWER minimum overlap fraction. The previous code suggested
+                # 0.10 (a higher value than the 0.05 default), which rejected
+                # more matches and contradicted its own reason string.
+                current_min_overlap = (
+                    current_params.get("track_min_overlap_fraction", 0.05) if current_params else 0.05
+                )
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_min_overlap_fraction",
-                        current_value=(
-                            current_params.get("track_min_overlap_fraction", 0.05) if current_params else 0.05
-                        ),
-                        suggested_value=0.10,
+                        current_value=current_min_overlap,
+                        suggested_value=max(0.01, round(current_min_overlap - 0.02, 4)),
                         reason=f"High new ({new_rate:.1f}/frame) and lost ({lost_rate:.1f}/frame) rates. "
                         "Lower minimum overlap fraction to accept more matches.",
                         priority="medium",

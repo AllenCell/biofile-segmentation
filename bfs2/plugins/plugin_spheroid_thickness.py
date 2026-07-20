@@ -1768,6 +1768,7 @@ def _build_classification_volume(
     max_gap_area: int = 100,
     lumen_reference_union: np.ndarray | None = None,
     cap_open_z_for_lumen: bool = False,
+    min_lumen_voxels: int = 0,
 ) -> np.ndarray:
     """Build a per-file classification label volume.
 
@@ -1820,7 +1821,12 @@ def _build_classification_volume(
             lumen_src = colony_crop
         if cap_open_z_for_lumen:
             lumen_src = _cap_open_z_faces(lumen_src)
-        lumen_crop = _find_lumen(lumen_src, min_lumen_voxels=max_gap_area)
+        # ``min_lumen_voxels`` is a 3D connected-component voxel-count floor and
+        # is decoupled from ``max_gap_area`` (a 2D px² gap-fill threshold). The
+        # default of 0 keeps every detected cavity, matching the quantitative
+        # metrics path (_compute_colony_metrics), so the debug classification
+        # volume agrees with the measured lumen.
+        lumen_crop = _find_lumen(lumen_src, min_lumen_voxels=min_lumen_voxels)
         # Subtract the real shell so the cap / pre-exclusion voxels don't
         # get painted as lumen — only genuine interior cavity voxels do.
         lumen_crop = lumen_crop & ~colony_crop
@@ -1857,6 +1863,7 @@ def _save_classification_volume(
     spacing: tuple[float, float, float] | None = None,
     lumen_reference_union: np.ndarray | None = None,
     cap_open_z_for_lumen: bool = False,
+    min_lumen_voxels: int = 0,
 ) -> Path:
     """Write the classification volume as an OME-TIFF with voxel spacing.
 
@@ -1873,6 +1880,7 @@ def _save_classification_volume(
         max_gap_area=max_gap_area,
         lumen_reference_union=lumen_reference_union,
         cap_open_z_for_lumen=cap_open_z_for_lumen,
+        min_lumen_voxels=min_lumen_voxels,
     )
     out_path = Path(outdir) / f"{base}_classification.tif"
     _write_labels_tif(out_path, volume, spacing=spacing)
@@ -2827,6 +2835,26 @@ def _label_bbox(mask: np.ndarray, pad: int = 2) -> tuple[slice, slice, slice]:
     return slice(z0, z1), slice(y0, y1), slice(x0, x1)
 
 
+def _pad_bbox(
+    bbox: tuple[slice, slice, slice],
+    shape: tuple[int, ...],
+    pad: int = 2,
+) -> tuple[slice, slice, slice]:
+    """Pad+clamp a tight ``find_objects`` bbox identically to :func:`_label_bbox`.
+
+    ``find_objects`` returns ``slice(min, max + 1)`` per axis -- exactly the
+    extent :func:`_label_bbox` derives from ``argwhere`` -- so padding by ``pad``
+    and clamping to ``shape`` yields the same crop slices, computed once for all
+    labels instead of a full-volume ``== label_id`` scan per label (SP17).
+    """
+    sz, sy, sx = bbox
+    return (
+        slice(max(0, sz.start - pad), min(shape[0], sz.stop + pad)),
+        slice(max(0, sy.start - pad), min(shape[1], sy.stop + pad)),
+        slice(max(0, sx.start - pad), min(shape[2], sx.stop + pad)),
+    )
+
+
 def _voxel_volume_um3(spacing: tuple[float, float, float]) -> float:
     return float(spacing[0]) * float(spacing[1]) * float(spacing[2])
 
@@ -3352,6 +3380,11 @@ def _spherical_thickness_map(
     ix_np = asnumpy(ix_x)
 
     normal_thickness = np.full((n_theta, n_phi), np.nan, dtype=np.float64)
+    # Measured-only heatmap (bins with >=1 inner-boundary sample). Kept
+    # separate from the gap-filled map so per-bin statistics (e.g. top/bottom
+    # asymmetry) are computed only over bins that actually carry data, not
+    # over nearest-neighbour interpolated bins.
+    normal_thickness_measured = np.full((n_theta, n_phi), np.nan, dtype=np.float64)
     normal_inner_samples = np.asarray([], dtype=np.float64)
     if iz_np.size > 0:
         samples_dev = dt_from_exterior[inner_b]
@@ -3368,8 +3401,8 @@ def _spherical_thickness_map(
         np.add.at(sum_map, (ii_th, ii_ph), normal_inner_samples)
         np.add.at(cnt_map, (ii_th, ii_ph), 1)
         with np.errstate(invalid="ignore"):
-            normal_thickness = np.where(cnt_map > 0, sum_map / np.maximum(cnt_map, 1), np.nan)
-    normal_thickness = _fill_nan_nearest(normal_thickness)
+            normal_thickness_measured = np.where(cnt_map > 0, sum_map / np.maximum(cnt_map, 1), np.nan)
+    normal_thickness = _fill_nan_nearest(normal_thickness_measured)
 
     return {
         "theta_edges": theta_edges,
@@ -3378,6 +3411,8 @@ def _spherical_thickness_map(
         "R_outer": R_outer,
         # Primary thickness metric — true surface-normal chord through the shell.
         "thickness": normal_thickness,
+        # Same metric but only for measured (sampled) bins; no nearest-fill.
+        "thickness_measured": normal_thickness_measured,
         "thickness_method": "surface_normal",
         "normal_inner_samples": normal_inner_samples,
         # Kept for traceability / comparison — old centroid-ray metric.
@@ -3467,22 +3502,33 @@ def _compute_metrics_for_label(
     mitotic_classes: set[str] | None = None,
     lumen_reference_mask: np.ndarray | None = None,
     cap_open_z_for_lumen: bool = False,
+    colony_bbox: tuple[slice, slice, slice] | None = None,
 ) -> dict[str, Any]:
     t_label0 = time.perf_counter()
     logger.info("colony %d: starting metrics computation", label_id)
 
-    mask_all = labels == label_id
-    if not bool(mask_all.any()):
-        logger.info("colony %d: empty mask, skipping", label_id)
-        return {}
-
     t0 = time.perf_counter()
-    slz, sly, slx = _label_bbox(mask_all, pad=2)
-    mask = mask_all[slz, sly, slx]
-    try:
-        del mask_all
-    except Exception:
-        pass
+    if colony_bbox is not None:
+        # SP17: bbox precomputed once for every label via ``find_objects`` -- crop
+        # first, then build the boolean only inside the bbox. Avoids the
+        # full-volume ``labels == label_id`` scan (and the full-volume
+        # ``argwhere`` in ``_label_bbox``) for each colony. The crop is identical.
+        slz, sly, slx = _pad_bbox(colony_bbox, labels.shape, pad=2)
+        mask = labels[slz, sly, slx] == label_id
+        if not bool(mask.any()):
+            logger.info("colony %d: empty mask, skipping", label_id)
+            return {}
+    else:
+        mask_all = labels == label_id
+        if not bool(mask_all.any()):
+            logger.info("colony %d: empty mask, skipping", label_id)
+            return {}
+        slz, sly, slx = _label_bbox(mask_all, pad=2)
+        mask = mask_all[slz, sly, slx]
+        try:
+            del mask_all
+        except Exception:
+            pass
     bbox_shape = tuple(int(s) for s in mask.shape)
     n_shell_vox = int(mask.sum())
     logger.info(
@@ -3558,15 +3604,18 @@ def _compute_metrics_for_label(
     if cap_open_z_for_lumen:
         lumen_mask = _cap_open_z_faces(lumen_mask)
     lumen = _find_lumen(lumen_mask, cpu_fallback=cpu_spilled)
+    # SP18: sync ``lumen``'s voxel count once and reuse it for both the log line
+    # and ``lumen_vol`` instead of two separate device->host reductions.
+    lumen_sum = int(lumen.sum())
     logger.info(
         "colony %d: find_lumen done in %.2fs (lumen_voxels=%d)",
         label_id,
         time.perf_counter() - t0,
-        int(lumen.sum()),
+        lumen_sum,
     )
     solid = mask | lumen
     outer_vol = float(solid.sum()) * vox_um3
-    lumen_vol = float(lumen.sum()) * vox_um3
+    lumen_vol = float(lumen_sum) * vox_um3
 
     occupancy_frac = float(shell_vol / outer_vol) if outer_vol > 0 else np.nan
     lumen_frac = float(lumen_vol / outer_vol) if outer_vol > 0 else np.nan
@@ -3646,12 +3695,17 @@ def _compute_metrics_for_label(
         else np.nan
     )
 
-    # Top vs bottom asymmetry — computed on the surface-normal heatmap.
+    # Top vs bottom asymmetry — computed on MEASURED bins only (no nearest-fill
+    # interpolation), so empty hemispheres don't borrow thickness from the
+    # other half via gap-filling. Falls back to the filled map only if the
+    # measured map is unavailable (older callers).
     theta_edges = sph["theta_edges"]
     mid = int(np.searchsorted(theta_edges, np.pi / 2.0))
-    has_thick = np.isfinite(thickness).any()
-    top_mean = float(np.nanmean(thickness[:mid, :])) if has_thick else np.nan
-    bot_mean = float(np.nanmean(thickness[mid:, :])) if has_thick else np.nan
+    thickness_for_asym = sph.get("thickness_measured", thickness)
+    top_half = thickness_for_asym[:mid, :]
+    bot_half = thickness_for_asym[mid:, :]
+    top_mean = float(np.nanmean(top_half)) if np.isfinite(top_half).any() else np.nan
+    bot_mean = float(np.nanmean(bot_half)) if np.isfinite(bot_half).any() else np.nan
     top_bottom_delta = float(top_mean - bot_mean) if np.isfinite(top_mean) and np.isfinite(bot_mean) else np.nan
     top_bottom_ratio = (
         float(top_mean / bot_mean) if np.isfinite(top_mean) and np.isfinite(bot_mean) and bot_mean != 0 else np.nan
@@ -3666,7 +3720,13 @@ def _compute_metrics_for_label(
     inner_diam_pred_resid_um = np.nan
     has_cells_local = cell_mask_local is not None and bool((cell_mask_local > 0).any())
     if has_cells_local:
-        cell_ids = sorted(int(v) for v in asnumpy(np.unique(cell_mask_local)) if int(v) != 0)
+        # SP6: one host-side bincount over the (bbox-cropped) cell mask gives every
+        # per-cell voxel count in a single pass, replacing a full-array
+        # ``cell_mask_local == cid`` scan + sum per cell. The counts are identical.
+        cell_flat = asnumpy(cell_mask_local).ravel()
+        cell_flat = cell_flat[cell_flat != 0]
+        cell_counts = np.bincount(cell_flat) if cell_flat.size else np.zeros(0, dtype=np.intp)
+        cell_ids = sorted(int(v) for v in np.unique(cell_flat))
         N_cells = float(len(cell_ids))
         # Per-cell volumes: prefer feature CSV if available, else mask voxels.
         vols: list[float] = []
@@ -3674,7 +3734,8 @@ def _compute_metrics_for_label(
             if cell_volumes and cid in cell_volumes:
                 vols.append(cell_volumes[cid])
             else:
-                vols.append(float((cell_mask_local == cid).sum()) * vox_um3)
+                cnt = int(cell_counts[cid]) if cid < cell_counts.size else 0
+                vols.append(float(cnt) * vox_um3)
         mean_cell_vol_um3 = float(np.mean(vols)) if vols else np.nan
         if np.isfinite(N_cells) and np.isfinite(mean_cell_vol_um3):
             R_out_measured = 0.5 * outer_eq_diam
@@ -4216,6 +4277,19 @@ def _process_file(
 
     logger.info("%s: %d colony labels (excluding 0)", labels_path, len(label_ids))
 
+    # SP17: resolve every colony's bounding box in ONE host-side pass
+    # (``find_objects`` is O(V)) so the per-label loop crops directly instead of
+    # scanning the full volume with ``colony_labels == lid`` for each colony.
+    colony_bboxes: dict[int, tuple[slice, slice, slice]] = {}
+    if label_ids:
+        from scipy.ndimage import find_objects
+
+        _objs = find_objects(asnumpy(colony_labels))
+        for lid in label_ids:
+            sl = _objs[lid - 1] if 0 < lid <= len(_objs) else None
+            if sl is not None:
+                colony_bboxes[lid] = sl
+
     rows: list[dict[str, Any]] = []
 
     # Per-cell rows across all colonies in this file (only populated when
@@ -4243,6 +4317,7 @@ def _process_file(
                 mitotic_classes=mitotic_classes,
                 lumen_reference_mask=lumen_reference_union,
                 cap_open_z_for_lumen=cap_open_z_for_lumen,
+                colony_bbox=colony_bboxes.get(lid),
             )
             if m:
                 cell_rows = m.pop("_cell_rows", [])

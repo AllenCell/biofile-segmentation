@@ -91,7 +91,7 @@ typer==0.24.1
 joblib==1.5.3
 
 # Feature extraction
-cp_measure==0.1.13
+cp_measure==0.1.19
 
 # Streamlit for GUI tests (lightweight, no GPU deps)
 # Must match requirements.txt version for BFS.py import compatibility

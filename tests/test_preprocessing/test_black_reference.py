@@ -16,6 +16,9 @@ import pandas as pd
 import pytest
 import tifffile
 
+# Native-dep stubs (cv2) are installed by the package conftest when the real
+# OpenCV wheel is unavailable on this interpreter.
+
 
 @pytest.mark.unit
 def test_read_channel_from_metadata_tif(temp_output_dir):
@@ -706,6 +709,78 @@ def test_process_single_file_with_compression(temp_output_dir):
     )
 
     assert status == "success"
+
+
+@pytest.mark.unit
+def test_run_br_excluded_channels_copied_to_output(temp_output_dir):
+    """P8: channels excluded from correction must still be passed through to the
+    output (copied verbatim), not dropped from the dataset."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    # BR file for C0 only (the channel we will correct).
+    br_file = input_dir / "test_C0_BR.tif"
+    tifffile.imwrite(str(br_file), np.full((10, 64, 64), 100, dtype=np.uint16))
+
+    # Raw files for C0 (corrected) and C1 (excluded → must be copied through).
+    c0_raw = input_dir / "test_C0_T0001.tif"
+    c1_raw = input_dir / "test_C1_T0001.tif"
+    tifffile.imwrite(str(c0_raw), np.full((10, 64, 64), 1000, dtype=np.uint16))
+    c1_data = np.full((10, 64, 64), 1234, dtype=np.uint16)
+    tifffile.imwrite(str(c1_raw), c1_data)
+
+    output_dir = temp_output_dir / "output"
+
+    run_black_reference_subtraction(
+        in_path=str(input_dir),
+        out_path=str(output_dir),
+        br_auto_detect=True,
+        glob="*_T*.tif",
+        workers=1,
+        channels_to_correct={0},
+    )
+
+    # C0 corrected (1000 - 100 = 900).
+    c0_out = output_dir / "test_C0_T0001.tif"
+    assert c0_out.exists(), "Corrected channel C0 missing from output"
+    assert np.all(tifffile.imread(str(c0_out)) == 900)
+
+    # C1 excluded but copied unchanged — this is the P8 regression.
+    c1_out = output_dir / "test_C1_T0001.tif"
+    assert c1_out.exists(), "Excluded channel C1 was dropped from output (P8 regression)"
+    np.testing.assert_array_equal(tifffile.imread(str(c1_out)), c1_data)
+
+
+@pytest.mark.unit
+def test_run_br_crop_dim_mismatch_raises_before_parallel(temp_output_dir):
+    """P9: a BR/raw dimension mismatch from crop_region must raise up front
+    rather than continuing into parallel per-file processing."""
+    from bfs2.preprocessing.black_reference import run_black_reference_subtraction
+
+    input_dir = temp_output_dir / "input"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    # BR + raw both full 64x64; crop_region will crop BR to 32x32 but the raw
+    # target dims are read as the full 64x64, producing a mismatch.
+    br_file = input_dir / "test_C0_BR.tif"
+    tifffile.imwrite(str(br_file), np.full((10, 64, 64), 100, dtype=np.uint16))
+    raw_file = input_dir / "test_C0_T0001.tif"
+    tifffile.imwrite(str(raw_file), np.full((10, 64, 64), 1000, dtype=np.uint16))
+
+    output_dir = temp_output_dir / "output"
+    crop_region = {"crop_y_min": 0, "crop_y_max": 32, "crop_x_min": 0, "crop_x_max": 32}
+
+    with pytest.raises(ValueError, match="crop mismatch"):
+        run_black_reference_subtraction(
+            in_path=str(input_dir),
+            out_path=str(output_dir),
+            br_auto_detect=True,
+            glob="*_T*.tif",
+            workers=1,
+            crop_region=crop_region,
+        )
 
 
 @pytest.mark.unit

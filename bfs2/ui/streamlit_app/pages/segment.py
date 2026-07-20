@@ -22,8 +22,19 @@ from ..model_discovery import (
     list_cellpose_variant_options,
 )
 from ..params import get_param, get_params, set_param
+from ..perf_helpers import dir_mtime_token, directory_has_tifs
 from ..state import add_completed_stage, get_state, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def _cached_directory_has_tifs(directory: str, mtime_token: int) -> bool:
+    """Cached recursive TIFF presence check (U15).
+
+    ``any(preprocessed_dir.rglob("*.tif"))`` ran on every render; this caches
+    the predicate (30s TTL) keyed on the directory and a cheap mtime token.
+    """
+    return directory_has_tifs(directory)
 
 
 def _is_label_free_source(value: object) -> bool:
@@ -248,7 +259,7 @@ def render_segment_page():
     # If raw_path is empty, check if there are preprocessed files in the project
     project_root = Path(get_state("project_root", "project"))
     preprocessed_dir = project_root / "preprocessed"
-    has_preprocessed = preprocessed_dir.exists() and any(preprocessed_dir.rglob("*.tif"))
+    has_preprocessed = _cached_directory_has_tifs(str(preprocessed_dir), dir_mtime_token(preprocessed_dir))
 
     _data_loaded = bool(raw_path or has_preprocessed)
 

@@ -1305,3 +1305,136 @@ def test_discover_preprocessed_scene_indices_unreadable_folder_does_not_abort(tm
 
     # Must not propagate the OSError; no other folder has scenes -> empty.
     assert discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "auto", {}) == []
+
+
+# ---------------------------------------------------------------------------
+# P22: constant-mode channels="all" must resolve the real channel count
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_resolve_all_channel_indices_uses_channel_count_param():
+    """P22: an explicit channel_count param wins (no hardcoded 4-channel guess)."""
+    from bfs2.preprocessing.denoise import _resolve_all_channel_indices
+
+    assert _resolve_all_channel_indices("ignored", {"channel_count": 6}) == [0, 1, 2, 3, 4, 5]
+    assert _resolve_all_channel_indices("ignored", {"channel_count": "2"}) == [0, 1]
+
+
+@pytest.mark.unit
+def test_resolve_all_channel_indices_scans_tiff_folder(tmp_path):
+    """P22: when given a folder of extracted TIFFs, the channel indices are
+    discovered from the filenames, not assumed to be [0, 1, 2, 3]."""
+    from bfs2.preprocessing.denoise import _resolve_all_channel_indices
+
+    for ch in (0, 1, 2, 3, 4, 5):
+        (tmp_path / f"sample_S0_C{ch}_T0001.tif").touch()
+
+    assert _resolve_all_channel_indices(str(tmp_path), {}) == [0, 1, 2, 3, 4, 5]
+
+
+@pytest.mark.unit
+def test_build_denoise_command_constant_all_channels_not_hardcoded(tmp_path):
+    """P22 regression: constant mode + channels='all' over a 6-channel dataset
+    must emit per-channel flags for all 6 channels (ch4/ch5 included), instead
+    of silently truncating to the old hardcoded [0, 1, 2, 3]."""
+    from bfs2.preprocessing.denoise import build_denoise_command
+
+    raw_dir = tmp_path / "raw_tiffs"
+    raw_dir.mkdir()
+    for ch in range(6):
+        (raw_dir / f"sample_S0_C{ch}_T0001.tif").touch()
+
+    cmd = build_denoise_command(
+        raw_path=str(raw_dir),
+        output_dir=tmp_path / "out",
+        params={
+            "denoise_method": "Constant Rescaling",
+            "denoise_channels": "all",
+            "cp3_env_type": "conda",
+        },
+        cp3_env_name="cellpose3",
+    )
+
+    assert cmd is not None
+    # The previously-dropped channels must now have per-channel flags.
+    assert "--ch4_raw_max" in cmd
+    assert "--ch5_raw_max" in cmd
+
+
+# ---------------------------------------------------------------------------
+# P24: denoise_cp3_batched must use a strict per-(channel,timepoint) skip check
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_denoise_cp3_batched_does_not_skip_partial_scene(tmp_path, monkeypatch):
+    """P24: a scene with only a partial output set must NOT be skipped. The old
+    'any *.tif exists' check would skip it; the strict check reprocesses it."""
+    import bfs2.preprocessing.denoise as denoise_mod
+    from bfs2.preprocessing.denoise import denoise_cp3_batched
+
+    complete = tmp_path / "scene_complete"
+    complete.mkdir()
+    (complete / "x_C0_T0001.tif").touch()
+    (complete / "x_C1_T0001.tif").touch()
+
+    partial = tmp_path / "scene_partial"
+    partial.mkdir()
+    (partial / "x_C0_T0001.tif").touch()  # missing C1 → incomplete
+
+    processed: list[str] = []
+
+    def fake_denoise_cp3(*, raw_path, output_dir, **kwargs):
+        processed.append(str(output_dir))
+        return 0, Path(output_dir)
+
+    monkeypatch.setattr(denoise_mod, "denoise_cp3", fake_denoise_cp3)
+
+    scene_entries = [
+        {"raw_path": "/raw/x.nd2", "output_dir": str(complete), "scene_idx": 0},
+        {"raw_path": "/raw/x.nd2", "output_dir": str(partial), "scene_idx": 1},
+    ]
+
+    denoise_cp3_batched(
+        scene_entries,
+        params={
+            "denoise_skip_if_exists": "True",
+            "denoise_channels": "0,1",
+            "tp_range": "1",
+            "denoise_use_gpu": False,
+        },
+    )
+
+    # Complete scene skipped (not reprocessed); partial scene reprocessed.
+    assert str(complete) not in processed, "complete scene should have been skipped"
+    assert str(partial) in processed, "partial scene was wrongly skipped (P24 regression)"
+
+
+@pytest.mark.unit
+def test_denoise_cp3_batched_skips_only_when_complete(tmp_path):
+    """P24: when every scene's full (channel, timepoint) set exists, all scenes
+    are skipped and nothing is processed."""
+    from bfs2.preprocessing.denoise import denoise_cp3_batched
+
+    results = []
+    for name in ("a", "b"):
+        d = tmp_path / f"scene_{name}"
+        d.mkdir()
+        (d / "x_C0_T0001.tif").touch()
+        (d / "x_C1_T0001.tif").touch()
+        results.append(d)
+
+    out = denoise_cp3_batched(
+        [{"raw_path": "/raw/x.nd2", "output_dir": str(d), "scene_idx": i} for i, d in enumerate(results)],
+        params={
+            "denoise_skip_if_exists": "True",
+            "denoise_channels": "0,1",
+            "tp_range": "1",
+            "denoise_use_gpu": False,
+        },
+    )
+
+    # Both scenes skipped → returned with exit code 0, no subprocess run.
+    assert {str(p) for _, p in out} == {str(p) for p in results}
+    assert all(code == 0 for code, _ in out)

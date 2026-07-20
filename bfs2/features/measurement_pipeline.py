@@ -30,6 +30,7 @@ to use dense array indexing instead of sparse lookups.
 from __future__ import annotations
 
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -37,6 +38,16 @@ import pandas as pd
 
 from .gpu_measurements import gpu_label_reductions
 from .image_readers import MaskReader, RawReader
+
+# F25: Up to ``channel_threads`` threads within a single process may issue CuPy
+# work for different channels concurrently. CuPy operations on the default
+# stream are not safe to interleave from multiple host threads on one device, so
+# we serialize the actual GPU compute with a process-wide lock. I/O (reading the
+# next channel's image) still overlaps with another thread's GPU compute, which
+# is the real benefit of channel threading; only the GPU section is serialized.
+# This is per-process; the cross-process ``gpu_sema`` continues to bound how many
+# processes touch the device simultaneously.
+_GPU_PROCESS_LOCK = threading.Lock()
 
 # Import debug utilities
 try:
@@ -372,22 +383,26 @@ def process_timepoint(
         results: dict[str, np.ndarray] = {}
 
         if gpu and gpu_metrics:
-            _select_gpu_device()
-            # Acquire GPU semaphore if provided
-            if gpu_sema is not None:
-                gpu_sema.acquire()
-
-            try:
-                # Compute GPU measurements
-                g = gpu_label_reductions(msk_seq, img, labels_sorted, gpu_metrics)
-                # Add channel and compartment suffix to all metric keys
-                # Format: gpu_<metric>_C<channel>_<compartment>
-                for k, v in g.items():
-                    results[f"{k}_C{ch}_{mask_type}"] = v
-            finally:
-                # Release GPU semaphore
+            # Serialize all CuPy work within this process: device binding +
+            # compute must not interleave across channel threads (F25). Take the
+            # per-process lock FIRST, then hold the cross-process semaphore only
+            # around the actual GPU compute — otherwise several channel threads in
+            # one process each grab a sema slot and then queue on the process lock,
+            # monopolizing the cross-process GPU budget while running one at a time.
+            with _GPU_PROCESS_LOCK:
+                _select_gpu_device()
                 if gpu_sema is not None:
-                    gpu_sema.release()
+                    gpu_sema.acquire()
+                try:
+                    # Compute GPU measurements
+                    g = gpu_label_reductions(msk_seq, img, labels_sorted, gpu_metrics)
+                finally:
+                    if gpu_sema is not None:
+                        gpu_sema.release()
+            # Add channel and compartment suffix to all metric keys
+            # Format: gpu_<metric>_C<channel>_<compartment>
+            for k, v in g.items():
+                results[f"{k}_C{ch}_{mask_type}"] = v
 
         return results
 

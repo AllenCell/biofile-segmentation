@@ -276,9 +276,15 @@ def _remove_small_objects(binary: np.ndarray, min_size: int) -> np.ndarray:
         from scipy.ndimage import label as scipy_label
 
         labeled, num_features = scipy_label(binary)
-        for i in range(1, num_features + 1):
-            if np.sum(labeled == i) < min_size:
-                binary[labeled == i] = 0
+        if num_features > 0:
+            # SP22: one bincount over all labels instead of a full-volume
+            # `labeled == i` sum per component, then clear every undersized
+            # component in a single masked write. Identical result.
+            sizes = np.bincount(labeled.ravel())
+            too_small = np.flatnonzero(sizes < min_size)
+            too_small = too_small[too_small != 0]  # never touch background (0)
+            if too_small.size:
+                binary[np.isin(labeled, too_small)] = 0
     except ImportError:
         # scipy not available - skip small object removal
         logger.warning("scipy not installed, skipping small object removal")

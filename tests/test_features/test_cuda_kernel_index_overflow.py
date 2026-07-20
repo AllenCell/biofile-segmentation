@@ -72,16 +72,17 @@ def test_fused_stats_counts_is_64bit():
     """`counts` in fused_label_stats must be 64-bit so a label spanning more
     than INT_MAX voxels doesn't silently wrap the per-label pixel count.
 
-    The kernel and the host allocation must agree; a mismatch here would
-    corrupt memory at kernel launch.
+    F9 vectorized the host path to ``cp.bincount`` (no more per-label kernel
+    grid), but the count array must still be materialized as uint64.
     """
     source = _get_backend_source()
     assert "unsigned long long* counts" in source, (
         "fused_label_stats still declares `int* counts`; on >2 G-voxel scenes "
         "a single label's count would silently overflow."
     )
-    assert "counts = cp.zeros(num_labels, dtype=cp.uint64)" in source, (
-        "Python side must allocate counts as uint64 to match the kernel's `unsigned long long* counts` parameter."
+    assert "counts = counts_full[1:].astype(cp.uint64)" in source, (
+        "F9 bincount path must materialize counts as uint64 so a label spanning "
+        "more than INT_MAX voxels can't silently wrap."
     )
 
 
@@ -109,17 +110,17 @@ def test_backend_glcm_optimized_uses_64bit_flat_index():
 
 
 @pytest.mark.unit
-def test_fused_stats_python_call_passes_int64():
-    """The Python caller must explicitly cast n_elements to int64 so CuPy
-    doesn't argument-promote it as int32."""
+def test_fused_stats_host_path_uses_64bit_labels():
+    """The vectorized fused-stats host path (F9) must promote label indices to
+    int64 before ``cp.bincount`` so the count/reduction path stays 64-bit-safe
+    on >2.15 G-voxel volumes (CuPy's default int promotion is int32)."""
     from pathlib import Path
 
     backend_path = Path(__file__).resolve().parents[2] / "bfs2" / "features" / "cp_measure_gpu" / "backend.py"
     source = backend_path.read_text()
-    # Check near the _fused_stats_kernel call site.
-    assert "np.int64(n_elements)" in source, (
-        "backend.py must wrap n_elements in np.int64 before passing to the "
-        "fused-stats RawKernel; otherwise CuPy's default int promotion is int32."
+    assert "lab = labels_flat[fg].astype(cp.int64, copy=False)" in source, (
+        "compute_fused_label_stats must cast labels to int64 before bincount; "
+        "otherwise the per-label reduction can truncate on huge volumes."
     )
 
 

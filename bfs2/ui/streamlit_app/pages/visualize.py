@@ -16,8 +16,14 @@ import pandas as pd
 import streamlit as st
 
 from ..params import get_param, get_params, set_param
+from ..perf_helpers import dir_mtime_token, quick_preview_bounds
 from ..state import get_state
 from ..state_manager import sm
+
+# U6: cap the number of frames an export reads into memory at once. Exports
+# stream one frame at a time, but without a ceiling a long time series can
+# still exhaust RAM building the frame list.
+MAX_EXPORT_FRAMES = 600
 
 # Conditional imports for optional dependencies
 try:
@@ -29,6 +35,45 @@ except ImportError:
 
 
 # ==================== HELPER FUNCTIONS ====================
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _cached_preview_z_bound(source_path: str, _mtime_token: int) -> int:
+    """Return the 0-based max Z index for the Quick Preview slider (U26).
+
+    Reads only the TIFF header (no pixel data) via ``get_tiff_metadata`` and
+    derives the Z bound from the array shape. Falls back to 200 (the previous
+    hardcoded bound) when metadata is unavailable.
+    """
+    from bfs2.visualization.dask_loaders import get_tiff_metadata
+
+    p = Path(source_path)
+    target = None
+    if p.is_dir():
+        tifs = sorted(p.glob("*.tif")) + sorted(p.glob("*.tiff"))
+        target = tifs[0] if tifs else None
+    elif p.exists():
+        target = p
+    if target is None:
+        return 200
+    try:
+        shape, _ = get_tiff_metadata(str(target))
+    except Exception:  # noqa: BLE001
+        return 200
+    return max(0, quick_preview_bounds(tuple(shape)).get("z_max", 0))
+
+
+@st.cache_data(ttl=120, show_spinner=False)
+def _cached_discover_zarr_subdirs(network_root: str) -> dict:
+    """Cached network Zarr discovery (U18).
+
+    Wraps ``zarr_loaders.discover_zarr_subdirs`` so the (potentially slow,
+    over-the-network) scan does not run on every rerun. Bust via the
+    "Rescan" button which calls ``.clear()``.
+    """
+    from bfs2.visualization.zarr_loaders import discover_zarr_subdirs
+
+    return discover_zarr_subdirs(network_root)
 
 
 def generate_shortcuts(class_names_list):
@@ -600,10 +645,13 @@ def render_napari_tab(params: dict, project_root: Path):
         )
         network_root = sm.get("viz_network_zarr_root") or ""
         if network_root:
-            from bfs2.visualization.zarr_loaders import discover_zarr_subdirs
-
+            # U18: network Zarr discovery used to run uncached on every rerun.
+            # Cache the (slow, network) scan and give the user an explicit
+            # "Rescan" button to bust it when the share contents change.
+            if st.button("Rescan network path", key="viz_zarr_rescan"):
+                _cached_discover_zarr_subdirs.clear()
             try:
-                discovered = discover_zarr_subdirs(network_root)
+                discovered = _cached_discover_zarr_subdirs(network_root)
                 discovered_image_dirs = discovered["image_dirs"]
                 discovered_mask_dirs = discovered["mask_dirs"]
                 n_img = len(discovered_image_dirs)
@@ -1159,13 +1207,21 @@ def render_preview_tab(params: dict, project_root: Path):
     if source_path:
         col1, col2, col3 = st.columns(3)
 
+        # U26: derive the Z slider bound from the file metadata instead of the
+        # old hardcoded max_value=200 (which both over- and under-shot real
+        # stacks). Reads only the TIFF header, not pixel data.
+        _z_max = _cached_preview_z_bound(str(source_path), dir_mtime_token(Path(source_path)))
+        # Clamp any stale persisted value so number_input never gets value>max.
+        if int(st.session_state.get("preview_z", 0) or 0) > _z_max:
+            st.session_state["preview_z"] = _z_max
+
         with col1:
             sm.number_input(
                 "Z Slice",
                 "preview_z",
-                default=50,
+                default=min(50, _z_max),
                 min_value=0,
-                max_value=200,
+                max_value=_z_max,
             )
             z_slice = sm.get("preview_z")
 
@@ -2415,9 +2471,10 @@ def render_preview_image(
 # ==================== EXPORT/FIGURE HELPER FUNCTIONS ====================
 
 
-def load_tracking_data(project_root: Path) -> dict | None:
-    """Load tracking_data.json from tracked/ subdirectories."""
-    tracked_dir = project_root / "tracked"
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_load_tracking_data(project_root_str: str, _mtime_token: int) -> dict | None:
+    """Cached tracking JSON load (U25), keyed on the tracked/ dir mtime token."""
+    tracked_dir = Path(project_root_str) / "tracked"
     if not tracked_dir.exists():
         return None
 
@@ -2431,10 +2488,17 @@ def load_tracking_data(project_root: Path) -> dict | None:
     return None
 
 
-def load_feature_data(project_root: Path) -> pd.DataFrame | None:
-    """Load features from Parquet or CSV."""
+def load_tracking_data(project_root: Path) -> dict | None:
+    """Load tracking_data.json from tracked/ subdirectories (cached on mtime)."""
+    return _cached_load_tracking_data(str(project_root), dir_mtime_token(project_root / "tracked"))
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _cached_load_feature_data(project_root_str: str, _mtime_token: int) -> pd.DataFrame | None:
+    """Cached feature-table load (U25), keyed on the features/ dir mtime token."""
     import pandas as pd
 
+    project_root = Path(project_root_str)
     # Try parquet first
     parquet_path = project_root / "features" / "features.parquet"
     if parquet_path.exists():
@@ -2453,6 +2517,11 @@ def load_feature_data(project_root: Path) -> pd.DataFrame | None:
             return pd.read_parquet(parquet_files[0])
 
     return None
+
+
+def load_feature_data(project_root: Path) -> pd.DataFrame | None:
+    """Load features from Parquet or CSV (cached on mtime)."""
+    return _cached_load_feature_data(str(project_root), dir_mtime_token(project_root / "features"))
 
 
 def find_image_files(project_root: Path, data_type: str) -> list[Path]:
@@ -2750,6 +2819,11 @@ def export_track_overlay(output_file: Path, params: dict, project_root: Path):
     # Determine number of timepoints
     max_t = max(max(pt[0] for pt in pts) for pts in tracks.values()) + 1
     n_frames = min(len(image_files), max_t)
+    # U6: bound the number of frames read into memory for the export so a long
+    # time series cannot exhaust RAM building the frame list.
+    if n_frames > MAX_EXPORT_FRAMES:
+        print(f"[EXPORT] Capping export to first {MAX_EXPORT_FRAMES} of {n_frames} frames (U6 memory bound)")
+        n_frames = MAX_EXPORT_FRAMES
 
     frames = []
     for t in range(n_frames):

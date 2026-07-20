@@ -31,15 +31,6 @@ logger = logging.getLogger(__name__)
 # Global rolling history for temporal smoothing
 _roi_threshold_history: deque = deque(maxlen=5)
 
-# Module-level 2D foreground mask from last GPU ROI detection
-# Used by orchestrator for mask-aware percentile computation (thread-safe: ROI runs single-threaded)
-_last_roi_mask_2d: np.ndarray | None = None
-
-
-def get_last_roi_mask() -> np.ndarray | None:
-    """Return 2D foreground mask from last GPU ROI detection (full volume Y,X coords)."""
-    return _last_roi_mask_2d
-
 
 def _validate_roi_percentile_value(value: float) -> float:
     """Validate a user-supplied ROI percentile and return it as a float.
@@ -1561,7 +1552,12 @@ def detect_roi_gpu(
     z_extra_volumes: list[np.ndarray] | None = None,
     br_subtracted: bool = False,
     roi_percentile_value: float | None = None,
-) -> tuple[int, int, int, int, int, int] | None:
+    return_mask: bool = False,
+) -> (
+    tuple[int, int, int, int, int, int]
+    | None
+    | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]
+):
     """
     GPU-accelerated ROI detection using CuPy with 3D connected components.
 
@@ -1597,10 +1593,18 @@ def detect_roi_gpu(
         use the max per-slice signal across all channels. Useful when signal decays
         differently across Z in different channels (e.g., 488 vs 640/H2B).
 
+    return_mask : bool, optional
+        If True, return ``(roi, mask2d)`` where ``mask2d`` is the 2D foreground
+        mask (full-volume Y,X coords) used for mask-aware percentile
+        computation, or None when the CPU fallback path is taken. Returning the
+        mask explicitly avoids a module-level global that concurrent batch
+        workers would otherwise clobber (default: False).
+
     Returns
     -------
     roi : tuple of int or None
-        (z_min, z_max, y_min, y_max, x_min, x_max) or None if detection fails
+        (z_min, z_max, y_min, y_max, x_min, x_max) or None if detection fails.
+        When ``return_mask=True`` this is instead ``(roi, mask2d)``.
 
     Notes
     -----
@@ -1619,8 +1623,14 @@ def detect_roi_gpu(
     ...     z0, z1, y0, y1, x0, x1 = roi
     ...     print(f"ROI: Z[{z0}:{z1}], Y[{y0}:{y1}], X[{x0}:{x1}]")
     """
-    global _last_roi_mask_2d
-    _last_roi_mask_2d = None  # Reset before each detection
+    # 2D foreground mask (full-volume Y,X coords) computed on the GPU path.
+    # Returned explicitly via ``return_mask`` instead of a module-level global
+    # so concurrent batch workers can't clobber each other's masks (S4).
+    roi_mask_2d: np.ndarray | None = None
+
+    def _ret(roi):
+        """Format the return value honoring ``return_mask``."""
+        return (roi, roi_mask_2d) if return_mask else roi
 
     try:
         import cupy as cp
@@ -1675,17 +1685,19 @@ def detect_roi_gpu(
             # Fallback: CPU ROI — forward the resolved threshold and user's
             # percentile so the retry doesn't silently recompute a different
             # threshold or drop the user's UI/CSV setting.
-            return detect_roi_connected_components(
-                volume,
-                thr,
-                padding,
-                min_size,
-                method,
-                roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-                roi_top_z_include_margin=roi_top_z_include_margin,
-                min_component_pct=min_component_pct,
-                z_extra_volumes=z_extra_volumes,
-                br_subtracted=br_subtracted,
+            return _ret(
+                detect_roi_connected_components(
+                    volume,
+                    thr,
+                    padding,
+                    min_size,
+                    method,
+                    roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
+                    roi_top_z_include_margin=roi_top_z_include_margin,
+                    min_component_pct=min_component_pct,
+                    z_extra_volumes=z_extra_volumes,
+                    br_subtracted=br_subtracted,
+                )
             )
 
         # Free GPU memory pool before labeling to reduce VRAM pressure
@@ -1720,17 +1732,19 @@ def detect_roi_gpu(
         if n2 == 0:
             del fg, zmax
             cp.get_default_memory_pool().free_all_blocks()
-            return detect_roi_connected_components(
-                volume,
-                thr,
-                padding,
-                min_size,
-                method,
-                roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-                roi_top_z_include_margin=roi_top_z_include_margin,
-                min_component_pct=min_component_pct,
-                z_extra_volumes=z_extra_volumes,
-                br_subtracted=br_subtracted,
+            return _ret(
+                detect_roi_connected_components(
+                    volume,
+                    thr,
+                    padding,
+                    min_size,
+                    method,
+                    roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
+                    roi_top_z_include_margin=roi_top_z_include_margin,
+                    min_component_pct=min_component_pct,
+                    z_extra_volumes=z_extra_volumes,
+                    br_subtracted=br_subtracted,
+                )
             )
 
         # Compute 2D component sizes
@@ -1777,7 +1791,7 @@ def detect_roi_gpu(
             mask2 |= lbl2 == label_val
 
         # Save 2D mask for mask-aware percentile computation in orchestrator
-        _last_roi_mask_2d = cp.asnumpy(mask2)
+        roi_mask_2d = cp.asnumpy(mask2)
 
         y2, x2 = cp.where(mask2)
         y0, y1 = int(y2.min()), int(y2.max()) + 1
@@ -1855,17 +1869,19 @@ def detect_roi_gpu(
             if z_idx.size == 0:
                 del fg, zmax, lbl2, sizes2
                 cp.get_default_memory_pool().free_all_blocks()
-                return detect_roi_connected_components(
-                    volume,
-                    thr,
-                    padding,
-                    min_size,
-                    method,
-                    roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-                    roi_top_z_include_margin=roi_top_z_include_margin,
-                    min_component_pct=min_component_pct,
-                    z_extra_volumes=z_extra_volumes,
-                    br_subtracted=br_subtracted,
+                return _ret(
+                    detect_roi_connected_components(
+                        volume,
+                        thr,
+                        padding,
+                        min_size,
+                        method,
+                        roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
+                        roi_top_z_include_margin=roi_top_z_include_margin,
+                        min_component_pct=min_component_pct,
+                        z_extra_volumes=z_extra_volumes,
+                        br_subtracted=br_subtracted,
+                    )
                 )
             z0, z1 = int(z_idx.min()), int(z_idx.max()) + 1
 
@@ -1925,9 +1941,34 @@ def detect_roi_gpu(
                 f"GPU ROI covers {cov:.1%} of volume (>85% threshold), "
                 "falling back to CPU 3D connected components for tighter crop"
             )
-            return detect_roi_connected_components(
+            return _ret(
+                detect_roi_connected_components(
+                    volume,
+                    thr,
+                    padding,
+                    min_size,
+                    method,
+                    roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
+                    roi_top_z_include_margin=roi_top_z_include_margin,
+                    min_component_pct=min_component_pct,
+                    z_extra_volumes=z_extra_volumes,
+                    br_subtracted=br_subtracted,
+                )
+            )
+
+        logger.info(f"GPU ROI with padding -> {(z0, z1, y0, y1, x0, x1)}  (covers {cov:.1%})")
+        return _ret((z0, z1, y0, y1, x0, x1))
+
+    except Exception as e:
+        logger.warning(f"GPU ROI failed: {e}; falling back to CPU ROI detection")
+        # Preserve the caller's configuration on exceptional retry so the
+        # user's UI/CSV percentile and chosen method aren't silently dropped.
+        # ``threshold`` stays None here because the exception may have fired
+        # before `thr` was computed.
+        return _ret(
+            detect_roi_connected_components(
                 volume,
-                thr,
+                threshold,
                 padding,
                 min_size,
                 method,
@@ -1937,27 +1978,6 @@ def detect_roi_gpu(
                 z_extra_volumes=z_extra_volumes,
                 br_subtracted=br_subtracted,
             )
-
-        logger.info(f"GPU ROI with padding -> {(z0, z1, y0, y1, x0, x1)}  (covers {cov:.1%})")
-        return (z0, z1, y0, y1, x0, x1)
-
-    except Exception as e:
-        logger.warning(f"GPU ROI failed: {e}; falling back to CPU ROI detection")
-        # Preserve the caller's configuration on exceptional retry so the
-        # user's UI/CSV percentile and chosen method aren't silently dropped.
-        # ``threshold`` stays None here because the exception may have fired
-        # before `thr` was computed.
-        return detect_roi_connected_components(
-            volume,
-            threshold,
-            padding,
-            min_size,
-            method,
-            roi_percentile_value=roi_percentile_value if roi_percentile_value is not None else 95.0,
-            roi_top_z_include_margin=roi_top_z_include_margin,
-            min_component_pct=min_component_pct,
-            z_extra_volumes=z_extra_volumes,
-            br_subtracted=br_subtracted,
         )
 
     finally:
@@ -2510,7 +2530,12 @@ def detect_roi_smart(
     roi_min_component_size: int = 5000,
     z_extra_volumes: list[np.ndarray] | None = None,
     br_subtracted: bool = False,
-) -> tuple[int, int, int, int, int, int] | None:
+    return_mask: bool = False,
+) -> (
+    tuple[int, int, int, int, int, int]
+    | None
+    | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]
+):
     """
     Smart ROI detection that automatically chooses between GPU and CPU.
 
@@ -2542,10 +2567,17 @@ def detect_roi_smart(
         detection. XY bounds use primary volume; Z bounds use max signal across all
         channels. Useful when signal decays differently across Z in different channels.
 
+    return_mask : bool, optional
+        If True, return ``(roi, mask2d)`` where ``mask2d`` is the GPU 2D
+        foreground mask (or None for CPU paths). This lets callers receive the
+        mask explicitly instead of via a thread-unsafe module global (default:
+        False).
+
     Returns
     -------
     roi : tuple of int or None
-        (z_min, z_max, y_min, y_max, x_min, x_max) or None
+        (z_min, z_max, y_min, y_max, x_min, x_max) or None. When
+        ``return_mask=True`` this is instead ``(roi, mask2d)``.
 
     Notes
     -----
@@ -2558,64 +2590,10 @@ def detect_roi_smart(
     >>> if roi is not None:
     ...     print(f"ROI detected: {roi}")
     """
-    if gpu_roi_detection:
-        try:
-            import cupy  # noqa: F401
 
-            roi_gpu = detect_roi_gpu(
-                volume,
-                threshold,
-                padding,
-                min_size,
-                method,
-                roi_top_z_include_margin=roi_top_z_include_margin,
-                roi_min_component_size=roi_min_component_size,
-                z_extra_volumes=z_extra_volumes,
-                br_subtracted=br_subtracted,
-                roi_percentile_value=roi_percentile_value,
-            )
-            if roi_gpu is None:
-                logger.info("GPU ROI returned None; falling back to CPU ROI detection")
-                return detect_roi_connected_components(
-                    volume,
-                    threshold,
-                    padding,
-                    min_size,
-                    method,
-                    roi_percentile_value=roi_percentile_value,
-                    roi_top_z_include_margin=roi_top_z_include_margin,
-                    z_extra_volumes=z_extra_volumes,
-                    br_subtracted=br_subtracted,
-                )
-            return roi_gpu
-        except ImportError:
-            logger.info("CuPy not available, using CPU ROI detection")
-            return detect_roi_connected_components(
-                volume,
-                threshold,
-                padding,
-                min_size,
-                method,
-                roi_percentile_value=roi_percentile_value,
-                roi_top_z_include_margin=roi_top_z_include_margin,
-                z_extra_volumes=z_extra_volumes,
-                br_subtracted=br_subtracted,
-            )
-        except Exception as e:
-            logger.warning(f"GPU ROI detection failed: {e}, falling back to CPU")
-            return detect_roi_connected_components(
-                volume,
-                threshold,
-                padding,
-                min_size,
-                method,
-                roi_percentile_value=roi_percentile_value,
-                roi_top_z_include_margin=roi_top_z_include_margin,
-                z_extra_volumes=z_extra_volumes,
-                br_subtracted=br_subtracted,
-            )
-    else:
-        return detect_roi_connected_components(
+    def _cpu_ret():
+        """CPU connected-components result, paired with a None mask if requested."""
+        roi_cpu = detect_roi_connected_components(
             volume,
             threshold,
             padding,
@@ -2626,6 +2604,38 @@ def detect_roi_smart(
             z_extra_volumes=z_extra_volumes,
             br_subtracted=br_subtracted,
         )
+        return (roi_cpu, None) if return_mask else roi_cpu
+
+    if gpu_roi_detection:
+        try:
+            import cupy  # noqa: F401
+
+            gpu_result = detect_roi_gpu(
+                volume,
+                threshold,
+                padding,
+                min_size,
+                method,
+                roi_top_z_include_margin=roi_top_z_include_margin,
+                roi_min_component_size=roi_min_component_size,
+                z_extra_volumes=z_extra_volumes,
+                br_subtracted=br_subtracted,
+                roi_percentile_value=roi_percentile_value,
+                return_mask=return_mask,
+            )
+            roi_gpu, mask_gpu = gpu_result if return_mask else (gpu_result, None)
+            if roi_gpu is None:
+                logger.info("GPU ROI returned None; falling back to CPU ROI detection")
+                return _cpu_ret()
+            return (roi_gpu, mask_gpu) if return_mask else roi_gpu
+        except ImportError:
+            logger.info("CuPy not available, using CPU ROI detection")
+            return _cpu_ret()
+        except Exception as e:
+            logger.warning(f"GPU ROI detection failed: {e}, falling back to CPU")
+            return _cpu_ret()
+    else:
+        return _cpu_ret()
 
 
 def detect_multi_roi_smart(

@@ -658,6 +658,51 @@ def test_load_allowed_tasks_returns_none_on_malformed_file(tmp_path, capsys):
 
 
 @pytest.mark.unit
+def test_validate_denoise_channel_accepts_in_range():
+    """P26: an in-range channel index is returned unchanged."""
+    assert runner._validate_denoise_channel(0, 3) == 0
+    assert runner._validate_denoise_channel(2, 3) == 2
+
+
+@pytest.mark.unit
+def test_validate_denoise_channel_raises_out_of_range():
+    """P26: an out-of-range channel must raise (not silently remap to C0)."""
+    with pytest.raises(ValueError, match="out of range"):
+        runner._validate_denoise_channel(4, 3)
+    with pytest.raises(ValueError, match="out of range"):
+        runner._validate_denoise_channel(-1, 3)
+
+
+@pytest.mark.unit
+def test_set_scene_or_raise_success():
+    """P27: a successful set_scene returns normally."""
+
+    class _Bio:
+        def __init__(self):
+            self.scene = None
+
+        def set_scene(self, idx):
+            self.scene = idx
+
+    bio = _Bio()
+    runner._set_scene_or_raise(bio, 2)
+    assert bio.scene == 2
+
+
+@pytest.mark.unit
+def test_set_scene_or_raise_fails_fast():
+    """P27: a set_scene failure must raise (so a requested --scene is never
+    silently ignored and processed on the wrong scene)."""
+
+    class _Bio:
+        def set_scene(self, idx):
+            raise RuntimeError("no such scene")
+
+    with pytest.raises(RuntimeError, match="Refusing to continue"):
+        runner._set_scene_or_raise(_Bio(), 3)
+
+
+@pytest.mark.unit
 def test_load_allowed_tasks_empty_tasks_returns_empty_set(tmp_path):
     """A sidecar with `{"tasks": []}` is distinct from None: the runner WILL
     apply filtering and skip everything. Callers shouldn't write such files,

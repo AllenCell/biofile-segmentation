@@ -33,6 +33,7 @@ def close_gaps_across_skip(
     avg_diameter: float | None,
     search_radius: float,
     max_volume_ratio: float = 5.0,
+    z_scale: float = 1.0,
 ) -> None:
     """Close gaps across a single missing frame.
 
@@ -59,6 +60,10 @@ def close_gaps_across_skip(
         Maximum search distance (fallback).
     max_volume_ratio : float, optional
         Maximum area ratio to allow, by default 5.0.
+    z_scale : float, optional
+        Anisotropy ratio (voxel_z_um / voxel_xy_um) applied to the Z component
+        of centroid distances so the proximity gate matches the scaled metric
+        used by the per-frame matcher and plausibility gates, by default 1.0.
     """
     prev_nuclei = timepoint_nuclei.get(t_prev, [])
     next_nuclei = timepoint_nuclei.get(t_next, [])
@@ -99,14 +104,18 @@ def close_gaps_across_skip(
         if p_cent is None or np.any(np.isnan(p_cent)):
             continue
 
-        # Compute distances (GPU if available)
+        # Compute distances (GPU if available). Centroids are (z, y, x); scale
+        # the Z component by z_scale so anisotropic voxels are measured in the
+        # same metric as the per-frame matcher/plausibility gates (T5).
+        z_weight = np.array([z_scale, 1.0, 1.0], dtype=np.float32)
         try:
             if USE_GPU:
-                dists = cp.asnumpy(cp.linalg.norm(cp.asarray(next_centroids) - cp.asarray(p_cent), axis=1))
+                diff = (cp.asarray(next_centroids) - cp.asarray(p_cent)) * cp.asarray(z_weight)
+                dists = cp.asnumpy(cp.linalg.norm(diff, axis=1))
             else:
-                dists = np.linalg.norm(next_centroids - p_cent, axis=1)
+                dists = np.linalg.norm((next_centroids - p_cent) * z_weight, axis=1)
         except Exception:
-            dists = np.linalg.norm(next_centroids - p_cent, axis=1)
+            dists = np.linalg.norm((next_centroids - p_cent) * z_weight, axis=1)
 
         if dists.size == 0:
             continue
@@ -134,9 +143,23 @@ def close_gaps_across_skip(
         except Exception:
             continue
 
-        # Link: append next nucleus to track
-        # Only if next nucleus is unassigned or already assigned to this track
-        if n_next.track_id is None or n_next.track_id == track_id:
+        # Link: append next nucleus to track.
+        # Accept the link when the next nucleus is unassigned, already on this
+        # track, or currently heads its own freshly-created single-frame track.
+        # The last case happens on the local matching path (T1), where unmatched
+        # nuclei are given a throwaway new track id before gap closing runs; that
+        # placeholder track is discarded here so the nucleus is not duplicated.
+        existing_id = n_next.track_id
+        is_throwaway_single = (
+            existing_id is not None
+            and existing_id != track_id
+            and existing_id in tracks_dict
+            and len(tracks_dict[existing_id]) == 1
+            and tracks_dict[existing_id][0] is n_next
+        )
+        if existing_id is None or existing_id == track_id or is_throwaway_single:
+            if is_throwaway_single:
+                del tracks_dict[existing_id]
             n_next.track_id = track_id
             last_len = tracks_dict[track_id][-1].track_length if tracks_dict[track_id] else 1
             n_next.track_length = last_len + 1

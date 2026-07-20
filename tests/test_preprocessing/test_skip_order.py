@@ -15,6 +15,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+# Native-dep stubs (cv2 / _pylibCZIrw) are installed by the package conftest
+# when the real wheels are unavailable on this interpreter.
 from bfs2.preprocessing.raw_extraction import extract_scenes_to_tiff
 
 
@@ -211,6 +213,58 @@ def test_process_single_stage_rejects_relative_output_dir(tmp_path):
             denoise=False,
             denoise_model="denoise_cyto3",
         )
+
+
+@pytest.mark.unit
+def test_extract_scenes_skip_honors_tp_range_offset(tmp_path, caplog):
+    """P16: skip-if-exists must check the requested timepoint indices.
+
+    With tp_range='5-10' the expected outputs are T0005..T0010. Only those
+    exist here, so skip MUST fire. The old code checked T0001..T0006 (range
+    based on count, not start), which would NOT find T0001..T0004 and wrongly
+    re-extract.
+    """
+    output_dir = tmp_path / "out"
+    scene_dir = output_dir / "sample_S0"
+    scene_dir.mkdir(parents=True)
+    for tp in range(5, 11):
+        (scene_dir / f"sample_S0_C0_T{tp:04d}.tif").touch()
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
+        extract_scenes_to_tiff(
+            raw_path=str(tmp_path / "sample.nd2"),
+            output_dir=output_dir,
+            scenes="0",
+            params={"io_workers": "4", "channels_to_process": "0", "tp_range": "5-10"},
+        )
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("Skip-if-exists triggered" in m for m in messages), messages
+
+
+@pytest.mark.unit
+def test_extract_scenes_skip_not_fired_when_offset_range_incomplete(tmp_path, caplog):
+    """P16 counterpart: T0001..T0006 present but tp_range='5-10' wants
+    T0005..T0010 — T0007..T0010 are missing so skip must NOT fire. The old
+    count-based code would have checked T0001..T0006 and wrongly skipped.
+    """
+    output_dir = tmp_path / "out"
+    scene_dir = output_dir / "sample_S0"
+    scene_dir.mkdir(parents=True)
+    for tp in range(1, 7):
+        (scene_dir / f"sample_S0_C0_T{tp:04d}.tif").touch()
+
+    with caplog.at_level(logging.INFO, logger="bfs2.preprocessing.raw_extraction"):
+        with pytest.raises((FileNotFoundError, OSError, ValueError, Exception)):
+            extract_scenes_to_tiff(
+                raw_path=str(tmp_path / "sample.nd2"),
+                output_dir=output_dir,
+                scenes="0",
+                params={"io_workers": "4", "channels_to_process": "0", "tp_range": "5-10"},
+            )
+
+    messages = [rec.getMessage() for rec in caplog.records]
+    assert any("Skip-if-exists NOT triggered" in m for m in messages), messages
 
 
 @pytest.mark.unit

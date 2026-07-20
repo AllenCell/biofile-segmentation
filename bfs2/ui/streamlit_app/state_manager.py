@@ -461,22 +461,29 @@ class StateManager:
         csv_name = param_name or key
         fallback = default if default is not None else []
 
-        # Always read from CSV params dict (not just when key absent)
-        params = get_params()
-        raw = get_param(params, csv_name, None)
-        if raw is not None and str(raw).strip():
-            parsed = [v.strip() for v in str(raw).split(",") if v.strip()]
-            # Type-tolerant filter: typed options (e.g., int) won't match raw
-            # CSV strings under strict membership, so resolve each parsed value
-            # back to its original option object.
-            loaded: list[Any] = []
-            for raw_v in parsed:
-                match = _find_matching_option(raw_v, options)
-                if match is not None:
-                    loaded.append(match)
-            current_val = loaded if loaded else fallback
+        # U29: widget-first semantics — once the widget exists in session state,
+        # the user's live selection wins. The on_change callback already
+        # serializes edits back to CSV, so re-reading CSV here would clobber the
+        # in-progress selection on the next rerun.
+        if key in st.session_state:
+            current_val = st.session_state[key]
         else:
-            current_val = st.session_state.get(key, fallback)
+            # First render: seed from the CSV params dict.
+            params = get_params()
+            raw = get_param(params, csv_name, None)
+            if raw is not None and str(raw).strip():
+                parsed = [v.strip() for v in str(raw).split(",") if v.strip()]
+                # Type-tolerant filter: typed options (e.g., int) won't match raw
+                # CSV strings under strict membership, so resolve each parsed value
+                # back to its original option object.
+                loaded: list[Any] = []
+                for raw_v in parsed:
+                    match = _find_matching_option(raw_v, options)
+                    if match is not None:
+                        loaded.append(match)
+                current_val = loaded if loaded else fallback
+            else:
+                current_val = st.session_state.get(key, fallback)
 
         # Validate current values are still in options (type-tolerant)
         if isinstance(current_val, list):

@@ -74,43 +74,38 @@ def get_correlation_pearson_gpu(
 
     unique_labels = cp.unique(masks_gpu)
     unique_labels = unique_labels[unique_labels > 0]
+    if unique_labels.size == 0:
+        return {F_CORRELATION_FORMAT: [], F_SLOPE_FORMAT: []}
 
-    correlations = []
-    slopes = []
+    flat_m = masks_gpu.ravel()
+    fi = pixels_1_gpu.ravel().astype(cp.float64, copy=False)
+    si = pixels_2_gpu.ravel().astype(cp.float64, copy=False)
+    fg = flat_m > 0
+    lab = flat_m[fg].astype(cp.int64, copy=False)
+    f = fi[fg]
+    s = si[fg]
 
-    for label in unique_labels:
-        mask = masks_gpu == label
+    n_bins = int(cp.max(lab)) + 1
+    counts = cp.bincount(lab, minlength=n_bins).astype(cp.float64)
+    sum_f = cp.bincount(lab, weights=f, minlength=n_bins)
+    sum_s = cp.bincount(lab, weights=s, minlength=n_bins)
+    sum_f2 = cp.bincount(lab, weights=f * f, minlength=n_bins)
+    sum_s2 = cp.bincount(lab, weights=s * s, minlength=n_bins)
+    sum_fs = cp.bincount(lab, weights=f * s, minlength=n_bins)
 
-        fi = pixels_1_gpu[mask]
-        si = pixels_2_gpu[mask]
+    lbl = unique_labels.astype(cp.int64, copy=False)
+    c = counts[lbl]
+    num = c * sum_fs[lbl] - sum_f[lbl] * sum_s[lbl]
+    den_f = c * sum_f2[lbl] - sum_f[lbl] ** 2
+    den_s = c * sum_s2[lbl] - sum_s[lbl] ** 2
+    denom = cp.sqrt(cp.maximum(den_f, 0.0) * cp.maximum(den_s, 0.0))
+    corr_arr = cp.where((c >= 2) & (denom > 0), num / denom, cp.nan)
 
-        if len(fi) < 2:
-            correlations.append(float("nan"))
-            slopes.append(float("nan"))
-            continue
+    var_f = cp.maximum(c * sum_f2[lbl] - sum_f[lbl] ** 2, 0.0)
+    slope_arr = cp.where((c >= 2) & (var_f > 0), num / var_f, cp.nan)
 
-        # Pearson correlation
-        fi_mean = cp.mean(fi)
-        si_mean = cp.mean(si)
-        fi_centered = fi - fi_mean
-        si_centered = si - si_mean
-
-        numerator = cp.sum(fi_centered * si_centered)
-        denominator = cp.sqrt(cp.sum(fi_centered**2) * cp.sum(si_centered**2))
-
-        if denominator > 0:
-            corr = float(numerator / denominator)
-        else:
-            corr = float("nan")
-
-        correlations.append(corr)
-
-        # Linear regression slope
-        # A * fi + B = si
-        # Using least squares
-        X = cp.column_stack([fi, cp.ones_like(fi)])
-        coeffs, _, _, _ = cp.linalg.lstsq(X, si, rcond=None)
-        slopes.append(float(coeffs[0]))
+    correlations = [float(v) for v in corr_arr.get()]
+    slopes = [float(v) for v in slope_arr.get()]
 
     return {
         F_CORRELATION_FORMAT: correlations,

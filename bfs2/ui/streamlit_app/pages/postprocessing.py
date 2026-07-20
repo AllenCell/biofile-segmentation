@@ -23,6 +23,18 @@ from ..state_manager import sm
 
 logger = logging.getLogger(__name__)
 
+
+@st.cache_resource(ttl=30)
+def _cached_detect_gpus():
+    """Cached NVML GPU probe (U16) — keeps detect_gpus() out of the rerun path."""
+    try:
+        from bfs2.utils.gpu_scheduler import detect_gpus
+
+        return detect_gpus()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 # Sentinel for "use full dimension extent" in chunk size calculations
 _FULL_EXTENT_SENTINEL = 2_147_483_647
 
@@ -1084,9 +1096,7 @@ def render_postprocessing_page():
         )
         compression_backend = "nvcomp" if "nvCOMP" in str(sm.get("post_compression_backend", "")) else "blosc"
 
-        from bfs2.utils.gpu_scheduler import detect_gpus
-
-        detected_gpus = detect_gpus()
+        detected_gpus = _cached_detect_gpus()
         if detected_gpus:
             gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in detected_gpus]
             gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, detected_gpus)}
@@ -1282,6 +1292,16 @@ def render_postprocessing_page():
         default_zarrs = available_zarrs
     if "post_selected_zarr_dirs" not in st.session_state:
         st.session_state["post_selected_zarr_dirs"] = default_zarrs
+    else:
+        # Prune stale options before rendering: ``available_zarrs`` shrinks when
+        # an image/mask category is unchecked or a zarr folder is removed, and a
+        # session_state value referencing a vanished option raises Streamlit's
+        # InvalidOptionValue. Mirrors the TIFF-target pruning pattern.
+        _existing_zarr = st.session_state["post_selected_zarr_dirs"]
+        if isinstance(_existing_zarr, list):
+            _pruned_zarr = [z for z in _existing_zarr if z in available_zarrs]
+            if _pruned_zarr != _existing_zarr:
+                st.session_state["post_selected_zarr_dirs"] = _pruned_zarr
     st.multiselect(
         "Select zarr directories (leave empty for all in checked categories)",
         options=available_zarrs,

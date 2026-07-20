@@ -385,10 +385,19 @@ def _get_scene_crop_region(
 def _parse_channel_filter(params: dict[str, Any]) -> set[int] | None:
     """Parse the `channels_to_process` param into a set of channel indices.
 
-    Returns None when unset, empty, or "all" (meaning no channel filter).
-    Returns an empty set only when the value is explicitly unparseable.
+    Disambiguates an explicit empty UI selection from a missing config value:
+      * Returns ``None`` when unset, empty-string, or "all" — no channel filter
+        (process all channels). This preserves the CLI/CSV contract where a
+        missing value means "all".
+      * Returns an empty ``set()`` ONLY for the explicit ``"none"`` sentinel
+        (emitted by the UI when the user clears the selection) — process no
+        channels.
+      * Returns the parsed indices otherwise; falls back to ``None`` on
+        unparseable input.
     """
     ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
+    if ch_str.lower() == "none":
+        return set()
     if not ch_str or ch_str.lower() == "all":
         return None
     try:
@@ -585,12 +594,17 @@ def _cleanup_stale_channels(
     z-attenuation, features) that glob ``*.tif`` in the scene directory.
     """
     ch_str = str(params.get("channels_to_process", "all")).strip().strip("[]")
-    if not ch_str or ch_str.lower() == "all":
+    if ch_str.lower() == "none":
+        # Explicit empty selection -> no channel is kept, so every extracted
+        # channel file is stale. (Missing/"all" keeps everything: early return.)
+        allowed: set[int] = set()
+    elif not ch_str or ch_str.lower() == "all":
         return
-    try:
-        allowed = {int(c.strip()) for c in ch_str.split(",") if c.strip()}
-    except ValueError:
-        return
+    else:
+        try:
+            allowed = {int(c.strip()) for c in ch_str.split(",") if c.strip()}
+        except ValueError:
+            return
 
     if not raw_dir.exists():
         return
@@ -698,6 +712,7 @@ def _run_z_attenuation_or_passthrough(  # pragma: no cover — requires full pre
                     params_dict=file_params,
                     regenerate_plots_only=str(file_params.get("zatt_regenerate_plots_only", "False")).lower()
                     in ("true", "1", "yes"),
+                    stream_write=str(file_params.get("zatt_stream_write", "True")).lower() in ("true", "1", "yes"),
                     gpu_devices=inner_gpu_devices,
                 )
 
@@ -3473,6 +3488,9 @@ def _process_single_raw_file(
                     in ("true", "1", "yes")
                     if params
                     else False,
+                    stream_write=str(params.get("zatt_stream_write", "True")).lower() in ("true", "1", "yes")
+                    if params
+                    else True,
                 )
 
         current_input = za_output
@@ -4084,6 +4102,9 @@ def _process_tiff_directory(
                         in ("true", "1", "yes")
                         if params
                         else False,
+                        stream_write=str(params.get("zatt_stream_write", "True")).lower() in ("true", "1", "yes")
+                        if params
+                        else True,
                     )
             else:
                 # No scene subdirs - files are directly in current_input
@@ -4122,6 +4143,9 @@ def _process_tiff_directory(
                         in ("true", "1", "yes")
                         if params
                         else False,
+                        stream_write=str(params.get("zatt_stream_write", "True")).lower() in ("true", "1", "yes")
+                        if params
+                        else True,
                     )
             current_input = za_output
             stages_run.append("z_attenuation")

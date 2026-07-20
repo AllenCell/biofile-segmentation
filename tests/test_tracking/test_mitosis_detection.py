@@ -273,6 +273,63 @@ class TestDetectMitosisByVolume:
         result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
 
+    def test_shared_daughter_not_claimed_twice_no_orphans(self):
+        """T10: a daughter claimed by one parent must not be re-split by another.
+
+        Two condensed parents sit close enough to share candidate daughters
+        (dB is a top-2 neighbour of both). The first parent splits off dA+dB,
+        creating fresh daughter tracks. Without re-claim protection, the second
+        parent would re-split dB, emptying and DELETING dB's daughter track —
+        leaving the first parent's ``children_ids`` pointing at a track that no
+        longer exists in ``tracks`` (a dangling orphan that desyncs the
+        per-track state). After the fix, dB is not re-claimed, so every
+        ``children_ids`` reference and every ``track_id`` stays consistent with
+        ``tracks``.
+        """
+        from bfs2.tracking.mitosis_detection import detect_mitosis_by_volume
+
+        p1_track = [_make_nucleus(1, t, (10.0, 100.0, 100.0), area=1000, track_id=1) for t in range(1, 6)]
+        p1 = _make_nucleus(1, 6, (10.0, 100.0, 100.0), area=300, track_id=1)
+        p1_track.append(p1)
+
+        p2_track = [_make_nucleus(2, t, (10.0, 140.0, 100.0), area=1000, track_id=2) for t in range(1, 6)]
+        p2 = _make_nucleus(2, 6, (10.0, 140.0, 100.0), area=300, track_id=2)
+        p2_track.append(p2)
+
+        others_prev = [_make_nucleus(i, 6, (10.0, 300.0 + i * 30, 300.0), area=1000, track_id=i) for i in range(3, 9)]
+        prev_nuclei = [p1, p2] + others_prev
+
+        # Daughters lined up between the two parents; dB is shared.
+        d_a = _make_nucleus(20, 7, (10.0, 110.0, 100.0), area=500, track_id=50)
+        d_b = _make_nucleus(21, 7, (10.0, 120.0, 100.0), area=500, track_id=51)
+        d_c = _make_nucleus(22, 7, (10.0, 130.0, 100.0), area=500, track_id=52)
+        others_curr = [_make_nucleus(i, 7, (10.0, 300.0 + i * 30, 300.0), area=1000, track_id=i) for i in range(3, 9)]
+        curr_nuclei = [d_a, d_b, d_c] + others_curr
+
+        tracks: dict[int, list[Nucleus]] = {1: p1_track, 2: p2_track, 50: [d_a], 51: [d_b], 52: [d_c]}
+        history: dict[int, list[int]] = {1: list(range(1, 7)), 2: list(range(1, 7)), 50: [7], 51: [7], 52: [7]}
+        for n in others_prev + others_curr:
+            tracks.setdefault(n.track_id, []).append(n)
+            history.setdefault(n.track_id, []).append(n.timepoint)
+
+        next_id = [100]
+        detect_mitosis_by_volume(prev_nuclei, curr_nuclei, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
+
+        # No parent references a daughter track that no longer exists.
+        for nuc in prev_nuclei:
+            for cid in nuc.children_ids:
+                assert cid in tracks, f"dangling child track {cid} on parent {nuc.track_id}"
+
+        # Every nucleus's track_id maps to a live track that actually holds it.
+        for nuc in prev_nuclei + curr_nuclei:
+            if nuc.track_id is not None:
+                assert nuc.track_id in tracks
+                assert nuc in tracks[nuc.track_id]
+
+        # The shared daughter belongs to exactly one parent lineage.
+        parents_of_db = [p for p in (p1, p2) if any(c == d_b.track_id for c in p.children_ids)]
+        assert len(parents_of_db) <= 1
+
     def test_combined_volume_out_of_range(self):
         """Daughters combined volume far from parent normal volume -> rejected."""
         from bfs2.tracking.mitosis_detection import detect_mitosis_by_volume

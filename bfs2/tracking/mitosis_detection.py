@@ -136,6 +136,16 @@ def detect_mitosis_by_volume(
     mitosis_count = 0
     next_track_id = next_track_id_container[0]
 
+    # T10: current-frame nuclei already assigned as daughters of an earlier
+    # parent in this pass must not be re-claimed by a later parent. Re-claiming
+    # removes the daughter from its freshly-created daughter track (emptying and
+    # deleting it), which leaves the first parent's ``children_ids`` pointing at
+    # a track that no longer exists in ``tracks_dict`` — a dangling orphan that
+    # also desyncs ``timepoint_nuclei`` (the daughter's lineage now belongs to a
+    # different parent). Tracking claimed daughters keeps the rewiring one-to-one.
+    claimed_daughters: set[int] = set()
+    parents_rewired: list[Nucleus] = []
+
     for prev_n in prev_nuclei:
         if not prev_n.area or prev_n.area <= 0:
             continue
@@ -174,6 +184,10 @@ def detect_mitosis_by_volume(
         distances = np.sqrt(np.sum(deltas**2, axis=1))
 
         nearby_indices = np.where(distances <= distance_gate)[0]
+        # T10: drop candidates already claimed as daughters by an earlier parent
+        # in this pass so the same nucleus cannot be split off twice.
+        if claimed_daughters:
+            nearby_indices = nearby_indices[[int(i) not in claimed_daughters for i in nearby_indices]]
         if len(nearby_indices) < 2:
             continue
 
@@ -236,6 +250,11 @@ def detect_mitosis_by_volume(
             prev_n.children_ids.append(next_track_id)
             next_track_id += 1
 
+        # Mark both daughters as claimed so no later parent can re-split them.
+        claimed_daughters.add(d1_idx)
+        claimed_daughters.add(d2_idx)
+        parents_rewired.append(prev_n)
+
         mitosis_count += 1
         logger.info(
             f"Volume-based mitosis detected: parent track {prev_n.track_id} "
@@ -247,6 +266,14 @@ def detect_mitosis_by_volume(
         )
 
     next_track_id_container[0] = next_track_id
+
+    # T10: prune any dangling daughter references so ``children_ids`` stays
+    # consistent with ``tracks_dict`` (and thus with the shared nuclei in
+    # ``timepoint_nuclei``). Re-claim prevention above keeps this a no-op in the
+    # common case, but guarding here makes the rewiring self-consistent even if
+    # an old track was emptied and deleted during this pass.
+    for parent in parents_rewired:
+        parent.children_ids = [cid for cid in parent.children_ids if cid in tracks_dict]
 
     if mitosis_count > 0:
         logger.info(f"Volume-based mitosis detection: {mitosis_count} events detected")

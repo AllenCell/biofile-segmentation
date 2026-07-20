@@ -181,6 +181,33 @@ def create_lazy_stack(files: list[str]) -> da.Array | None:
     return stacked_rechunked
 
 
+def create_lazy_array(filepath: str) -> "da.Array | None":
+    """Lazily load a *single* TIFF as a Dask array (no eager pixel read).
+
+    Unlike :func:`create_lazy_stack` (which stacks many timepoint files along a
+    new T axis), this returns one lazy array for one file — used for flat plugin
+    mask layouts where each TIFF is a distinct derived mask, not a timepoint
+    series, so stacking would collide on a phantom T axis.
+
+    Returns the lazy array, or ``None`` when ``filepath`` is falsy.
+    """
+    if not filepath:
+        return None
+
+    shape, dtype = get_tiff_metadata(filepath)
+    if len(shape) == 2:  # (Y, X) -> (Z, Y, X) for a consistent 3D result
+        shape = (1, shape[0], shape[1])
+
+    @delayed
+    def _load() -> np.ndarray:
+        data = tifffile.imread(filepath)
+        if data.ndim == 2:
+            data = data[None, ...]
+        return data
+
+    return da.from_delayed(_load(), shape=shape, dtype=dtype)
+
+
 def validate_file_alignment(
     raw_files: list[str],
     mask_files: list[str]

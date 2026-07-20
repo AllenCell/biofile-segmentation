@@ -486,12 +486,19 @@ def _fix_plane_disconnected_gpu_impl(
     # Process each Z-slice
     for z in range(Z):
         slice_gpu = result_gpu[z]
-        slice_np = cp.asnumpy(slice_gpu)
 
-        # Get labels in this slice
-        labels_in_slice = cp.unique(slice_gpu)
+        # S5: finish device-side batching. Reassignment only ever writes into the
+        # slice currently being processed (`result_gpu[z][...] = ...`), and slices
+        # are visited in increasing z order, so slice z is still bit-identical to
+        # its original host content `masks[z]` at this point. Read the CC source
+        # and slice labels straight from host memory instead of doing two
+        # per-slice device->host `.get()` round-trips (`cp.asnumpy(slice_gpu)` and
+        # `cp.asnumpy(cp.unique(...))`). Values are identical by construction.
+        slice_np = masks[z]
+
+        # Get labels in this slice (host-side np.unique == device cp.unique).
+        labels_in_slice = np.unique(slice_np)
         labels_in_slice = labels_in_slice[labels_in_slice > 0]
-        labels_in_slice = cp.asnumpy(labels_in_slice)
 
         # Only process labels that have neighbors
         labels_to_process = [lbl for lbl in labels_in_slice if lbl in labels_with_neighbors]

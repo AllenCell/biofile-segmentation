@@ -52,6 +52,9 @@ import numcodecs
 import numpy as np
 import zarr
 
+from bfs2.io.remote_file_utils import get_bioimage_kwargs
+from bfs2.utils.path_utils import is_url_path, safe_path_exists
+
 from .nvcomp_codec import (
     HAVE_NVCOMP,
     HAVE_ZSTANDARD,
@@ -145,6 +148,24 @@ def _release_global_io_pool() -> None:
             logger.info("Global prefetch pool shut down")
 
 
+# Fraction of currently-available host RAM one _PrefetchCache may hold in
+# unconsumed volumes.  Several caches can prefetch concurrently (one per
+# parallel position), so each takes only a small slice (finding I27).
+_PREFETCH_RAM_FRACTION = 0.125
+# Fallback byte budget when available RAM cannot be queried (psutil missing).
+_PREFETCH_FALLBACK_BUDGET_BYTES = 2 * 1024**3
+
+
+def _prefetch_byte_budget() -> int:
+    """Byte budget for one prefetch cache, tied to available host RAM (I27)."""
+    try:
+        import psutil
+
+        return int(psutil.virtual_memory().available * _PREFETCH_RAM_FRACTION)
+    except Exception:
+        return _PREFETCH_FALLBACK_BUDGET_BYTES
+
+
 class _PrefetchCache:
     """Order-independent read-ahead cache for TIF files.
 
@@ -154,8 +175,11 @@ class _PrefetchCache:
 
     Handles arbitrary access order (dask doesn't guarantee sequential chunk
     processing).  Maintains a sequential read-ahead pipeline while also
-    submitting any out-of-order file on demand.  Memory is bounded to
-    ~``ahead`` files per cache.  Multiple caches share the global I/O pool.
+    submitting any out-of-order file on demand.  Memory is bounded BOTH by
+    ``ahead`` files and by ``max_bytes`` of unconsumed volume data, with the
+    effective read-ahead derived from available host RAM so parallel
+    positions can't multiply ``ahead`` full volumes into an OOM (finding
+    I27).  Multiple caches share the global I/O pool.
 
     Usage::
 
@@ -172,13 +196,27 @@ class _PrefetchCache:
         dtype: np.dtype,
         ahead: int = 4,
         io_workers: int = 4,
+        max_bytes: int | None = None,
     ) -> None:
         self._paths = paths
         self._path_to_idx = {p: i for i, p in enumerate(paths)}
         self._shape = shape
         self._dtype = dtype
         self._io_workers = io_workers
-        self._ahead = ahead
+        # Bound read-ahead by bytes: never hold more than max_bytes of
+        # unconsumed volumes, regardless of the requested `ahead` (I27).
+        self._max_bytes = _prefetch_byte_budget() if max_bytes is None else int(max_bytes)
+        volume_bytes = int(np.prod(shape)) * np.dtype(dtype).itemsize
+        budget_ahead = max(1, self._max_bytes // max(1, volume_bytes))
+        self._ahead = max(1, min(int(ahead), budget_ahead))
+        if self._ahead < ahead:
+            logger.info(
+                "prefetch: ahead capped %d -> %d (volume=%.0f MB, budget=%.0f MB)",
+                ahead,
+                self._ahead,
+                volume_bytes / (1024 * 1024),
+                self._max_bytes / (1024 * 1024),
+            )
         self._cache: dict[str, np.ndarray] = {}
         self._lock = threading.Lock()
         self._ready: dict[str, threading.Event] = {p: threading.Event() for p in paths}
@@ -226,14 +264,16 @@ class _PrefetchCache:
         """Advance the sequential cursor, submitting the next files.
 
         Applies memory backpressure: stops submitting if the cache already
-        holds ``_ahead`` unconsumed files to prevent unbounded RAM growth.
+        holds ``_ahead`` unconsumed files OR ``_max_bytes`` of unconsumed
+        data, preventing unbounded RAM growth (I27).
         """
         with self._submit_lock:
             for _ in range(count):
                 # Backpressure: don't prefetch if cache is already full.
                 with self._lock:
                     cache_size = len(self._cache)
-                if cache_size >= self._ahead:
+                    cache_bytes = sum(arr.nbytes for arr in self._cache.values())
+                if cache_size >= self._ahead or cache_bytes >= self._max_bytes:
                     break
                 # Skip already-submitted indices.
                 while self._seq_cursor < len(self._paths) and self._seq_cursor in self._submitted:
@@ -1238,7 +1278,13 @@ def bioimage_to_dask(path: str) -> tuple[da.Array, tuple[str, ...]]:
     tuple
         (dask_array, dimension_tuple) e.g., (darr, ('t', 'c', 'z', 'y', 'x'))
     """
-    img = BioImage(path)
+    # Route the source open through get_bioimage_kwargs so remote sources
+    # (s3://, http(s)://) get the right reader/fsspec config instead of failing
+    # or falling back to an eager local read. For local paths this is a no-op
+    # (kwargs == {}). Private routing flags (e.g. "_nd2_remote") are dropped
+    # because they are not BioImage constructor kwargs.
+    remote_kwargs = {k: v for k, v in get_bioimage_kwargs(path).items() if not k.startswith("_")}
+    img = BioImage(path, **remote_kwargs)
 
     if hasattr(img, "xarray_dask_data"):
         xa = img.xarray_dask_data
@@ -1812,6 +1858,31 @@ def build_bfs_provenance(
     return block
 
 
+def _source_exists(path_str: str) -> bool:
+    """Existence check that understands remote (s3://, http(s)://) sources.
+
+    Local paths use the cross-platform safe check; remote URLs are probed with
+    fsspec (using the same storage options as the BioImage open) so that remote
+    sources are not silently skipped the way a bare ``Path.exists()`` would.
+
+    When a remote probe cannot be completed (e.g. transient network/credential
+    error), this returns ``True`` so the caller still attempts extraction and
+    surfaces a real error there, rather than masking it as "missing".
+    """
+    if not is_url_path(path_str):
+        return safe_path_exists(path_str)
+
+    try:
+        import fsspec  # noqa: PLC0415
+
+        fs_kwargs = get_bioimage_kwargs(path_str).get("fs_kwargs", {})
+        fs, _, paths = fsspec.get_fs_token_paths(path_str, storage_options=fs_kwargs or None)
+        return bool(fs.exists(paths[0]))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Remote existence probe failed for %s: %s", path_str, exc)
+        return True
+
+
 def _load_source_acquisition_metadata(
     source_path: str | None,
 ) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
@@ -1841,7 +1912,7 @@ def _load_czi_acquisition_metadata(
     path_str: str,
 ) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
     """Extract acquisition metadata from a Zeiss CZI file."""
-    if not Path(path_str).exists():
+    if not _source_exists(path_str):
         logger.warning("Source image %s does not exist; skipping channel metadata", path_str)
         return None, None
 
@@ -1864,7 +1935,7 @@ def _load_nd2_acquisition_metadata(
     path_str: str,
 ) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
     """Extract acquisition metadata from a Nikon ND2 file."""
-    if not Path(path_str).exists():
+    if not _source_exists(path_str):
         logger.warning("Source image %s does not exist; skipping channel metadata", path_str)
         return None, None
 

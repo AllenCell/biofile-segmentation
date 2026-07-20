@@ -191,6 +191,58 @@ def test_tracker_has_no_dead_track_history_attribute():
 
 
 @pytest.mark.unit
+def test_multiframe_overlap_with_gap_closing_disabled():
+    """T16-latent: overlap tracking must work across frames when gap closing is off.
+
+    With ``enable_gap_closing=False`` ``add_timepoint`` used to reset
+    ``timepoint_masks`` to only the current frame, so the next
+    ``_track_overlap`` raised ``KeyError`` looking up the previous frame's mask.
+    The fix keeps just the frames overlap needs (the previous frame) while
+    staying bounded. A moving nucleus must link into one continuous track.
+    """
+    tracker = NucleusTracker(search_radius=50.0, enable_gap_closing=False)
+
+    frames = []
+    for t, lo in enumerate((3, 4, 5), start=1):
+        mask = np.zeros((10, 10, 10), dtype=np.uint16)
+        mask[lo : lo + 3, lo : lo + 3, lo : lo + 3] = 1  # overlaps the prior frame
+        nuclei = extract_nuclei_from_mask(mask, timepoint=t)
+        tracker.add_timepoint(t, nuclei, mask)
+        tracker.track_timepoint(t)  # must not KeyError on the prev-frame mask
+        frames.append(mask)
+
+    # One continuous 3-frame track (overlap linking survived all frames).
+    assert len(tracker.tracks) == 1
+    (track,) = tracker.tracks.values()
+    assert [n.timepoint for n in track] == [1, 2, 3]
+
+    # Memory stays bounded: only the most recent frames are retained.
+    assert len(tracker.timepoint_masks) <= 2
+
+
+@pytest.mark.unit
+def test_add_timepoint_preserves_prev_mask_when_gap_closing_disabled():
+    """T16-latent: the immediately preceding frame's mask is retained.
+
+    Direct check on ``add_timepoint`` state: after adding a second frame with
+    gap closing disabled, the previous frame's mask must still be present (so
+    ``_track_overlap`` can read it) rather than dropped.
+    """
+    tracker = NucleusTracker(search_radius=50.0, enable_gap_closing=False)
+
+    mask1 = np.zeros((6, 6, 6), dtype=np.uint16)
+    mask1[1:4, 1:4, 1:4] = 1
+    tracker.add_timepoint(1, extract_nuclei_from_mask(mask1, timepoint=1), mask1)
+
+    mask2 = np.zeros((6, 6, 6), dtype=np.uint16)
+    mask2[2:5, 2:5, 2:5] = 1
+    tracker.add_timepoint(2, extract_nuclei_from_mask(mask2, timepoint=2), mask2)
+
+    assert 1 in tracker.timepoint_masks  # prior frame preserved for overlap
+    assert 2 in tracker.timepoint_masks
+
+
+@pytest.mark.unit
 def test_save_tracking_data_writes_json_pickle_and_lut(tmp_path):
     """save_tracking_data writes tracking_data.json/.pkl + object_id_to_track_id.csv.
 

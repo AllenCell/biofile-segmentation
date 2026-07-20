@@ -29,6 +29,7 @@ import pytest
 
 from bfs2.plugins.plugin_spheroid_fluidization import (
     SpheroidFluidizationPlugin,
+    _apply_drift_removal,
     _build_neighbour_tensor,
     _build_position_tensor,
     _cell_shape_metrics_from_labels,
@@ -1943,7 +1944,54 @@ class TestPluginV31Widgets:
 
 
 @pytest.mark.integration
-class TestPipelineV31EmitsNewOutputs:
+class TestPerFrameTimeAlignment:
+    """SP1: ``times_for_frames`` must stay parallel to the per-frame flow
+    fields. Frames with <4 cells (or a failed sphere fit) are skipped when
+    building ``sff_per_frame``; the old code derived ``times_for_frames`` from
+    the full sphere-fit timeline (which has an entry for every timepoint),
+    over-counting and mis-pairing time/sphere with each flow field.
+    """
+
+    def test_times_for_frames_excludes_skipped_frames(self, tmp_path):
+        from bfs2.plugins.plugin_spheroid_fluidization import _run_fluidization_analysis
+
+        pos = _spherical_shell_positions(T=8, N=80, radius=15.0)
+        # Timepoint 3 has only 3 present cells (< 4) -> skipped for the spherical
+        # flow field, but it still appears in the full sphere-fit timeline.
+        pos[3, 3:, :] = np.nan
+
+        path = _write_tracks_json(tmp_path / "tracks.json", pos)
+        tables = tmp_path / "tables"
+        meta = tmp_path / "meta"
+        tables.mkdir()
+        meta.mkdir()
+        out = _run_fluidization_analysis(
+            tracks_path=path,
+            nuclei_dir=None,
+            nuclei_template=None,
+            cells_dir=None,
+            cells_template=None,
+            t_start=0,
+            t_end=None,
+            k_neighbors=6,
+            a_fraction=0.3,
+            voxel_zyx=(1.0, 1.0, 1.0),
+            tables_dir=tables,
+            metadata_dir=meta,
+            xp=np,
+            fit_sphere_flag=True,
+            max_off_sphere=0.0,
+        )
+        geo = out["geodesic_results"]
+        assert geo, "spherical metrics should have produced geodesic results"
+        times_for_frames = geo["times_for_frames"]
+        sff_per_frame = geo["spherical_flow_field_per_frame"]
+        # The core SP1 invariant: one true timepoint per flow field.
+        assert len(times_for_frames) == len(sff_per_frame)
+        # The skipped (<4 cell) frame must not appear.
+        assert 3 not in times_for_frames
+        assert sorted(times_for_frames) == [0, 1, 2, 4, 5, 6, 7]
+
     def test_pipeline_writes_new_csvs(self, tmp_path):
         from bfs2.plugins.plugin_spheroid_fluidization import _run_fluidization_analysis
 
@@ -2327,6 +2375,55 @@ class TestMetricReferenceCoverage:
 
         thin = [k for k, v in METRIC_DEFINITIONS.items() if not isinstance(v, str) or len(v.strip()) < 30]
         assert not thin, f"Metric definitions too short/empty to be useful: {thin}"
+
+    def test_rigid_body_rotation_recovers_angle_with_drifting_centre(self):
+        """SP5: each frame must be centred on its OWN sphere centre (frame t+1
+        uses centres[1:]). A known rotation about a *drifting* sphere centre,
+        with the cloud mean offset from that centre, must recover the true
+        rotation angle. The previous code centred frame t+1 on centres[:-1],
+        leaking the centre drift into the Kabsch fit and corrupting the angle.
+        """
+        import pandas as pd
+
+        theta = np.deg2rad(15.0)
+        ct, stt = np.cos(theta), np.sin(theta)
+        # Rotation about the z-axis in (z, y, x) coordinates.
+        R = np.array([[1.0, 0.0, 0.0], [0.0, ct, -stt], [0.0, stt, ct]])
+
+        c0 = np.array([0.0, 10.0, 10.0])  # frame-0 sphere centre (z, y, x)
+        drift = np.array([0.0, 3.0, 4.0])
+        c1 = c0 + drift
+
+        # Asymmetric arc so the cloud mean is NOT the sphere centre — this is
+        # what makes the buggy centring leak drift into the rotation.
+        arc = np.deg2rad(np.array([0.0, 20.0, 40.0, 60.0, 80.0, 100.0]))
+        radius = 8.0
+        rel = np.stack([np.zeros_like(arc), radius * np.sin(arc), radius * np.cos(arc)], axis=1)
+        p0 = c0 + rel
+        p1 = c1 + (R @ rel.T).T  # rotate about the frame-1 centre
+
+        n = len(arc)
+        df = pd.DataFrame(
+            {
+                "timepoint": [0] * n + [1] * n,
+                "track_id": list(range(n)) * 2,
+                "z": list(p0[:, 0]) + list(p1[:, 0]),
+                "y": list(p0[:, 1]) + list(p1[:, 1]),
+                "x": list(p0[:, 2]) + list(p1[:, 2]),
+            }
+        )
+        sphere_per_time = [
+            {"timepoint": 0, "centre_z": c0[0], "centre_y": c0[1], "centre_x": c0[2]},
+            {"timepoint": 1, "centre_z": c1[0], "centre_y": c1[1], "centre_x": c1[2]},
+        ]
+
+        diag: dict[str, Any] = {}
+        _apply_drift_removal(df, "rigid_body_rotation", [], sphere_per_time, xp=np, diag_out=diag)
+
+        axis = diag["rigid_body_rotation_axis"]
+        assert axis["angle_deg"][0] == pytest.approx(15.0, abs=0.5)
+        # Pure z-axis rotation -> unit axis along z.
+        assert abs(axis["axis_z"][0]) == pytest.approx(1.0, abs=1e-3)
 
     def test_rigid_body_rotation_axis_exported(self, tmp_path):
         path = _write_tracks_json(tmp_path / "tracks.json", _rotating_positions(T=20, N=60, omega=0.12))

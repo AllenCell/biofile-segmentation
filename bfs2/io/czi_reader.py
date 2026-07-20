@@ -21,6 +21,13 @@ logger = logging.getLogger(__name__)
 _czi_metadata_cache: dict[str, dict] = {}
 _cache_lock = threading.Lock()
 
+# Total subblock-cache budget (MB) across all per-thread reader instances of
+# one CZIReader. Parallel reads previously opened max_workers+1 readers, each
+# holding a ~cache_size_mb subblock cache (code-review finding I10). Workers
+# are capped so pooled readers never hold more than this budget in caches;
+# with the default cache_size_mb=64 this preserves the default 8 workers.
+_CZI_READER_CACHE_BUDGET_MB = 512
+
 # PixelType -> numpy dtype mapping
 _PIXEL_TYPE_TO_DTYPE: dict[_pylibCZIrw.PixelType, np.dtype] = {
     _pylibCZIrw.PixelType.Gray8: np.dtype("uint8"),
@@ -62,6 +69,48 @@ def clear_czi_metadata_cache() -> None:
         _czi_metadata_cache.clear()
 
 
+def _parse_czi_pixel_sizes(xml_str: str) -> tuple[float | None, float | None, float | None]:
+    """Parse (x, y, z) physical pixel sizes in micrometers from CZI XML metadata.
+
+    Zeiss CZI files can encode anisotropic XY sampling, so X and Y are parsed
+    independently. If the Y distance is absent, it falls back to X so callers
+    still receive a usable isotropic-XY value. Returns ``None`` for any axis
+    that cannot be parsed.
+    """
+    pixel_x: float | None = None
+    pixel_y: float | None = None
+    pixel_z: float | None = None
+
+    root = ElementTree.fromstring(xml_str)
+    ns = {"m": "http://www.zeiss.com/2019/01/01"}
+    # Try standard Zeiss path
+    scaling = root.find(".//m:Scaling/m:Items", ns)
+    if scaling is None:
+        # Fallback: try without namespace
+        scaling = root.find(".//Scaling/Items")
+    if scaling is not None:
+        for dist in scaling.findall("m:Distance", ns) or scaling.findall("Distance"):
+            axis_id = dist.get("Id", "")
+            val_el = dist.find("m:Value", ns)
+            if val_el is None:
+                val_el = dist.find("Value")
+            if val_el is not None and val_el.text:
+                val_um = float(val_el.text) * 1e6  # meters -> micrometers
+                if axis_id == "X":
+                    pixel_x = val_um
+                elif axis_id == "Y":
+                    pixel_y = val_um
+                elif axis_id == "Z":
+                    pixel_z = val_um
+
+    # If Y was not present in the metadata, fall back to X so callers still
+    # get a usable isotropic-XY value rather than None.
+    if pixel_y is None:
+        pixel_y = pixel_x
+
+    return pixel_x, pixel_y, pixel_z
+
+
 class CZIReader:
     """High-performance CZI reader with parallel Z-slice reading.
 
@@ -81,6 +130,12 @@ class CZIReader:
         self.path = path
         self._cache_size_mb = cache_size_mb
 
+        # Free-list of per-thread readers reused across read_zstack* calls
+        # instead of opening (and re-opening) one reader per worker per call,
+        # each with its own ~cache_size_mb subblock cache (I10).
+        self._pool_readers: list[_pylibCZIrw.czi_reader] = []
+        self._pool_lock = threading.Lock()
+
         # Open primary reader for metadata
         self._reader = self._open_reader()
 
@@ -93,6 +148,23 @@ class CZIReader:
         cache_opts.pruneOptions.maxMemoryUsage = self._cache_size_mb * 1024 * 1024
         cache_opts.pruneOptions.maxSubBlockCount = 500
         return _pylibCZIrw.czi_reader(self.path, cache_opts)
+
+    def _max_parallel_workers(self, max_workers: int) -> int:
+        """Cap workers so pooled reader subblock caches stay within budget (I10)."""
+        budget_workers = max(1, _CZI_READER_CACHE_BUDGET_MB // max(1, self._cache_size_mb))
+        return max(1, min(max_workers, budget_workers))
+
+    def _acquire_pooled_reader(self) -> _pylibCZIrw.czi_reader:
+        """Take a reader from the free-list, opening a new one only when empty."""
+        with self._pool_lock:
+            if self._pool_readers:
+                return self._pool_readers.pop()
+        return self._open_reader()
+
+    def _release_pooled_reader(self, reader: _pylibCZIrw.czi_reader) -> None:
+        """Return a reader to the free-list for reuse by later reads."""
+        with self._pool_lock:
+            self._pool_readers.append(reader)
 
     def _load_metadata(self) -> None:
         with _cache_lock:
@@ -131,28 +203,16 @@ class CZIReader:
                 sb = _to_intrect(sb_raw)
                 self._scene_bboxes[scene_idx] = (sb.x, sb.y, sb.w, sb.h)
 
-        # Parse XML metadata for pixel sizes
+        # Parse XML metadata for pixel sizes.
+        # pixel_size_xy holds the X sampling (kept for backward compatibility);
+        # pixel_size_y is parsed independently because Zeiss CZI files can have
+        # anisotropic XY sampling — reusing X for Y silently corrupts it.
         self.pixel_size_xy = None
+        self.pixel_size_y = None
         self.pixel_size_z = None
         try:
             xml_str = r.GetXmlMetadata()
-            root = ElementTree.fromstring(xml_str)
-            ns = {"m": "http://www.zeiss.com/2019/01/01"}
-            # Try standard Zeiss path
-            scaling = root.find(".//m:Scaling/m:Items", ns)
-            if scaling is None:
-                # Fallback: try without namespace
-                scaling = root.find(".//Scaling/Items")
-            if scaling is not None:
-                for dist in scaling.findall("m:Distance", ns) or scaling.findall("Distance"):
-                    axis_id = dist.get("Id", "")
-                    val_el = dist.find("m:Value", ns) or dist.find("Value")
-                    if val_el is not None and val_el.text:
-                        val_um = float(val_el.text) * 1e6  # meters -> micrometers
-                        if axis_id == "X":
-                            self.pixel_size_xy = val_um
-                        elif axis_id == "Z":
-                            self.pixel_size_z = val_um
+            self.pixel_size_xy, self.pixel_size_y, self.pixel_size_z = _parse_czi_pixel_sizes(xml_str)
         except Exception as e:
             logger.debug(f"Could not parse CZI XML metadata for pixel sizes: {e}")
 
@@ -170,6 +230,7 @@ class CZIReader:
             "bbox_y": self._bbox_y,
             "scene_bboxes": self._scene_bboxes,
             "pixel_size_xy": self.pixel_size_xy,
+            "pixel_size_y": self.pixel_size_y,
             "pixel_size_z": self.pixel_size_z,
         }
         with _cache_lock:
@@ -178,7 +239,8 @@ class CZIReader:
         logger.info(
             f"[CZI] Opened {self.path}: {self.num_scenes}S, {self.num_channels}C, "
             f"{self.num_timepoints}T, {self.num_z}Z, {self.height}x{self.width}, "
-            f"dtype={self.dtype}, pixel_xy={self.pixel_size_xy}, pixel_z={self.pixel_size_z}"
+            f"dtype={self.dtype}, pixel_x={self.pixel_size_xy}, pixel_y={self.pixel_size_y}, "
+            f"pixel_z={self.pixel_size_z}"
         )
 
     def _apply_cached_metadata(self, cached: dict) -> None:
@@ -194,6 +256,7 @@ class CZIReader:
         self._bbox_y = cached["bbox_y"]
         self._scene_bboxes = cached["scene_bboxes"]
         self.pixel_size_xy = cached["pixel_size_xy"]
+        self.pixel_size_y = cached.get("pixel_size_y", cached["pixel_size_xy"])
         self.pixel_size_z = cached["pixel_size_z"]
 
     def _get_scene_roi(self, s: int, crop: tuple[int, int, int, int, int, int] | None = None) -> _pylibCZIrw.IntRect:
@@ -299,30 +362,20 @@ class CZIReader:
             for i, z in enumerate(z_indices):
                 output[i] = self._read_frame(self._reader, t, c, z, s, roi)
         else:
-            # Parallel path: each thread gets its own reader
-            thread_local = threading.local()
-            thread_readers: list[object] = []
-            thread_readers_lock = threading.Lock()
-
+            # Parallel path: workers borrow readers from the instance pool so
+            # at most `workers` extra readers (and subblock caches) ever exist
+            # and they are reused across calls instead of reopened (I10).
             def _read_z_slice(args: tuple[int, int]) -> None:
                 out_idx, z = args
-                # Create per-thread reader (thread-safe)
-                if not hasattr(thread_local, "reader"):
-                    thread_local.reader = self._open_reader()
-                    with thread_readers_lock:
-                        thread_readers.append(thread_local.reader)
-                output[out_idx] = self._read_frame(thread_local.reader, t, c, z, s, roi)
+                reader = self._acquire_pooled_reader()
+                try:
+                    output[out_idx] = self._read_frame(reader, t, c, z, s, roi)
+                finally:
+                    self._release_pooled_reader(reader)
 
-            workers = min(max_workers, num_z_out)
-            try:
-                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="czi_z") as pool:
-                    list(pool.map(_read_z_slice, enumerate(z_indices)))
-            finally:
-                for _r in thread_readers:
-                    try:
-                        _r.close()
-                    except Exception:
-                        pass
+            workers = min(self._max_parallel_workers(max_workers), num_z_out)
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="czi_z") as pool:
+                list(pool.map(_read_z_slice, enumerate(z_indices)))
 
         return output
 
@@ -371,32 +424,30 @@ class CZIReader:
             for ch, out_idx, z in tasks:
                 outputs[ch][out_idx] = self._read_frame(self._reader, t, ch, z, s, roi)
         else:
-            thread_local = threading.local()
-            thread_readers_mc: list[object] = []
-            thread_readers_mc_lock = threading.Lock()
-
+            # Workers borrow readers from the shared instance pool (I10).
             def _read_slice(args: tuple[int, int, int]) -> None:
                 ch, out_idx, z = args
-                if not hasattr(thread_local, "reader"):
-                    thread_local.reader = self._open_reader()
-                    with thread_readers_mc_lock:
-                        thread_readers_mc.append(thread_local.reader)
-                outputs[ch][out_idx] = self._read_frame(thread_local.reader, t, ch, z, s, roi)
+                reader = self._acquire_pooled_reader()
+                try:
+                    outputs[ch][out_idx] = self._read_frame(reader, t, ch, z, s, roi)
+                finally:
+                    self._release_pooled_reader(reader)
 
-            workers = min(max_workers, len(tasks))
-            try:
-                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="czi_mc") as pool:
-                    list(pool.map(_read_slice, tasks))
-            finally:
-                for _r in thread_readers_mc:
-                    try:
-                        _r.close()
-                    except Exception:
-                        pass
+            workers = min(self._max_parallel_workers(max_workers), len(tasks))
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="czi_mc") as pool:
+                list(pool.map(_read_slice, tasks))
 
         return outputs
 
     def close(self) -> None:
+        # Close pooled per-thread readers first (I10).
+        with self._pool_lock:
+            pooled, self._pool_readers = self._pool_readers, []
+        for _r in pooled:
+            try:
+                _r.close()
+            except Exception:
+                pass
         if self._reader is not None:
             try:
                 self._reader.close()

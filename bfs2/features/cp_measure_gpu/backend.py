@@ -154,12 +154,17 @@ def use_stream(stream: Optional["cp.cuda.Stream"] = None):
 # =============================================================================
 
 
+# Full-volume 3D stacks (e.g. 512^3 float32) must not be retained in the pool —
+# 32 cached copies kept VRAM pinned until ``cleanup_gpu_resources()``.
+_MAX_POOLED_ELEMENTS = 64 * 1024**2
+
+
 class BufferPool:
     """
     Pool of pre-allocated GPU buffers to reduce allocation overhead.
     """
 
-    def __init__(self, max_buffers: int = 32):
+    def __init__(self, max_buffers: int = 8):
         self.max_buffers = max_buffers
         self._buffers: dict[tuple, list] = {}  # (shape, dtype) -> list of buffers
         self._lock = threading.Lock()
@@ -178,6 +183,8 @@ class BufferPool:
     def release(self, buffer: Union[np.ndarray, "cp.ndarray"]):
         """Return a buffer to the pool for reuse."""
         if not GPU_AVAILABLE or not hasattr(buffer, "__cuda_array_interface__"):
+            return
+        if int(getattr(buffer, "size", 0)) > _MAX_POOLED_ELEMENTS:
             return
 
         key = (buffer.shape, buffer.dtype)
@@ -727,7 +734,10 @@ def compute_fused_label_stats(
     values: "cp.ndarray", labels: "cp.ndarray", num_labels: int
 ) -> tuple["cp.ndarray", "cp.ndarray", "cp.ndarray", "cp.ndarray"]:
     """
-    Compute sum, count, min, max for all labels in a single fused kernel call.
+    Compute sum, count, min, max for all labels in one vectorized pass.
+
+    Uses ``cp.bincount`` / ``minimum.at`` / ``maximum.at`` instead of launching
+    the fused kernel once per label (which rescanned the full volume per label).
 
     Returns
     -------
@@ -737,46 +747,29 @@ def compute_fused_label_stats(
     if not GPU_AVAILABLE:
         raise RuntimeError("GPU not available")
 
-    # Allocate output arrays. `counts` is 64-bit so a single label that spans
-    # more than INT_MAX voxels — possible on multi-G-voxel 3D stacks — can't
-    # silently overflow. See the matching `unsigned long long* counts` in the
-    # kernel signature.
-    sums = cp.zeros(num_labels, dtype=cp.float32)
-    counts = cp.zeros(num_labels, dtype=cp.uint64)
+    values_flat = values.ravel().astype(cp.float32, copy=False)
+    labels_flat = labels.ravel()
+    fg = labels_flat > 0
+    if not bool(fg.any()):
+        zeros_f = cp.zeros(num_labels, dtype=cp.float32)
+        zeros_u = cp.zeros(num_labels, dtype=cp.uint64)
+        return zeros_f, zeros_u, zeros_f.copy(), zeros_f.copy()
+
+    lab = labels_flat[fg].astype(cp.int64, copy=False)
+    val = values_flat[fg]
+
+    sums_full = cp.bincount(lab, weights=val, minlength=num_labels + 1)
+    counts_full = cp.bincount(lab, minlength=num_labels + 1)
+    sums = sums_full[1:].astype(cp.float32)
+    counts = counts_full[1:].astype(cp.uint64)
+
     mins = cp.full(num_labels, cp.inf, dtype=cp.float32)
     maxs = cp.full(num_labels, -cp.inf, dtype=cp.float32)
-
-    n_elements = values.size
-    values_flat = values.ravel().astype(cp.float32, copy=False)
-    labels_flat = labels.ravel().astype(cp.int32, copy=False)
-
-    # Launch kernel
-    block_size = 256
-    num_blocks_x = min(256, (n_elements + block_size - 1) // block_size)
-    # Shared memory per thread: sum(4) + count(8) + min(4) + max(4) = 20 bytes.
-    shared_mem_size = block_size * (4 + 8 + 4 + 4)
-
-    grid = (num_blocks_x, num_labels)
-    block = (block_size,)
-
-    # Pass n_elements as explicit int64 to match the kernel's `long long`
-    # signature; CuPy's default int promotion for Python scalars is int32,
-    # which would truncate at ~2.15 G elements.
-    _fused_stats_kernel(
-        grid,
-        block,
-        (
-            values_flat,
-            labels_flat,
-            np.int64(n_elements),
-            num_labels,
-            sums,
-            counts,
-            mins,
-            maxs,
-        ),
-        shared_mem=shared_mem_size,
-    )
+    lab_idx = lab.astype(cp.int32, copy=False) - 1
+    cp.minimum.at(mins, lab_idx, val)
+    cp.maximum.at(maxs, lab_idx, val)
+    mins = cp.where(counts > 0, mins, cp.float32(0.0))
+    maxs = cp.where(counts > 0, maxs, cp.float32(0.0))
 
     return sums, counts, mins, maxs
 

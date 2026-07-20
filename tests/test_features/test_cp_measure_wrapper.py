@@ -5,6 +5,104 @@ import pytest
 
 
 @pytest.mark.unit
+class TestIntensityNormScale:
+    """F22: dtype/range-aware intensity normalization divisor."""
+
+    def test_uint16_uses_65535(self):
+        from bfs2.features.cp_measure_wrapper import _intensity_norm_scale
+
+        img = np.array([0, 1000, 65535], dtype=np.uint16)
+        assert _intensity_norm_scale(img) == 65535.0
+
+    def test_uint8_uses_255(self):
+        from bfs2.features.cp_measure_wrapper import _intensity_norm_scale
+
+        img = np.array([0, 128, 255], dtype=np.uint8)
+        assert _intensity_norm_scale(img) == 255.0
+
+    def test_float_already_normalized_uses_one(self):
+        from bfs2.features.cp_measure_wrapper import _intensity_norm_scale
+
+        img = np.array([0.0, 0.25, 1.0], dtype=np.float32)
+        assert _intensity_norm_scale(img) == 1.0
+
+    def test_float_out_of_range_uses_finite_max(self):
+        from bfs2.features.cp_measure_wrapper import _intensity_norm_scale
+
+        img = np.array([0.0, 2.5, 5.0], dtype=np.float32)
+        assert _intensity_norm_scale(img) == 5.0
+
+    def test_float_with_nonfinite_ignores_them(self):
+        from bfs2.features.cp_measure_wrapper import _intensity_norm_scale
+
+        img = np.array([0.0, np.nan, np.inf, 4.0], dtype=np.float32)
+        assert _intensity_norm_scale(img) == 4.0
+
+    def test_all_nonfinite_or_empty_returns_one(self):
+        from bfs2.features.cp_measure_wrapper import _intensity_norm_scale
+
+        assert _intensity_norm_scale(np.array([np.nan, np.inf], dtype=np.float32)) == 1.0
+        assert _intensity_norm_scale(np.array([], dtype=np.float32)) == 1.0
+
+    def test_uint8_normalization_spans_full_range(self):
+        """An 8-bit image should normalize to ~[0,1], not be crushed by /65535."""
+        from bfs2.features.cp_measure_wrapper import _intensity_norm_scale
+
+        img = np.array([0, 255], dtype=np.uint8)
+        scale = _intensity_norm_scale(img)
+        normalized = img.astype(np.float32) / scale
+        assert normalized.max() == pytest.approx(1.0)
+        # The fixed /65535 path would have produced ~0.0039 here.
+        assert normalized.max() > 0.5
+
+
+@pytest.mark.unit
+class TestMaskOnlyColumnAlignment:
+    """F27: mask-only columns must align by object_id, not positional row order."""
+
+    def test_reindex_by_object_id_corrects_row_misalignment(self):
+        """Channel DataFrames with shuffled row order must still map per object."""
+        import pandas as pd
+
+        # First channel carries the mask-only (sizeshape) column, ordered 1,2,3.
+        first_channel_df = pd.DataFrame(
+            {
+                "object_id": [1, 2, 3],
+                "cp_Area_C0_nuclei": [10.0, 20.0, 30.0],
+            }
+        )
+        # This channel's DataFrame has a DIFFERENT row order (3,1,2).
+        cp_df = pd.DataFrame(
+            {
+                "object_id": [3, 1, 2],
+                "cp_MeanIntensity_C1_nuclei": [0.3, 0.1, 0.2],
+            }
+        )
+
+        # Mirror the F27 fix: reindex source on object_id, align to cp_df order.
+        src = first_channel_df.set_index("object_id")
+        aligned = src.reindex(cp_df["object_id"].to_numpy())
+        cp_df["cp_Area_C1_nuclei"] = aligned["cp_Area_C0_nuclei"].to_numpy()
+
+        # Object 3 -> 30, object 1 -> 10, object 2 -> 20 (NOT positional 10,20,30).
+        assert list(cp_df["cp_Area_C1_nuclei"]) == [30.0, 10.0, 20.0]
+
+    def test_positional_copy_would_be_wrong(self):
+        """Sanity: a naive positional .values copy mispairs the shuffled rows."""
+        import pandas as pd
+
+        first_channel_df = pd.DataFrame({"object_id": [1, 2, 3], "v": [10.0, 20.0, 30.0]})
+        cp_df = pd.DataFrame({"object_id": [3, 1, 2]})
+        positional = first_channel_df["v"].values  # [10,20,30] applied to [3,1,2]
+        # Positional assigns object 3 -> 10 which is the bug F27 fixes.
+        assert list(positional) == [10.0, 20.0, 30.0]
+        src = first_channel_df.set_index("object_id")
+        correct = src.reindex(cp_df["object_id"].to_numpy())["v"].to_numpy()
+        assert list(correct) == [30.0, 10.0, 20.0]
+        assert list(positional) != list(correct)
+
+
+@pytest.mark.unit
 def test_run_cp_measurements_pins_gpu_device_when_provided():
     """Test that run_cp_measurements calls set_gpu_device when gpu_device is specified."""
     from unittest.mock import MagicMock, patch

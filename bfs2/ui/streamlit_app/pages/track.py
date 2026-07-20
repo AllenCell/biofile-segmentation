@@ -17,6 +17,17 @@ from ..state import add_completed_stage, get_state, is_stage_completed, set_stat
 from ..state_manager import sm
 
 
+@st.cache_resource(ttl=30)
+def _cached_detect_gpus():
+    """Cached NVML GPU probe (U16) — keeps detect_gpus() out of the rerun path."""
+    try:
+        from bfs2.utils.gpu_scheduler import detect_gpus
+
+        return detect_gpus()
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _parse_gpu_ids(value: str | int | None) -> list[int]:
     """Parse comma-separated GPU IDs into unique non-negative integers."""
     if value is None:
@@ -2011,9 +2022,7 @@ def render_performance_tab(params: dict):
         )
 
         if sm.get("track_use_gpu"):
-            from bfs2.utils.gpu_scheduler import detect_gpus
-
-            gpus = detect_gpus()
+            gpus = _cached_detect_gpus()
             if gpus:
                 all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)
                 saved_ids_value = get_param(

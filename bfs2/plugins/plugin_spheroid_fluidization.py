@@ -1527,9 +1527,11 @@ def _apply_drift_removal(
         pair_mask = present[:-1] & present[1:]  # (T-1, N)
         pos_t = np.where(pair_mask[..., None], pos_dense[:-1], 0.0)
         pos_tp = np.where(pair_mask[..., None], pos_dense[1:], 0.0)
-        # Centre each frame around its own (per-frame) sphere centre.
+        # Centre each frame around its OWN (per-frame) sphere centre: frame t
+        # uses centres[:-1], frame t+1 uses centres[1:]. Using centres[:-1] for
+        # both leaks the inter-frame centre drift into the Kabsch rotation.
         pos_t_c = pos_t - centres[:-1, None, :]
-        pos_tp_c = pos_tp - centres[:-1, None, :]
+        pos_tp_c = pos_tp - centres[1:, None, :]
         # Zero out absent rows so the Kabsch sum is unaffected.
         pos_t_c = pos_t_c * pair_mask[..., None]
         pos_tp_c = pos_tp_c * pair_mask[..., None]
@@ -2163,25 +2165,45 @@ def _cell_shape_metrics_from_labels(
     by counting boundary voxels and weighting by the average face area.
     """
     try:
+        from scipy.ndimage import find_objects
         from skimage.morphology import ball, erosion
     except ImportError:
         return pd.DataFrame(columns=["label", "volume", "surface_area", "shape_index"])
 
     zsz, ysz, xsz = voxel_size
-    labels = np.unique(lbl)
-    labels = labels[labels > 0]
+    lbl = np.asarray(lbl)
     results = []
     selem = ball(1)
     face_area_xy = xsz * ysz
     face_area_yz = ysz * zsz
     face_area_zx = zsz * xsz
     avg_face = (face_area_xy + face_area_yz + face_area_zx) / 3.0
-    for lab in labels:
-        m = lbl == lab
-        vol_vox = int(m.sum())
+    # SP6/SP7: one bincount pass for all per-label voxel counts instead of a
+    # full-volume `lbl == lab` scan per label, and erode each label inside its
+    # bounding box (cropped to a 1-voxel halo) instead of a full-volume erosion.
+    # ``find_objects`` returns tight slices indexed by ``label - 1``; expanding
+    # each slice by one real voxel reproduces the full-volume boundary exactly
+    # (the halo lies outside the tight bbox so it is never this label), so the
+    # surface_area / shape_index are numerically identical.
+    if lbl.size == 0:
+        return pd.DataFrame(columns=["label", "volume", "surface_area", "shape_index"])
+    flat = lbl.ravel()
+    nonzero = flat[flat > 0]
+    counts = np.bincount(nonzero) if nonzero.size else np.zeros(0, dtype=np.intp)
+    objects = find_objects(lbl)
+    shape = lbl.shape
+    for lab in range(1, len(objects) + 1):
+        sl = objects[lab - 1]
+        if sl is None:
+            continue
+        vol_vox = int(counts[lab]) if lab < counts.size else 0
         if vol_vox == 0:
             continue
         vol_um3 = vol_vox * zsz * ysz * xsz
+        halo = tuple(
+            slice(max(0, s.start - 1), min(shape[a], s.stop + 1)) for a, s in enumerate(sl)
+        )
+        m = lbl[halo] == lab
         er = erosion(m, selem)
         boundary_vox = int((m & (~er)).sum())
         # Each boundary voxel contributes ~one face on average; use the mean
@@ -2607,11 +2629,17 @@ def _run_fluidization_analysis(
                     if mask_shape is None and lbl.ndim == 3:
                         mask_shape = tuple(int(v) for v in lbl.shape)  # type: ignore[assignment]
                     dfshape = _cell_shape_metrics_from_labels(lbl, voxel_zyx)
-                    # Aspect ratio + long-axis vector per cell.
+                    # Aspect ratio + long-axis vector per cell. SP7: resolve each
+                    # label's bbox once (one pass) so the PCA scans only the
+                    # label's bounding box, not the full volume per label.
+                    from scipy.ndimage import find_objects
+
+                    _objects = find_objects(lbl)
                     axes = []
                     aspects = []
                     for lab in dfshape["label"].astype(int).tolist():
-                        u, ar = cell_axes_from_label(lbl, label_id=lab, voxel_size=voxel_zyx)
+                        _bb = _objects[lab - 1] if 0 < lab <= len(_objects) else None
+                        u, ar = cell_axes_from_label(lbl, label_id=lab, voxel_size=voxel_zyx, bbox=_bb)
                         axes.append(u)
                         aspects.append(ar)
                     if len(dfshape) > 0:
@@ -2840,6 +2868,11 @@ def _run_fluidization_analysis(
         vel_per_t: list[np.ndarray] = []
         centres_per_t: list[np.ndarray] = []
         radii_per_t: list[float] = []
+        # Track the actual timepoint for every retained frame so downstream
+        # overlays/videos can pair each flow field with its true time. Frames
+        # are skipped below (<4 cells or a failed sphere fit), so an index-based
+        # ``times`` list would mis-pair time/sphere with each flow field.
+        times_per_frame: list[int] = []
         for ti, _t in enumerate(times):
             present = mask_np[ti]
             X = pos_np[ti, present, :]
@@ -2858,6 +2891,7 @@ def _run_fluidization_analysis(
             vel_per_t.append(V)
             centres_per_t.append(np.asarray(centre_c, dtype=float))
             radii_per_t.append(float(radius_c))
+            times_per_frame.append(int(_t))
 
         if pos_per_t:
             mean_R = float(np.mean(radii_per_t))
@@ -2935,7 +2969,9 @@ def _run_fluidization_analysis(
                 "C_long_geodesic": (centres, cl_geo),
                 "spherical_flow_field": sff,
                 "spherical_flow_field_per_frame": sff_per_frame,
-                "times_for_frames": [int(t) for t in times if t in [int(s["timepoint"]) for s in sphere_per_time]],
+                # Parallel to ``pos_per_t``/``sff_per_frame`` (same skip logic),
+                # so every flow field pairs with its true timepoint.
+                "times_for_frames": list(times_per_frame),
                 "helmholtz_div": div,
                 "helmholtz_curl": curl,
                 "mean_R": mean_R,
@@ -3810,6 +3846,37 @@ def _um_to_voxel(p_um: np.ndarray, voxel_zyx: tuple[float, float, float]) -> tup
     )
 
 
+def _shell_voxel_bbox(
+    centre_zyx: np.ndarray,
+    R: float,
+    voxel_zyx: tuple[float, float, float],
+    shape: tuple[int, int, int],
+    pad: int = 0,
+) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """Half-open voxel-space bounding box ``(lo, hi)`` of the shell of radius ``R``.
+
+    Every rasterised point lies within ``centre +/- R`` micrometers of the shell
+    centre, so the box ``[floor(c-r) - pad, ceil(c+r) + pad]`` (per axis, in
+    voxels) contains every voxel the full-volume rasterizer could paint. ``pad``
+    absorbs line-draw rounding, the arrow reach beyond the shell, and the
+    post-dilation footprint. The box is clipped to ``[0, shape)`` exactly as the
+    full-volume bounds check clips out-of-volume points, so rasterizing into the
+    crop (with ``origin=lo``) and placing it back yields a bit-identical result.
+    """
+    lo: list[int] = []
+    hi: list[int] = []
+    for a in range(3):
+        c = float(centre_zyx[a]) / voxel_zyx[a]
+        r = R / voxel_zyx[a]
+        lo_a = int(np.floor(c - r)) - pad
+        hi_a = int(np.ceil(c + r)) + pad + 1
+        lo_a = max(0, min(lo_a, shape[a]))
+        hi_a = max(lo_a, min(hi_a, shape[a]))
+        lo.append(lo_a)
+        hi.append(hi_a)
+    return (lo[0], lo[1], lo[2]), (hi[0], hi[1], hi[2])
+
+
 # Fixed-point uint16 encoding for the overlay TIFs (consistent with the rest of
 # BFS2's integer TIFs, while staying physically interpretable). A pixel is the
 # physical quantity times a FIXED scale -- never a per-run min/max rescale -- so
@@ -3825,11 +3892,26 @@ def _nearest_index(values: np.ndarray, query: float) -> int:
     return int(np.argmin(np.abs(values - query)))
 
 
-def _draw_path_intensity(vol: np.ndarray, p0: tuple[int, int, int], p1: tuple[int, int, int], value: float) -> None:
-    """Max-accumulate ``value`` along the 3D line ``p0``->``p1`` into ``vol``."""
+def _draw_path_intensity(
+    vol: np.ndarray,
+    p0: tuple[int, int, int],
+    p1: tuple[int, int, int],
+    value: float,
+    origin: tuple[int, int, int] = (0, 0, 0),
+) -> None:
+    """Max-accumulate ``value`` along the 3D line ``p0``->``p1`` into ``vol``.
+
+    ``p0``/``p1`` are absolute voxel coordinates; ``origin`` is the voxel offset
+    of ``vol`` within the full volume so a shell-bbox crop can be painted with
+    the same absolute geometry (``origin=(0,0,0)`` is the full-volume case).
+    """
     from skimage.draw import line_nd
 
     zz, yy, xx = line_nd(p0, p1, endpoint=True)
+    oz, oy, ox = origin
+    zz = zz - oz
+    yy = yy - oy
+    xx = xx - ox
     Z, Y, X = vol.shape
     m = (zz >= 0) & (zz < Z) & (yy >= 0) & (yy < Y) & (xx >= 0) & (xx < X)
     zz, yy, xx = zz[m], yy[m], xx[m]
@@ -3900,6 +3982,7 @@ def _rasterize_streamlines_volume(
     shape: tuple[int, int, int],
     density: float = 1.4,
     thickness: int = 1,
+    origin: tuple[int, int, int] = (0, 0, 0),
 ) -> np.ndarray:
     """Streamlines traced on the shell as a float (Z, Y, X) **speed** volume.
 
@@ -3919,6 +4002,8 @@ def _rasterize_streamlines_volume(
     speed = np.nan_to_num(_fill_latlon_gaps(sff.get("speed_mean", sff["magnitude"])))
     segments = _streamline_segments(U, V, lons, lats, density)
     vol = np.zeros(shape, dtype=np.float32)
+    oz, oy, ox = origin
+    Z, Y, X = shape
     for pts in segments:
         for k in range(len(pts) - 1):
             lon0, lat0 = pts[k]
@@ -3932,7 +4017,8 @@ def _rasterize_streamlines_volume(
             n = max(2, int(dist_vox / 0.5) + 1)
             for lat, lon in zip(np.linspace(lat0, lat1, n), np.linspace(lon0, lon1, n), strict=False):
                 z, y, x = _um_to_voxel(_shell_point_um(float(lat), float(lon), centre, R), voxel_zyx)
-                if 0 <= z < shape[0] and 0 <= y < shape[1] and 0 <= x < shape[2]:
+                z, y, x = z - oz, y - oy, x - ox
+                if 0 <= z < Z and 0 <= y < Y and 0 <= x < X:
                     lon_w = ((float(lon) + 180.0) % 360.0) - 180.0
                     s_val = float(speed[_nearest_index(lats, float(lat)), _nearest_index(lons, lon_w)])
                     vol[z, y, x] = max(vol[z, y, x], s_val)
@@ -3947,6 +4033,7 @@ def _rasterize_arrows_volume(
     shape: tuple[int, int, int],
     stride: int = 1,
     thickness: int = 1,
+    origin: tuple[int, int, int] = (0, 0, 0),
 ) -> np.ndarray:
     """Tangent-flow arrows on the shell as a float (Z, Y, X) **speed** volume.
 
@@ -3973,7 +4060,7 @@ def _rasterize_arrows_volume(
             d = _tangent_dir_zyx(lat, lon, float(v_lat[i, j]), float(v_lon[i, j]))
             end_um = p_um + arrow_len * d
             _draw_path_intensity(
-                vol, _um_to_voxel(p_um, voxel_zyx), _um_to_voxel(end_um, voxel_zyx), float(speed[i, j])
+                vol, _um_to_voxel(p_um, voxel_zyx), _um_to_voxel(end_um, voxel_zyx), float(speed[i, j]), origin
             )
     return _dilate_intensity(vol, thickness)
 
@@ -3985,6 +4072,7 @@ def _rasterize_vorticity_volume(
     voxel_zyx: tuple[float, float, float],
     shape: tuple[int, int, int],
     supersample: int = 5,
+    origin: tuple[int, int, int] = (0, 0, 0),
 ) -> np.ndarray:
     """Signed surface curl painted on the shell as a float (Z, Y, X) volume.
 
@@ -4000,6 +4088,8 @@ def _rasterize_vorticity_volume(
     v_lon = np.nan_to_num(_fill_latlon_gaps(sff["v_lon_mean"]))
     _, curl = helmholtz_decompose_latlon(v_lat, v_lon, lats, lons, R)
     vol = np.full(shape, np.nan, dtype=np.float32)
+    oz, oy, ox = origin
+    Z, Y, X = shape
     s = max(1, int(supersample))
     fine_lat = np.linspace(float(lats.min()), float(lats.max()), len(lats) * s)
     fine_lon = np.linspace(float(lons.min()), float(lons.max()), len(lons) * s)
@@ -4008,7 +4098,8 @@ def _rasterize_vorticity_volume(
         for flo in fine_lon:
             j = _nearest_index(lons, float(flo))
             z, y, x = _um_to_voxel(_shell_point_um(float(fla), float(flo), centre, R), voxel_zyx)
-            if 0 <= z < shape[0] and 0 <= y < shape[1] and 0 <= x < shape[2]:
+            z, y, x = z - oz, y - oy, x - ox
+            if 0 <= z < Z and 0 <= y < Y and 0 <= x < X:
                 vol[z, y, x] = float(curl[i, j])
     return vol
 
@@ -4087,13 +4178,13 @@ def _write_overlay_tifs(
     out_dirs: dict[str, Path] = {}
     frame_times = times_for_frames or list(range(len(sff_per_frame)))
     rasterizers = {
-        "streamlines": lambda sff, c, R, sh: _rasterize_streamlines_volume(
-            sff, c, R, voxel_zyx, sh, density, thickness
+        "streamlines": lambda sff, c, R, sh, org: _rasterize_streamlines_volume(
+            sff, c, R, voxel_zyx, sh, density, thickness, org
         ),
-        "flow_arrows": lambda sff, c, R, sh: _rasterize_arrows_volume(
-            sff, c, R, voxel_zyx, sh, arrow_stride, thickness
+        "flow_arrows": lambda sff, c, R, sh, org: _rasterize_arrows_volume(
+            sff, c, R, voxel_zyx, sh, arrow_stride, thickness, org
         ),
-        "vorticity": lambda sff, c, R, sh: _rasterize_vorticity_volume(sff, c, R, voxel_zyx, sh),
+        "vorticity": lambda sff, c, R, sh, org: _rasterize_vorticity_volume(sff, c, R, voxel_zyx, sh, origin=org),
     }
     for kind in kinds:
         raster = rasterizers.get(kind)
@@ -4117,7 +4208,21 @@ def _write_overlay_tifs(
             if s is None or not np.isfinite(s.get("radius", np.nan)) or s["radius"] <= 0:
                 continue
             centre = np.array([s["centre_z"], s["centre_y"], s["centre_x"]], dtype=float)
-            vol = enc_spec["encode"](raster(sff, centre, float(s["radius"]), mask_shape))
+            R = float(s["radius"])
+            # SP10/SP23: rasterize into the shell's tight voxel bounding box so the
+            # heavy float32 raster + grey-dilation working buffers are bbox-sized,
+            # not full (Z, Y, X). The encoded crop is scattered back into a
+            # full-shape uint16 frame, so the written TIF is byte-identical to
+            # rasterizing the whole volume. ``pad`` covers the dilation footprint,
+            # the arrow reach (~0.06 R beyond the shell), and line-draw rounding.
+            min_vox = min(voxel_zyx)
+            pad = int(thickness) + int(np.ceil(0.06 * R / min_vox)) + 2
+            lo, hi = _shell_voxel_bbox(centre, R, voxel_zyx, mask_shape, pad)
+            bbox_shape = (hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])
+            vol = np.zeros(mask_shape, dtype=np.uint16)
+            if all(d > 0 for d in bbox_shape):
+                crop = enc_spec["encode"](raster(sff, centre, R, bbox_shape, lo))
+                vol[lo[0] : hi[0], lo[1] : hi[1], lo[2] : hi[2]] = crop
             try:
                 fname = name_template.format(t=int(t))
             except Exception:
