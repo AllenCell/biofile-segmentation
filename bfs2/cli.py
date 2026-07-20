@@ -1251,6 +1251,11 @@ class BFS2CLI:
         test_split: float = 0.1,
         holdout_stems: str = "",
         include_stems: str = "",
+        cnr_gate: bool = False,
+        cnr_gate_min: float = 5.0,
+        cnr_gate_min_good_fraction: float = 0.7,
+        cnr_gate_fl_source: str = "raw",
+        cnr_gate_require_both: bool = False,
         recursive: bool = True,
         gpu: bool = True,
         gpu_device: int = 0,
@@ -1358,6 +1363,17 @@ class BFS2CLI:
             grad_clip_norm: Clip global grad-norm before each optimizer step (0 = off). Use
                 ~1.0 to stabilize sharp losses (e.g. l1_msssim) on oversampled tiles.
             test_split: Fraction of source volumes held out for evaluation.
+            cnr_gate: Drop crops whose high-z slices attenuate below CNR before the split, so the
+                model does not learn the fluorescence z-attenuation of faded top slices. Always
+                writes a per-crop crop_cnr_gate.csv; cnr_gate_min_good_fraction=0 is a report-only
+                dry run (rejects nothing).
+            cnr_gate_min: Per-slice CNR a mask-bearing z-slice must clear to count as "good".
+            cnr_gate_min_good_fraction: Min fraction of a crop's mask-bearing slices at/above
+                cnr_gate_min required to keep the crop (in [0, 1]).
+            cnr_gate_fl_source: Fluorescence the gate measures on: "raw" (intrinsic,
+                condition-invariant; recommended), "" = the training fl_source, or a folder name.
+            cnr_gate_require_both: Also gate on the other compartment (cell fades first); reject a
+                crop when either compartment's high-z tail fails.
             recursive: (suffix mode) search dataset_dirs recursively.
             gpu: Use GPU acceleration.
             gpu_device: GPU device index.
@@ -1510,6 +1526,11 @@ class BFS2CLI:
             test_split=test_split,
             holdout_stems=[h.strip() for h in re.split(r"[,;]", str(holdout_stems)) if h.strip()],
             include_stems=[h.strip() for h in re.split(r"[,;]", str(include_stems)) if h.strip()],
+            cnr_gate=cnr_gate,
+            cnr_gate_min=cnr_gate_min,
+            cnr_gate_min_good_fraction=cnr_gate_min_good_fraction,
+            cnr_gate_fl_source=cnr_gate_fl_source,
+            cnr_gate_require_both=cnr_gate_require_both,
             recursive=recursive,
             use_gpu=gpu,
             gpu_device=gpu_device,

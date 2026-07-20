@@ -69,6 +69,8 @@ class LFStagingInfo:
     test_pairs: list[LFSourcePair] = field(default_factory=list)
     n_source_volumes: int = 0
     training_set_csv: Path | None = None
+    n_rejected_cnr: int = 0  # crops dropped by the low-CNR gate (0 when the gate is off)
+    crop_cnr_gate_csv: Path | None = None  # per-crop CNR report (written when the gate runs)
 
 
 @dataclass
@@ -298,6 +300,41 @@ def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
             )
         pairs = kept
 
+    # Low-CNR crop rejection: drop crops whose high-z slices attenuate below the CNR floor so the
+    # model does not learn the fluorescence z-attenuation of faded top slices. Runs after the
+    # include filter and before the split, and always writes a per-crop crop_cnr_gate.csv report;
+    # cnr_gate_min_good_fraction=0 rejects nothing (a report-only dry run for threshold tuning).
+    n_rejected_cnr = 0
+    crop_cnr_gate_csv: Path | None = None
+    if getattr(request, "cnr_gate", False):
+        from bfs2.training.labelfree_cnr_gate import apply_cnr_gate, write_crop_cnr_gate_csv
+
+        gate = apply_cnr_gate(pairs, request)
+        crop_cnr_gate_csv = write_crop_cnr_gate_csv(gate.rows, output_root / "crop_cnr_gate.csv")
+        n_rejected_cnr = len(gate.rejected)
+        logger.info(
+            "CNR gate (min=%.2f, min_good_fraction=%.2f, measure=%s): kept %d, rejected %d, "
+            "unevaluable %d of %d crop(s) -> %s",
+            request.cnr_gate_min,
+            request.cnr_gate_min_good_fraction,
+            (request.cnr_gate_fl_source or request.fl_source),
+            len(gate.kept),
+            len(gate.rejected),
+            gate.n_unevaluable,
+            len(pairs),
+            crop_cnr_gate_csv,
+        )
+        if gate.rejected:
+            logger.info("CNR gate rejected crop(s): %s", ", ".join(sorted(p.stem for p in gate.rejected)))
+        if not gate.kept:
+            raise ValueError(
+                f"CNR gate rejected all {len(pairs)} crop(s) (cnr_gate_min={request.cnr_gate_min}, "
+                f"cnr_gate_min_good_fraction={request.cnr_gate_min_good_fraction}). Lower the threshold "
+                f"(--cnr-gate-min-good-fraction / --cnr-gate-min) or disable --cnr-gate; "
+                f"see {crop_cnr_gate_csv}."
+            )
+        pairs = gate.kept
+
     train_pairs, test_pairs = _split_pairs(
         pairs, request.test_split, request.seed, getattr(request, "holdout_stems", None)
     )
@@ -316,6 +353,8 @@ def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
         test_pairs=test_pairs,
         n_source_volumes=len(pairs),
         training_set_csv=training_set_csv,
+        n_rejected_cnr=n_rejected_cnr,
+        crop_cnr_gate_csv=crop_cnr_gate_csv,
     )
 
 
@@ -1721,6 +1760,8 @@ def finetune_labelfree(
         stacks_seen_per_epoch=len(stack_stats),
         train_losses=train_losses,
         test_losses=test_losses,
+        n_rejected_cnr=getattr(staging, "n_rejected_cnr", 0),
+        cnr_gate_csv=str(staging.crop_cnr_gate_csv) if getattr(staging, "crop_cnr_gate_csv", None) else None,
     )
     report_md_path, report_json_path = write_run_report(report, output_root)
 

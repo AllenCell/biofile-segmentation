@@ -166,6 +166,15 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     if request.grad_clip_norm and request.grad_clip_norm > 0:
         parts += ["--grad-clip-norm", str(request.grad_clip_norm)]
     parts += ["--test-split", str(request.test_split)]
+    # Low-CNR crop gate changes which crops train, so record it when active (default off).
+    if request.cnr_gate:
+        parts += ["--cnr-gate", "True"]
+        parts += ["--cnr-gate-min", str(request.cnr_gate_min)]
+        parts += ["--cnr-gate-min-good-fraction", str(request.cnr_gate_min_good_fraction)]
+        if request.cnr_gate_fl_source != "raw":
+            parts += ["--cnr-gate-fl-source", _q(request.cnr_gate_fl_source)]
+        if request.cnr_gate_require_both:
+            parts += ["--cnr-gate-require-both", "True"]
     parts += ["--recursive", str(request.recursive)]
 
     # --- Compute. ---

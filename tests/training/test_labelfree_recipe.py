@@ -158,6 +158,35 @@ def test_build_train_labelfree_command_emits_require_gold_masks(tmp_path):
 
 
 @pytest.mark.unit
+def test_build_train_labelfree_command_emits_cnr_gate(tmp_path):
+    """An active low-CNR crop gate is captured in the recipe (it changes which crops train)."""
+    request = _project_request(
+        tmp_path,
+        cnr_gate=True,
+        cnr_gate_min=4.0,
+        cnr_gate_min_good_fraction=0.6,
+        cnr_gate_fl_source="preprocessed",
+        cnr_gate_require_both=True,
+    )
+    cmd = build_train_labelfree_command(request)
+
+    assert "--cnr-gate True" in cmd
+    assert "--cnr-gate-min 4.0" in cmd
+    assert "--cnr-gate-min-good-fraction 0.6" in cmd
+    assert "--cnr-gate-fl-source preprocessed" in cmd
+    assert "--cnr-gate-require-both True" in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_omits_cnr_gate_by_default(tmp_path):
+    """With the gate off, no --cnr-gate flags appear (and the raw default source is not emitted)."""
+    cmd = build_train_labelfree_command(_project_request(tmp_path))
+
+    assert "--cnr-gate" not in cmd
+    assert "--cnr-gate-fl-source" not in cmd
+
+
+@pytest.mark.unit
 def test_recipe_run_sh_initializes_conda(tmp_path):
     """Generated run.sh sources the Conda hook before `conda activate` (non-interactive safe)."""
     from bfs2.training.labelfree_recipe import export_training_recipe

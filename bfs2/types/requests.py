@@ -685,6 +685,24 @@ class LabelFreeTrainingRequest(BaseRequest):
     # excluded stacks are in neither train nor eval (the learning-curve fixed-test invariant).
     include_stems: list[str] = field(default_factory=list)
 
+    # --- Low-CNR crop rejection gate (drop crops whose high-z slices attenuate below CNR). ---
+    # When True, before the train/test split each crop's per-z-slice CNR (masked foreground vs a
+    # fixed background-noise floor, mirroring volumetric_eval.compute_object_cnr) is measured and a
+    # crop is dropped when too small a fraction of its mask-bearing slices clear cnr_gate_min -- so
+    # the model does not learn the fluorescence z-attenuation of faded top slices. A per-crop
+    # crop_cnr_gate.csv is always written; set cnr_gate_min_good_fraction=0 for a report-only dry run.
+    cnr_gate: bool = False
+    cnr_gate_min: float = 5.0  # per-slice CNR a mask-bearing slice must clear to count as "good"
+    cnr_gate_min_good_fraction: float = 0.7  # min fraction of mask-bearing slices >= cnr_gate_min to keep a crop
+    # Fluorescence source the gate MEASURES on: "raw" (intrinsic, condition-invariant -- recommended,
+    # so attenuation correction cannot hide faded slices), "" = the training fl_source, or a folder
+    # name. The gold mask is still resolved from the corrected source (gold_fl_source or fl_source).
+    cnr_gate_fl_source: str = "raw"
+    # Also gate on the OTHER compartment's mask + fluorescence (the cell mask fades first); reject a
+    # crop when EITHER resolvable compartment's high-z tail fails. A compartment whose channel/mask
+    # cannot be resolved is skipped (the crop is kept, recorded as evaluated=0 in crop_cnr_gate.csv).
+    cnr_gate_require_both: bool = False
+
     # --- Deep supervision (DynUNet backbones): multi-scale training heads for sharper edges. ---
     deep_supervision: bool = False  # add DynUNet deep-supervision heads during training only
     deep_supr_num: int = 2  # number of extra heads (clamped to len(strides)-2 at train time)
@@ -795,6 +813,14 @@ class LabelFreeTrainingRequest(BaseRequest):
             )
         if self.compartment not in ("nuclei", "cell"):
             raise ValueError(f"compartment must be 'nuclei' or 'cell', got {self.compartment!r}.")
+        self.cnr_gate_fl_source = (self.cnr_gate_fl_source or "").strip()
+        if self.cnr_gate:
+            if self.cnr_gate_min < 0:
+                raise ValueError(f"cnr_gate_min must be >= 0, got {self.cnr_gate_min}.")
+            if not (0.0 <= self.cnr_gate_min_good_fraction <= 1.0):
+                raise ValueError(
+                    f"cnr_gate_min_good_fraction must be in [0, 1], got {self.cnr_gate_min_good_fraction}."
+                )
         if not self.from_scratch and self.base_ckpt is None:
             raise ValueError(
                 "base_ckpt is required unless from_scratch=True. Pass a released checkpoint to "
