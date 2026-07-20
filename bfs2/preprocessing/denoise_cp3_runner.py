@@ -259,39 +259,46 @@ def _accumulate_for_stats(
     flats: list[np.ndarray],
     current_bytes: int,
     new_arr: np.ndarray,
+    seen: int,
     cap: int = _FLOAT_STATS_BYTES_CAP,
     per_volume_values: int = _FLOAT_STATS_PER_VOLUME_VALUES,
-) -> int:
-    """Append a subsample of a denoised volume to the per-channel stats buffer.
+) -> tuple[int, int]:
+    """Reservoir-sample a denoised volume into a byte-bounded stats buffer.
 
     The incoming volume is subsampled to at most ``per_volume_values`` values
-    BEFORE storage, so no full-resolution volume is ever retained in RAM.
-    Returns the new total byte count. When the aggregate buffer would exceed
-    ``cap`` across a long timelapse, every stored sample is further reduced to
-    an equal per-volume budget so each timepoint contributes proportionally
-    (avoids biasing percentiles toward whichever volumes arrived first).
+    BEFORE storage, so no full-resolution volume is ever retained in RAM. While
+    the aggregate stays under ``cap`` the sample is simply appended; once the
+    buffer is full a classic reservoir replacement keeps the retained set an
+    unbiased uniform sample across every volume seen.
+
+    ``seen`` is the number of volumes offered to this channel so far (this call
+    is counted internally); pass the returned value back in on the next call.
+    Returns ``(new_total_bytes, new_seen)``.
+
+    This is O(1) per volume. The earlier design appended unboundedly AND
+    re-subsampled *every* stored array on *every* call once the cap was hit —
+    O(n) per timepoint / O(n^2) per run — which stalled the denoise pipeline
+    (and starved the GPU) partway through long timelapses.
     """
     rng = np.random.default_rng()
     sample = _subsample_flat(new_arr, per_volume_values, rng)
-    flats.append(sample)
-    total_bytes = current_bytes + sample.nbytes
+    seen += 1
+    sample_bytes = int(sample.nbytes)
 
-    if total_bytes <= cap:
-        return total_bytes
+    # Fill the budget first; the very first volume is always kept so a single
+    # oversized sample can't leave the buffer empty.
+    if not flats or current_bytes + sample_bytes <= cap:
+        flats.append(sample)
+        return current_bytes + sample_bytes, seen
 
-    # Aggregate cap exceeded → rebalance every stored sample to an equal share.
-    # ``itemsize`` is the same across all entries (float32), so byte-cap math
-    # reduces to value-cap math. Stored samples are already small (<= the
-    # per-volume ceiling), so without-replacement choice here is cheap.
-    item_size = sample.itemsize
-    budget = max(1, (cap // item_size) // len(flats))
-    for i, vol_arr in enumerate(flats):
-        if vol_arr.size <= budget:
-            continue
-        idx = rng.choice(vol_arr.size, size=budget, replace=False)
-        flats[i] = np.ascontiguousarray(vol_arr[idx], dtype=np.float32)
-
-    return sum(a.nbytes for a in flats)
+    # Buffer full → reservoir replacement: keep this volume with probability
+    # len(flats)/seen and, if kept, overwrite a uniformly-random slot. Stored
+    # samples are never re-diced, so cost is O(1) regardless of run length.
+    j = int(rng.integers(0, seen))
+    if j < len(flats):
+        current_bytes += sample_bytes - int(flats[j].nbytes)
+        flats[j] = sample
+    return current_bytes, seen
 
 
 def _compute_float_stats_from_flats(
@@ -959,13 +966,14 @@ class ThreadedDenoiser:
                 self.channel_float_stats[ch] = {
                     "flats": [],
                     "bytes": 0,
+                    "seen": 0,
                     "mins": [],
                     "maxs": [],
                 }
             entry = self.channel_float_stats[ch]
             entry["mins"].append(float(out.min()))
             entry["maxs"].append(float(out.max()))
-            entry["bytes"] = _accumulate_for_stats(entry["flats"], entry["bytes"], out)
+            entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], out, entry["seen"])
 
     def process_task(
         self,
@@ -1234,6 +1242,39 @@ def _load_allowed_tasks(tasks_file: str | None) -> set[tuple[int, int]] | None:
             flush=True,
         )
         return None
+
+
+def _resolve_all_channels(raw: str) -> list[int]:
+    """Resolve concrete channel indices for a ``--channels all`` request.
+
+    Denoise input is usually a *directory* of per-channel TIFFs (e.g. the
+    BlackReference/FixedOffsetCorrected output ``*_C0_T0001.tif`` / ``*_C1_...``),
+    where ``BioImage(dir)`` cannot open anything and silently collapsed the
+    selection to ``[0]`` — so ``all`` denoised only C0. Enumerate channels from
+    the ``_C<n>_`` filename tokens first; fall back to reading the channel count
+    from a single multi-channel image, then to ``[0]``.
+    """
+    try:
+        p = Path(raw)
+        if p.is_dir():
+            found: set[int] = set()
+            for tif in p.rglob("*.tif"):
+                m = re.search(r"_C(\d+)_", tif.name)
+                if m:
+                    found.add(int(m.group(1)))
+            if found:
+                return sorted(found)
+    except Exception:
+        pass
+
+    try:
+        from bioio import BioImage  # optional
+
+        da = BioImage(raw).data
+        count = int(da.sizes["C"]) if hasattr(da, "sizes") and "C" in da.sizes else 1
+        return list(range(max(1, count)))
+    except Exception:
+        return [0]
 
 
 def _validate_denoise_channel(ch: int, num_channels: int) -> int:
@@ -1510,14 +1551,7 @@ def main():
 
     def parse_channels(s: str, raw: str):
         if s.strip().lower() == "all":
-            try:
-                from bioio import BioImage  # optional
-
-                da = BioImage(raw).data
-                C = int(da.sizes["C"]) if hasattr(da, "sizes") and "C" in da.sizes else 1
-                return list(range(C))
-            except Exception:
-                return [0]
+            return _resolve_all_channels(raw)
         out = []
         for part in str(s).split(","):
             s2 = part.strip()

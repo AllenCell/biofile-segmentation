@@ -305,3 +305,45 @@ class TestParamsToPreprocessRequest:
         )
 
         assert request.channels == ["DAPI", "GFP", "mCherry"]
+
+
+class TestPreprocessGpuDeviceResolution:
+    """The preprocess adapter expands the ``"auto"`` GPU sentinel to all devices."""
+
+    @pytest.fixture
+    def _two_gpus(self, monkeypatch):
+        import bfs2.utils.gpu_scheduler as gs
+
+        monkeypatch.setattr(gs, "detect_available_gpu_count", lambda: 2)
+
+    def _request(self, params, tmp_path):
+        from bfs2.adapters import params_to_preprocess_request
+
+        return params_to_preprocess_request(params, input_path=Path("x.nd2"), output_dir=tmp_path)
+
+    def test_auto_expands_to_all_detected_gpus(self, _two_gpus, tmp_path):
+        """'auto' (the default) selects every detected GPU, not just device 0."""
+        req = self._request({"gpu_devices": "auto", "gpu_device": "0"}, tmp_path)
+        assert req.gpu_devices == [0, 1]
+        assert req.gpu_device == 0
+
+    def test_missing_params_default_to_all_gpus(self, _two_gpus, tmp_path):
+        """Absent gpu keys behave like 'auto' (all detected GPUs)."""
+        assert self._request({}, tmp_path).gpu_devices == [0, 1]
+
+    def test_blank_values_treated_as_auto(self, _two_gpus, tmp_path):
+        """Empty gpu_devices/gpu_device strings fall through to all GPUs, not [0]."""
+        assert self._request({"gpu_devices": "", "gpu_device": ""}, tmp_path).gpu_devices == [0, 1]
+
+    def test_auto_with_no_gpus_falls_back_to_zero(self, monkeypatch, tmp_path):
+        """With no detected GPUs, 'auto' resolves to [0]."""
+        import bfs2.utils.gpu_scheduler as gs
+
+        monkeypatch.setattr(gs, "detect_available_gpu_count", lambda: 0)
+        assert self._request({"gpu_devices": "auto"}, tmp_path).gpu_devices == [0]
+
+    def test_explicit_ids_are_respected(self, _two_gpus, tmp_path):
+        """An explicit single GPU overrides auto-detection."""
+        req = self._request({"gpu_devices": "1"}, tmp_path)
+        assert req.gpu_devices == [1]
+        assert req.gpu_device == 1

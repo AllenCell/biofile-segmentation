@@ -60,6 +60,52 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+def test_denoise_cp3_parallel_all_resolves_both_channels_from_tiff_dir(tmp_path, monkeypatch):
+    """denoise_channels='all' over a TIFF *directory* must enumerate every
+    channel from the _C<n>_ filenames. BioImage can't open a directory, so the
+    old metadata-only path collapsed 'all' to [0] and denoised only C0."""
+    input_dir = tmp_path / "fused.ome_S0"
+    input_dir.mkdir(parents=True)
+    for ch in (0, 1):
+        for t in range(1, 5):
+            (input_dir / f"fused.ome_S0_C{ch}_T{t:04d}.tif").touch()
+
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    monkeypatch.setattr(
+        "bfs2.utils.gpu_scheduler.autotune_gpu_slots_per_device",
+        lambda requested_slots, n_workers=None, device=None, vram_per_slot_gb=8.0: requested_slots,
+    )
+
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "all",
+        "tp_range": "1-4",
+        "denoise_eval_mode": "3d",
+        "cp3_env_type": "conda",
+        "const_ch0_raw_max": 200,
+        "const_ch1_raw_max": 200,
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(tmp_path / "out"),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0, 1],
+    )
+
+    assert exit_code == 0
+    assert captured["channels"] == [0, 1]
+
+
+@pytest.mark.unit
 def test_denoise_cp3_parallel_preserves_gpu_slots_for_single_tp_multi_scene(tmp_path, monkeypatch):
     """Single-timepoint multi-scene batches (manifest) must count scenes when
     deciding whether to shrink gpu_slots. Without this, 2 channels x 1 tp x 13

@@ -10,6 +10,29 @@ import pytest
 from bfs2.preprocessing import denoise_cp3_runner as runner
 
 
+@pytest.mark.unit
+def test_resolve_all_channels_scans_directory_tiff_names(tmp_path):
+    """'all' over a directory of per-channel TIFFs enumerates every channel."""
+    for ch in (0, 1):
+        for t in (1, 2):
+            (tmp_path / f"fused_S0_C{ch}_T{t:04d}.tif").write_bytes(b"")
+    assert runner._resolve_all_channels(str(tmp_path)) == [0, 1]
+
+
+@pytest.mark.unit
+def test_resolve_all_channels_directory_without_channel_tokens_falls_back(tmp_path):
+    """A directory whose TIFFs lack _C<n>_ tokens can't be enumerated by name;
+    with no readable image it falls back to [0] rather than raising."""
+    (tmp_path / "fused_S0_T0001.tif").write_bytes(b"")
+    assert runner._resolve_all_channels(str(tmp_path)) == [0]
+
+
+@pytest.mark.unit
+def test_resolve_all_channels_missing_path_falls_back(tmp_path):
+    """A non-existent / unreadable input resolves to [0] instead of crashing."""
+    assert runner._resolve_all_channels(str(tmp_path / "does_not_exist")) == [0]
+
+
 class _FakeNet:
     pass
 
@@ -506,11 +529,12 @@ def test_accumulate_for_stats_appends_whole_array_under_cap():
     """Below the byte cap, the full array is kept (not subsampled)."""
     flats: list[np.ndarray] = []
     arr = np.arange(100, dtype=np.float32)
-    total = runner._accumulate_for_stats(flats, 0, arr, cap=10_000)
+    total, seen = runner._accumulate_for_stats(flats, 0, arr, 0, cap=10_000)
     assert len(flats) == 1
     assert flats[0].size == 100
     assert flats[0].dtype == np.float32
     assert total == arr.nbytes
+    assert seen == 1
 
 
 @pytest.mark.unit
@@ -518,19 +542,18 @@ def test_accumulate_for_stats_converts_non_float32_input():
     """Input arrays of other dtypes are converted to float32 in the buffer."""
     flats: list[np.ndarray] = []
     arr = np.arange(50, dtype=np.uint16)
-    runner._accumulate_for_stats(flats, 0, arr, cap=10_000)
+    runner._accumulate_for_stats(flats, 0, arr, 0, cap=10_000)
     assert flats[0].dtype == np.float32
     assert flats[0].size == 50
 
 
 @pytest.mark.unit
-def test_accumulate_for_stats_random_samples_when_cap_partial():
-    """When the new array exceeds the cap, it's uniformly random-subsampled
-    to the per-volume budget (not strided)."""
+def test_accumulate_for_stats_random_samples_to_per_volume_budget():
+    """Each volume is uniformly random-subsampled to the per-volume ceiling
+    (not strided) before storage."""
     flats: list[np.ndarray] = []
     arr = np.arange(1000, dtype=np.float32)
-    # cap = 400 bytes = 100 float32 values; with 1 volume, per_volume = 100
-    runner._accumulate_for_stats(flats, 0, arr, cap=400)
+    runner._accumulate_for_stats(flats, 0, arr, 0, per_volume_values=100)
     assert len(flats) == 1
     assert flats[0].size == 100
     # Subsample preserves values from the original (no synthesis)
@@ -538,26 +561,43 @@ def test_accumulate_for_stats_random_samples_when_cap_partial():
 
 
 @pytest.mark.unit
-def test_accumulate_for_stats_rebalances_existing_volumes_when_cap_exceeded():
-    """Once the cap is exceeded, every volume — including earlier ones —
-    gets downsampled to an equal per-volume share. This is the reservoir
-    fix for the prior 'first volumes hog the buffer' bias."""
+def test_accumulate_for_stats_reservoir_bounds_buffer_without_rebalancing():
+    """Once the byte cap is reached the buffer stops growing and stored samples
+    are NOT re-subsampled on every call — reservoir replacement is O(1) per
+    volume, so a long timelapse can't blow up into O(n^2) work."""
     flats: list[np.ndarray] = []
-    # Three volumes of 200 values each = 2400 bytes total. Cap = 1200 bytes
-    # (300 float32 values total). Per-volume budget after rebalance = 100.
-    for i in range(3):
-        arr = np.arange(i * 1000, i * 1000 + 200, dtype=np.float32)
-        runner._accumulate_for_stats(flats, sum(a.nbytes for a in flats), arr, cap=1200)
+    seen = 0
+    total = 0
+    # per_volume = 50 values (200 bytes); cap = 600 bytes → 3 slots.
+    for i in range(50):
+        arr = np.arange(i * 1000, i * 1000 + 50, dtype=np.float32)
+        total, seen = runner._accumulate_for_stats(flats, total, arr, seen, cap=600, per_volume_values=50)
 
+    assert seen == 50
+    # Buffer bounded regardless of how many volumes streamed through.
     assert len(flats) == 3
-    # Every volume should now hold the same number of values (within ±1 due to
-    # the per-volume budget arithmetic) so percentiles aren't biased toward
-    # whichever volume was appended first.
-    sizes = [a.size for a in flats]
-    assert max(sizes) - min(sizes) <= 1
-    # Each volume's samples should still come from its original disjoint range
-    for i, arr in enumerate(flats):
-        assert ((arr >= i * 1000) & (arr < i * 1000 + 200)).all()
+    assert total <= 600
+    assert sum(int(a.nbytes) for a in flats) <= 600
+    # Stored samples are whole per-volume subsamples, never re-diced.
+    assert all(a.size == 50 for a in flats)
+
+
+@pytest.mark.unit
+def test_accumulate_for_stats_reservoir_replaces_from_all_volumes():
+    """Reservoir replacement can retain samples from volumes seen after the
+    buffer filled (not just the first ones that filled it)."""
+    rng_volumes = 200
+    # Force a deterministic-ish check: with many volumes and a tiny buffer, the
+    # retained set should include values from beyond the first 3 volumes.
+    flats: list[np.ndarray] = []
+    seen = 0
+    total = 0
+    for i in range(rng_volumes):
+        arr = np.full(50, float(i), dtype=np.float32)  # each volume = its index
+        total, seen = runner._accumulate_for_stats(flats, total, arr, seen, cap=600, per_volume_values=50)
+    retained_volume_ids = {float(a[0]) for a in flats}
+    # Astronomically unlikely to still be exactly {0,1,2} after 200 volumes.
+    assert retained_volume_ids != {0.0, 1.0, 2.0}
 
 
 @pytest.mark.unit
@@ -660,9 +700,9 @@ def test_accumulate_for_stats_subsamples_at_intake_no_full_volume_retained():
     storage, so the buffer never holds a full-resolution copy."""
     flats: list[np.ndarray] = []
     big = np.arange(2_000_000, dtype=np.float32)
-    # Huge byte cap so the aggregate-rebalance path is NOT what bounds memory —
-    # the per-volume intake ceiling must do it on its own.
-    runner._accumulate_for_stats(flats, 0, big, cap=10 * 1024**3, per_volume_values=50_000)
+    # Huge byte cap so the reservoir path is NOT what bounds memory — the
+    # per-volume intake ceiling must do it on its own.
+    runner._accumulate_for_stats(flats, 0, big, 0, cap=10 * 1024**3, per_volume_values=50_000)
     assert len(flats) == 1
     assert flats[0].size == 50_000  # not 2,000,000
     assert flats[0].dtype == np.float32
@@ -674,16 +714,18 @@ def test_accumulate_for_stats_stays_bounded_across_many_volumes():
     regardless of how many timepoints arrive."""
     flats: list[np.ndarray] = []
     total_bytes = 0
+    seen = 0
     cap = 1_000_000  # bytes
     per_volume_values = 100_000
     for i in range(50):
         vol = np.full(500_000, float(i), dtype=np.float32)
-        total_bytes = runner._accumulate_for_stats(
-            flats, total_bytes, vol, cap=cap, per_volume_values=per_volume_values
+        total_bytes, seen = runner._accumulate_for_stats(
+            flats, total_bytes, vol, seen, cap=cap, per_volume_values=per_volume_values
         )
         assert total_bytes <= cap
         # No single stored sample exceeds the per-volume ceiling either.
         assert all(a.size <= per_volume_values for a in flats)
+    assert seen == 50
 
 
 @pytest.mark.unit
@@ -692,7 +734,7 @@ def test_accumulate_for_stats_subsample_preserves_distribution():
     rng = np.random.default_rng(42)
     data = rng.normal(loc=0.5, scale=0.1, size=4_000_000).astype(np.float32)
     flats: list[np.ndarray] = []
-    runner._accumulate_for_stats(flats, 0, data, cap=10 * 1024**3, per_volume_values=200_000)
+    runner._accumulate_for_stats(flats, 0, data, 0, cap=10 * 1024**3, per_volume_values=200_000)
     stats = runner._compute_float_stats_from_flats(flats, ch=0, mins=[float(data.min())], maxs=[float(data.max())])
     assert stats is not None
     assert abs(stats["p50"] - float(np.percentile(data, 50))) < 0.01
