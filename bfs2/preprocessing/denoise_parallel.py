@@ -263,6 +263,34 @@ def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, sc
     return f"{raw_stem}{scene_suffix}_C{channel}_T{timepoint:04d}.tif"
 
 
+def resolve_device_isolation(gpu_device: str | None) -> tuple[str | None, str | None]:
+    """Decide CUDA device pinning for a single denoise subprocess.
+
+    Returns ``(device_arg, visible_devices)``:
+
+    - ``device_arg``: value to pass to the runner's ``--device`` flag.
+    - ``visible_devices``: value for ``CUDA_VISIBLE_DEVICES``; ``None`` means leave
+      the variable unset (and strip any inherited value).
+
+    When ``gpu_device`` names exactly one physical GPU (e.g. ``"1"``), the
+    subprocess is pinned to that GPU via ``CUDA_VISIBLE_DEVICES`` and the runner
+    is told ``--device 0`` (the only visible device). This stops default-device
+    (``cuda:0``) init paths — e.g. the cuBLASLt probe's ``device="cuda"``
+    allocation, cudnn warmup — from leaking a stray context onto physical GPU 0
+    from a subprocess that actually owns a different GPU. In per-GPU sharded runs
+    that leak made GPU 0 carry ~2x the VRAM and extra load versus its peers.
+
+    Multi-GPU (e.g. ``"0,1"``) and unset cases keep the legacy behavior: no
+    isolation, the device list is passed through unchanged.
+    """
+    if gpu_device is None:
+        return None, None
+    ids = [d.strip() for d in str(gpu_device).split(",") if d.strip()]
+    if len(ids) == 1:
+        return "0", ids[0]
+    return str(gpu_device), None
+
+
 def denoise_all_channels_task(
     raw_path: str,
     output_dir: str,
@@ -429,8 +457,12 @@ def denoise_all_channels_task(
 
     # Pass GPU device IDs to the runner for multi-GPU model loading.
     # Each GPU gets gpu_slots model instances for concurrent inference.
-    if gpu_device is not None:
-        base_args.extend(["--device", str(gpu_device)])
+    # When a single GPU is named, pin the subprocess to it via
+    # CUDA_VISIBLE_DEVICES (see env build below) and remap --device to 0 so the
+    # only visible GPU is used; the original id is preserved as visible_devices.
+    device_arg, visible_devices = resolve_device_isolation(gpu_device)
+    if device_arg is not None:
+        base_args.extend(["--device", device_arg])
     if gpu_slots > 1:
         base_args.extend(["--gpu_slots", str(gpu_slots)])
 
@@ -580,7 +612,16 @@ def denoise_all_channels_task(
                 if key.startswith("CONDA_PREFIX_"):
                     del env[key]
             env["CONDA_SHLVL"] = "1"
-        if "CUDA_VISIBLE_DEVICES" in env:
+        if visible_devices is not None:
+            # Pin this subprocess to a single physical GPU. With only one GPU
+            # visible, default-device (cuda:0) ops can't leak a context onto
+            # physical GPU 0 from a shard that owns a different GPU.
+            env["CUDA_VISIBLE_DEVICES"] = visible_devices
+            logger.info(
+                f"[{task_id}] Pinned to physical GPU {visible_devices} "
+                f"(CUDA_VISIBLE_DEVICES={visible_devices}, runner --device {device_arg})"
+            )
+        elif "CUDA_VISIBLE_DEVICES" in env:
             del env["CUDA_VISIBLE_DEVICES"]
 
         # Workaround for Blackwell GPU + CUDA 13.0: force eager module loading.
