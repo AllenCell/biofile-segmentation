@@ -8,6 +8,7 @@ Original source: view_tracked_nuclei_magicgui_fast_nojson_ViewSingleTrack_SetBle
 Lines: 226-450, 883-1111, 1185-1433
 """
 
+import functools
 import json
 import os
 
@@ -141,6 +142,22 @@ def load_lineage_graph_from_json(json_path: str) -> dict[int, list[int]]:
     >>> print(graph[150])  # Parents of track 150
     [75]
     """
+    # Return a FRESH dict of fresh lists each call so callers (e.g.
+    # add_tracks_layer, which filters/reassigns the graph in place) can't
+    # corrupt the cached parse. Mirrors bfs2.analytics.lineage.load_lineage.
+    return {k: list(v) for k, v in _load_lineage_graph_cached(json_path).items()}
+
+
+@functools.lru_cache(maxsize=16)
+def _load_lineage_graph_cached(json_path: str) -> dict[int, tuple[int, ...]]:
+    """Parse + cache the lineage graph for ``json_path`` (immutable tuple values).
+
+    Backs :func:`load_lineage_graph_from_json`. Splitting the parse out lets
+    repeat ``add_tracks_layer`` calls (scene switches, re-loads) reuse a single
+    full parse of ``tracking_data.json`` instead of re-reading + double-iterating
+    the file every time. Values are tuples so the cached entry stays immutable;
+    the public wrapper rebuilds fresh lists per call.
+    """
     if not os.path.exists(json_path):
         return {}
 
@@ -151,7 +168,7 @@ def load_lineage_graph_from_json(json_path: str) -> dict[int, list[int]]:
         print(f"[WARN] Could not read JSON for graph: {e}")
         return {}
 
-    graph = {}
+    graph: dict[int, list[int]] = {}
 
     # Method 1: child -> parent using child.parent_id (line 354)
     for tid_str, nuclei in data.get("tracks", {}).items():
@@ -181,12 +198,9 @@ def load_lineage_graph_from_json(json_path: str) -> dict[int, list[int]]:
                 if parent_tid not in graph[c_id]:
                     graph[c_id].append(parent_tid)
 
-    # Ensure lists are sorted and ints (line 383)
-    for k in list(graph.keys()):
-        graph[k] = sorted(int(v) for v in graph[k])
-
     print(f"[INFO] Built lineage graph with {len(graph)} child nodes")
-    return graph
+    # Sort + freeze to immutable tuples for the cache.
+    return {k: tuple(sorted(int(v) for v in graph[k])) for k in graph}
 
 
 def extract_tracks_from_masks_fast(mask_files: list[str], max_timepoints: int = 3) -> np.ndarray | None:

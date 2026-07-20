@@ -235,6 +235,19 @@ analytics = [
     "plotly>=5.0",
     "dash>=2.18",
     "pywebview>=5.3",
+    # Polished Data Viewer UI: Dash Mantine Components (DMC 1.x / Mantine 7),
+    # icon set, and the ag-grid data table. Imported lazily inside the dashboard
+    # subprocess builder so the rest of BFS2 never hard-depends on them.
+    "dash-mantine-components>=2,<3",
+    "dash-iconify>=0.1.2",
+    "dash-ag-grid>=31,<36",
+    # Draggable + resizable plot panels (F18). The customizable view grid; the
+    # component is imported lazily inside the dashboard builder so the rest of
+    # BFS2 (and CI, which lacks it) never hard-depends on it.
+    "dash-dynamic-grid-layout>=0.1.3",
+    # Optional static figure export (PNG/SVG) for the Data Viewer. Imported
+    # lazily in figure_export.py; HTML export degrades gracefully without it.
+    "kaleido>=0.2",
 ]
 
 # Development dependencies

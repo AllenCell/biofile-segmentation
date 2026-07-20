@@ -10,6 +10,9 @@ files under ``<project_root>/.napari_ipc/<session_id>/``:
 - ``dashboard_command.json`` / ``dashboard_heartbeat.json`` — Streamlit tells
   the Dash process to change sources/scene or reload; Dash advertises its
   ``{pid, port, last_seen}`` so Streamlit can reach the running window.
+- ``selection.json`` — napari tells the Dash dashboard which tracks the user
+  selected in the 3D viewer (the reverse of ``napari_command.json``), so a
+  selection made in napari can cross-filter the dashboard plots.
 
 Writes are atomic (``os.replace``) and carry a monotonically increasing ``seq``
 so readers can ignore already-applied commands. Liveness is judged purely by
@@ -39,16 +42,19 @@ __all__ = [
     "napari_poll_source",
     "read_command",
     "read_heartbeat",
+    "read_selection",
     "should_apply",
     "write_dashboard_command",
     "write_heartbeat",
     "write_napari_command",
+    "write_selection",
 ]
 
 _NAPARI_CMD = "napari_command.json"
 _NAPARI_HB = "napari_heartbeat.json"
 _DASH_CMD = "dashboard_command.json"
 _DASH_HB = "dashboard_heartbeat.json"
+_SELECTION = "selection.json"
 
 _HEARTBEAT_FILES = {"napari": _NAPARI_HB, "dashboard": _DASH_HB}
 _COMMAND_FILES = {"napari": _NAPARI_CMD, "dashboard": _DASH_CMD}
@@ -61,10 +67,28 @@ def ipc_dir(project_root: str | Path, session_id: str) -> Path:
     return d
 
 
+# F77: os.replace can briefly fail with PermissionError [WinError 32] on Windows /
+# mapped drives when another process (the napari poll, an AV scanner) momentarily
+# holds the target heartbeat file open. Retry a few times with a tiny backoff
+# before giving up so a transient lock doesn't surface as a write error.
+_REPLACE_RETRIES = 5
+_REPLACE_BACKOFF_S = 0.02
+
+
 def _atomic_write_json(path: Path, payload: dict) -> None:
     tmp = path.with_suffix(path.suffix + f".tmp{os.getpid()}")
     tmp.write_text(json.dumps(payload), encoding="utf-8")
-    os.replace(tmp, path)
+    for attempt in range(_REPLACE_RETRIES):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_RETRIES - 1:
+                # Give up: clean up the temp file so we don't leak .tmp<pid> files,
+                # then re-raise so callers that must know (commands) still see it.
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(_REPLACE_BACKOFF_S)
 
 
 def _read_json(path: Path) -> dict | None:
@@ -92,8 +116,19 @@ def write_napari_command(
     position: str | None = None,
     mode: str = "overlay",
     action: str = "filter_tracks",
+    timepoint: int | None = None,
+    zoom: bool = False,
+    object_id: int | None = None,
+    select_cell: bool = False,
 ) -> int:
-    """Tell napari to filter to ``track_ids``. Returns the command ``seq``."""
+    """Tell napari to filter to ``track_ids``. Returns the command ``seq``.
+
+    When ``timepoint`` is not None, napari also moves its time slider to that
+    timepoint; when ``zoom`` is True it centers/zooms the camera on the focused
+    track at that timepoint (see :func:`napari_poll_source`). When ``select_cell``
+    is True (a single-track click), napari also highlights the clicked mask and
+    drives the annotation widget to that cell so it can be re-labeled.
+    """
     path = ipc_dir(project_root, session_id) / _NAPARI_CMD
     with _SEQ_LOCK:
         seq = _next_seq(path)
@@ -105,6 +140,10 @@ def write_napari_command(
                 "position": position,
                 "track_ids": [int(t) for t in track_ids],
                 "mode": mode,
+                "timepoint": int(timepoint) if timepoint is not None else None,
+                "zoom": bool(zoom),
+                "object_id": int(object_id) if object_id is not None else None,
+                "select_cell": bool(select_cell),
                 "ts": time.time(),
             },
         )
@@ -120,8 +159,18 @@ def write_dashboard_command(
     mask_dirs: list[str] | None = None,
     source_type: str = "tif",
     scene: str | None = None,
+    annotation_mode: bool = False,
+    annotation_classes: str = "",
+    annotation_save_name: str = "annotations",
+    annotation_add_timestamp: bool = True,
+    annotation_file: str = "",
 ) -> int:
-    """Tell the Dash process to set sources/scene or reload. Returns ``seq``."""
+    """Tell the Dash process to set sources/scene or reload. Returns ``seq``.
+
+    The annotation_* fields ride along so the running Data Viewer picks up the
+    Visualize-tab annotation settings on its NEXT napari launch (a live napari
+    window can't grow widgets over IPC — see launch.py ``_command_loop``).
+    """
     path = ipc_dir(project_root, session_id) / _DASH_CMD
     with _SEQ_LOCK:
         seq = _next_seq(path)
@@ -135,17 +184,64 @@ def write_dashboard_command(
                 "mask_dirs": mask_dirs or [],
                 "source_type": source_type,
                 "scene": scene,
+                "annotation_mode": bool(annotation_mode),
+                "annotation_classes": str(annotation_classes),
+                "annotation_save_name": str(annotation_save_name),
+                "annotation_add_timestamp": bool(annotation_add_timestamp),
+                "annotation_file": str(annotation_file),
                 "ts": time.time(),
             },
         )
     return seq
 
 
-def write_heartbeat(project_root: str | Path, session_id: str, which: str, **extra) -> None:
-    """Write a fresh heartbeat for ``which`` (``"napari"`` or ``"dashboard"``)."""
+def write_selection(
+    project_root: str | Path,
+    session_id: str,
+    track_ids: list[int],
+) -> int:
+    """Write the napari->dashboard selection of ``track_ids``. Returns ``seq``.
+
+    napari writes this when the user selects tracks in the 3D viewer so the Dash
+    dashboard can poll it and cross-filter its plots (the reverse of
+    :func:`write_napari_command`). Atomic write, monotonically increasing ``seq``.
+    """
+    path = ipc_dir(project_root, session_id) / _SELECTION
+    with _SEQ_LOCK:
+        seq = _next_seq(path)
+        _atomic_write_json(
+            path,
+            {
+                "seq": seq,
+                "action": "select_tracks",
+                "track_ids": [int(t) for t in track_ids],
+                "ts": time.time(),
+            },
+        )
+    return seq
+
+
+def read_selection(project_root: str | Path, session_id: str) -> dict | None:
+    """Read the latest napari->dashboard selection command, or None."""
+    return _read_json(ipc_dir(project_root, session_id) / _SELECTION)
+
+
+def write_heartbeat(project_root: str | Path, session_id: str, which: str, **extra) -> bool:
+    """Write a fresh heartbeat for ``which`` (``"napari"`` or ``"dashboard"``).
+
+    A missed heartbeat is harmless (liveness is judged by freshness, so the next
+    tick recovers), so a transient write failure — e.g. ``PermissionError``
+    [WinError 32] when the file is briefly locked on Windows / a mapped drive — is
+    swallowed rather than propagated (F77: the heartbeat callback must never 500).
+    Returns ``True`` when the heartbeat was written, ``False`` when it was skipped.
+    """
     path = ipc_dir(project_root, session_id) / _HEARTBEAT_FILES[which]
     payload = {"pid": os.getpid(), "last_seen": time.time(), **extra}
-    _atomic_write_json(path, payload)
+    try:
+        _atomic_write_json(path, payload)
+        return True
+    except OSError:
+        return False
 
 
 def read_heartbeat(project_root: str | Path, session_id: str, which: str) -> dict | None:
@@ -192,22 +288,180 @@ import json as _bfs_json
 import time as _bfs_time
 from pathlib import Path as _BfsPath
 from qtpy.QtCore import QTimer as _BfsQTimer
-from bfs2.visualization.widgets import apply_track_filter as _bfs_apply_filter
+from bfs2.visualization.widgets import (
+    apply_track_filter as _bfs_apply_filter,
+    select_track_at_timepoint as _bfs_select_track,
+    track_focus_coord as _bfs_track_focus_coord,
+)
 from bfs2.visualization import ipc as _bfs_ipc
+from bfs2.analytics.track_data import norm_scene_value as _bfs_norm_scene
 
 _BFS_IPC_DIR = _BfsPath(r"{safe}")
 _BFS_CMD = _BFS_IPC_DIR / "napari_command.json"
 _BFS_LAST_SEQ = {{"v": 0}}
+# Absolute zoom level applied when focusing a single track. Using a fixed
+# target (rather than multiplying the live zoom) keeps repeated clicks at a
+# consistent zoom the user can also zoom back out from.
+_BFS_FOCUS_ZOOM = 8.0
+
+
+def _bfs_switch_scene_if_needed(cmd):
+    """Switch the napari scene to ``cmd["position"]`` when it differs.
+
+    Returns True when the command's position matches (or was switched to) the
+    loaded scene, so the caller may apply the filter/focus; returns False when
+    the command targets a different scene that could not be loaded (the caller
+    must then SKIP the filter so a wrong-scene track is never highlighted).
+    """
+    _state = {state_var}
+    _pos = cmd.get("position")
+    if not _pos:
+        return True  # no position constraint -> apply to whatever is loaded
+    try:
+        _want = _bfs_norm_scene(_pos)
+        _have = _bfs_norm_scene(getattr(_state, "current_scene_id", "") or "")
+        if _want == _have:
+            return True
+        _selector = getattr(_state, "position_selector_widget", None)
+        if _selector is None:
+            print(f"[BFS IPC] no scene selector; skip wrong-scene cmd for {{_pos}}")
+            return False
+        # Resolve the requested (normalized) position against the selector's
+        # discovered scene folders (long names), matching like script startup.
+        _choices = list(getattr(_selector.scene_id, "choices", []) or [])
+        _target = next((_sid for _sid in _choices if _bfs_norm_scene(_sid) == _want), None)
+        if _target is None:
+            print(f"[BFS IPC] no scene matching {{_pos}}; skip wrong-scene cmd")
+            return False
+        _selector.scene_id.value = _target
+        _selector()  # reloads layers + tracks for the target scene
+        return _bfs_norm_scene(getattr(_state, "current_scene_id", "") or "") == _want
+    except Exception as _exc:
+        print(f"[BFS IPC] could not switch scene to {{_pos}}: {{_exc}}")
+        return False
+
+
+def _bfs_focus_timepoint_and_zoom(cmd):
+    """Move the time slider and (optionally) zoom the camera onto the focus track."""
+    _state = {state_var}
+    _viewer = {viewer_var}
+    _tp = cmd.get("timepoint")
+    if _tp is None:
+        return
+    # The dashboard sends the 1-based feature-table timepoint (filename T<NNNN>).
+    # The Tracks-layer time column and viewer dims are 0-based (napari_viewer.py
+    # builds them with timepoint-1), so convert ONCE here before matching/seeking.
+    _tp0 = max(0, int(_tp) - 1)
+    # Resolve the focus track's (z, y, x) DATA coordinate at this timepoint so we
+    # can drive BOTH the Z slice and the camera.
+    _coord = None
+    try:
+        _tids0 = cmd.get("track_ids") or []
+        if _tids0:
+            _td = getattr(_state, "current_tracks_layer", None)
+            _td = _td.data if _td is not None else None
+            _coord = _bfs_track_focus_coord(_td, int(_tids0[0]), _tp0)
+    except Exception as _exc:
+        print(f"[BFS IPC] could not resolve focus coord: {{_exc}}")
+    # 1) Move the dims sliders: time (axis 0) and, when known, the Z plane (axis 1
+    #    for 4D T,Z,Y,X data) to the track's centroid Z so the 2D slice shows the
+    #    selected object's plane.
+    try:
+        _zc = int(round(float(_coord[0]))) if _coord is not None else None
+        _step = list(_viewer.dims.current_step)
+        for _ax in range(len(_step)):
+            if _ax == 0:
+                _step[_ax] = _tp0
+            elif _ax == 1 and _zc is not None:
+                _step[_ax] = _zc
+        _viewer.dims.current_step = tuple(_step)
+    except Exception as _exc:
+        print(f"[BFS IPC] could not set timepoint/z {{_tp}}: {{_exc}}")
+    # 2) Center/zoom the camera on the focused track at that timepoint.
+    if not cmd.get("zoom") or _coord is None:
+        return
+    try:
+        # track_focus_coord returns raw DATA (z, y, x); napari camera.center is
+        # in WORLD coords and layers are added with scale=state.voxel_size, so
+        # multiply by the per-axis voxel size (missing -> 1.0) before centering.
+        _vox = tuple(getattr(_state, "voxel_size", (1.0, 1.0, 1.0)) or (1.0, 1.0, 1.0))
+        _vox = (_vox + (1.0, 1.0, 1.0))[:3]
+        _world = tuple(float(_c) * float(_s) for _c, _s in zip(_coord, _vox))
+        # camera.center expects (z, y, x) in 3D, (y, x) in 2D.
+        _ndisplay = int(getattr(_viewer.dims, "ndisplay", 2))
+        _viewer.camera.center = tuple(_world) if _ndisplay == 3 else tuple(_world[-2:])
+        # Absolute zoom target so repeated clicks don't compound (4x/8x/16x...).
+        _viewer.camera.zoom = _BFS_FOCUS_ZOOM
+    except Exception as _exc:
+        print(f"[BFS IPC] could not zoom to track: {{_exc}}")
+
+
+# Tracks the layer we've already wired so the click->dashboard selection hook is
+# (re)attached exactly once per tracks layer (a new layer is built on every scene
+# switch via selector()), avoiding duplicate writes from stacked callbacks.
+_BFS_SEL_WIRED = {{"layer": None}}
+
+
+def _bfs_write_selection(track_id):
+    """Push a napari->dashboard selection (the reverse of filter_tracks)."""
+    try:
+        # ipc_dir is <project_root>/.napari_ipc/<session_id>
+        _bfs_ipc.write_selection(_BFS_IPC_DIR.parent.parent, _BFS_IPC_DIR.name, [int(track_id)])
+    except Exception as _exc:
+        print(f"[BFS IPC] could not write selection: {{_exc}}")
+
+
+def _bfs_ensure_selection_hook():
+    """Attach a selection-writing double-click callback to the live tracks layer.
+
+    Reuses the same click-to-select path as the viewer: clicking a track resolves
+    its track id via ``layer.get_value`` and writes it to ``selection.json`` so the
+    dashboard can cross-filter. Re-attaches after scene switches (new layer).
+    """
+    _state = {state_var}
+    _layer = getattr(_state, "current_tracks_layer", None)
+    if _layer is None or _BFS_SEL_WIRED["layer"] is _layer:
+        return
+
+    def _on_track_select(layer, event):
+        try:
+            _tid = layer.get_value(event.position, world=True)
+        except Exception:
+            _tid = None
+        if _tid is None:
+            return
+        _tid = int(_tid)
+        if _tid in getattr(_state, "available_track_ids", []):
+            _bfs_write_selection(_tid)
+
+    try:
+        _layer.mouse_double_click_callbacks.append(_on_track_select)
+        _BFS_SEL_WIRED["layer"] = _layer
+    except Exception as _exc:
+        print(f"[BFS IPC] could not wire selection hook: {{_exc}}")
 
 
 def _bfs_poll_commands():
     try:
+        _bfs_ensure_selection_hook()
         if _BFS_CMD.exists():
             cmd = _bfs_json.loads(_BFS_CMD.read_text(encoding="utf-8"))
             if _bfs_ipc.should_apply(cmd, _BFS_LAST_SEQ["v"]):
                 _BFS_LAST_SEQ["v"] = int(cmd.get("seq", 0))
                 if cmd.get("action") == "filter_tracks":
-                    _bfs_apply_filter({state_var}, cmd.get("track_ids", []), cmd.get("mode", "overlay"))
+                    # Switch scene first; skip the filter entirely if the command
+                    # targets a scene we cannot load (avoids wrong-scene highlight).
+                    if _bfs_switch_scene_if_needed(cmd):
+                        _bfs_apply_filter({state_var}, cmd.get("track_ids", []), cmd.get("mode", "overlay"))
+                        if cmd.get("timepoint") is not None:
+                            _bfs_focus_timepoint_and_zoom(cmd)
+                        # A single-track click (select_cell) highlights the mask AND
+                        # drives the annotation widget via the shared routine — ONE
+                        # selected_label assignment (no double-set no-op). Focus runs
+                        # first so dims time == clicked frame for the LUT lookup.
+                        _tids = cmd.get("track_ids") or []
+                        if cmd.get("select_cell") and len(_tids) == 1:
+                            _bfs_select_track({state_var}, int(_tids[0]))
     except Exception as _exc:  # pragma: no cover - defensive napari loop
         print(f"[BFS IPC] poll error: {{_exc}}")
     finally:

@@ -63,12 +63,6 @@ def _add_timestamp(logger: WrappedLogger, method_name: str, event_dict: EventDic
     return event_dict
 
 
-def _add_logger_name(logger: WrappedLogger, method_name: str, event_dict: EventDict) -> EventDict:
-    """Add logger name to log events."""
-    event_dict["logger"] = logger
-    return event_dict
-
-
 class JSONLFileWriter:
     """Write JSONL logs to a file with rotation support."""
 
@@ -138,11 +132,14 @@ def configure_logging(
         _configured = True
         return None
 
-    # Build processor chain
+    # Build processor chain. add_logger_name (stdlib) records a clean string
+    # logger name for BOTH structlog and foreign stdlib records once structlog
+    # is bridged through ProcessorFormatter; the old _add_logger_name stored the
+    # logger object repr and left foreign records' name null.
     shared_processors = [
         structlog.contextvars.merge_contextvars,
         structlog.stdlib.add_log_level,
-        _add_logger_name,
+        structlog.stdlib.add_logger_name,
         structlog.stdlib.PositionalArgumentsFormatter(),
         _add_timestamp,
         structlog.processors.StackInfoRenderer(),
@@ -150,30 +147,28 @@ def configure_logging(
         structlog.processors.UnicodeDecoder(),
     ]
 
-    # Configure structlog
-    if console_output and console_colors:
-        # Pretty console output for development
-        console_processor = structlog.dev.ConsoleRenderer(
-            colors=True,
-            exception_formatter=structlog.dev.plain_traceback,
-        )
-    else:
-        # JSON output for both console and file
-        console_processor = structlog.processors.JSONRenderer()
-
+    # Route structlog through the stdlib root logger (NOT PrintLoggerFactory) so
+    # structlog.get_logger(...) records flow through the same handlers as stdlib
+    # logging.getLogger(...) — including the JSONL FileHandler below. The chain
+    # ends in wrap_for_formatter so the per-handler ProcessorFormatters do the
+    # final rendering; stdlib level/handlers do the filtering (so the
+    # filtering-bound-logger wrapper is replaced by stdlib.BoundLogger). Without
+    # this bridge, structlog records were printed straight to stdout and never
+    # reached the file handler, leaving the *.jsonl empty.
     structlog.configure(
-        processors=shared_processors + [console_processor],
-        wrapper_class=structlog.make_filtering_bound_logger(getattr(logging, level.upper())),
+        processors=shared_processors + [structlog.stdlib.ProcessorFormatter.wrap_for_formatter],
+        wrapper_class=structlog.stdlib.BoundLogger,
         context_class=dict,
-        logger_factory=structlog.PrintLoggerFactory(),
+        logger_factory=structlog.stdlib.LoggerFactory(),
         cache_logger_on_first_use=True,
     )
 
-    # Configure stdlib root logger handlers. The bulk of the codebase uses
-    # stdlib logging.getLogger(__name__); structlog's PrintLoggerFactory only
-    # covers the few structlog loggers. Without a console StreamHandler here,
-    # attaching the file handler below would silence the terminal entirely
-    # (the root handler disables Python's last-resort stderr fallback).
+    # Configure stdlib root logger handlers. With structlog now bridged through
+    # stdlib (above), BOTH structlog.get_logger(...) and stdlib
+    # logging.getLogger(__name__) records flow through these handlers. Without a
+    # console StreamHandler here, attaching the file handler below would silence
+    # the terminal entirely (the root handler disables Python's last-resort
+    # stderr fallback).
     level_value = getattr(logging, level.upper())
     root_logger = logging.getLogger()
     _remove_bfs2_handlers(root_logger)  # idempotent across Streamlit reruns

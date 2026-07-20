@@ -862,6 +862,11 @@ def render_napari_tab(params: dict, project_root: Path):
     if enable_annotations:
         st.markdown("**Annotation Template**")
 
+        # Clear any previously-selected annotation file; only the "Load from
+        # Annotation File" source below re-sets it. This is read by the Data
+        # Viewer launcher so its napari loads the SAME file (not a fresh one).
+        set_param("viz_selected_annotation_file", "", save=True)
+
         # Check for existing annotation files and saved templates
         annotations_dir = project_root / "annotations"
         templates_dir = project_root / "annotation_templates"
@@ -869,7 +874,17 @@ def render_napari_tab(params: dict, project_root: Path):
         existing_template_files = []
 
         if annotations_dir.exists():
-            existing_annotation_files = list(annotations_dir.glob("*.json"))
+            # Newest-first (by mtime) so the "Select Annotation File" selectbox
+            # DEFAULTS to the most recent training set instead of an arbitrary
+            # glob-order file. The old unsorted list defaulted to an OLDER file,
+            # which then got loaded + saved by the Data Viewer's napari (the
+            # user-reported "it loaded the wrong annotation file"). An explicit
+            # pick still wins — the selectbox key persists the chosen value.
+            existing_annotation_files = sorted(
+                annotations_dir.glob("*.json"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
         if templates_dir.exists():
             existing_template_files = list(templates_dir.glob("*.json")) + list(templates_dir.glob("*.csv"))
 
@@ -921,6 +936,13 @@ def render_napari_tab(params: dict, project_root: Path):
                 key="viz_load_ann_file",
                 help="Load class definitions from an existing annotation file",
             )
+            if selected_ann_file:
+                # Persist the chosen file so the Data Viewer's napari loads it.
+                set_param(
+                    "viz_selected_annotation_file",
+                    str((annotations_dir / selected_ann_file).resolve()).replace("\\", "/"),
+                    save=True,
+                )
             loaded_classes = load_classes_from_annotation_file(annotations_dir / selected_ann_file)
             if loaded_classes:
                 class_names = loaded_classes

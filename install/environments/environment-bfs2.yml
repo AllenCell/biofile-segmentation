@@ -102,5 +102,13 @@ dependencies:
       # Analytics
       - duckdb>=1.4
       - pyarrow>=23.0
+      - plotly>=5.0
+      - dash>=2.18
+      - pywebview>=5.3
+      - dash-mantine-components>=2,<3
+      - dash-iconify>=0.1.2
+      - dash-ag-grid>=31,<36
+      - dash-dynamic-grid-layout>=0.1.3
+      - kaleido>=0.2
 
 # For GPU acceleration, use install/environments/environment-bfs2-gpu.yml instead

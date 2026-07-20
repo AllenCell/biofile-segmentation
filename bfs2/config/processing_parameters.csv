@@ -148,6 +148,7 @@ track_workers,8,track,Worker threads for tracking
 track_output_format,csv,track,"Output format: parquet, csv, hdf5"
 track_skip_existing,False,track,Skip if tracking output exists
 track_debug,False,track,Debug mode for tracking
+track_dump_diagnostics,False,track,Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results
 track_save_visualization,True,track,Save tracking visualizations
 track_save_data,True,track,Save tracking data files
 track_save_csv,True,track,Save tracking CSV output

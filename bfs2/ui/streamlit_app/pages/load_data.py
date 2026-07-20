@@ -1937,6 +1937,63 @@ def render_single_file_mode(file_path: str, params: dict):
         st.success("Parameters saved and Load Data stage marked complete")
 
 
+def interval_min_from_metadata(meta: dict | None) -> float:
+    """Default timelapse interval (minutes/frame) from extracted metadata.
+
+    When the file metadata carries ``time_interval_ms`` (extracted by
+    :mod:`bfs2.io.metadata_extractor`), normalize it to minutes by dividing by
+    60000 (ms -> min). When it is absent, ``None``, or non-positive, fall back to
+    ``1.0`` (per-frame) so the user can type the real interval manually.
+    """
+    if not meta:
+        return 1.0
+    ms = meta.get("time_interval_ms")
+    if ms is None:
+        return 1.0
+    try:
+        ms_f = float(ms)
+    except (TypeError, ValueError):
+        return 1.0
+    if ms_f <= 0:
+        return 1.0
+    return ms_f / 60000.0
+
+
+def render_timelapse_interval_widget(meta: dict, params: dict) -> None:
+    """Render the "Timelapse interval (min/frame)" widget and persist it.
+
+    The value is ALWAYS in minutes. Its default comes from extracted metadata
+    (``time_interval_ms / 60000``) when available, else ``1.0`` (per-frame).
+    Persists to the ``frame_interval_min`` analysis param (shared with the
+    spheroid-fluidization plugin and read by the Data Viewer, F32). ``<= 0`` is
+    treated as "unset/frames".
+    """
+    current = get_param(params, "frame_interval_min", interval_min_from_metadata(meta))
+    try:
+        current = float(current)
+    except (TypeError, ValueError):
+        current = 1.0
+    if current <= 0:
+        current = 1.0
+
+    value = st.number_input(
+        "Timelapse interval (min/frame)",
+        min_value=0.0,
+        value=current,
+        step=0.5,
+        format="%.3f",
+        key="frame_interval_min_input",
+        help=(
+            "Minutes between consecutive timepoints (always in MINUTES). Auto-filled "
+            "from file metadata when available; otherwise type the real interval. "
+            "Leave at 1.0 for per-frame units. Used by the Data Viewer to plot a "
+            "Time (min) axis and report fit slopes in physical units."
+        ),
+    )
+    if float(value) != current:
+        set_param("frame_interval_min", str(float(value)))
+
+
 def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
     """Render metadata display."""
     st.markdown("#### Metadata")
@@ -1955,6 +2012,10 @@ def render_metadata_section(meta: dict, params: dict, file_path: str = ""):
         if time_interval_ms is not None and time_interval_ms > 0:
             interval_min = time_interval_ms / 60000
             st.metric("Time Interval", f"{interval_min:.1f} min")
+
+    # Timelapse interval widget (min/frame) — defaults from metadata, persists
+    # to frame_interval_min for the Data Viewer / spheroid plugin (F32).
+    render_timelapse_interval_widget(meta, params)
 
     # Auto-save anisotropy to params if not already set
     if "anisotropy_ratio" in meta:

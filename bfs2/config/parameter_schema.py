@@ -541,6 +541,11 @@ class TrackingParameters:
     # ===== Debugging =====
     debug_mode: bool = False
     verbose_logging: bool = True
+    # When True, the tracker writes a per-link `track_link_diagnostics.parquet`
+    # (the verbatim cost matrix it solved + chosen assignment) alongside the
+    # tracked masks, which the lineage-QC export prefers over its post-hoc
+    # reconstruction. Off by default; no behavior change to tracking when off.
+    track_dump_diagnostics: bool = False
 
 
 # ============================================================================
