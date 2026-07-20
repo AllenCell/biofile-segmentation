@@ -12,7 +12,41 @@ import torch  # noqa: E402
 import torch.nn as nn  # noqa: E402
 
 from bfs2.segmentation import trt_compile  # noqa: E402
-from bfs2.segmentation.trt_compile import _export_friendly_make_style, _export_onnx  # noqa: E402
+from bfs2.segmentation.trt_compile import (  # noqa: E402
+    _export_friendly_make_style,
+    _export_onnx,
+    _network_creation_flags,
+)
+
+
+class _FlagEnum:
+    """Stand-in for trt.NetworkDefinitionCreationFlag with EXPLICIT_BATCH."""
+
+    EXPLICIT_BATCH = 0
+
+
+class _TrtWithExplicitBatch:
+    NetworkDefinitionCreationFlag = _FlagEnum
+
+
+class _FlagEnumNoBatch:
+    """TensorRT 10+ enum: EXPLICIT_BATCH was removed."""
+
+
+class _TrtWithoutExplicitBatch:
+    NetworkDefinitionCreationFlag = _FlagEnumNoBatch
+
+
+@pytest.mark.unit
+def test_network_creation_flags_sets_explicit_batch_on_old_trt():
+    """On TRT <10 (EXPLICIT_BATCH present), the flag bit must be set."""
+    assert _network_creation_flags(_TrtWithExplicitBatch) == (1 << 0)
+
+
+@pytest.mark.unit
+def test_network_creation_flags_zero_on_trt10_plus():
+    """On TRT 10+ (EXPLICIT_BATCH removed), create_network takes no flags."""
+    assert _network_creation_flags(_TrtWithoutExplicitBatch) == 0
 
 
 @pytest.mark.unit
