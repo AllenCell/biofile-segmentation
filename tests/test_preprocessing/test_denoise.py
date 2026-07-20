@@ -1010,6 +1010,37 @@ def test_resolve_cp3_python_explicit_path_wins(tmp_path):
 
 
 @pytest.mark.unit
+def test_resolve_cp3_python_accepts_venv_directory(tmp_path):
+    """cp3_python pointing at a venv *directory* resolves the interpreter inside."""
+    from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
+
+    venv = _make_fake_venv(tmp_path, "cp3_env")
+    python_exe, _ = resolve_cp3_python_from_params(
+        {"cp3_env_type": "direct"},
+        cp3_python=str(venv),  # a directory, not python.exe
+    )
+    assert python_exe is not None
+    assert Path(python_exe).parent.parent == venv
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_accepts_conda_env_directory(tmp_path):
+    """cp3_python pointing at a conda env *directory* (python.exe at the root)
+    resolves the interpreter — matches what the UI 'direct' picker yields."""
+    from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
+
+    conda_env = tmp_path / ".conda" / "envs" / "cp3_3.13"
+    conda_env.mkdir(parents=True)
+    (conda_env / "python.exe").write_text("")  # conda layout: python.exe at root
+
+    python_exe, _ = resolve_cp3_python_from_params(
+        {"cp3_env_type": "direct", "cp3_env_path": str(tmp_path / "stale_venv")},
+        cp3_python=str(conda_env),
+    )
+    assert python_exe == str(conda_env / "python.exe")
+
+
+@pytest.mark.unit
 def test_resolve_cp3_python_from_env_path(tmp_path):
     """cp3_env_path resolves to venv python."""
     from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
