@@ -579,3 +579,244 @@ class TestResolveCompartmentChannelToken:
 
         _write_params_csv(tmp_path, {"nuclei_channel_index": ""})
         assert resolve_compartment_channel_token(tmp_path, "nuclei") == ""
+
+
+# ============================================================================
+# resolve_roi_detection_volume Tests
+# ============================================================================
+
+
+class TestResolveRoiDetectionVolume:
+    """Tests for resolve_roi_detection_volume (ROI channel / max-projection resolver)."""
+
+    @staticmethod
+    def _fakes(disk: dict[int, np.ndarray] | None = None):
+        """Build (load_channel_volume, discover_channel_indices) closures over a dict."""
+        disk = disk or {}
+        loads: list[int] = []
+
+        def load_channel_volume(idx: int):
+            loads.append(idx)
+            return disk.get(idx)
+
+        def discover_channel_indices():
+            return sorted(disk.keys())
+
+        return load_channel_volume, discover_channel_indices, loads
+
+    @pytest.mark.unit
+    def test_channel_in_memory_nuclei_no_disk_io(self):
+        """Requested channel == nuclei index reuses nuclei_vol without disk reads."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        nuc = np.ones((4, 8, 8), dtype=np.uint16)
+        load, discover, loads = self._fakes()
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="channel",
+            roi_source_channel_index=0,
+            brightfield_channel=0,
+            nuclei_ch_idx=0,
+            nuclei_vol=nuc,
+            cyto_ch_idx=None,
+            cyto_vol=None,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert roi_vol is nuc
+        assert suffix == "_C0"
+        assert z_extra is None
+        assert loads == []
+
+    @pytest.mark.unit
+    def test_channel_in_memory_cyto(self):
+        """Requested channel == cyto index reuses cyto_vol; z_extra is nuclei."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        nuc = np.ones((4, 8, 8), dtype=np.uint16)
+        cyto = np.full((4, 8, 8), 2, dtype=np.uint16)
+        load, discover, loads = self._fakes()
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="channel",
+            roi_source_channel_index=1,
+            brightfield_channel=0,
+            nuclei_ch_idx=0,
+            nuclei_vol=nuc,
+            cyto_ch_idx=1,
+            cyto_vol=cyto,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert roi_vol is cyto
+        assert suffix == "_C1"
+        assert z_extra == [nuc]
+        assert loads == []
+
+    @pytest.mark.unit
+    def test_channel_requires_disk_load(self):
+        """Requested channel not in memory is loaded from disk (BUG 1 fix)."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        nuc = np.ones((4, 8, 8), dtype=np.uint16)
+        membrane = np.full((4, 8, 8), 5, dtype=np.uint16)
+        load, discover, loads = self._fakes({1: membrane})
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="channel",
+            roi_source_channel_index=1,
+            brightfield_channel=0,
+            nuclei_ch_idx=0,
+            nuclei_vol=nuc,
+            cyto_ch_idx=None,
+            cyto_vol=None,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert roi_vol is membrane
+        assert suffix == "_C1"
+        assert z_extra == [nuc]
+        assert loads == [1]
+
+    @pytest.mark.unit
+    def test_channel_missing_falls_back_to_nuclei(self):
+        """Requested channel with no file falls back to nuclei with _C{nuc} suffix."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        nuc = np.ones((4, 8, 8), dtype=np.uint16)
+        load, discover, loads = self._fakes({})  # channel 1 not on disk
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="channel",
+            roi_source_channel_index=1,
+            brightfield_channel=0,
+            nuclei_ch_idx=0,
+            nuclei_vol=nuc,
+            cyto_ch_idx=None,
+            cyto_vol=None,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert roi_vol is nuc
+        assert suffix == "_C0"
+        assert z_extra is None
+        assert loads == [1]
+
+    @pytest.mark.unit
+    def test_channel_shape_mismatch_falls_back_to_nuclei(self):
+        """A loaded channel whose shape != nuclei shape is rejected -> nuclei fallback."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        nuc = np.ones((4, 8, 8), dtype=np.uint16)
+        wrong = np.ones((4, 8, 16), dtype=np.uint16)
+        load, discover, _ = self._fakes({1: wrong})
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="channel",
+            roi_source_channel_index=1,
+            brightfield_channel=0,
+            nuclei_ch_idx=0,
+            nuclei_vol=nuc,
+            cyto_ch_idx=None,
+            cyto_vol=None,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert roi_vol is nuc
+        assert suffix == "_C0"
+
+    @pytest.mark.unit
+    def test_max_projection_excludes_brightfield(self):
+        """Max projection maxes over FL channels and excludes the brightfield channel."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        # C0 = brightfield (bright, should be excluded), C1 nuclei, C2 membrane.
+        bf = np.full((2, 4, 4), 100, dtype=np.uint16)
+        nuc = np.full((2, 4, 4), 3, dtype=np.uint16)
+        mem = np.full((2, 4, 4), 7, dtype=np.uint16)
+        load, discover, loads = self._fakes({0: bf, 1: nuc, 2: mem})
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="max",
+            roi_source_channel_index=1,
+            brightfield_channel=0,
+            nuclei_ch_idx=1,
+            nuclei_vol=nuc,
+            cyto_ch_idx=None,
+            cyto_vol=None,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        # max(nuc=3, mem=7) == 7 everywhere; brightfield (100) excluded.
+        assert np.all(roi_vol == 7)
+        assert suffix == "_Cmax"
+        assert z_extra is None
+        # nuclei was in memory (idx 1), so only the membrane channel is read from disk.
+        assert loads == [2]
+
+    @pytest.mark.unit
+    def test_max_projection_single_fl_channel(self):
+        """Max projection over a single FL channel equals that channel."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        bf = np.full((2, 4, 4), 100, dtype=np.uint16)
+        nuc = np.full((2, 4, 4), 9, dtype=np.uint16)
+        load, discover, _ = self._fakes({0: bf, 1: nuc})
+        roi_vol, suffix, _z = resolve_roi_detection_volume(
+            roi_source="max",
+            roi_source_channel_index=1,
+            brightfield_channel=0,
+            nuclei_ch_idx=1,
+            nuclei_vol=nuc,
+            cyto_ch_idx=None,
+            cyto_vol=None,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert np.all(roi_vol == 9)
+        assert suffix == "_Cmax"
+
+    @pytest.mark.unit
+    def test_max_projection_includes_in_memory_compartments(self):
+        """In-memory nuclei/cyto join the projection even when not discoverable.
+
+        A cyto override living outside the sibling folder won't appear in
+        discover_channel_indices(); it must still contribute to the projection.
+        """
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        nuc = np.full((2, 4, 4), 3, dtype=np.uint16)
+        cyto = np.full((2, 4, 4), 7, dtype=np.uint16)
+        load, discover, loads = self._fakes({})  # nothing discoverable on disk
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="max",
+            roi_source_channel_index=1,
+            brightfield_channel=0,
+            nuclei_ch_idx=1,
+            nuclei_vol=nuc,
+            cyto_ch_idx=2,
+            cyto_vol=cyto,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert np.all(roi_vol == 7)  # max(nuc=3, cyto=7)
+        assert suffix == "_Cmax"
+        assert z_extra is None
+        assert loads == []  # both compartments served from memory, no disk reads
+
+    @pytest.mark.unit
+    def test_max_projection_no_fl_channels_falls_back(self):
+        """Max projection with only the brightfield channel present falls back to nuclei."""
+        from bfs2.segmentation.channel_utils import resolve_roi_detection_volume
+
+        nuc = np.full((2, 4, 4), 3, dtype=np.uint16)
+        # Only channel 0 (brightfield) discoverable; it is excluded, leaving nothing.
+        load, discover, _ = self._fakes({0: np.full((2, 4, 4), 100, dtype=np.uint16)})
+        roi_vol, suffix, z_extra = resolve_roi_detection_volume(
+            roi_source="max",
+            roi_source_channel_index=0,
+            brightfield_channel=0,
+            nuclei_ch_idx=0,
+            nuclei_vol=nuc,
+            cyto_ch_idx=None,
+            cyto_vol=None,
+            load_channel_volume=load,
+            discover_channel_indices=discover,
+        )
+        assert roi_vol is nuc
+        assert suffix == "_C0"
+        assert z_extra is None

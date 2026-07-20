@@ -8,6 +8,7 @@ Original source: lines 724-788
 """
 
 import logging
+import re
 from pathlib import Path
 
 import numpy as np
@@ -211,6 +212,147 @@ def extract_roi_source_volume(
                 return volume.max(axis=1)
 
     raise ValueError(f"Unsupported volume ndim={volume.ndim}")
+
+
+def sibling_channel_index(stem: str, base_prefix: str, timepoint_token: str) -> int | None:
+    """Parse the channel index from a sibling per-channel TIFF's stem.
+
+    A sibling belongs to the same scene and timepoint as the reference file when
+    its stem is exactly ``{base_prefix}_C<n>{timepoint_token}`` — e.g. base
+    ``"fused.ome_S0"`` + token ``"_T0006"`` matches ``"fused.ome_S0_C1_T0006"``
+    but not another scene's ``"fused.ome_S1_C1_T0006"`` nor another timepoint's
+    ``"fused.ome_S0_C1_T0007"``. Anchoring on ``base_prefix`` keeps a flat,
+    multi-scene parent folder from cross-contaminating channels. Returns None
+    when the stem doesn't match.
+    """
+    m = re.match(rf"{re.escape(base_prefix)}_C(\d+){re.escape(timepoint_token)}$", stem)
+    return int(m.group(1)) if m else None
+
+
+def resolve_roi_detection_volume(
+    *,
+    roi_source: str,
+    roi_source_channel_index: int,
+    brightfield_channel: int,
+    nuclei_ch_idx: int,
+    nuclei_vol: np.ndarray,
+    cyto_ch_idx: int | None,
+    cyto_vol: np.ndarray | None,
+    load_channel_volume,
+    discover_channel_indices,
+) -> tuple[np.ndarray, str, list[np.ndarray] | None]:
+    """Materialize the 3D volume ROI detection should actually run on.
+
+    The segmentation pipeline loads nuclei/cyto as already-3D single-channel
+    arrays, so neither an arbitrary requested channel nor a max projection can be
+    honored by slicing an in-memory volume. This resolver reuses the in-memory
+    nuclei/cyto volumes when the requested channel matches one of them, otherwise
+    loads the requested sibling channel(s) from disk via the injected callables.
+
+    Parameters
+    ----------
+    roi_source : str
+        ``"channel"`` (single channel) or ``"max"`` (max projection over the
+        fluorescent channels, excluding ``brightfield_channel``).
+    roi_source_channel_index : int
+        Requested channel index when ``roi_source == "channel"``.
+    brightfield_channel : int
+        Channel excluded from the max projection.
+    nuclei_ch_idx : int
+        Channel index of the loaded ``nuclei_vol``.
+    nuclei_vol : np.ndarray
+        Loaded (already downsampled) 3D nuclei volume.
+    cyto_ch_idx : int or None
+        Channel index of the loaded ``cyto_vol`` (None if cyto not loaded).
+    cyto_vol : np.ndarray or None
+        Loaded (already downsampled) 3D cyto volume, or None.
+    load_channel_volume : Callable[[int], np.ndarray | None]
+        Loads a sibling channel's (downsampled) 3D volume from disk, or returns
+        None when the channel's file cannot be found.
+    discover_channel_indices : Callable[[], list[int]]
+        Returns the channel indices whose sibling files exist for this timepoint.
+
+    Returns
+    -------
+    tuple[np.ndarray, str, list[np.ndarray] | None]
+        ``(roi_vol, channel_suffix, z_extra_vols)`` where ``roi_vol`` is the 3D
+        detection volume, ``channel_suffix`` is the filename suffix reflecting the
+        rendered channel (e.g. ``"_C1"`` or ``"_Cmax"``), and ``z_extra_vols`` are
+        additional volumes used to extend the ROI along Z (None for max).
+    """
+
+    def _in_memory(idx: int) -> np.ndarray | None:
+        if idx == nuclei_ch_idx:
+            return nuclei_vol
+        if cyto_ch_idx is not None and idx == cyto_ch_idx:
+            return cyto_vol
+        return None
+
+    def _nuclei_fallback(reason: str) -> tuple[np.ndarray, str, list[np.ndarray] | None]:
+        logger.warning(
+            f"ROI detection: {reason} Falling back to nuclei volume (C{nuclei_ch_idx}); "
+            f"roi_viz and ROI bounds will reflect C{nuclei_ch_idx}. "
+            f"Fix: pick an ROI channel that was written for this timepoint, or run a "
+            f"segmentation that loads the channel you want."
+        )
+        z_extra = [cyto_vol] if cyto_vol is not None else None
+        return nuclei_vol, f"_C{nuclei_ch_idx}", z_extra
+
+    if roi_source == "max":
+        # Union discovered sibling channels with the already-loaded compartments,
+        # so a nuclei/cyto override living outside the sibling folder still
+        # contributes to the projection. Brightfield is always excluded.
+        candidates = set(discover_channel_indices())
+        candidates.add(nuclei_ch_idx)
+        if cyto_ch_idx is not None:
+            candidates.add(cyto_ch_idx)
+        fl_indices = sorted(c for c in candidates if c != brightfield_channel)
+        roi_vol: np.ndarray | None = None
+        n_used = 0
+        for c in fl_indices:
+            vol = _in_memory(c)
+            if vol is None:
+                vol = load_channel_volume(c)
+            if vol is None:
+                logger.warning(f"ROI max projection: channel C{c} file not found; skipping.")
+                continue
+            if vol.shape != nuclei_vol.shape:
+                logger.warning(
+                    f"ROI max projection: channel C{c} shape {vol.shape} != nuclei shape {nuclei_vol.shape}; skipping."
+                )
+                continue
+            # Fold with np.maximum so only one accumulator volume is resident,
+            # rather than stacking every fluorescent channel at once.
+            roi_vol = vol if roi_vol is None else np.maximum(roi_vol, vol)
+            n_used += 1
+        if roi_vol is None:
+            return _nuclei_fallback("no fluorescent channel volumes were available for max projection.")
+        logger.info(
+            f"ROI detection using max projection over {n_used} fluorescent channel(s) "
+            f"(excluded brightfield C{brightfield_channel})"
+        )
+        return roi_vol, "_Cmax", None
+
+    # roi_source == "channel" (or any non-max source): resolve a single channel.
+    idx = int(roi_source_channel_index)
+    vol = _in_memory(idx)
+    if vol is not None:
+        if idx == nuclei_ch_idx:
+            z_extra = [cyto_vol] if cyto_vol is not None else None
+            logger.info(f"ROI detection using nuclei channel (C{idx})")
+        else:
+            z_extra = [nuclei_vol]
+            logger.info(f"ROI detection using cytoplasm channel (C{idx})")
+        return vol, f"_C{idx}", z_extra
+
+    vol = load_channel_volume(idx)
+    if vol is None:
+        return _nuclei_fallback(f"ROI Detection Channel C{idx} was not loaded and its file was not found.")
+    if vol.shape != nuclei_vol.shape:
+        return _nuclei_fallback(f"ROI Detection Channel C{idx} shape {vol.shape} != nuclei shape {nuclei_vol.shape}.")
+    z_extra = [nuclei_vol] if cyto_vol is None else [nuclei_vol, cyto_vol]
+    logger.info(f"ROI detection using loaded channel (C{idx}) from disk")
+    return vol, f"_C{idx}", z_extra
 
 
 def extract_visualization_volume(

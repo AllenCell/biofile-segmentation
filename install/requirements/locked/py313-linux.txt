@@ -654,7 +654,7 @@ ptyprocess==0.7.0
     # via pexpect
 pure-eval==0.2.3
     # via stack-data
-pyarrow==24.0.0
+pyarrow==25.0.0
     # via
     #   bfs2 (pyproject.toml)
     #   streamlit
@@ -817,7 +817,7 @@ segment-anything==1.0
     # via cellpose
 semver==3.0.4
     # via bioio
-setuptools==83.0.0
+setuptools==81.0.0
     # via
     #   dash
     #   torch
@@ -967,7 +967,7 @@ wcwidth==0.8.2
     # via prompt-toolkit
 webencodings==0.5.1
     # via tinycss2
-websockets==16.0
+websockets==16.1
     # via streamlit
 werkzeug==3.1.8
     # via
@@ -978,7 +978,7 @@ wrapt==2.2.2
     #   aiobotocore
     #   deprecated
     #   napari
-xarray==2026.4.0
+xarray==2026.7.0
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-base

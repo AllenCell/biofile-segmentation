@@ -43,8 +43,9 @@ from bfs2.utils.timer import performance_timer
 from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 from .channel_utils import (
     create_composite_image,
-    extract_roi_source_volume,
+    resolve_roi_detection_volume,
     select_segmentation_input_path,
+    sibling_channel_index,
 )
 from .percentile_stretch import compute_background_noise_floor, preprocess_flow_volume, preprocess_stitched_volume
 from .postprocessing import filter_single_slice_objects, fix_plane_disconnected_fragments
@@ -941,6 +942,36 @@ def resize_volume(volume: np.ndarray, factor: int) -> np.ndarray:
 
     logger.info(f"Downsampled volume by {factor}x: {volume.shape} -> {resized.shape} ({resized.nbytes / 1e6:.1f}MB)")
     return resized
+
+
+def _load_volume_3d(path: str | Path) -> np.ndarray:
+    """Load a single-channel image file as a 3D (Z, Y, X) numpy volume.
+
+    Tries BioImage first, falls back to tifffile for plain TIFFs, squeezes
+    singleton T/C dims, and promotes 2D (Y, X) to (1, Y, X). Used for the
+    nuclei/cyto channels and for ROI sibling-channel loads.
+    """
+    try:
+        volume = BioImage(str(path)).data
+    except Exception as bio_error:
+        logger.info(f"BioImage failed, trying tifffile: {bio_error}")
+        import tifffile
+
+        volume = tifffile.imread(str(path))
+
+    volume = np.squeeze(volume)
+
+    if volume.ndim == 2:  # pragma: no cover — requires real 2D TIFF I/O
+        volume = volume[np.newaxis, :, :]
+        logger.info(f"2D image detected, promoted to 3D: {volume.shape}")
+    elif volume.ndim != 3:
+        raise ValueError(
+            f"Expected 2D (Y,X) or 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
+            f"got shape {volume.shape} (ndim={volume.ndim}) from '{path}'. "
+            "Fix: provide a single-scene/single-channel stack."
+        )
+
+    return volume
 
 
 def upsample_masks(masks: np.ndarray, target_shape: tuple, factor: int) -> np.ndarray:
@@ -2623,33 +2654,7 @@ def run_segmentation(
 
     with performance_timer("load_nuclei_volume", scene=_perf_scene, timepoint=_perf_tp):
         try:
-            # Try BioImage first
-            try:
-                bio_nuclei = BioImage(str(nuclei_input_path))
-                nuclei_vol = bio_nuclei.data
-            except Exception as bio_error:
-                # Fallback to tifffile for plain TIFF files
-                logger.info(f"BioImage failed, trying tifffile: {bio_error}")
-                import tifffile
-
-                nuclei_vol = tifffile.imread(str(nuclei_input_path))
-
-            # Squeeze out singleton dimensions (T, C) to get 3D (Z, Y, X)
-            nuclei_vol = np.squeeze(nuclei_vol)
-
-            if nuclei_vol.ndim == 2:  # pragma: no cover — requires real 2D TIFF I/O
-                # 2D image: promote to (1, Y, X) so downstream code sees a 3D array
-                nuclei_vol = nuclei_vol[np.newaxis, :, :]
-                logger.info(f"2D image detected, promoted to 3D: {nuclei_vol.shape}")
-            elif nuclei_vol.ndim != 3:
-                raise ValueError(
-                    f"Expected 2D (Y,X) or 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
-                    f"got shape {nuclei_vol.shape} (ndim={nuclei_vol.ndim}) "
-                    f"from '{nuclei_input_path}'. "
-                    "Fix: provide a single-scene/single-channel stack or set nuclei_input_override "
-                    "to point to a 2D (Y,X) or 3D (Z,Y,X) TIFF."
-                )
-
+            nuclei_vol = _load_volume_3d(nuclei_input_path)
             logger.info(f"Loaded nuclei volume: {nuclei_vol.shape} (Z, Y, X)")
         except Exception as e:
             logger.error(f"Failed to load nuclei volume: {e}")
@@ -2676,33 +2681,7 @@ def run_segmentation(
 
         with performance_timer("load_cyto_volume", scene=_perf_scene, timepoint=_perf_tp):
             try:
-                # Try BioImage first
-                try:
-                    bio_cyto = BioImage(str(cyto_input_path))
-                    cyto_vol = bio_cyto.data
-                except Exception as bio_error:
-                    # Fallback to tifffile for plain TIFF files
-                    logger.info(f"BioImage failed, trying tifffile: {bio_error}")
-                    import tifffile
-
-                    cyto_vol = tifffile.imread(str(cyto_input_path))
-
-                # Squeeze out singleton dimensions
-                cyto_vol = np.squeeze(cyto_vol)
-
-                if cyto_vol.ndim == 2:  # pragma: no cover — requires real 2D TIFF I/O
-                    # 2D image: promote to (1, Y, X) so downstream code sees a 3D array
-                    cyto_vol = cyto_vol[np.newaxis, :, :]
-                    logger.info(f"2D cytoplasm image detected, promoted to 3D: {cyto_vol.shape}")
-                elif cyto_vol.ndim != 3:
-                    raise ValueError(
-                        f"Expected 2D (Y,X) or 3D (Z,Y,X) volume after squeezing singleton T/C dims, "
-                        f"got shape {cyto_vol.shape} (ndim={cyto_vol.ndim}) "
-                        f"from '{cyto_input_path}'. "
-                        "Fix: provide a single-scene/single-channel stack or set cyto_input_override "
-                        "to point to a 2D (Y,X) or 3D (Z,Y,X) TIFF."
-                    )
-
+                cyto_vol = _load_volume_3d(cyto_input_path)
                 logger.info(f"Loaded cytoplasm volume: {cyto_vol.shape} (Z, Y, X)")
             except Exception as e:
                 logger.error(f"Failed to load cytoplasm volume: {e}")
@@ -2905,42 +2884,63 @@ def run_segmentation(
 
                 _nuc_ch_idx = _channel_from_path(nuclei_override_path, nuclei_channel)
                 _cyto_ch_idx = _channel_from_path(cyto_override_path, cyto_channel) if cyto_vol is not None else None
-                if _roi_source == "channel" and _cyto_ch_idx is not None and _roi_ch_idx == _cyto_ch_idx:
-                    _roi_primary_vol = cyto_vol
-                    z_extra_vols = [nuclei_vol]
-                    logger.info(f"ROI detection using cytoplasm channel (C{_cyto_ch_idx})")
-                elif _roi_source == "channel" and _roi_ch_idx == _nuc_ch_idx:
-                    _roi_primary_vol = nuclei_vol
-                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
-                    logger.info(f"ROI detection using nuclei channel (C{_nuc_ch_idx})")
-                elif _roi_source == "channel":
-                    # ROI channel matches neither loaded volume. Likely the
-                    # user picked a channel that wasn't included in the
-                    # segmentation request. Fall back to nuclei but surface
-                    # the mismatch loudly so roi_viz isn't silently wrong.
-                    _roi_primary_vol = nuclei_vol
-                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
-                    _cyto_repr = f"C{_cyto_ch_idx}" if _cyto_ch_idx is not None else "<not loaded>"
-                    logger.warning(
-                        f"ROI Detection Channel C{_roi_ch_idx} matches neither the loaded "
-                        f"nuclei channel (C{_nuc_ch_idx}) nor cyto channel ({_cyto_repr}). "
-                        f"Falling back to nuclei volume; roi_viz and ROI bounds will reflect "
-                        f"C{_nuc_ch_idx}, not C{_roi_ch_idx}. "
-                        f"Fix: pick an ROI channel that matches the nuclei or cell channel "
-                        f"you configured for this segmentation run."
-                    )
-                else:
-                    # Non-"channel" source (e.g. "max" projection). The
-                    # downstream extract_roi_source_volume call handles the
-                    # source-specific logic; seed with nuclei_vol as the base.
-                    _roi_primary_vol = nuclei_vol
-                    z_extra_vols = [cyto_vol] if cyto_vol is not None else None
 
-                roi_vol = extract_roi_source_volume(
-                    _roi_primary_vol,
+                # Resolve the volume ROI detection actually runs on. The nuclei
+                # and cyto volumes are already loaded, but the user may pick a
+                # channel that wasn't loaded (BUG 1) or a max projection over the
+                # fluorescent channels (BUG 2). Both require reading the sibling
+                # per-channel TIFFs written for this timepoint. Sibling files live
+                # next to the nuclei override and carry _C<n>[_T<n>] tokens; we
+                # match the nuclei override's timepoint so multi-timepoint folders
+                # don't cross-contaminate.
+                _roi_parent = nuclei_override_path.parent if nuclei_override_path else None
+                _ref_stem = nuclei_override_path.stem if nuclei_override_path else ""
+                _tp_match = re.search(r"(_T\d+)$", _ref_stem)
+                _tp_token = _tp_match.group(1) if _tp_match else ""
+                # Base prefix = the nuclei stem with its trailing _C<n>[_T<n>]
+                # stripped (e.g. "fused.ome_S0"). Sibling matching anchors on this
+                # so a flat, multi-scene parent folder can't cross-contaminate
+                # channels between scenes at the same timepoint.
+                _ref_base = re.sub(r"_C\d+(?:_T\d+)?$", "", _ref_stem)
+
+                def _discover_channels() -> list[int]:
+                    if _roi_parent is None or not _roi_parent.is_dir():
+                        base = {_nuc_ch_idx}
+                        if _cyto_ch_idx is not None:
+                            base.add(_cyto_ch_idx)
+                        return sorted(base)
+                    found: set[int] = set()
+                    for f in _roi_parent.iterdir():
+                        if f.suffix.lower() not in (".tif", ".tiff"):
+                            continue
+                        c = sibling_channel_index(f.stem, _ref_base, _tp_token)
+                        if c is not None:
+                            found.add(c)
+                    return sorted(found)
+
+                def _load_roi_sibling(idx: int) -> np.ndarray | None:
+                    if _roi_parent is None or not _roi_parent.is_dir():
+                        return None
+                    for f in _roi_parent.iterdir():
+                        if f.suffix.lower() not in (".tif", ".tiff"):
+                            continue
+                        if sibling_channel_index(f.stem, _ref_base, _tp_token) == idx:
+                            vol = _load_volume_3d(f)
+                            if downsample > 1:
+                                vol = resize_volume(vol, downsample)
+                            return vol
+                    return None
+
+                roi_vol, _roi_channel_suffix, z_extra_vols = resolve_roi_detection_volume(
                     roi_source=_roi_source,
                     roi_source_channel_index=_roi_ch_idx,
                     brightfield_channel=int(params.get("seg_brightfield_channel", "0")),
+                    nuclei_ch_idx=_nuc_ch_idx,
+                    nuclei_vol=nuclei_vol,
+                    cyto_ch_idx=_cyto_ch_idx,
+                    cyto_vol=cyto_vol,
+                    load_channel_volume=_load_roi_sibling,
+                    discover_channel_indices=_discover_channels,
                 )
                 logger.info(f"ROI detection with padding (z,y,x)={roi_padding}")
                 if multi_roi_enable:
@@ -3011,11 +3011,11 @@ def run_segmentation(
                             base_name = P(raw_path).stem
                             timepoint_suffix = ""
 
-                        # Use the ROI detection channel index (not nuclei's) so the
-                        # filename reflects the channel that was actually rendered
-                        # in the visualization. _roi_ch_idx is set above during
-                        # ROI source selection.
-                        channel_suffix = f"_C{_roi_ch_idx}"
+                        # Use the suffix returned by resolve_roi_detection_volume so
+                        # the filename reflects the channel actually rendered — a
+                        # concrete "_C<n>" for a single channel, or "_Cmax" for a
+                        # fluorescent max projection.
+                        channel_suffix = _roi_channel_suffix
 
                         # Check if raw_path (input folder) has scene suffix - if so, ensure base_name includes it
                         scene_match = re.search(r"_[Ss](\d+)$", scene_folder_name)
@@ -3051,14 +3051,15 @@ def run_segmentation(
                             viz_percentile_low = float(params.get("seg_flow_percentile_low", "1.0"))
                             viz_percentile_high = float(params.get("seg_flow_percentile_high", "90.0"))
 
-                        # Extract ROI subvolume from the SAME channel that was used
+                        # Extract ROI subvolume from the SAME volume that was used
                         # for ROI detection, so the visualization overlay reflects
-                        # what the detector actually saw.
-                        roi_subvol = _roi_primary_vol[z_min:z_max, y_min:y_max, x_min:x_max]
+                        # what the detector actually saw (the loaded channel or the
+                        # fluorescent max projection).
+                        roi_subvol = roi_vol[z_min:z_max, y_min:y_max, x_min:x_max]
 
-                        logger.info(f"Generating ROI visualization (C{_roi_ch_idx})...")
+                        logger.info(f"Generating ROI visualization ({channel_suffix.lstrip('_')})...")
                         visualize_roi(
-                            volume=_roi_primary_vol,
+                            volume=roi_vol,
                             roi=roi,
                             base_name=base_name,
                             output_dir=output_dir,

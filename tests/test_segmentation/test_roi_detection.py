@@ -434,29 +434,33 @@ def test_orchestrator_roi_viz_uses_detection_channel():
     """Regression guard for the ROI visualization channel mismatch bug.
 
     The orchestrator previously hardcoded `nuclei_vol` and the nuclei channel
-    suffix (`_C1_`) for the ROI visualization PNG, even when ROI detection was
-    configured to use a different channel. Verify the source now:
-      (a) passes `_roi_primary_vol` to `visualize_roi` and `roi_subvol`
-      (b) builds the channel suffix from `_roi_ch_idx`
+    suffix for the ROI visualization PNG, even when ROI detection was configured
+    to use a different channel. The detection volume is now resolved once
+    (`roi_vol`, possibly a loaded sibling channel or a fluorescent max
+    projection) and fed to both the detector and `visualize_roi`. Verify the
+    source now:
+      (a) passes `roi_vol` to `visualize_roi` and `roi_subvol`
+      (b) builds the channel suffix from the resolver's returned suffix
     """
     from pathlib import Path
 
     src = (Path(__file__).resolve().parents[2] / "bfs2" / "segmentation" / "orchestrator.py").read_text()
 
-    # The fix: viz volume and subvolume must come from _roi_primary_vol
-    assert "volume=_roi_primary_vol" in src, "visualize_roi(volume=...) must use _roi_primary_vol, not nuclei_vol"
-    assert "_roi_primary_vol[z_min:z_max" in src, "roi_subvol must be sliced from _roi_primary_vol, not nuclei_vol"
+    # The fix: viz volume and subvolume must come from the resolved detection volume
+    assert "volume=roi_vol" in src, "visualize_roi(volume=...) must use roi_vol, not nuclei_vol"
+    assert "roi_vol[z_min:z_max" in src, "roi_subvol must be sliced from roi_vol, not nuclei_vol"
 
-    # The fix: channel suffix derived from detection channel index
-    assert 'channel_suffix = f"_C{_roi_ch_idx}"' in src, (
-        "channel_suffix must be derived from _roi_ch_idx (the ROI detection "
-        "channel), not parsed from the nuclei filename"
+    # The fix: channel suffix comes from resolve_roi_detection_volume (yields a
+    # concrete _C<n> for a channel, or _Cmax for a max projection), not a
+    # hardcoded parse of the nuclei filename.
+    assert "channel_suffix = _roi_channel_suffix" in src, (
+        "channel_suffix must be the suffix returned by resolve_roi_detection_volume"
     )
 
-    # The fix: the log message should include the detection channel so ops can
+    # The fix: the log message should include the rendered channel so ops can
     # audit which channel was actually rendered from the log alone.
-    assert 'f"Generating ROI visualization (C{_roi_ch_idx})' in src, (
-        "ROI viz log message must include the detection channel index"
+    assert "Generating ROI visualization ({channel_suffix.lstrip('_')})" in src, (
+        "ROI viz log message must include the rendered channel suffix"
     )
 
 
@@ -713,7 +717,9 @@ def test_roi_detection_has_no_module_global_mask():
     must be gone (S4): the 2D ROI mask is now returned explicitly."""
     from bfs2.segmentation import roi_detection
 
-    assert not hasattr(roi_detection, "get_last_roi_mask"), "get_last_roi_mask must be removed (use return_mask instead)"
+    assert not hasattr(roi_detection, "get_last_roi_mask"), (
+        "get_last_roi_mask must be removed (use return_mask instead)"
+    )
     assert not hasattr(roi_detection, "_last_roi_mask_2d"), "module-global ROI mask must be removed"
 
 
@@ -781,3 +787,54 @@ def test_detect_roi_gpu_return_mask_falls_back_to_none_mask_without_cupy():
     roi, mask = result
     assert roi == expected_roi
     assert mask is None
+
+
+# ---------------------------------------------------------------------------
+# Sibling per-channel discovery for the ROI detection source volume
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_sibling_channel_index_matches_scene_and_timepoint():
+    """Channel token is parsed only when base prefix and timepoint both match."""
+    from bfs2.segmentation.channel_utils import sibling_channel_index
+
+    base, tp = "fused.ome_S0", "_T0006"
+    # Same scene + timepoint: resolves.
+    assert sibling_channel_index("fused.ome_S0_C1_T0006", base, tp) == 1
+    assert sibling_channel_index("fused.ome_S0_C0_T0006", base, tp) == 0
+    # A different timepoint must not match.
+    assert sibling_channel_index("fused.ome_S0_C1_T0007", base, tp) is None
+    # A different scene at the same timepoint must not match (cross-scene guard).
+    assert sibling_channel_index("fused.ome_S1_C1_T0006", base, tp) is None
+    # A mask output (no _C token) must not match.
+    assert sibling_channel_index("fused.ome_S0_C1_T0006_cp_masks", base, tp) is None
+    # Metadata-style token like _C2-1_ must not misparse.
+    assert sibling_channel_index("fused.ome_S0_C2-1_T0006", base, tp) is None
+
+
+@pytest.mark.unit
+def test_sibling_channel_index_no_timepoint_token():
+    """With an empty timepoint token, a stem ending in _C<n> resolves."""
+    from bfs2.segmentation.channel_utils import sibling_channel_index
+
+    assert sibling_channel_index("fused.ome_S0_C2", "fused.ome_S0", "") == 2
+    assert sibling_channel_index("fused.ome_S0_C2_T0001", "fused.ome_S0", "") is None
+
+
+@pytest.mark.unit
+def test_load_volume_3d_reads_tiff(tmp_path):
+    """_load_volume_3d loads a plain TIFF and squeezes to 3D (Z, Y, X)."""
+    pytest.importorskip("tifffile")
+    pytest.importorskip("bioio")
+    import tifffile
+
+    from bfs2.segmentation.orchestrator import _load_volume_3d
+
+    vol = np.arange(2 * 4 * 4, dtype=np.uint16).reshape(2, 4, 4)
+    path = tmp_path / "sample_S0_C1_T0001.tif"
+    tifffile.imwrite(str(path), vol)
+
+    loaded = _load_volume_3d(path)
+    assert loaded.shape == (2, 4, 4)
+    assert np.array_equal(loaded, vol)
