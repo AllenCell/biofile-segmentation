@@ -55,6 +55,8 @@ class LFRunReport:
     stacks_seen_per_epoch: int
     train_losses: list[float] = field(default_factory=list)
     test_losses: list[float] = field(default_factory=list)
+    n_rejected_cnr: int = 0  # crops dropped by the low-CNR gate (0 when the gate is off)
+    cnr_gate_csv: str | None = None  # per-crop CNR report path (when the gate ran)
 
 
 def _loss_table(train_losses: list[float], test_losses: list[float]) -> list[str]:
@@ -94,6 +96,13 @@ def render_run_report_md(report: LFRunReport) -> str:
     ]
     for s in r.stacks:
         lines.append(f"| {s.stem} | {s.n_z_slices} | {s.n_tiles} | {s.n_oversample_tiles} |")
+    if r.n_rejected_cnr or r.cnr_gate_csv:
+        lines += [
+            "",
+            "### Low-CNR crop gate",
+            f"- Crops rejected (attenuated high-z): {r.n_rejected_cnr}",
+            f"- Per-crop report: {r.cnr_gate_csv or 'n/a'}",
+        ]
     lines += [
         "",
         "## Oversampling",

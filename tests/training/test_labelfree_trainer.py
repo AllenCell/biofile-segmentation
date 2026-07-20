@@ -220,6 +220,68 @@ def test_prepare_lf_staging_writes_training_set_csv(tmp_path):
     assert "fov" in staging.training_set_csv.read_text()
 
 
+def _stage_two_pairs(tmp_path):
+    """Two suffix-mode (input, target) pairs (fov0, fov1) plus a base request builder."""
+    data = tmp_path / "data"
+    data.mkdir()
+    for i in range(2):
+        _write_volume(data / f"fov{i}_input.tif")
+        _write_volume(data / f"fov{i}_target.tif")
+    return data
+
+
+@pytest.mark.unit
+def test_prepare_lf_staging_cnr_gate_drops_rejected_and_writes_report(tmp_path, monkeypatch):
+    """The CNR gate removes rejected crops from the split and always writes crop_cnr_gate.csv."""
+    from bfs2.training.labelfree_cnr_gate import CNRGateResult
+
+    data = _stage_two_pairs(tmp_path)
+
+    def fake_gate(pairs, request):
+        kept = [p for p in pairs if not p.stem.endswith("1")]
+        rejected = [p for p in pairs if p.stem.endswith("1")]
+        return CNRGateResult(kept=kept, rejected=rejected, rows=[], n_unevaluable=0)
+
+    monkeypatch.setattr("bfs2.training.labelfree_cnr_gate.apply_cnr_gate", fake_gate)
+
+    request = LabelFreeTrainingRequest(
+        dataset_dirs=[data],
+        base_ckpt=tmp_path / "acm_v2.ckpt",
+        output_dir=tmp_path / "proj",
+        cnr_gate=True,
+    )
+    out_root = tmp_path / "out"
+    staging = prepare_lf_staging(request, out_root)
+
+    assert staging.n_rejected_cnr == 1
+    assert staging.crop_cnr_gate_csv == out_root / "crop_cnr_gate.csv"
+    assert staging.crop_cnr_gate_csv.exists()
+    kept_stems = {p.stem for p in staging.train_pairs + staging.test_pairs}
+    assert kept_stems == {"fov0"}
+
+
+@pytest.mark.unit
+def test_prepare_lf_staging_cnr_gate_rejecting_all_raises(tmp_path, monkeypatch):
+    """A gate that rejects every crop fails with an actionable error instead of an empty loader."""
+    from bfs2.training.labelfree_cnr_gate import CNRGateResult
+
+    data = _stage_two_pairs(tmp_path)
+
+    monkeypatch.setattr(
+        "bfs2.training.labelfree_cnr_gate.apply_cnr_gate",
+        lambda pairs, request: CNRGateResult(kept=[], rejected=list(pairs), rows=[], n_unevaluable=0),
+    )
+
+    request = LabelFreeTrainingRequest(
+        dataset_dirs=[data],
+        base_ckpt=tmp_path / "acm_v2.ckpt",
+        output_dir=tmp_path / "proj",
+        cnr_gate=True,
+    )
+    with pytest.raises(ValueError, match="rejected all"):
+        prepare_lf_staging(request, tmp_path / "out")
+
+
 @pytest.mark.unit
 def test_chunk_coords_splits_into_consecutive_batches():
     """Coords are chunked into consecutive batches, last possibly short."""

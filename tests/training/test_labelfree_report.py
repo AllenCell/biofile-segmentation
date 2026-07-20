@@ -114,6 +114,25 @@ def test_render_run_report_md_loss_table_rows():
 
 
 @pytest.mark.unit
+def test_render_run_report_md_omits_cnr_gate_when_off():
+    """With no CNR-gate rejections the report omits the gate section (backward compatible)."""
+    md = render_run_report_md(_make_report())
+    assert "Low-CNR crop gate" not in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_reports_cnr_gate_when_active():
+    """When the CNR gate ran, the report records rejected count and the per-crop CSV path."""
+    report = _make_report()
+    report.n_rejected_cnr = 3
+    report.cnr_gate_csv = "out/crop_cnr_gate.csv"
+    md = render_run_report_md(report)
+    assert "### Low-CNR crop gate" in md
+    assert "Crops rejected (attenuated high-z): 3" in md
+    assert "out/crop_cnr_gate.csv" in md
+
+
+@pytest.mark.unit
 def test_write_run_report_creates_both_files(tmp_path):
     """Test that write_run_report writes training_report.md and .json."""
     md_path, json_path = write_run_report(_make_report(), tmp_path)
