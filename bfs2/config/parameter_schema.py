@@ -111,6 +111,19 @@ class DenoiseParameters:
     # where one GPU stays idle).
     denoise_force_device_sharding: bool = True
 
+    # Subprocess watchdog. A denoise subprocess is killed only after this many
+    # seconds of zero new completed timepoints (a genuine hang) — never just
+    # because a large 3D volume is slow to evaluate. `denoise_max_runtime_s` is
+    # an optional absolute wall-clock ceiling (0 = disabled).
+    denoise_stall_timeout_s: float = 1800.0
+    denoise_max_runtime_s: float = 0.0
+
+    # Allow more than one model slot per GPU during 3D eval. Off by default:
+    # 3D inference on large volumes is compute-bound, so extra slots add no
+    # throughput while multiplying VRAM and host-RAM. Enable only when 3D
+    # volumes are small enough to leave the GPU under-utilized.
+    denoise_multislot_3d: bool = False
+
     # Inference perf knobs (validate per-dataset before flipping defaults).
     # cudnn.benchmark=True pays a one-time ~50s autotune on Blackwell first
     # inference but each subsequent call is materially faster.
@@ -913,6 +926,16 @@ class BFS2Configuration:
             messages.append(
                 f"ERROR: denoise.denoise_max_inflight={self.denoise.denoise_max_inflight!r} is invalid. "
                 "Set it to an integer >= 0 (0 = auto: gpu_slots + 2)."
+            )
+        if isinstance(self.denoise.denoise_stall_timeout_s, bool) or self.denoise.denoise_stall_timeout_s <= 0:
+            messages.append(
+                f"ERROR: denoise.denoise_stall_timeout_s={self.denoise.denoise_stall_timeout_s!r} is invalid. "
+                "Set it to a number > 0 (seconds of no progress before a subprocess is treated as hung)."
+            )
+        if isinstance(self.denoise.denoise_max_runtime_s, bool) or self.denoise.denoise_max_runtime_s < 0:
+            messages.append(
+                f"ERROR: denoise.denoise_max_runtime_s={self.denoise.denoise_max_runtime_s!r} is invalid. "
+                "Set it to a number >= 0 (0 = disabled; otherwise an absolute wall-clock ceiling in seconds)."
             )
 
         return messages

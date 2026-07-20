@@ -22,6 +22,65 @@ from .denoise import (
 
 logger = logging.getLogger(__name__)
 
+# Cumulative completed-timepoint counter the CP3 runner prints in its heartbeat
+# lines (e.g. "[gpu0] heartbeat: completed=16/0 ..."). Used to detect liveness.
+_COMPLETED_RE = re.compile(r"completed=(\d+)")
+
+
+def parse_progress_count(line: str) -> int | None:
+    """Extract the cumulative completed-timepoint count from a runner stdout line.
+
+    The CP3 subprocess prints ``completed=<N>`` in its periodic heartbeat lines.
+    Returns the integer count when the line carries one, else ``None``.
+    """
+    match = _COMPLETED_RE.search(line)
+    if match:
+        return int(match.group(1))
+    return None
+
+
+def detect_progress(line: str, last_completed: int) -> tuple[bool, int]:
+    """Decide whether a runner stdout line represents forward progress.
+
+    Progress is any increase in the subprocess's cumulative ``completed=`` count,
+    or a fresh ``[Progress]`` line (emitted as each timepoint finishes). Repeated
+    heartbeats with an unchanged count do NOT count as progress, so a genuinely
+    hung subprocess is still detected.
+
+    Returns ``(made_progress, updated_last_completed)``.
+    """
+    count = parse_progress_count(line)
+    made_progress = False
+    if count is not None and count > last_completed:
+        made_progress = True
+        last_completed = count
+    if "[Progress]" in line:
+        made_progress = True
+    return made_progress, last_completed
+
+
+def should_abort_subprocess(
+    now: float,
+    last_progress_time: float,
+    start_time: float,
+    stall_timeout_s: float,
+    max_runtime_s: float = 0.0,
+) -> tuple[bool, str]:
+    """Decide whether to kill the denoise subprocess.
+
+    A job is aborted only when it has made no progress for ``stall_timeout_s``
+    (the hang signal), or — when ``max_runtime_s > 0`` — when total runtime
+    exceeds that absolute safety ceiling. A subprocess that keeps completing
+    timepoints is never aborted, no matter how slow each individual volume is.
+
+    Returns ``(abort, reason)``.
+    """
+    if stall_timeout_s and stall_timeout_s > 0 and (now - last_progress_time) > stall_timeout_s:
+        return True, f"no progress for {stall_timeout_s:.0f}s"
+    if max_runtime_s and max_runtime_s > 0 and (now - start_time) > max_runtime_s:
+        return True, f"exceeded max runtime {max_runtime_s:.0f}s"
+    return False, ""
+
 
 def _conda_env_exists(env_name: str) -> bool | None:
     """Return whether a conda env exists, or None if conda cannot be queried."""
@@ -233,6 +292,8 @@ def denoise_all_channels_task(
     compile_model: bool = False,
     use_tensorrt: bool = False,
     trt_cache_dir: str | None = None,
+    stall_timeout_s: float = 1800.0,
+    max_runtime_s: float = 0.0,
     tp_stride: int = 1,
     tp_offset: int = 0,
     task_id: str = "all_channels",
@@ -443,7 +504,6 @@ def denoise_all_channels_task(
         flush=True,
     )
 
-    timeout_seconds = 600  # default; overridden below based on workload
     try:
         if not runner_script.exists():
             logger.error(f"[{task_id}] Runner script not found: {runner_script}")
@@ -454,8 +514,17 @@ def denoise_all_channels_task(
 
         use_shell = platform.system() == "Windows" and cmd[0] == "conda"
 
-        # Generous timeout: 30 seconds per timepoint per channel
-        timeout_seconds = max(600, num_timepoints * 30)
+        # Progress-based watchdog: never kill a subprocess that is still
+        # completing timepoints, no matter how slow each large 3D volume is.
+        # We only abort after `stall_timeout_s` of zero new completions (a hang),
+        # or — if set — an absolute `max_runtime_s` ceiling. The old fixed
+        # `num_timepoints * 30s` budget killed healthy jobs on lattice volumes
+        # whose per-timepoint eval runs 100-200s.
+        logger.info(
+            f"[{task_id}] Watchdog: stall_timeout={stall_timeout_s:.0f}s, "
+            f"max_runtime={'disabled' if not max_runtime_s else f'{max_runtime_s:.0f}s'}, "
+            f"workload={num_timepoints} timepoint(s)"
+        )
 
         # Build a CLEAN environment for the CP3 subprocess.
         # CRITICAL: The parent process (bfs2 env) has PATH entries with its
@@ -546,9 +615,15 @@ def denoise_all_channels_task(
 
         assert proc.stdout is not None
         timed_out = False
+        abort_reason = ""
         try:
-            # Stream stdout line by line for real-time progress
+            # Stream stdout line by line for real-time progress.
+            # The subprocess emits a heartbeat at least every HEARTBEAT_INTERVAL_S
+            # (30s), so readline() wakes up regularly even when an eval is mid-
+            # flight — giving the stall watchdog a chance to run on each line.
             start_time = _time.time()
+            last_progress_time = start_time
+            last_completed = 0
             while True:
                 line = proc.stdout.readline()
                 if not line and proc.poll() is not None:
@@ -563,8 +638,23 @@ def denoise_all_channels_task(
                     elif output_callback and "[CP3 Runner]" in line and "Model" not in line:
                         output_callback(line)
 
-                # Check timeout
-                if _time.time() - start_time > timeout_seconds:
+                    # Reset the stall timer whenever the subprocess advances
+                    # (a new completed timepoint or a fresh [Progress] line).
+                    made_progress, last_completed = detect_progress(line, last_completed)
+                    if made_progress:
+                        last_progress_time = _time.time()
+
+                # Abort only on a genuine stall (no progress) or the optional
+                # absolute ceiling — never just because the job is slow.
+                abort, abort_reason = should_abort_subprocess(
+                    _time.time(),
+                    last_progress_time,
+                    start_time,
+                    stall_timeout_s,
+                    max_runtime_s,
+                )
+                if abort:
+                    logger.error(f"[{task_id}] Aborting subprocess: {abort_reason}")
                     proc.kill()
                     timed_out = True
                     # Fall through to file verification below — the subprocess may
@@ -625,19 +715,19 @@ def denoise_all_channels_task(
                 expected_total = len(channels) * len(timepoints_for_task)
 
         if returncode != 0:
-            # Subprocess hanging on shutdown (e.g. CUDA teardown) can trip the timeout
-            # after all files are already written. Treat that as success.
+            # Subprocess hanging on shutdown (e.g. CUDA teardown) can trip the
+            # watchdog after all files are already written. Treat that as success.
             if timed_out and files_found == expected_total:
                 logger.warning(
-                    f"[{task_id}] Subprocess timed out after {timeout_seconds}s during shutdown, "
+                    f"[{task_id}] Subprocess watchdog fired ({abort_reason}) during shutdown, "
                     f"but all {files_found} output files are on disk — treating as success"
                 )
                 return (
                     0,
-                    f"[OK] Completed {files_found} files (subprocess hung on shutdown; killed after {timeout_seconds}s)",
+                    f"[OK] Completed {files_found} files (subprocess hung on shutdown; killed: {abort_reason})",
                     files_found,
                 )
-            fail_reason = f"Timeout after {timeout_seconds}s" if timed_out else f"exit code {returncode}"
+            fail_reason = f"Aborted ({abort_reason})" if timed_out else f"exit code {returncode}"
             all_output = "\n".join(stdout_lines[-40:])
             logger.error(f"[{task_id}] Subprocess failed ({fail_reason})")
             logger.error(f"[{task_id}] Last output: {all_output[-2000:]}")
@@ -669,8 +759,8 @@ def denoise_all_channels_task(
             return 1, "[X] No output files created", 0
 
     except subprocess.TimeoutExpired:
-        logger.error(f"[{task_id}] Subprocess timed out after {timeout_seconds}s")
-        return 1, f"[X] Timeout after {timeout_seconds}s", 0
+        logger.error(f"[{task_id}] Subprocess wait timed out during shutdown")
+        return 1, "[X] Subprocess wait timed out during shutdown", 0
     except FileNotFoundError:
         cmd_preview = " ".join(cmd[:3]) if len(cmd) > 3 else " ".join(cmd)
         logger.error(f"[{task_id}] Command not found: {cmd_preview}...")
@@ -987,13 +1077,20 @@ def denoise_cp3_parallel(
     trt_cache_dir = str(params.get("denoise_trt_cache_dir", "") or "")
     if use_tensorrt and not trt_cache_dir:  # pragma: no cover - GPU-only TRT default path
         trt_cache_dir = str(Path(output_dir).parent / "trt_cache")
+    # Watchdog knobs: kill a subprocess only after this many seconds of zero
+    # new completions (a hang), never just because a large 3D volume is slow.
+    # `denoise_max_runtime_s` is an optional absolute ceiling (0 = disabled).
+    stall_timeout_s = float(params.get("denoise_stall_timeout_s", 1800) or 1800)
+    max_runtime_s = float(params.get("denoise_max_runtime_s", 0) or 0)
     logger.info(
         f"[Parallel Denoise] Runtime config pass-through: eval_mode={eval_mode}, "
         f"gpu_workers={threaded_workers}, file_workers={file_workers}, "
         f"gpu_slots_per_device={gpu_slots}, compression={compression}, "
         f"max_inflight={max_inflight or 'auto'}, save_queue_depth={save_queue_depth or 'auto'}, "
         f"cudnn_benchmark={cudnn_benchmark}, use_bfloat16={use_bfloat16}, compile_model={compile_model}, "
-        f"use_tensorrt={use_tensorrt}" + (f", trt_cache_dir={trt_cache_dir}" if use_tensorrt else "")
+        f"use_tensorrt={use_tensorrt}, stall_timeout_s={stall_timeout_s:.0f}, "
+        f"max_runtime_s={'disabled' if not max_runtime_s else f'{max_runtime_s:.0f}'}"
+        + (f", trt_cache_dir={trt_cache_dir}" if use_tensorrt else "")
     )
 
     # Preserve the user-requested range so a partial completion at the tail
@@ -1042,9 +1139,27 @@ def denoise_cp3_parallel(
         "compile_model": compile_model,
         "use_tensorrt": use_tensorrt,
         "trt_cache_dir": trt_cache_dir,
+        "stall_timeout_s": stall_timeout_s,
+        "max_runtime_s": max_runtime_s,
     }
 
     n_gpus = len(gpu_devices) if gpu_devices else 1
+
+    # Extra GPU slots only help when a single model leaves the device under-
+    # utilized. For 3D eval on large lattice volumes the GPU is already
+    # compute-bound, so additional slots per device just serialize on the SM
+    # (heartbeats showed ~1 completion / slot-time, not 2) while doubling VRAM
+    # and multiplying host-RAM — each extra in-flight task pins a full volume.
+    # Cap to one slot for 3D unless the user explicitly opts in.
+    allow_multislot_3d = str(params.get("denoise_multislot_3d", "false")).lower() in ("true", "1", "yes")
+    if gpu_slots > 1 and eval_mode == "3d" and not allow_multislot_3d:
+        logger.info(
+            f"[Denoise] Capping gpu_slots {gpu_slots} -> 1 for 3D eval "
+            f"(compute-bound; extra slots add no throughput but multiply VRAM/RAM). "
+            f"Set denoise_multislot_3d=true to override."
+        )
+        gpu_slots = 1
+        common_kwargs["gpu_slots"] = 1
 
     # Scale gpu_slots down for small batches — no point loading 4 models per
     # GPU when there are only a handful of tasks to process.

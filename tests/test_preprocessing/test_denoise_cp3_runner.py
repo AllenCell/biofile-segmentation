@@ -528,6 +528,80 @@ def test_compute_float_stats_from_flats_concatenates_multiple_arrays():
 
 
 # ---------------------------------------------------------------------------
+# Float-stats bounded-memory subsampling (the 170-180GB RAM blowup fix)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_subsample_flat_returns_whole_below_ceiling():
+    """Arrays at/under the ceiling are returned in full (as contiguous float32)."""
+    rng = np.random.default_rng(0)
+    arr = np.arange(100, dtype=np.float32)
+    out = runner._subsample_flat(arr, max_values=1000, rng=rng)
+    assert out.size == 100
+    assert out.dtype == np.float32
+    assert np.array_equal(np.sort(out), arr)
+
+
+@pytest.mark.unit
+def test_subsample_flat_caps_large_array_without_full_copy():
+    """Arrays above the ceiling are reduced to exactly max_values, sampled from
+    the original (so no full-resolution copy is retained)."""
+    rng = np.random.default_rng(0)
+    arr = np.arange(1_000_000, dtype=np.float32)
+    out = runner._subsample_flat(arr, max_values=10_000, rng=rng)
+    assert out.size == 10_000
+    assert out.dtype == np.float32
+    assert np.isin(out, arr).all()
+
+
+@pytest.mark.unit
+def test_accumulate_for_stats_subsamples_at_intake_no_full_volume_retained():
+    """A volume far larger than the per-volume ceiling is subsampled BEFORE
+    storage, so the buffer never holds a full-resolution copy."""
+    flats: list[np.ndarray] = []
+    big = np.arange(2_000_000, dtype=np.float32)
+    # Huge byte cap so the aggregate-rebalance path is NOT what bounds memory —
+    # the per-volume intake ceiling must do it on its own.
+    runner._accumulate_for_stats(flats, 0, big, cap=10 * 1024**3, per_volume_values=50_000)
+    assert len(flats) == 1
+    assert flats[0].size == 50_000  # not 2,000,000
+    assert flats[0].dtype == np.float32
+
+
+@pytest.mark.unit
+def test_accumulate_for_stats_stays_bounded_across_many_volumes():
+    """Feeding many large volumes keeps the retained buffer bounded by the cap,
+    regardless of how many timepoints arrive."""
+    flats: list[np.ndarray] = []
+    total_bytes = 0
+    cap = 1_000_000  # bytes
+    per_volume_values = 100_000
+    for i in range(50):
+        vol = np.full(500_000, float(i), dtype=np.float32)
+        total_bytes = runner._accumulate_for_stats(
+            flats, total_bytes, vol, cap=cap, per_volume_values=per_volume_values
+        )
+        assert total_bytes <= cap
+        # No single stored sample exceeds the per-volume ceiling either.
+        assert all(a.size <= per_volume_values for a in flats)
+
+
+@pytest.mark.unit
+def test_accumulate_for_stats_subsample_preserves_distribution():
+    """Subsampled stats track the true percentiles within a small tolerance."""
+    rng = np.random.default_rng(42)
+    data = rng.normal(loc=0.5, scale=0.1, size=4_000_000).astype(np.float32)
+    flats: list[np.ndarray] = []
+    runner._accumulate_for_stats(flats, 0, data, cap=10 * 1024**3, per_volume_values=200_000)
+    stats = runner._compute_float_stats_from_flats(flats, ch=0, mins=[float(data.min())], maxs=[float(data.max())])
+    assert stats is not None
+    assert abs(stats["p50"] - float(np.percentile(data, 50))) < 0.01
+    assert stats["min"] == float(data.min())
+    assert stats["max"] == float(data.max())
+
+
+# ---------------------------------------------------------------------------
 # ThreadedDenoiser float-stats integration (no GPU, no model.eval)
 # ---------------------------------------------------------------------------
 
