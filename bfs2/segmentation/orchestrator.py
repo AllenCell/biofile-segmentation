@@ -1153,10 +1153,9 @@ def harmonize_nuclei_cell_masks_fast(
     """
     GPU-accelerated mask harmonization using single-pass overlap matrix.
 
-    This is a drop-in replacement for harmonize_nuclei_cell_masks that runs
-    10-100x faster by computing overlaps in O(V) instead of O(N × M × V).
-    All voxel-level operations run on GPU when available (LUT indexing,
-    boolean masking, copy+assign).
+    Computes overlaps in O(V) instead of O(N × M × V). All voxel-level
+    operations run on GPU when available (LUT indexing, boolean masking,
+    copy+assign).
 
     Parameters
     ----------
@@ -1201,6 +1200,7 @@ def harmonize_nuclei_cell_masks_fast(
 
     # Compute overlap matrix in single pass (GPU-accelerated)
     overlap_counts, nuc_sizes, cyto_sizes = compute_overlap_matrix_gpu(nuclei_masks, cyto_masks, use_gpu=use_gpu)
+    n_nuclei_in = len(nuc_sizes)
 
     if relabel_mode == "cell_by_nuclei":
         # Assign each cytoplasm to its single best nucleus (reverse mapping).
@@ -1246,9 +1246,12 @@ def harmonize_nuclei_cell_masks_fast(
         else:
             unmatched_count = len(set(cyto_sizes.keys()) - used_cyto_ids)
 
-        # Single-pass vectorized remap using LUT array (GPU or CPU)
+        # Single-pass vectorized remap using LUT array (GPU or CPU). The LUT holds
+        # nucleus IDs, so size its dtype to both masks -- cyto_masks.dtype alone can
+        # be too narrow and large nucleus IDs would wrap when written.
+        lut_dtype = np.result_type(nuclei_masks.dtype, cyto_masks.dtype)
         max_cyto_id = int(cyto_masks.max())
-        lut = np.zeros(max_cyto_id + 1, dtype=cyto_masks.dtype)
+        lut = np.zeros(max_cyto_id + 1, dtype=lut_dtype)
         for cyto_id, nuc_id in cyto_to_nuc_lut.items():
             if cyto_id <= max_cyto_id:
                 lut[cyto_id] = nuc_id
@@ -1268,49 +1271,67 @@ def harmonize_nuclei_cell_masks_fast(
         )
 
     elif relabel_mode == "nuclei_by_cell":
-        # Merge nuclei fragments that are in the same cell
-        # Build nuc->cell LUT, apply where nuclei overlap with their assigned cell
+        # Merge nuclei fragments that share a cell by relabeling each nucleus to its
+        # PRIMARY (max-overlap) cell. Assignment is argmax over overlap -- NOT
+        # last-writer-wins -- so a nucleus straddling several cells is given to the
+        # cell it overlaps most, not whichever cell happened to be iterated last
+        # (which clipped the body away and silently deleted nuclei).
+        #
+        # The FULL nucleus is relabeled here (no clipping to cell bounds). Voxels
+        # extending past the assigned cell are handled afterwards by ``boundary_mode``
+        # (none = keep all, shave = trim to cell, reassign = donate to neighbor), so
+        # boundary_mode="none" loses zero voxels.
 
-        # Group overlaps by cell ID
-        cyto_to_nuc: dict[int, list[int]] = {}
-        for (nuc_id, cyto_id), _overlap in overlap_counts.items():
-            if cyto_id not in cyto_to_nuc:
-                cyto_to_nuc[cyto_id] = []
-            cyto_to_nuc[cyto_id].append(nuc_id)
+        # Determine the primary (max-overlap) cell for each nucleus -- O(overlaps).
+        nuc_to_primary_cell: dict[int, tuple[int, int]] = {}  # nuc_id -> (cell_id, overlap)
+        for (nuc_id, cyto_id), overlap in overlap_counts.items():
+            cur = nuc_to_primary_cell.get(nuc_id)
+            # Tie-break on the smaller cell ID for deterministic output.
+            if cur is None or overlap > cur[1] or (overlap == cur[1] and cyto_id < cur[0]):
+                nuc_to_primary_cell[nuc_id] = (cyto_id, overlap)
 
-        # Build nuc_id -> cell_id LUT (clip nuclei to cell boundaries)
-        nuc_to_cell_lut: dict[int, int] = {}
-        merged_count = 0
-        for cell_id, nuc_ids in cyto_to_nuc.items():
-            for nuc_id in nuc_ids:
-                nuc_to_cell_lut[nuc_id] = cell_id
-            if len(nuc_ids) > 1:
-                merged_count += len(nuc_ids) - 1
+        # Count merged fragments: nuclei sharing a primary cell beyond the first.
+        primary_cell_to_nuclei: dict[int, list[int]] = {}
+        for nuc_id, (cell_id, _overlap) in nuc_to_primary_cell.items():
+            primary_cell_to_nuclei.setdefault(cell_id, []).append(nuc_id)
+        merged_count = sum(len(ids) - 1 for ids in primary_cell_to_nuclei.values() if len(ids) > 1)
 
-        # Single-pass: remap nuclei where they overlap with assigned cell (GPU or CPU)
+        # Nuclei with no overlapping cell have no cell to merge into; they map to 0
+        # (dropped) -- the long-standing behavior of this mode. Surface the count so
+        # it is never silent.
+        dropped_count = n_nuclei_in - len(nuc_to_primary_cell)
+
+        # Build nuc_id -> primary cell_id LUT. The LUT must hold cell (cyto) IDs,
+        # so size its dtype to both masks -- nuclei_masks.dtype alone can be too
+        # narrow (the masks are dtype-narrowed independently elsewhere) and large
+        # cell IDs would wrap when written into the LUT.
+        lut_dtype = np.result_type(nuclei_masks.dtype, cyto_masks.dtype)
         max_nuc_id = int(nuclei_masks.max())
-        nuc_lut = np.zeros(max_nuc_id + 1, dtype=nuclei_masks.dtype)
-        for nuc_id, cell_id in nuc_to_cell_lut.items():
+        nuc_lut = np.zeros(max_nuc_id + 1, dtype=lut_dtype)
+        for nuc_id, (cell_id, _overlap) in nuc_to_primary_cell.items():
             if nuc_id <= max_nuc_id:
                 nuc_lut[nuc_id] = cell_id
 
+        # Relabel the FULL nucleus to its primary cell (single pass, GPU or CPU).
         if gpu_available:
-            nuc_lut_gpu = cp.asarray(nuc_lut)
-            nuc_gpu = cp.asarray(nuclei_masks)
-            cyto_gpu = cp.asarray(cyto_masks)
-            candidate = nuc_lut_gpu[nuc_gpu]
-            nuclei_masks = cp.asnumpy(
-                cp.where((candidate > 0) & (cyto_gpu == candidate), candidate, 0).astype(nuc_gpu.dtype)
-            )
-            del nuc_lut_gpu, nuc_gpu, cyto_gpu, candidate
+            nuc_lut_gpu = nuc_gpu = None
+            try:
+                nuc_lut_gpu = cp.asarray(nuc_lut)
+                nuc_gpu = cp.asarray(nuclei_masks)
+                nuclei_masks = cp.asnumpy(nuc_lut_gpu[nuc_gpu])
+            except Exception as exc:  # pragma: no cover - GPU runtime fallback
+                logger.warning(f"GPU nuclei_by_cell remap failed ({exc}); falling back to CPU")
+                nuclei_masks = nuc_lut[nuclei_masks]
+            finally:
+                del nuc_lut_gpu, nuc_gpu
         else:
-            candidate = nuc_lut[nuclei_masks]
-            nuclei_masks = np.where((candidate > 0) & (cyto_masks == candidate), candidate, 0).astype(
-                nuclei_masks.dtype
-            )
+            nuclei_masks = nuc_lut[nuclei_masks]
 
         elapsed = time.time() - start_time
-        logger.info(f"Mask harmonization (nuclei_by_cell): merged {merged_count} nuclei fragments [{elapsed:.2f}s]")
+        logger.info(
+            f"Mask harmonization (nuclei_by_cell): merged {merged_count} nuclei fragments, "
+            f"{dropped_count} nuclei dropped (no overlapping cell) [{elapsed:.2f}s]"
+        )
 
     elif relabel_mode == "nuclei_by_cell_expand":
         # Merge nuclei fragments AND expand cells to fully contain nuclei
@@ -1335,9 +1356,12 @@ def harmonize_nuclei_cell_masks_fast(
             primary_cell_to_nuclei[cell_id].append(nuc_id)
         merged_count = sum(len(ids) - 1 for ids in primary_cell_to_nuclei.values() if len(ids) > 1)
 
-        # Step 3: Build LUT on CPU (tiny — just N labels), apply on GPU (huge — V voxels)
+        # Step 3: Build LUT on CPU (tiny — just N labels), apply on GPU (huge — V voxels).
+        # Size the LUT dtype to both masks so large cell IDs cannot wrap (nuclei_masks
+        # alone can be a narrower dtype than the cyto IDs being written).
+        lut_dtype = np.result_type(nuclei_masks.dtype, cyto_masks.dtype)
         max_nuc_id = int(nuclei_masks.max())
-        nuc_lut = np.zeros(max_nuc_id + 1, dtype=nuclei_masks.dtype)
+        nuc_lut = np.zeros(max_nuc_id + 1, dtype=lut_dtype)
         for nuc_id, (cell_id, _) in nuc_to_primary_cell.items():
             if nuc_id <= max_nuc_id:
                 nuc_lut[nuc_id] = cell_id
@@ -1379,6 +1403,28 @@ def harmonize_nuclei_cell_masks_fast(
     if boundary_mode in ("shave", "reassign"):
         logger.info(f"Applying boundary mode '{boundary_mode}' (GPU)...")
         nuclei_masks, cyto_masks = _apply_boundary_mode_gpu(nuclei_masks, cyto_masks, boundary_mode)
+
+    # Compact labels to a contiguous 1..N range when requested (default). Both masks
+    # are remapped through ONE shared LUT so matched nuclei/cyto IDs stay aligned.
+    if ensure_sequential:
+        labels = np.union1d(np.unique(nuclei_masks), np.unique(cyto_masks))
+        labels = labels[labels > 0]
+        if labels.size:
+            seq_dtype = np.result_type(nuclei_masks.dtype, cyto_masks.dtype, np.int32)
+            seq_lut = np.zeros(int(labels.max()) + 1, dtype=seq_dtype)
+            seq_lut[labels.astype(np.int64)] = np.arange(1, labels.size + 1, dtype=seq_dtype)
+            nuclei_masks = seq_lut[nuclei_masks]
+            cyto_masks = seq_lut[cyto_masks]
+            logger.info(f"Relabeled masks to sequential IDs: 1-{labels.size}")
+
+    # Observability: report nuclei surviving harmonization so a drop is never silent.
+    # Output labels are cell IDs for the nuclei_by_cell* modes, so the distinct-label
+    # count reflects post-merge identities; n_nuclei_in is the pre-harmonize count.
+    n_nuclei_out = int((np.unique(nuclei_masks) > 0).sum())
+    logger.info(
+        f"Harmonization nuclei accounting ({relabel_mode}): "
+        f"{n_nuclei_in} input nuclei -> {n_nuclei_out} distinct output labels"
+    )
 
     return nuclei_masks, cyto_masks
 
@@ -4065,226 +4111,6 @@ def filter_cyto_by_nuclei(
 
     logger.info(f"Filtered cytoplasm: {cyto_ids.max()} -> {new_id - 1} objects")
     return filtered
-
-
-def harmonize_nuclei_cell_masks(
-    nuclei_masks: np.ndarray,
-    cyto_masks: np.ndarray,
-    relabel_mode: str = "cell_by_nuclei",
-    boundary_mode: str = "none",
-    keep_unmatched: bool = False,
-    ensure_sequential: bool = True,
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Harmonize nuclei and cytoplasm masks so they have matching object IDs.
-
-    Parameters
-    ----------
-    nuclei_masks : np.ndarray
-        Nuclei segmentation masks (Z, Y, X)
-    cyto_masks : np.ndarray
-        Cytoplasm segmentation masks (Z, Y, X)
-    relabel_mode : str, optional
-        How to match masks: "cell_by_nuclei" (assign cell ID = nucleus ID),
-        "nuclei_by_cell" (merge nuclei fragments in same cell), or "none"
-    boundary_mode : str, optional
-        How to handle nuclei-cell boundaries: "none", "shave" (remove nuclei
-        voxels outside cell), or "reassign" (transfer to neighbor)
-    keep_unmatched : bool, optional
-        If True, keep cells without nuclei overlap (assign new sequential IDs)
-    ensure_sequential : bool, optional
-        If True, relabel all objects to sequential IDs after matching
-
-    Returns
-    -------
-    nuclei_masks : np.ndarray
-        Harmonized nuclei masks
-    cyto_masks : np.ndarray
-        Harmonized cytoplasm masks with IDs matching nuclei
-    """
-    if relabel_mode == "none":
-        logger.info("Mask harmonization disabled (relabel_mode=none)")
-        return nuclei_masks, cyto_masks
-
-    if relabel_mode == "cell_by_nuclei":
-        # For each nucleus, find best matching cytoplasm by IoU and assign nucleus ID to cell
-        relabeled_cyto = np.zeros_like(cyto_masks)
-
-        nucleus_ids = np.unique(nuclei_masks)
-        nucleus_ids = nucleus_ids[nucleus_ids > 0]
-
-        matched_count = 0
-        used_cyto_ids = set()
-
-        for nuc_id in nucleus_ids:
-            nuc_region = nuclei_masks == nuc_id
-
-            # Find overlapping cytoplasm regions
-            overlapping_cyto_ids = np.unique(cyto_masks[nuc_region])
-            overlapping_cyto_ids = overlapping_cyto_ids[overlapping_cyto_ids > 0]
-
-            if len(overlapping_cyto_ids) == 0:
-                continue
-
-            # Calculate IoU for each overlapping region
-            best_iou = 0
-            best_cyto_id = None
-
-            for cyto_id in overlapping_cyto_ids:
-                cyto_region = cyto_masks == cyto_id
-                intersection = np.sum(nuc_region & cyto_region)
-                union = np.sum(nuc_region | cyto_region)
-
-                if union > 0:
-                    iou = intersection / union
-                    if iou > best_iou:
-                        best_iou = iou
-                        best_cyto_id = cyto_id
-
-            # Assign nucleus ID to best matching cytoplasm region
-            if best_cyto_id is not None:
-                relabeled_cyto[cyto_masks == best_cyto_id] = nuc_id
-                used_cyto_ids.add(best_cyto_id)
-                matched_count += 1
-
-        # Handle unmatched cells
-        if keep_unmatched:
-            # Find cyto IDs that weren't matched
-            all_cyto_ids = set(np.unique(cyto_masks)) - {0}
-            unmatched_cyto_ids = all_cyto_ids - used_cyto_ids
-
-            # Assign new sequential IDs starting after max nucleus ID
-            next_id = nuclei_masks.max() + 1
-            for cyto_id in sorted(unmatched_cyto_ids):
-                relabeled_cyto[cyto_masks == cyto_id] = next_id
-                next_id += 1
-
-            unmatched_count = len(unmatched_cyto_ids)
-        else:
-            unmatched_count = len(set(np.unique(cyto_masks)) - {0} - used_cyto_ids)
-
-        logger.info(
-            f"Mask harmonization (cell_by_nuclei): matched {matched_count} pairs, "
-            f"{unmatched_count} unmatched cells {'kept' if keep_unmatched else 'removed'}"
-        )
-
-        cyto_masks = relabeled_cyto
-
-    elif relabel_mode == "nuclei_by_cell":
-        # Merge nuclei fragments that are in the same cell (assign cell ID to nuclei)
-        relabeled_nuclei = np.zeros_like(nuclei_masks)
-
-        cell_ids = np.unique(cyto_masks)
-        cell_ids = cell_ids[cell_ids > 0]
-
-        merged_count = 0
-        for cell_id in cell_ids:
-            cell_region = cyto_masks == cell_id
-            # Find all nuclei in this cell
-            nuclei_in_cell = np.unique(nuclei_masks[cell_region])
-            nuclei_in_cell = nuclei_in_cell[nuclei_in_cell > 0]
-
-            if len(nuclei_in_cell) > 0:
-                # Assign all nuclei voxels in this cell to the cell ID
-                for nuc_id in nuclei_in_cell:
-                    nuc_voxels = (nuclei_masks == nuc_id) & cell_region
-                    relabeled_nuclei[nuc_voxels] = cell_id
-
-                if len(nuclei_in_cell) > 1:
-                    merged_count += len(nuclei_in_cell) - 1
-
-        logger.info(f"Mask harmonization (nuclei_by_cell): merged {merged_count} nuclei fragments")
-        nuclei_masks = relabeled_nuclei
-
-    # Apply boundary handling AFTER ID matching is complete
-    # This is the same operation for both modes - use cell mask to determine boundaries
-    if boundary_mode in ("shave", "reassign"):
-        # Find nuclei voxels that extend outside their matched cell
-        modified_nuclei = nuclei_masks.copy()
-        reassigned_count = 0
-        removed_count = 0
-
-        # Get all unique nucleus IDs
-        nuc_ids = np.unique(nuclei_masks)
-        nuc_ids = nuc_ids[nuc_ids > 0]
-
-        for nuc_id in nuc_ids:
-            nuc_region = modified_nuclei == nuc_id
-            # Find corresponding cell region (same ID after harmonization)
-            cell_region = cyto_masks == nuc_id
-
-            if cell_region.sum() == 0:
-                # No matched cell - these are orphan nuclei voxels
-                # For shave: remove them; for reassign: check if they overlap with another cell
-                outside_voxels = nuc_region
-            else:
-                # Find nuclei voxels outside the matched cell boundary
-                outside_voxels = nuc_region & ~cell_region
-
-            if outside_voxels.sum() == 0:
-                continue
-
-            if boundary_mode == "shave":
-                # Remove all voxels outside the matched cell boundary
-                modified_nuclei[outside_voxels] = 0
-                removed_count += outside_voxels.sum()
-
-            elif boundary_mode == "reassign":
-                # For each outside voxel, check if it overlaps with a neighbor cell
-                outside_coords = np.argwhere(outside_voxels)
-
-                for coord in outside_coords:
-                    z, y, x = coord
-                    neighbor_cell_id = cyto_masks[z, y, x]
-
-                    if neighbor_cell_id > 0 and neighbor_cell_id != nuc_id:
-                        # Voxel overlaps with neighbor cell - reassign to neighbor's ID
-                        modified_nuclei[z, y, x] = neighbor_cell_id
-                        reassigned_count += 1
-                    else:
-                        # Voxel is in background (no cell) - remove it
-                        modified_nuclei[z, y, x] = 0
-                        removed_count += 1
-
-        nuclei_masks = modified_nuclei
-
-        if boundary_mode == "shave":
-            logger.info(f"Applied boundary shaving: removed {removed_count} nuclei voxels outside cell boundaries")
-        else:
-            logger.info(
-                f"Applied boundary reassignment: {reassigned_count} voxels reassigned to neighbors, "
-                f"{removed_count} voxels removed (in background)"
-            )
-
-    # Ensure sequential IDs if requested
-    if ensure_sequential:
-        # Get all unique IDs in both masks
-        all_nuc_ids = np.unique(nuclei_masks)
-        all_nuc_ids = all_nuc_ids[all_nuc_ids > 0]
-
-        all_cyto_ids = np.unique(cyto_masks)
-        all_cyto_ids = all_cyto_ids[all_cyto_ids > 0]
-
-        # Create mapping to sequential IDs
-        # Use union of all IDs to ensure consistency
-        all_ids = sorted(set(all_nuc_ids) | set(all_cyto_ids))
-
-        if len(all_ids) > 0:
-            id_mapping = {old_id: new_id for new_id, old_id in enumerate(all_ids, start=1)}
-
-            # Apply mapping
-            new_nuclei = np.zeros_like(nuclei_masks)
-            new_cyto = np.zeros_like(cyto_masks)
-
-            for old_id, new_id in id_mapping.items():
-                new_nuclei[nuclei_masks == old_id] = new_id
-                new_cyto[cyto_masks == old_id] = new_id
-
-            nuclei_masks = new_nuclei
-            cyto_masks = new_cyto
-            logger.info(f"Relabeled masks to sequential IDs: 1-{len(all_ids)}")
-
-    return nuclei_masks, cyto_masks
 
 
 def extract_timepoint_from_filename(filename: str) -> int | None:
