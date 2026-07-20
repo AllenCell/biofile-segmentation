@@ -31,6 +31,7 @@ from bfs2.utils.path_utils import (
     safe_mkdir,
     safe_path_exists,
     sanitize_filename,
+    scene_stem,
     str_to_path,
     to_native_path,
     to_posix_path,
@@ -429,6 +430,52 @@ class TestGetPathStem:
     @pytest.mark.unit
     def test_get_path_stem_empty_returns_empty(self):
         assert get_path_stem("") == ""
+
+
+class TestSceneStem:
+    """scene_stem is the single namer shared by producer + consumers."""
+
+    @pytest.mark.unit
+    def test_local_ome_zarr_keeps_infix(self):
+        # Local OME inputs keep '.ome' (folder is fused.ome_S0).
+        assert scene_stem("/proj/preprocessed/fused.ome.zarr") == "fused.ome"
+
+    @pytest.mark.unit
+    def test_local_ome_tif_keeps_infix(self):
+        assert scene_stem("/data/sample.ome.tif") == "sample.ome"
+
+    @pytest.mark.unit
+    def test_local_czi_unchanged(self):
+        assert scene_stem("/data/sample.czi") == "sample"
+
+    @pytest.mark.unit
+    def test_local_czi_long_name(self):
+        p = "/long/dir/3500007355_20250509_20X_Timelapse.czi"
+        assert scene_stem(p) == "3500007355_20250509_20X_Timelapse"
+
+    @pytest.mark.unit
+    def test_url_ome_zarr_strips_infix(self):
+        # URL inputs strip '.ome' to match extract_scenes_to_tiff's URL branch.
+        url = "https://allencell.s3.amazonaws.com/aics/3500006256_19_raw_converted.ome.zarr"
+        assert scene_stem(url) == "3500006256_19_raw_converted"
+
+    @pytest.mark.unit
+    def test_url_mid_name_ome_not_mangled(self):
+        # Regression guard (URL twin of test_mid_name_ome_not_mangled): only a
+        # TRAILING '.ome' is stripped, so a mid-name '.ome' token survives —
+        # keeping the URL branch symmetric with the local Path.stem branch.
+        assert scene_stem("https://host/bucket/my.ome.experiment.zarr") == "my.ome.experiment"
+
+    @pytest.mark.unit
+    def test_windows_unc_path_on_posix(self):
+        # A Windows UNC path loaded on POSIX: backslashes normalized first.
+        assert scene_stem("\\\\allen\\programs\\data\\movie.czi") == "movie"
+
+    @pytest.mark.unit
+    def test_mid_name_ome_not_mangled(self):
+        # Regression guard: the old global .replace(".ome","") would mangle a
+        # mid-name '.ome' token. Local Path.stem removes only the final suffix.
+        assert scene_stem("/data/my.ome.experiment.tif") == "my.ome.experiment"
 
 
 class TestGetPathName:

@@ -24,9 +24,9 @@ from bfs2.utils.memory import get_available_memory
 
 # Import cross-platform path utilities
 from bfs2.utils.path_utils import (
-    get_path_stem,
     is_url_path,
     safe_path_exists,
+    scene_stem,
     win_safe_path,
 )
 
@@ -1007,7 +1007,7 @@ def extract_scenes_to_tiff(
         # Keep URLs as strings for BioImage
         raw_path_str = str(raw_path)
         # Extract filename from URL for folder naming (cross-platform)
-        raw_path_stem = get_path_stem(raw_path_str).replace(".ome", "")
+        raw_path_stem = scene_stem(raw_path_str)
     else:
         # Local file - convert to Path
         raw_path = Path(raw_path)
@@ -1041,7 +1041,7 @@ def extract_scenes_to_tiff(
                         scenes=scenes,
                     )
                     return
-        raw_path_stem = raw_path.stem
+        raw_path_stem = scene_stem(raw_path_str)
 
     output_dir = Path(output_dir)
     if not output_dir.is_absolute():

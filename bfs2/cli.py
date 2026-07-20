@@ -250,17 +250,16 @@ def _coerce_input_path(input_path: str) -> str | Path:
 def _scene_file_stem(path: str) -> str:
     """File stem matching the preprocessing scene-dir naming.
 
-    Raw extraction names scene dirs ``{stem}_S{n}`` where
-    ``stem = get_path_stem(path).replace(".ome", "")`` (see
-    ``raw_extraction``). The batch segment/features stages must derive the
-    stem identically, or for OME-Zarr inputs (``*.ome.zarr``) ``Path(p).stem``
-    leaves a trailing ``.ome`` (e.g. ``foo.ome``) that never matches the
-    extracted ``foo_S0`` folders — so segmentation can't find the
-    preprocessed TIFFs.
+    Delegates to the shared :func:`bfs2.utils.path_utils.scene_stem` namer so
+    ``bfs batch`` segment/features derive scene-folder names identically to the
+    extractor. LOCAL OME-Zarr/OME-TIFF inputs keep the ``.ome`` infix
+    (``foo.ome.zarr`` → ``foo.ome_S0``); URL inputs strip it. Deriving the stem
+    any other way drops the extracted ``{stem}_S{n}`` folders and segmentation
+    can't find the preprocessed TIFFs.
     """
-    from .preprocessing.raw_extraction import get_path_stem
+    from .utils.path_utils import scene_stem
 
-    return get_path_stem(path).replace(".ome", "")
+    return scene_stem(path)
 
 
 def _batch_scene_selection(row) -> str | None:

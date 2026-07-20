@@ -1254,8 +1254,10 @@ def _process_single_stage(
     stage : str
         Stage to run: "save_raw", "extraction", "black_reference", "z_attenuation", "denoise"
     """
+    from bfs2.utils.path_utils import scene_stem
+
     from .crop import get_crop_suffix, get_output_folder_name_with_crop
-    from .raw_extraction import extract_scenes_to_tiff, get_path_stem, is_url_path
+    from .raw_extraction import extract_scenes_to_tiff
 
     if not Path(output_dir).is_absolute():
         raise ValueError(
@@ -1322,11 +1324,8 @@ def _process_single_stage(
         if row_br_path:
             file_br_path = Path(row_br_path)
 
-    # Get file stem for identifying scene subdirectories
-    if is_url_path(str(file_path)):
-        file_stem = get_path_stem(str(file_path)).replace(".ome", "")
-    else:
-        file_stem = Path(file_path).stem
+    # Get file stem for identifying scene subdirectories (shared namer)
+    file_stem = scene_stem(str(file_path))
 
     scenes = file_scene or params.get("scene", "all")
     suffix = get_crop_suffix(file_params)
@@ -2077,6 +2076,8 @@ def _process_csv_batch(
 
             # Denoise batching: group all scenes per GPU into single subprocess calls
             if stage_name == "denoise" and len(df) > 1:
+                from bfs2.utils.path_utils import scene_stem
+
                 from .crop import get_crop_suffix, get_output_folder_name_with_crop
                 from .denoise import denoise_cp3_batched
 
@@ -2092,12 +2093,7 @@ def _process_csv_batch(
                             )
 
                     file_path_dn = row[path_col]
-                    from .raw_extraction import get_path_stem, is_url_path
-
-                    if is_url_path(str(file_path_dn)):
-                        file_stem_dn = get_path_stem(str(file_path_dn)).replace(".ome", "")
-                    else:
-                        file_stem_dn = Path(str(file_path_dn)).stem
+                    file_stem_dn = scene_stem(str(file_path_dn))
 
                     file_scene_dn = None
                     for col_name in ["scene_index", "scenes", "scene"]:
@@ -2808,8 +2804,10 @@ def _process_single_raw_file(
     progress_callback=None,
 ) -> dict[str, Any]:
     """Process a single raw format file (ND2/CZI/OME-ZARR)."""
+    from bfs2.utils.path_utils import scene_stem
+
     from .crop import get_crop_suffix
-    from .raw_extraction import extract_scenes_to_tiff, get_path_stem, is_url_path
+    from .raw_extraction import extract_scenes_to_tiff
 
     # Normalize zarr resolution-level paths (e.g., .zarr/0 → .zarr) for BioImage
     raw_path = get_zarr_parent_if_resolution_level(raw_path)
@@ -2827,10 +2825,7 @@ def _process_single_raw_file(
     scenes = scene_override or params.get("scene", "all")
 
     # Get the file stem for this specific file - used to identify its scene subdirectories
-    if is_url_path(raw_path):
-        file_stem = get_path_stem(raw_path).replace(".ome", "")
-    else:
-        file_stem = Path(raw_path).stem
+    file_stem = scene_stem(raw_path)
 
     logger.debug(f"Processing file {file_stem} with scenes={scenes}")
 

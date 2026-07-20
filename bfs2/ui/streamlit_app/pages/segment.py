@@ -2713,7 +2713,7 @@ def run_segmentation_action(params: dict):
             st.warning(f"Structure input folder not found: {structure_folder_name}")
 
     # Pre-load Cellpose models so they're reused across all scenes
-    from bfs2.segmentation.orchestrator import preload_segmentation_models
+    from bfs2.segmentation.orchestrator import ModelDependencyError, preload_segmentation_models
 
     model_cache = None
     try:
@@ -2730,6 +2730,15 @@ def run_segmentation_action(params: dict):
         _log.info(
             f"Model cache ready: nuclei_pool keys={list(nuclei_pool.keys())}, cyto_pool keys={list(cyto_pool.keys())}"
         )
+    except ModelDependencyError as dep_err:
+        # A hard stop: the explicitly selected model's dependency is missing, and
+        # Cellpose would otherwise silently substitute a different model. Do NOT
+        # fall back to per-call loading (which would re-trigger the substitution).
+        import logging as _logging
+
+        _logging.getLogger(__name__).error(str(dep_err))
+        st.error(str(dep_err))
+        return
     except Exception as pool_err:
         import logging
 

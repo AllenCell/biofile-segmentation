@@ -435,6 +435,39 @@ def get_path_stem(path: str | Path) -> str:
     return name
 
 
+def scene_stem(path: str | Path) -> str:
+    """Canonical file stem used to name AND predict scene folders (``{stem}_S{n}``).
+
+    Preprocessing (the producer, ``raw_extraction.extract_scenes_to_tiff``) and
+    every consumer that re-derives a scene-folder name from a file-list ``path``
+    (segmentation/tracking/features selection, ``bfs batch``) MUST route through
+    this single function. When the namer and a predictor use different logic
+    they silently drift and selected rows stop matching their extracted folders.
+
+    The rule mirrors the extractor exactly:
+
+    - URL inputs (``http(s)://``, ``s3://``, …): parse the filename via
+      ``get_path_stem`` and drop a TRAILING ``.ome`` infix — an OME-Zarr served
+      over the network extracts to ``{stem}_S{n}`` with ``.ome`` stripped
+      (``fused.ome.zarr`` → ``fused``).
+    - Local inputs: ``Path.stem`` with the OME infix RETAINED — e.g.
+      ``fused.ome.zarr`` → ``fused.ome`` → folder ``fused.ome_S0``.
+
+    Both branches strip only the final suffix, never a mid-name ``.ome`` token
+    (``my.ome.experiment.zarr`` keeps ``my.ome.experiment`` either way), so URL
+    and local stay symmetric.
+
+    Backslashes are normalized before the local ``Path`` parse so a Windows
+    filelist loaded on POSIX (where ``pathlib`` treats ``\\`` as a filename
+    character) still resolves to the same stem.
+    """
+    raw = str(path)
+    if is_url_path(raw):
+        stem = get_path_stem(raw)
+        return stem[: -len(".ome")] if stem.endswith(".ome") else stem
+    return Path(raw.replace("\\", "/")).stem
+
+
 def get_path_name(path: str | Path) -> str:
     """
     Get the filename (with extension) from a path.

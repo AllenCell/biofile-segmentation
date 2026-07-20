@@ -138,9 +138,8 @@ class TestGetSelectedSceneKeys:
         )
         assert get_selected_scene_keys(df) == {"movie_S5", "movie_S6"}
 
-    def test_ome_zarr_double_extension_stripped(self):
-        """OME-Zarr/OME-TIFF rows must yield keys matching the {stem}_S{n} scene
-        folders, which preprocessing names with the '.ome' infix stripped."""
+    def test_ome_zarr_url_strips_infix(self):
+        """URL OME-Zarr rows strip '.ome' to match extraction's URL branch."""
         df = self._df(
             [
                 {
@@ -148,10 +147,21 @@ class TestGetSelectedSceneKeys:
                     "scene_index": 0,
                     "selected": True,
                 },
+            ]
+        )
+        assert get_selected_scene_keys(df) == {"3500006256_19_raw_converted_S0"}
+
+    def test_local_ome_zarr_keeps_infix(self):
+        """LOCAL OME-Zarr/OME-TIFF rows KEEP '.ome' — preprocessing names the
+        scene folder ``fused.ome_S0`` for a local ``fused.ome.zarr`` input, so
+        the predicted key must retain the infix or the selected row is dropped."""
+        df = self._df(
+            [
+                {"path": "/proj/fused.ome.zarr", "scene_index": 0, "selected": True},
                 {"path": "/data/sample.ome.tiff", "scene_index": 2, "selected": True},
             ]
         )
-        assert get_selected_scene_keys(df) == {"3500006256_19_raw_converted_S0", "sample_S2"}
+        assert get_selected_scene_keys(df) == {"fused.ome_S0", "sample.ome_S2"}
 
 
 @pytest.mark.unit

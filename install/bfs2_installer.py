@@ -358,6 +358,16 @@ TRITON_CP314T_SHA256: dict[str, str] = {
 # torch-tensorrt and onnx are on PyPI proper.
 NVIDIA_PYPI_INDEX = "https://pypi.nvidia.com"
 
+# Meta's dinov3 backbone for the Cellpose `cpdino` / `cpdino-vitb` models,
+# installed by _install_cpdino_backbone. The GitHub ARCHIVE URL (not `git+`) is
+# used deliberately so a target machine without git on PATH still installs it.
+# Pinned to a reviewed commit (dinov3 publishes no tagged releases) so installs
+# are reproducible and a force-push to upstream `main` can't silently ship a
+# different backbone. Bump this SHA and the `cpdino` extra in pyproject.toml
+# together when advancing the revision.
+DINOV3_COMMIT = "346f38fee679c56a6888f91c51670fae61d364e0"
+DINOV3_ARCHIVE_URL = f"https://github.com/facebookresearch/dinov3/archive/{DINOV3_COMMIT}.zip"
+
 # CUDA Toolkit header wheels for CuPy's NVRTC JIT (Windows GPU installs only).
 # CuPy compiles custom kernels at runtime (cupyx.scipy.ndimage.label, RawKernels)
 # and needs the CUDA headers (cuda_runtime.h, nvrtc) to do so. On Linux those
@@ -1338,6 +1348,7 @@ class BFS2Installer:
             self._install_tensorrt_stack(venv_dir, bfs_dir)
             self._install_triton_windows(venv_dir, bfs_dir)
             self._install_cupy_ctk_headers(venv_dir, bfs_dir)
+            self._install_cpdino_backbone(venv_dir, bfs_dir)
             return
         if self._using_bundled_source:
             self.log("  Installing bundled source into the target environment...")
@@ -1371,6 +1382,7 @@ class BFS2Installer:
         self._install_tensorrt_stack(venv_dir, bfs_dir)
         self._install_triton_windows(venv_dir, bfs_dir)
         self._install_cupy_ctk_headers(venv_dir, bfs_dir)
+        self._install_cpdino_backbone(venv_dir, bfs_dir)
 
     def _install_resolved_dependencies(self, venv_dir: Path, bfs_dir: Path, extras: list[str]) -> None:
         """Install BFS2's resolved dependencies, excluding pre-installed fork wheels.
@@ -2403,6 +2415,46 @@ class BFS2Installer:
         if result.returncode != 0:
             # Non-fatal: torch.compile/TRT fall back to eager at runtime.
             self.log(f"  WARNING: triton-windows install failed (non-fatal): {result.stderr}")
+
+    def _install_cpdino_backbone(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install Meta's dinov3 so Cellpose ``cpdino`` / ``cpdino-vitb`` load.
+
+        cpdino's architecture comes from Meta's dinov3 repo (code only — the
+        checkpoint downloads at runtime like cpsam). Without it Cellpose logs
+        "Could not import CPDINO" and silently falls back to cpsam_v2, which BFS
+        now hard-fails on rather than mislabelling a run (see
+        ``bfs2.segmentation.orchestrator._assert_builtin_model_available``).
+
+        Installed as a dedicated post-resolve step — like tensorrt/triton —
+        because dinov3 is a VCS/archive source pip can't put in published-wheel
+        metadata. The GitHub ARCHIVE URL (not ``git+``) is used so a target box
+        without git on PATH still installs it (this happened on a real
+        workstation). cpdino is one of four benchmark models BFS ships, so it is
+        installed on every install (GPU and CPU), matching how the other model
+        backends are always available.
+
+        NON-FATAL: a dinov3 install hiccup (e.g. a transitive dep lacking a
+        Python 3.14 wheel) must never abort the whole BFS install. A user who
+        then selects cpdino gets a clear remediation error at model-load time.
+        """
+        self.log("  Installing dinov3 (Cellpose cpdino backbone)...")
+        try:
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), DINOV3_ARCHIVE_URL],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            # _run's 30-min watchdog (TimeoutExpired) or a Popen OSError must not
+            # propagate out of a NON-FATAL step and abort the whole BFS install.
+            self.log(f"  WARNING: dinov3 install failed (non-fatal): {exc}")
+            return
+        if result.returncode != 0:
+            self.log(
+                "  WARNING: dinov3 install failed (non-fatal) — the cpdino / "
+                "cpdino-vitb models stay unavailable until it is installed with "
+                f'`pip install "{DINOV3_ARCHIVE_URL}"`. Details: {result.stderr.strip()[:400]}'
+            )
 
     def _install_tensorrt_stack(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Always-install the TensorRT optimization stack (onnx, tensorrt, torch-tensorrt).

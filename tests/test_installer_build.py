@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import ssl
 import subprocess
 import sys
@@ -107,6 +108,54 @@ def _make_installer() -> inst_mod.BFS2Installer:
     # __init__ is bypassed above, so seed the state fork pre-installs record into.
     installer._preinstalled_dist_names = set()
     return installer
+
+
+@pytest.mark.unit
+class TestInstallCpdinoBackbone:
+    """_install_cpdino_backbone installs dinov3 from the archive URL, non-fatally."""
+
+    def _installer(self):
+        installer = _make_installer()
+        installer._uv = "uv"
+        installer.log = MagicMock()
+        installer._venv_python = MagicMock(return_value="python")
+        return installer
+
+    def test_installs_from_archive_url_not_git(self, tmp_path):
+        installer = self._installer()
+        ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._install_cpdino_backbone(tmp_path, tmp_path)
+        cmd = mock_run.call_args.args[0]
+        assert inst_mod.DINOV3_ARCHIVE_URL in cmd
+        # Archive URL avoids a git-on-PATH dependency.
+        assert "git+" not in inst_mod.DINOV3_ARCHIVE_URL
+        assert inst_mod.DINOV3_ARCHIVE_URL.endswith(".zip")
+
+    def test_archive_url_is_pinned_to_a_commit_not_floating_main(self):
+        # Reproducible + force-push safe: the archive must reference a commit SHA,
+        # never the floating `refs/heads/main` branch.
+        assert "refs/heads/main" not in inst_mod.DINOV3_ARCHIVE_URL
+        assert inst_mod.DINOV3_COMMIT in inst_mod.DINOV3_ARCHIVE_URL
+        assert re.fullmatch(r"[0-9a-f]{40}", inst_mod.DINOV3_COMMIT)
+
+    def test_failure_is_non_fatal_and_warns(self, tmp_path):
+        installer = self._installer()
+        fail = subprocess.CompletedProcess([], 1, stdout="boom", stderr="boom")
+        with patch.object(inst_mod, "_run", return_value=fail):
+            # Must not raise — a dinov3 hiccup can't abort the whole install.
+            installer._install_cpdino_backbone(tmp_path, tmp_path)
+        warned = " ".join(str(c.args[0]) for c in installer.log.call_args_list)
+        assert "dinov3 install failed" in warned
+
+    def test_run_exception_is_non_fatal_and_warns(self, tmp_path):
+        # A _run watchdog timeout (or Popen OSError) must be swallowed, not
+        # propagated — otherwise it aborts the whole BFS install.
+        installer = self._installer()
+        with patch.object(inst_mod, "_run", side_effect=subprocess.TimeoutExpired("uv", 1800)):
+            installer._install_cpdino_backbone(tmp_path, tmp_path)
+        warned = " ".join(str(c.args[0]) for c in installer.log.call_args_list)
+        assert "dinov3 install failed" in warned
 
 
 @pytest.mark.unit

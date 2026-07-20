@@ -10,6 +10,8 @@ import numpy as np
 import pytest
 
 from bfs2.segmentation.orchestrator import (
+    ModelDependencyError,
+    _assert_builtin_model_available,
     _model_or_builtin,
     _resolve_model_path,
     _resolve_optional_positive_float,
@@ -687,6 +689,164 @@ class TestPreloadSegmentationModelsWarmup:
         params = self._make_params(run_nuclei=True, run_cyto=False, use_bfloat16=True)
         _run_preload(params, devices=[], mock_warmup=mock_warmup)
         mock_warmup.assert_called_once_with(None, use_bfloat16=True)
+
+
+@pytest.mark.unit
+class TestModelDependencyGuard:
+    """`_assert_builtin_model_available` fails hard instead of letting Cellpose
+    silently substitute cpsam_v2 for a cpdino model when dinov3 is missing."""
+
+    @staticmethod
+    def _find_spec_missing_dinov3():
+        """Patch importlib.util.find_spec so only 'dinov3' resolves as absent."""
+        import importlib.util
+        from unittest.mock import patch
+
+        real = importlib.util.find_spec
+
+        def _fake(name, *a, **kw):
+            if name == "dinov3":
+                return None
+            return real(name, *a, **kw)
+
+        return patch("importlib.util.find_spec", side_effect=_fake)
+
+    def test_cpdino_builtin_missing_dinov3_raises(self):
+        with self._find_spec_missing_dinov3():
+            with pytest.raises(ModelDependencyError) as exc:
+                _assert_builtin_model_available("nuclei", "cpdino", is_custom=False)
+        msg = str(exc.value)
+        assert "cpdino" in msg
+        assert "dinov3" in msg
+
+    def test_cpdino_vitb_builtin_missing_dinov3_raises(self):
+        with self._find_spec_missing_dinov3():
+            with pytest.raises(ModelDependencyError):
+                _assert_builtin_model_available("nuclei", "cpdino-vitb", is_custom=False)
+
+    def test_cpsam_builtin_is_noop(self):
+        # A non-dino built-in must never raise, even if dinov3 is absent.
+        with self._find_spec_missing_dinov3():
+            _assert_builtin_model_available("nuclei", "cpsam", is_custom=False)
+            _assert_builtin_model_available("cell", "cpsam_v2", is_custom=False)
+
+    def test_custom_cpdino_path_is_noop(self):
+        # Custom weights paths are left to Cellpose's own file-not-found handling.
+        with self._find_spec_missing_dinov3():
+            _assert_builtin_model_available("nuclei", "/models/my_cpdino.pt", is_custom=True)
+
+    def test_cpdino_with_dinov3_present_is_noop(self):
+        from unittest.mock import MagicMock, patch
+
+        with patch("importlib.util.find_spec", return_value=MagicMock()):
+            _assert_builtin_model_available("nuclei", "cpdino", is_custom=False)
+
+    def test_preload_cpdino_missing_dinov3_raises_without_constructing_model(self, fake_cellpose_modules):
+        """The hard-fail happens before any CellposeModel is constructed, so no
+        substitute model is downloaded or instantiated."""
+        from unittest.mock import MagicMock
+
+        params = {
+            "seg_run_nuclei": "True",
+            "seg_run_cyto": "False",
+            "seg_model_nuc": "cpdino",
+            "seg_model_cyto": "cpsam",
+            "seg_use_bfloat16": "False",
+        }
+        with self._find_spec_missing_dinov3():
+            with pytest.raises(ModelDependencyError):
+                _run_preload(params, devices=[], mock_warmup=MagicMock())
+        fake_cellpose_modules.CellposeModel.assert_not_called()
+
+    @staticmethod
+    def _base_params(nuc_model, cyto_model, run_nuclei, run_cyto):
+        return {
+            "seg_run_nuclei": str(run_nuclei),
+            "seg_run_cyto": str(run_cyto),
+            "seg_model_nuc": nuc_model,
+            "seg_model_cyto": cyto_model,
+            "seg_use_gpu": "False",
+            "seg_use_bfloat16": "False",
+            "seg_anisotropy_override": "True",
+            "seg_anisotropy_override_value": "1.0",
+        }
+
+    def _run_segmentation_guarded(self, params, tmp_path, fake_cellpose_modules):
+        """Drive run_segmentation far enough to reach the built-in model guard
+        (input loading + GPU device helpers stubbed) with dinov3 absent."""
+        from unittest.mock import patch
+
+        import bfs2.segmentation.orchestrator as orch
+        from bfs2.utils.xp import get_array_module
+
+        override = tmp_path / "img_S0_C0_T0001.tif"
+        override.write_bytes(b"stub")  # existence check only; _load_volume_3d is stubbed
+        xp = get_array_module()  # CPU fallback (numpy) unless a GPU backend is requested
+        vol = xp.zeros((2, 4, 4), dtype=xp.uint16)
+
+        with (
+            self._find_spec_missing_dinov3(),
+            patch.object(orch, "_load_volume_3d", return_value=vol),
+            patch.object(orch, "read_volume_shape", return_value=None),
+            patch.object(orch, "set_gpu_device"),
+            patch.object(orch, "make_torch_device", return_value=None),
+        ):
+            return orch.run_segmentation(
+                raw_path=str(override),
+                project_root=str(tmp_path),
+                params=params,
+                nuclei_input_override=str(override),
+                cyto_input_override=str(override),
+            )
+
+    def test_run_segmentation_nuclei_cpdino_missing_dinov3_raises(self, tmp_path, fake_cellpose_modules):
+        params = self._base_params("cpdino", "cpsam", run_nuclei=True, run_cyto=False)
+        with pytest.raises(ModelDependencyError):
+            self._run_segmentation_guarded(params, tmp_path, fake_cellpose_modules)
+        fake_cellpose_modules.CellposeModel.assert_not_called()
+
+    def test_run_segmentation_cyto_cpdino_missing_dinov3_raises(self, tmp_path, fake_cellpose_modules):
+        params = self._base_params("cpsam", "cpdino", run_nuclei=False, run_cyto=True)
+        with pytest.raises(ModelDependencyError):
+            self._run_segmentation_guarded(params, tmp_path, fake_cellpose_modules)
+        fake_cellpose_modules.CellposeModel.assert_not_called()
+
+    def _run_batch_guarded(self, params, tmp_path, fake_cellpose_modules):
+        """Drive run_segmentation_batch to the model-pool guard: file discovery
+        stubbed to one file and a disabled preloaded scheduler so no real GPU
+        setup runs, with dinov3 absent."""
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+
+        import bfs2.segmentation.orchestrator as orch
+
+        fake_files = [Path("img_S0_C0_T0001.tif")]
+        scheduler = MagicMock()
+        scheduler.enabled = False
+        scheduler.devices = [None]
+
+        with (
+            self._find_spec_missing_dinov3(),
+            patch.object(orch, "find_all_input_files", return_value=fake_files),
+        ):
+            return orch.run_segmentation_batch(
+                raw_path=str(tmp_path),
+                project_root=str(tmp_path),
+                params=params,
+                preloaded_scheduler=scheduler,
+            )
+
+    def test_run_segmentation_batch_nuclei_cpdino_missing_dinov3_raises(self, tmp_path, fake_cellpose_modules):
+        params = self._base_params("cpdino", "cpsam", run_nuclei=True, run_cyto=False)
+        with pytest.raises(ModelDependencyError):
+            self._run_batch_guarded(params, tmp_path, fake_cellpose_modules)
+        fake_cellpose_modules.CellposeModel.assert_not_called()
+
+    def test_run_segmentation_batch_cyto_cpdino_missing_dinov3_raises(self, tmp_path, fake_cellpose_modules):
+        params = self._base_params("cpsam", "cpdino", run_nuclei=False, run_cyto=True)
+        with pytest.raises(ModelDependencyError):
+            self._run_batch_guarded(params, tmp_path, fake_cellpose_modules)
+        fake_cellpose_modules.CellposeModel.assert_not_called()
 
 
 @pytest.mark.unit
