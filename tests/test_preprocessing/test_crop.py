@@ -179,16 +179,64 @@ def test_apply_crop_to_volume_3d(synthetic_3d_volume):
 
 @pytest.mark.unit
 def test_apply_crop_to_volume_4d(synthetic_4d_volume):
-    """Test applying crop to 4D volume (Z, C, Y, X)."""
+    """Test applying crop to 4D volume (Z, C, Y, X) with explicit axis_order."""
     from bfs2.preprocessing.crop import apply_crop_to_volume
 
     crop_coords = (2, 8, 20, 80, 20, 80)
-    cropped = apply_crop_to_volume(synthetic_4d_volume, crop_coords)
+    cropped = apply_crop_to_volume(synthetic_4d_volume, crop_coords, axis_order="ZCYX")
 
     # Should preserve channel dimension
     expected_shape = (6, 2, 60, 60)  # (Z, C, Y, X)
     assert cropped.shape == expected_shape
     assert cropped.dtype == synthetic_4d_volume.dtype
+
+
+@pytest.mark.unit
+def test_apply_crop_to_volume_4d_ambiguous_without_axis_order_raises(synthetic_4d_volume):
+    """Ambiguous 4D input (shape[1] < 10) must raise instead of guessing.
+
+    Previously this fell back to a ``shape[1] < 10`` heuristic that silently
+    treated the volume as (Z, C, Y, X). A short timelapse (T < 10, Z, Y, X)
+    matched the same heuristic and was mis-cropped on the time axis, dropping
+    timepoints. The function now requires an explicit ``axis_order`` here.
+    """
+    from bfs2.preprocessing.crop import apply_crop_to_volume
+
+    crop_coords = (2, 8, 20, 80, 20, 80)
+
+    with pytest.raises(ValueError, match="axis_order"):
+        apply_crop_to_volume(synthetic_4d_volume, crop_coords)
+
+
+@pytest.mark.unit
+def test_apply_crop_to_volume_4d_tzyx_crops_z_for_short_timelapse():
+    """A short timelapse with axis_order='TZYX' crops the Z axis, not time."""
+    from bfs2.preprocessing.crop import apply_crop_to_volume
+
+    # T=5 (< 10) would have been silently misread as (Z, C, Y, X) by the old
+    # heuristic, cropping the time axis and dropping timepoints.
+    vol = np.arange(5 * 20 * 16 * 16, dtype=np.uint16).reshape(5, 20, 16, 16)
+    crop_coords = (4, 12, 2, 14, 3, 13)  # z 4:12, y 2:14, x 3:13
+
+    cropped = apply_crop_to_volume(vol, crop_coords, axis_order="TZYX")
+
+    # All 5 timepoints preserved; Z cropped from 20 -> 8.
+    assert cropped.shape == (5, 8, 12, 10)
+    np.testing.assert_array_equal(cropped, vol[:, 4:12, 2:14, 3:13])
+
+
+@pytest.mark.unit
+def test_apply_crop_to_volume_4d_unambiguous_tzyx_without_axis_order():
+    """Unambiguous 4D input (shape[1] >= 10) still defaults to (T, Z, Y, X)."""
+    from bfs2.preprocessing.crop import apply_crop_to_volume
+
+    vol = np.zeros((20, 30, 16, 16), dtype=np.uint16)
+    crop_coords = (4, 12, 2, 14, 3, 13)
+
+    cropped = apply_crop_to_volume(vol, crop_coords)
+
+    # Time axis (20) kept in full; Z (30) cropped to 8.
+    assert cropped.shape == (20, 8, 12, 10)
 
 
 @pytest.mark.unit

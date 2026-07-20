@@ -379,28 +379,31 @@ def _percentiles_multi_chunked(
     Z = int(arr3d.shape[0])
     out = np.empty((len(qs), Z), np.float32)
     if use_gpu and _HAVE_CUPY:
-        g = cp.asarray(arr3d, dtype=cp.float32)
-        if xy_stride > 1:
-            g = g[:, ::xy_stride, ::xy_stride]
-        qs_cp = cp.asarray(qs, dtype=cp.float32)
-        for s in range(0, Z, z_chunk):
-            ge = g[s : s + z_chunk]
+        # Upload only z_chunk slices at a time so VRAM never holds the full
+        # volume (chunking the transfer, not just the percentile working set).
+        qs_cp = cp.asarray(qs, dtype=cp.float32)  # pragma: no cover
+        for s in range(0, Z, z_chunk):  # pragma: no cover
+            e = min(Z, s + z_chunk)
+            ge = cp.asarray(arr3d[s:e, ::xy_stride, ::xy_stride], dtype=cp.float32)
             if ge.size == 0:
                 break
             flat = ge.reshape(ge.shape[0], -1)
             p = cp.percentile(flat, qs_cp, axis=1, method="linear")
             out[:, s : s + ge.shape[0]] = cp.asnumpy(p).astype(np.float32, copy=False)
+            del ge, flat, p
     else:
-        a = np.asarray(arr3d, dtype=np.float32)
-        if xy_stride > 1:
-            a = a[:, ::xy_stride, ::xy_stride]
+        # Upcast only z_chunk slices at a time so the full volume is never
+        # materialized as float32 (mirrors the GPU chunked path above).
+        # Percentiles are per-slice (axis=1), so chunking over z and striding
+        # before the upcast selects exactly the same values as upcasting the
+        # whole volume first — results are bit-identical.
         for s in range(0, Z, z_chunk):
-            ae = a[s : s + z_chunk]
+            e = min(Z, s + z_chunk)
+            ae = np.asarray(arr3d[s:e, ::xy_stride, ::xy_stride], dtype=np.float32)
+            if ae.size == 0:
+                break
             flat = ae.reshape(ae.shape[0], -1)
-            try:
-                p = xp_percentile(flat, qs, axis=1)
-            except TypeError:
-                p = xp_percentile(flat, qs, axis=1)
+            p = xp_percentile(flat, qs, axis=1)
             out[:, s : s + ae.shape[0]] = p.astype(np.float32, copy=False)
     return out
 
@@ -1071,6 +1074,20 @@ def compute_z_gain(
     return info, target
 
 
+# Volumes whose float32 working set (input upcast + output) would exceed this
+# many bytes are routed through the streaming writer instead of materializing
+# the full float32 volume on GPU+host. ~3GB input -> ~12GB working set is the
+# documented OOM regime for z_attenuation (see CLAUDE.md "Known Issues").
+_FULL_APPLY_BYTE_BUDGET = 3 * 1024**3
+# Default z-chunk for auto-delegated streaming (matches the apply-step default).
+_STREAM_FALLBACK_Z_CHUNK = 64
+
+
+def _should_stream_apply(vol3d) -> bool:
+    """True when the float32 working set (~4x input bytes) exceeds the budget."""
+    return int(vol3d.nbytes) * 4 > _FULL_APPLY_BYTE_BUDGET
+
+
 # ---------------- apply (STREAMING), original dtype, uniform scale_factor ----------------
 def apply_and_write_full(
     vol3d,
@@ -1081,8 +1098,28 @@ def apply_and_write_full(
     out_path: Path,
     compress: bool,
     photometric="minisblack",
+    z_apply_chunk: int = _STREAM_FALLBACK_Z_CHUNK,
 ):
-    """Apply gains to full volume and write once via imwrite after squeezing axes."""
+    """Apply gains to full volume and write once via imwrite after squeezing axes.
+
+    Large volumes (float32 working set over ``_FULL_APPLY_BYTE_BUDGET``) are
+    transparently delegated to :func:`apply_and_write_streaming`, which never
+    holds the full float32 volume in memory and so avoids the documented OOM.
+    The caller's configured ``z_apply_chunk`` is honored for that fallback.
+    """
+    if _should_stream_apply(vol3d):
+        apply_and_write_streaming(
+            vol3d,
+            info,
+            t_gain,
+            use_gpu,
+            z_apply_chunk,
+            scale_factor,
+            out_path,
+            compress,
+            photometric=photometric,
+        )
+        return
     dtype = vol3d.dtype
     dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
     if use_gpu and _HAVE_CUPY:
@@ -1170,13 +1207,24 @@ def apply_and_write_streaming(
 
             page_num += buf.shape[0]
 
+            # metadata=None keeps tifffile from emitting per-write shaped
+            # series metadata; without it every chunk became its own series
+            # and imread() silently returned only the first z_apply_chunk
+            # slices. With it all chunks land in one uniform series and
+            # read-back yields the full (Z, H, W) volume.
             if compress:
                 try:
-                    tw.write(buf, photometric=photometric, compression="zstd", compressionargs={"level": 3})
+                    tw.write(
+                        buf,
+                        photometric=photometric,
+                        compression="zstd",
+                        compressionargs={"level": 3},
+                        metadata=None,
+                    )
                 except TypeError:
-                    tw.write(buf, photometric=photometric, compression="zstd")
+                    tw.write(buf, photometric=photometric, compression="zstd", metadata=None)
             else:
-                tw.write(buf, photometric=photometric)
+                tw.write(buf, photometric=photometric, metadata=None)
             del buf
 
 
@@ -1190,12 +1238,32 @@ def apply_and_write_full_async(
     compress: bool,
     saver: PipelinedTiffSaver,
     photometric="minisblack",
+    z_apply_chunk: int = _STREAM_FALLBACK_Z_CHUNK,
 ):
     """Apply gains to full volume and queue async write via PipelinedTiffSaver.
 
     This variant returns immediately after queuing the write, allowing the caller
     to continue processing while I/O happens in the background.
+
+    Large volumes (float32 working set over ``_FULL_APPLY_BYTE_BUDGET``) are
+    delegated to the synchronous streaming writer to avoid the documented OOM;
+    the async fast-path is reserved for volumes small enough to materialize
+    safely. The caller's configured ``z_apply_chunk`` is honored for that
+    fallback.
     """
+    if _should_stream_apply(vol3d):
+        apply_and_write_streaming(
+            vol3d,
+            info,
+            t_gain,
+            use_gpu,
+            z_apply_chunk,
+            scale_factor,
+            out_path,
+            compress,
+            photometric=photometric,
+        )
+        return
     dtype = vol3d.dtype
     dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
     if use_gpu and _HAVE_CUPY:
@@ -1224,26 +1292,14 @@ def apply_and_write_full_async(
     saver.save_async(out_path, out_np, compress, photometric=photometric)
 
 
-def apply_and_write_oblique_full(
-    vol3d,
-    info,
-    t_gain: float,
-    scale_factor: float,
-    out_path: Path,
-    compress: bool,
-    photometric: str = "minisblack",
-):
-    """Apply a per-voxel oblique-axis gain field and write the volume.
+def _oblique_gain_fields(
+    info, Z: int, H: int, W: int
+) -> tuple[np.ndarray, np.ndarray, float, float, float]:
+    """Precompute the separable oblique gain factors shared by the full and
+    streaming apply paths.
 
-    Used for lattice lightsheet datasets where the illumination axis is
-    tilted relative to the deskewed z-axis. The gain is
-    ``g(x, y, z) = clip(target * exp(-(α·(m_x·x + m_y·y + z) + β)), lower, max)``
-    which is separable into three 1D exponentials over x, y, z so we
-    compute G_x[W], G_y[H], G_z[Z] once and apply z-slice by z-slice.
+    Returns ``(g_z_factor, yx_gain, lower, max_gain, bg_scalar)``.
     """
-    dtype = vol3d.dtype
-    dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
-    Z, H, W = vol3d.shape
     alpha = float(info["oblique_alpha"])
     beta = float(info["oblique_beta"])
     m_x = float(info["oblique_m_x"])
@@ -1262,23 +1318,137 @@ def apply_and_write_oblique_full(
     g_x = np.exp(-alpha * m_x * x_idx).astype(np.float32)
     yx_gain = (g_y[:, None] * g_x[None, :]).astype(np.float32)
     lower = 1.0 if boost_only_z else 1.0 / float(max_gain)
-
-    out_np = np.empty(vol3d.shape, dtype=dtype)
-    a = vol3d.astype(np.float32, copy=False)
     # NaN/inf in the fit (degenerate volume) becomes identity gain so the
     # apply step can't poison the output with NaNs propagated through clip.
     if not np.isfinite(g_z_factor).all():
         g_z_factor = np.where(np.isfinite(g_z_factor), g_z_factor, 1.0).astype(np.float32)
     if not np.isfinite(yx_gain).all():
         yx_gain = np.where(np.isfinite(yx_gain), yx_gain, 1.0).astype(np.float32)
+    return g_z_factor, yx_gain, lower, max_gain, bg_scalar
+
+
+def _apply_oblique_slice(
+    vol_z,
+    z: int,
+    g_z_factor: np.ndarray,
+    yx_gain: np.ndarray,
+    lower: float,
+    max_gain: float,
+    bg_scalar: float,
+    t_gain: float,
+    scale_factor: float,
+    dtype,
+    dtype_max_val,
+) -> np.ndarray:
+    """Apply the oblique gain to one z-slice; upcasts only that slice to f32."""
+    slice_gain = g_z_factor[z] * yx_gain
+    np.clip(slice_gain, lower, float(max_gain), out=slice_gain)
+    a_z = vol_z.astype(np.float32, copy=False)
+    tmp = (a_z - bg_scalar) * slice_gain * float(t_gain) * float(scale_factor)
+    if dtype_max_val is not None:
+        return np.clip(tmp, 0, dtype_max_val).astype(dtype, copy=False)
+    return np.maximum(tmp, 0).astype(dtype, copy=False)
+
+
+def apply_and_write_oblique_streaming(
+    vol3d,
+    info,
+    t_gain: float,
+    scale_factor: float,
+    out_path: Path,
+    compress: bool,
+    photometric: str = "minisblack",
+    z_apply_chunk: int = _STREAM_FALLBACK_Z_CHUNK,
+):
+    """Oblique-gain apply in z-chunks, writing each chunk directly to the TIFF.
+
+    Mirrors :func:`apply_and_write_streaming`: only one z-chunk (plus the
+    precomputed 2D gain field) is ever resident in float32, so neither the
+    full float32 input nor a full output array is materialized. Per-voxel
+    values are computed by the same :func:`_apply_oblique_slice` used by the
+    full path and are therefore identical.
+    """
+    dtype = vol3d.dtype
+    dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
+    Z, H, W = vol3d.shape
+    g_z_factor, yx_gain, lower, max_gain, bg_scalar = _oblique_gain_fields(info, Z, H, W)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
+    with TiffWriter(str(out_path), bigtiff=True) as tw:
+        for s in range(0, Z, z_apply_chunk):
+            e = min(Z, s + z_apply_chunk)
+            buf = np.empty((e - s, H, W), dtype=dtype)
+            for z in range(s, e):
+                buf[z - s] = _apply_oblique_slice(
+                    vol3d[z], z, g_z_factor, yx_gain, lower, max_gain, bg_scalar,
+                    t_gain, scale_factor, dtype, dtype_max_val,
+                )
+            # metadata=None keeps tifffile from emitting per-write shaped
+            # series metadata, so every chunk lands in one uniform series and
+            # imread() returns the full (Z, H, W) volume on read-back.
+            if compress:
+                try:
+                    tw.write(
+                        buf,
+                        photometric=photometric,
+                        compression="zstd",
+                        compressionargs={"level": 3},
+                        metadata=None,
+                    )
+                except TypeError:
+                    tw.write(buf, photometric=photometric, compression="zstd", metadata=None)
+            else:
+                tw.write(buf, photometric=photometric, metadata=None)
+            del buf
+
+
+def apply_and_write_oblique_full(
+    vol3d,
+    info,
+    t_gain: float,
+    scale_factor: float,
+    out_path: Path,
+    compress: bool,
+    photometric: str = "minisblack",
+):
+    """Apply a per-voxel oblique-axis gain field and write the volume.
+
+    Used for lattice lightsheet datasets where the illumination axis is
+    tilted relative to the deskewed z-axis. The gain is
+    ``g(x, y, z) = clip(target * exp(-(α·(m_x·x + m_y·y + z) + β)), lower, max)``
+    which is separable into three 1D exponentials over x, y, z so we
+    compute G_x[W], G_y[H], G_z[Z] once and apply z-slice by z-slice.
+
+    Large volumes (float32 working set over ``_FULL_APPLY_BYTE_BUDGET``) are
+    transparently delegated to :func:`apply_and_write_oblique_streaming`,
+    which computes the same per-voxel values but never holds a full output
+    array (mirroring the :func:`apply_and_write_full` delegation). The
+    non-streamed path below also upcasts only one z-slice to float32 at a
+    time, so the full float32 input copy of the previous implementation is
+    gone in both regimes.
+    """
+    if _should_stream_apply(vol3d):
+        apply_and_write_oblique_streaming(
+            vol3d,
+            info,
+            t_gain,
+            scale_factor,
+            out_path,
+            compress,
+            photometric=photometric,
+        )
+        return
+    dtype = vol3d.dtype
+    dtype_max_val = np.iinfo(dtype).max if np.issubdtype(dtype, np.integer) else None
+    Z, H, W = vol3d.shape
+    g_z_factor, yx_gain, lower, max_gain, bg_scalar = _oblique_gain_fields(info, Z, H, W)
+
+    out_np = np.empty(vol3d.shape, dtype=dtype)
     for z in range(Z):
-        slice_gain = g_z_factor[z] * yx_gain
-        np.clip(slice_gain, lower, float(max_gain), out=slice_gain)
-        tmp = (a[z] - bg_scalar) * slice_gain * float(t_gain) * float(scale_factor)
-        if dtype_max_val is not None:
-            out_np[z] = np.clip(tmp, 0, dtype_max_val).astype(dtype, copy=False)
-        else:
-            out_np[z] = np.maximum(tmp, 0).astype(dtype, copy=False)
+        out_np[z] = _apply_oblique_slice(
+            vol3d[z], z, g_z_factor, yx_gain, lower, max_gain, bg_scalar,
+            t_gain, scale_factor, dtype, dtype_max_val,
+        )
 
     out_np = np.squeeze(out_np)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -2363,10 +2533,27 @@ def _run_z_normalization(
                 elif saver is not None:
                     # Use async write for pipelined I/O (returns immediately)
                     apply_and_write_full_async(
-                        vol3d, info, t_gain, use_gpu, scale_factor, out_path, tiff_compress, saver
+                        vol3d,
+                        info,
+                        t_gain,
+                        use_gpu,
+                        scale_factor,
+                        out_path,
+                        tiff_compress,
+                        saver,
+                        z_apply_chunk=z_apply_chunk,
                     )
                 else:
-                    apply_and_write_full(vol3d, info, t_gain, use_gpu, scale_factor, out_path, tiff_compress)
+                    apply_and_write_full(
+                        vol3d,
+                        info,
+                        t_gain,
+                        use_gpu,
+                        scale_factor,
+                        out_path,
+                        tiff_compress,
+                        z_apply_chunk=z_apply_chunk,
+                    )
 
             # Per-slice rows
             Z = vol3d.shape[0]

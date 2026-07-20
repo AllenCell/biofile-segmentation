@@ -606,7 +606,11 @@ def calculate_test_crop_coords(
     return crop_coords, original_dims, cropped_dims
 
 
-def apply_crop_to_volume(volume: np.ndarray, crop_coords: tuple[int, int, int, int, int, int]) -> np.ndarray:
+def apply_crop_to_volume(
+    volume: np.ndarray,
+    crop_coords: tuple[int, int, int, int, int, int],
+    axis_order: str | None = None,
+) -> np.ndarray:
     """
     Apply crop coordinates to volume.
 
@@ -616,11 +620,35 @@ def apply_crop_to_volume(volume: np.ndarray, crop_coords: tuple[int, int, int, i
         Input volume (Z, Y, X) or (Z, C, Y, X) or (T, Z, Y, X) or (T, Z, C, Y, X)
     crop_coords : tuple
         (z_min, z_max, y_min, y_max, x_min, x_max)
+    axis_order : str, optional
+        Explicit layout for 4D inputs to disambiguate ``"ZCYX"`` from ``"TZYX"``.
+        When provided, the leading axes are interpreted exactly as named (the
+        z-crop is applied to the ``Z`` axis and the time/channel axis is kept
+        in full).
+
+        For 4D inputs, ``axis_order`` is **required whenever the layout is
+        ambiguous** — i.e. when ``volume.shape[1] < 10``, which could be either
+        ``(Z, C, Y, X)`` (small channel axis) or a short timelapse
+        ``(T, Z, Y, X)`` (few z-slices). In that case omitting ``axis_order``
+        raises a ``ValueError`` instead of guessing, so a short timelapse can no
+        longer be silently misread as channels (which would drop timepoints by
+        cropping the time axis).
+
+        For the *unambiguous* 4D case (``volume.shape[1] >= 10``) the layout is
+        treated as ``(T, Z, Y, X)`` when ``axis_order`` is omitted, preserving
+        prior behavior for large-Z timelapses.
 
     Returns
     -------
     cropped : ndarray
         Cropped volume with same number of dimensions
+
+    Raises
+    ------
+    ValueError
+        If a 4D volume with an ambiguous layout (``shape[1] < 10``) is passed
+        without an explicit ``axis_order``, or if an unsupported ``axis_order``
+        is given.
 
     Examples
     --------
@@ -631,11 +659,17 @@ def apply_crop_to_volume(volume: np.ndarray, crop_coords: tuple[int, int, int, i
     >>> cropped.shape
     (50, 200, 200)
 
-    >>> # 4D volume (Z, C, Y, X)
+    >>> # 4D volume (Z, C, Y, X) — ambiguous, so axis_order is required
     >>> vol = np.random.rand(100, 2, 512, 512)
-    >>> cropped = apply_crop_to_volume(vol, coords)
+    >>> cropped = apply_crop_to_volume(vol, coords, axis_order="ZCYX")
     >>> cropped.shape
     (50, 2, 200, 200)
+
+    >>> # 4D short timelapse — disambiguate with axis_order
+    >>> vol = np.random.rand(5, 100, 512, 512)
+    >>> cropped = apply_crop_to_volume(vol, coords, axis_order="TZYX")
+    >>> cropped.shape
+    (5, 50, 200, 200)
     """
     z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
 
@@ -644,13 +678,28 @@ def apply_crop_to_volume(volume: np.ndarray, crop_coords: tuple[int, int, int, i
         return volume[z_min:z_max, y_min:y_max, x_min:x_max]
     elif volume.ndim == 4:
         # Could be (Z, C, Y, X) or (T, Z, Y, X)
-        # Heuristic: if second dimension is small (<10), likely channels
+        if axis_order is not None:
+            order = axis_order.upper()
+            if order == "ZCYX":
+                return volume[z_min:z_max, :, y_min:y_max, x_min:x_max]
+            elif order == "TZYX":
+                return volume[:, z_min:z_max, y_min:y_max, x_min:x_max]
+            else:
+                raise ValueError(f"Unsupported axis_order {axis_order!r} for 4D volume. Expected 'ZCYX' or 'TZYX'.")
+        # No explicit layout. A small second axis (< 10) is genuinely
+        # ambiguous: it could be channels (Z, C, Y, X) or the z-axis of a
+        # short timelapse (T, Z, Y, X) with few z-slices. Guessing here risks
+        # cropping the wrong axis and silently dropping timepoints, so require
+        # the caller to disambiguate.
         if volume.shape[1] < 10:
-            # (Z, C, Y, X)
-            return volume[z_min:z_max, :, y_min:y_max, x_min:x_max]
-        else:
-            # (T, Z, Y, X) - treat first dimension as time
-            return volume[:, z_min:z_max, y_min:y_max, x_min:x_max]
+            raise ValueError(
+                f"Ambiguous 4D volume layout (shape={volume.shape}): a small "
+                "second axis could be channels (Z, C, Y, X) or the z-axis of a "
+                "short timelapse (T, Z, Y, X). Pass axis_order='TZYX' or "
+                "axis_order='ZCYX' to disambiguate instead of relying on a guess."
+            )
+        # Unambiguous (shape[1] >= 10): treat first dimension as time (T, Z, Y, X).
+        return volume[:, z_min:z_max, y_min:y_max, x_min:x_max]
     elif volume.ndim == 5:
         # (T, Z, C, Y, X)
         return volume[:, z_min:z_max, :, y_min:y_max, x_min:x_max]

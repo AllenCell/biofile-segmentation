@@ -278,7 +278,6 @@ class NucleusTracker:
         self.tracks: dict[int, list[Nucleus]] = {}
         self.next_track_id = 1
         self.timepoint_nuclei: dict[int, list[Nucleus]] = {}
-        self.track_history: dict[int, list[int]] = {}
         self.timepoint_masks: dict[int, np.ndarray] = {}
 
         self.prev_frame_shift = np.array([0.0, 0.0, 0.0], dtype=np.float32)
@@ -339,8 +338,6 @@ class NucleusTracker:
         else:
             self.timepoint_masks = {timepoint: mask_np}
 
-        self.track_history = {}
-
     def track_timepoint(self, timepoint: int) -> list[int]:
         """Track nuclei for a new timepoint.
 
@@ -384,7 +381,6 @@ class NucleusTracker:
             for n in current_nuclei:
                 n.track_id = self.next_track_id
                 self.tracks[self.next_track_id] = [n]
-                self.track_history[self.next_track_id] = [n.timepoint]
                 self.next_track_id += 1
             return [timepoint]
 
@@ -416,7 +412,6 @@ class NucleusTracker:
         for n in current_nuclei:
             n.track_id = self.next_track_id
             self.tracks[self.next_track_id] = [n]
-            self.track_history[self.next_track_id] = [n.timepoint]
             self.next_track_id += 1
 
         # Estimate average diameter from first frame
@@ -479,7 +474,6 @@ class NucleusTracker:
                 if n.track_id is None:
                     n.track_id = self.next_track_id
                     self.tracks[self.next_track_id] = [n]
-                    self.track_history[self.next_track_id] = [n.timepoint]
                     self.next_track_id += 1
             return []
 
@@ -629,7 +623,7 @@ class NucleusTracker:
                         self.dist_weight_in_cost,
                         plausibility_fn,
                         self.tracks,
-                        self.track_history,
+                        {},
                         next_id_container,
                         DUMMY_COST,
                         min_overlap_fraction=self.min_overlap_fraction,
@@ -651,7 +645,7 @@ class NucleusTracker:
                             row_to_curr,
                             plausibility_fn,
                             self.tracks,
-                            self.track_history,
+                            {},
                             next_id_container,
                             mitosis_cost_threshold=self.mitosis_cost_threshold,
                             max_daughter_parent_ratio=0.80,
@@ -676,7 +670,7 @@ class NucleusTracker:
                         min_volume_threshold,
                         plausibility_fn,
                         self.tracks,
-                        self.track_history,
+                        {},
                         next_id_container,
                         max_volume_ratio=5.0,
                         z_scale=self.z_scale,
@@ -688,7 +682,6 @@ class NucleusTracker:
                         curr_n = curr_nuclei[curr_idx]
                         curr_n.track_id = self.next_track_id
                         self.tracks[self.next_track_id] = [curr_n]
-                        self.track_history[self.next_track_id] = [curr_n.timepoint]
                         self.next_track_id += 1
 
                     # Volume-based mitosis detection
@@ -698,7 +691,7 @@ class NucleusTracker:
                             prev_nuclei,
                             curr_nuclei,
                             self.tracks,
-                            self.track_history,
+                            {},
                             next_id_container,
                             self.avg_diameter,
                             z_scale=self.z_scale,
@@ -760,7 +753,7 @@ class NucleusTracker:
             curr_nuclei,
             plausibility_fn,
             self.tracks,
-            self.track_history,
+            {},
             next_id_container,
             cost_threshold=1.0,
         )
@@ -776,7 +769,7 @@ class NucleusTracker:
             row_to_curr,
             plausibility_fn,
             self.tracks,
-            self.track_history,
+            {},
             next_id_container,
             mitosis_cost_threshold=self.mitosis_cost_threshold,
             max_daughter_parent_ratio=0.80,
@@ -801,7 +794,7 @@ class NucleusTracker:
             min_volume_threshold,
             plausibility_fn,
             self.tracks,
-            self.track_history,
+            {},
             next_id_container,
             max_volume_ratio=5.0,
             z_scale=self.z_scale,
@@ -813,7 +806,6 @@ class NucleusTracker:
             curr_n = curr_nuclei[curr_idx]
             curr_n.track_id = self.next_track_id
             self.tracks[self.next_track_id] = [curr_n]
-            self.track_history[self.next_track_id] = [curr_n.timepoint]
             self.next_track_id += 1
 
         # Volume-based mitosis detection
@@ -823,7 +815,7 @@ class NucleusTracker:
                 prev_nuclei,
                 curr_nuclei,
                 self.tracks,
-                self.track_history,
+                {},
                 next_id_container,
                 self.avg_diameter,
                 z_scale=self.z_scale,

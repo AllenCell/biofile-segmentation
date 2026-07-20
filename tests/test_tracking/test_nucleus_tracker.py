@@ -159,6 +159,38 @@ def test_tracking_statistics():
 
 
 @pytest.mark.unit
+def test_tracker_has_no_dead_track_history_attribute():
+    """ISSUE 10: the unused per-frame ``track_history`` state was removed.
+
+    It was reset to {} on every add_timepoint (discarding whatever the matchers
+    wrote) and never read back, so it was dead state. Confirm the attribute is
+    gone and that multi-frame tracking still links a moving nucleus into one
+    continuous track (i.e. cross-frame tracking never depended on it).
+    """
+    tracker = NucleusTracker(search_radius=50.0)
+    assert not hasattr(tracker, "track_history")
+
+    mask1 = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask1[3:6, 3:6, 3:6] = 1
+    nuclei1 = extract_nuclei_from_mask(mask1, timepoint=1)
+    tracker.add_timepoint(1, nuclei1, mask1)
+    tracker.track_timepoint(1)
+
+    mask2 = np.zeros((10, 10, 10), dtype=np.uint16)
+    mask2[4:7, 4:7, 4:7] = 1  # overlaps frame 1
+    nuclei2 = extract_nuclei_from_mask(mask2, timepoint=2)
+    tracker.add_timepoint(2, nuclei2, mask2)
+    tracker.track_timepoint(2)
+
+    # add_timepoint no longer wipes any per-frame history attribute.
+    assert not hasattr(tracker, "track_history")
+    # One continuous 2-frame track.
+    assert len(tracker.tracks) == 1
+    (track,) = tracker.tracks.values()
+    assert [n.timepoint for n in track] == [1, 2]
+
+
+@pytest.mark.unit
 def test_save_tracking_data_writes_json_pickle_and_lut(tmp_path):
     """save_tracking_data writes tracking_data.json/.pkl + object_id_to_track_id.csv.
 

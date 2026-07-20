@@ -147,7 +147,9 @@ class TestDetectMitosisByVolume:
 
         next_id = [100]
         # 75th percentile of [1000]*6 + [400]*5 = 1000 (robust to condensed tail)
-        result = detect_mitosis_by_volume(prev_nuclei, curr_nuclei, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
+        result = detect_mitosis_by_volume(
+            prev_nuclei, curr_nuclei, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125
+        )
         assert result == 1
         assert d1.parent_id == 1
 
@@ -162,6 +164,41 @@ class TestDetectMitosisByVolume:
         next_id = [100]
         result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
         assert result == 0
+
+    def test_detect_mitosis_by_volume_z_offset_daughters_rejected_by_anisotropy(self):
+        """Daughters offset in z beyond the physical gate are rejected.
+
+        The anisotropy correction must MULTIPLY dz by z_scale (physical units),
+        not divide. Parent at z=10; daughters at z=24 (dz=14). With correct
+        scaling the z-distance is 14*3.125=43.75 > gate(=2*20=40), so the pair
+        is too far and no mitosis is detected. The old inverted ``/= z_scale``
+        shrank dz to ~4.5, wrongly admitting the pair.
+        """
+        from bfs2.tracking.mitosis_detection import detect_mitosis_by_volume
+
+        prev, curr, tracks, history, _, _, _ = _build_parent_scenario(
+            daughter1_pos=(24.0, 95.0, 100.0),
+            daughter2_pos=(24.0, 105.0, 100.0),
+        )
+        next_id = [100]
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
+        assert result == 0
+
+    def test_detect_mitosis_by_volume_in_plane_daughters_detected(self):
+        """Control: the same daughters at the parent's z are within the gate.
+
+        Confirms the rejection above is due to the z anisotropy term, not some
+        other gate: identical xy layout, only z differs.
+        """
+        from bfs2.tracking.mitosis_detection import detect_mitosis_by_volume
+
+        prev, curr, tracks, history, _, _, _ = _build_parent_scenario(
+            daughter1_pos=(10.0, 95.0, 100.0),
+            daughter2_pos=(10.0, 105.0, 100.0),
+        )
+        next_id = [100]
+        result = detect_mitosis_by_volume(prev, curr, tracks, history, next_id, avg_diameter=20.0, z_scale=3.125)
+        assert result == 1
 
     def test_daughter_volume_ratio_too_extreme(self):
         """Daughters with very unequal volumes -> rejected."""
@@ -201,7 +238,9 @@ class TestDetectMitosisByVolume:
         prev = [_make_nucleus(1, 1, (10.0, 100.0, 100.0), area=300, track_id=1)]
         curr = [_make_nucleus(2, 2, (10.0, 100.0, 100.0), area=500, track_id=2)]
         next_id = [10]
-        result = detect_mitosis_by_volume(prev, curr, {1: prev, 2: curr}, {1: [1], 2: [2]}, next_id, avg_diameter=20.0, z_scale=3.125)
+        result = detect_mitosis_by_volume(
+            prev, curr, {1: prev, 2: curr}, {1: [1], 2: [2]}, next_id, avg_diameter=20.0, z_scale=3.125
+        )
         assert result == 0
 
     def test_fragment_parent_rejected(self):

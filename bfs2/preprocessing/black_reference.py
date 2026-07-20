@@ -744,10 +744,22 @@ def subtract_pixel_offset_inplace(
     if out is None:
         out = np.empty_like(raw_stack)
 
+    # Validate the offset fits the stack dtype before casting, so an
+    # out-of-range value raises a clear error instead of NumPy's OverflowError.
+    if np.issubdtype(raw_stack.dtype, np.integer):
+        info = np.iinfo(raw_stack.dtype)
+        if not (info.min <= offset_value <= info.max):
+            raise ValueError(
+                f"offset_value {offset_value} is out of range for dtype "
+                f"{raw_stack.dtype} (valid range: {info.min}-{info.max})."
+            )
+
     # Create scalar array for cv2.subtract (must match dtype)
     offset_arr = np.array([offset_value], dtype=raw_stack.dtype)
 
-    # cv2.subtract handles 2D arrays, so we iterate over leading dimensions
+    # cv2.subtract treats the trailing axis as channels, so it must be called
+    # per 2D (Y, X) slice (a single call on a 3D/4D array raises a size
+    # mismatch). Iterate over the leading dimensions.
     if raw_stack.ndim == 3:
         for z in range(raw_stack.shape[0]):
             cv2.subtract(raw_stack[z], offset_arr, dst=out[z])
@@ -1162,22 +1174,13 @@ def subtract_black_reference(raw_stack: np.ndarray, br_image: np.ndarray) -> np.
     np.ndarray
         3D subtracted data (Z, Y, X) in same dtype as input
     """
-    original_dtype = raw_stack.dtype
-
-    # Convert to float for safe subtraction
-    raw_float = raw_stack.astype(np.float32)
-    br_float = br_image.astype(np.float32)
-
-    # Subtract BR from each Z slice
-    subtracted = raw_float - br_float[np.newaxis, :, :]
-
-    # Clip to valid range for dtype
-    subtracted = np.clip(
-        subtracted, 0, np.iinfo(original_dtype).max if np.issubdtype(original_dtype, np.integer) else subtracted.max()
-    )
-
-    # Convert back to original dtype
-    return subtracted.astype(original_dtype)
+    # Delegate to the cv2 saturating in-place implementation, which produces
+    # identical clamped-to-0 results without upcasting the whole stack to
+    # float32 (avoids the large transient RAM allocation). br_image is cast to
+    # the stack dtype so cv2 saturating subtraction matches the old clip-to-0.
+    br_same = br_image.astype(raw_stack.dtype, copy=False)
+    out = np.empty_like(raw_stack)
+    return subtract_black_reference_inplace(raw_stack, br_same, out=out)
 
 
 def process_single_file(
@@ -1845,20 +1848,11 @@ def subtract_pixel_offset(raw_stack: np.ndarray, offset_value: int) -> np.ndarra
     np.ndarray
         Offset-corrected data in same dtype and shape as input
     """
-    original_dtype = raw_stack.dtype
-
-    # Convert to float for safe subtraction
-    raw_float = raw_stack.astype(np.float32)
-
-    # Subtract constant offset
-    corrected = raw_float - float(offset_value)
-
-    # Clip to valid range for dtype
-    max_value = np.iinfo(original_dtype).max if np.issubdtype(original_dtype, np.integer) else corrected.max()
-    corrected = np.clip(corrected, 0, max_value)
-
-    # Convert back to original dtype
-    return corrected.astype(original_dtype)
+    # Delegate to the cv2 saturating in-place implementation, which produces
+    # identical clamped-to-0 results without upcasting the whole stack to
+    # float32 (avoids the large transient RAM allocation).
+    out = np.empty_like(raw_stack)
+    return subtract_pixel_offset_inplace(raw_stack, offset_value, out=out)
 
 
 def process_single_file_offset(

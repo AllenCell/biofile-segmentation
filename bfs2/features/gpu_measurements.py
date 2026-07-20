@@ -117,6 +117,48 @@ def need_minmax(metrics: Iterable[str]) -> bool:
     return ("min" in ms) or ("max" in ms)
 
 
+def weighted_centroid_with_geometric_fallback(
+    weighted_coord_sums: np.ndarray,
+    intensity_sums: np.ndarray,
+    geometric_coord_sums: np.ndarray,
+    voxel_counts: np.ndarray,
+) -> np.ndarray:
+    """
+    Intensity-weighted centroid coordinate with a geometric-centroid fallback.
+
+    For each label, returns ``Σ(coord·intensity) / Σintensity`` when the
+    intensity sum is non-zero, otherwise the unweighted geometric centroid
+    ``Σcoord / voxel_count``. When a label has zero voxels the result is 0.
+
+    This mirrors the CuPy reduction in :func:`gpu_label_reductions` so the
+    fallback semantics can be validated on CPU.
+
+    Parameters
+    ----------
+    weighted_coord_sums : np.ndarray
+        Per-label Σ(coord · intensity).
+    intensity_sums : np.ndarray
+        Per-label Σintensity.
+    geometric_coord_sums : np.ndarray
+        Per-label Σcoord (unweighted).
+    voxel_counts : np.ndarray
+        Per-label voxel counts.
+
+    Returns
+    -------
+    np.ndarray
+        Per-label centroid coordinate (float).
+    """
+    weighted_coord_sums = np.asarray(weighted_coord_sums, dtype=np.float64)
+    intensity_sums = np.asarray(intensity_sums, dtype=np.float64)
+    geometric_coord_sums = np.asarray(geometric_coord_sums, dtype=np.float64)
+    voxel_counts = np.asarray(voxel_counts, dtype=np.float64)
+
+    geo = np.where(voxel_counts != 0, geometric_coord_sums / np.where(voxel_counts != 0, voxel_counts, 1.0), 0.0)
+    weighted = weighted_coord_sums / np.where(intensity_sums != 0, intensity_sums, 1.0)
+    return np.where(intensity_sums != 0, weighted, geo)
+
+
 def gpu_label_reductions(
     mask: np.ndarray, img: np.ndarray, labels_sorted: np.ndarray, metrics: list[str]
 ) -> dict[str, np.ndarray]:
@@ -236,8 +278,16 @@ def gpu_label_reductions(
             sumz_full = cp.bincount(lf, weights=fg_val * zf, minlength=Lmax + 1)
             sumy_full = cp.bincount(lf, weights=fg_val * yf, minlength=Lmax + 1)
             sumx_full = cp.bincount(lf, weights=fg_val * xf, minlength=Lmax + 1)
+            # Unweighted (count-weighted) coordinate sums + voxel counts for the
+            # geometric-centroid fallback used when an object's intensity sum is 0.
+            geo_sumz_full = cp.bincount(lf, weights=zf, minlength=Lmax + 1)
+            geo_sumy_full = cp.bincount(lf, weights=yf, minlength=Lmax + 1)
+            geo_sumx_full = cp.bincount(lf, weights=xf, minlength=Lmax + 1)
+            geo_counts_full = cp.bincount(lf, minlength=Lmax + 1).astype(cp.float32)
         else:
             sumz_full = sumy_full = sumx_full = None
+            geo_sumz_full = geo_sumy_full = geo_sumx_full = None
+            geo_counts_full = None
 
         if "bbox" in want:
             zmin_full = cp.full((Lmax + 1,), cp.inf, dtype=cp.float32)
@@ -260,6 +310,8 @@ def gpu_label_reductions(
         del fg, lf, fg_i64, zf_i, rem_i, yf_i, xf_i, zf, yf, xf
     else:
         sumz_full = sumy_full = sumx_full = None
+        geo_sumz_full = geo_sumy_full = geo_sumx_full = None
+        geo_counts_full = None
         zmin_full = ymin_full = xmin_full = None
         zmax_full = ymax_full = xmax_full = None
 
@@ -297,10 +349,19 @@ def gpu_label_reductions(
 
     if "centroid" in want:
         sums_l = sums_full[labels_gpu]
-        # Safe division
-        cz = cp.where(sums_l != 0, sumz_full[labels_gpu] / sums_l, cp.zeros_like(sums_l))
-        cy = cp.where(sums_l != 0, sumy_full[labels_gpu] / sums_l, cp.zeros_like(sums_l))
-        cx = cp.where(sums_l != 0, sumx_full[labels_gpu] / sums_l, cp.zeros_like(sums_l))
+        # Geometric (unweighted) centroid: Σcoord / voxel_count. Used as the
+        # fallback when the intensity sum is 0 (matches the CPU path, which uses
+        # the geometric centroid rather than a meaningless (0,0,0) corner).
+        geo_counts_l = geo_counts_full[labels_gpu]
+        nz = geo_counts_l != 0
+        geo_z = cp.where(nz, geo_sumz_full[labels_gpu] / geo_counts_l, cp.zeros_like(sums_l))
+        geo_y = cp.where(nz, geo_sumy_full[labels_gpu] / geo_counts_l, cp.zeros_like(sums_l))
+        geo_x = cp.where(nz, geo_sumx_full[labels_gpu] / geo_counts_l, cp.zeros_like(sums_l))
+        # Intensity-weighted centroid where sums_l != 0, else geometric fallback.
+        wz = sums_l != 0
+        cz = cp.where(wz, sumz_full[labels_gpu] / sums_l, geo_z)
+        cy = cp.where(wz, sumy_full[labels_gpu] / sums_l, geo_y)
+        cx = cp.where(wz, sumx_full[labels_gpu] / sums_l, geo_x)
         out["gpu_centroid_z"] = cz.get().astype(np.float32, copy=False)
         out["gpu_centroid_y"] = cy.get().astype(np.float32, copy=False)
         out["gpu_centroid_x"] = cx.get().astype(np.float32, copy=False)

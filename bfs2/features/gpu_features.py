@@ -17,13 +17,6 @@ import numpy as np
 
 from bfs2.utils.xp import (
     HAS_CUPY,
-    get_array_module_from_array,
-    xp_max,
-    xp_mean,
-    xp_median,
-    xp_min,
-    xp_std,
-    xp_sum,
     xp_unique,
 )
 
@@ -110,160 +103,359 @@ def compute_gpu_metrics(
     -------
     Dict[int, Dict[str, Any]]
         Dictionary mapping label -> metrics dict
-    """
-    results = {}
 
-    # Get unique labels (excluding background 0)
+    Notes
+    -----
+    Both branches use a single-pass, vectorized reduction over all labels
+    instead of the previous per-label ``mask == label`` full-volume scan
+    (which was O(N_labels x ZYX)):
+
+    - GPU: routes the heavy reductions through the validated bincount kernel
+      :func:`bfs2.features.gpu_measurements.gpu_label_reductions`.
+    - CPU: uses ``scipy.ndimage`` labeled reductions plus single-pass
+      coordinate gathers.
+
+    The output dict structure (keys, rounding, unit conversion, and the
+    geometric-centroid fallback for dark objects) is preserved exactly.
+    """
+    results: dict[int, dict[str, Any]] = {}
+
+    # Get unique labels (excluding background 0). np.unique returns them sorted,
+    # which is required for the sequential-relabel / searchsorted mappings below.
     labels = xp_unique(mask)
     labels = labels[labels > 0]
 
     if len(labels) == 0:
         return results
 
+    labels_sorted = np.asarray(labels)
+
     # Use GPU if available and requested
     use_gpu = HAS_CUPY and cp is not None
 
-    if use_gpu:
-        mask_gpu = cp.asarray(mask)
-        image_gpu = cp.asarray(image)
-
-        for label in labels:
-            label_mask = mask_gpu == label
-            label_int = int(label)
-
-            obj_metrics = {}
-
-            # Voxel count / volume
-            if "voxels" in metrics or "gpu_volume" in metrics:
-                voxel_count = int(cp.sum(label_mask).get())
-                obj_metrics["gpu_voxels"] = voxel_count
-                obj_metrics["gpu_volume_um3"] = voxel_count * voxel_volume_um3
-
-            # Intensity statistics
-            masked_intensities = image_gpu[label_mask]
-
-            if "int_mean" in metrics:
-                obj_metrics["gpu_int_mean"] = float(cp.mean(masked_intensities).get())
-
-            if "int_std" in metrics:
-                obj_metrics["gpu_int_std"] = float(cp.std(masked_intensities).get())
-
-            if "int_median" in metrics:
-                obj_metrics["gpu_int_median"] = float(cp.median(masked_intensities).get())
-
-            if "int_sum" in metrics:
-                obj_metrics["gpu_int_sum"] = float(cp.sum(masked_intensities).get())
-
-            if "int_min" in metrics or "min" in metrics:
-                obj_metrics["gpu_int_min"] = float(cp.min(masked_intensities).get())
-
-            if "int_max" in metrics or "max" in metrics:
-                obj_metrics["gpu_int_max"] = float(cp.max(masked_intensities).get())
-
-            # Centroid (intensity-weighted)
-            if "centroid" in metrics:
-                z_coords, y_coords, x_coords = cp.where(label_mask)
-                intensities = image_gpu[label_mask]
-                total_intensity = cp.sum(intensities)
-
-                if total_intensity > 0:
-                    obj_metrics["gpu_centroid_z_um"] = round(
-                        float((cp.sum(z_coords * intensities) / total_intensity).get()) * voxel_z_um, 3
-                    )
-                    obj_metrics["gpu_centroid_y_um"] = round(
-                        float((cp.sum(y_coords * intensities) / total_intensity).get()) * voxel_xy_um, 3
-                    )
-                    obj_metrics["gpu_centroid_x_um"] = round(
-                        float((cp.sum(x_coords * intensities) / total_intensity).get()) * voxel_xy_um, 3
-                    )
-                else:
-                    obj_metrics["gpu_centroid_z_um"] = round(float(cp.mean(z_coords).get()) * voxel_z_um, 3)
-                    obj_metrics["gpu_centroid_y_um"] = round(float(cp.mean(y_coords).get()) * voxel_xy_um, 3)
-                    obj_metrics["gpu_centroid_x_um"] = round(float(cp.mean(x_coords).get()) * voxel_xy_um, 3)
-
-            # Bounding box
-            if "bbox" in metrics:
-                z_coords, y_coords, x_coords = cp.where(label_mask)
-                obj_metrics["gpu_bbox_z_min_um"] = round(int(cp.min(z_coords).get()) * voxel_z_um, 3)
-                obj_metrics["gpu_bbox_z_max_um"] = round(int(cp.max(z_coords).get()) * voxel_z_um, 3)
-                obj_metrics["gpu_bbox_y_min_um"] = round(int(cp.min(y_coords).get()) * voxel_xy_um, 3)
-                obj_metrics["gpu_bbox_y_max_um"] = round(int(cp.max(y_coords).get()) * voxel_xy_um, 3)
-                obj_metrics["gpu_bbox_x_min_um"] = round(int(cp.min(x_coords).get()) * voxel_xy_um, 3)
-                obj_metrics["gpu_bbox_x_max_um"] = round(int(cp.max(x_coords).get()) * voxel_xy_um, 3)
-
-            results[label_int] = obj_metrics
-
-        # Free GPU memory
-        del mask_gpu, image_gpu
-        cp.get_default_memory_pool().free_all_blocks()
-
+    if use_gpu:  # pragma: no cover - requires CuPy/CUDA
+        reductions = _gpu_label_reductions_canonical(mask, image, labels_sorted, metrics)
     else:
-        # CPU fallback (with GPU-ready xp_ functions for when data is on GPU)
-        for label in labels:
-            label_mask = mask == label
-            label_int = int(label)
+        reductions = _cpu_label_reductions_canonical(mask, image, labels_sorted, metrics)
 
-            obj_metrics = {}
+    return _assemble_metric_results(reductions, labels_sorted, metrics, voxel_volume_um3, voxel_xy_um, voxel_z_um)
 
-            if "voxels" in metrics or "gpu_volume" in metrics:
-                voxel_count = int(xp_sum(label_mask))
-                obj_metrics["gpu_voxels"] = voxel_count
-                obj_metrics["gpu_volume_um3"] = voxel_count * voxel_volume_um3
 
-            masked_intensities = image[label_mask]
+def _reduction_metric_list(metrics: list[str]) -> list[str]:
+    """Translate ``compute_gpu_metrics`` metric names into the canonical metric
+    keys understood by :func:`gpu_label_reductions` / the CPU equivalent.
 
-            if "int_mean" in metrics:
-                obj_metrics["gpu_int_mean"] = float(xp_mean(masked_intensities))
+    ``gpu_label_reductions`` only knows ``voxels, int_mean, int_std, min, max,
+    centroid, bbox`` (``int_median`` / ``int_sum`` are handled separately).
+    """
+    rm: list[str] = []
+    if "voxels" in metrics or "gpu_volume" in metrics:
+        rm.append("voxels")
+    if "int_mean" in metrics:
+        rm.append("int_mean")
+    if "int_std" in metrics:
+        rm.append("int_std")
+    if "int_min" in metrics or "min" in metrics:
+        rm.append("min")
+    if "int_max" in metrics or "max" in metrics:
+        rm.append("max")
+    if "centroid" in metrics:
+        rm.append("centroid")
+    if "bbox" in metrics:
+        rm.append("bbox")
+    return rm
 
-            if "int_std" in metrics:
-                obj_metrics["gpu_int_std"] = float(xp_std(masked_intensities))
 
-            if "int_median" in metrics:
-                obj_metrics["gpu_int_median"] = float(xp_median(masked_intensities))
+def _grouped_sum_median_host(
+    mask: np.ndarray,
+    image: np.ndarray,
+    labels_sorted: np.ndarray,
+    want_sum: bool,
+    want_median: bool,
+) -> dict[str, np.ndarray]:
+    """Per-label intensity sum and/or median via a single foreground gather.
 
-            if "int_sum" in metrics:
-                obj_metrics["gpu_int_sum"] = float(xp_sum(masked_intensities))
+    Used to supplement the metrics that :func:`gpu_label_reductions` does not
+    provide. This touches each voxel once (no per-label full-volume scan).
+    Operates on host (NumPy) arrays.
+    """
+    out: dict[str, np.ndarray] = {}
+    if not (want_sum or want_median):
+        return out
 
-            if "int_min" in metrics or "min" in metrics:
-                obj_metrics["gpu_int_min"] = float(xp_min(masked_intensities))
+    n = int(len(labels_sorted))
+    lab = np.asarray(mask).ravel()
+    val = np.asarray(image).ravel().astype(np.float64, copy=False)
 
-            if "int_max" in metrics or "max" in metrics:
-                obj_metrics["gpu_int_max"] = float(xp_max(masked_intensities))
+    fg = lab > 0
+    lf = lab[fg]
+    vf = val[fg]
+    # Map original (possibly non-sequential) labels to 0..N-1 positions.
+    pos = np.searchsorted(labels_sorted, lf)
 
-            if "centroid" in metrics:
-                xp = get_array_module_from_array(label_mask)
-                z_coords, y_coords, x_coords = xp.where(label_mask)
-                intensities = image[label_mask]
-                total_intensity = xp_sum(intensities)
+    if want_sum:
+        out["int_sum"] = np.bincount(pos, weights=vf, minlength=n).astype(np.float64, copy=False)
 
-                if total_intensity > 0:
-                    obj_metrics["gpu_centroid_z_um"] = round(
-                        float(xp_sum(z_coords * intensities) / total_intensity) * voxel_z_um, 3
-                    )
-                    obj_metrics["gpu_centroid_y_um"] = round(
-                        float(xp_sum(y_coords * intensities) / total_intensity) * voxel_xy_um, 3
-                    )
-                    obj_metrics["gpu_centroid_x_um"] = round(
-                        float(xp_sum(x_coords * intensities) / total_intensity) * voxel_xy_um, 3
-                    )
-                else:
-                    obj_metrics["gpu_centroid_z_um"] = round(float(xp_mean(z_coords)) * voxel_z_um, 3)
-                    obj_metrics["gpu_centroid_y_um"] = round(float(xp_mean(y_coords)) * voxel_xy_um, 3)
-                    obj_metrics["gpu_centroid_x_um"] = round(float(xp_mean(x_coords)) * voxel_xy_um, 3)
+    if want_median:
+        med = np.zeros(n, dtype=np.float64)
+        if lf.size:
+            order = np.argsort(pos, kind="stable")
+            spos_val = vf[order]
+            counts = np.bincount(pos, minlength=n)
+            starts = np.zeros(n, dtype=np.int64)
+            if n > 1:
+                np.cumsum(counts[:-1], out=starts[1:])
+            for i in range(n):
+                c = int(counts[i])
+                if c:
+                    med[i] = float(np.median(spos_val[starts[i] : starts[i] + c]))
+        out["int_median"] = med
 
-            if "bbox" in metrics:
-                xp = get_array_module_from_array(label_mask)
-                z_coords, y_coords, x_coords = xp.where(label_mask)
-                obj_metrics["gpu_bbox_z_min_um"] = round(int(xp_min(z_coords)) * voxel_z_um, 3)
-                obj_metrics["gpu_bbox_z_max_um"] = round(int(xp_max(z_coords)) * voxel_z_um, 3)
-                obj_metrics["gpu_bbox_y_min_um"] = round(int(xp_min(y_coords)) * voxel_xy_um, 3)
-                obj_metrics["gpu_bbox_y_max_um"] = round(int(xp_max(y_coords)) * voxel_xy_um, 3)
-                obj_metrics["gpu_bbox_x_min_um"] = round(int(xp_min(x_coords)) * voxel_xy_um, 3)
-                obj_metrics["gpu_bbox_x_max_um"] = round(int(xp_max(x_coords)) * voxel_xy_um, 3)
+    return out
 
-            results[label_int] = obj_metrics
+
+def _cpu_label_reductions_canonical(
+    mask: np.ndarray,
+    image: np.ndarray,
+    labels_sorted: np.ndarray,
+    metrics: list[str],
+) -> dict[str, np.ndarray]:
+    """Single-pass CPU label reductions using ``scipy.ndimage`` + coordinate gathers.
+
+    Returns a dict of length-N arrays (aligned to ``labels_sorted``) keyed by
+    canonical metric names consumed by :func:`_assemble_metric_results`.
+    """
+    from scipy import ndimage
+
+    mask_arr = np.asarray(mask)
+    image_arr = np.asarray(image)
+    index = np.asarray(labels_sorted)
+    n = int(len(index))
+
+    red: dict[str, np.ndarray] = {}
+
+    flat = mask_arr.ravel()
+    max_label = int(index.max())
+    counts_full = np.bincount(flat, minlength=max_label + 1)
+
+    if "voxels" in metrics or "gpu_volume" in metrics:
+        red["voxels"] = counts_full[index].astype(np.int64, copy=False)
+
+    # np.errstate: with non-sequential labels scipy.ndimage internally divides
+    # over empty intermediate bins (0/0), which is discarded for the requested
+    # indices but would otherwise emit RuntimeWarnings.
+    if "int_mean" in metrics:
+        with np.errstate(invalid="ignore", divide="ignore"):
+            red["int_mean"] = np.atleast_1d(np.asarray(ndimage.mean(image_arr, mask_arr, index), dtype=np.float64))
+
+    if "int_std" in metrics:
+        with np.errstate(invalid="ignore", divide="ignore"):
+            red["int_std"] = np.atleast_1d(
+                np.asarray(ndimage.standard_deviation(image_arr, mask_arr, index), dtype=np.float64)
+            )
+
+    if "int_median" in metrics:
+        red["int_median"] = np.atleast_1d(np.asarray(ndimage.median(image_arr, mask_arr, index), dtype=np.float64))
+
+    if "int_sum" in metrics:
+        red["int_sum"] = np.atleast_1d(np.asarray(ndimage.sum(image_arr, mask_arr, index), dtype=np.float64))
+
+    if "int_min" in metrics or "min" in metrics:
+        red["int_min"] = np.atleast_1d(np.asarray(ndimage.minimum(image_arr, mask_arr, index), dtype=np.float64))
+
+    if "int_max" in metrics or "max" in metrics:
+        red["int_max"] = np.atleast_1d(np.asarray(ndimage.maximum(image_arr, mask_arr, index), dtype=np.float64))
+
+    if "centroid" in metrics:
+        total = np.atleast_1d(np.asarray(ndimage.sum(image_arr, mask_arr, index), dtype=np.float64))
+        with np.errstate(invalid="ignore", divide="ignore"):
+            com_w = np.atleast_2d(np.asarray(ndimage.center_of_mass(image_arr, mask_arr, index), dtype=np.float64))
+            com_g = np.atleast_2d(
+                np.asarray(
+                    ndimage.center_of_mass(np.ones_like(mask_arr, dtype=np.float64), mask_arr, index),
+                    dtype=np.float64,
+                )
+            )
+        # Intensity-weighted centroid where the intensity sum is positive,
+        # geometric centroid otherwise (dark-object fallback).
+        use_w = total > 0
+        red["centroid_z"] = np.where(use_w, com_w[:, 0], com_g[:, 0])
+        red["centroid_y"] = np.where(use_w, com_w[:, 1], com_g[:, 1])
+        red["centroid_x"] = np.where(use_w, com_w[:, 2], com_g[:, 2])
+
+    if "bbox" in metrics:
+        zc, yc, xc = np.nonzero(mask_arr)
+        labs = mask_arr[zc, yc, xc]
+        pos = np.searchsorted(index, labs)
+        zmin = np.zeros(n, dtype=np.int64)
+        ymin = np.zeros(n, dtype=np.int64)
+        xmin = np.zeros(n, dtype=np.int64)
+        zmax = np.zeros(n, dtype=np.int64)
+        ymax = np.zeros(n, dtype=np.int64)
+        xmax = np.zeros(n, dtype=np.int64)
+        if labs.size:
+            big = np.iinfo(np.int64).max
+            zmin.fill(big)
+            ymin.fill(big)
+            xmin.fill(big)
+            zmax.fill(-1)
+            ymax.fill(-1)
+            xmax.fill(-1)
+            np.minimum.at(zmin, pos, zc)
+            np.maximum.at(zmax, pos, zc)
+            np.minimum.at(ymin, pos, yc)
+            np.maximum.at(ymax, pos, yc)
+            np.minimum.at(xmin, pos, xc)
+            np.maximum.at(xmax, pos, xc)
+        red["bbox_zmin"] = zmin
+        red["bbox_zmax"] = zmax
+        red["bbox_ymin"] = ymin
+        red["bbox_ymax"] = ymax
+        red["bbox_xmin"] = xmin
+        red["bbox_xmax"] = xmax
+
+    return red
+
+
+def _gpu_label_reductions_canonical(
+    mask: np.ndarray,
+    image: np.ndarray,
+    labels_sorted: np.ndarray,
+    metrics: list[str],
+) -> dict[str, np.ndarray]:  # pragma: no cover - requires CuPy/CUDA
+    """Single-pass GPU label reductions via :func:`gpu_label_reductions`.
+
+    Relabels the mask to sequential 1..N (required by the kernel), runs the
+    validated bincount reduction, remaps its output keys to the canonical
+    names, and supplements the median/sum metrics it does not provide.
+    """
+    from bfs2.features.gpu_measurements import gpu_label_reductions
+    from bfs2.features.measurement_pipeline import _relabel_sequential_view
+
+    msk_seq, _ = _relabel_sequential_view(mask)
+
+    reduction_metrics = _reduction_metric_list(metrics)
+    g = gpu_label_reductions(msk_seq, image, labels_sorted, reduction_metrics)
+
+    key_map = {
+        "gpu_voxels": "voxels",
+        "gpu_int_mean": "int_mean",
+        "gpu_int_std": "int_std",
+        "gpu_int_min": "int_min",
+        "gpu_int_max": "int_max",
+        "gpu_centroid_z": "centroid_z",
+        "gpu_centroid_y": "centroid_y",
+        "gpu_centroid_x": "centroid_x",
+        "gpu_bbox_zmin": "bbox_zmin",
+        "gpu_bbox_zmax": "bbox_zmax",
+        "gpu_bbox_ymin": "bbox_ymin",
+        "gpu_bbox_ymax": "bbox_ymax",
+        "gpu_bbox_xmin": "bbox_xmin",
+        "gpu_bbox_xmax": "bbox_xmax",
+    }
+    red: dict[str, np.ndarray] = {key_map[k]: v for k, v in g.items() if k in key_map}
+
+    # gpu_label_reductions does not compute median/sum; supplement them.
+    red.update(_grouped_sum_median_host(mask, image, labels_sorted, "int_sum" in metrics, "int_median" in metrics))
+
+    return red
+
+
+def _assemble_metric_results(
+    reductions: dict[str, np.ndarray],
+    labels_sorted: np.ndarray,
+    metrics: list[str],
+    voxel_volume_um3: float,
+    voxel_xy_um: float,
+    voxel_z_um: float,
+) -> dict[int, dict[str, Any]]:
+    """Build the per-label output dict from canonical reduction arrays.
+
+    Preserves the exact keys, rounding (3 decimals for µm quantities), and unit
+    conversions of the legacy per-label implementation.
+    """
+    results: dict[int, dict[str, Any]] = {}
+
+    for i, label in enumerate(labels_sorted):
+        label_int = int(label)
+        obj_metrics: dict[str, Any] = {}
+
+        if "voxels" in metrics or "gpu_volume" in metrics:
+            voxel_count = int(reductions["voxels"][i])
+            obj_metrics["gpu_voxels"] = voxel_count
+            obj_metrics["gpu_volume_um3"] = voxel_count * voxel_volume_um3
+
+        if "int_mean" in metrics:
+            obj_metrics["gpu_int_mean"] = float(reductions["int_mean"][i])
+
+        if "int_std" in metrics:
+            obj_metrics["gpu_int_std"] = float(reductions["int_std"][i])
+
+        if "int_median" in metrics:
+            obj_metrics["gpu_int_median"] = float(reductions["int_median"][i])
+
+        if "int_sum" in metrics:
+            obj_metrics["gpu_int_sum"] = float(reductions["int_sum"][i])
+
+        if "int_min" in metrics or "min" in metrics:
+            obj_metrics["gpu_int_min"] = float(reductions["int_min"][i])
+
+        if "int_max" in metrics or "max" in metrics:
+            obj_metrics["gpu_int_max"] = float(reductions["int_max"][i])
+
+        if "centroid" in metrics:
+            obj_metrics["gpu_centroid_z_um"] = round(float(reductions["centroid_z"][i]) * voxel_z_um, 3)
+            obj_metrics["gpu_centroid_y_um"] = round(float(reductions["centroid_y"][i]) * voxel_xy_um, 3)
+            obj_metrics["gpu_centroid_x_um"] = round(float(reductions["centroid_x"][i]) * voxel_xy_um, 3)
+
+        if "bbox" in metrics:
+            obj_metrics["gpu_bbox_z_min_um"] = round(int(reductions["bbox_zmin"][i]) * voxel_z_um, 3)
+            obj_metrics["gpu_bbox_z_max_um"] = round(int(reductions["bbox_zmax"][i]) * voxel_z_um, 3)
+            obj_metrics["gpu_bbox_y_min_um"] = round(int(reductions["bbox_ymin"][i]) * voxel_xy_um, 3)
+            obj_metrics["gpu_bbox_y_max_um"] = round(int(reductions["bbox_ymax"][i]) * voxel_xy_um, 3)
+            obj_metrics["gpu_bbox_x_min_um"] = round(int(reductions["bbox_xmin"][i]) * voxel_xy_um, 3)
+            obj_metrics["gpu_bbox_x_max_um"] = round(int(reductions["bbox_xmax"][i]) * voxel_xy_um, 3)
+
+        results[label_int] = obj_metrics
 
     return results
+
+
+def detect_timepoint_stop(mask_stems: list[str]) -> int | None:
+    """
+    Determine the inclusive ``t_stop`` index for a set of mask filenames.
+
+    Filenames are scanned for a ``T<number>`` pattern (e.g. ``..._T012_...``).
+    If any are found, the maximum extracted timepoint is returned (since those
+    are explicit timepoint labels and the processing loop is inclusive).
+
+    If none match, indices are treated as positional ``0..N-1``. The processing
+    loop uses ``range(t_start, t_stop + 1)`` (inclusive), so the last valid index
+    is ``len(mask_stems) - 1`` — returning ``len(mask_stems)`` would iterate one
+    past the last file.
+
+    Parameters
+    ----------
+    mask_stems : list of str
+        Filename stems (without extension) of the mask files.
+
+    Returns
+    -------
+    int or None
+        Inclusive stop index, or ``None`` when ``mask_stems`` is empty.
+    """
+    if not mask_stems:
+        return None
+
+    t_values = []
+    for stem in mask_stems:
+        match = re.search(r"T(\d+)", stem)
+        if match:
+            t_values.append(int(match.group(1)))
+
+    if t_values:
+        return max(t_values)
+    return len(mask_stems) - 1
 
 
 def run_feature_extraction(args) -> str | None:
@@ -302,18 +494,11 @@ def run_feature_extraction(args) -> str | None:
     # Detect timepoint range if not specified
     if t_stop is None:
         # Find all mask files and determine range
-        mask_files = list(masks_path.glob("*.tif"))
-        if mask_files:
-            # Try to extract timepoints from filenames
-            t_values = []
-            for f in mask_files:
-                match = re.search(r"T(\d+)", f.stem)
-                if match:
-                    t_values.append(int(match.group(1)))
-            if t_values:
-                t_stop = max(t_values)
-            else:
-                t_stop = len(mask_files)
+        mask_files = list(masks_path.glob("*.tif")) + list(masks_path.glob("*.tiff"))
+        t_stop = detect_timepoint_stop([f.stem for f in mask_files])
+        if t_stop is None:
+            print(f"No mask files found in {masks_path}; nothing to process.")
+            return None
 
     # Open output CSV
     output_path.parent.mkdir(parents=True, exist_ok=True)

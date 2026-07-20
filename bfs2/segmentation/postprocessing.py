@@ -459,6 +459,10 @@ def _fix_plane_disconnected_gpu_impl(
     """
     import cupy as cp
 
+    # Hoisted out of the per-(slice, label) loop below: re-importing on every
+    # connected-component pass was pure overhead.
+    from skimage.measure import label as label_2d
+
     Z, Y, X = masks.shape
     masks_gpu = cp.asarray(masks)
     result_gpu = masks_gpu.copy()
@@ -494,8 +498,6 @@ def _fix_plane_disconnected_gpu_impl(
 
         for orig_label in labels_to_process:
             # 2D connected components (CPU - no good GPU alternative)
-            from skimage.measure import label as label_2d
-
             label_mask = slice_np == orig_label
             cc_labeled, num_cc = label_2d(label_mask, return_num=True)
 
@@ -508,6 +510,12 @@ def _fix_plane_disconnected_gpu_impl(
             # Find main CC using Z-connectivity
             main_cc = _find_main_cc_gpu(cc_labeled_gpu, num_cc, orig_label, result_gpu, z, Z)
 
+            # Batched fragment sizes: one bincount + one device->host transfer
+            # for ALL connected components, instead of a cp.sum().get() sync
+            # per CC. Sizes are identical to the per-CC sums, so keep/remove
+            # decisions are unchanged.
+            cc_sizes = cp.asnumpy(cp.bincount(cc_labeled_gpu.ravel().astype(cp.int64), minlength=num_cc + 1))
+
             # Process non-main CCs
             label_vol = int(label_volumes[orig_label])
             max_fragment_size = fragment_max_pct * label_vol
@@ -516,12 +524,13 @@ def _fix_plane_disconnected_gpu_impl(
                 if cc_id == main_cc:
                     continue
 
-                cc_mask_gpu = cc_labeled_gpu == cc_id
-                fragment_size = int(cp.sum(cc_mask_gpu).get())
+                fragment_size = int(cc_sizes[cc_id])
 
                 # Volume gate
                 if fragment_size >= max_fragment_size:
                     continue
+
+                cc_mask_gpu = cc_labeled_gpu == cc_id
 
                 # Priority 1: Z-connected neighbor
                 best_neighbor = _find_z_connected_neighbor_gpu(cc_mask_gpu, result_gpu, z, Z, orig_label)
@@ -671,6 +680,21 @@ def _find_labels_with_neighbors_gpu(masks_gpu) -> set[int]:
     for dz, dy, dx in shifts:
         shifted = cp.roll(cp.roll(cp.roll(masks_gpu, dz, axis=0), dy, axis=1), dx, axis=2)
 
+        # Zero the wrap-around edge slab introduced by roll so opposite faces of
+        # the volume don't register as spurious neighbors.
+        if dz == 1:
+            shifted[0, :, :] = 0
+        elif dz == -1:
+            shifted[-1, :, :] = 0
+        if dy == 1:
+            shifted[:, 0, :] = 0
+        elif dy == -1:
+            shifted[:, -1, :] = 0
+        if dx == 1:
+            shifted[:, :, 0] = 0
+        elif dx == -1:
+            shifted[:, :, -1] = 0
+
         # Find boundary voxels where neighbors differ
         boundary = (masks_gpu > 0) & (shifted > 0) & (masks_gpu != shifted)
 
@@ -707,6 +731,21 @@ def _find_labels_with_neighbors_cpu(masks: np.ndarray) -> set[int]:
 
     for dz, dy, dx in shifts:
         shifted = np.roll(np.roll(np.roll(masks, dz, axis=0), dy, axis=1), dx, axis=2)
+
+        # Zero the wrap-around edge slab introduced by roll so opposite faces of
+        # the volume don't register as spurious neighbors.
+        if dz == 1:
+            shifted[0, :, :] = 0
+        elif dz == -1:
+            shifted[-1, :, :] = 0
+        if dy == 1:
+            shifted[:, 0, :] = 0
+        elif dy == -1:
+            shifted[:, -1, :] = 0
+        if dx == 1:
+            shifted[:, :, 0] = 0
+        elif dx == -1:
+            shifted[:, :, -1] = 0
 
         # Find boundary voxels where neighbors differ
         boundary = (masks > 0) & (shifted > 0) & (masks != shifted)
@@ -824,34 +863,35 @@ def _find_main_cc_gpu(
     """
     import cupy as cp
 
-    cc_sizes = []
-    cc_z_connected = []
+    cc_flat = cc_labeled_gpu.ravel().astype(cp.int64)
 
-    for cc_id in range(1, num_cc + 1):
-        cc_mask = cc_labeled_gpu == cc_id
-        cc_sizes.append((cc_id, int(cp.sum(cc_mask).get())))
+    # Batched fragment sizes: one bincount + one device->host transfer for
+    # ALL connected components, instead of a cp.sum().get() sync per CC.
+    cc_sizes_np = cp.asnumpy(cp.bincount(cc_flat, minlength=num_cc + 1))
 
-        # Check Z-connectivity
-        connected = False
-        if z > 0:
-            above = masks_3d_gpu[z - 1]
-            if cp.any((above == orig_label) & cc_mask):
-                connected = True
-        if z < Z - 1 and not connected:
-            below = masks_3d_gpu[z + 1]
-            if cp.any((below == orig_label) & cc_mask):
-                connected = True
+    # Batched Z-connectivity: a CC is connected iff any of its pixels overlap
+    # orig_label in the slice above OR below. The logical OR of the two
+    # adjacency masks matches the original short-circuited per-CC cp.any()
+    # checks exactly, but needs only a single device->host transfer.
+    adjacent = cp.zeros(cc_labeled_gpu.shape, dtype=cp.bool_)
+    if z > 0:
+        adjacent |= masks_3d_gpu[z - 1] == orig_label
+    if z < Z - 1:
+        adjacent |= masks_3d_gpu[z + 1] == orig_label
 
-        cc_z_connected.append((cc_id, connected))
+    adj_cc_ids = cc_flat[adjacent.ravel()]
+    if adj_cc_ids.size > 0:
+        connected_counts = cp.asnumpy(cp.bincount(adj_cc_ids, minlength=num_cc + 1))
+    else:
+        connected_counts = np.zeros(num_cc + 1, dtype=np.int64)
 
-    # Prefer Z-connected CCs
-    z_connected_ccs = [cid for cid, conn in cc_z_connected if conn]
+    # Prefer Z-connected CCs (ascending cc_id order, as before)
+    z_connected_ccs = [cc_id for cc_id in range(1, num_cc + 1) if connected_counts[cc_id] > 0]
 
     if len(z_connected_ccs) == 1:
         return z_connected_ccs[0]
     elif len(z_connected_ccs) > 1:
-        sizes_dict = dict(cc_sizes)
-        return max(z_connected_ccs, key=lambda cid: sizes_dict[cid])
+        return max(z_connected_ccs, key=lambda cid: int(cc_sizes_np[cid]))
     else:
         return None
 
@@ -909,8 +949,10 @@ def _find_z_connected_neighbor(
     if not candidates:
         return None
 
-    # Return label with most Z-overlap
-    return max(candidates, key=candidates.get)
+    # Return label with most Z-overlap. Break ties deterministically by the
+    # smaller label id so the result does not depend on dict insertion order.
+    # (A volume-based tie-break would require an O(volume) rescan per candidate.)
+    return max(candidates, key=lambda lbl: (candidates[lbl], -lbl))
 
 
 def _find_z_connected_neighbor_gpu(
@@ -945,32 +987,35 @@ def _find_z_connected_neighbor_gpu(
 
     candidates: dict[int, int] = {}
 
+    def _add_overlaps(adjacent_slice) -> None:
+        # Batched overlap counts: one bincount + one device->host transfer for
+        # ALL overlapping labels in this adjacent slice, instead of a
+        # .get() sync per unique label. Counts are identical to the per-label
+        # cp.sum() values, so the chosen neighbor is unchanged.
+        overlap_vals = adjacent_slice[cc_mask_gpu].astype(cp.int64)
+        if overlap_vals.size == 0:
+            return
+        counts = cp.asnumpy(cp.bincount(overlap_vals))
+        for lbl in np.nonzero(counts)[0]:
+            lbl = int(lbl)
+            if lbl > 0 and lbl != orig_label:
+                candidates[lbl] = candidates.get(lbl, 0) + int(counts[lbl])
+
     # Check slice above
     if z > 0:
-        above = masks_3d_gpu[z - 1]
-        labels_above = above[cc_mask_gpu]
-        unique_above = cp.unique(labels_above)
-        for lbl_gpu in unique_above:
-            lbl = int(lbl_gpu.get())
-            if lbl > 0 and lbl != orig_label:
-                count = int(cp.sum(labels_above == lbl).get())
-                candidates[lbl] = candidates.get(lbl, 0) + count
+        _add_overlaps(masks_3d_gpu[z - 1])
 
     # Check slice below
     if z < Z - 1:
-        below = masks_3d_gpu[z + 1]
-        labels_below = below[cc_mask_gpu]
-        unique_below = cp.unique(labels_below)
-        for lbl_gpu in unique_below:
-            lbl = int(lbl_gpu.get())
-            if lbl > 0 and lbl != orig_label:
-                count = int(cp.sum(labels_below == lbl).get())
-                candidates[lbl] = candidates.get(lbl, 0) + count
+        _add_overlaps(masks_3d_gpu[z + 1])
 
     if not candidates:
         return None
 
-    return max(candidates, key=candidates.get)
+    # Break ties deterministically by the smaller label id, independent of dict
+    # insertion order. (A volume tie-break would need an O(volume) rescan +
+    # device sync per candidate.)
+    return max(candidates, key=lambda lbl: (candidates[lbl], -lbl))
 
 
 def _find_best_perimeter_neighbor(

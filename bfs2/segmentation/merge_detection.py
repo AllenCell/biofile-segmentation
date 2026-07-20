@@ -30,12 +30,7 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
-def find_peaks_gpu(
-    signal_gpu,
-    height_ratio: float = 0.15,
-    prominence_ratio: float = 0.1,
-    distance: int = 4
-):
+def find_peaks_gpu(signal_gpu, height_ratio: float = 0.15, prominence_ratio: float = 0.1, distance: int = 4):
     """
     GPU-accelerated peak finding using CuPy.
 
@@ -87,6 +82,7 @@ def find_peaks_gpu(
         logger.warning(f"GPU peak finding failed: {e}, using fallback")
         # Fallback to SciPy (CPU)
         import cupy as cp
+
         signal_cpu = cp.asnumpy(signal_gpu)
         from scipy.signal import find_peaks
 
@@ -94,7 +90,7 @@ def find_peaks_gpu(
             signal_cpu,
             height=height_ratio * np.max(signal_cpu),
             distance=distance,
-            prominence=prominence_ratio * np.max(signal_cpu)
+            prominence=prominence_ratio * np.max(signal_cpu),
         )
         return cp.asarray(peaks)
 
@@ -106,7 +102,7 @@ def analyze_z_intensity_profile_gpu(
     merged_smoothing_sigma: float = 1.0,
     merged_peak_height_ratio: float = 0.15,
     merged_peak_prominence_ratio: float = 0.1,
-    merged_peak_distance: int = 4
+    merged_peak_distance: int = 4,
 ) -> dict[str, Any] | None:
     """
     GPU-accelerated Z-intensity profile analysis for a specific object.
@@ -161,7 +157,7 @@ def analyze_z_intensity_profile_gpu(
         import cupyx.scipy.ndimage as cp_ndimage
 
         # Extract object mask and z-range
-        obj_mask = (mask_gpu == obj_id)
+        obj_mask = mask_gpu == obj_id
         z_indices = cp.where(obj_mask)[0]
         if z_indices.size == 0:
             return None
@@ -170,9 +166,9 @@ def analyze_z_intensity_profile_gpu(
 
         # Vectorized per-slice mean within mask
         # Sum over (y,x)
-        masked = volume_gpu[z_min:z_max + 1] * obj_mask[z_min:z_max + 1]
+        masked = volume_gpu[z_min : z_max + 1] * obj_mask[z_min : z_max + 1]
         sum_xy = masked.sum(axis=(1, 2)).astype(cp.float32)
-        cnt_xy = obj_mask[z_min:z_max + 1].sum(axis=(1, 2)).astype(cp.float32)
+        cnt_xy = obj_mask[z_min : z_max + 1].sum(axis=(1, 2)).astype(cp.float32)
 
         # Safe division
         z_profile = cp.zeros_like(sum_xy, dtype=cp.float32)
@@ -187,10 +183,7 @@ def analyze_z_intensity_profile_gpu(
 
         # Find peaks using GPU implementation
         peaks = find_peaks_gpu(
-            z_profile_smooth,
-            merged_peak_height_ratio,
-            merged_peak_prominence_ratio,
-            merged_peak_distance
+            z_profile_smooth, merged_peak_height_ratio, merged_peak_prominence_ratio, merged_peak_distance
         )
 
         # Calculate peak statistics
@@ -206,7 +199,7 @@ def analyze_z_intensity_profile_gpu(
             for i in range(peak_count - 1):
                 start_idx = int(peaks[i])
                 end_idx = int(peaks[i + 1])
-                valley_region = z_profile_smooth[start_idx:end_idx + 1]
+                valley_region = z_profile_smooth[start_idx : end_idx + 1]
                 valley_min = float(cp.min(valley_region))
 
                 peak_values = [float(z_profile_smooth[peaks[i]]), float(z_profile_smooth[peaks[i + 1]])]
@@ -220,15 +213,15 @@ def analyze_z_intensity_profile_gpu(
 
         # Transfer results to CPU for compatibility
         return {
-            'z_profile': cp.asnumpy(z_profile),
-            'z_profile_smooth': cp.asnumpy(z_profile_smooth),
-            'peaks': cp.asnumpy(peaks),
-            'peak_count': peak_count,
-            'mean_peak_distance': mean_peak_distance,
-            'max_valley_depth': max_valley_depth,
-            'mean_valley_depth': mean_valley_depth,
-            'z_min': z_min,
-            'z_max': z_max
+            "z_profile": cp.asnumpy(z_profile),
+            "z_profile_smooth": cp.asnumpy(z_profile_smooth),
+            "peaks": cp.asnumpy(peaks),
+            "peak_count": peak_count,
+            "mean_peak_distance": mean_peak_distance,
+            "max_valley_depth": max_valley_depth,
+            "mean_valley_depth": mean_valley_depth,
+            "z_min": z_min,
+            "z_max": z_max,
         }
 
     except Exception as e:
@@ -236,11 +229,7 @@ def analyze_z_intensity_profile_gpu(
         return None
 
 
-def calculate_merge_score_gpu(
-    volume_stats: dict[str, Any],
-    z_stats: dict[str, Any],
-    normalized_volume: float
-) -> float:
+def calculate_merge_score_gpu(volume_stats: dict[str, Any], z_stats: dict[str, Any], normalized_volume: float) -> float:
     """
     Calculate merge score indicating likelihood of merged nuclei.
 
@@ -294,19 +283,19 @@ def calculate_merge_score_gpu(
 
     # Component 2: Z-peak analysis
     peak_component = 0
-    peak_count = z_stats['peak_count']
+    peak_count = z_stats["peak_count"]
 
     if peak_count > 1:
         peak_component = min(1.0, (peak_count - 1) * 0.5)
 
         # Add valley depth contribution
-        valley_depth = z_stats['max_valley_depth']
+        valley_depth = z_stats["max_valley_depth"]
         if valley_depth > 0:
             peak_component += min(0.5, valley_depth * 5)
 
         # Add peak distance contribution
-        mean_peak_distance = z_stats['mean_peak_distance']
-        xy_diameter = volume_stats.get('xy_diameter', 1)
+        mean_peak_distance = z_stats["mean_peak_distance"]
+        xy_diameter = volume_stats.get("xy_diameter", 1)
         if mean_peak_distance > 0 and xy_diameter > 0:
             distance_ratio = mean_peak_distance / xy_diameter
             peak_component += min(0.5, distance_ratio)
@@ -315,7 +304,7 @@ def calculate_merge_score_gpu(
 
     # Component 3: Shape analysis
     shape_component = 0
-    elongation_ratio = volume_stats.get('z_elongation_ratio', 1.0)
+    elongation_ratio = volume_stats.get("z_elongation_ratio", 1.0)
     if elongation_ratio > 1.2:
         shape_component = min(0.5, (elongation_ratio - 1.2) * 0.5)
 
@@ -385,8 +374,7 @@ def _compute_object_stats_vectorized(mask_gpu, volume_gpu):
     cp.minimum.at(x_min_all, labels_fg, x_fg)
     cp.maximum.at(x_max_all, labels_fg, x_fg)
 
-    return (volumes_all, z_min_all, z_max_all, y_min_all, y_max_all,
-            x_min_all, x_max_all, max_label)
+    return (volumes_all, z_min_all, z_max_all, y_min_all, y_max_all, x_min_all, x_max_all, max_label)
 
 
 def _batch_z_profiles(volume_gpu, mask_gpu, max_label):
@@ -431,8 +419,10 @@ def _batch_z_profiles(volume_gpu, mask_gpu, max_label):
     z_fg = fg_indices // (Y * X)
 
     # Encode (label, z) pairs as single integer
-    # pair = label * key_base + z
-    key_base = Z + 1
+    # pair = label * key_base + z. z_fg is in [0, Z-1] so stride Z matches the
+    # (max_label+1, Z) reshape below (using Z+1 would over-allocate by one row's
+    # worth and break the reshape).
+    key_base = Z
     pairs = labels_fg * key_base + z_fg
 
     # Single bincount for ALL (label, z) intensity sums
@@ -445,16 +435,10 @@ def _batch_z_profiles(volume_gpu, mask_gpu, max_label):
     pixel_counts = pixel_counts.reshape((max_label + 1, Z))
 
     # Mean profiles with safe division
-    z_profiles = cp.where(
-        pixel_counts > 0,
-        intensity_sums / pixel_counts.astype(cp.float32),
-        cp.float32(0)
-    )
+    z_profiles = cp.where(pixel_counts > 0, intensity_sums / pixel_counts.astype(cp.float32), cp.float32(0))
 
     # Batch Gaussian smoothing across all profiles (axis=1 is Z dimension)
-    z_profiles_smooth = cp_ndimage.gaussian_filter1d(
-        z_profiles.astype(cp.float32), sigma=1.0, axis=1
-    )
+    z_profiles_smooth = cp_ndimage.gaussian_filter1d(z_profiles.astype(cp.float32), sigma=1.0, axis=1)
 
     return z_profiles, z_profiles_smooth
 
@@ -465,7 +449,7 @@ def _analyze_z_profile_batch(
     z_max: int,
     merged_peak_height_ratio: float = 0.15,
     merged_peak_prominence_ratio: float = 0.1,
-    merged_peak_distance: int = 4
+    merged_peak_distance: int = 4,
 ) -> dict[str, Any] | None:
     """
     Analyze a single Z-profile (CPU operation on small array).
@@ -491,7 +475,7 @@ def _analyze_z_profile_batch(
     from scipy.signal import find_peaks
 
     # Extract the relevant Z-range
-    profile = z_profile_smooth[z_min:z_max + 1]
+    profile = z_profile_smooth[z_min : z_max + 1]
 
     if len(profile) < 3:
         return None
@@ -505,7 +489,7 @@ def _analyze_z_profile_batch(
         profile,
         height=merged_peak_height_ratio * profile_max,
         distance=merged_peak_distance,
-        prominence=merged_peak_prominence_ratio * profile_max
+        prominence=merged_peak_prominence_ratio * profile_max,
     )
 
     peak_count = len(peaks)
@@ -520,7 +504,7 @@ def _analyze_z_profile_batch(
         for i in range(peak_count - 1):
             start_idx = peaks[i]
             end_idx = peaks[i + 1]
-            valley_region = profile[start_idx:end_idx + 1]
+            valley_region = profile[start_idx : end_idx + 1]
             valley_min = float(np.min(valley_region))
 
             peak_values = [float(profile[peaks[i]]), float(profile[peaks[i + 1]])]
@@ -533,15 +517,15 @@ def _analyze_z_profile_batch(
     mean_valley_depth = float(np.mean(valley_depths)) if valley_depths else 0.0
 
     return {
-        'z_profile': z_profile_smooth[z_min:z_max + 1],
-        'z_profile_smooth': profile,
-        'peaks': peaks,
-        'peak_count': peak_count,
-        'mean_peak_distance': mean_peak_distance,
-        'max_valley_depth': max_valley_depth,
-        'mean_valley_depth': mean_valley_depth,
-        'z_min': z_min,
-        'z_max': z_max
+        "z_profile": z_profile_smooth[z_min : z_max + 1],
+        "z_profile_smooth": profile,
+        "peaks": peaks,
+        "peak_count": peak_count,
+        "mean_peak_distance": mean_peak_distance,
+        "max_valley_depth": max_valley_depth,
+        "mean_valley_depth": mean_valley_depth,
+        "z_min": z_min,
+        "z_max": z_max,
     }
 
 
@@ -554,7 +538,7 @@ def detect_merged_nuclei_gpu(
     merged_smoothing_sigma: float = 1.0,
     merged_peak_height_ratio: float = 0.15,
     merged_peak_prominence_ratio: float = 0.1,
-    merged_peak_distance: int = 4
+    merged_peak_distance: int = 4,
 ) -> list[dict[str, Any]]:
     """
     GPU-accelerated detection of merged nuclei in a segmentation mask.
@@ -623,8 +607,7 @@ def detect_merged_nuclei_gpu(
             logger.info("No objects found in mask")
             return []
 
-        (volumes_all, z_min_all, z_max_all, y_min_all, y_max_all,
-         x_min_all, x_max_all, max_label) = stats_result
+        (volumes_all, z_min_all, z_max_all, y_min_all, y_max_all, x_min_all, x_max_all, max_label) = stats_result
 
         # Get valid object IDs (volumes > 0, excluding background)
         valid_mask = volumes_all > 0
@@ -693,14 +676,14 @@ def detect_merged_nuclei_gpu(
             z_height = z_max - z_min + 1
             y_height = y_max - y_min + 1
             x_width = x_max - x_min + 1
-            xy_diameter = np.sqrt((x_width ** 2 + y_height ** 2) / 2)
+            xy_diameter = np.sqrt((x_width**2 + y_height**2) / 2)
             z_elongation_ratio = z_height / xy_diameter if xy_diameter > 0 else 1.0
 
             volume_stats = {
-                'area': volume_pixels,
-                'bbox': bbox,
-                'xy_diameter': xy_diameter,
-                'z_elongation_ratio': z_elongation_ratio
+                "area": volume_pixels,
+                "bbox": bbox,
+                "xy_diameter": xy_diameter,
+                "z_elongation_ratio": z_elongation_ratio,
             }
 
             # Analyze Z-profile (already computed, extract relevant z-range)
@@ -711,23 +694,22 @@ def detect_merged_nuclei_gpu(
                 z_max,  # End of object's Z-range
                 merged_peak_height_ratio=merged_peak_height_ratio,
                 merged_peak_prominence_ratio=merged_peak_prominence_ratio,
-                merged_peak_distance=merged_peak_distance
+                merged_peak_distance=merged_peak_distance,
             )
 
             if z_stats is None:
                 continue
 
             # Update z_stats with actual z_min/z_max
-            z_stats['z_min'] = z_min
-            z_stats['z_max'] = z_max
+            z_stats["z_min"] = z_min
+            z_stats["z_max"] = z_max
 
             # Calculate merge score
             merge_score = calculate_merge_score_gpu(volume_stats, z_stats, normalized_volume)
 
             # Check if meets criteria for merged nucleus
-            is_merged = (
-                (normalized_volume >= merged_volume_threshold) and
-                (z_stats['peak_count'] >= merged_z_peak_threshold or merge_score >= merged_score_threshold)
+            is_merged = (normalized_volume >= merged_volume_threshold) and (
+                z_stats["peak_count"] >= merged_z_peak_threshold or merge_score >= merged_score_threshold
             )
 
             if is_merged:
@@ -736,15 +718,17 @@ def detect_merged_nuclei_gpu(
                     f"peaks={z_stats['peak_count']}, score={merge_score:.2f}"
                 )
 
-                merged_nuclei.append({
-                    'obj_id': obj_id,
-                    'bbox': bbox,
-                    'volume': volume_pixels,
-                    'normalized_volume': normalized_volume,
-                    'merge_score': merge_score,
-                    'z_stats': z_stats,
-                    'volume_stats': volume_stats
-                })
+                merged_nuclei.append(
+                    {
+                        "obj_id": obj_id,
+                        "bbox": bbox,
+                        "volume": volume_pixels,
+                        "normalized_volume": normalized_volume,
+                        "merge_score": merge_score,
+                        "z_stats": z_stats,
+                        "volume_stats": volume_stats,
+                    }
+                )
 
         logger.info(f"Found {len(merged_nuclei)} merged nuclei candidates")
         return merged_nuclei
@@ -752,15 +736,13 @@ def detect_merged_nuclei_gpu(
     except Exception as e:
         logger.error(f"GPU merged nuclei detection failed: {e}")
         import traceback
+
         logger.error(traceback.format_exc())
         return []
 
 
 def save_merged_analysis(
-    merged_nuclei: list[dict[str, Any]],
-    output_path: str,
-    base_name: str,
-    save_merged_analysis: bool = True
+    merged_nuclei: list[dict[str, Any]], output_path: str, base_name: str, save_merged_analysis: bool = True
 ) -> None:
     """
     Save analysis results of GPU-based merged nuclei detection to dedicated subfolder.
@@ -807,23 +789,25 @@ def save_merged_analysis(
         analysis_data = []
         for merged_info in merged_nuclei:
             # Get new object IDs (if re-segmentation was successful)
-            new_ids = merged_info.get('new_object_ids', [])
-            new_ids_str = ','.join(map(str, new_ids)) if new_ids else 'failed'
+            new_ids = merged_info.get("new_object_ids", [])
+            new_ids_str = ",".join(map(str, new_ids)) if new_ids else "failed"
 
-            analysis_data.append({
-                'obj_id': merged_info['obj_id'],
-                'volume': merged_info['volume'],
-                'normalized_volume': merged_info['normalized_volume'],
-                'merge_score': merged_info['merge_score'],
-                'z_peak_count': merged_info['z_stats']['peak_count'],
-                'mean_peak_distance': merged_info['z_stats']['mean_peak_distance'],
-                'max_valley_depth': merged_info['z_stats']['max_valley_depth'],
-                'z_elongation_ratio': merged_info['volume_stats']['z_elongation_ratio'],
-                'xy_diameter': merged_info['volume_stats']['xy_diameter'],
-                'new_object_ids': new_ids_str,
-                'split_success': 'yes' if new_ids else 'no',
-                'split_count': len(new_ids)
-            })
+            analysis_data.append(
+                {
+                    "obj_id": merged_info["obj_id"],
+                    "volume": merged_info["volume"],
+                    "normalized_volume": merged_info["normalized_volume"],
+                    "merge_score": merged_info["merge_score"],
+                    "z_peak_count": merged_info["z_stats"]["peak_count"],
+                    "mean_peak_distance": merged_info["z_stats"]["mean_peak_distance"],
+                    "max_valley_depth": merged_info["z_stats"]["max_valley_depth"],
+                    "z_elongation_ratio": merged_info["volume_stats"]["z_elongation_ratio"],
+                    "xy_diameter": merged_info["volume_stats"]["xy_diameter"],
+                    "new_object_ids": new_ids_str,
+                    "split_success": "yes" if new_ids else "no",
+                    "split_count": len(new_ids),
+                }
+            )
 
         if analysis_data:
             df = pd.DataFrame(analysis_data)

@@ -384,12 +384,21 @@ def swap_if_better(
     n_curr = len(curr_nuclei)
     next_track_id = next_track_id_container[0]
 
+    # Parent rows that have already divided (mitosis). They must not accept any
+    # further links: once a parent splits into two daughters, a later current
+    # nucleus whose argmin happens to be that row should fall through to a fresh
+    # track, not re-extend the consumed parent.
+    rows_consumed_by_mitosis: set[int] = set()
+
     for curr_idx_unmatched in set(range(n_curr)) - matched_curr:
         col = cost_matrix[:, curr_idx_unmatched]
         best_row = int(np.argmin(col))
         best_cost = float(col[best_row])
 
         if best_cost >= 1.0:  # No meaningful overlap
+            continue
+
+        if best_row in rows_consumed_by_mitosis:
             continue
 
         if best_row not in row_to_curr:
@@ -480,6 +489,14 @@ def swap_if_better(
             track_history_dict[next_track_id] = [child_n.timepoint]
             parent_prev.children_ids.append(child_n.track_id)
             next_track_id += 1
+
+            # Both daughters now have fresh track IDs. Clear the stale
+            # row->curr mapping so a later iteration doesn't read an obsolete
+            # cost, keep best_row in matched_prev so distance_rescue (which scans
+            # rows not in matched_prev) can't re-link it, and mark it consumed so
+            # a later curr whose argmin is this row falls through to a new track.
+            row_to_curr.pop(best_row, None)
+            rows_consumed_by_mitosis.add(best_row)
 
             matched_curr.add(curr_idx_unmatched)
             continue
