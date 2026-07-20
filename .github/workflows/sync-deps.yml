@@ -79,7 +79,7 @@ jobs:
 
     steps:
       - name: Checkout the PR branch
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ github.head_ref }}
           # Do NOT persist any token in git config: the PAT must not be exposed
