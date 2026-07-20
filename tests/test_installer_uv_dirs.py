@@ -61,3 +61,75 @@ def test__redirect_uv_dirs_sets_environ_and_creates_dirs(tmp_path, monkeypatch):
     assert (bfs_dir / ".uv-python").is_dir()
     assert (bfs_dir / ".uv-cache").is_dir()
     assert (bfs_dir / ".uv-tmp").is_dir()
+
+
+def _installer(tmp_path, log):
+    return inst_mod.BFS2Installer(
+        install_dir=tmp_path,
+        install_cp3=False,
+        log_fn=log.append,
+    )
+
+
+@pytest.mark.unit
+def test_report_copied_models_reports_legacy_cellpose_tree(tmp_path):
+    """A legacy `cellpose/` bundle is reported at its installed path, not skipped."""
+    source = tmp_path / "src" / "models"
+    nuclei = source / "cellpose" / "nuclei"
+    nuclei.mkdir(parents=True)
+    (nuclei / "cpsam_finetuned").touch()
+    (nuclei / ".hidden").touch()
+    dest = tmp_path / "BFS" / "models"
+    log: list[str] = []
+
+    _installer(tmp_path, log)._report_copied_models(source, dest)
+
+    installed = dest / "cellpose" / "nuclei"
+    assert any(f"Found 1 nuclei model(s) at {installed}" in line for line in log)
+    assert not any("WARNING" in line for line in log)
+
+
+@pytest.mark.unit
+def test_report_copied_models_warns_when_source_has_no_role_dirs(tmp_path):
+    """A source that flattened away the role folders warns instead of staying silent."""
+    source = tmp_path / "src" / "models"
+    source.mkdir(parents=True)
+    (source / "cpsam_finetuned").touch()
+    log: list[str] = []
+
+    _installer(tmp_path, log)._report_copied_models(source, tmp_path / "BFS" / "models")
+
+    assert any("WARNING: no nuclei/cell models found" in line for line in log)
+
+
+@pytest.mark.unit
+def test_report_copied_models_ignores_empty_role_dir(tmp_path):
+    """An empty role dir contributes no count and still triggers the warning."""
+    source = tmp_path / "src" / "models"
+    (source / "segmentation_models" / "nuclei").mkdir(parents=True)
+    log: list[str] = []
+
+    _installer(tmp_path, log)._report_copied_models(source, tmp_path / "BFS" / "models")
+
+    assert any("WARNING: no nuclei/cell models found" in line for line in log)
+
+
+@pytest.mark.unit
+def test_report_copied_models_ignores_stale_destination_models(tmp_path):
+    """Models left by a previous install are never reported as freshly copied.
+
+    The copy merges into the destination, so scanning it would let an empty
+    source inherit a prior install's models and look successful.
+    """
+    source = tmp_path / "src" / "models"
+    source.mkdir(parents=True)
+    dest = tmp_path / "BFS" / "models"
+    stale = dest / "segmentation_models" / "nuclei"
+    stale.mkdir(parents=True)
+    (stale / "model_from_previous_install").touch()
+    log: list[str] = []
+
+    _installer(tmp_path, log)._report_copied_models(source, dest)
+
+    assert any("WARNING: no nuclei/cell models found" in line for line in log)
+    assert not any("Found" in line for line in log)
