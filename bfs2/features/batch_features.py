@@ -69,10 +69,7 @@ def _get_input_dir_name(params: dict[str, Any]) -> str | None:
 
 
 def _resolve_raw_dir_with_scene(
-    project_root: Path,
-    file_dirname: str,
-    scene_subfolder: str | None,
-    dir_name: str | None
+    project_root: Path, file_dirname: str, scene_subfolder: str | None, dir_name: str | None
 ) -> Path:
     """
     Resolve the raw/preprocessed input directory, optionally with scene subfolder.
@@ -124,8 +121,20 @@ def _resolve_raw_dir_with_scene(
         # If nothing found, default to Raw
         return project_root / "Raw" / search_name
     else:
-        # Explicit source specified
-        return project_root / dir_name / search_name
+        # Explicit source(s). The GUI saves feat_input_source as a '|'-separated
+        # candidate list (features.py splits it identically); the batch path must
+        # split it too, or the whole "A|B|C" string is treated as one bogus
+        # directory ("directory not found"). For each candidate try the literal
+        # name and its crop variant ("<name>_Crop", produced when 3D bounding-box
+        # cropping is enabled), returning the first that exists. Fall back to the
+        # first candidate so a not-found error still names a real candidate.
+        candidates = [c.strip() for c in dir_name.split("|") if c.strip()] or [dir_name]
+        for cand in candidates:
+            for name in (cand, f"{cand}_Crop"):
+                resolved = project_root / name / search_name
+                if resolved.exists():
+                    return resolved
+        return project_root / candidates[0] / search_name
 
 
 def features_batch_from_csv(
@@ -173,9 +182,9 @@ def features_batch_from_csv(
         """Local copy of sanitize_output_dirname helper."""
         path_obj = Path(filepath)
         filename = path_obj.name
-        while '.' in filename:
-            filename, _ = filename.rsplit('.', 1)
-        return re.sub(r'[<>:"/\\|?*]', '_', filename)
+        while "." in filename:
+            filename, _ = filename.rsplit(".", 1)
+        return re.sub(r'[<>:"/\\|?*]', "_", filename)
 
     def detect_scene_subfolders(parent_dir: Path, base_name: str) -> list:
         """Detect scene subfolders matching base_name_S* pattern.
@@ -197,27 +206,30 @@ def features_batch_from_csv(
             return []
 
         # Look for scene subfolders matching pattern: base_name_S#
-        scene_folders = sorted([
-            d.name for d in parent_dir.iterdir()
-            if d.is_dir() and d.name.startswith(f"{base_name}_S") and re.search(r'_S\d+$', d.name)
-        ])
+        scene_folders = sorted(
+            [
+                d.name
+                for d in parent_dir.iterdir()
+                if d.is_dir() and d.name.startswith(f"{base_name}_S") and re.search(r"_S\d+$", d.name)
+            ]
+        )
 
         return scene_folders
 
     def _extract_scene_number(subfolder_name: str) -> int | None:
         """Extract scene number from subfolder name like 'filename_S0' -> 0."""
-        match = re.search(r'_[Ss](\d+)$', subfolder_name)
+        match = re.search(r"_[Ss](\d+)$", subfolder_name)
         return int(match.group(1)) if match else None
 
     # Initialize batch logger
     logger_obj = BatchProcessingLogger(log_dir=str(output_base_dir.parent / "logs"))
 
     # Filter to valid AND selected paths only
-    if 'selected' in dataset_paths.columns:
-        valid_paths = dataset_paths[(dataset_paths['valid']) & (dataset_paths['selected'])]
+    if "selected" in dataset_paths.columns:
+        valid_paths = dataset_paths[(dataset_paths["valid"]) & (dataset_paths["selected"])]
     else:
         # Fallback to old behavior if 'selected' column doesn't exist
-        valid_paths = dataset_paths[dataset_paths['valid']]
+        valid_paths = dataset_paths[dataset_paths["valid"]]
     total_files = len(valid_paths)
 
     # Get input source directory name
@@ -248,10 +260,7 @@ def features_batch_from_csv(
         track_base_dir = None
 
         if tracked_root.exists():
-            tracked_dirs = sorted([
-                d for d in tracked_root.iterdir()
-                if d.is_dir() and d.name.endswith("_tracked")
-            ])
+            tracked_dirs = sorted([d for d in tracked_root.iterdir() if d.is_dir() and d.name.endswith("_tracked")])
             if tracked_dirs:
                 track_base_dir = tracked_dirs[-1]  # Use most recent/last one
                 if output_callback:
@@ -264,10 +273,7 @@ def features_batch_from_csv(
                 track_base_dir = legacy_track
             else:
                 # Look for *_tracked directories at project root (legacy)
-                tracked_dirs = sorted([
-                    d for d in project_root.iterdir()
-                    if d.is_dir() and d.name.endswith("_tracked")
-                ])
+                tracked_dirs = sorted([d for d in project_root.iterdir() if d.is_dir() and d.name.endswith("_tracked")])
                 if tracked_dirs:
                     track_base_dir = tracked_dirs[-1]
                     if output_callback:
@@ -312,7 +318,7 @@ def features_batch_from_csv(
                 scene_subfolders = detect_scene_subfolders(output_base_dir, file_dirname)
 
             # Filter to only the scene specified in this row (if row.scene exists)
-            row_scene = getattr(row, 'scene', None)
+            row_scene = getattr(row, "scene", None)
             if row_scene is not None and scene_subfolders:
                 try:
                     # Handle both numeric and string scene values, and NaN
@@ -335,9 +341,7 @@ def features_batch_from_csv(
                 # Process each scene independently
                 for scene_idx, scene_subfolder in enumerate(scene_subfolders):
                     # Resolve raw input with scene subfolder
-                    raw_dir = _resolve_raw_dir_with_scene(
-                        project_root, file_dirname, scene_subfolder, input_dir_name
-                    )
+                    raw_dir = _resolve_raw_dir_with_scene(project_root, file_dirname, scene_subfolder, input_dir_name)
 
                     if output_callback:
                         output_callback(f"  [{scene_subfolder}] DEBUG: input_dir_name={input_dir_name}")
@@ -366,26 +370,21 @@ def features_batch_from_csv(
                         track_dir=str(track_dir),
                         out_root=output_base_dir,
                         params=params,
-                        append=should_append
+                        append=should_append,
                     )
 
                     if output_callback:
                         output_callback(f"  [{scene_subfolder}] OK")
 
                 logger_obj.add_record(
-                    filepath=filepath,
-                    status="success",
-                    step="features",
-                    output_dir=str(output_base_dir)
+                    filepath=filepath, status="success", step="features", output_dir=str(output_base_dir)
                 )
                 if output_callback:
                     output_callback(f"  All {len(scene_subfolders)} scenes processed successfully")
 
             else:
                 # No scene subfolders - process file directly
-                raw_dir = _resolve_raw_dir_with_scene(
-                    project_root, file_dirname, None, input_dir_name
-                )
+                raw_dir = _resolve_raw_dir_with_scene(project_root, file_dirname, None, input_dir_name)
 
                 # Tracked masks: TRACK/filename/
                 track_dir = track_base_dir / file_dirname
@@ -410,25 +409,17 @@ def features_batch_from_csv(
                     track_dir=str(track_dir),
                     out_root=output_base_dir,
                     params=params,
-                    append=should_append
+                    append=should_append,
                 )
 
                 logger_obj.add_record(
-                    filepath=filepath,
-                    status="success",
-                    step="features",
-                    output_dir=str(output_base_dir)
+                    filepath=filepath, status="success", step="features", output_dir=str(output_base_dir)
                 )
                 if output_callback:
                     output_callback("  OK:: Feature extraction complete")
 
         except Exception as e:
-            logger_obj.add_record(
-                filepath=filepath,
-                status="failed",
-                step="features",
-                error_message=str(e)
-            )
+            logger_obj.add_record(filepath=filepath, status="failed", step="features", error_message=str(e))
             if output_callback:
                 output_callback(f"  ERROR:: {e}")
 

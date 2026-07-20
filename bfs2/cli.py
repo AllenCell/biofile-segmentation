@@ -258,6 +258,27 @@ def _scene_file_stem(path: str) -> str:
     return get_path_stem(path).replace(".ome", "")
 
 
+def _batch_scene_selection(row) -> str | None:
+    """Resolve the per-row ``scene`` selection for ``bfs batch`` from a file-list row.
+
+    Batch scene selection reads the ``scene`` param, but GUI-generated file lists
+    carry a per-scene ``scene_index`` column (one row per scene) and no ``scene``
+    column. Prefer an explicit ``scene`` column, otherwise derive it from
+    ``scene_index`` (formatting an integer-valued float like ``0.0`` as ``"0"``),
+    so a one-scene GUI file list limits batch to that scene instead of extracting
+    every scene in a multi-scene file. Returns ``None`` when neither is present.
+    """
+    import pandas as pd
+
+    for col in ("scene", "scene_index"):
+        if col in row.index and bool(pd.notna(row.get(col))):
+            value = row[col]
+            if isinstance(value, float) and value.is_integer():
+                return str(int(value))
+            return str(value)
+    return None
+
+
 def _resolve_tracking_masks_dir(
     project_root: Path,
     params: dict[str, Any],
@@ -2995,7 +3016,6 @@ class BFS2CLI:
         per_row_columns = [
             "tp_start",
             "tp_end",
-            "scene",
             "channels",
             "br_path",
             "crop_z_min",
@@ -3018,6 +3038,13 @@ class BFS2CLI:
                         file_params[col] = str(int(value))
                     else:
                         file_params[col] = str(value)
+            # Batch scene selection reads the 'scene' param, but GUI-generated file
+            # lists carry a per-scene 'scene_index' column (one row per scene) and no
+            # 'scene' column — without deriving it, a 1-scene GUI file list would still
+            # extract every scene in a multi-scene ND2.
+            _scene = _batch_scene_selection(row)
+            if _scene is not None:
+                file_params["scene"] = _scene
             file_stem = _scene_file_stem(file_path)
             file_infos.append(
                 {
@@ -5106,6 +5133,21 @@ def _install_signal_handlers():
     signal.signal(signal.SIGINT, _handler)
 
 
+# Subcommands that run Cellpose PyTorch inference after the parity console
+# transitively imports CuPy (via the preprocessing pipeline). On Windows +
+# Blackwell GPUs a CuPy import poisons PyTorch's batched cuBLAS
+# (cublasSgemm / cublasLtMatmulAlgoGetHeuristic) so Cellpose 4.x dies with
+# CUBLAS_STATUS_NOT_INITIALIZED. Not just training: `batch`/`pipeline` run
+# preprocess (imports CuPy) then segment (Cellpose), and a bare `segment` does too.
+_CUBLAS_WARMUP_SUBCOMMANDS = ("train", "train_sweep", "batch", "pipeline", "segment")
+
+
+def _needs_cublas_warmup(argv: list[str]) -> bool:
+    """True when ``argv`` names a subcommand that must warm up PyTorch's cuBLAS
+    before CuPy is imported (see ``_CUBLAS_WARMUP_SUBCOMMANDS``)."""
+    return any(arg in _CUBLAS_WARMUP_SUBCOMMANDS for arg in argv)
+
+
 def main():
     """CLI entrypoint.
 
@@ -5114,13 +5156,10 @@ def main():
     Console guards and signal handlers are installed here so they apply
     regardless of which subcommand the parity console dispatches to.
     """
-    # Windows + Blackwell cuBLAS fix: the parity console below transitively imports the
-    # preprocessing pipeline, which imports CuPy. On Windows + Blackwell GPUs a CuPy
-    # import poisons PyTorch's batched cublasSgemm so Cellpose 4.2.x training dies with
-    # CUBLAS_STATUS_NOT_INITIALIZED. Initialize PyTorch's cuBLAS handles (matmul + bmm)
-    # on every visible GPU BEFORE that CuPy import so PyTorch wins the cuBLAS DLL race.
-    # Scoped to the train subcommand so other commands don't pay an eager torch import.
-    if any(arg in ("train", "train_sweep") for arg in sys.argv[1:]):
+    # Windows + Blackwell cuBLAS fix: initialize PyTorch's cuBLAS handles (matmul +
+    # bmm) on every visible GPU BEFORE the CuPy import below, so PyTorch wins the
+    # cuBLAS DLL race. Scoped so lightweight commands don't pay an eager torch import.
+    if _needs_cublas_warmup(sys.argv[1:]):
         try:
             import torch
 

@@ -113,6 +113,25 @@ def compute_zarr_size_mb(zarr_path: str | Path) -> float:
     return round(total / (1024 * 1024), 2)
 
 
+def _resolve_item_size_mb(item: dict[str, Any], src_path: Path) -> float:
+    """Size of a copy item in MB, tolerating items with no precomputed ``size_mb``.
+
+    Plugin per-label artifacts (``.npy`` thickness maps, theta profiles, etc.) are
+    built without a ``size_mb`` key; the network-copy loop used to ``KeyError`` on
+    them. Prefer the precomputed value, else measure ``src_path`` (file or dir),
+    else ``0.0`` when the source can't be stat'd.
+    """
+    size_mb = item.get("size_mb")
+    if size_mb is not None:
+        return float(size_mb)
+    try:
+        if src_path.is_dir():
+            return sum(f.stat().st_size for f in src_path.rglob("*") if f.is_file()) / (1024 * 1024)
+        return src_path.stat().st_size / (1024 * 1024)
+    except OSError:
+        return 0.0
+
+
 def generate_manifest(
     zarr_items: list[dict[str, Any]],
     output_path: str | Path,
@@ -446,11 +465,15 @@ def copy_to_network(
         dst_path = network_path / item["relative_path"]
         item_type = item.get("item_type", "directory")
 
+        # Some artifact items (e.g. plugin per-label .npy arrays) are built without a
+        # precomputed 'size_mb'; the copy stats below must not KeyError on them.
+        size_mb = _resolve_item_size_mb(item, src_path)
+
         if progress_callback:
             progress_callback(idx, total, f"Copying {item['name']}")
 
         if output_callback:
-            output_callback(f"[{idx}/{total}] Copying: {item['name']} ({item['size_mb']:.1f} MB)")
+            output_callback(f"[{idx}/{total}] Copying: {item['name']} ({size_mb:.1f} MB)")
 
         try:
             if dst_path.exists():
@@ -477,11 +500,11 @@ def copy_to_network(
             elapsed = time.time() - start_time
 
             # Calculate statistics
-            size_bytes = item["size_mb"] * 1024 * 1024
+            size_bytes = size_mb * 1024 * 1024
             total_bytes += size_bytes
             total_time += elapsed
             speed_mbps = (size_bytes * 8 / 1024 / 1024) / elapsed if elapsed > 0 else 0
-            speed_mbs = item["size_mb"] / elapsed if elapsed > 0 else 0
+            speed_mbs = size_mb / elapsed if elapsed > 0 else 0
 
             if files_failed == 0:
                 success_count += 1
