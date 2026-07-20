@@ -5,6 +5,25 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.26.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.25.1...v2.26.0) (2026-07-10)
+
+
+### Added
+
+* CLI/GUI parameter parity + tracking z_scale/tuning fixes ([#523](https://github.com/AllenCell/biofile-segmentation/issues/523)) ([cbd02a0](https://github.com/AllenCell/biofile-segmentation/commit/cbd02a00b39661ec73123fbba66542c62c7f7304))
+
+
+### Fixed
+
+* **install:** hold torch at 2.12.1 for TensorRT + add CuPy CTK headers on Windows ([#525](https://github.com/AllenCell/biofile-segmentation/issues/525)) ([ee0a484](https://github.com/AllenCell/biofile-segmentation/commit/ee0a484b3e25d3728ba47c460f59034091a38406))
+* **segmentation:** honor ROI detection channel and max projection ([#527](https://github.com/AllenCell/biofile-segmentation/issues/527)) ([9c1e675](https://github.com/AllenCell/biofile-segmentation/commit/9c1e6758bdbcd3adb866aaf80333e00d77bc6c9d))
+* **tracking:** register track_min_volume_um3 + remove vestigial pre-2.0 cost params ([#528](https://github.com/AllenCell/biofile-segmentation/issues/528)) ([19d068f](https://github.com/AllenCell/biofile-segmentation/commit/19d068f50e048d0185268196dd47b7e829709d25))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([6307caa](https://github.com/AllenCell/biofile-segmentation/commit/6307caa5b7d10b5feee77bf190bdec2d0f3ff1f1))
+
 ## [2.25.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.25.0...v2.25.1) (2026-07-09)
 
 
