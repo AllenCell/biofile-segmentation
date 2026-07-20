@@ -34,3 +34,4 @@
 *.nd2 binary
 *.czi binary
 models/* filter=lfs diff=lfs merge=lfs -text
+docs/workflows/training/assets/**/*.mp4 filter=lfs diff=lfs merge=lfs -text

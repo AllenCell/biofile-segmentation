@@ -24,6 +24,15 @@ outcome: |
 
 A full pipeline for 3D spheroid and organoid imaging: segment nuclei and cell compartments, extract nuclei and cell features, run the [`spheroid_thickness_metrics`](../../plugins/spheroid_thickness_metrics.md) postprocess plugin to compute shell-vs-lumen geometry and per-cell monolayer/multilayer classification, then convert the volume to OME-Zarr and copy the result to a VAST network share for downstream analysis.
 
+## Narrated walkthrough
+
+<video controls preload="metadata" width="960" style="max-width:100%;height:auto;border-radius:8px" poster="assets/3d-spheroid-thickness-pipeline/1.png">
+  <source src="assets/3d-spheroid-thickness-pipeline/3d-spheroid-thickness-pipeline_narrated.mp4" type="video/mp4">
+  Your browser can't play embedded video — <a href="assets/3d-spheroid-thickness-pipeline/3d-spheroid-thickness-pipeline_narrated.mp4">download the MP4</a>.
+</video>
+
+An 8-minute voice-over walkthrough of this recipe in the BFS2 GUI, page by page, calling out only the settings this recipe changes from a fresh install. Prefer to skim? The annotated screenshots for every step are inlined below.
+
 ## What this recipe gives you
 
 - A per-spheroid metrics CSV (`<scene>_spheroid_metrics.csv`) with the ~40 columns documented in the [spheroid_thickness_metrics column reference](../../plugins/spheroid_thickness_metrics.md): solid / lumen / shell volumes, equivalent-sphere diameters, principal-axis diameters, and surface-normal thickness statistics.
