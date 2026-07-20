@@ -191,6 +191,37 @@ def _zscore_cache_key(path: Path) -> str:
     return f"{path.stem}_{digest}"
 
 
+def _save_npy_atomic(path: Path, arr: np.ndarray) -> None:
+    """Write ``arr`` to ``path`` so a reader only ever sees the complete file.
+
+    The z-score cache is shared by every model under one output dir, so concurrently trained
+    models (a loss sweep runs arms in parallel) can race on the same key. ``np.save`` straight to
+    ``path`` would let a reader's ``exists()`` win against a half-written file and mmap a
+    truncated volume -- silently corrupt training data. Writing to a private temp name and
+    renaming makes publication atomic on both POSIX and Windows. The temp name carries pid+thread
+    so two writers never share one.
+
+    Losing a publish race is success, not failure: the key is content-addressed, so a winner that
+    beat us wrote byte-identical content. Windows raises ``PermissionError`` when renaming onto a
+    target another process holds open, which would otherwise surface as a spurious "cache write
+    failed" warning on every concurrent run. Only a race whose destination does NOT exist is a
+    real error, and that still propagates.
+    """
+    import os
+    import threading
+
+    tmp = path.parent / f"{path.stem}.{os.getpid()}-{threading.get_ident()}.tmp.npy"
+    try:
+        np.save(tmp, arr)
+        os.replace(tmp, path)
+    except OSError:
+        if not path.exists():  # nobody published it -- a genuine write failure
+            raise
+    finally:
+        if tmp.exists():  # rename never happened -- never leave a stray temp behind
+            tmp.unlink(missing_ok=True)
+
+
 def write_training_set_csv(pairs: list[LFSourcePair], path: Path, split: str) -> Path:
     """Record the staged source volumes (provenance, single source of truth)."""
     import csv
@@ -947,7 +978,13 @@ def finetune_labelfree(
     gen = torch.Generator(device=device)
     gen.manual_seed(int(request.seed))
 
-    _zscore_cache_dir = output_root / "zscore_cache"
+    # Shared across every model under this output dir (NOT per-model): the cache key fingerprints
+    # the source file alone, and z-scoring is independent of loss/init/compartment, so each model
+    # would otherwise re-derive a byte-identical copy. A loss sweep or train_labelfree_select run
+    # fine-tunes N models over ONE dataset, so a per-model dir cost N x the decode+z-score and
+    # N x the disk. Siblings bweight_cache/fg_cache stay per-model -- they key on pair.stem only,
+    # which does not capture gold_fl_source, so sharing them WOULD collide.
+    _zscore_cache_dir = request.output_dir / "zscore_cache"
 
     def _load_normalized(path: Path) -> np.ndarray:
         """Z-scored ``(Z, Y, X)`` float32 volume, cached to disk as fp16 to skip re-decode+zscore.
@@ -965,7 +1002,7 @@ def finetune_labelfree(
         arr = zscore(_load_volume(path))
         try:
             _zscore_cache_dir.mkdir(parents=True, exist_ok=True)
-            np.save(cache, arr.astype(np.float16))
+            _save_npy_atomic(cache, arr.astype(np.float16))
         except OSError as e:  # caching is best-effort; never fail training on a cache-write error
             logger.warning("z-score cache write failed for %s (%s); proceeding uncached.", path.name, e)
         return arr

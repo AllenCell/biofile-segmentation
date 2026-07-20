@@ -542,6 +542,71 @@ def test_zscore_cache_key_unique_stable_and_content_sensitive(tmp_path):
     assert _zscore_cache_key(a) != before
 
 
+@pytest.mark.unit
+def test_save_npy_atomic_roundtrips_and_leaves_no_temp(tmp_path):
+    """The array reloads exactly and no .tmp.npy is left beside it."""
+    from bfs2.training.labelfree_trainer import _save_npy_atomic
+
+    dest = tmp_path / "vol_abc123.npy"
+    arr = np.arange(24, dtype=np.float16).reshape(2, 3, 4)
+    _save_npy_atomic(dest, arr)
+
+    assert np.array_equal(np.load(dest), arr)
+    assert list(tmp_path.glob("*.tmp.npy")) == []
+
+
+@pytest.mark.unit
+def test_save_npy_atomic_never_publishes_a_partial_file(tmp_path):
+    """A failed write leaves no destination file -- readers gate on exists(), so a truncated
+    publish would be mmapped as real data by a concurrently training model."""
+    from bfs2.training import labelfree_trainer as lft
+
+    dest = tmp_path / "vol_def456.npy"
+
+    def _boom(*_a, **_kw):
+        raise OSError("disk full mid-write")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(lft.np, "save", _boom)
+        with pytest.raises(OSError):
+            lft._save_npy_atomic(dest, np.zeros((2, 2), dtype=np.float16))
+
+    assert not dest.exists()  # never a half-written volume under the real key
+    assert list(tmp_path.glob("*.tmp.npy")) == []  # and no stray temp
+
+
+@pytest.mark.unit
+def test_save_npy_atomic_concurrent_writers_yield_a_complete_file(tmp_path):
+    """Threads racing on one key (the shared cache case) always leave a fully readable array.
+
+    Losing the rename race is not an error -- the winner published identical bytes -- so no
+    writer should raise, and readers must never see a truncated volume.
+    """
+    import threading
+
+    from bfs2.training.labelfree_trainer import _save_npy_atomic
+
+    dest = tmp_path / "vol_race.npy"
+    arr = np.arange(4096, dtype=np.float16)
+    errors: list[Exception] = []
+
+    def _writer():
+        try:
+            _save_npy_atomic(dest, arr)
+        except OSError as e:
+            errors.append(e)
+
+    threads = [threading.Thread(target=_writer) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert np.array_equal(np.load(dest), arr)  # complete, not truncated
+    assert list(tmp_path.glob("*.tmp.npy")) == []
+    assert not errors  # a benign lost race must not surface as a write failure
+
+
 def _sched_request(schedule: str, **kw):
     return LabelFreeTrainingRequest(
         dataset_dirs=["/tmp/lf"],
