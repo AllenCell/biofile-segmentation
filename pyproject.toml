@@ -200,10 +200,10 @@ label-free = [
 # `tensorrt-cu13-bindings` and `torch-tensorrt` top out at cp313 upstream. So on
 # py3.14 / 3.14t the installer pulls fork-built wheels (install/tensorrt_fork/
 # and install/torch_tensorrt_fork/) instead. Pins match torch-tensorrt 2.12.0's
-# own constraints (tensorrt>=10.16.1,<11.1; torch>=2.12,<2.13).
+# own constraints (tensorrt>=10.16.1,<11.2; torch>=2.12,<2.13).
 tensorrt = [
     "onnx>=1.17",
-    "tensorrt>=10.16.1,<11.1",
+    "tensorrt>=10.16.1,<11.2",
     "torch-tensorrt>=2.12,<2.13",
 ]
 
