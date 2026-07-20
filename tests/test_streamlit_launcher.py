@@ -25,6 +25,51 @@ def test_build_command_runs_streamlit_entrypoint():
 
 
 @pytest.mark.unit
+def test_build_env_pins_models_dir_to_install_root(monkeypatch, tmp_path):
+    """Bundled models resolve from the install root, not the launch CWD."""
+    monkeypatch.delenv("BFS2_MODELS_DIR", raising=False)
+    models_dir = tmp_path / "models"
+    models_dir.mkdir()
+    monkeypatch.setattr(launcher.sys, "prefix", str(tmp_path / ".venv"))
+
+    assert launcher._build_env()["BFS2_MODELS_DIR"] == str(models_dir)
+
+
+@pytest.mark.unit
+def test_build_env_preserves_explicit_models_dir(monkeypatch, tmp_path):
+    """An explicit BFS2_MODELS_DIR (Docker/Beaker mount) is never overwritten."""
+    monkeypatch.setenv("BFS2_MODELS_DIR", "/mounted/models")
+    (tmp_path / "models").mkdir()
+    monkeypatch.setattr(launcher.sys, "prefix", str(tmp_path / ".venv"))
+
+    assert launcher._build_env()["BFS2_MODELS_DIR"] == "/mounted/models"
+
+
+@pytest.mark.unit
+def test_build_env_omits_models_dir_when_absent(monkeypatch, tmp_path):
+    """No models/ beside the venv (dev checkout) leaves the env untouched."""
+    monkeypatch.delenv("BFS2_MODELS_DIR", raising=False)
+    monkeypatch.setattr(launcher.sys, "prefix", str(tmp_path / ".venv"))
+
+    assert "BFS2_MODELS_DIR" not in launcher._build_env()
+
+
+@pytest.mark.unit
+def test_spawn_in_new_group_passes_env_with_models_dir(monkeypatch, tmp_path):
+    """The pinned models dir reaches the spawned Streamlit child."""
+    monkeypatch.delenv("BFS2_MODELS_DIR", raising=False)
+    (tmp_path / "models").mkdir()
+    monkeypatch.setattr(launcher.sys, "prefix", str(tmp_path / ".venv"))
+    monkeypatch.setattr(launcher.sys, "platform", "linux")
+
+    with patch.object(launcher.subprocess, "Popen") as popen:
+        launcher._spawn_in_new_group(["echo", "hi"])
+
+    _, kwargs = popen.call_args
+    assert kwargs["env"]["BFS2_MODELS_DIR"] == str(tmp_path / "models")
+
+
+@pytest.mark.unit
 def test_spawn_in_new_group_uses_new_session_on_posix(monkeypatch):
     """Issue #242: on POSIX the child starts in a new session/process group."""
     monkeypatch.setattr(launcher.sys, "platform", "linux")

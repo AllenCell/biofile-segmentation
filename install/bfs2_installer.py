@@ -1034,13 +1034,39 @@ class BFS2Installer:
             dst = bfs_dir / "models"
             self.log(f"  Copying models from {models_root} to {dst}")
             self._copy_tree_fresh(models_root, dst, reset_dst=False)
+            self._report_copied_models(models_root, dst)
 
-        # Report what was discovered so the user can sanity-check the copy.
+    def _report_copied_models(self, source_root: Path, dest_dir: Path):
+        """Log the models this run copied, warning when it copied none.
+
+        Reporting only ``segmentation_models/{nuclei,cell}`` meant a bundle using
+        the legacy ``cellpose/`` tree name — or a variant layout — copied fine but
+        printed nothing, so a silent mis-copy looked identical to a good one. Scan
+        for role dirs at any depth instead.
+
+        Scanning ``source_root`` rather than ``dest_dir`` is deliberate: the copy
+        merges (``reset_dst=False``), so models from an earlier install survive in
+        the destination and a flattened or empty source would otherwise report
+        *those* as freshly copied. Counts come from the source; paths are
+        translated to the destination so the user sees where the models now live.
+        """
+        found = False
         for role in ("nuclei", "cell"):
-            role_dir = bfs_dir / "models" / "segmentation_models" / role
-            if role_dir.is_dir():
+            for role_dir in sorted(source_root.rglob(role)):
+                if not role_dir.is_dir():
+                    continue
                 count = sum(1 for p in role_dir.iterdir() if not p.name.startswith("."))
-                self.log(f"  Found {count} {role} model(s) at {role_dir}")
+                if count:
+                    installed = dest_dir / role_dir.relative_to(source_root)
+                    self.log(f"  Found {count} {role} model(s) at {installed}")
+                    found = True
+        if not found:
+            self.log(
+                f"  WARNING: no nuclei/cell models found in {source_root}. "
+                f"Cellpose models must live in a 'nuclei' or 'cell' subfolder "
+                f"(e.g. models/segmentation_models/nuclei/<model>); pass the folder "
+                f"that *contains* 'models', not a role folder itself."
+            )
 
     @staticmethod
     def _locate_models_root(scan_root: Path) -> Path:

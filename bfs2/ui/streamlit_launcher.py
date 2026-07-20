@@ -9,6 +9,7 @@ launcher exits (window closed, Ctrl-C, SIGTERM) the entire tree dies with it.
 from __future__ import annotations
 
 import atexit
+import os
 import signal
 import subprocess
 import sys
@@ -22,6 +23,32 @@ def _build_command() -> list[str]:
     return [sys.executable, "-m", "streamlit", "run", str(entrypoint), *sys.argv[1:]]
 
 
+def _build_env() -> dict[str, str]:
+    """Return the child environment with ``BFS2_MODELS_DIR`` pinned to the install.
+
+    Model dirs are configured as paths relative to the install root
+    (``models/segmentation_models``, ``models/labelfree``), and discovery
+    resolves relatives against the *current working directory*. The generated
+    ``.bat``/``.ps1`` launchers ``cd`` to the install root first, but the pip
+    console-script ``bfs2-ui.exe`` cannot — so launching from a shortcut left
+    CWD at the user's home directory and every bundled model silently
+    disappeared from the selectors.
+
+    Pinning ``BFS2_MODELS_DIR`` makes discovery CWD-independent for all three
+    launchers: ``_resolve_models_root`` rebases any relative ``models/...``
+    path onto it. ``sys.prefix`` is the venv (``<install>/BFS/.venv``), so its
+    parent is the install root that holds ``models/``. An existing value is
+    never overwritten — Docker/Beaker set it explicitly.
+    """
+    env = dict(os.environ)
+    if env.get("BFS2_MODELS_DIR", "").strip():
+        return env
+    models_dir = Path(sys.prefix).parent / "models"
+    if models_dir.is_dir():
+        env["BFS2_MODELS_DIR"] = str(models_dir)
+    return env
+
+
 def _spawn_in_new_group(cmd: list[str]) -> subprocess.Popen[Any]:
     """Spawn the child so it can be killed as a whole tree on either platform.
 
@@ -29,7 +56,7 @@ def _spawn_in_new_group(cmd: list[str]) -> subprocess.Popen[Any]:
     can signal the entire group. Windows: ``CREATE_NEW_PROCESS_GROUP`` plus a Job
     Object (assigned below) ensures children die with the launcher.
     """
-    popen_kwargs: dict[str, Any] = {}
+    popen_kwargs: dict[str, Any] = {"env": _build_env()}
     if sys.platform == "win32":  # pragma: no cover — Windows-only
         popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
     else:
