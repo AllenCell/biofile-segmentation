@@ -273,10 +273,11 @@ def test_plot_accuracy_vs_by_class_writes_per_class_csv(tmp_path):
     """The per-class helper writes a datapoints CSV with a gt_class column (one curve per class)."""
     df = pd.DataFrame(
         {
-            "matched": [True, False, True, True, False, True],
-            "best_iou": [0.8, 0.3, 0.9, 0.7, 0.2, 0.6],
-            "cnr": [1.0, 2.0, 3.0, 1.5, 2.5, 3.5],
-            "gt_class": ["mitotic", "mitotic", "mitotic", "interphase", "interphase", "interphase"],
+            "matched": [True, False, True, True, False, True, True, False],
+            "best_iou": [0.8, 0.3, 0.9, 0.7, 0.2, 0.6, 0.5, 0.4],
+            "cnr": [1.0, 2.0, 3.0, 1.5, 2.5, 3.5, 1.2, 2.8],
+            # last two rows carry an empty class -> pooled under "unlabeled"
+            "gt_class": ["mitotic", "mitotic", "mitotic", "interphase", "interphase", "interphase", "", ""],
         }
     )
     out = plot_accuracy_vs_by_class(df, "cnr", tmp_path / "acc_by_class.png", n_bins=2)
@@ -284,7 +285,8 @@ def test_plot_accuracy_vs_by_class_writes_per_class_csv(tmp_path):
     assert csv.exists()  # datapoints always written even if matplotlib is absent
     reloaded = pd.read_csv(csv)
     assert "gt_class" in reloaded.columns
-    assert {"mitotic", "interphase"} <= set(reloaded["gt_class"])
+    # empty gt_class is normalized to the "unlabeled" bucket, never dropped
+    assert {"mitotic", "interphase", "unlabeled"} <= set(reloaded["gt_class"])
     # out is the PNG path when matplotlib rendered, else None; the CSV is the contract we assert.
     assert out is None or out.exists()
 

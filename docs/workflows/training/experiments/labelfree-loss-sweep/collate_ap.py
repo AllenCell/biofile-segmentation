@@ -89,7 +89,13 @@ def main(argv: list[str]) -> int:
     rest = list(argv[1:])
     if rest and rest[0].startswith("--rank-by="):
         choice = rest.pop(0).split("=", 1)[1].lower()
-        rank_by = "mitotic_recall@0.5" if choice in ("mitotic", "mitotic_recall", "mitotic_recall@0.5") else "AP@0.5"
+        if choice in ("mitotic", "mitotic_recall", "mitotic_recall@0.5"):
+            rank_by = "mitotic_recall@0.5"
+        elif choice in ("ap", "ap@0.5", "ap_at_0.5"):
+            rank_by = "AP@0.5"
+        else:
+            print(f"unknown --rank-by={choice!r}; use 'ap' or 'mitotic_recall'", file=sys.stderr)
+            return 2
     if len(rest) < 3:
         print(__doc__)
         return 2

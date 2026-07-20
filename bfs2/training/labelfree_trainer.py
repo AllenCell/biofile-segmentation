@@ -127,14 +127,27 @@ def collect_lf_pairs(
 
 
 def _split_pairs(
-    pairs: list[LFSourcePair], test_split: float, seed: int
+    pairs: list[LFSourcePair],
+    test_split: float,
+    seed: int,
+    holdout_stems: list[str] | None = None,
 ) -> tuple[list[LFSourcePair], list[LFSourcePair]]:
     """Split source pairs into (train, test) at the volume level.
 
-    Keeps at least one training volume; only holds out a test set when >1 volume.
+    When ``holdout_stems`` is non-empty it PINS the test set: a pair is test when any entry is a
+    substring of its ``stem`` (so a full stem or a scene prefix both work), and every other pair
+    trains -- ignoring ``test_split``. This keeps the held-out set identical as the training set
+    grows (a learning curve needs a fixed test set; a fractional split cannot guarantee that).
+    Otherwise falls back to the seeded random fractional split. Keeps at least one training volume;
+    only holds out a test set when >1 volume.
     """
     if not pairs:
         return [], []
+    if holdout_stems:
+        held = [s for s in holdout_stems if s]
+        test = [p for p in pairs if any(s in p.stem for s in held)]
+        train = [p for p in pairs if not any(s in p.stem for s in held)]
+        return train, test
     rng = np.random.default_rng(seed)
     order = rng.permutation(len(pairs))
     n_test = int(round(len(pairs) * test_split))
@@ -271,7 +284,31 @@ def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
                 f"Check input_suffix={request.input_suffix!r} and target_suffix={request.target_suffix!r}."
             )
 
-    train_pairs, test_pairs = _split_pairs(pairs, request.test_split, request.seed)
+    # Restrict the discovered universe to an explicit include set (substring match on stem) before
+    # splitting. Used by the data-scaling learning curve: with include = {fixed holdout} + {N train}
+    # stacks, the excluded stacks are absent from BOTH train and eval, so the held-out set (the
+    # holdout subset of `include`) stays byte-identical as N grows. Empty = keep every pair.
+    include = [s for s in (getattr(request, "include_stems", None) or []) if s]
+    if include:
+        kept = [p for p in pairs if any(s in p.stem for s in include)]
+        if not kept:
+            raise ValueError(
+                f"include_stems={include!r} matched none of the {len(pairs)} discovered pair(s); "
+                f"check the stems (substring match against each pair's stem)."
+            )
+        pairs = kept
+
+    train_pairs, test_pairs = _split_pairs(
+        pairs, request.test_split, request.seed, getattr(request, "holdout_stems", None)
+    )
+    if not train_pairs:
+        # An explicit holdout_stems that matches every discovered pair leaves nothing to train on;
+        # fail with an actionable message instead of an obscure downstream error (empty loader).
+        raise ValueError(
+            f"No training pairs left after the split: holdout_stems="
+            f"{getattr(request, 'holdout_stems', None)!r} matched all {len(pairs)} discovered pair(s). "
+            f"Hold out fewer stems, or widen include_stems."
+        )
     training_set_csv = write_training_set_csv(train_pairs, output_root / "training_set.csv", split="train")
 
     return LFStagingInfo(

@@ -107,11 +107,13 @@ def test_build_train_labelfree_command_emits_l1grad_boundary_flags(tmp_path):
 @pytest.mark.unit
 def test_build_train_labelfree_command_emits_dice_and_deep_supervision_flags(tmp_path):
     """The soft-Tversky footprint + deep-supervision flags are reproduced when set."""
-    request = _project_request(tmp_path, dice_weight=0.3, tversky_beta=0.7, deep_supervision=True, deep_supr_num=3)
+    request = _project_request(
+        tmp_path, dice_weight=0.3, tversky_alpha=0.3, tversky_beta=0.7, deep_supervision=True, deep_supr_num=3
+    )
     cmd = build_train_labelfree_command(request)
 
     assert "--dice-weight 0.3" in cmd
-    assert "--tversky-alpha 0.5" in cmd
+    assert "--tversky-alpha 0.3" in cmd
     assert "--tversky-beta 0.7" in cmd
     assert "--dice-foreground-pctl 70.0" in cmd
     assert "--tversky-gate intensity" in cmd

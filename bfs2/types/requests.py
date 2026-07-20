@@ -662,14 +662,28 @@ class LabelFreeTrainingRequest(BaseRequest):
     # Optional additive soft-Tversky footprint term (dice_weight>0) wrapped around ANY base loss:
     # pulls training toward the downstream segmentation objective. alpha<beta tightens rims.
     dice_weight: float = 0.0  # weight on the (1 - Tversky) footprint term; 0 = off
-    tversky_alpha: float = 0.5  # false-positive weight (alpha==beta==0.5 => soft Dice)
-    tversky_beta: float = 0.5  # false-negative weight; raise above alpha to punish missed rim
+    # Default alpha<beta (0.3/0.7): the footprint punishes missed foreground (false-negatives)
+    # harder than over-prediction, pulling the predicted nucleus out to the true gold-mask edge so
+    # boundaries align -- a plain soft-Dice (alpha==beta==0.5) region term instead reverts toward a
+    # smooth, L1-like fill. dice_weight defaults to 0, so this only bites once the footprint is on.
+    tversky_alpha: float = 0.3  # false-positive weight
+    tversky_beta: float = 0.7  # false-negative weight; > alpha punishes missed rim / tightens edges
     dice_foreground_pctl: float = 70.0  # target percentile that defines the soft foreground gate
     # Footprint target gate: "intensity" thresholds the target; "mask" uses the gold instance
     # masks (the annotated footprint). "mask" needs gold masks and degrades to intensity per
     # stack when a mask is missing. Kept a knob so intensity vs mask can be A/B'd on held-out AP.
     tversky_gate: Literal["intensity", "mask"] = "intensity"
     test_split: float = 0.1  # fraction of source volumes held out for evaluation
+    # Explicit held-out set: substrings matched against each pair's stem. When non-empty this
+    # PINS the test set (those pairs are test, all others train), overriding the random test_split
+    # fraction. Required for a valid learning curve -- the held-out set must stay identical as the
+    # training set grows, which a fractional split cannot guarantee. Empty = fractional split.
+    holdout_stems: list[str] = field(default_factory=list)
+    # Restrict the discovered pool to pairs whose stem contains one of these substrings (applied
+    # before the split). Empty = keep all. Pairs with holdout_stems among `include_stems` become
+    # the fixed test set; the rest of `include_stems` trains. Used by the data-scaling harness so
+    # excluded stacks are in neither train nor eval (the learning-curve fixed-test invariant).
+    include_stems: list[str] = field(default_factory=list)
 
     # --- Deep supervision (DynUNet backbones): multi-scale training heads for sharper edges. ---
     deep_supervision: bool = False  # add DynUNet deep-supervision heads during training only
@@ -734,6 +748,10 @@ class LabelFreeTrainingRequest(BaseRequest):
     class_fraction_rules: list[str] = field(default_factory=list)  # e.g. ["mitotic>=1:0.3"] (cellpose-style)
     class_min_confidence: float = 0.0  # drop classifier predictions below this confidence
     predictions_csv: Path | None = None  # explicit predictions.csv; else newest under classifier_predictions/
+    # Phenotype classes to drop from the seg-eval per-object aggregates (e.g. ["apoptotic"]) when a
+    # classifier LUT tagged the objects. Empty = keep all. The mitotic-subset recall + per-class
+    # curves still report every kept class. Named to match TrainingRequest.eval_skip_classes.
+    eval_skip_classes: list[str] = field(default_factory=list)
 
     # --- Early stop (default off) + snapshots. ---
     early_stop_patience: int = 0  # 0 = off; stop if test loss hasn't improved for N epochs
@@ -751,6 +769,10 @@ class LabelFreeTrainingRequest(BaseRequest):
         self.project_dirs = [Path(d) for d in self.project_dirs]
         self.dataset_dirs = [Path(d) for d in self.dataset_dirs]
         self.roi_size = tuple(int(x) for x in self.roi_size)
+        # Drop blank stem tokens so a stray comma ("a,,b") or "" never substring-matches every pair.
+        self.holdout_stems = [s.strip() for s in self.holdout_stems if s and s.strip()]
+        self.include_stems = [s.strip() for s in self.include_stems if s and s.strip()]
+        self.eval_skip_classes = [c.strip() for c in self.eval_skip_classes if c and c.strip()]
 
         if not (self.project_dirs or self.training_csv or self.dataset_dirs):
             raise ValueError(

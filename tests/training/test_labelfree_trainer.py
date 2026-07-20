@@ -80,6 +80,52 @@ def test_split_pairs_holds_out_at_least_one_train():
 
 
 @pytest.mark.unit
+def test_split_pairs_explicit_holdout_pins_test_set():
+    """holdout_stems substring-matches the test set and overrides test_split; growing train is fixed."""
+    stems = ["s01_A", "s02_A", "s03_B", "s04_B", "s05_C"]
+    pairs = [LFSourcePair(stem=s, input_path=None, target_path=None) for s in stems]
+
+    # Pin s03_B and s05_C as test by exact stem; everything else trains, regardless of test_split.
+    train, test = _split_pairs(pairs, test_split=0.99, seed=1, holdout_stems=["s03_B", "s05_C"])
+    assert {p.stem for p in test} == {"s03_B", "s05_C"}
+    assert {p.stem for p in train} == {"s01_A", "s02_A", "s04_B"}
+
+    # Substring match (a scene prefix) selects every pair containing it.
+    _, test_b = _split_pairs(pairs, test_split=0.1, seed=1, holdout_stems=["_B"])
+    assert {p.stem for p in test_b} == {"s03_B", "s04_B"}
+
+    # The held-out set is identical when the training pool shrinks (learning-curve invariant).
+    train_small, test_small = _split_pairs(pairs[:4], test_split=0.1, seed=1, holdout_stems=["s03_B"])
+    assert {p.stem for p in test_small} == {"s03_B"}
+    assert "s03_B" not in {p.stem for p in train_small}
+
+
+@pytest.mark.unit
+def test_split_pairs_empty_holdout_falls_back_to_fractional():
+    """An empty holdout list uses the seeded fractional split (unchanged behaviour)."""
+    pairs = [LFSourcePair(stem=str(i), input_path=None, target_path=None) for i in range(10)]
+    a = _split_pairs(pairs, test_split=0.2, seed=0)
+    b = _split_pairs(pairs, test_split=0.2, seed=0, holdout_stems=[])
+    assert {p.stem for p in a[1]} == {p.stem for p in b[1]}
+
+
+@pytest.mark.unit
+def test_labelfree_request_normalizes_blank_stem_tokens(tmp_path):
+    """Blank stem tokens are dropped so a stray comma never substring-matches every pair."""
+    from bfs2.types.requests import LabelFreeTrainingRequest
+
+    r = LabelFreeTrainingRequest(
+        project_dirs=[tmp_path / "x"],
+        output_dir=tmp_path / "out",  # tmp_path is absolute on both POSIX and Windows
+        from_scratch=True,
+        holdout_stems=["003_A", "", "  ", "004_B"],
+        include_stems=["", "005_C"],
+    )
+    assert r.holdout_stems == ["003_A", "004_B"]
+    assert r.include_stems == ["005_C"]
+
+
+@pytest.mark.unit
 def test_zscore_normalizes_to_zero_mean_unit_std():
     """zscore matches the inference NormalizeIntensityd (global mean/std)."""
     vol = np.arange(60, dtype=np.float32).reshape(3, 4, 5)
