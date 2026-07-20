@@ -54,6 +54,9 @@ class SegEvalConfig:
     anisotropy: float
     nuclei_min_size: int
     cell_min_size: int
+    # Channel index of the nuclei fluorescence, for compositing the cell eval the way the gold
+    # cell masks were made (cyto + nuclei), not from the single predicted cyto channel.
+    nuclei_channel_index: int = 1
 
 
 def _wslify(raw: str) -> str:
@@ -105,6 +108,7 @@ def discover_seg_eval_config(project_dir: Path) -> SegEvalConfig:
         anisotropy=anisotropy,
         nuclei_min_size=int(_num("seg_nuclei_min_size", 1000)),
         cell_min_size=int(_num("seg_cell_min_size", 2000)),
+        nuclei_channel_index=int(_num("nuclei_channel_index", 1)),
     )
 
 

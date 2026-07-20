@@ -18,6 +18,7 @@ from bfs2.training.labelfree_seg_eval import (
     compute_uint16_rescale_range,
     remap_pairs_to_gold_source,
     resolve_gold_mask_path,
+    sibling_channel_path,
     write_accuracy_vs_iou_csv,
     write_class_recall_vs_iou_csv,
     write_depth_cnr_by_class_csv,
@@ -280,3 +281,27 @@ def test_remap_pairs_to_gold_source_no_matches_drops_all():
     test_pairs = [_pair("S0_T0", "/raw"), _pair("S1_T0", "/raw")]
     remapped, dropped = remap_pairs_to_gold_source(test_pairs, [])
     assert remapped == [] and dropped == 2
+
+
+@pytest.mark.unit
+def test_sibling_channel_path_swaps_channel_token():
+    """The cyto target's _C0_ token is swapped to the nuclei channel, same dir/scene/timepoint."""
+    from pathlib import Path
+
+    cyto = Path("/proj/preprocessed/Denoised_Crop/001_S0/001_S0_C0_T0001.tif")
+    nuc = sibling_channel_path(cyto, 1)
+    assert nuc == Path("/proj/preprocessed/Denoised_Crop/001_S0/001_S0_C1_T0001.tif")
+    # Only the channel token changes; scene dir + timepoint are untouched.
+    assert nuc.parent == cyto.parent
+    # Idempotent for the same index, and works for multi-digit channel indices.
+    assert sibling_channel_path(cyto, 0) == cyto
+    assert sibling_channel_path(cyto, 12).name == "001_S0_C12_T0001.tif"
+
+
+@pytest.mark.unit
+def test_sibling_channel_path_requires_channel_token():
+    """A filename without a _C<n>_ token is a hard error (label-free files always carry one)."""
+    from pathlib import Path
+
+    with pytest.raises(ValueError, match="channel token"):
+        sibling_channel_path(Path("/proj/no_channel_token.tif"), 1)

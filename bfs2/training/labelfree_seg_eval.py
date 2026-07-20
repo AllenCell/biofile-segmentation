@@ -24,6 +24,7 @@ label-free inference orchestration is GPU-only and marked no-cover.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -356,8 +357,31 @@ def remap_pairs_to_gold_source(test_pairs, gold_pairs):
 # --------------------------------------------------------------------------------------
 # GPU orchestration (no-cover: needs torch + cellpose + GPU)
 # --------------------------------------------------------------------------------------
-def _segment_nuclei(seg_model, volume, *, anisotropy, min_size, gpu_device=None):  # pragma: no cover - GPU
-    """Segment a single-channel (Z,Y,X) volume with a loaded Cellpose model."""
+_CHANNEL_TOKEN_RE = re.compile(r"(_C)(\d+)(_)", re.IGNORECASE)
+
+
+def sibling_channel_path(path: Path, channel_index: int) -> Path:
+    """Return the sibling file for ``channel_index`` next to ``path`` (same scene/timepoint).
+
+    Swaps the ``_C<n>_`` channel token in the stem, e.g. a cyto target ``..._C0_T0001.tif`` ->
+    the nuclei sibling ``..._C1_T0001.tif`` in the same directory. Raises if ``path`` has no
+    ``_C<n>_`` token (the label-free file naming always carries one). Pure/testable.
+    """
+    path = Path(path)
+    new_name, n = _CHANNEL_TOKEN_RE.subn(lambda m: f"{m.group(1)}{channel_index}{m.group(3)}", path.name, count=1)
+    if n == 0:
+        raise ValueError(f"No _C<n>_ channel token in {path.name!r}; cannot resolve the sibling channel.")
+    return path.with_name(new_name)
+
+
+def _segment_masks(
+    seg_model, volume, *, anisotropy, min_size, channel_axis=None, gpu_device=None
+):  # pragma: no cover - GPU
+    """Segment a ``(Z,Y,X)`` single-channel or ``(Z,C,Y,X)`` composite volume with a Cellpose model.
+
+    ``channel_axis=None`` for single-channel (nuclei); ``channel_axis=1`` for a 2-channel composite
+    (cell), matching how the segment stage runs cyto inference on ``create_composite_image`` output.
+    """
     from bfs2.segmentation.cellpose_wrapper import eval_3d_flows
 
     masks, _flows, _styles = eval_3d_flows(
@@ -365,7 +389,7 @@ def _segment_nuclei(seg_model, volume, *, anisotropy, min_size, gpu_device=None)
         np.asarray(volume),
         anisotropy=anisotropy,
         min_size=min_size,
-        channel_axis=None,
+        channel_axis=channel_axis,
         gpu_device=gpu_device,
     )
     return np.asarray(masks)
@@ -402,6 +426,8 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     out_min_mode_offset_bins: int = 0,
     class_lut: dict | None = None,
     skip_classes: set[str] | None = None,
+    cell_composite: bool = False,
+    nuclei_channel_index: int = 1,
 ) -> LFSegEvalOutcome:
     """Synthesize nuclei from brightfield, segment, and benchmark vs ground-truth masks.
 
@@ -454,7 +480,13 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
 
     try:
         for pair in test_pairs:
-            gold_path = resolve_gold_mask_path(pair.target_path, project_dir, compartment)
+            # Resolve gold from the pair's OWN project, not the single passed project_dir. In a
+            # pooled multi-plate run the held-out set spans plates; using one plate's segmented/
+            # dir for all pairs silently skips every other plate's volumes (their masks live under
+            # their own project), shrinking the eval to a couple of same-plate volumes. Each pair
+            # carries its source project in dataset_dir.
+            pair_project = getattr(pair, "dataset_dir", None) or project_dir
+            gold_path = resolve_gold_mask_path(pair.target_path, pair_project, compartment)
             if gold_path is None:
                 logger.warning("No ground-truth mask found for %s; skipping in seg eval.", pair.stem)
                 continue
@@ -482,9 +514,38 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                     prediction_dir / f"{pair.stem}_pred_{compartment}_float32.tif", pred_float.astype(np.float32)
                 )
 
-            pred_masks = _segment_nuclei(
-                seg_model, pred_fl, anisotropy=anisotropy, min_size=min_size, gpu_device=gpu_device
-            )
+            # Cell gold masks were made from a 2-channel composite (real nuclei + real cyto), so
+            # segmenting the single predicted cyto channel underscores the cell model and is not
+            # apples-to-apples. When cell_composite is on, rebuild the SAME composite the segment
+            # stage used -- real nuclei sibling + predicted cyto -- so only the cyto channel is the
+            # label-free prediction (isolating what this model actually produces), matching the gold.
+            use_composite = cell_composite and compartment == "cell"
+            if use_composite:
+                from bfs2.segmentation.channel_utils import create_composite_image
+
+                nuclei_path = sibling_channel_path(pair.target_path, nuclei_channel_index)
+                if not nuclei_path.exists():
+                    logger.warning(
+                        "Cell composite eval: no nuclei sibling %s for %s; falling back to single-channel.",
+                        nuclei_path.name,
+                        pair.stem,
+                    )
+                    use_composite = False
+            if use_composite:
+                nuclei_fl = _load_volume(nuclei_path).astype(pred_fl.dtype)
+                composite = create_composite_image(nuclei_fl, pred_fl)  # (Z, 2, Y, X): cyto ch0, nuclei ch1
+                pred_masks = _segment_masks(
+                    seg_model,
+                    composite,
+                    anisotropy=anisotropy,
+                    min_size=min_size,
+                    channel_axis=1,
+                    gpu_device=gpu_device,
+                )
+            else:
+                pred_masks = _segment_masks(
+                    seg_model, pred_fl, anisotropy=anisotropy, min_size=min_size, gpu_device=gpu_device
+                )
             if save_masks:
                 tifffile.imwrite(
                     prediction_dir / f"{pair.stem}_pred_{compartment}_masks.tif", pred_masks.astype(np.int32)
@@ -738,9 +799,9 @@ def run_training_seg_eval(
                 len(class_lut or {}),
                 predictions_csv.name,
             )
-        # getattr default: seg-eval must never crash on a request type lacking this field. A bare
+        # getattr default: seg-eval must never crash on a request type lacking this field (a bare
         # AttributeError here is swallowed by the caller's try/except and silently disables ALL
-        # seg-eval (LabelFreeTrainingRequest has no eval_skip_classes), zeroing out an arm's AP.
+        # seg-eval, which is how a missing field once zeroed out an entire arm's AP).
         skip_classes = {c.lower() for c in (getattr(request, "eval_skip_classes", None) or [])} or None
 
         outcome = run_labelfree_segmentation_eval(
@@ -769,6 +830,8 @@ def run_training_seg_eval(
             out_min_mode_offset_bins=request.seg_eval_out_min_mode_offset_bins,
             class_lut=class_lut,
             skip_classes=skip_classes,
+            cell_composite=getattr(request, "seg_eval_cell_composite", True),
+            nuclei_channel_index=cfg.nuclei_channel_index,
         )
         for key, path in (
             ("accuracy_vs_iou", outcome.accuracy_vs_iou_csv),
