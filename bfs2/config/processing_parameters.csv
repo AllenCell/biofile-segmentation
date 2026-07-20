@@ -134,6 +134,7 @@ track_daughter_max_distance_factor,2.0,track,Mitosis: max daughter-from-parent d
 track_daughter_volume_ratio_max,3.0,track,Mitosis: max allowed volume ratio between the two daughters
 track_mitosis_volume_percentile,25.0,track,Mitosis: percentile of a track's volumes defining its normal pre-division volume
 track_min_track_length_for_mitosis,3,track,Mitosis: a parent must persist at least this many frames before it may divide
+track_mitosis_phenotype_validation,False,track,"Mitosis: use the classifier phenotype (metaphase/anaphase) as an orthogonal check to recover under-segmented daughters / reject volume-only false divisions (reuses phenotype_split_predictions)"
 track_min_length,1,track,Minimum track length (frames); 1=disabled
 track_max_length,0,track,Maximum track length (0=unlimited)
 track_min_displacement,0.0,track,Minimum total displacement (pixels)
@@ -161,10 +162,11 @@ track_continuation_ratio_hi,1.4,track,Continuation merge: max child/parent volum
 track_continuation_max_dist_um,15.0,track,Continuation merge: max parent-child centroid distance (micrometers) to merge
 track_save_visualization,True,track,Save tracking visualizations
 track_save_data,True,track,Save tracking data files
+track_save_tracked_masks,True,track,Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed)
 track_save_csv,True,track,Save tracking CSV output
 track_save_merged_masks,False,track,Save merged-nuclei masks for inspection
 track_save_mitosis_masks,False,track,Save mitotic-nuclei masks for inspection
-track_export_geff,False,track,Export tracking lineage graph as geff (Graph Exchange File Format) Zarr store
+track_export_geff,True,track,Export tracking lineage graph as geff (Graph Exchange File Format) Zarr store
 track_verbose_logging,False,track,Verbose logging
 track_debug_mode,False,track,Debug mode
 track_async_io,True,track,Async I/O operations

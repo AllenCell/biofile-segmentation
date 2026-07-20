@@ -1513,6 +1513,8 @@ def run_tracking(
                     "daughter_volume_ratio_max": getattr(request, "daughter_volume_ratio_max", 3.0),
                     "mitosis_volume_percentile": getattr(request, "mitosis_volume_percentile", 25.0),
                     "min_track_length_for_mitosis": getattr(request, "min_track_length_for_mitosis", 3),
+                    "mitosis_phenotype_validation": getattr(request, "mitosis_phenotype_validation", False),
+                    "mitosis_phenotype_predictions": getattr(request, "mitosis_phenotype_predictions", ""),
                     # Post-filtering
                     "max_track_length": getattr(request, "max_track_length", 0),
                     "min_displacement": getattr(request, "min_displacement", 0.0),
@@ -1540,6 +1542,7 @@ def run_tracking(
                     # Output options
                     "output_format": getattr(request, "output_format", "parquet"),
                     "save_lineage": getattr(request, "save_lineage", True),
+                    "save_tracked_masks": getattr(request, "save_tracked_masks", True),
                     "save_cost_matrix": getattr(request, "save_cost_matrix", False),
                     "export_geff": getattr(request, "export_geff", False),
                     "track_skip_existing": getattr(request, "skip_existing", False),

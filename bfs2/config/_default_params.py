@@ -2356,6 +2356,12 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Mitosis: a parent must persist at least this many frames before it may divide",
     },
+    {
+        "Parameter": "track_mitosis_phenotype_validation",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Mitosis: use the classifier phenotype (metaphase/anaphase) as an orthogonal check to recover under-segmented daughters / reject volume-only false divisions (reuses phenotype_split_predictions)",
+    },
     # Tracking - Track Filtering
     {
         "Parameter": "track_min_length",
@@ -2495,6 +2501,12 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Save tracking visualizations",
     },
+    {
+        "Parameter": "track_save_tracked_masks",
+        "Value": "True",
+        "Stage": "track",
+        "Description": "Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed)",
+    },
     {"Parameter": "track_save_data", "Value": "True", "Stage": "track", "Description": "Save tracking data files"},
     {"Parameter": "track_save_csv", "Value": "True", "Stage": "track", "Description": "Save tracking CSV output"},
     {
@@ -2511,7 +2523,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "track_export_geff",
-        "Value": "False",
+        "Value": "True",
         "Stage": "track",
         "Description": "Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff)",
     },

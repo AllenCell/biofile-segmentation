@@ -35,6 +35,39 @@ from .track_postprocessing import run_post_filter
 
 logger = logging.getLogger(__name__)
 
+
+def _coerce_bool(raw: object, default: bool = False) -> bool:
+    """Coerce a param value (bool, or CSV/UI string) to bool.
+
+    Shared so tests exercise the same coercion the orchestrator applies to
+    string-valued CSV/UI flags. A missing or present-but-blank value falls back
+    to ``default``.
+    """
+    if isinstance(raw, bool):
+        return raw
+    if raw is None:
+        return default
+    s = str(raw).strip().lower()
+    if s == "":
+        return default
+    return s in ("true", "1", "yes")
+
+
+def _resolve_mask_flags(params: dict) -> tuple[bool, bool, bool]:
+    """Resolve ``(save_tracked_masks, save_merged_masks, save_mitosis_masks)``.
+
+    The debug exports (``_save_debug_masks``) read the written ``*_tracked.tif`` files,
+    so a requested merged/mitosis export forces tracked-mask writing on — otherwise the
+    export finds no files and produces only a warning.
+    """
+    save_merged = _coerce_bool(params.get("save_merged_masks", False))
+    save_mitosis = _coerce_bool(params.get("save_mitosis_masks", False))
+    save_tracked = _coerce_bool(params.get("save_tracked_masks", True), default=True)
+    if save_merged or save_mitosis:
+        save_tracked = True
+    return save_tracked, save_merged, save_mitosis
+
+
 # Check GPU availability
 try:
     import cupy as cp
@@ -435,11 +468,24 @@ def process_position_group(
         if not isinstance(enable_mitosis_raw, bool)
         else enable_mitosis_raw
     )
-    mitosis_cost_threshold = float(params.get("mitosis_cost_threshold", 0.7))
-    mitosis_volume_percentile = float(params.get("mitosis_volume_percentile", 25.0))
-    daughter_max_distance_factor = float(params.get("daughter_max_distance_factor", 2.0))
-    daughter_volume_ratio_max = float(params.get("daughter_volume_ratio_max", 3.0))
-    min_track_length_for_mitosis = int(params.get("min_track_length_for_mitosis", 3))
+    # The UI/CSV persist these as `track_mitosis_*` / `track_daughter_*` keys;
+    # accept both like `track_gap_closing`/`track_max_gap` above so user-tuned
+    # mitosis values don't silently fall back to defaults.
+    mitosis_cost_threshold = float(
+        params.get("mitosis_cost_threshold", params.get("track_mitosis_cost_threshold", 0.7))
+    )
+    mitosis_volume_percentile = float(
+        params.get("mitosis_volume_percentile", params.get("track_mitosis_volume_percentile", 25.0))
+    )
+    daughter_max_distance_factor = float(
+        params.get("daughter_max_distance_factor", params.get("track_daughter_max_distance_factor", 2.0))
+    )
+    daughter_volume_ratio_max = float(
+        params.get("daughter_volume_ratio_max", params.get("track_daughter_volume_ratio_max", 3.0))
+    )
+    min_track_length_for_mitosis = int(
+        params.get("min_track_length_for_mitosis", params.get("track_min_track_length_for_mitosis", 3))
+    )
     min_volume_um3 = float(params.get("min_volume_um3", 0.0))
 
     # Optional per-link diagnostics dump (track_link_diagnostics.parquet). Off by
@@ -530,15 +576,18 @@ def process_position_group(
     )
 
     write_outputs = params.get("write_outputs", True)
+    # Per-timepoint tracked-mask TIFFs are large (label volumes) and dominate I/O on
+    # slow/networked filesystems. On by default (many downstream steps + the GUI need
+    # them); set save_tracked_masks=False for fast param-tuning iterations where only
+    # the lineage (tracking_data.json / geff) is needed.
+    # Resolve mask-output flags before the tracking loop that writes the *_tracked.tif
+    # files. A requested merged/mitosis debug export forces tracked-mask writing on (the
+    # debug export reads those files), else it would silently produce nothing.
+    save_tracked_masks, save_merged_masks, save_mitosis_masks = _resolve_mask_flags(params)
     # M-TRK3: the UI persists `track_debug` (canonical UI key) but this consumer
     # reads `debug_mode`. Accept `track_debug` as an alias so the UI toggle reaches
     # the orchestrator. CSV values arrive as strings, so coerce "False"/"0".
-    debug_mode_raw = params.get("debug_mode", params.get("track_debug", False))
-    debug_mode = (
-        str(debug_mode_raw).strip().lower() in ("true", "1", "yes")
-        if not isinstance(debug_mode_raw, bool)
-        else debug_mode_raw
-    )
+    debug_mode = _coerce_bool(params.get("debug_mode", params.get("track_debug", False)))
 
     if gpu_device is None:
         use_gpu = bool(params.get("use_gpu", True))
@@ -553,6 +602,30 @@ def process_position_group(
 
     # Initialize tracker
     with bind_gpu_device(gpu_device):
+        # Opt-in orthogonal phenotype validation of divisions (WS1 Tier 1): load the
+        # classifier predictions into a (timepoint, label_id)->(class, conf) lookup so a
+        # candidate parent's pre-division phenotype can soften/tighten the mitosis volume
+        # gates. Off (or no predictions) → None → detect_mitosis_by_volume is unchanged.
+        predictions_by_obj = None
+        if str(params.get("mitosis_phenotype_validation", False)).strip().lower() in ("true", "1", "yes"):
+            pred_path = params.get("mitosis_phenotype_predictions") or params.get("phenotype_split_predictions")
+            if pred_path:
+                try:
+                    from .phenotype_gate import predictions_by_obj_from_dataframe
+                    from .phenotype_splitter import load_predictions
+
+                    predictions_by_obj = predictions_by_obj_from_dataframe(load_predictions(pred_path)) or None
+                    if predictions_by_obj:
+                        logger.info(
+                            f"Mitosis phenotype validation: loaded {len(predictions_by_obj)} phenotype predictions"
+                        )
+                except Exception as e:
+                    logger.warning(
+                        f"Mitosis phenotype validation: could not load predictions ({e}); using volume-only gates"
+                    )
+            else:
+                logger.warning("mitosis_phenotype_validation enabled but no predictions path provided")
+
         tracker = NucleusTracker(
             search_radius=search_radius,
             cost_weights=[0.7, 0.2, 0.1],  # Default weights
@@ -574,6 +647,7 @@ def process_position_group(
             daughter_volume_ratio_max=daughter_volume_ratio_max,
             min_track_length_for_mitosis=min_track_length_for_mitosis,
             dump_diagnostics=dump_diagnostics,
+            predictions_by_obj=predictions_by_obj,
         )
 
     # Determine output directory structure
@@ -602,6 +676,44 @@ def process_position_group(
     # Process files in timepoint order
     total_files = len(file_list)
     saved_timepoints = set()  # Track which timepoints have been saved
+
+    # Async tracked-mask writer: the per-timepoint label masks are large and their
+    # compress+write dominates wall-time. Writing them on a background thread pool
+    # overlaps the write with the next frame's tracking compute (different frames
+    # written concurrently). Drained + errors surfaced right after the loop, before
+    # any step reads the masks back (debug masks / geff). None when masks are skipped.
+    mask_writer = None
+    if write_outputs and save_tracked_masks and tifffile is not None:
+        from bfs2.utils.tiff_writer import AsyncTiffWriter
+
+        mask_writer = AsyncTiffWriter(
+            max_workers=int(params.get("mask_writer_workers", 4)),
+            compression=str(params.get("mask_compression", "zstd")),
+        )
+    mask_writer_failed = False
+
+    def _submit_tracked_mask(path, arr, tp_commit: int) -> None:
+        """Queue a tracked-mask write, handling a writer failure at the batch level.
+
+        ``AsyncTiffWriter.write`` re-raises a *prior* background error on the next
+        call, so a single failed mask would otherwise repeat as a misleading
+        per-timepoint warning for every remaining frame. On the first failure,
+        surface it once and stop submitting; ``close()`` still drains the rest.
+        """
+        nonlocal mask_writer_failed
+        if mask_writer is None or mask_writer_failed:
+            return
+        try:
+            mask_writer.write(path, arr)
+            saved_timepoints.add(tp_commit)
+            if debug_mode:
+                logger.debug(f"Queued tracked mask: {path}")
+        except Exception as e:
+            mask_writer_failed = True
+            logger.error(
+                f"Async tracked-mask writer failed for {position}_{channel}; "
+                f"stopping further mask writes for this position: {e}"
+            )
 
     for i, (file_path, timepoint) in enumerate(file_list):
         if progress_callback:
@@ -644,7 +756,7 @@ def process_position_group(
                     with bind_gpu_device(gpu_device):
                         tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
 
-                    if write_outputs and tracked_mask is not None and tifffile is not None:
+                    if write_outputs and save_tracked_masks and tracked_mask is not None and tifffile is not None:
                         # Generate output filename
                         try:
                             commit_path = next(fp for fp, tp in file_list if tp == tp_commit)
@@ -660,16 +772,10 @@ def process_position_group(
 
                         tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
 
-                        # Save tracked mask
-                        try:
-                            tifffile.imwrite(
-                                win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw"
-                            )
-                            saved_timepoints.add(tp_commit)  # Track that this timepoint was saved
-                            if debug_mode:
-                                logger.debug(f"Saved tracked mask: {tracked_mask_path}")
-                        except Exception as e:
-                            logger.warning(f"Failed to save tracked mask {tracked_mask_path}: {e}")
+                        # Save tracked mask (async: submitted to the background writer)
+                        _submit_tracked_mask(
+                            win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), tp_commit
+                        )
 
             # Clean up mask to save memory
             del mask
@@ -704,7 +810,7 @@ def process_position_group(
                         with bind_gpu_device(gpu_device):
                             tracked_mask = tracker.build_tracked_mask(tp_commit, commit_mask)
 
-                        if write_outputs and tracked_mask is not None and tifffile is not None:
+                        if write_outputs and save_tracked_masks and tracked_mask is not None and tifffile is not None:
                             base_name = Path(commit_path).stem
                             if base_name.endswith("_cp_masks"):
                                 tracked_base_name = base_name[:-9] + "_tracked"
@@ -713,19 +819,28 @@ def process_position_group(
 
                             tracked_mask_path = position_output_dir / f"{tracked_base_name}.tif"
 
-                            try:
-                                tifffile.imwrite(
-                                    win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), compression="lzw"
-                                )
-                                saved_timepoints.add(tp_commit)
-                                if debug_mode:
-                                    logger.debug(f"Saved tracked mask: {tracked_mask_path}")
-                            except Exception as e:
-                                logger.warning(f"Failed to save tracked mask {tracked_mask_path}: {e}")
+                            _submit_tracked_mask(
+                                win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), tp_commit
+                            )
         except Exception as e:
             logger.warning(f"Error while flushing global window: {e}")
             if debug_mode:
                 logger.debug(traceback.format_exc())
+
+    # Drain the async tracked-mask writer: all per-timepoint masks have been
+    # submitted, so block until they are on disk before any step reads them back
+    # (continuation relabel, debug-mask export). close() re-raises the first
+    # background write failure. If a write failed mid-loop or draining fails, the
+    # *_tracked.tif series is partial — record that so the steps that read the masks
+    # back can skip rather than operate on incomplete data. (The loop and flush are
+    # each fully try-guarded, so this drain always runs and the writer never leaks.)
+    tracked_masks_complete = not mask_writer_failed
+    if mask_writer is not None:
+        try:
+            mask_writer.close()
+        except Exception as e:
+            tracked_masks_complete = False
+            logger.error(f"Tracked-mask writing failed while draining the writer: {e}")
 
     # Optional: write the per-link diagnostics dump (track_link_diagnostics.parquet)
     # alongside the tracked masks. No-op unless track_dump_diagnostics is on; it
@@ -927,22 +1042,28 @@ def process_position_group(
                 voxel_z_um=(float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None),
             )
             if remap and write_outputs and tifffile is not None:
-                _relabel_tracked_masks(
-                    position_output_dir, remap, affected_timepoints=tracker.last_continuation_timepoints
-                )
+                if tracked_masks_complete:
+                    _relabel_tracked_masks(
+                        position_output_dir, remap, affected_timepoints=tracker.last_continuation_timepoints
+                    )
+                else:
+                    logger.warning(
+                        "Skipping continuation-relabel of tracked masks: the *_tracked.tif "
+                        "series is incomplete (async writer reported a failure)."
+                    )
         except Exception as e:
             logger.warning(f"Continuation-relabel merge failed: {e}")
             logger.debug(traceback.format_exc())
 
-    # Optional: save debug masks for merged objects and mitosis detections
-    save_merged_masks = params.get("save_merged_masks", False)
-    save_mitosis_masks = params.get("save_mitosis_masks", False)
+    # Optional: save debug masks for merged objects and mitosis detections.
+    # save_merged_masks / save_mitosis_masks were resolved (and forced tracked-mask
+    # writing) earlier, before the tracking loop.
     logger.info(
         f"Debug masks: save_merged={save_merged_masks}, save_mitosis={save_mitosis_masks}, "
         f"write_outputs={write_outputs}, frame_stats_keys={len(frame_stats)}, "
         f"tifffile={'yes' if tifffile is not None else 'no'}"
     )
-    if write_outputs and (save_merged_masks or save_mitosis_masks) and tifffile is not None:
+    if write_outputs and (save_merged_masks or save_mitosis_masks) and tifffile is not None and tracked_masks_complete:
         try:
             _save_debug_masks(
                 position_output_dir=position_output_dir,
@@ -955,6 +1076,11 @@ def process_position_group(
         except Exception as e:
             logger.warning(f"Failed to save debug masks: {e}")
             logger.debug(traceback.format_exc())
+    elif (save_merged_masks or save_mitosis_masks) and not tracked_masks_complete:
+        logger.warning(
+            "Debug mask export skipped: the *_tracked.tif series is incomplete "
+            "(async writer reported a failure), so the export would be partial."
+        )
     elif save_merged_masks or save_mitosis_masks:
         logger.warning(
             f"Debug mask saving skipped: write_outputs={write_outputs}, "

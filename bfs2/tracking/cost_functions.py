@@ -370,6 +370,7 @@ def swap_if_better(
     mitosis_cost_threshold: float = 0.7,
     max_daughter_parent_ratio: float = 0.80,
     min_daughter_volume_um3: float = 0.0,
+    predictions_by_obj: dict[tuple[int, int], tuple[str, float]] | None = None,
 ) -> None:
     """Swap assignments if better overlap exists, or detect mitosis.
 
@@ -477,10 +478,27 @@ def swap_if_better(
                 d1_vol > max_daughter_parent_ratio * parent_vol or d2_vol > max_daughter_parent_ratio * parent_vol
             ):
                 continue
-            # Combined volume must approximate parent (mass conservation)
+            # Combined volume must approximate parent (mass conservation). The band
+            # is phenotype-modulated (opt-in): a mitotic parent widens it (accept a
+            # real division with an under-segmented daughter), a confidently-interphase
+            # parent tightens it (reject a volume-only false division). "unknown"/off
+            # reproduces the 0.60/1.40 default exactly.
+            combined_low, combined_high = 0.60, 1.40
+            if predictions_by_obj:
+                from .phenotype_gate import parent_phenotype_state, swap_combined_band
+
+                # ``old_curr_n`` (the first daughter) is still linked into the parent's
+                # track here — it is not detached until below — and it sits at the current
+                # frame, the tail of the phenotype window. Exclude it so the gate reflects
+                # the parent's pre-division phenotype, not the daughter's current-frame call.
+                parent_track = tracks_dict.get(parent_prev.track_id) or [parent_prev]
+                parent_track = [n for n in parent_track if n is not old_curr_n] or [parent_prev]
+                combined_low, combined_high = swap_combined_band(
+                    parent_phenotype_state(parent_track, predictions_by_obj)
+                )
             if parent_vol > 0:
                 combined = d1_vol + d2_vol
-                if combined < 0.60 * parent_vol or combined > 1.40 * parent_vol:
+                if combined < combined_low * parent_vol or combined > combined_high * parent_vol:
                     continue
 
             # FIX: First child also needs new track_id (currently has parent's)
