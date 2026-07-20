@@ -641,6 +641,15 @@ def run_feature_extraction(args) -> str | None:
                 for f in fieldnames:
                     if f not in row:
                         row[f] = ""
+                # Blank non-finite values so the CSV never holds platform-
+                # dependent inf/nan tokens (e.g. Windows "1.#INF"/"-1.#IND")
+                # that re-read as object dtype and drop the whole column.
+                for f, value in row.items():
+                    try:
+                        if not np.isfinite(value):
+                            row[f] = ""
+                    except (TypeError, ValueError):
+                        pass  # non-numeric (e.g. empty-string fill); leave as-is
                 writer.writerow(row)
 
     print(f"Features saved to: {output_path}")

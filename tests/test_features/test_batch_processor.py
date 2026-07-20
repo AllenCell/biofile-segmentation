@@ -11,9 +11,49 @@ from bfs2.features.batch_processor import (
     _normalize_gpu_devices,
     _postprocess_gpu_df,
     _sanitize_metric_list,
+    _write_feature_csv,
     parse_channels,
     parse_gpu_metrics,
 )
+
+
+class TestWriteFeatureCsv:
+    """Tests for _write_feature_csv non-finite sanitization."""
+
+    def test_inf_written_as_empty_and_reads_back_numeric(self, tmp_path):
+        """+/-inf must serialize as empty cells that re-read as numeric NaN."""
+        df = pd.DataFrame(
+            {
+                "object_id": [1, 2, 3],
+                "feat": [1.5, np.inf, -np.inf],
+            }
+        )
+        path = tmp_path / "feat.csv"
+        _write_feature_csv(df, path, index=False)
+
+        # No platform-dependent inf/nan token in the raw text.
+        text = path.read_text()
+        assert "inf" not in text.lower()
+        assert "#inf" not in text.lower()
+
+        # Column round-trips as numeric, not object dtype.
+        loaded = pd.read_csv(path)
+        assert pd.api.types.is_numeric_dtype(loaded["feat"])
+        assert loaded["feat"].notna().sum() == 1
+
+    def test_finite_values_unchanged(self, tmp_path):
+        """Finite values pass through untouched."""
+        df = pd.DataFrame({"feat": [0.1, 0.2, 0.3]})
+        path = tmp_path / "feat.csv"
+        _write_feature_csv(df, path, index=False)
+        loaded = pd.read_csv(path)
+        assert loaded["feat"].tolist() == [0.1, 0.2, 0.3]
+
+    def test_does_not_mutate_input(self, tmp_path):
+        """Sanitization writes a copy; the caller's frame keeps its inf values."""
+        df = pd.DataFrame({"feat": [np.inf, 1.0]})
+        _write_feature_csv(df, tmp_path / "feat.csv", index=False)
+        assert np.isinf(df["feat"].iloc[0])
 
 
 class TestSanitizeMetricList:
@@ -445,9 +485,7 @@ class TestProcessTimepointCpUnifiedTimingScene:
         mock_raw_path = MagicMock(spec=Path)
         mock_raw_path.__str__ = lambda self: "/fake/raw.tif"
 
-        compartment_specs = [
-            {"masks_dir": Path("/fake/masks"), "pattern": "*.tif", "label": "nuclei"}
-        ]
+        compartment_specs = [{"masks_dir": Path("/fake/masks"), "pattern": "*.tif", "label": "nuclei"}]
         channel_specs = [{"idx": 0, "name": None}]
 
         def fake_find_mask(masks_dir, pattern, timepoint):
