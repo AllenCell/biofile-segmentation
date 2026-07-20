@@ -445,6 +445,20 @@ PYTHON_VERSIONS = ALL_PYTHON_VERSIONS
 # ---------------------------------------------------------------------------
 # Utility helpers
 # ---------------------------------------------------------------------------
+def _dist_name(spec: str) -> str:
+    """Return the normalized (PEP 503) distribution name from a requirement spec.
+
+    Strips version specifiers, extras, and markers, then lowercases and
+    collapses runs of ``-_.`` to a single ``-`` so e.g. ``pyqt6>=6.10``,
+    ``cupy-cuda13x>=14.0.1,<15`` and ``opencv-python-headless>=4.13`` become
+    ``pyqt6``, ``cupy-cuda13x`` and ``opencv-python-headless``. Uses only stdlib
+    ``re`` because ``packaging`` may not be in the PyInstaller bundle.
+    """
+    m = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
+    name = m.group(1) if m else spec
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
 def _run(
     cmd: list[str],
     *,
@@ -563,7 +577,15 @@ class BFS2Installer:
         self._bundled_wheel: Path | None = None
         self._torch_index_url: str | None = None  # resolved on first use via _select_torch_index
         self._ssl_ctx: ssl.SSLContext | None = None  # resolved on first use via _ssl_context
+        # Normalized names of dists pre-installed from fork wheels; excluded
+        # from the main uv resolve so uv can't downgrade/source-build them (the
+        # only cp314t artifact is the local wheel, not on any index).
+        self._preinstalled_dist_names: set[str] = set()
         self._normalize_requested_python_version()
+
+    def _mark_preinstalled(self, name: str) -> None:
+        """Record a fork-wheel dist so it is dropped from the main uv resolve."""
+        self._preinstalled_dist_names.add(_dist_name(name))
 
     def _select_torch_index(self) -> str:
         """Pick the PyTorch wheel index based on the installed NVIDIA driver.
@@ -1312,47 +1334,7 @@ class BFS2Installer:
             if result.returncode != 0:
                 raise RuntimeError(f"pip install failed: {result.stderr}")
 
-            dependency_requirements = self._resolve_dependency_requirements(extras)
-            if dependency_requirements:
-                base_requirements, pytorch_requirements = self._split_pytorch_requirements(dependency_requirements)
-
-                if base_requirements:
-                    self.log("  Installing BFS2 dependencies with uv...")
-                    result = _run(
-                        [self._uv, "pip", "install", "--python", self._venv_python(venv_dir)] + base_requirements,
-                        cwd=bfs_dir,
-                        log_fn=self.log,
-                    )
-                    if result.returncode != 0:
-                        raise RuntimeError(f"pip install failed: {result.stderr}")
-
-                if pytorch_requirements:
-                    self.log("  Removing any preinstalled CPU PyTorch packages...")
-                    self._remove_pytorch_packages(venv_dir, bfs_dir)
-                    torch_cmd = [
-                        self._uv,
-                        "pip",
-                        "install",
-                        "--python",
-                        self._venv_python(venv_dir),
-                        "--reinstall",
-                    ]
-                    if self.gpu:
-                        torch_index = self._select_torch_index()
-                        # Pin torch/torchvision to the exact versions that match
-                        # the chosen CUDA index (both variants: torch 2.12.1).
-                        pytorch_requirements = self._torch_specs_for_index(torch_index)
-                        self.log("  Installing PyTorch CUDA packages with uv...")
-                        torch_cmd += ["--index-url", torch_index]
-                    else:
-                        self.log("  Installing PyTorch CPU-only packages with uv...")
-                    result = _run(
-                        torch_cmd + pytorch_requirements,
-                        cwd=bfs_dir,
-                        log_fn=self.log,
-                    )
-                    if result.returncode != 0:
-                        raise RuntimeError(f"pip install failed: {result.stderr}")
+            self._install_resolved_dependencies(venv_dir, bfs_dir, extras)
             self._install_tensorrt_stack(venv_dir, bfs_dir)
             self._install_triton_windows(venv_dir, bfs_dir)
             self._install_cupy_ctk_headers(venv_dir, bfs_dir)
@@ -1363,16 +1345,84 @@ class BFS2Installer:
             self._verify_source_tree(bfs_dir)
         self.log("  This may take several minutes...")
 
-        result = _run(
-            [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), pkg_spec],
-            cwd=bfs_dir,
-            log_fn=self.log,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"pip install failed: {result.stderr}")
+        if self._preinstalled_dist_names:
+            # Fork wheels were pre-installed (cp314t): install BFS2 WITHOUT deps,
+            # then resolve deps separately so _install_resolved_dependencies can
+            # drop the pre-installed wheels. Resolving `.[extras]` directly here
+            # would re-resolve those pyproject ranges and downgrade/source-build
+            # them (the original pyqt6>=6.10 -> 6.10.2 -> qmake failure).
+            self.log("  Installing BFS2 (deps resolved separately to protect pre-installed wheels)...")
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), "--no-deps", pkg_spec],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"pip install failed: {result.stderr}")
+            self._install_resolved_dependencies(venv_dir, bfs_dir, extras)
+        else:
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), pkg_spec],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"pip install failed: {result.stderr}")
         self._install_tensorrt_stack(venv_dir, bfs_dir)
         self._install_triton_windows(venv_dir, bfs_dir)
         self._install_cupy_ctk_headers(venv_dir, bfs_dir)
+
+    def _install_resolved_dependencies(self, venv_dir: Path, bfs_dir: Path, extras: list[str]) -> None:
+        """Install BFS2's resolved dependencies, excluding pre-installed fork wheels.
+
+        Shared by both install paths after BFS2 itself is installed ``--no-deps``.
+        Drops distributions already pre-installed from fork wheels (so uv can't
+        downgrade/source-build them), then installs the remaining base deps and,
+        separately, the PyTorch packages via the CUDA wheel index.
+        """
+        dependency_requirements = self._resolve_dependency_requirements(extras)
+        if not dependency_requirements:
+            return
+        base_requirements, pytorch_requirements = self._split_pytorch_requirements(dependency_requirements)
+        base_requirements = self._drop_preinstalled_requirements(base_requirements)
+
+        if base_requirements:
+            self.log("  Installing BFS2 dependencies with uv...")
+            result = _run(
+                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir)] + base_requirements,
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"pip install failed: {result.stderr}")
+
+        if pytorch_requirements:
+            self.log("  Removing any preinstalled CPU PyTorch packages...")
+            self._remove_pytorch_packages(venv_dir, bfs_dir)
+            torch_cmd = [
+                self._uv,
+                "pip",
+                "install",
+                "--python",
+                self._venv_python(venv_dir),
+                "--reinstall",
+            ]
+            if self.gpu:
+                torch_index = self._select_torch_index()
+                # Pin torch/torchvision to the exact versions that match
+                # the chosen CUDA index (both variants: torch 2.12.1).
+                pytorch_requirements = self._torch_specs_for_index(torch_index)
+                self.log("  Installing PyTorch CUDA packages with uv...")
+                torch_cmd += ["--index-url", torch_index]
+            else:
+                self.log("  Installing PyTorch CPU-only packages with uv...")
+            result = _run(
+                torch_cmd + pytorch_requirements,
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+            if result.returncode != 0:
+                raise RuntimeError(f"pip install failed: {result.stderr}")
 
     def _resolve_uv_python_path(self, requested: str) -> str | None:
         """Find a uv-managed Python whose version + ABI match ``requested``.
@@ -1584,6 +1634,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"pylibCZIrw {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled("pylibCZIrw")
 
     def _preinstall_aicspylibczi_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install aicspylibczi from a fork release wheel for Python 3.14 / 3.14t.
@@ -1684,6 +1735,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"aicspylibczi {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled("aicspylibczi")
 
     def _preinstall_pyqt6_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install PyQt6 cp314t wheel from the cupy fork release.
@@ -1765,6 +1817,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"PyQt6 cp314t pip install failed: {result.stderr}")
+            self._mark_preinstalled("pyqt6")
 
     def _preinstall_triton_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Pre-install a SOURCE-BUILT cp314t triton-windows wheel on free-threaded Windows.
@@ -1885,6 +1938,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"pywin32 {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled("pywin32")
 
     def _preinstall_opencv_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install opencv-python-headless cp314t wheel from the cupy fork release.
@@ -1974,6 +2028,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"opencv-python-headless {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled("opencv-python-headless")
 
     def _preinstall_fastrlock_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install fastrlock cp314t wheel from the cupy fork release (Windows-only).
@@ -2058,6 +2113,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"fastrlock {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled("fastrlock")
 
     def _preinstall_cupy_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install cupy-cuda13x cp314t wheel from a fork release (Windows-only).
@@ -2144,6 +2200,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"cupy-cuda13x {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled("cupy-cuda13x")
 
     def _preinstall_mahotas(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Pre-install a prebuilt mahotas wheel on Windows for Python 3.13/3.14.
@@ -2252,6 +2309,7 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"mahotas {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled("mahotas")
 
     def _preinstall_freethreaded(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Pre-install prebuilt cp314t wheels for compiled deps PyPI lacks.
@@ -2509,6 +2567,7 @@ class BFS2Installer:
             result = _run(cmd, cwd=bfs_dir, log_fn=self.log)
             if result.returncode != 0:
                 raise RuntimeError(f"{label} pip install failed: {result.stderr}")
+            self._mark_preinstalled(label)
 
     def _preinstall_tensorrt_py314(self, venv_dir: Path, bfs_dir: Path, venv_py_minor: str) -> None:
         """Install the cp314/cp314t `tensorrt` binding wheel from a prebuilt release.
@@ -2655,6 +2714,28 @@ class BFS2Installer:
             else:
                 base_requirements.append(requirement)
         return base_requirements, pytorch_requirements
+
+    def _drop_preinstalled_requirements(self, requirements: list[str]) -> list[str]:
+        """Remove requirements already satisfied by a pre-installed fork wheel.
+
+        The main resolve must not re-resolve packages the installer pre-installed
+        from fork wheels: their only cp314t artifact is the local wheel, so uv
+        would either downgrade to a PyPI version with a buildable sdist (PyQt6 →
+        6.10.2 → qmake source build → fail) or attempt a source build. Dropping
+        them here leaves the pre-installed wheel in place.
+        """
+        if not self._preinstalled_dist_names:
+            return requirements
+        kept: list[str] = []
+        dropped: list[str] = []
+        for requirement in requirements:
+            if _dist_name(requirement) in self._preinstalled_dist_names:
+                dropped.append(requirement)
+            else:
+                kept.append(requirement)
+        if dropped:
+            self.log(f"  Excluding pre-installed fork wheels from resolve: {', '.join(dropped)}")
+        return kept
 
     def _torch_specs_for_index(self, index_url: str) -> list[str]:
         """Return the torch/torchvision pip specs that match the chosen index.

@@ -104,6 +104,8 @@ def _make_installer() -> inst_mod.BFS2Installer:
     """Create a BFS2Installer with mocked GUI dependencies."""
     with patch.object(inst_mod.BFS2Installer, "__init__", lambda self, *a, **k: None):
         installer = inst_mod.BFS2Installer.__new__(inst_mod.BFS2Installer)
+    # __init__ is bypassed above, so seed the state fork pre-installs record into.
+    installer._preinstalled_dist_names = set()
     return installer
 
 
@@ -1285,6 +1287,8 @@ class TestPreinstallPyqt6Py314:
             installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("Skipping PyQt6 pre-install" in m for m in log_messages)
+        # A skipped pre-install must NOT record pyqt6 — it stays in the resolve.
+        assert "pyqt6" not in installer._preinstalled_dist_names
 
     def test_preinstall_pyqt6_raises_when_sha_unpinned(self, tmp_path):
         """Supported platform with no pinned SHA raises pointing at the constants."""
@@ -1342,6 +1346,8 @@ class TestPreinstallPyqt6Py314:
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("Pre-installing PyQt6" in m for m in log_messages)
         assert any("SHA256 verified" in m for m in log_messages)
+        # A successful pre-install records pyqt6 so the main resolve drops it.
+        assert "pyqt6" in installer._preinstalled_dist_names
 
     def test_preinstall_pyqt6_raises_on_sha_mismatch(self, tmp_path):
         """Wheel whose SHA256 doesn't match the pinned value is rejected."""
@@ -2631,3 +2637,166 @@ class TestDownloadFile:
             installer._download_file("https://example.com/x.whl", tmp_path / "x.whl", timeout=60)
 
         assert mock_open.call_args.kwargs["timeout"] == 60
+
+
+# ---------------------------------------------------------------------------
+# _dist_name normalizer + _drop_preinstalled_requirements — the main uv resolve
+# must not re-resolve packages the installer already pre-installed from fork
+# wheels (their only cp314t artifact is the local wheel), or uv downgrades and
+# source-builds them (PyQt6 -> 6.10.2 -> qmake failure).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestDistName:
+    """Test the PEP 503 distribution-name normalizer."""
+
+    @pytest.mark.parametrize(
+        ("spec", "expected"),
+        [
+            ("pyqt6>=6.10", "pyqt6"),
+            ("cupy-cuda13x>=14.0.1,<15", "cupy-cuda13x"),
+            ("opencv-python-headless>=4.13", "opencv-python-headless"),
+            ("dash-mantine-components>=2,<3", "dash-mantine-components"),
+            ("PyQt6", "pyqt6"),
+            ("zstandard", "zstandard"),
+            ("  numpy>=2.4  ", "numpy"),
+            ("pyqt6==6.11.0", "pyqt6"),
+        ],
+    )
+    def test_dist_name_normalizes(self, spec, expected):
+        """Version specifiers, casing, and separators are stripped/normalized."""
+        assert inst_mod._dist_name(spec) == expected
+
+
+@pytest.mark.unit
+class TestDropPreinstalledRequirements:
+    """Test that pre-installed fork wheels are dropped from the main resolve."""
+
+    def test_drops_marked_requirements_and_keeps_others(self):
+        """A requirement whose name was pre-installed is removed; the rest stay."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._mark_preinstalled("pyqt6")
+        installer._mark_preinstalled("cupy-cuda13x")
+
+        requirements = ["numpy>=2.4", "pyqt6>=6.10", "cupy-cuda13x>=14.0.1,<15", "pandas>=2.2"]
+        kept = installer._drop_preinstalled_requirements(requirements)
+
+        assert kept == ["numpy>=2.4", "pandas>=2.2"]
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("Excluding pre-installed fork wheels" in m for m in log_messages)
+
+    def test_no_preinstalled_is_a_noop(self):
+        """With nothing pre-installed the list is returned unchanged and unlogged."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+
+        requirements = ["numpy>=2.4", "pyqt6>=6.10"]
+        kept = installer._drop_preinstalled_requirements(requirements)
+
+        assert kept == requirements
+        assert installer.log.call_count == 0
+
+    def test_mark_preinstalled_normalizes_name(self):
+        """_mark_preinstalled stores the normalized name so specs match on filter."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._mark_preinstalled("opencv-python-headless")
+
+        assert installer._drop_preinstalled_requirements(["opencv-python-headless>=4.13"]) == []
+
+
+@pytest.mark.unit
+class TestInstallResolvedDependencies:
+    """Test the shared dependency-install helper used by both install paths."""
+
+    def test_drops_preinstalled_from_base_install(self, tmp_path):
+        """A pre-installed dist is excluded from the base `uv pip install` args."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer.gpu = False
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        installer._mark_preinstalled("pyqt6")
+        installer._resolve_dependency_requirements = lambda _extras: ["numpy>=2.4", "pyqt6>=6.10"]  # type: ignore[method-assign]
+
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._install_resolved_dependencies(tmp_path, tmp_path, [])
+
+        assert mock_run.call_count == 1
+        cmd = mock_run.call_args.args[0]
+        assert "numpy>=2.4" in cmd
+        assert "pyqt6>=6.10" not in cmd
+
+
+@pytest.mark.unit
+class TestStepInstallNonBundledPath:
+    """The non-bundled (source/clone) path must also protect pre-installed wheels."""
+
+    _NOOP_METHODS = [
+        "_preinstall_pylibczirw_py314",
+        "_preinstall_aicspylibczi_py314",
+        "_preinstall_fastrlock_py314",
+        "_preinstall_cupy_py314",
+        "_preinstall_opencv_py314",
+        "_preinstall_pywin32_py314",
+        "_preinstall_pyqt6_py314",
+        "_preinstall_triton_py314",
+        "_preinstall_mahotas",
+        "_preinstall_freethreaded",
+        "_verify_source_tree",
+        "_install_tensorrt_stack",
+        "_install_triton_windows",
+        "_install_cupy_ctk_headers",
+    ]
+
+    def _prep(self, tmp_path, preinstalled):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer.gpu = False
+        installer.dev = False
+        installer.install_dir = tmp_path
+        installer._bundled_wheel = None
+        installer._using_bundled_source = True
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        installer._preinstalled_dist_names = set(preinstalled)
+        installer._resolve_dependency_requirements = lambda _extras: ["numpy>=2.4", "pyqt6>=6.10"]  # type: ignore[method-assign]
+        for name in self._NOOP_METHODS:
+            setattr(installer, name, MagicMock())
+        return installer
+
+    def test_uses_no_deps_and_filtered_deps_when_preinstalled(self, tmp_path):
+        """With fork wheels pre-installed: install BFS2 --no-deps, then filtered deps."""
+        installer = self._prep(tmp_path, {"pyqt6"})
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._step_install_bfs2()
+
+        cmds = [c.args[0] for c in mock_run.call_args_list]
+        project_cmds = [c for c in cmds if any(str(a).startswith(".") for a in c)]
+        assert project_cmds and "--no-deps" in project_cmds[0]
+        dep_cmds = [c for c in cmds if "numpy>=2.4" in c]
+        assert dep_cmds and "pyqt6>=6.10" not in dep_cmds[0]
+
+    def test_plain_install_when_nothing_preinstalled(self, tmp_path):
+        """With no pre-installed fork wheels: keep the single `.[extras]` install."""
+        installer = self._prep(tmp_path, set())
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+        with patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            installer._step_install_bfs2()
+
+        cmds = [c.args[0] for c in mock_run.call_args_list]
+        project_cmds = [c for c in cmds if any(str(a).startswith(".") for a in c)]
+        assert project_cmds
+        assert all("--no-deps" not in c for c in project_cmds)
+        # No separate filtered-deps install happens on the plain path.
+        assert not any("numpy>=2.4" in c for c in cmds)
