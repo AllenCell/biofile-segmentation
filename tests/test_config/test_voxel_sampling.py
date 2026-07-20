@@ -15,6 +15,7 @@ import pytest
 
 from bfs2.config.voxel_sampling import (
     resolve_anisotropy_ratio,
+    resolve_track_z_scale,
     resolve_voxel_sampling,
 )
 
@@ -115,3 +116,70 @@ def test_resolve_voxel_sampling_rejects_non_numeric_strings() -> None:
     """Garbage values are treated as missing, not parse-fatal."""
     with pytest.raises(ValueError, match="Pixel sampling is undefined"):
         resolve_voxel_sampling({"voxel_xy_um": "not-a-number", "voxel_z_um": "bad"})
+
+
+@pytest.mark.unit
+def test_resolve_anisotropy_ratio_derives_z_scale_when_ratio_cell_blank() -> None:
+    """The z_scale=1 bug: a blank anisotropy_ratio must derive z/xy from voxel
+    sizes, never silently fall back to isotropic 1.0. This value is used as the
+    tracking z_scale on the CLI and Streamlit track paths."""
+    params = {"voxel_xy_um": "0.26", "voxel_z_um": "2", "anisotropy_ratio": ""}
+    assert resolve_anisotropy_ratio(params) == pytest.approx(2 / 0.26)
+
+
+@pytest.mark.unit
+def test_resolve_anisotropy_ratio_raises_rather_than_defaulting_to_one() -> None:
+    """Undefined sampling must raise (loud, actionable), not return z_scale=1 —
+    z_scale always requires a correct anisotropy ratio."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_anisotropy_ratio({"track_anisotropy": "TRUE"})
+
+
+@pytest.mark.unit
+def test_resolve_track_z_scale_honors_explicit_ratio_without_voxels() -> None:
+    """An explicit anisotropy_ratio (a ratio alone) is enough for tracking z_scale
+    even when absolute voxel sizes are absent — it is a deliberate value, not a
+    silent default."""
+    assert resolve_track_z_scale({"anisotropy_ratio": "1.0"}) == pytest.approx(1.0)
+    assert resolve_track_z_scale({"anisotropy_ratio": "7.5"}) == pytest.approx(7.5)
+
+
+@pytest.mark.unit
+def test_resolve_track_z_scale_derives_from_voxels_when_ratio_blank() -> None:
+    params = {"voxel_xy_um": "0.26", "voxel_z_um": "2", "anisotropy_ratio": ""}
+    assert resolve_track_z_scale(params) == pytest.approx(2 / 0.26)
+
+
+@pytest.mark.unit
+def test_resolve_track_z_scale_raises_when_nothing_defined() -> None:
+    """No explicit ratio and no voxel sampling -> raise, never a silent 1.0."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_track_z_scale({"track_anisotropy": "TRUE"})
+
+
+@pytest.mark.unit
+def test_resolve_track_z_scale_voxel_derived_wins_over_explicit_ratio() -> None:
+    """Voxel-first precedence (same as segmentation): when both voxel sizes and
+    an explicit ratio are present, voxel-derived wins so tracking and
+    segmentation never disagree on Z anisotropy."""
+    params = {"anisotropy_ratio": "5.0", "voxel_xy_um": "0.26", "voxel_z_um": "2"}
+    assert resolve_track_z_scale(params) == pytest.approx(2 / 0.26)
+
+
+@pytest.mark.unit
+def test_resolve_track_z_scale_rejects_non_finite_explicit_ratio() -> None:
+    """A non-finite explicit ratio (inf/nan) is ignored: derive from voxels, or
+    raise when no voxels are defined — never a non-finite z_scale."""
+    assert resolve_track_z_scale(
+        {"anisotropy_ratio": "inf", "voxel_xy_um": "0.26", "voxel_z_um": "2"}
+    ) == pytest.approx(2 / 0.26)
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_track_z_scale({"anisotropy_ratio": "inf"})
+
+
+@pytest.mark.unit
+def test_resolve_track_z_scale_rejects_malformed_explicit_ratio() -> None:
+    """A non-numeric explicit ratio can't be honored: with no voxel sampling to
+    fall back on, resolution raises rather than silently defaulting."""
+    with pytest.raises(ValueError, match="Pixel sampling is undefined"):
+        resolve_track_z_scale({"anisotropy_ratio": "not-a-number"})

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from bfs2.adapters import params_to_feature_request
 from bfs2.utils.gpu_scheduler import detect_gpus as _detect_gpus
 
 from ..params import get_param, get_params, set_param
@@ -1719,7 +1720,6 @@ def run_features_action(params: dict):
     import traceback
 
     from bfs2.api import run_features
-    from bfs2.types import FeatureRequest
     from bfs2.utils.scene_selection import get_selected_scene_keys
 
     from ..params import batch_update_params, reload_params_from_csv
@@ -1962,28 +1962,6 @@ def run_features_action(params: dict):
             return
         source_jobs = remaining_jobs
 
-    # Build measurements list
-    measurements = []
-
-    # Add basic metrics
-    basic = get_param(params, "feat_basic_metrics", "voxels,int_mean,int_std")
-    if basic:
-        measurements.extend(basic.split(","))
-
-    # Add position metrics
-    position = get_param(params, "feat_position_metrics", "centroid,bbox")
-    if position:
-        measurements.extend(position.split(","))
-
-    # Add shape metrics
-    shape_basic = get_param(params, "feat_shape_basic", "volume,surface_area,sphericity")
-    if shape_basic:
-        measurements.extend(shape_basic.split(","))
-
-    shape_adv = get_param(params, "feat_shape_advanced", "major_axis,minor_axis")
-    if shape_adv:
-        measurements.extend(shape_adv.split(","))
-
     # Get channels - use actual channel indices, not names
     if get_param(params, "feat_all_channels", True):
         # Auto-detect channels from raw directory
@@ -2044,151 +2022,30 @@ def run_features_action(params: dict):
     # For now, use the first mask directory (multi-mask support can be added later)
     # TODO: Loop over valid_masks for multi-compartment support
     primary_mask_dir = valid_masks[0][1]  # Path object
-    primary_mask_pattern = valid_masks[0][2]  # Pattern string
 
     try:
-        # Sanitize metric parameters to handle corrupted values from CSV
-        valid_basic_metrics = ["voxels", "int_mean", "int_std", "int_min", "int_max", "int_sum", "min", "max"]
-        valid_position_metrics = ["centroid", "bbox"]
-        sanitized_basic = _parse_multiselect_default(
-            get_param(params, "feat_basic_metrics", ""), valid_basic_metrics, "voxels,int_mean,int_std"
-        )
-        sanitized_position = _parse_multiselect_default(
-            get_param(params, "feat_position_metrics", ""), valid_position_metrics, "centroid,bbox"
-        )
-
         # Run feature extraction once per selected input source. Each run produces a feature
         # table prefixed by the source basename (handled downstream in batch_processor).
         total_jobs = len(source_jobs)
         any_failed = False
         last_result = None
 
-        # Structure-mask (megaseg/nellie) per-compartment feature toggles.
-        _struct_volume = str(get_param(params, "feat_struct_volume", "true")).lower() in ("true", "1", "yes")
-        _struct_intensity = str(get_param(params, "feat_struct_intensity", "true")).lower() in ("true", "1", "yes")
-        _struct_instances = str(get_param(params, "feat_struct_instances", "true")).lower() in ("true", "1", "yes")
-
         for job_idx, (src_name, src_raw_dir) in enumerate(source_jobs, start=1):
             job_header = f"[{job_idx}/{total_jobs}] {src_name}" if total_jobs > 1 else src_name
             status_text.markdown(f"**Starting feature extraction for `{job_header}`...**")
             progress_bar.progress(0)
 
-            request = FeatureRequest(
-                masks_dir=primary_mask_dir,  # Use selected masks directory
-                raw_dir=src_raw_dir,  # Use selected input source
-                channels=channels,
-                output_dir=project_root,
-                struct_volume_per_compartment=_struct_volume,
-                struct_intensity_stats=_struct_intensity,
-                struct_instance_counts=_struct_instances,
-                measurements=measurements,
-                gpu_basic_enabled=get_param(params, "feat_gpu_basic_enabled", True),
-                # Store selected masks info for multi-compartment processing
-                compartments=[{"dir": m[0], "pattern": m[2], "label": m[3] or "nuclei"} for m in valid_masks],
-                mask_pattern_nuclei=primary_mask_pattern,
-                mask_pattern_nuclei_seg=primary_mask_pattern,
-                mask_pattern_cyto=primary_mask_pattern,
-                mask_pattern_cyto_seg=primary_mask_pattern,
-                # Detailed measurement categories (sanitized)
-                basic_metrics=",".join(sanitized_basic),
-                position_metrics=",".join(sanitized_position),
-                percentiles=get_param(params, "feat_percentiles", "p25,p50,p75"),
-                shape_basic=get_param(params, "feat_shape_basic", "volume,surface_area,sphericity"),
-                shape_advanced=get_param(params, "feat_shape_advanced", "major_axis,minor_axis"),
-                # CellProfiler measurements
-                cp_enabled=get_param(params, "feat_cp_enabled", False),
-                cp_use_gpu=get_param(params, "cp_use_gpu", True),
-                # Individual measurement enable flags from checkboxes
-                cp_enable_intensity=get_param(params, "cp_enable_intensity", False),
-                cp_enable_sizeshape=get_param(params, "cp_enable_sizeshape", False),
-                cp_enable_texture=get_param(params, "cp_enable_texture", False),
-                cp_enable_granularity=get_param(params, "cp_enable_granularity", False),
-                cp_enable_neighbors=get_param(params, "cp_enable_neighbors", False),
-                cp_enable_overlap=get_param(params, "cp_enable_overlap", False),
-                cp_enable_zernike=get_param(params, "cp_enable_zernike", False),
-                cp_enable_ferret=get_param(params, "cp_enable_ferret", False),
-                cp_enable_radial_distribution=get_param(params, "cp_enable_radial_distribution", False),
-                cp_enable_radial_zernikes=get_param(params, "cp_enable_radial_zernikes", False),
-                # Colocalization enable flags
-                cp_enable_pearson=get_param(params, "cp_enable_pearson", False),
-                cp_enable_manders=get_param(params, "cp_enable_manders", False),
-                cp_enable_costes=get_param(params, "cp_enable_costes", False),
-                cp_enable_rwc=get_param(params, "cp_enable_rwc", False),
-                # Legacy feature list strings
-                cp_intensity=get_param(params, "feat_cp_intensity", "IntegratedIntensity,MeanIntensity,StdIntensity"),
-                cp_areashape=get_param(params, "feat_cp_areashape", "Area,Perimeter,FormFactor"),
-                cp_texture=get_param(params, "feat_cp_texture", ""),
-                cp_neighbors=get_param(params, "feat_cp_neighbors", ""),
-                # CellProfiler advanced parameters
-                cp_texture_scale=get_param(params, "cp_texture_scales", "3"),
-                cp_texture_gray_levels=get_param(params, "cp_texture_gray_levels", 256),
-                cp_granularity_subsample=get_param(params, "cp_granularity_subsample", 0.25),
-                cp_granularity_image_sample=get_param(params, "cp_granularity_image_sample", 0.25),
-                cp_granularity_element_size=get_param(params, "cp_granularity_element_size", 10),
-                cp_granularity_spectrum_length=get_param(params, "cp_granularity_spectrum_length", 16),
-                cp_sizeshape_advanced=get_param(params, "cp_sizeshape_advanced", True),
-                cp_sizeshape_new_features=get_param(params, "cp_sizeshape_new_features", True),
-                cp_zernike_degree=get_param(params, "cp_zernike_degree", 9),
-                cp_zernike_3d_mode=get_param(params, "cp_zernike_3d_mode", "projections"),
-                # Radial distribution parameters
-                cp_radial_scaled=get_param(params, "cp_radial_scaled", True),
-                cp_radial_bin_count=get_param(params, "cp_radial_bin_count", 4),
-                cp_radial_max_radius=get_param(params, "cp_radial_max_radius", 100),
-                # Colocalization parameters
-                cp_coloc_threshold=get_param(params, "cp_coloc_threshold", 15),
-                # Neighbor configuration
-                cp_neighbor_distance_method=get_param(params, "cp_neighbor_distance_method", "Adjacent (touching)"),
-                cp_neighbor_expand_distance=get_param(params, "cp_neighbor_expand_distance", 5),
-                cp_neighbor_mask_path=get_param(params, "cp_neighbor_mask_path", ""),
-                cp_neighbor_mask_pattern=get_param(params, "cp_neighbor_mask_pattern", ""),
-                # Additional measurements
-                calc_neighbors=get_param(params, "feat_neighbors", False),
-                n_neighbors=get_param(params, "feat_n_neighbors", 5),
-                calc_radial=get_param(params, "feat_radial", False),
-                n_rings=get_param(params, "feat_n_rings", 5),
-                # Channel settings
-                all_channels=get_param(params, "feat_all_channels", True),
-                selected_channels=get_param(params, "feat_selected_channels", ""),
-                selected_channel_indices=get_param(params, "feat_selected_channel_indices", ""),
-                normalize_channel=get_param(params, "feat_normalize_channel", True),
-                channel_prefix=get_param(params, "feat_channel_prefix", True),
-                # Timepoint range
-                all_timepoints=get_param(params, "feat_all_timepoints", True),
-                start_timepoint=get_param(params, "feat_start_tp", 0),
-                end_timepoint=get_param(params, "feat_end_tp", -1),
-                timepoint_step=get_param(params, "feat_tp_step", 1),
-                # Physical calibration
-                voxel_xy_um=get_param(params, "voxel_xy_um", None),
-                voxel_z_um=get_param(params, "voxel_z_um", None),
-                physical_units=get_param(params, "feat_physical_units", True),
-                # Processing options
-                use_gpu=get_param(params, "feature_use_gpu", True),
-                gpu_device=_parse_primary_gpu(get_param(params, "feat_gpu_device", "auto")),
-                gpu_devices=_parse_gpu_devices(get_param(params, "feat_gpu_device", "auto")),
-                gpu_slots_per_device=get_param(params, "feat_gpu_slots", 2),
-                gpu_auto_tune=get_param(params, "feat_gpu_auto_tune", True),
-                gpu_batch_size=get_param(params, "feat_gpu_batch", 10000),
-                clear_cache=get_param(params, "feat_clear_cache", True),
-                batch_size=get_param(params, "feat_chunk_size", 1000),
-                io_workers=get_param(params, "feat_io_workers", 4),
-                compute_workers=get_param(params, "feat_compute_workers", 8),
-                chunk_size=get_param(params, "feat_chunk_size", 1000),
-                prefetch=get_param(params, "feat_prefetch", 16),
-                memory_limit_gb=get_param(params, "feat_memory_limit", 16),
-                # Output options
-                output_format=get_param(params, "feature_output_format", "parquet"),
-                csv_compression=get_param(params, "feat_csv_compression", "none"),
-                split_by_timepoint=get_param(params, "feat_split_tp", False),
-                split_by_scene=get_param(params, "feat_split_scene", False),
-                compartment_encoding=get_param(
-                    params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"
-                ),
-                include_metadata=get_param(params, "feat_include_meta", True),
-                skip_existing=get_param(params, "feat_skip_if_exists", False),
-                # Filename options
+            request = params_to_feature_request(
+                params,
+                primary_mask_dir,
+                src_raw_dir,
+                project_root,
+                channels,
+                use_gpu_flag=True,
+                # Runtime-only fields the CSV can't carry: per-job source name,
+                # the configured compartment mask sets, and the scene filter.
                 input_source=src_name,
-                add_timestamp=get_param(params, "feat_output_add_timestamp", False),
-                # Filelist scene filter: only process scenes in this set
+                compartments=[{"dir": m[0], "pattern": m[2], "label": m[3] or "nuclei"} for m in valid_masks],
                 selected_scene_keys=sorted(selected_scene_keys) if selected_scene_keys else None,
             )
 

@@ -14,6 +14,7 @@ the params CSV nor the optional image metadata supplies values.
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -130,3 +131,31 @@ def resolve_anisotropy_ratio(
     """Return ``anisotropy_ratio`` only, raising on missing sampling."""
     _, _, ratio = resolve_voxel_sampling(params, image_metadata)
     return ratio
+
+
+def resolve_track_z_scale(
+    params: dict[str, Any],
+    image_metadata: ImageMetadata | None = None,
+) -> float:
+    """Return the tracking ``z_scale`` (= anisotropy ratio z/xy).
+
+    Uses the SAME precedence as segmentation (``resolve_anisotropy_ratio`` /
+    ``resolve_voxel_sampling``) — voxel-derived first — so the two stages never
+    apply a different Z anisotropy for the same params. Only when voxel sampling
+    is undefined does it fall back to an explicit, finite, positive
+    ``anisotropy_ratio`` (a deliberate value, e.g. ``1.0`` for isotropic, when a
+    ratio is the only calibration available). Never a silent ``1.0`` default: if
+    neither voxels nor a usable explicit ratio exist, it raises.
+    """
+    try:
+        return resolve_anisotropy_ratio(params, image_metadata)
+    except ValueError:
+        raw = params.get("anisotropy_ratio")
+        if raw not in (None, "", "None"):
+            try:
+                explicit = float(raw)
+            except (TypeError, ValueError):
+                explicit = 0.0
+            if math.isfinite(explicit) and explicit > 0:
+                return explicit
+        raise

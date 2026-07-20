@@ -79,16 +79,19 @@ class TestParamsAdapter:
         assert request.gpu_auto_tune is False
 
     def test_params_to_feature_request(self, tmp_path):
-        """Test converting legacy params to FeatureRequest."""
+        """The single-source mapper reads CSV keys and builds measurements the
+        GUI way (concatenated feat_* groups), not the legacy feature_measurements."""
         from bfs2.adapters import params_to_feature_request
 
         params = {
-            "feature_measurements": "intensity,shape,texture",
+            "feat_basic_metrics": "voxels,int_mean",
             "feature_use_gpu": "True",
             "feature_output_format": "parquet",
             "feat_gpu_device": "0,1",
             "feat_gpu_slots": "3",
             "feat_gpu_auto_tune": "False",
+            "feat_cp_enabled": "True",
+            "feat_n_rings": "7",
         }
 
         request = params_to_feature_request(
@@ -101,11 +104,68 @@ class TestParamsAdapter:
 
         assert request.use_gpu is True
         assert request.output_format == "parquet"
-        assert "intensity" in request.measurements
+        # measurements = feat_basic_metrics + position + shape_basic + shape_advanced
+        assert request.measurements[:2] == ["voxels", "int_mean"]
+        assert "centroid" in request.measurements  # feat_position_metrics default
         assert request.channels == ["DAPI", "GFP"]
         assert request.gpu_devices == [0, 1]
         assert request.gpu_slots_per_device == 3
         assert request.gpu_auto_tune is False
+        assert request.cp_enabled is True
+        assert request.n_rings == 7
+
+    def test_params_to_feature_request_uses_gui_canonical_defaults(self, tmp_path):
+        """The 8 fields that diverged between CLI and GUI now default to the GUI
+        canonical values, so headless and GUI match on an incomplete CSV."""
+        from bfs2.adapters import params_to_feature_request
+
+        r = params_to_feature_request({}, Path("m"), Path("r"), tmp_path, ["C0"])
+        assert r.start_timepoint == 0  # was CLI 1
+        assert r.end_timepoint == -1  # was CLI 999999
+        assert r.n_rings == 5  # was CLI 3
+        assert r.cp_neighbor_expand_distance == 5  # was CLI 0
+        assert r.cp_intensity == "IntegratedIntensity,MeanIntensity,StdIntensity"  # was CLI ""
+        assert r.cp_areashape == "Area,Perimeter,FormFactor"  # was CLI ""
+        assert r.basic_metrics == "voxels,int_mean,int_std"  # was CLI volume,surface_area,sphericity
+
+    def test_params_to_preprocess_request_single_source(self, tmp_path):
+        """The preprocess mapper reads black_reference_path from CSV 'br_path'
+        (not session state), fills save_raw/label_free/extra_params, and defaults
+        blackref_mode to the GUI-canonical 'offset'."""
+        from bfs2.adapters import params_to_preprocess_request
+
+        # empty CSV -> GUI-canonical defaults
+        r = params_to_preprocess_request({}, tmp_path / "in.nd2", tmp_path / "out", project_root=tmp_path)
+        assert r.black_reference_mode == "offset"  # was adapter 'image'
+        assert r.black_reference is False and r.denoise is False and r.z_attenuation is False
+        assert r.black_reference_path is None
+        assert r.save_raw is False
+        assert r.label_free_enabled is False
+
+        # populated CSV -> br_path becomes black_reference_path; extra_params is the CSV
+        p = {"br_path": "/data/ref.tif", "save_raw": "true", "blackref_enabled": "true", "crop_use_gpu": "false"}
+        r2 = params_to_preprocess_request(p, tmp_path / "in.nd2", tmp_path / "out", project_root=tmp_path)
+        assert r2.black_reference_path == Path("/data/ref.tif")
+        assert r2.save_raw is True
+        assert r2.crop_use_gpu is False
+        assert r2.extra_params is p
+
+    def test_params_to_preprocess_request_scenes_override(self, tmp_path):
+        """A caller-supplied scenes list (GUI per-row selection) wins over CSV."""
+        from bfs2.adapters import params_to_preprocess_request
+
+        r = params_to_preprocess_request(
+            {"scene": "0,1"}, tmp_path / "in.nd2", tmp_path / "out", project_root=tmp_path, scenes=[5]
+        )
+        assert r.scenes == [5]
+
+    def test_params_to_feature_request_use_gpu_flag_gates_gpu(self, tmp_path):
+        """use_gpu_flag=False (CLI --no-gpu) overrides a CSV feature_use_gpu=True."""
+        from bfs2.adapters import params_to_feature_request
+
+        p = {"feature_use_gpu": "True"}
+        assert params_to_feature_request(p, Path("m"), Path("r"), tmp_path, ["C0"], use_gpu_flag=True).use_gpu is True
+        assert params_to_feature_request(p, Path("m"), Path("r"), tmp_path, ["C0"], use_gpu_flag=False).use_gpu is False
 
     def test_params_to_pipeline_request(self, tmp_path):
         """Test converting legacy params to PipelineRequest."""
@@ -347,3 +407,38 @@ class TestPreprocessGpuDeviceResolution:
         req = self._request({"gpu_devices": "1"}, tmp_path)
         assert req.gpu_devices == [1]
         assert req.gpu_device == 1
+
+
+class TestFeatureAdapterRuntimeFields:
+    """PR #523 adversarial-review regressions: the feature adapter must carry the
+    GUI runtime-only fields (per-job source, compartments, scene filter) and the
+    compartment-encoding / multi-scale-texture CSV fields — not drop them to
+    dataclass defaults."""
+
+    def test_runtime_overrides_applied(self, tmp_path):
+        from bfs2.adapters import params_to_feature_request
+
+        r = params_to_feature_request(
+            {"feat_compartment_encoding": "Separate tables per compartment", "cp_texture_scales": "2,3,4,5"},
+            Path("m"),
+            Path("r"),
+            tmp_path,
+            ["C0"],
+            input_source="srcA",
+            compartments=[{"dir": "nuc", "pattern": "*_cp_masks*.tif", "label": "nuclei"},
+                          {"dir": "cyto", "pattern": "*_cell*.tif", "label": "cyto"}],
+            selected_scene_keys=["s1", "s2"],
+        )
+        assert r.input_source == "srcA"  # F2
+        assert [c["label"] for c in r.compartments] == ["nuclei", "cyto"]  # F4
+        assert r.compartment_encoding == "Separate tables per compartment"  # F9
+        assert r.selected_scene_keys == ["s1", "s2"]  # F1
+        assert r.cp_texture_scale == "2,3,4,5"  # D3: multi-scale string preserved, not int-truncated
+
+    def test_defaults_when_no_overrides(self, tmp_path):
+        from bfs2.adapters import params_to_feature_request
+
+        r = params_to_feature_request({}, Path("m"), Path("r"), tmp_path, ["C0"])
+        assert r.compartments == ["nuclei"]
+        assert r.input_source == ""
+        assert r.selected_scene_keys is None

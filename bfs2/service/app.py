@@ -101,6 +101,20 @@ class TrackingRequestModel(BaseModel):
     gpu_devices: list[int] | None = None
     gpu_slots_per_device: int = 1
     gpu_auto_tune: bool = True
+    # Mitosis / continuation-merge / min-volume tuning (parity with CSV-driven
+    # CLI/GUI runs). Defaults mirror TrackingRequest so unset == default tracking.
+    mitosis_cost_threshold: float = 0.7
+    daughter_max_distance_factor: float = 2.0
+    daughter_volume_ratio_max: float = 3.0
+    mitosis_volume_percentile: float = 25.0
+    min_track_length_for_mitosis: int = 3
+    mitosis_phenotype_validation: bool = False
+    merge_continuations: bool = False
+    continuation_max_gap: int = 2
+    continuation_ratio_lo: float = 0.7
+    continuation_ratio_hi: float = 1.4
+    continuation_max_dist_um: float = 15.0
+    min_volume_um3: float = 0.0
 
 
 class FeatureRequestModel(BaseModel):
@@ -131,6 +145,31 @@ class PipelineRequestModel(BaseModel):
     run_tracking: bool = True
     run_features: bool = True
     use_gpu: bool = True
+
+
+class PreprocessRequestModel(BaseModel):
+    """API request for preprocessing.
+
+    Carries the processing_parameters.csv key→value map in ``params``; the job
+    handler builds the PreprocessRequest via the same single-source adapter the
+    CLI and GUI use, so an API run is reproducible against them.
+    """
+
+    input_path: str
+    output_dir: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    scenes: list[int] | None = None
+    use_gpu: bool = True
+
+
+class ClassificationRequestModel(BaseModel):
+    """API request for classification (params = processing_parameters.csv map)."""
+
+    features_path: str
+    output_dir: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    model_path: str | None = None
+    annotations_path: str | None = None
 
 
 class FeatureQueryModel(BaseModel):
@@ -268,6 +307,20 @@ async def _run_tracking_job(job_id: str, request: TrackingRequestModel):
             gpu_devices=request.gpu_devices,
             gpu_slots_per_device=request.gpu_slots_per_device,
             gpu_auto_tune=request.gpu_auto_tune,
+            # Mitosis / continuation-merge / min-volume — same fields the CSV
+            # mapper produces, so an API caller can match CLI/GUI results.
+            mitosis_cost_threshold=request.mitosis_cost_threshold,
+            daughter_max_distance_factor=request.daughter_max_distance_factor,
+            daughter_volume_ratio_max=request.daughter_volume_ratio_max,
+            mitosis_volume_percentile=request.mitosis_volume_percentile,
+            min_track_length_for_mitosis=request.min_track_length_for_mitosis,
+            mitosis_phenotype_validation=request.mitosis_phenotype_validation,
+            merge_continuations=request.merge_continuations,
+            continuation_max_gap=request.continuation_max_gap,
+            continuation_ratio_lo=request.continuation_ratio_lo,
+            continuation_ratio_hi=request.continuation_ratio_hi,
+            continuation_max_dist_um=request.continuation_max_dist_um,
+            min_volume_um3=request.min_volume_um3,
         )
 
         def on_progress(stage: str, current: int, total: int, message: str = ""):
@@ -382,6 +435,85 @@ async def _run_pipeline_job(job_id: str, request: PipelineRequestModel):
         job.error = str(e)
 
 
+async def _run_preprocessing_job(job_id: str, request: PreprocessRequestModel):
+    """Run preprocessing in background via the single-source CSV adapter."""
+    job = _jobs[job_id]
+    job.status = JobStatus.RUNNING
+    job.started_at = datetime.now()
+
+    try:
+        from bfs2.adapters import params_to_preprocess_request
+        from bfs2.api import run_preprocessing
+
+        out = Path(request.output_dir).resolve() if request.output_dir else Path(request.input_path).resolve().parent
+        pre_request = params_to_preprocess_request(
+            request.params,
+            Path(request.input_path),
+            out,
+            project_root=out,
+            scenes=request.scenes,
+            use_gpu_flag=request.use_gpu,
+        )
+
+        def on_progress(stage: str, current: int, total: int, message: str = ""):
+            if total > 0:
+                job.progress = current / total
+                job.message = f"{stage}: {message}"
+
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(None, lambda: run_preprocessing(pre_request, progress_callback=on_progress))
+
+        job.status = JobStatus.COMPLETED
+        job.completed_at = datetime.now()
+        job.progress = 1.0
+        job.result = result.to_dict()
+
+    except Exception as e:
+        job.status = JobStatus.FAILED
+        job.completed_at = datetime.now()
+        job.error = str(e)
+
+
+async def _run_classification_job(job_id: str, request: ClassificationRequestModel):
+    """Run classification in background via the single-source CSV adapter."""
+    job = _jobs[job_id]
+    job.status = JobStatus.RUNNING
+    job.started_at = datetime.now()
+
+    try:
+        from bfs2.adapters import params_to_classification_request
+        from bfs2.api import run_classification
+
+        out = Path(request.output_dir).resolve() if request.output_dir else Path(request.features_path).resolve().parent
+        cls_request = params_to_classification_request(
+            request.params,
+            Path(request.features_path),
+            out,
+            model_path=Path(request.model_path) if request.model_path else None,
+            annotations_path=Path(request.annotations_path) if request.annotations_path else None,
+        )
+
+        def on_progress(stage: str, current: int, total: int, message: str = ""):
+            if total > 0:
+                job.progress = current / total
+                job.message = f"{stage}: {message}"
+
+        loop = asyncio.get_running_loop()
+        result = await loop.run_in_executor(
+            None, lambda: run_classification(cls_request, progress_callback=on_progress)
+        )
+
+        job.status = JobStatus.COMPLETED
+        job.completed_at = datetime.now()
+        job.progress = 1.0
+        job.result = result.to_dict()
+
+    except Exception as e:
+        job.status = JobStatus.FAILED
+        job.completed_at = datetime.now()
+        job.error = str(e)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Application lifespan handler."""
@@ -471,6 +603,16 @@ def create_app() -> FastAPI:
         background_tasks.add_task(_run_tracking_job, job.job_id, request)
         return job
 
+    @app.post("/api/v1/preprocess", response_model=JobInfo)
+    async def start_preprocess(
+        request: PreprocessRequestModel,
+        background_tasks: BackgroundTasks,
+    ):
+        """Start a preprocessing job."""
+        job = _create_job("preprocess")
+        background_tasks.add_task(_run_preprocessing_job, job.job_id, request)
+        return job
+
     @app.post("/api/v1/features", response_model=JobInfo)
     async def start_features(
         request: FeatureRequestModel,
@@ -479,6 +621,16 @@ def create_app() -> FastAPI:
         """Start a feature extraction job."""
         job = _create_job("features")
         background_tasks.add_task(_run_features_job, job.job_id, request)
+        return job
+
+    @app.post("/api/v1/classify", response_model=JobInfo)
+    async def start_classify(
+        request: ClassificationRequestModel,
+        background_tasks: BackgroundTasks,
+    ):
+        """Start a classification job."""
+        job = _create_job("classification")
+        background_tasks.add_task(_run_classification_job, job.job_id, request)
         return job
 
     @app.post("/api/v1/pipeline", response_model=JobInfo)

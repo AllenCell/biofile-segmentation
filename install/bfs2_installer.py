@@ -78,12 +78,14 @@ PYTORCH_CUDA13_EXTRA_INDEX = PYTORCH_CU132_INDEX  # kept as fallback constant
 CU132_MIN_DRIVER_MAJOR = 580
 PYTORCH_PACKAGES = ("torch", "torchvision")
 
-# Torch wheel pins per CUDA variant. cu130 is one minor behind cu132 because
-# PyTorch upstream stopped shipping cp313 wheels for torch 2.12+cu130; the
-# highest 2.12 cu130 build is for cp310–cp312 only.
+# Torch wheel pins per CUDA variant. Both indexes now ship matching cp313/cp314
+# wheels for torch 2.12.1, so cu130 tracks cu132 rather than lagging a minor.
+# torch-tensorrt>=2.12,<2.13 (installed post-resolve) requires torch>=2.12.0, so
+# both variants must stay at 2.12.x for the TensorRT stack to resolve. The dict
+# is kept per-index so the pins can diverge again if upstream availability does.
 PYTORCH_PINS_BY_INDEX = {
-    PYTORCH_CU132_INDEX: ("torch==2.12.0", "torchvision==0.27.0"),
-    PYTORCH_CU130_INDEX: ("torch==2.11.0", "torchvision==0.26.0"),
+    PYTORCH_CU132_INDEX: ("torch==2.12.1", "torchvision==0.27.1"),
+    PYTORCH_CU130_INDEX: ("torch==2.12.1", "torchvision==0.27.1"),
 }
 
 # Upstream pylibCZIrw on PyPI does not yet ship cp314 / cp314t wheels. The
@@ -354,6 +356,20 @@ TRITON_CP314T_SHA256: dict[str, str] = {
 # for the version pins and rationale). NVIDIA's pip packages live on this index;
 # torch-tensorrt and onnx are on PyPI proper.
 NVIDIA_PYPI_INDEX = "https://pypi.nvidia.com"
+
+# CUDA Toolkit header wheels for CuPy's NVRTC JIT (Windows GPU installs only).
+# CuPy compiles custom kernels at runtime (cupyx.scipy.ndimage.label, RawKernels)
+# and needs the CUDA headers (cuda_runtime.h, nvrtc) to do so. On Linux those
+# arrive transitively because torch's wheel depends on `cuda-toolkit`; torch's
+# Windows wheel bundles its CUDA libs privately and pulls no headers, so a clean
+# Windows box (driver only, no system CUDA Toolkit) fails the first CuPy kernel
+# launch with "Failed to find CUDA headers ... pip install cupy-cuda12x[ctk]".
+# This is verbatim cupy-cuda13x 14.1.1's own `[ctk]` extra, installed standalone
+# so it never disturbs the pinned/fork cupy wheel. cupy 14.1.1 bundles no CUDA
+# runtime itself — it pulls these solely through [ctk] and locates them via
+# cuda-pathfinder (pinned >=1.5), so the `==13.*` major-only constraint (any 13.x
+# minor) is cupy's own choice; don't tighten it to a specific minor.
+CUPY_CTK_HEADER_SPEC = "cuda-toolkit[cublas,cudart,cufft,curand,cusolver,cusparse,nvrtc]==13.*"
 
 # `onnx` ships cp313/cp314/cp314t wheels on PyPI — no fork needed. But the
 # `tensorrt` binding wheel and `torch-tensorrt` top out at cp313 upstream, so
@@ -681,7 +697,7 @@ class BFS2Installer:
                 "pylibCZIrw + aicspylibczi + opencv-python-headless on "
                 "all platforms; cupy-cuda13x + fastrlock + pywin32 + "
                 "PyQt6 on Windows only (Linux gets cupy 14.1.0 from "
-                "PyPI). Torch 2.12.0 has upstream cp314t wheels and "
+                "PyPI). Torch 2.12.1 has upstream cp314t wheels and "
                 "installs normally. Some packages haven't declared "
                 "free-threading safety yet, so CPython will auto-re-enable "
                 "the GIL when they're imported."
@@ -1260,8 +1276,8 @@ class BFS2Installer:
                     ]
                     if self.gpu:
                         torch_index = self._select_torch_index()
-                        # Override the pyproject [gpu] pin when cu130 is selected:
-                        # torch==2.12.0+cu130 has no cp313 wheel upstream.
+                        # Pin torch/torchvision to the exact versions that match
+                        # the chosen CUDA index (both variants: torch 2.12.1).
                         pytorch_requirements = self._torch_specs_for_index(torch_index)
                         self.log("  Installing PyTorch CUDA packages with uv...")
                         torch_cmd += ["--index-url", torch_index]
@@ -1276,6 +1292,7 @@ class BFS2Installer:
                         raise RuntimeError(f"pip install failed: {result.stderr}")
             self._install_tensorrt_stack(venv_dir, bfs_dir)
             self._install_triton_windows(venv_dir, bfs_dir)
+            self._install_cupy_ctk_headers(venv_dir, bfs_dir)
             return
         if self._using_bundled_source:
             self.log("  Installing bundled source into the target environment...")
@@ -1292,6 +1309,7 @@ class BFS2Installer:
             raise RuntimeError(f"pip install failed: {result.stderr}")
         self._install_tensorrt_stack(venv_dir, bfs_dir)
         self._install_triton_windows(venv_dir, bfs_dir)
+        self._install_cupy_ctk_headers(venv_dir, bfs_dir)
 
     def _resolve_uv_python_path(self, requested: str) -> str | None:
         """Find a uv-managed Python whose version + ABI match ``requested``.
@@ -2341,6 +2359,48 @@ class BFS2Installer:
                 f"(slower, still correct). Details: {result.stderr.strip()[:500]}"
             )
 
+    def _install_cupy_ctk_headers(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install CUDA Toolkit headers so CuPy's NVRTC JIT works (Windows GPU only).
+
+        CuPy compiles kernels at runtime (cupyx.scipy.ndimage.label, RawKernels)
+        and needs CUDA headers to do so. On Linux torch pulls `cuda-toolkit`
+        transitively; torch's Windows wheel does not, so a clean Windows box with
+        only the driver fails the first CuPy kernel launch with "Failed to find
+        CUDA headers". Installing cupy's own `[ctk]` header set fixes it.
+
+        No-op off Windows (Linux already has the headers via torch) and on CPU
+        installs. Failure is NON-FATAL: without the headers CuPy still imports and
+        BFS2 degrades to CPU for JIT-backed ops rather than aborting the install.
+        """
+        if not (self.gpu and IS_WINDOWS):
+            return
+        self.log("  Installing CUDA Toolkit headers for CuPy JIT...")
+        try:
+            result = _run(
+                [
+                    self._uv,
+                    "pip",
+                    "install",
+                    "--python",
+                    self._venv_python(venv_dir),
+                    CUPY_CTK_HEADER_SPEC,
+                ],
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            # _run raises on a missing uv binary (OSError) or the 30-min
+            # watchdog (subprocess.TimeoutExpired); keep this step non-fatal.
+            self.log(f"  WARNING: CUDA header install failed (non-fatal): {exc}")
+            return
+        if result.returncode != 0:
+            self.log(
+                "  WARNING: CUDA header install failed — CuPy JIT kernels "
+                "(GPU ROI/label ops) may fall back to CPU. Install a CUDA "
+                "Toolkit or set CUDA_PATH to enable them. "
+                f"Details: {result.stderr.strip()[:500]}"
+            )
+
     def _install_fork_wheel(
         self,
         venv_dir: Path,
@@ -2538,9 +2598,10 @@ class BFS2Installer:
     def _torch_specs_for_index(self, index_url: str) -> list[str]:
         """Return the torch/torchvision pip specs that match the chosen index.
 
-        The pyproject [gpu] group pins torch==2.12.0, but cu130 has no cp313
-        wheel for 2.12, so this helper rewrites the pins when the cu130 fallback
-        index is selected.
+        Both the cu132 default and the cu130 fallback pin torch==2.12.1 (each
+        index ships matching cp313/cp314 wheels), so this returns the same specs
+        today. The per-index lookup remains so the pins can diverge again if
+        upstream wheel availability forces it.
         """
         torch_spec, torchvision_spec = PYTORCH_PINS_BY_INDEX.get(index_url, PYTORCH_PINS_BY_INDEX[PYTORCH_CU132_INDEX])
         return [torch_spec, torchvision_spec]
@@ -2735,7 +2796,7 @@ class BFS2Installer:
         The CP3 base install pulls torch in transitively as a CPU wheel; the
         GPU step is supposed to replace it from the CUDA index. If that replace
         silently no-ops (e.g. an install run without --reinstall, so the CPU
-        ``2.12.0`` already satisfies the pin), denoising falls back to CPU with
+        ``2.12.1`` already satisfies the pin), denoising falls back to CPU with
         no error. ``torch.version.cuda`` is non-None for any CUDA wheel — even
         with no GPU physically present — so it cleanly distinguishes a CPU
         build from a CUDA build. Probe it and surface the exact reinstall

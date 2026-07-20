@@ -850,12 +850,22 @@ class TrackingRequest(BaseRequest):
     mitosis_phenotype_validation: bool = False
     mitosis_phenotype_predictions: str = ""
 
+    # Post-hoc continuation-relabel merge: fold single-child, volume-conserving
+    # relabels (fragmentation) back into one track. Volume-conservation band
+    # (ratio_lo..ratio_hi) leaves real ~0.5 half-divisions alone.
+    merge_continuations: bool = False
+    continuation_max_gap: int = 2  # max frame gap between parent end and child start
+    continuation_ratio_lo: float = 0.7  # min child/parent volume ratio to treat as a relabel
+    continuation_ratio_hi: float = 1.4  # max child/parent volume ratio to treat as a relabel
+    continuation_max_dist_um: float = 15.0  # max parent-child centroid distance (µm)
+
     # Merge handling
     allow_merge: bool = False
     merge_penalty: float = 20.0
     max_merge_parents: int = 2
 
     # Post-filtering
+    min_volume_um3: float = 0.0  # drop nuclei below this volume at extraction (0 = off); lineage-safe noise filter
     max_track_length: int = 0  # 0 = unlimited
     min_displacement: float = 0.0
     max_displacement_filter: float = 0.0  # 0 = unlimited
@@ -924,6 +934,12 @@ class TrackingRequest(BaseRequest):
             self.masks_dir = Path(self.masks_dir)
         if isinstance(self.raw_dir, str):
             self.raw_dir = Path(self.raw_dir)
+        if self.merge_continuations and self.continuation_ratio_lo >= self.continuation_ratio_hi:
+            raise ValueError(
+                f"continuation_ratio_lo ({self.continuation_ratio_lo}) must be < "
+                f"continuation_ratio_hi ({self.continuation_ratio_hi}); the volume-conservation "
+                "band is empty/inverted, so no relabels would merge."
+            )
 
 
 @dataclass
@@ -998,7 +1014,7 @@ class FeatureRequest(BaseRequest):
     cp_neighbors: str = ""
 
     # CellProfiler advanced parameters
-    cp_texture_scale: int = 3
+    cp_texture_scale: int | str = 3  # single scale or comma-separated multi-scale string ("2,3,4,5")
     cp_texture_gray_levels: int = 256
     cp_granularity_subsample: float = 0.25
     cp_granularity_image_sample: float = 0.25

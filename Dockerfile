@@ -83,12 +83,12 @@ COPY ${MODELS_SRC} /app/models/
 # which would double disk usage and exhaust the GitHub Actions runner.
 # --relocatable makes venv use relative paths so it works after COPY to runtime stage.
 #
-# torch index: without an explicit PyTorch index, `torch==2.12.0` resolves to
+# torch index: without an explicit PyTorch index, `torch==2.12.1` resolves to
 # PyPI's default wheel, which is the +cu130 build — diverging from the Windows
 # installers and the install/requirements/requirements.txt lockfile, both of
 # which use +cu132. Pass the cu132 wheel index (and the same unsafe-best-match
 # strategy the lockfile was compiled with) so the image installs torch
-# 2.12.0+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
+# 2.12.1+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
 RUN uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
     uv pip install --no-cache --python /app/.venv/bin/python \
         --extra-index-url https://download.pytorch.org/whl/cu132 \

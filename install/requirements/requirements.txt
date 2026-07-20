@@ -73,7 +73,7 @@ bioio-base==3.4.0
     #   bioio-tifffile
 bioio-czi==2.8.0
     # via bfs2 (pyproject.toml)
-bioio-nd2==2.2.0
+bioio-nd2==2.3.0
     # via bfs2 (pyproject.toml)
 bioio-ome-tiff==1.4.0
     # via bfs2 (pyproject.toml)
@@ -89,7 +89,7 @@ botocore==1.43.0
     # via aiobotocore
 bottle==0.13.4
     # via pywebview
-build==1.5.0
+build==1.5.1
     # via npe2
 cachetools==7.1.4
     # via streamlit
@@ -630,7 +630,7 @@ platformdirs==4.10.0
     #   npe2
     #   pint
     #   pooch
-plotly==6.8.0
+plotly==6.9.0
     # via
     #   bfs2 (pyproject.toml)
     #   dash
@@ -889,13 +889,13 @@ toolz==1.1.0
     #   napari
     #   ome-zarr
     #   partd
-torch==2.13.0+cu132
+torch==2.12.1+cu132
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
     #   monai
     #   torchvision
-torchvision==0.28.0+cu132
+torchvision==0.27.1+cu132
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
