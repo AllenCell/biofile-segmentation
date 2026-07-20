@@ -68,11 +68,19 @@ class _TrtWithBF16:
 
 
 class _BuilderFlagNoBF16:
-    FP16 = "FP16"  # BF16 intentionally absent (tensorrt-cu13 11.x binding)
+    FP16 = "FP16"  # BF16 absent, FP16 present
 
 
 class _TrtWithoutBF16:
     BuilderFlag = _BuilderFlagNoBF16
+
+
+class _BuilderFlagNoPrecision:
+    """tensorrt-cu13 11.x binding: neither BF16 nor FP16 exposed."""
+
+
+class _TrtWithoutPrecisionFlags:
+    BuilderFlag = _BuilderFlagNoPrecision
 
 
 @pytest.mark.unit
@@ -95,6 +103,18 @@ def test_set_precision_flag_fp16_when_not_requested():
     cfg = _Config()
     assert _set_precision_flag(_TrtWithBF16, cfg, use_bfloat16=False) == "fp16"
     assert cfg.flags == ["FP16"]
+
+
+@pytest.mark.unit
+def test_set_precision_flag_default_when_no_precision_flags():
+    """Binding exposes neither BF16 nor FP16 -> build default precision, set no flag, don't crash."""
+    cfg = _Config()
+    assert _set_precision_flag(_TrtWithoutPrecisionFlags, cfg, use_bfloat16=True) == "default"
+    assert cfg.flags == []
+    # Same when bf16 not requested.
+    cfg2 = _Config()
+    assert _set_precision_flag(_TrtWithoutPrecisionFlags, cfg2, use_bfloat16=False) == "default"
+    assert cfg2.flags == []
 
 
 @pytest.mark.unit
