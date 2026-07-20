@@ -1,0 +1,394 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Label-free fine-tune — cell / membrane (ACM) — BFS2 workflow</title>
+<link rel="stylesheet" href="../_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="../home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>Label-free fine-tune — cell / membrane (ACM)</span>
+      <span class="version">v2.22.3</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · training · label-free · train</div>
+    <h1>Label-free fine-tune — cell / membrane (ACM)</h1>
+
+    
+    <div class="prompt-box">
+      <span class="label">Outcome</span>
+      Fine-tune the Allen Cell Model (ACM) label-free predictor from your own BFS project so it reproduces your microscope's fluorescent cell/membrane channel from brightfield. Exhaustive recipe: data requirements, the raw-vs-preprocessed experiment, how to choose the loss function (with the stability lessons), how to sharpen boundaries for segmentation, and how to adapt it to a brand-new microscope dataset.
+    </div>
+    
+
+    <p>This recipe fine-tunes the bundled <strong>Allen Cell Model (ACM)</strong> label-free predictor on your own data. The trainer pairs the brightfield channel (model input) with the fluorescent cell/membrane channel (regression target) from an existing BFS project, fine-tunes the DynUNet backbone, and emits a drop-in <code>model.ckpt</code> for the label-free preprocessing path.</p>
+<p>It is the cell/membrane twin of <a href="labelfree-finetune-nuclei.html"><code>labelfree-finetune-nuclei</code></a> — <strong>the code path is identical</strong>, just reading <code>cyto_channel_index</code> instead of <code>nuclei_channel_index</code> and starting from an ACM (not ANM) checkpoint. The cell and nuclei checkpoints are the <strong>same <code>monai DynUNet</code> architecture</strong> (3D, 1→1 channels, strides <code>[1,2,2,2,2]</code>, res-block); the only difference is the inference <code>roi_size</code> the checkpoint carries (cell ≈ <code>[16,256,256]</code> — flatter in z, wider in XY, because cells are bigger than nuclei). So everything you learn for nuclei transfers to cell.</p>
+<h2 id="the-one-mental-model-this-is-virtual-staining-not-segmentation">The one mental model: this is virtual staining, not segmentation</h2>
+<p>The label-free model is a <strong>3D image-to-image regression</strong> (DynUNet, 1 input channel → 1 output channel). It predicts a <em>fluorescence-like intensity image</em> of the membrane/cytoplasm from brightfield — it does <strong>not</strong> output a segmentation. Downstream, <strong>Cellpose segments the predicted fluorescence</strong> to get cell instances.</p>
+<p>Two consequences:</p>
+<ol>
+<li><strong>L1/MSE optimizes toward the per-voxel conditional median</strong>, which renders membrane edges as smooth intensity <em>ramps</em> rather than sharp steps. Cellpose follows intensity gradients, so a ramped edge makes its flows overshoot → <strong>masks inflate</strong>. (Measured on nuclei: matched-object IoU plateaued ~0.70 even with a well-fit model; the same edge-blur mechanism applies to cell.)</li>
+<li><strong>The float prediction is contrast-stretched to uint16 before Cellpose</strong> — where the white-point lands controls how much of the membrane-intensity gradient survives (see <a href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining</a>).</li>
+</ol>
+<p>So tighter boundaries come mostly from an <strong>edge-aware loss</strong> + <strong>the seg-eval contrast stretch</strong>, not network capacity.</p>
+<h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
+<ul>
+<li>A fine-tuned cell/membrane predictor at <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/model.ckpt</code>.</li>
+<li>The exact training config (<code>config.yaml</code>), regression metrics (<code>eval_metrics.csv</code>), a loss curve, the per-epoch loss table + a frozen recipe (<code>recipe.md</code>/<code>recipe.txt</code>).</li>
+<li>With <code>--seg-eval</code>, an <strong>instance-level</strong> accuracy report on the held-out volumes (<code>accuracy_vs_iou.csv</code>) using the project's cell Cellpose model.</li>
+<li>A <strong>raw vs preprocessed</strong> comparison telling you whether z-attenuation is a training-data or preprocessing-pipeline property for your scope.</li>
+</ul>
+<h2 id="data-requirements-transfers-from-the-nuclei-experiments">Data requirements (transfers from the nuclei experiments)</h2>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Practical answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>How many volumes?</td>
+<td>~20+ 3D scenes for a usable fine-tune. More independent scenes/timepoints help recall at depth.</td>
+</tr>
+<tr>
+<td>How many epochs?</td>
+<td><strong>~15</strong> for a fine-tune; watch for overfitting past the test-loss minimum (use <code>--early-stop-patience</code> or the epoch snapshots).</td>
+</tr>
+<tr>
+<td>Crop size?</td>
+<td>Defaults to the cell checkpoint's <code>roi_size</code> (~<code>[16,256,256]</code>). Don't shrink it.</td>
+</tr>
+<tr>
+<td>Gold masks needed?</td>
+<td>Only for <code>--seg-eval</code> (instance metrics) and <code>--oversample-fraction</code> / <code>l1_boundary</code>. The model trains from the fluorescence target alone.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="project-layout-the-trainer-autodiscovers">Project layout the trainer autodiscovers</h2>
+<div class="highlight"><pre><span></span><code>/path/to/project/
+├── configs/processing_parameters.csv   # cyto_channel_index, nuclei_channel_index, bf_channel_index, voxel_z_um, seg_model_cyto
+├── preprocessed/
+│   ├── Raw_Crop/                        # --fl-source raw  → cropped-but-otherwise-raw fluorescence
+│   │   ├── S0/  S0_C0.tif  S0_C1.tif  …
+│   │   └── S1/  …
+│   └── BROffsetCorrected_AttenuationCorrected_Denoised_Crop/   # --fl-source preprocessed
+│       └── …
+└── segmented/                           # gold masks for --seg-eval / oversample / l1_boundary
+</code></pre></div>
+<ul>
+<li><strong>Input</strong> channel = <code>bf_channel_index</code> (brightfield/DIC). <strong>Target</strong> channel = <code>cyto_channel_index</code> (fluorescent membrane/cytoplasm).</li>
+<li><code>--fl-source raw</code> vs <code>preprocessed</code> selects the target folder (arbitrary folder names also accepted).</li>
+<li>Multiple <code>--project-dirs</code> are pooled, then split by <code>--test-split</code> (<code>--seed</code> makes the split deterministic).</li>
+</ul>
+<h2 id="quick-start-the-recommended-recipe">Quick start — the recommended recipe</h2>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--compartment<span class="w"> </span>cell<span class="w"> </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--model-name<span class="w"> </span>lf_cell_prep<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--loss<span class="w"> </span>l1<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">15</span><span class="w"> </span>--batch-size<span class="w"> </span><span class="m">16</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="s2">&quot;&#39;0.9,1.5&#39;&quot;</span><span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--seg-eval<span class="w"> </span>True<span class="w"> </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.0<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--test-split<span class="w"> </span><span class="m">0</span>.1<span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span>--gpu<span class="w"> </span>True<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+</code></pre></div>
+<blockquote>
+<p>⚠️ <strong>Pass <code>--aug-gamma "'0.9,1.5'"</code> with the literal inner quotes</strong> — Fire parses a bare <code>0.9,1.5</code> into a tuple, which the parser rejects.</p>
+</blockquote>
+<p>The trainer reads the backbone arch and <code>roi_size</code> <strong>from the checkpoint</strong>, so you don't specify them. For the Nikon 40× WI cell model, <code>--init</code> the <code>cell/epoch_707.ckpt</code>; it is the same DynUNet as the nuclei <code>anm</code>/<code>epoch_590</code> model, so the run behaves identically.</p>
+<h2 id="choosing-the-loss-function-same-rules-as-nuclei">Choosing the loss function (same rules as nuclei)</h2>
+<p><code>--loss</code> is the most consequential knob, and the lessons carry over from the nuclei experiments because the losses are compartment-agnostic:</p>
+<table>
+<thead>
+<tr>
+<th><code>--loss</code></th>
+<th>What it does</th>
+<th>Stability</th>
+<th>When to use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>l1</code></strong> (default)</td>
+<td>MAE</td>
+<td><strong>Rock solid</strong></td>
+<td>Always start here.</td>
+</tr>
+<tr>
+<td><code>mse</code></td>
+<td>Mean squared error</td>
+<td>Solid</td>
+<td>Rarely better than L1.</td>
+</tr>
+<tr>
+<td><strong><code>l1_grad</code></strong></td>
+<td><code>L1 + grad_weight·\|∇pred − ∇target\|</code></td>
+<td><strong>Stable</strong></td>
+<td>Recommended <strong>edge-aware</strong> loss — sharpens membrane edges via gradients, none of the SSIM fragility. Start <code>--grad-weight 0.2</code>; pair with <code>--grad-clip-norm 1.0</code>.</td>
+</tr>
+<tr>
+<td><strong><code>l1_boundary</code></strong></td>
+<td><code>Σ(w·\|pred−target\|)/Σ(w)</code>, <code>w</code> heavy on cell rims, from the FL instance masks</td>
+<td><strong>Stable</strong></td>
+<td>Mask-based edge-awareness (needs gold masks). <code>--boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0</code>.</td>
+</tr>
+<tr>
+<td><code>l1_msssim</code></td>
+<td><code>L1 + msssim_weight·(1 − SSIM)</code></td>
+<td><strong>Unstable — caution</strong></td>
+<td><strong>Diverges</strong> in our runs at almost every setting. Avoid; if you must, <code>--msssim-weight 0.05 --msssim-warmup-epochs 1.0</code> + lower <code>--lr-peak</code> + <code>--grad-clip-norm 1.0</code>, and watch the per-epoch loss for divergence.</td>
+</tr>
+</tbody>
+</table>
+<p>See the nuclei recipe's <a href="labelfree-finetune-nuclei.html#choosing-the-loss-function-read-this-before-anything-fancy">loss section</a> for the full why (the SSIM-divergence saga and the boundary-conformance ceiling).</p>
+<h2 id="train-it-raw-vs-preprocessed">Train it — raw vs preprocessed</h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># (A) raw fluorescence — model learns z-attenuation</span>
+bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_raw<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+
+<span class="c1"># (B) preprocessed fluorescence — z-attenuation corrected upstream</span>
+bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--init<span class="w"> </span>/path/to/acm_v2.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_prep<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span>
+</code></pre></div>
+<p><strong>Why two runs?</strong> Membrane signal dims with depth. Run (A) reproduces that falloff from brightfield end-to-end; run (B) trains a flat-in-z target and leaves attenuation to preprocessing. Comparing the two <code>eval_metrics.csv</code> tables tells you <strong>where z-attenuation lives</strong> for your microscope.</p>
+<p><strong>From scratch</strong> (random init; only with a large dataset):</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>cell<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--init<span class="w"> </span>scratch<span class="w"> </span>--model-name<span class="w"> </span>lf_cell_scratch<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+</code></pre></div>
+<h2 id="training-stability-avoiding-divergence">Training stability &amp; avoiding divergence</h2>
+<p>Watch the live <code>epoch N/M train_loss=… test_loss=… lr=…</code> line:</p>
+<ul>
+<li><strong>Healthy:</strong> <code>train_loss</code> descends smoothly.</li>
+<li><strong>Diverging:</strong> <code>train_loss</code> <em>climbs</em> as the cosine LR ramps — the edge-aware-loss failure mode. Stop and lower the loss weight and/or <code>--lr-peak</code>.</li>
+<li><code>--grad-clip-norm 1.0</code> clips the global grad-norm before each step (cheap insurance for any sharp loss; off by default).</li>
+</ul>
+<h2 id="sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining: the <code>out_max_percentile</code> lever</h2>
+<p>Before Cellpose, the float prediction is contrast-stretched to uint16: below the modal noise floor → 0, at/above the <code>out_max_percentile</code>-th percentile → 65535. With the default <code>99</code>, the brightest <strong>top 1%</strong> of voxels saturate (membrane cores flatten, losing their gradient). Raising the white-point keeps more of the edge gradient:</p>
+<div class="highlight"><pre><span></span><code>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.5<span class="w">   </span><span class="c1"># only top 0.5% saturate</span>
+--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.9<span class="w">   </span><span class="c1"># only top 0.1% saturate</span>
+</code></pre></div>
+<p>A <strong>free, no-retrain knob</strong> — sweep it on your held-out volumes before reaching for a fancier loss.</p>
+<h2 id="cell-specific-dependency-note">Cell-specific dependency note</h2>
+<p>The ACM family has multiple released backbones: <strong><code>acm_v2</code></strong> uses a plain <code>monai DynUNet</code> (torch + monai only — the no-extra-deps path, like the Nikon <code>cell/epoch_707.ckpt</code>). <strong><code>acm_v3</code>/<code>acm_v4</code></strong> use <code>cyto_dl</code> backbones (<code>ZAwareDynUNet</code>/<code>HieraMAE</code>) and require <strong><code>cyto_dl</code> installed</strong> to fine-tune. From-scratch always uses the plain DynUNet, so it needs no extra deps.</p>
+<h2 id="outputs">Outputs</h2>
+<p>Each run writes to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/</code>:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>model.ckpt</code></td>
+<td>Fine-tuned checkpoint — drop into the label-free preprocessing path.</td>
+</tr>
+<tr>
+<td><code>config.yaml</code></td>
+<td>Inference/backbone config saved with the trained checkpoint.</td>
+</tr>
+<tr>
+<td><code>training_set.csv</code></td>
+<td>Frozen record of the staged train/test split.</td>
+</tr>
+<tr>
+<td><code>eval_metrics.csv</code></td>
+<td><strong>Image</strong> regression metrics (psnr, pearson, mse, ssim, mae).</td>
+</tr>
+<tr>
+<td><code>accuracy_vs_iou.csv</code></td>
+<td><strong>Instance</strong> AP at IoU 0.5–0.9 (with <code>--seg-eval</code>, using the project's cell Cellpose model).</td>
+</tr>
+<tr>
+<td><code>accuracy_vs_depth_and_cnr.csv</code>, <code>z_profile.*</code></td>
+<td>Accuracy vs depth (µm) and CNR.</td>
+</tr>
+<tr>
+<td><code>loss_curve.png</code> + <code>training_report.md/json</code></td>
+<td>Per-epoch loss, convergence/overfit.</td>
+</tr>
+<tr>
+<td><code>snapshots/</code></td>
+<td>Periodic epoch checkpoints (<code>--snapshot-every-n-epochs</code>).</td>
+</tr>
+<tr>
+<td><code>recipe.md</code> / <code>recipe.txt</code></td>
+<td>Generated recipe (resolved request + exact CLI).</td>
+</tr>
+<tr>
+<td><code>predictions/</code></td>
+<td>Predicted cell stacks (uint16; float32 with <code>--seg-eval-save-float32</code>).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="eval-and-model-selection">Eval and model selection</h2>
+<p>Rank by <strong>instance</strong> quality first, image metrics second:</p>
+<ol>
+<li><strong>AP@0.5 and median matched IoU</strong> (<code>accuracy_vs_iou.csv</code>) — does the predicted-then-segmented cell overlap the truth? (Losses aren't train-loss-comparable; compare on AP/IoU.)</li>
+<li><strong>Pearson</strong> (image) — structural agreement; a collapse means the run degraded — discard it.</li>
+<li><strong>PSNR / SSIM</strong> — fidelity tie-breakers.</li>
+</ol>
+<p>For raw-vs-preprocessed, pick the source that wins on AP@0.5 <strong>and</strong> Pearson, and deploy that model against the matching input source.</p>
+<h2 id="adapting-this-to-your-own-microscope-dataset">Adapting this to your own microscope dataset</h2>
+<ol>
+<li><strong>Set the channel indices</strong> in <code>processing_parameters.csv</code>: <code>bf_channel_index</code> (input) and <code>cyto_channel_index</code> (target). Swapping them trains the model backwards.</li>
+<li><strong>Set <code>voxel_z_um</code></strong> and the cell Cellpose model (<code>seg_model_cyto</code>) so <code>--seg-eval</code> segments correctly.</li>
+<li><strong>Provide cell gold masks</strong> under <code>segmented/…/&lt;stem&gt;_cp_masks.tif</code> for instance metrics / oversampling / <code>l1_boundary</code>. No masks → image metrics only.</li>
+<li><strong>Pick the loss:</strong> start <code>--loss l1</code>; if boundaries are too loose, try <code>--loss l1_grad --grad-weight 0.2 --grad-clip-norm 1.0</code>.</li>
+<li><strong>Run the raw-vs-preprocessed pair</strong> to decide where z-attenuation lives for your optics.</li>
+<li><strong>Sweep <code>--seg-eval-out-max-percentile</code></strong> (99 / 99.5 / 99.9) — often the cheapest boundary win.</li>
+<li><strong>Deploy</strong> the winner, then validate on a fresh scene.</li>
+</ol>
+<h2 id="deploy">Deploy</h2>
+<p>Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/model.ckpt</code>). The fine-tuned model predicts the membrane/cytoplasm channel from brightfield exactly like the bundled ACM, feeding straight into cell segmentation.</p>
+<h2 id="verification-checklist">Verification checklist</h2>
+<ul>
+<li>[ ] The run reports non-zero staged train/test volumes (autodiscovery found cell pairs from <code>cyto_channel_index</code>).</li>
+<li>[ ] <code>train_loss</code> <strong>descends</strong> over epochs (no climbing/divergence).</li>
+<li>[ ] <code>eval_metrics.csv</code> Pearson is healthy (≳0.7).</li>
+<li>[ ] With <code>--seg-eval</code>, <code>accuracy_vs_iou.csv</code> AP@0.5 is meaningfully above zero.</li>
+<li>[ ] The chosen <code>model.ckpt</code> loads in the label-free preprocessing path without an architecture mismatch.</li>
+</ul>
+<h2 id="common-pitfalls">Common pitfalls</h2>
+<ul>
+<li><strong>Nuclei vs cyto confusion</strong> — <code>--compartment cell</code> reads <code>cyto_channel_index</code>, not <code>nuclei_channel_index</code>.</li>
+<li><strong>Reaching for <code>l1_msssim</code> first</strong> — it diverges; use <code>l1_grad</code> for an edge-aware loss.</li>
+<li><strong><code>--aug-gamma 0.9,1.5</code> unquoted</strong> — Fire turns it into a tuple; use <code>--aug-gamma "'0.9,1.5'"</code>.</li>
+<li><strong>Wrong channel indices</strong> — swapped <code>bf_channel_index</code>/<code>cyto_channel_index</code> trains the model backwards.</li>
+<li><strong><code>acm_v3</code>/<code>acm_v4</code> without <code>cyto_dl</code></strong> — fine-tuning those backbones needs <code>cyto_dl</code>; use <code>acm_v2</code> or from-scratch otherwise.</li>
+<li><strong>Mixing fluorescence sources</strong> — evaluate each model on the same source (raw/preprocessed) it was trained on.</li>
+<li><strong>Saturated cores ≠ network problem</strong> — flat-topped cells in <code>predictions/</code> are the uint16 contrast stretch; tune <code>--seg-eval-out-max-percentile</code>.</li>
+</ul>
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>Train the nuclei predictor with <a href="labelfree-finetune-nuclei.html"><code>labelfree-finetune-nuclei</code></a>.</li>
+<li>Compare against the cyto-dl baseline in <a href="labelfree-finetune-vs-cytodl/"><code>labelfree-finetune-vs-cytodl</code></a>.</li>
+<li>Deploy the winning model in a full label-free pipeline via <a href="zeiss-20x-labelfree-epithelium.html"><code>zeiss-20x-labelfree-epithelium</code></a>.</li>
+</ul>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/f7aac557179adeb5bd6b0f7bebb5d8ffa3d68870">f7aac55</a></td>
+            <td class="when">2026-06-29</td>
+            <td>docs(training): exhaustive label-free cell fine-tune recipe + lessons (match nuclei)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/118d1270abf9291f47c31481062b85ceda313a66">118d127</a></td>
+            <td class="when">2026-06-25</td>
+            <td>feat(cli): expose label-free training commands; recipe record + seg-eval wiring</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/697fa6f7be6bec243003be1bae0a49d6559e9d44">697fa6f</a></td>
+            <td class="when">2026-06-25</td>
+            <td>feat(preprocessing): label-free eval metrics, model selection, recipe export, docs</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-cell%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-cell.html&commit=f7aac557179adeb5bd6b0f7bebb5d8ffa3d68870" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/f7aac557179adeb5bd6b0f7bebb5d8ffa3d68870"><code>f7aac55</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
+  <button type="button" class="close" id="lightbox-close" aria-label="Close image viewer">Close ✕</button>
+  <img id="lightbox-img" alt="">
+</div>
+<script>
+(function () {
+  const lb = document.getElementById('lightbox');
+  if (!lb) return;
+  const lbImg = document.getElementById('lightbox-img');
+  const closeBtn = document.getElementById('lightbox-close');
+  let lastActive = null;
+  let prevOverflow = '';
+  function open(src, alt) {
+    lastActive = document.activeElement;
+    prevOverflow = document.body.style.overflow;
+    lbImg.src = src;
+    lbImg.alt = alt || '';
+    lb.hidden = false;
+    lb.classList.add('on');
+    document.body.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+  function close() {
+    lb.classList.remove('on');
+    lb.hidden = true;
+    lbImg.removeAttribute('src');
+    document.body.style.overflow = prevOverflow;
+    if (lastActive && typeof lastActive.focus === 'function') lastActive.focus();
+  }
+  document.querySelectorAll('.page main img').forEach(img => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    if (!img.getAttribute('aria-label')) {
+      img.setAttribute('aria-label', img.alt ? `Open image: ${img.alt}` : 'Open image');
+    }
+    img.addEventListener('click', () => open(img.currentSrc || img.src, img.alt));
+    img.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(img.currentSrc || img.src, img.alt);
+      }
+    });
+  });
+  lb.addEventListener('click', e => { if (e.target === lb) close(); });
+  closeBtn.addEventListener('click', close);
+  document.addEventListener('keydown', e => {
+    if (lb.hidden) return;
+    if (e.key === 'Escape') {
+      close();
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Only one focusable element inside the lightbox (the close button),
+      // so the trap collapses to "keep focus on close".
+      e.preventDefault();
+      closeBtn.focus();
+    }
+  });
+})();
+</script>
+
+
+</body>
+</html>

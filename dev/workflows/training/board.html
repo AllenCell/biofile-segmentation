@@ -27,7 +27,7 @@
 <div style="max-width: 1180px; margin: 0 auto; padding: 32px 32px 0;">
   <div class="eyebrow">BFS2 · training</div>
   <h1>Modality-specific training recipes</h1>
-  <p class="lead">7 self-contained recipes, each pinned to one acquisition modality. Pick a card to start, drag it across the board as you progress, and copy the record back into your lab notebook when you're done.</p>
+  <p class="lead">10 self-contained recipes — most pinned to one acquisition modality, plus a cross-cutting tuning recipe. Pick a card to start, drag it across the board as you progress, and copy the record back into your lab notebook when you're done.</p>
 </div>
 
 <section class="recipe-board">
@@ -82,6 +82,50 @@
     </div>
     <p class="rationale">
       <strong><a href="zeiss-20x-labelfree-epithelium.html">Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness</a></strong> — Label-free predictor feeding into the epithelium-thickness postprocess plugin.
+    </p>
+  </article>
+  
+  <article class="artboard">
+    <span class="tag">label-free · train</span>
+    <div class="stage">
+      <div class="r-labelfree">
+  <svg width="120" height="90" viewBox="0 0 120 90" aria-hidden="true">
+    <rect x="14" y="20" width="72" height="54" rx="8" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
+    <rect x="34" y="10" width="72" height="54" rx="8" fill="var(--oat)"/>
+    <line x1="46" y1="26" x2="92" y2="26" stroke="var(--slate)" stroke-width="2" stroke-linecap="round"/>
+    <line x1="46" y1="38" x2="80" y2="38" stroke="var(--slate)" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+    <circle cx="98" cy="60" r="12" fill="var(--clay)"/>
+    <path d="M98 55 v10 M93 60 h10" stroke="white" stroke-width="2" stroke-linecap="round"/>
+  </svg>
+  <h3>Label-free fine-tune</h3>
+  <p>Fine-tune the Allen nuclei label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.</p>
+  <span class="btn">Start recipe</span>
+</div>
+    </div>
+    <p class="rationale">
+      <strong><a href="labelfree-finetune-nuclei.html">Label-free fine-tune — nuclei (ANM)</a></strong> — Fine-tune the Allen nuclei label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.
+    </p>
+  </article>
+  
+  <article class="artboard">
+    <span class="tag">label-free · train</span>
+    <div class="stage">
+      <div class="r-labelfree">
+  <svg width="120" height="90" viewBox="0 0 120 90" aria-hidden="true">
+    <rect x="14" y="20" width="72" height="54" rx="8" fill="var(--panel)" stroke="var(--line)" stroke-width="1.5"/>
+    <rect x="34" y="10" width="72" height="54" rx="8" fill="var(--oat)"/>
+    <line x1="46" y1="26" x2="92" y2="26" stroke="var(--slate)" stroke-width="2" stroke-linecap="round"/>
+    <line x1="46" y1="38" x2="80" y2="38" stroke="var(--slate)" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+    <circle cx="98" cy="60" r="12" fill="var(--clay)"/>
+    <path d="M98 55 v10 M93 60 h10" stroke="white" stroke-width="2" stroke-linecap="round"/>
+  </svg>
+  <h3>Label-free fine-tune</h3>
+  <p>Fine-tune the Allen cell label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.</p>
+  <span class="btn">Start recipe</span>
+</div>
+    </div>
+    <p class="rationale">
+      <strong><a href="labelfree-finetune-cell.html">Label-free fine-tune — cell / membrane (ACM v2)</a></strong> — Fine-tune the Allen cell label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.
     </p>
   </article>
   
@@ -152,6 +196,23 @@
     </p>
   </article>
   
+  <article class="artboard">
+    <span class="tag">tuning · any stage</span>
+    <div class="stage">
+      <div class="r-plugin">
+  <h3>Pipeline tuning</h3>
+  <ol>
+    <li>Validate a base config<span>Run <code>bfs tune analyze</code> until the stage is headless-valid.</span></li>
+    <li>Grid-search the stage<span>Sweep any <code>seg_nuclei_*</code> param(s) over 2–4 values each.</span></li>
+    <li>Rank and write back<span>Score the outputs and save the winning params CSV.</span></li>
+  </ol>
+</div>
+    </div>
+    <p class="rationale">
+      <strong><a href="tune-grid-search.html">Pipeline tuning — grid-search any parameter with bfs tune grid</a></strong> — Grid-search any processing parameter across a stage, score the outputs, rank, and write back the winning values.
+    </p>
+  </article>
+  
 </section>
 
 <section style="max-width: 1180px; margin: 56px auto 0; padding: 0 32px;">
@@ -179,7 +240,7 @@
      training.js. The tojson filter handles HTML-script escaping (e.g.
      </script>, U+2028/U+2029) so injection-unsafe characters in any
      future recipe field can't break out of the <script> tag. -->
-<script id="recipes-json" type="application/json">[{"modality": "r-confocal", "runtime": "M", "slug": "40x-spinning-disk-seg-track", "title": "40x 3D spinning-disk confocal — segmentation and tracking"}, {"modality": "r-mitotic", "runtime": "M", "slug": "mitotic-classification", "title": "Cell mitotic classification"}, {"modality": "r-labelfree", "runtime": "M", "slug": "zeiss-20x-labelfree-epithelium", "title": "Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness"}, {"modality": "r-lls", "runtime": "M", "slug": "lls-seg-track", "title": "Lattice light sheet — segmentation and tracking"}, {"modality": "r-fixed", "runtime": "M", "slug": "fixed-cell-immunostain", "title": "3D fixed-cell immunostain analysis"}, {"modality": "r-plugin", "runtime": "M", "slug": "seg-cell-sorting-plugin", "title": "3D segmentation and cell sorting plugin"}, {"modality": "r-plugin", "runtime": "M", "slug": "3d-spheroid-thickness-pipeline", "title": "3D spheroid thickness pipeline with VAST export"}]</script>
+<script id="recipes-json" type="application/json">[{"modality": "r-confocal", "runtime": "M", "slug": "40x-spinning-disk-seg-track", "title": "40x 3D spinning-disk confocal — segmentation and tracking"}, {"modality": "r-mitotic", "runtime": "M", "slug": "mitotic-classification", "title": "Cell mitotic classification"}, {"modality": "r-labelfree", "runtime": "M", "slug": "zeiss-20x-labelfree-epithelium", "title": "Zeiss 20x label-free — segmentation, cell count, 3D epithelium thickness"}, {"modality": "r-labelfree", "runtime": "M", "slug": "labelfree-finetune-nuclei", "title": "Label-free fine-tune — nuclei (ANM)"}, {"modality": "r-labelfree", "runtime": "M", "slug": "labelfree-finetune-cell", "title": "Label-free fine-tune — cell / membrane (ACM v2)"}, {"modality": "r-lls", "runtime": "M", "slug": "lls-seg-track", "title": "Lattice light sheet — segmentation and tracking"}, {"modality": "r-fixed", "runtime": "M", "slug": "fixed-cell-immunostain", "title": "3D fixed-cell immunostain analysis"}, {"modality": "r-plugin", "runtime": "M", "slug": "seg-cell-sorting-plugin", "title": "3D segmentation and cell sorting plugin"}, {"modality": "r-plugin", "runtime": "M", "slug": "3d-spheroid-thickness-pipeline", "title": "3D spheroid thickness pipeline with VAST export"}, {"modality": "r-plugin", "runtime": "M", "slug": "tune-grid-search", "title": "Pipeline tuning — grid-search any parameter with bfs tune grid"}]</script>
 <script>
 window.BFS2_RECIPES = JSON.parse(document.getElementById('recipes-json').textContent);
 </script>

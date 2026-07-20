@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pipeline tuning — grid-search any parameter with `bfs tune grid` — BFS2 workflow</title>
+<link rel="stylesheet" href="../_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="../home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>Pipeline tuning — grid-search any parameter with `bfs tune grid`</span>
+      <span class="version">v2.22.3</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · training · tuning · any stage</div>
+    <h1>Pipeline tuning — grid-search any parameter with `bfs tune grid`</h1>
+
+    
+    <div class="prompt-box">
+      <span class="label">Outcome</span>
+      Grid-search any processing parameter(s) across a single stage with `bfs tune grid`, score each combination from the actual stage outputs, rank them, and write the winning values back into a params CSV that runs identically via the GUI, `bfs batch`, and Beaker.
+    </div>
+    
+
+    <p>Unlike the modality recipes, this is a <strong>cross-cutting</strong> recipe: it doesn't pin one acquisition setup — it shows how to tune the one or two parameters that matter for <em>your</em> data once you already have a working config. The reference for the full engine (metrics, <code>bfs tune analyze</code>, the <code>/tune-pipeline</code> skill) is <a href="../../pipeline-tuning/">Pipeline Tuning</a>; this page is the hands-on walkthrough.</p>
+<h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
+<p>A ranked report (<code>.csv</code>/<code>.parquet</code>) scoring every parameter combination you swept, plus a <code>params_tuned.csv</code> with the winning values written back in — ready to run the full dataset headless. Because tuning reuses the shared <code>processing_parameters.csv</code> contract, the tuned CSV runs identically in the Streamlit GUI, local <code>bfs batch</code>, and Beaker.</p>
+<h2 id="when-to-use-it">When to use it</h2>
+<ul>
+<li>You have a base config that runs, but segmentation under- or over-splits and you want to sweep <code>seg_nuclei_min_size</code> / <code>seg_nuclei_cellprob_threshold</code> / <code>seg_nuclei_flow_threshold</code> objectively instead of by eye.</li>
+<li>You're onboarding a new acquisition and want a defensible starting point for one stage before committing to a full timecourse.</li>
+<li>You want a reproducible, logged sweep rather than hand-editing the CSV between runs.</li>
+</ul>
+<h2 id="sample-expectations">Sample expectations</h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Expected</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Input</td>
+<td>A <code>dataset.csv</code> file list (a <code>path</code> column; optional per-row <code>crop_*</code>) pointing at your volumes</td>
+</tr>
+<tr>
+<td>Base config</td>
+<td>A params CSV that is already <strong>valid for the stage you're tuning</strong> (run <a href="../../pipeline-tuning/"><code>bfs tune analyze</code></a> first)</td>
+</tr>
+<tr>
+<td>Preprocessed dir</td>
+<td>An existing <code>preprocessed/</code> from a prior run, so only the tuned stage reruns per combo</td>
+</tr>
+<tr>
+<td>GPU</td>
+<td>Yes — each combination runs the stage headless</td>
+</tr>
+</tbody>
+</table>
+<h2 id="starter-configuration">Starter configuration</h2>
+<p>A starter base config is bundled at <code>configs/tune-grid-search.csv</code>. It carries the minimum for a <strong>segment</strong>-stage sweep using the canonical parameter keys the tuner validates against:</p>
+<ul>
+<li><code>seg_run_nuclei = True</code>, <code>seg_model_nuc = cpsam</code>.</li>
+<li><code>seg_nuclei_flow_threshold</code>, <code>seg_nuclei_cellprob_threshold</code>, <code>seg_nuclei_min_size</code> — the three you'll most often grid.</li>
+<li><code>voxel_xy_um</code> / <code>voxel_z_um</code> / <code>nuclei_channel_index</code> — <strong>edit these to your acquisition</strong> before tuning.</li>
+</ul>
+<p>Any parameter name in the grid is validated against BFS2's known keys, so a typo fails fast instead of silently tuning nothing. Unspecified parameters fall back to BFS2 defaults at load.</p>
+<h2 id="cli-walkthrough">CLI walkthrough</h2>
+<p>Tuning is CLI-first. Sweep <code>seg_nuclei_min_size</code> across three values, scoring by object count, reusing an existing <code>preprocessed/</code> so only segmentation reruns:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>tune<span class="w"> </span>grid<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>docs/workflows/training/configs/tune-grid-search.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/dataset.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stage<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--grid<span class="w"> </span><span class="s2">&quot;seg_nuclei_min_size=50,150,400&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--metric<span class="w"> </span>num_objects<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--reuse-preprocess<span class="w"> </span>/path/to/project/preprocessed<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--out<span class="w"> </span>/path/to/project/tune_segment.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--write-best<span class="w"> </span>/path/to/project/configs/params_tuned.csv
+</code></pre></div>
+<p>Sweep <strong>two</strong> parameters at once (cartesian product) — flow threshold × min size:</p>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>tune<span class="w"> </span>grid<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>docs/workflows/training/configs/tune-grid-search.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>/path/to/project/paths_csv/dataset.csv<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--stage<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--grid<span class="w"> </span><span class="s2">&quot;seg_nuclei_flow_threshold=0,0.4; seg_nuclei_min_size=50,150&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--metric<span class="w"> </span>num_objects<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--reuse-preprocess<span class="w"> </span>/path/to/project/preprocessed<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--out<span class="w"> </span>/path/to/project/tune_flow_minsize.parquet<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--max-combos<span class="w"> </span><span class="m">12</span>
+</code></pre></div>
+<h3 id="flags-that-matter">Flags that matter</h3>
+<table>
+<thead>
+<tr>
+<th>Flag</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>--stage</code></td>
+<td>Stage to tune. Supported today: <code>segment</code>, <code>features</code>.</td>
+</tr>
+<tr>
+<td><code>--grid</code></td>
+<td><code>"name=v1,v2; name2=v3,v4"</code> — cartesian product over <strong>any</strong> valid param(s).</td>
+</tr>
+<tr>
+<td><code>--metric</code></td>
+<td>Quality metric. <code>segment</code>: <code>num_objects</code> (default), <code>total_objects</code>, <code>num_masks</code>. <code>features</code>: <code>num_objects</code> (rows), <code>num_features</code>.</td>
+</tr>
+<tr>
+<td><code>--maximize</code></td>
+<td>Maximize (default); set <code>False</code> to minimize.</td>
+</tr>
+<tr>
+<td><code>--reuse-preprocess</code></td>
+<td>Symlink an existing <code>preprocessed/</code> into each scratch run so upstream stages don't rerun — the big speedup.</td>
+</tr>
+<tr>
+<td><code>--out</code></td>
+<td>Ranked report path (<code>.csv</code> or <code>.parquet</code>).</td>
+</tr>
+<tr>
+<td><code>--write-best</code></td>
+<td>Write the winning values back into this params CSV.</td>
+</tr>
+<tr>
+<td><code>--max-combos</code></td>
+<td>Safety cap; the run logs and stops rather than silently truncating.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="how-it-works">How it works</h3>
+<p>For each combination the tuner derives a params CSV (base + the combo's overrides), runs <code>bfs batch --stages &lt;stage&gt;</code> into an isolated scratch dir (reusing the symlinked <code>preprocessed/</code>), and scores the output artifacts — e.g. counting distinct labels in <code>*_cp_masks.tif</code>. A failed or unscorable combination is recorded with its error and skipped; one bad point never aborts the sweep.</p>
+<h2 id="verification-checklist">Verification checklist</h2>
+<ul>
+<li>[ ] The ranked report at <code>--out</code> exists and lists one row per combination with a finite score.</li>
+<li>[ ] The top-ranked row matches what you'd pick by eye on the QC overlay for a sample timepoint.</li>
+<li>[ ] <code>--write-best</code> produced <code>params_tuned.csv</code> and the tuned keys hold the winning values.</li>
+<li>[ ] <code>bfs tune analyze params_tuned.csv dataset.csv --stages segment --project-root &lt;project&gt;</code> reports no ERRORs.</li>
+<li>[ ] Any skipped combinations in the report carry an explanatory error (not a silent blank).</li>
+</ul>
+<h2 id="common-pitfalls">Common pitfalls</h2>
+<ul>
+<li><strong>Tuning the wrong key</strong> — segmentation knobs are <code>seg_nuclei_*</code> (nuclei) and <code>seg_cell_*</code> (cells), not <code>seg_*</code>. The grid rejects unknown names; check the message and use the canonical key.</li>
+<li><strong>No <code>--reuse-preprocess</code></strong> — without it every combo reruns preprocessing too, turning a 3-point sweep into a long job. Always point at an existing <code>preprocessed/</code>.</li>
+<li><strong>Grids that explode</strong> — combinations multiply across parameters. Keep each axis to 2–4 values and set <code>--max-combos</code>.</li>
+<li><strong>Base CSV not stage-valid</strong> — run <code>bfs tune analyze</code> first; the grid only overrides the keys you name, so missing headless-required values still bite.</li>
+</ul>
+<h2 id="next-steps">Next steps</h2>
+<ul>
+<li>Validate before and after with <a href="../../pipeline-tuning/"><code>bfs tune analyze</code></a> — it flags missing required values and output red flags (zero-object masks, empty feature tables).</li>
+<li>Drive the whole lifecycle conversationally with the <code>/tune-pipeline</code> skill (guided setup → sweep → analyze).</li>
+<li>Once a config is tuned, run a modality recipe end-to-end, e.g. <a href="40x-spinning-disk-seg-track.html">40x spinning-disk seg+track</a> or <a href="lls-seg-track.html">lattice light sheet</a>.</li>
+</ul>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/668df7e567e0bb879edf4dc16d72ff15f6ea4e58">668df7e</a></td>
+            <td class="when">2026-06-29</td>
+            <td>docs(tune): add grid-search training recipe + surface pipeline-tuning in nav (#488)</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/tune-grid-search%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html&commit=668df7e567e0bb879edf4dc16d72ff15f6ea4e58" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/668df7e567e0bb879edf4dc16d72ff15f6ea4e58"><code>668df7e</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
+  <button type="button" class="close" id="lightbox-close" aria-label="Close image viewer">Close ✕</button>
+  <img id="lightbox-img" alt="">
+</div>
+<script>
+(function () {
+  const lb = document.getElementById('lightbox');
+  if (!lb) return;
+  const lbImg = document.getElementById('lightbox-img');
+  const closeBtn = document.getElementById('lightbox-close');
+  let lastActive = null;
+  let prevOverflow = '';
+  function open(src, alt) {
+    lastActive = document.activeElement;
+    prevOverflow = document.body.style.overflow;
+    lbImg.src = src;
+    lbImg.alt = alt || '';
+    lb.hidden = false;
+    lb.classList.add('on');
+    document.body.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+  function close() {
+    lb.classList.remove('on');
+    lb.hidden = true;
+    lbImg.removeAttribute('src');
+    document.body.style.overflow = prevOverflow;
+    if (lastActive && typeof lastActive.focus === 'function') lastActive.focus();
+  }
+  document.querySelectorAll('.page main img').forEach(img => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    if (!img.getAttribute('aria-label')) {
+      img.setAttribute('aria-label', img.alt ? `Open image: ${img.alt}` : 'Open image');
+    }
+    img.addEventListener('click', () => open(img.currentSrc || img.src, img.alt));
+    img.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(img.currentSrc || img.src, img.alt);
+      }
+    });
+  });
+  lb.addEventListener('click', e => { if (e.target === lb) close(); });
+  closeBtn.addEventListener('click', close);
+  document.addEventListener('keydown', e => {
+    if (lb.hidden) return;
+    if (e.key === 'Escape') {
+      close();
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Only one focusable element inside the lightbox (the close button),
+      // so the trap collapses to "keep focus on close".
+      e.preventDefault();
+      closeBtn.focus();
+    }
+  });
+})();
+</script>
+
+
+</body>
+</html>

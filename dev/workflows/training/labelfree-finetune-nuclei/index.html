@@ -1,0 +1,2907 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="author" content="BFS2 Development Team" /><link rel="canonical" href="https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-finetune-nuclei/" />
+      <link rel="shortcut icon" href="../../../img/favicon.ico" />
+    <title>Label-free fine-tune — nuclei (ANM) - BFS2 Documentation</title>
+    <link rel="stylesheet" href="../../../css/theme.css" />
+    <link rel="stylesheet" href="../../../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+        <link href="../../../stylesheets/extra.css" rel="stylesheet" />
+        <link href="../../../css/version-select.css" rel="stylesheet" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Label-free fine-tune \u2014 nuclei (ANM)";
+        var mkdocs_page_input_path = "workflows/training/labelfree-finetune-nuclei.md";
+        var mkdocs_page_url = "/biofile-segmentation/dev/workflows/training/labelfree-finetune-nuclei/";
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../../../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/yaml.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/python.min.js"></script>
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/languages/bash.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href="../../.." class="icon icon-home"> BFS2 Documentation
+        </a>
+        <div class="version">
+          {'provider': 'mike', 'default': 'latest'}
+        </div><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../../../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../..">Home</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#quick-links">Quick Links</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#what-bfs2-does">What BFS2 Does</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#pipeline-overview">Pipeline Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#recommended-workflow">Recommended Workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#cli-mode-distinction">CLI Mode Distinction</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#documentation-map">Documentation Map</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../..#user-guide">User Guide</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../..#developer-guide">Developer Guide</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#support">Support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../..#version">Version</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Getting Started</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../installation/">Installation</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#minimum-requirements">Minimum Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#recommended-requirements">Recommended Requirements</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#gpu-requirements-optional-but-recommended">GPU Requirements (Optional but Recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#windows-build-tools-manual-conda-installs-only-python-313-314">Windows Build Tools (manual / conda installs only, Python 3.13 / 3.14)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#installation-overview">Installation Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#standalone-installer-recommended">Standalone Installer (Recommended)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#install-scripts-alternative">Install Scripts (Alternative)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#windows">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#linuxwsl">Linux/WSL</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#verify-installation">Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#run-tests-optional">Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#alternative-conda-installation">Alternative: Conda Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#step-1-install-condamamba">Step 1: Install Conda/Mamba</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#step-2-clone-repository">Step 2: Clone Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#step-3-create-environments">Step 3: Create Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#step-4-verify-installation">Step 4: Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#step-5-run-tests-optional">Step 5: Run Tests (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#detailed-installation">Detailed Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#method-1-using-environment-files-recommended">Method 1: Using Environment Files (Recommended)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#method-2-manual-installation">Method 2: Manual Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#development-installation">Development Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#platform-specific-instructions">Platform-Specific Instructions</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#windows_1">Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#macos">macOS</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#linux-ubuntudebian">Linux (Ubuntu/Debian)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#verification-and-testing">Verification and Testing</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#basic-verification">Basic Verification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#run-test-suite">Run Test Suite</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#test-gpu-setup">Test GPU Setup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#test-dual-environment-setup">Test Dual Environment Setup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#cellpose-version-conflicts">Cellpose Version Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../installation/#out-of-memory-errors">Out of Memory Errors</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#updating-bfs2">Updating BFS2</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#uninstalling">Uninstalling</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../installation/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../quickstart/">Quick Start</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#5-minute-quickstart">5-Minute Quickstart</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#1-launch-the-gui">1. Launch the GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#2-configure-and-save-parameters">2. Configure and save parameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#3-create-or-save-a-file-list-csv">3. Create or save a file-list CSV</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#4-run-the-saved-configuration-headlessly">4. Run the saved configuration headlessly</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#5-view-results">5. View results</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#cli-modes-use-the-right-one">CLI Modes: Use the Right One</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#direct-standalone-examples">Direct Standalone Examples</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#python-api-example">Python API Example</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#remote-file-support">Remote File Support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#gpu-check">GPU Check</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#tips">Tips</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#bfs-not-found">bfs not found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#settings-do-not-match-the-gui">Settings do not match the GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#file-list-not-picked-up">File list not picked up</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../quickstart/#out-of-memory">Out of memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../quickstart/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#installation-issues">Installation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#conda-environment-creation-fails">Conda Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#dependency-conflicts">Dependency Conflicts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#pip-installation-fails">pip Installation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#microsoft-visual-c-140-or-greater-is-required-windows-python-313-314">"Microsoft Visual C++ 14.0 or greater is required" (Windows, Python 3.13 / 3.14)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#environment-issues">Environment Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#wrong-environment-activated">Wrong Environment Activated</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#environment-not-found">Environment Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#switching-between-environments">Switching Between Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#import-errors">Import Errors</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#importerror-cannot-import-name-cellposemodel">ImportError: cannot import name 'CellposeModel'</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#gpu-issues">GPU Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#cuda-version-mismatch">CUDA Version Mismatch</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#cupy-installation-issues">CuPy Installation Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#out-of-gpu-memory">Out of GPU Memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#file-io-issues">File I/O Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#file-not-found">File Not Found</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#cannot-read-nd2czi-files">Cannot Read ND2/CZI Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#permission-denied">Permission Denied</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#large-file-handling">Large File Handling</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#segmentation-issues">Segmentation Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#poor-segmentation-quality">Poor Segmentation Quality</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#segmentation-crashes">Segmentation Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#cellpose-model-not-found">Cellpose Model Not Found</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#memory-issues">Memory Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#system-runs-out-of-ram">System Runs Out of RAM</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#memory-leak">Memory Leak</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#performance-issues">Performance Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#slow-processing">Slow Processing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#slow-startup">Slow Startup</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#gui-issues">GUI Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#streamlit-wont-start">Streamlit Won't Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#streamlit-shows-wrong-data">Streamlit Shows Wrong Data</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#gui-freezes">GUI Freezes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#napari-crashes">Napari Crashes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#testing-issues">Testing Issues</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#tests-fail-to-run">Tests Fail to Run</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#tests-fail-with-import-errors">Tests Fail with Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../troubleshooting/#tests-take-too-long">Tests Take Too Long</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../troubleshooting/#system-information-collection">System Information Collection</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Workflows</span></p>
+              <ul class="current">
+                  <li class="toctree-l1"><a class="reference internal" href="../../">Overview</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../#which-workflow-do-i-need">Which workflow do I need?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../#glossary">Glossary</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../#prerequisites-for-every-workflow">Prerequisites for every workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../#optional-try-it-with-a-sample-dataset">Optional: try it with a sample dataset</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../#next-steps">Next steps</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../gui-to-batch/">GUI to Headless Batch</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#when-to-use-this">When to use this</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#inputs-at-a-glance">Inputs at a glance</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#walkthrough">Walkthrough</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#outputs">Outputs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#verify-it-worked">Verify it worked</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#try-it-with-sample-data">Try it with sample data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../gui-to-batch/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../single-file-pipeline/">Single-File Pipeline</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#when-to-use-this">When to use this</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#inputs-at-a-glance">Inputs at a glance</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#walkthrough">Walkthrough</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#outputs">Outputs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#verify-it-worked">Verify it worked</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#try-it-with-sample-data">Try it with sample data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../single-file-pipeline/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../individual-stages-resume/">Individual Stages and Resume</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#when-to-use-this">When to use this</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#the-stage-chain">The stage chain</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#inputs-at-a-glance">Inputs at a glance</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#walkthrough">Walkthrough</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#resume-after-a-failure">Resume after a failure</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#outputs">Outputs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#verify-each-stage">Verify each stage</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#try-it-with-sample-data">Try it with sample data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../individual-stages-resume/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../direct-cli/">Direct CLI (no CSV)</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#when-to-use-this">When to use this</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#inputs-at-a-glance">Inputs at a glance</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#discover-the-parameter-surface">Discover the parameter surface</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#walkthrough">Walkthrough</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#use-it-from-a-script-or-ci">Use it from a script or CI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#outputs">Outputs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#verify-it-worked">Verify it worked</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#try-it-with-sample-data">Try it with sample data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../direct-cli/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../python-api-and-service/">Python API and FastAPI Service</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#when-to-use-this">When to use this</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#section-a-python-api">Section A — Python API</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#entry-points-defined-in-bfs2apipy">Entry points (defined in bfs2/api.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#single-stage-example-segmentation">Single-stage example: segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#full-pipeline-example">Full-pipeline example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#loading-parameters-from-a-saved-csv">Loading parameters from a saved CSV</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#section-b-fastapi-service">Section B — FastAPI Service</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#endpoints">Endpoints</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#launch-the-service">Launch the service</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#health-check">Health check</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#submit-a-segmentation-job">Submit a segmentation job</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#poll-job-status">Poll job status</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#submit-a-full-pipeline-job">Submit a full pipeline job</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#query-features-for-a-run">Query features for a run</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../python-api-and-service/#cancel-a-job">Cancel a job</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#outputs">Outputs</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#verify-it-worked">Verify it worked</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#try-it-with-sample-data">Try it with sample data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../python-api-and-service/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../analytics/">Analytics (Cross-Run Training)</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#concept">Concept</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#catalog-location">Catalog location</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#auto-registration">Auto-registration</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#cli">CLI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#streamlit-classification-page">Streamlit Classification Page</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#union-modes-schema-reconciliation">Union modes (schema reconciliation)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#rest-api">REST API</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#python-api">Python API</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../analytics/#troubleshooting">Troubleshooting</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" >Training Recipes</a>
+    <ul class="current">
+                <li class="toctree-l2"><a class="reference internal" href="../">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../#recipes-at-a-glance">Recipes at a glance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../#how-to-use-a-recipe">How to use a recipe</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../#contributing-a-new-recipe">Contributing a new recipe</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../40x-spinning-disk-seg-track/">40x spinning-disk seg+track</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../40x-spinning-disk-seg-track/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../mitotic-classification/">Mitotic classification</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../mitotic-classification/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/">Zeiss 20x label-free epithelium</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../zeiss-20x-labelfree-epithelium/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2 current"><a class="reference internal current" href="#">Label-free fine-tune — nuclei (ANM)</a>
+    <ul class="current">
+    <li class="toctree-l3"><a class="reference internal" href="#the-one-mental-model-to-hold-this-is-virtual-staining-not-segmentation">The one mental model to hold: this is virtual staining, not segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#data-requirements-what-we-learned-actually-works">Data requirements (what we learned actually works)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#project-layout-the-trainer-autodiscovers">Project layout the trainer autodiscovers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#quick-start-the-recommended-recipe">Quick start — the recommended recipe</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#choosing-the-loss-function-read-this-before-anything-fancy">Choosing the loss function (read this before anything fancy)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#train-it-raw-vs-preprocessed">Train it — raw vs preprocessed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#training-stability-avoiding-divergence">Training stability &amp; avoiding divergence</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining: the out_max_percentile lever</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#outputs">Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#eval-and-model-selection">Eval and model selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#adapting-this-to-your-own-microscope-dataset">Adapting this to your own microscope dataset</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#deploy">Deploy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#lessons-learned-one-paragraph-summary">Lessons learned (one-paragraph summary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../labelfree-finetune-cell/">Label-free fine-tune — cell (ACM v2)</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#the-one-mental-model-this-is-virtual-staining-not-segmentation">The one mental model: this is virtual staining, not segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#data-requirements-transfers-from-the-nuclei-experiments">Data requirements (transfers from the nuclei experiments)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#project-layout-the-trainer-autodiscovers">Project layout the trainer autodiscovers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#quick-start-the-recommended-recipe">Quick start — the recommended recipe</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#choosing-the-loss-function-same-rules-as-nuclei">Choosing the loss function (same rules as nuclei)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#train-it-raw-vs-preprocessed">Train it — raw vs preprocessed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#training-stability-avoiding-divergence">Training stability &amp; avoiding divergence</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining: the out_max_percentile lever</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#cell-specific-dependency-note">Cell-specific dependency note</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#outputs">Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#eval-and-model-selection">Eval and model selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#adapting-this-to-your-own-microscope-dataset">Adapting this to your own microscope dataset</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#deploy">Deploy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../labelfree-finetune-cell/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../lls-seg-track/">Lattice light sheet seg+track</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../lls-seg-track/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../fixed-cell-immunostain/">Fixed-cell immunostain</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../fixed-cell-immunostain/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../seg-cell-sorting-plugin/">Cell sorting plugin</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../seg-cell-sorting-plugin/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/">3D spheroid thickness pipeline</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#gui-walkthrough">GUI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#cli-alternative">CLI alternative</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../3d-spheroid-thickness-pipeline/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../tune-grid-search/">Pipeline tuning (grid search)</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#what-this-recipe-gives-you">What this recipe gives you</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#when-to-use-it">When to use it</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#sample-expectations">Sample expectations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#starter-configuration">Starter configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#cli-walkthrough">CLI walkthrough</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#verification-checklist">Verification checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#common-pitfalls">Common pitfalls</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../tune-grid-search/#next-steps">Next steps</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">User Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../BFS2_Parameter_Guide/">Parameter Guide</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#io-input-selection">I/O &amp; Input Selection</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#preprocessing">Preprocessing</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#denoising-cellpose-3">Denoising (Cellpose 3)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#segmentation-cellpose-4">Segmentation (Cellpose 4)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#tracking">Tracking</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#feature-extraction">Feature Extraction</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#analytics">Analytics</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#visualization">Visualization</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#classification">Classification</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#debug">Debug</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#general">General</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#load_data">Load_Data</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#metadata">Metadata</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#pipeline">Pipeline</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#plugins">Plugins</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#postprocess">Postprocess</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../BFS2_Parameter_Guide/#state">State</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../pipeline-tuning/">Pipeline Tuning (bfs tune)</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../pipeline-tuning/#bfs-tune-grid">bfs tune grid</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../pipeline-tuning/#how-it-works">How it works</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../pipeline-tuning/#notes">Notes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../pipeline-tuning/#example-segmentation-min-size">Example (segmentation min-size)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../pipeline-tuning/#bfs-tune-analyze">bfs tune analyze</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../pipeline-tuning/#guided-workflow-the-tune-pipeline-and-run-pipeline-skills">Guided workflow — the /tune-pipeline and /run-pipeline skills</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../pipeline-tuning/#watching-live-in-the-gui">Watching live in the GUI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../pipeline-tuning/#worked-example-emt-timelapse-from-public-s3">Worked example — EMT timelapse from public S3</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../nellie_structure_tuning/">Nellie Structure Tuning</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#mental-model">Mental Model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#before-tuning-parameters">Before Tuning Parameters</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#recommended-tuning-workflow">Recommended Tuning Workflow</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#quality-tuning">Quality Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#frangi-filter">Frangi Filter</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#labelling">Labelling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#networking-branch-labels">Networking / Branch Labels</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#performance-tuning">Performance Tuning</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#seg_nellie_device">seg_nellie_device</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#seg_nellie_low_memory">seg_nellie_low_memory</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#seg_nellie_max_chunk_voxels">seg_nellie_max_chunk_voxels</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#seg_nellie_filter_max_threshold_samples">seg_nellie_filter_max_threshold_samples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#seg_nellie_label_flush_interval">seg_nellie_label_flush_interval</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#symptom-first-parameters-to-try">Symptom -&gt; First Parameters To Try</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#too-many-tiny-false-positives">Too many tiny false positives</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#missing-fine-real-structures">Missing fine real structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#thick-structures-are-weak-or-broken">Thick structures are weak or broken</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#border-artifacts-at-crop-edges">Border artifacts at crop edges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#branch-labels-are-messy-but-organelle-masks-look-good">Branch labels are messy but organelle masks look good</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#memory-or-runtime-problems">Memory or runtime problems</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#practical-starting-points">Practical Starting Points</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#small-puncta-like-structures">Small puncta-like structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#tubular-reticular-structures">Tubular / reticular structures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../nellie_structure_tuning/#noisy-brightfield-like-input">Noisy brightfield-like input</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../nellie_structure_tuning/#notes">Notes</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../cli/">CLI Usage</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#entry-points">Entry points</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#execution-styles">Execution styles</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#parameter-rule-every-csv-key-is-callable-from-direct-cli">Parameter rule: every CSV key is callable from direct CLI</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#custom-cellpose-models-from-cli">Custom Cellpose models from CLI</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#supported-model-folder-layouts">Supported model folder layouts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#safest-direct-cli-pattern-pass-the-resolved-weights-file">Safest direct CLI pattern: pass the resolved weights file</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#record-the-discovery-context-too">Record the discovery context too</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#fine-tuning-custom-models-with-bfs-train">Fine-tuning custom models with bfs train</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#full-single-file-pipeline-from-cli-args">Full single-file pipeline from CLI args</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#stage-specific-direct-command-examples">Stage-specific direct command examples</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#1-io-load-data-project-setup-keys">1. IO / load-data / project setup keys</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#2-preprocessing">2. Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#3-segmentation-nuclei-only">3. Segmentation: nuclei-only</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#4-segmentation-nuclei-cell">4. Segmentation: nuclei + cell</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#5-segmentation-nellie-structure-segmentation">5. Segmentation: Nellie structure segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#6-feature-extraction">6. Feature extraction</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#7-classification">7. Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#8-tracking">8. Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#9-postprocessing-ome-zarr-manifests">9. Postprocessing / OME-Zarr / manifests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#10-plugins">10. Plugins</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#csv-backed-single-filestage-mode">CSV-backed single-file/stage mode</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#precedence-rules-in-csv-backed-mode">Precedence rules in CSV-backed mode</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#processing_parameterscsv">processing_parameters.csv</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#datasetfile-list-csv">Dataset/file-list CSV</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#batch-options">Batch options</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#docker-and-beaker-usage">Docker and Beaker usage</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#output-expectations">Output expectations</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#analytics-cross-run-feature-catalog">Analytics (cross-run feature catalog)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cli/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#i-do-not-know-the-parameter-name">I do not know the parameter name</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#direct-cli-is-not-applying-a-parameter">Direct CLI is not applying a parameter</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#my-custom-cellpose-model-is-not-being-used">My custom Cellpose model is not being used</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#i-want-to-reproduce-exactly-what-i-tuned-in-the-gui">I want to reproduce exactly what I tuned in the GUI</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#relative-output-paths-fail-or-resolve-somewhere-unexpected">Relative output paths fail or resolve somewhere unexpected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#my-file-list-is-ignored">My file list is ignored</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../cli/#which-command-should-i-use">Which command should I use?</a>
+    </li>
+        </ul>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../cellpose-finetuning/">Fine-Tuning Cellpose Models</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#step-1-prepare-your-dataset">Step 1 — Prepare your dataset</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#step-2-a-minimal-training-run">Step 2 — A minimal training run</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#step-3-cut-training-time-with-smart-slice-selection">Step 3 — Cut training time with smart slice selection</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#step-4-cell-cytoplasm-models">Step 4 — Cell (cytoplasm) models</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#step-5-evaluate-the-model">Step 5 — Evaluate the model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#step-6-how-many-masks-do-i-actually-need">Step 6 — How many masks do I actually need?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#step-7-use-your-fine-tuned-model">Step 7 — Use your fine-tuned model</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#output-reference">Output reference</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#tips-and-pitfalls">Tips and pitfalls</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../cellpose-finetuning/#see-also">See also</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../data-viewer/">Data Viewer</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../data-viewer/#requirements">Requirements</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../data-viewer/#opening-the-data-viewer">Opening the Data Viewer</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../data-viewer/#using-the-dashboard">Using the dashboard</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../data-viewer/#exports">Exports</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../data-viewer/#how-it-works-architecture">How it works (architecture)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../data-viewer/#api-reference">API reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2analyticstrack_data-duckdb-merge-queries">bfs2.analytics.track_data — DuckDB merge + queries</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2analyticstrack_plots-pure-plotly-builders">bfs2.analytics.track_plots — pure Plotly builders</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2visualizationipc-dashboard-napari-channel">bfs2.visualization.ipc — dashboard ↔ napari channel</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2visualizationnapari_launch-reusable-launcher">bfs2.visualization.napari_launch — reusable launcher</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2visualizationwidgets">bfs2.visualization.widgets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2visualizationtrack_movie-pertrack-mp4">bfs2.visualization.track_movie — per‑track MP4</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2uidashboardapp-dash-layout-callbacks">bfs2.ui.dashboard.app — Dash layout + callbacks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2uidashboardlaunch-subprocess-entry-point">bfs2.ui.dashboard.launch — subprocess entry point</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../data-viewer/#bfs2uistreamlit_apppagesdata_viewer_panel-streamlit-launcher">bfs2.ui.streamlit_app.pages.data_viewer_panel — Streamlit launcher</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../data-viewer/#troubleshooting">Troubleshooting</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../PLUGINS/">Plugin System</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#writing-a-plugin">Writing a Plugin</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#minimal-example">Minimal Example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#naming-convention">Naming Convention</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#plugin-template-api">Plugin Template API</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#bfs2plugin-base-class">BFS2Plugin (Base Class)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#pluginwidget-parameter-definition">PluginWidget (Parameter Definition)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#pluginresult-return-value">PluginResult (Return Value)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#run-method-signature">run() Method Signature</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#validate_inputs-optional">validate_inputs() (Optional)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#parameter-csv-persistence">Parameter CSV Persistence</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#csv-format">CSV Format</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#reading-plugin-params-in-cliheadless-mode">Reading Plugin Params in CLI/Headless Mode</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#included-example-plugins">Included Example Plugins</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#1-threshold-filter-plugin_threshold_filterpy">1. Threshold Filter (plugin_threshold_filter.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#2-mask-overlay-export-plugin_mask_overlay_exportpy">2. Mask Overlay Export (plugin_mask_overlay_export.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#3-cell-sorting-kinetics-plugin_cell_sorting_kineticspy">3. Cell Sorting Kinetics (plugin_cell_sorting_kinetics.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#4-spheroid-fluidization-metrics-plugin_spheroid_fluidizationpy">4. Spheroid Fluidization Metrics (plugin_spheroid_fluidization.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#5-spheroid-thickness-metrics-plugin_spheroid_thicknesspy">5. Spheroid Thickness Metrics (plugin_spheroid_thickness.py)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#plugin-discovery-and-validation">Plugin Discovery and Validation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#how-discovery-works">How Discovery Works</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#validation-checks">Validation Checks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#debugging-plugin-issues">Debugging Plugin Issues</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#output-directory-convention">Output Directory Convention</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#error-handling">Error Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#using-pipeline-outputs">Using Pipeline Outputs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#dependencies">Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../PLUGINS/#helper-modules">Helper Modules</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PLUGINS/#architecture-overview">Architecture Overview</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" >Plugins</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../../../plugins/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/#bundled-plugins">Bundled plugins</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/#column-references">Column references</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/#writing-your-own-plugin">Writing your own plugin</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/">Spheroid Fluidization Metrics</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#how-to-use">How to use</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#kinematics">Kinematics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#glassy-dynamics">Glassy dynamics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#velocity-field-collective-motion">Velocity field &amp; collective motion</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#rearrangement">Rearrangement</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#vertex-shape-physics">Vertex / shape physics</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#structural-packing">Structural / packing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#pipeline-metadata">Pipeline metadata</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#output-files">Output files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#worked-example-headless">Worked example (headless)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#references">References</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_fluidization_metrics/#v31-additions-sphere-geometry-drift-modes-geodesic-metrics">v3.1 additions: sphere geometry, drift modes, geodesic metrics</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/">Spheroid Thickness Metrics</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#notation">Notation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#identification-context">Identification &amp; Context</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#core-geometry-volumes">Core Geometry — Volumes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#core-geometry-equivalent-sphere-diameters">Core Geometry — Equivalent-Sphere Diameters</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#radial-geometry-measured-diameter-ratio">Radial Geometry — Measured Diameter Ratio</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#principal-axis-diameters-ellipsoid-approximation">Principal-Axis Diameters (Ellipsoid Approximation)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#surface-normal-thickness-primary">Surface-Normal Thickness (Primary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#centroid-ray-radial-thickness-secondary">Centroid-Ray (Radial) Thickness (Secondary)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#top-bottom-asymmetry">Top / Bottom Asymmetry</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#cell-based-predictions-optional">Cell-Based Predictions (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#per-cell-multilayering-classification-optional">Per-Cell Multilayering Classification (Optional)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../plugins/spheroid_thickness_metrics/#notes">Notes</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Developer Guide</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" >Testing</a>
+    <ul>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/">Overview</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/#quick-start">Quick Start</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/#test-infrastructure-overview">Test Infrastructure Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/#documentation-structure">Documentation Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/#quick-reference">Quick Reference</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/#status-badges">Status Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/#need-help">Need Help?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/#contributing_1">Contributing</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/running-tests/">Running Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#basic-commands">Basic Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#parallel-execution">Parallel Execution</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#output-control">Output Control</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#failure-handling">Failure Handling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#timeout-configuration">Timeout Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#selection-and-filtering">Selection and Filtering</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#practical-examples">Practical Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#environment-variables">Environment Variables</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#configuration-files">Configuration Files</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#tips-and-tricks">Tips and Tricks</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#common-command-combinations">Common Command Combinations</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/running-tests/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/test-types/">Test Types</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#test-markers">Test Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#unit-tests">Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#integration-tests">Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#gui-tests">GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#slow-tests">Slow Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#special-markers">Special Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#combining-markers">Combining Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#test-selection-examples">Test Selection Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#summary">Summary</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-types/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/coverage-reports/">Coverage Reports</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#what-is-coverage">What is Coverage?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#coverage-targets">Coverage Targets</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#generating-coverage-reports">Generating Coverage Reports</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#html-coverage-report">HTML Coverage Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#codecov-dashboard">Codecov Dashboard</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#branch-coverage">Branch Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#analyzing-coverage-gaps">Analyzing Coverage Gaps</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#coverage-configuration">Coverage Configuration</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/coverage-reports/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/gui-testing/">GUI Testing</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/gui-testing/#why-hybrid-testing">Why Hybrid Testing?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/gui-testing/#streamlit-apptest">Streamlit AppTest</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/gui-testing/#selenium-webdriver">Selenium WebDriver</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/gui-testing/#hybrid-testing-strategy">Hybrid Testing Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/gui-testing/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/gui-testing/#troubleshooting">Troubleshooting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/gui-testing/#next-steps">Next Steps</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/writing-tests/">Writing Tests</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#getting-started">Getting Started</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#naming-conventions">Naming Conventions</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#writing-unit-tests">Writing Unit Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#writing-integration-tests">Writing Integration Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#writing-gui-tests">Writing GUI Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#assertions-and-validation">Assertions and Validation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#mocking-and-patching">Mocking and Patching</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#code-review-checklist">Code Review Checklist</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/writing-tests/#getting-help">Getting Help</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/test-fixtures/">Test Fixtures</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#what-are-fixtures">What are Fixtures?</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#available-fixtures">Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#fixture-scopes">Fixture Scopes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#creating-custom-fixtures">Creating Custom Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#fixture-composition">Fixture Composition</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#parametrized-fixtures">Parametrized Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#fixture-cleanup">Fixture Cleanup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#fixture-best-practices">Fixture Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#finding-available-fixtures">Finding Available Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#examples">Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/test-fixtures/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/ci-cd/">CI/CD Integration</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#test-matrix">Test Matrix</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#ci-jobs">CI Jobs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#local-ci-simulation">Local CI Simulation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#pull-request-workflow">Pull Request Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#ci-configuration-details">CI Configuration Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#troubleshooting-ci-failures">Troubleshooting CI Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#advanced-ci-workflows">Advanced CI Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#ci-badges">CI Badges</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#self-hosted-runners">Self-Hosted Runners</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#best-practices">Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#monitoring-ci-performance">Monitoring CI Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/ci-cd/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/performance/">Performance</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#overview">Overview</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#test-execution-times">Test Execution Times</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#measuring-performance">Measuring Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#performance-markers">Performance Markers</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#memory-profiling">Memory Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#profiling">Profiling</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#parallel-execution-performance">Parallel Execution Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#gpu-performance">GPU Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#regression-testing">Regression Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#optimization-strategies">Optimization Strategies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#performance-testing-best-practices">Performance Testing Best Practices</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#performance-regression-detection">Performance Regression Detection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#resource-monitoring">Resource Monitoring</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/performance/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/troubleshooting/">Troubleshooting</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#test-discovery-issues">Test Discovery Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#test-execution-failures">Test Execution Failures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#fixture-issues">Fixture Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#marker-issues">Marker Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#import-and-module-issues">Import and Module Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#parallel-execution-issues">Parallel Execution Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#coverage-issues">Coverage Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#gui-testing-issues">GUI Testing Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#performance-issues">Performance Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#debugging-tips">Debugging Tips</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#getting-help">Getting Help</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/troubleshooting/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+                <li class="toctree-l2"><a class="reference internal" href="../../../testing/examples/">Examples</a>
+    <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#unit-test-examples">Unit Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#integration-test-examples">Integration Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#gui-test-examples">GUI Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#gpu-test-examples">GPU Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#parametrized-test-examples">Parametrized Test Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#fixture-usage-examples">Fixture Usage Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#mock-and-patch-examples">Mock and Patch Examples</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#complete-test-module-example">Complete Test Module Example</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../testing/examples/#see-also">See Also</a>
+    </li>
+    </ul>
+                </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../environment-setup/">Environment Setup</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#why-two-environments">Why Two Environments?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#quick-setup">Quick Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#installation">Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#detailed-setup">Detailed Setup</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#step-1-install-conda">Step 1: Install Conda</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#step-2-create-cellpose-3-environment">Step 2: Create Cellpose 3 Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#step-3-create-main-bfs2-environment">Step 3: Create Main BFS2 Environment</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#environment-management">Environment Management</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#activating-environments">Activating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#switching-environments">Switching Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#listing-environments">Listing Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#updating-environments">Updating Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#removing-environments">Removing Environments</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#verification">Verification</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#complete-verification-script">Complete Verification Script</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#environment-creation-fails">Environment Creation Fails</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#wrong-cellpose-version">Wrong Cellpose Version</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#import-errors">Import Errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#gpu-not-detected">GPU Not Detected</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#advanced-configuration">Advanced Configuration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#custom-environment-location">Custom Environment Location</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#minimal-installation-core-only">Minimal Installation (Core Only)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#adding-development-tools">Adding Development Tools</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#environment-file-reference">Environment File Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#installenvironmentsenvironment-cp3yml">install/environments/environment-cp3.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#installenvironmentsenvironment-bfs2yml">install/environments/environment-bfs2.yml</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#installenvironmentsenvironment-bfs2-gpuyml">install/environments/environment-bfs2-gpu.yml</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#best-practices">Best Practices</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#do">DO:</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../environment-setup/#dont">DON'T:</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#quick-reference-card">Quick Reference Card</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#next-steps">Next Steps</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../environment-setup/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../contributing/">Contributing</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#table-of-contents">Table of Contents</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#code-of-conduct">Code of Conduct</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#getting-started">Getting Started</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#1-fork-the-repository">1. Fork the Repository</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#2-set-up-development-environments">2. Set Up Development Environments</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#3-install-development-dependencies">3. Install Development Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#4-verify-installation">4. Verify Installation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#development-workflow">Development Workflow</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#branch-strategy">Branch Strategy</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#commit-messages">Commit Messages</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#testing-guidelines">Testing Guidelines</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#running-tests">Running Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#writing-tests">Writing Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#test-coverage">Test Coverage</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#code-style">Code Style</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#python-style">Python Style</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#style-guidelines">Style Guidelines</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#import-organization">Import Organization</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#submitting-changes">Submitting Changes</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#pull-request-process">Pull Request Process</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#pull-request-template">Pull Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#reporting-bugs">Reporting Bugs</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#before-submitting">Before Submitting</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#bug-report-template">Bug Report Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#requesting-features">Requesting Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#feature-request-template">Feature Request Template</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#documentation">Documentation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#updating-documentation">Updating Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../contributing/#building-documentation-locally">Building Documentation Locally</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#questions">Questions?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../contributing/#license">License</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../allencell-mirror/">AllenCell Mirror</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../allencell-mirror/#which-repo-to-use">Which repo to use</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../allencell-mirror/#how-the-mirror-is-kept-in-sync">How the mirror is kept in sync</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../allencell-mirror/#files-that-never-cross-the-mirror">Files that never cross the mirror</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../allencell-mirror/#url-rewriting">URL rewriting</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../allencell-mirror/#contributing-from-the-allencell-side">Contributing from the AllenCell side</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../allencell-mirror/#operational-notes">Operational notes</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../DEPLOY/">Deployment</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#prerequisites">Prerequisites</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#quick-install-interactive">Quick Install (Interactive)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#windows-powershell">Windows (PowerShell)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#windows-cmd">Windows (CMD)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#linux-wsl">Linux / WSL</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#interactive-dialogs">Interactive Dialogs</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#python-version-selection">Python Version Selection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#gpu-configuration">GPU Configuration</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#python-version-options">Python Version Options</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#free-threading-python-314t">Free-Threading Python (3.14t)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#non-interactive-installation">Non-Interactive Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#windows-powershell_1">Windows (PowerShell)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#windows-cmd_1">Windows (CMD)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#linux-wsl_1">Linux / WSL</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#installation-options-reference">Installation Options Reference</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#post-installation">Post-Installation</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#activate-environment">Activate Environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#verify-installation">Verify Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#run-bfs2">Run BFS2</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#uv-not-found-after-installation">uv not found after installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#python-version-not-available">Python version not available</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#cudagpu-not-detected">CUDA/GPU not detected</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#import-errors">Import errors</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#permission-errors-on-windows">Permission errors on Windows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../DEPLOY/#free-threading-compatibility-issues">Free-threading compatibility issues</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#manual-installation-without-scripts">Manual Installation (without scripts)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#networkoffline-installation">Network/Offline Installation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../DEPLOY/#cicd-integration">CI/CD Integration</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../TESTING/">Testing Reference</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#quick-start-30-seconds">Quick Start (30 seconds)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#test-infrastructure-overview">Test Infrastructure Overview</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#test-categories">Test Categories</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#test-structure">Test Structure</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#running-tests">Running Tests</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#basic-commands">Basic Commands</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#filter-by-test-type-markers">Filter by Test Type (Markers)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#coverage-options">Coverage Options</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#advanced-options">Advanced Options</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#understanding-coverage-reports">Understanding Coverage Reports</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#terminal-output">Terminal Output</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#html-report">HTML Report</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#coverage-thresholds">Coverage Thresholds</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#gui-testing-hybrid-approach">GUI Testing (Hybrid Approach)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#1-streamlit-apptest-widget-logic">1. Streamlit AppTest (Widget Logic)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#2-selenium-full-browser-automation">2. Selenium (Full Browser Automation)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#when-to-use-each">When to Use Each</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#performance-benchmarks">Performance Benchmarks</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#by-category">By Category</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#parallel-speedup">Parallel Speedup</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#cicd-performance">CI/CD Performance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#cicd-integration">CI/CD Integration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#github-actions-workflow">GitHub Actions Workflow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#jobs-breakdown">Jobs Breakdown</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#triggering-workflows">Triggering Workflows</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#viewing-results">Viewing Results</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#status-badges">Status Badges</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#writing-tests">Writing Tests</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#test-structure-aaa-pattern">Test Structure (AAA Pattern)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#using-fixtures">Using Fixtures</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#parametrized-tests">Parametrized Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#mocking-external-dependencies">Mocking External Dependencies</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#gpu-tests">GPU Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#best-practices">Best Practices</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#troubleshooting">Troubleshooting</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#common-issues">Common Issues</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#platform-specific-issues">Platform-Specific Issues</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#complete-command-reference">Complete Command Reference</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#installation">Installation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#running-tests_1">Running Tests</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#coverage">Coverage</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#pre-commit">Pre-commit</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#cicd">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#additional-resources">Additional Resources</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#tools-documentation">Tools Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../TESTING/#contributing">Contributing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../TESTING/#summary">Summary</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Reference</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../CHANGELOG/">Changelog</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2230-2026-07-01">2.23.0 (2026-07-01)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#changed">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing">Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2223-2026-06-11">2.22.3 (2026-06-11)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_1">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_1">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2222-2026-06-09">2.22.2 (2026-06-09)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_2">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2221-2026-06-09">2.22.1 (2026-06-09)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_1">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_2">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2220-2026-06-09">2.22.0 (2026-06-09)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_1">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_3">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_2">Documentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2210-2026-06-08">2.21.0 (2026-06-08)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_2">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_4">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#changed_1">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_3">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_3">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2200-2026-06-05">2.20.0 (2026-06-05)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_3">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_5">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_4">Documentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2190-2026-06-02">2.19.0 (2026-06-02)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_4">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_6">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_4">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2180-2026-05-29">2.18.0 (2026-05-29)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_5">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_5">Documentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2170-2026-05-28">2.17.0 (2026-05-28)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_6">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_7">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2162-2026-05-27">2.16.2 (2026-05-27)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_8">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2161-2026-05-27">2.16.1 (2026-05-27)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_9">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2160-2026-05-27">2.16.0 (2026-05-27)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_7">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_10">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_1">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_5">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2151-2026-05-24">2.15.1 (2026-05-24)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_11">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2150-2026-05-23">2.15.0 (2026-05-23)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_8">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_12">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2142-2026-05-22">2.14.2 (2026-05-22)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_13">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2141-2026-05-20">2.14.1 (2026-05-20)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_14">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#changed_2">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_6">Documentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2140-2026-05-19">2.14.0 (2026-05-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_9">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_15">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_2">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_7">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#maintenance">Maintenance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2130-2026-05-15">2.13.0 (2026-05-15)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_10">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_16">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_8">Documentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2120-2026-05-15">2.12.0 (2026-05-15)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_11">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_17">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2110-2026-05-14">2.11.0 (2026-05-14)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_12">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_18">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_3">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_9">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_6">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#2100-2026-05-07">2.10.0 (2026-05-07)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_13">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_19">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#290-2026-05-05">2.9.0 (2026-05-05)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_14">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_20">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#maintenance_1">Maintenance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#286-2026-04-23">2.8.6 (2026-04-23)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#maintenance_2">Maintenance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#285-2026-04-21">2.8.5 (2026-04-21)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_21">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_1">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#284-2026-04-19">2.8.4 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_22">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#283-2026-04-19">2.8.3 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_23">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#282-2026-04-19">2.8.2 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_24">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_2">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#281-2026-04-19">2.8.1 (2026-04-19)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_25">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#280-2026-04-18">2.8.0 (2026-04-18)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_15">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_26">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_10">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_3">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#276-2026-04-17">2.7.6 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_27">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#275-2026-04-17">2.7.5 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_28">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#274-2026-04-17">2.7.4 (2026-04-17)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_29">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#273-2026-04-16">2.7.3 (2026-04-16)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_30">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#272-2026-04-16">2.7.2 (2026-04-16)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_31">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_4">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#271-2026-04-16">2.7.1 (2026-04-16)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_32">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#270-2026-04-15">2.7.0 (2026-04-15)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_16">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_33">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_4">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_11">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_5">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#261-2026-04-12">2.6.1 (2026-04-12)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_34">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#260-2026-04-11">2.6.0 (2026-04-11)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_17">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_35">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#ci">CI</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#250-2026-04-10">2.5.0 (2026-04-10)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_18">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_36">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_5">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_12">Documentation</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#240-2026-04-10">2.4.0 (2026-04-10)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_19">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_37">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#230-2026-04-10">2.3.0 (2026-04-10)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_20">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_38">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_6">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#220-2026-04-09">2.2.0 (2026-04-09)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_21">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_39">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_13">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_7">Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_7">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#215-2026-04-08">2.1.5 (2026-04-08)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_40">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_6">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_8">Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_8">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#214-2026-04-07">2.1.4 (2026-04-07)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_41">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_7">Performance</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#213-2026-04-07">2.1.3 (2026-04-07)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_42">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#212-2026-04-07">2.1.2 (2026-04-07)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_43">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#211-2026-04-07">2.1.1 (2026-04-07)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_44">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_9">Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_9">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#210-2026-04-07">2.1.0 (2026-04-07)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_22">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_45">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_8">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_14">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_10">Testing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#cicd_10">CI/CD</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#unreleased">[Unreleased]</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#breaking-changes">Breaking Changes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_23">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_46">Fixed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#changed_3">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#performance_9">Performance</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#documentation_15">Documentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#testing_11">Testing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#200-2025-12-02">[2.0.0] - 2025-12-02</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#added_24">Added</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#changed_4">Changed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#fixed_47">Fixed</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#200-alpha-2025-01-xx">[2.0.0-alpha] - 2025-01-XX</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#initial-alpha-release">Initial Alpha Release</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#100-legacy">[1.0.0] - Legacy</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#previous-features">Previous Features</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#version-history-summary">Version History Summary</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#migration-guide">Migration Guide</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../CHANGELOG/#from-bfs-v1-to-v2">From BFS v1 to v2</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#contributing">Contributing</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../CHANGELOG/#support">Support</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../PUBLIC_RELEASE_CODE_REVIEW/">Code Review</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PUBLIC_RELEASE_CODE_REVIEW/#findings">Findings</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PUBLIC_RELEASE_CODE_REVIEW/#residual-risks">Residual Risks</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PUBLIC_RELEASE_CODE_REVIEW/#recommended-cleanup-order">Recommended Cleanup Order</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../PUBLIC_RELEASE_CODE_REVIEW/#notes-for-merge-planning">Notes For Merge Planning</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../../STATE_AUDIT/">State Audit</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../STATE_AUDIT/#executive-summary">Executive Summary</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../STATE_AUDIT/#current-architecture">Current Architecture</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#data-flow-current-broken">Data Flow (Current - Broken)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#csv-format">CSV Format</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#state-stores-current-too-many">State Stores (Current - Too Many)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#initialization-flow">Initialization Flow</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#anti-pattern-details">Anti-Pattern Details</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#save-buttons">Save Buttons</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#widget-collectors-widget_collectorspy">Widget Collectors (widget_collectors.py)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#key-functions-in-paramspy">Key Functions in params.py</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#key-functions-in-statepy">Key Functions in state.py</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../STATE_AUDIT/#cli-parity">CLI Parity</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../STATE_AUDIT/#files-to-modify">Files to Modify</a>
+    </li>
+    </ul>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../../about/">About</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#overview">Overview</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#features">Features</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#preprocessing">Preprocessing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#segmentation">Segmentation</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#tracking">Tracking</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#feature-extraction">Feature Extraction</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#classification">Classification</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#postprocessing">Postprocessing</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#supported-formats">Supported Formats</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#system-requirements">System Requirements</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#minimum">Minimum</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#recommended">Recommended</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#version-history">Version History</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#v2130-current">v2.13.0 (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#v22x-v212x-highlights">v2.2.x – v2.12.x highlights</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../../../about/#v200-baseline">v2.0.0 baseline</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#license">License</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#citation">Citation</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#contributors">Contributors</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../../../about/#contact">Contact</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../../..">BFS2 Documentation</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href="../../.." class="icon icon-home" aria-label="Docs"></a></li>
+          <li class="breadcrumb-item">Workflows</li>
+          <li class="breadcrumb-item">Training Recipes</li>
+      <li class="breadcrumb-item active">Label-free fine-tune — nuclei (ANM)</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/AllenCell/biofile-segmentation/edit/main/docs/workflows/training/labelfree-finetune-nuclei.md">Edit on BFS</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="label-free-fine-tune-nuclei-anm">Label-free fine-tune — nuclei (ANM)<a class="headerlink" href="#label-free-fine-tune-nuclei-anm" title="Permanent link">&para;</a></h1>
+<!-- bfs:md-only-banner-start -->
+<blockquote>
+<p>🌐 <strong>Prefer the styled version?</strong> View it rendered: <a href="https://allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html">interactive HTML page</a> · <a href="https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html">training board</a>. Live docs site at <a href="https://allencell.github.io/biofile-segmentation/workflows/training/labelfree-finetune-nuclei/">https://allencell.github.io/biofile-segmentation/workflows/training/labelfree-finetune-nuclei/</a> after the next deploy.</p>
+</blockquote>
+<!-- bfs:md-only-banner-end -->
+
+<p>This recipe fine-tunes the bundled <strong>Allen Nuclei Model (ANM)</strong> label-free predictor on your own data. The trainer pairs the brightfield channel (model input) with the fluorescent nuclear channel (regression target) from an existing BFS project, fine-tunes the DynUNet backbone, and emits a drop-in <code>model.ckpt</code> for the label-free preprocessing path.</p>
+<p>It is written to be <strong>exhaustive</strong>: by the end you should be able to take a microscope you've never trained on before, point the trainer at it, pick the right loss, avoid the training-stability traps we hit, and ship a model whose predicted nuclei are tight enough for <strong>tracking and instance segmentation</strong>. For the cell/membrane equivalent, see <a href="../labelfree-finetune-cell/"><code>labelfree-finetune-cell</code></a>.</p>
+<h2 id="the-one-mental-model-to-hold-this-is-virtual-staining-not-segmentation">The one mental model to hold: this is virtual staining, not segmentation<a class="headerlink" href="#the-one-mental-model-to-hold-this-is-virtual-staining-not-segmentation" title="Permanent link">&para;</a></h2>
+<p>The label-free model is a <strong>3D image-to-image regression</strong> (DynUNet, 1 input channel → 1 output channel). It predicts a <em>fluorescence-like intensity image</em> from brightfield — it does <strong>not</strong> output probabilities or a segmentation. Downstream, <strong>Cellpose segments the predicted fluorescence</strong> to get nuclei instances.</p>
+<p>Two consequences that drive every decision below:</p>
+<ol>
+<li><strong>The default L1/MSE loss optimizes toward the per-voxel conditional median.</strong> Under the ambiguous brightfield→fluorescence mapping, that renders each nucleus edge as a smooth intensity <em>ramp</em> rather than a sharp step. Cellpose follows intensity gradients, so a ramped edge makes its flows overshoot → <strong>masks inflate / boundaries sit outside the true nucleus</strong>. In our experiments, matched-object IoU plateaued around <strong>0.70</strong> (AP@0.5 ≈ 0.42) even with a well-fit model — detection was fine, <em>boundary conformance</em> was the ceiling.</li>
+<li><strong>The float prediction is contrast-stretched to uint16 before Cellpose.</strong> Where the white-point lands controls how much of the nucleus-core intensity gradient survives (see <a href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining</a>).</li>
+</ol>
+<p>So "make the boundaries tighter" is mostly a question of <strong>edge-aware loss</strong> + <strong>the seg-eval contrast stretch</strong>, not network capacity.</p>
+<h2 id="what-this-recipe-gives-you">What this recipe gives you<a class="headerlink" href="#what-this-recipe-gives-you" title="Permanent link">&para;</a></h2>
+<ul>
+<li>A fine-tuned nuclei predictor at <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/model.ckpt</code>.</li>
+<li>The exact training config (<code>config.yaml</code>), regression metrics (<code>eval_metrics.csv</code>), a loss curve, the per-epoch loss table + a frozen copy of the recipe (<code>recipe.md</code>/<code>recipe.txt</code>).</li>
+<li>With <code>--seg-eval</code>, an <strong>instance-level</strong> accuracy report on the held-out volumes (<code>accuracy_vs_iou.csv</code>, depth/CNR) — the numbers that actually predict tracking/segmentation quality.</li>
+<li>A head-to-head <strong>raw vs preprocessed</strong> comparison telling you whether z-attenuation is a training-data or a preprocessing-pipeline property for your scope.</li>
+</ul>
+<h2 id="data-requirements-what-we-learned-actually-works">Data requirements (what we learned actually works)<a class="headerlink" href="#data-requirements-what-we-learned-actually-works" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Practical answer (from our runs)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>How many volumes?</td>
+<td>A valid, baseline-quality model came from <strong>~23 single-timepoint 3D scenes</strong>. Fewer works for a quick test; more (independent scenes/timepoints) mainly helps <strong>recall at depth</strong>, not the boundary ceiling.</td>
+</tr>
+<tr>
+<td>How many epochs?</td>
+<td><strong>~15</strong> for a fine-tune. Test loss bottomed at ~epoch 15 then <strong>overfit</strong> (rose ~20% by epoch 20). Prefer 15 + the epoch snapshots, or <code>--early-stop-patience</code>.</td>
+</tr>
+<tr>
+<td>Crop size?</td>
+<td><code>roi 64×160×160</code> is ample — nuclei are ~50–75 px in XY, so a 160-px tile has plenty of context. Don't shrink it chasing speed.</td>
+</tr>
+<tr>
+<td>Single vs multi timepoint?</td>
+<td>Single timepoint per scene is fine for a first model. Correlated timepoints reduce variance/overfitting but won't fix a systematic edge offset.</td>
+</tr>
+<tr>
+<td>Gold masks needed?</td>
+<td>Only for <code>--seg-eval</code> (instance metrics) and for <code>--oversample-fraction</code> / <code>l1_boundary</code>. The model itself trains from the fluorescence target alone.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="project-layout-the-trainer-autodiscovers">Project layout the trainer autodiscovers<a class="headerlink" href="#project-layout-the-trainer-autodiscovers" title="Permanent link">&para;</a></h2>
+<p>The trainer reads <code>processing_parameters.csv</code> from each <code>--project-dirs</code> entry, then walks the per-scene <code>preprocessed/</code> folders:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>/path/to/project/
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>├── processing_parameters.csv          # nuclei_channel_index, cyto_channel_index, bf_channel_index, voxel_z_um, cellpose model paths
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>├── preprocessed/
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>│   ├── Raw_Crop/                       # --fl-source raw  → cropped-but-otherwise-raw fluorescence
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>│   │   ├── S0/  S0_C0.tif  S0_C1.tif  …
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>│   │   └── S1/  …
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│   └── BROffsetCorrected_AttenuationCorrected_Denoised_Crop/   # --fl-source preprocessed
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│       ├── S0/  …
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>│       └── S1/  …
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>└── segmented/                          # gold masks for --seg-eval / oversample / l1_boundary
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    └── &lt;correction&gt;_3d_flows/&lt;scene&gt;/&lt;stem&gt;_cp_masks.tif
+</code></pre></div>
+<ul>
+<li><strong>Input</strong> channel = <code>bf_channel_index</code> (brightfield/DIC). <strong>Target</strong> channel = <code>nuclei_channel_index</code> (fluorescent nuclei).</li>
+<li><code>--fl-source raw</code> pulls the target from <code>Raw_Crop/</code>; <code>--fl-source preprocessed</code> pulls it from <code>BROffsetCorrected_AttenuationCorrected_Denoised_Crop/</code>. An arbitrary folder name is also accepted.</li>
+<li>Multiple <code>--project-dirs</code> are pooled, then split by <code>--test-split</code> (<code>--seed</code> makes the held-out set deterministic).</li>
+</ul>
+<h2 id="quick-start-the-recommended-recipe">Quick start — the recommended recipe<a class="headerlink" href="#quick-start-the-recommended-recipe" title="Permanent link">&para;</a></h2>
+<p>This is the configuration we converged on (stable, reproduces baseline quality). It writes train + an instance-level seg-eval in one run:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="w">  </span>--model-name<span class="w"> </span>lf_nuclei_prep<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="w">  </span>--loss<span class="w"> </span>l1<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">15</span><span class="w"> </span>--batch-size<span class="w"> </span><span class="m">16</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">  </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">  </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="s2">&quot;&#39;0.9,1.5&#39;&quot;</span><span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-11" name="__codelineno-1-11" href="#__codelineno-1-11"></a><span class="w">  </span>--oversample-fraction<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--predictions-csv<span class="w"> </span>/path/to/classifier_predictions/.../predictions.csv<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-12" name="__codelineno-1-12" href="#__codelineno-1-12"></a><span class="w">  </span>--seg-eval<span class="w"> </span>True<span class="w"> </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.0<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-13" name="__codelineno-1-13" href="#__codelineno-1-13"></a><span class="w">  </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">  </span>--test-split<span class="w"> </span><span class="m">0</span>.1<span class="w"> </span>--seed<span class="w"> </span><span class="m">0</span><span class="w"> </span>--gpu<span class="w"> </span>True<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+</code></pre></div>
+<blockquote>
+<p>⚠️ <strong>Pass <code>--aug-gamma "'0.9,1.5'"</code> with the literal inner quotes.</strong> Python Fire parses a bare <code>0.9,1.5</code> into a tuple, which the parser rejects; the inner single-quotes force it to a string.</p>
+</blockquote>
+<p><code>--oversample-fraction 0.3</code> boosts rare (e.g. mitotic) tiles using <code>--predictions-csv</code>; drop both if you don't have a phenotype classifier — the model still trains, just without the boost.</p>
+<h2 id="choosing-the-loss-function-read-this-before-anything-fancy">Choosing the loss function (read this before anything fancy)<a class="headerlink" href="#choosing-the-loss-function-read-this-before-anything-fancy" title="Permanent link">&para;</a></h2>
+<p><code>--loss</code> is the single most consequential knob, and we learned its trade-offs the hard way. Summary first, then the why:</p>
+<table>
+<thead>
+<tr>
+<th><code>--loss</code></th>
+<th>What it does</th>
+<th>Stability</th>
+<th>When to use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>l1</code></strong> (default)</td>
+<td>MAE; matches the cyto-dl convention</td>
+<td><strong>Rock solid</strong></td>
+<td>Always start here. Reproduces baseline quality.</td>
+</tr>
+<tr>
+<td><code>mse</code></td>
+<td>Mean squared error</td>
+<td>Solid</td>
+<td>Rarely better than L1 for this task.</td>
+</tr>
+<tr>
+<td><strong><code>l1_grad</code></strong></td>
+<td><code>L1 + grad_weight·\|∇pred − ∇target\|</code> (z/y/x finite diffs)</td>
+<td><strong>Stable</strong></td>
+<td>The recommended <strong>edge-aware</strong> option — sharpens edges via gradients with none of the SSIM fragility. Start <code>--grad-weight 0.2</code>, sweep up to ~0.4. Pair with <code>--grad-clip-norm 1.0</code>.</td>
+</tr>
+<tr>
+<td><strong><code>l1_boundary</code></strong></td>
+<td><code>Σ(w·\|pred−target\|)/Σ(w)</code>, <code>w</code> heavy on nucleus rims, derived from the FL <strong>instance masks</strong></td>
+<td><strong>Stable</strong></td>
+<td>Edge-aware via the gold masks (no SSIM). Needs gold masks on disk. <code>--boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0</code>.</td>
+</tr>
+<tr>
+<td><code>l1_msssim</code></td>
+<td><code>L1 + msssim_weight·(1 − SSIM)</code></td>
+<td><strong>Unstable — caution</strong></td>
+<td>Only with a <em>tiny</em> weight (≤0.05), a low LR, and weight warmup. See the warning below.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="what-we-actually-measured-a-cautionary-result-dont-assume-edge-aware-wins">What we actually measured (a cautionary result — don't assume edge-aware wins)<a class="headerlink" href="#what-we-actually-measured-a-cautionary-result-dont-assume-edge-aware-wins" title="Permanent link">&para;</a></h3>
+<p>We ran the full sweep on our test microscope (15-epoch fine-tunes, held-out volumes, identical seg-eval) to try to break the boundary-conformance ceiling. <strong>No edge-aware loss beat plain <code>l1</code> at AP@0.5:</strong></p>
+<table>
+<thead>
+<tr>
+<th>loss / knob</th>
+<th>AP@0.5</th>
+<th>AP@0.7</th>
+<th>Pearson</th>
+<th>SSIM</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong><code>l1</code> @ out_max 99.0 (baseline)</strong></td>
+<td><strong>0.429</strong></td>
+<td>0.162</td>
+<td>0.776</td>
+<td>0.651</td>
+</tr>
+<tr>
+<td><code>l1_grad</code> (0.2)</td>
+<td>0.395</td>
+<td>0.154</td>
+<td>0.778</td>
+<td>0.646</td>
+</tr>
+<tr>
+<td><code>l1_grad</code> (0.4)</td>
+<td>0.415</td>
+<td>0.166</td>
+<td>0.783</td>
+<td>0.652</td>
+</tr>
+<tr>
+<td><code>l1_boundary</code> (α=3)</td>
+<td>0.397</td>
+<td>0.159</td>
+<td>0.778</td>
+<td>0.647</td>
+</tr>
+<tr>
+<td><code>l1_msssim</code> (0.05 / 0.5)</td>
+<td>0.000</td>
+<td>0.000</td>
+<td>0.47 / 0.01</td>
+<td><strong>diverged</strong></td>
+</tr>
+<tr>
+<td><strong><code>l1</code>, seg-eval @ out_max 99.5</strong> ⭐</td>
+<td>0.432</td>
+<td><strong>0.168</strong></td>
+<td><em>(same model, no retrain)</em></td>
+<td></td>
+</tr>
+<tr>
+<td><code>l1</code>, seg-eval @ out_max 99.9</td>
+<td>0.433</td>
+<td>0.164</td>
+<td></td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Takeaways:</strong> (1) <code>l1_boundary</code> slightly <em>hurt</em>; <code>l1_msssim</code> diverged at every weight; <code>l1_grad(0.4)</code> was the best edge-aware variant but still below baseline at AP@0.5. (2) The <strong>only</strong> thing that beat the baseline was the free <a href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever"><code>--seg-eval-out-max-percentile 99.5</code></a> knob (best AP@0.7, tied-best AP@0.5, zero retraining). (3) <strong>Bottom line for this data: stay on <code>l1</code> and set <code>out_max_percentile = 99.5</code></strong> before reaching for an edge-aware loss. Your microscope may differ — but measure before you trust the fancy loss.</p>
+<h3 id="why-l1_grad-l1_boundary-exist-the-boundary-problem">Why <code>l1_grad</code> / <code>l1_boundary</code> exist (the boundary problem)<a class="headerlink" href="#why-l1_grad-l1_boundary-exist-the-boundary-problem" title="Permanent link">&para;</a></h3>
+<p>Plain L1 tolerates a blurred edge (it's the median of the ambiguous mapping). Both edge-aware losses penalize that blur:</p>
+<ul>
+<li><strong><code>l1_grad</code></strong> matches the <em>gradient field</em> — it directly discourages ramped edges. In our runs it trained cleanly (loss descended monotonically) where SSIM blew up.</li>
+<li><strong><code>l1_boundary</code></strong> spends L1 capacity on the <strong>rim voxels</strong> (weight <code>= 1 + α·gaussian_blur(boundary)</code> from the instance masks), leaving interiors lightly supervised. It's the most targeted attack on the inflation, and stable because it's still just weighted L1.</li>
+</ul>
+<h3 id="why-l1_msssim-is-dangerous-here">⚠️ Why <code>l1_msssim</code> is dangerous here<a class="headerlink" href="#why-l1_msssim-is-dangerous-here" title="Permanent link">&para;</a></h3>
+<p>We tried hard to make an SSIM term work and it <strong>diverged at essentially every setting</strong>: weights 0.25/0.5 blew up immediately; weight 0.05 looked stable for ~8 epochs then <strong>diverged late</strong> (Pearson collapsed 0.78→0.47, AP@0.5→0.0); lowering the LR, turning off oversampling, gradient clipping, and a 0→target <strong>weight warmup</strong> each only <em>delayed</em> the blow-up. The instability is real: the SSIM gradient destabilizes the optimizer as the LR warms up, and oversampled high-contrast tiles make it worse. <strong>Default to <code>l1_grad</code> for an edge-aware loss.</strong> If you must use <code>l1_msssim</code>, use <code>--msssim-weight 0.05 --msssim-warmup-epochs 1.0</code>, a reduced <code>--lr-peak</code> (~6e-5), <code>--grad-clip-norm 1.0</code>, and <strong>watch the per-epoch loss like a hawk</strong> — kill it the moment <code>train_loss</code> climbs two epochs in a row.</p>
+<h2 id="train-it-raw-vs-preprocessed">Train it — raw vs preprocessed<a class="headerlink" href="#train-it-raw-vs-preprocessed" title="Permanent link">&para;</a></h2>
+<p>Run two fine-tunes from the same ANM checkpoint, one per fluorescence source, on separate GPUs:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># (A) Target = raw fluorescence — the model must learn z-attenuation itself</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_raw<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="c1"># (B) Target = preprocessed fluorescence — z-attenuation already corrected upstream</span>
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_prep<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span>
+</code></pre></div>
+<p><strong>Why two runs?</strong> Fluorescent nuclei dim with depth (z-attenuation). Run (A) asks the predictor to reproduce that falloff directly from brightfield — an end-to-end model. Run (B) trains against fluorescence whose attenuation was already corrected by preprocessing, so the predictor learns a flat-in-z target and the correction stays a preprocessing concern. Comparing the two <code>eval_metrics.csv</code> tables tells you <strong>whether z-attenuation is a training-data property or a preprocessing-pipeline property</strong> for your microscope.</p>
+<p><strong>From scratch</strong> (ignore ANM, random init) — only with a large dataset; a ~20-volume fine-tune from <code>--init scratch</code> underfits badly:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>scratch<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_scratch<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
+</code></pre></div>
+<h2 id="training-stability-avoiding-divergence">Training stability &amp; avoiding divergence<a class="headerlink" href="#training-stability-avoiding-divergence" title="Permanent link">&para;</a></h2>
+<p>The per-epoch line <code>epoch N/M train_loss=… test_loss=… lr=…</code> is streamed live — <strong>watch it</strong>.</p>
+<ul>
+<li><strong>Healthy:</strong> <code>train_loss</code> descends smoothly. Plain L1 starts ~0.36 and settles ~0.28.</li>
+<li><strong>Diverging:</strong> <code>train_loss</code> <em>climbs</em> as the cosine LR ramps toward its peak. This is the classic edge-aware-loss failure (we saw it climb 0.7→1.8→4+). If it climbs for two epochs, stop and lower the loss weight and/or <code>--lr-peak</code>.</li>
+<li><code>--grad-clip-norm 1.0</code> clips the global grad-norm before each step — cheap insurance for any sharp loss. Off by default (plain L1 doesn't need it).</li>
+<li><code>--msssim-warmup-epochs N</code> ramps the SSIM weight 0→target over the first N epochs so it doesn't fight the LR warmup (only relevant to <code>l1_msssim</code>).</li>
+</ul>
+<h2 id="sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining: the <code>out_max_percentile</code> lever<a class="headerlink" href="#sharpen-boundaries-without-retraining-the-out_max_percentile-lever" title="Permanent link">&para;</a></h2>
+<p>Before Cellpose, the float prediction is contrast-stretched to uint16: values below the modal noise floor → 0, <strong>values at/above the <code>out_max_percentile</code>-th percentile → 65535</strong>. With the default <code>99</code>, the brightest <strong>top 1%</strong> of voxels saturate to max — i.e. the nucleus cores flatten and their internal intensity gradient is thrown away. (Confirmed empirically: exactly 1.00% of voxels sit at 65535.)</p>
+<p>Because the <strong>boundary</strong> is set by the falloff between the floor and the white-point, raising the white-point keeps more of that gradient:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="c1"># re-run only the seg-eval at a higher white-point (no retraining)</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.5<span class="w">   </span><span class="c1"># only top 0.5% saturate</span>
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.9<span class="w">   </span><span class="c1"># only top 0.1% saturate</span>
+</code></pre></div>
+<p>This is a <strong>free, no-retrain knob</strong> — sweep it on your held-out volumes before reaching for a fancier loss.</p>
+<h2 id="outputs">Outputs<a class="headerlink" href="#outputs" title="Permanent link">&para;</a></h2>
+<p>Each run writes to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/</code>:</p>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>model.ckpt</code></td>
+<td>Fine-tuned checkpoint — drop into the label-free preprocessing path.</td>
+</tr>
+<tr>
+<td><code>config.yaml</code></td>
+<td>Inference/backbone config saved with the trained checkpoint.</td>
+</tr>
+<tr>
+<td><code>training_set.csv</code></td>
+<td>Frozen record of the staged train/test split.</td>
+</tr>
+<tr>
+<td><code>eval_metrics.csv</code></td>
+<td><strong>Image</strong> regression metrics on the held-out pairs (psnr, pearson, mse, ssim, mae).</td>
+</tr>
+<tr>
+<td><code>accuracy_vs_iou.csv</code></td>
+<td><strong>Instance</strong> AP at IoU thresholds 0.5–0.9 (with <code>--seg-eval</code>). The real quality signal.</td>
+</tr>
+<tr>
+<td><code>accuracy_vs_depth_and_cnr.csv</code>, <code>z_profile.*</code></td>
+<td>Accuracy vs depth (µm) and CNR — surfaces z-attenuation failure.</td>
+</tr>
+<tr>
+<td><code>loss_curve.png</code> + <code>training_report.md/json</code></td>
+<td>Train/test loss per epoch, convergence/overfit, oversample stats.</td>
+</tr>
+<tr>
+<td><code>snapshots/</code></td>
+<td>Periodic epoch checkpoints (<code>--snapshot-every-n-epochs</code>) — deploy an earlier one if the final epoch overfit.</td>
+</tr>
+<tr>
+<td><code>recipe.md</code> / <code>recipe.txt</code></td>
+<td>Generated recipe (resolved request + exact CLI) written <em>before</em> training.</td>
+</tr>
+<tr>
+<td><code>predictions/</code></td>
+<td>Predicted nuclei stacks (uint16; float32 with <code>--seg-eval-save-float32</code>).</td>
+</tr>
+</tbody>
+</table>
+<h2 id="eval-and-model-selection">Eval and model selection<a class="headerlink" href="#eval-and-model-selection" title="Permanent link">&para;</a></h2>
+<p>Rank candidates by <strong>instance</strong> quality first, image metrics second:</p>
+<ol>
+<li><strong>AP@0.5 and median matched IoU</strong> from <code>accuracy_vs_iou.csv</code> / <code>volumetric_object_eval.csv</code> — does the predicted-then-segmented nucleus actually overlap the truth? This is what predicts tracking/segmentation success. (Different losses are <em>not</em> train-loss-comparable; compare on AP/IoU.)</li>
+<li><strong>Pearson</strong> (image) — structural agreement; catches a model that gets brightness right but localization wrong. A collapse here (e.g. 0.78→0.47) means the run degraded — discard it.</li>
+<li><strong>PSNR / SSIM</strong> (image) — reconstruction fidelity; tie-breakers.</li>
+</ol>
+<p>For the raw-vs-preprocessed choice: pick the source that wins on AP@0.5 <strong>and</strong> Pearson, and deploy that model against the matching input source.</p>
+<h2 id="adapting-this-to-your-own-microscope-dataset">Adapting this to your own microscope dataset<a class="headerlink" href="#adapting-this-to-your-own-microscope-dataset" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Set the channel indices</strong> in <code>processing_parameters.csv</code>: <code>bf_channel_index</code> (input) and <code>nuclei_channel_index</code> (target). Swapping them trains the model backwards.</li>
+<li><strong>Set <code>voxel_z_um</code></strong> and the Cellpose <code>nuclei_model</code> path in the project config — <code>--seg-eval</code> reads these for anisotropy and segmentation.</li>
+<li><strong>Provide gold masks</strong> under <code>segmented/&lt;correction&gt;_3d_flows/&lt;scene&gt;/&lt;stem&gt;_cp_masks.tif</code> if you want instance metrics, oversampling, or <code>l1_boundary</code>. No masks → image metrics only.</li>
+<li><strong>Pick the loss:</strong> start <code>--loss l1</code>; if boundaries are too loose for tracking, try <code>--loss l1_grad --grad-weight 0.2 --grad-clip-norm 1.0</code>.</li>
+<li><strong>Run the raw-vs-preprocessed pair</strong> to decide where z-attenuation lives for <em>your</em> optics.</li>
+<li><strong>Sweep <code>--seg-eval-out-max-percentile</code></strong> (99 / 99.5 / 99.9) on the held-out volumes — often the cheapest boundary win.</li>
+<li><strong>Deploy</strong> the winner (next section), then validate on a fresh scene.</li>
+</ol>
+<h2 id="deploy">Deploy<a class="headerlink" href="#deploy" title="Permanent link">&para;</a></h2>
+<p>Point the label-free preprocessing step at the winning checkpoint (set the label-free model path to <code>&lt;output_dir&gt;/training/&lt;model_name&gt;/model.ckpt</code>). The fine-tuned model predicts nuclei from brightfield exactly like the bundled ANM, feeding straight into segmentation. See <a href="../zeiss-20x-labelfree-epithelium/"><code>zeiss-20x-labelfree-epithelium</code></a> for a downstream label-free segmentation recipe.</p>
+<h2 id="verification-checklist">Verification checklist<a class="headerlink" href="#verification-checklist" title="Permanent link">&para;</a></h2>
+<ul>
+<li>[ ] The run reports non-zero staged train/test volumes (autodiscovery found pairs).</li>
+<li>[ ] <code>train_loss</code> <strong>descends</strong> over epochs in <code>training_report.md</code> (no climbing/divergence).</li>
+<li>[ ] <code>eval_metrics.csv</code> Pearson is healthy (≳0.7) — a low Pearson means the run degraded.</li>
+<li>[ ] With <code>--seg-eval</code>, <code>accuracy_vs_iou.csv</code> AP@0.5 is meaningfully above zero.</li>
+<li>[ ] The chosen <code>model.ckpt</code> loads in the label-free preprocessing path without an architecture mismatch.</li>
+</ul>
+<h2 id="common-pitfalls">Common pitfalls<a class="headerlink" href="#common-pitfalls" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Reaching for <code>l1_msssim</code> first</strong> — it diverges here. Use <code>l1_grad</code> for an edge-aware loss. (See the warning above.)</li>
+<li><strong>Not watching the per-epoch loss</strong> — edge-aware losses diverge <em>late</em>; a run can look fine for 8 epochs then collapse. Watch <code>train_loss</code>.</li>
+<li><strong><code>--aug-gamma 0.9,1.5</code> unquoted</strong> — Fire turns it into a tuple and the parser rejects it. Use <code>--aug-gamma "'0.9,1.5'"</code>.</li>
+<li><strong>Wrong channel indices</strong> — swapped <code>bf_channel_index</code>/<code>nuclei_channel_index</code> trains the model to predict brightfield from fluorescence.</li>
+<li><strong>Mixing fluorescence sources</strong> — evaluate each model on the same source (raw/preprocessed) it was trained on.</li>
+<li><strong>Deploying the final epoch blindly</strong> — if test loss bottomed earlier, deploy that snapshot instead.</li>
+<li><strong>Saturated cores ≠ network problem</strong> — the flat-topped nuclei in <code>predictions/</code> are the uint16 contrast stretch, not the model; tune <code>--seg-eval-out-max-percentile</code>.</li>
+</ul>
+<h2 id="lessons-learned-one-paragraph-summary">Lessons learned (one-paragraph summary)<a class="headerlink" href="#lessons-learned-one-paragraph-summary" title="Permanent link">&para;</a></h2>
+<p>Start with <code>--loss l1</code>, 15 epochs, <code>roi 64×160×160</code>, batch 16, cosine LR; it reproduces baseline quality (AP@0.5 ≈ 0.43, Pearson ≈ 0.78). The hard ceiling is <strong>boundary conformance</strong> (median IoU ~0.70) because L1 blurs the brightfield→fluorescence edge that Cellpose then over-segments. We tried to break it and — on our test microscope — <strong>the edge-aware losses did not win</strong>: <code>l1_grad</code>/<code>l1_boundary</code> matched or slightly underperformed <code>l1</code> at AP@0.5, and <code>l1_msssim</code> diverged (<a href="#what-we-actually-measured-a-cautionary-result--dont-assume-edge-aware-wins">see the measured table</a>). The one cheap win was the <strong>white-point lever</strong>: <code>--seg-eval-out-max-percentile 99.5</code> (free, no retrain) gave the best AP@0.7. So the practical recipe is: <strong><code>l1</code> + <code>out_max_percentile 99.5</code></strong>, deploy the non-overfit epoch snapshot, and watch the live per-epoch <code>train_loss</code> for divergence. Reach for an edge-aware loss only if <em>your</em> data shows it helps — measure first.</p>
+<h2 id="next-steps">Next steps<a class="headerlink" href="#next-steps" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Train the membrane/cell predictor with <a href="../labelfree-finetune-cell/"><code>labelfree-finetune-cell</code></a>.</li>
+<li>Compare against the cyto-dl baseline in <a href="../labelfree-finetune-vs-cytodl/"><code>labelfree-finetune-vs-cytodl</code></a>.</li>
+<li>Deploy the winning model in a full label-free pipeline via <a href="../zeiss-20x-labelfree-epithelium/"><code>zeiss-20x-labelfree-epithelium</code></a>.</li>
+</ul>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../zeiss-20x-labelfree-epithelium/" class="btn btn-neutral float-left" title="Zeiss 20x label-free epithelium"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../labelfree-finetune-cell/" class="btn btn-neutral float-right" title="Label-free fine-tune — cell (ACM v2)">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Copyright &copy; 2025 BFS2 Development Team</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/AllenCell/biofile-segmentation" class="fa fa-code-fork" style="color: #fcfcfc"> BFS</a>
+        </span>
+    
+    
+      <span><a href="../zeiss-20x-labelfree-epithelium/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../labelfree-finetune-cell/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../../../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "../../..";</script>
+    <script src="../../../js/theme_extra.js"></script>
+    <script src="../../../js/theme.js"></script>
+      <script src="../../../javascripts/mathjax-config.js"></script>
+      <script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+      <script src="../../../search/main.js"></script>
+      <script src="../../../js/version-select.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

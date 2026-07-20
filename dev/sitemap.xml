@@ -321,6 +321,26 @@
          <lastmod>2026-07-20</lastmod>
     </url>
     <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-finetune-cell/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-finetune-nuclei/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-finetune-vs-cytodl/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-oversample-report-spec/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/labelfree-performant-training-spec/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/lls-seg-track/</loc>
          <lastmod>2026-07-20</lastmod>
     </url>
@@ -330,6 +350,10 @@
     </url>
     <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/seg-cell-sorting-plugin/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/workflows/training/tune-grid-search/</loc>
          <lastmod>2026-07-20</lastmod>
     </url>
     <url>

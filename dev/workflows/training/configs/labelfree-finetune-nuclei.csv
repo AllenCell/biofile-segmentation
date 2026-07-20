@@ -1,0 +1,26 @@
+Parameter,Value,Stage,Description
+compartment,nuclei,train,Fine-tune the nuclei predictor (reads nuclei_channel_index)
+base_model,anm,train,Base label-free model: Allen Nuclei Model
+init,/path/to/anm.ckpt,train,Path to the ANM checkpoint (or 'scratch' for random init)
+fl_source,preprocessed,train,Fluorescence target source: raw | preprocessed | <folder name>
+model_name,lf_nuclei_prep,train,Output model name -> output_dir/training/lf_nuclei_prep/
+gpu_device,0,train,CUDA device id to pin this run to
+n_epochs,15,train,Training epochs (test loss bottoms ~15 then overfits)
+learning_rate,0.0001,train,Base optimizer learning rate
+lr_schedule,cosine,train,LR schedule: cosine | plateau | exponential | constant
+warmup_frac,0.04,train,Fraction of steps for LR warmup
+lr_peak,0.0002,train,Cosine peak LR after warmup
+batch_size,16,train,Patches per batch
+patch_sampling,tile,train,Tiled full-coverage sampling (tile) vs random crops (random)
+tile_overlap,0,train,Tile-start overlap fraction for patch_sampling=tile
+roi_size,"(64, 160, 160)",train,Patch ROI size (z, y, x)
+test_split,0.1,train,Fraction of volumes held out for evaluation
+loss,l1,train,Regression loss: l1 (start here) | mse | l1_grad | l1_boundary | l1_msssim (unstable)
+grad_weight,0.2,train,l1_grad gradient-difference weight (edge-aware loss)
+grad_clip_norm,1.0,train,Clip global grad-norm before optimizer step (0=off; ~1.0 with sharp losses)
+oversample_fraction,0.3,train,Boost rare (mitotic) tiles using predictions_csv (0=off)
+seg_eval,True,train,After training segment held-out predictions and report instance AP/IoU
+seg_eval_out_max_percentile,99.0,train,Float->uint16 white-point pctile (raise to 99.5/99.9 to keep core gradient)
+snapshot_every_n_epochs,5,train,Save periodic epoch checkpoints (deploy an earlier one if final overfit)
+use_amp,True,train,Mixed-precision training (bf16 when supported)
+seed,0,train,Random seed for the train/test split
