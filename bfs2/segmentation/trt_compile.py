@@ -95,6 +95,47 @@ def _export_friendly_make_style(x0: torch.Tensor) -> torch.Tensor:
     return style
 
 
+def _patch_make_style_for_export(net: nn.Module):
+    """Temporarily make ``net.make_style`` ONNX-export-friendly.
+
+    Returns a zero-arg ``restore`` callable that undoes the patch. Handles two
+    shapes of Cellpose ``make_style``:
+
+    * a registered **submodule** (an ``nn.Module``) — we override its
+      ``forward`` (an instance attribute) and ``del`` it on restore so the
+      class method comes back. ``net.make_style = <fn>`` can't be used here
+      because ``nn.Module.__setattr__`` only allows Modules/None for a name
+      already registered in ``_modules``.
+    * a plain **method/attribute** (older variants) — we swap the attribute and
+      restore the original reference.
+
+    If ``net`` has no ``make_style``, this is a no-op.
+    """
+    make_style = getattr(net, "make_style", None)
+
+    if isinstance(make_style, nn.Module):
+        make_style.forward = _export_friendly_make_style  # type: ignore[method-assign]
+
+        def _restore() -> None:
+            # Remove the instance-level forward override -> class method restored.
+            try:
+                del make_style.forward  # type: ignore[misc]
+            except AttributeError:
+                pass
+
+        return _restore
+
+    if callable(make_style):
+        net.make_style = _export_friendly_make_style  # type: ignore[assignment, method-assign]
+
+        def _restore() -> None:
+            net.make_style = make_style  # type: ignore[method-assign]
+
+        return _restore
+
+    return lambda: None
+
+
 class _CPNetWrapper(nn.Module):
     """Wrap Cellpose net to expose exactly (y, style) for ONNX export."""
 
@@ -229,12 +270,14 @@ def _export_onnx(
     # Swap Cellpose's make_style for an export-friendly (static) version during
     # export so the global-average-pool doesn't emit a data-dependent
     # aten::size -> onnx::Gather that torch.onnx.export rejects. Restore the
-    # original afterward so eager inference is untouched. Only patch when the
-    # net actually has make_style (CPnet / denoise CPnet do).
-    had_make_style = hasattr(net, "make_style")
-    original_make_style = getattr(net, "make_style", None)
-    if had_make_style:
-        net.make_style = _export_friendly_make_style  # type: ignore[assignment, method-assign]
+    # original afterward so eager inference is untouched.
+    #
+    # In Cellpose, `make_style` is a registered *submodule* (an nn.Module), so
+    # `net.make_style = <function>` is rejected by nn.Module.__setattr__. We
+    # therefore override the submodule's `forward` (an instance attribute) and
+    # delete the override afterward to restore the class method. A plain-method
+    # `make_style` (older variants) is handled via the attribute-swap fallback.
+    restore_export_patch = _patch_make_style_for_export(net)
 
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -255,8 +298,7 @@ def _export_onnx(
                 do_constant_folding=True,
             )
     finally:
-        if had_make_style:
-            net.make_style = original_make_style  # type: ignore[method-assign]
+        restore_export_patch()
     logger.info(f"Exported ONNX: {onnx_path}")
 
 
