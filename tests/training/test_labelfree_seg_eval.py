@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from bfs2.training.labelfree_seg_eval import (
+    MITOTIC_PHASE_CLASSES,
     build_accuracy_vs_iou_rows,
     build_class_recall_vs_iou_rows,
     build_depth_cnr_by_class_rows,
@@ -305,3 +306,103 @@ def test_sibling_channel_path_requires_channel_token():
 
     with pytest.raises(ValueError, match="channel token"):
         sibling_channel_path(Path("/proj/no_channel_token.tif"), 1)
+
+
+@pytest.mark.unit
+def test_class_recall_aggregates_fine_grained_mitotic_phases():
+    """All five fine-grained phases roll up into one 'mitotic' recall row (union)."""
+    obj_df = pd.DataFrame(
+        {
+            "volume": ["v"] * 7,
+            "gt_label": list(range(1, 8)),
+            # 5 mitotic-phase objects (best_iou 0.9,0.4,0.6,0.8,0.55) + interphase + apoptotic
+            "best_iou": [0.9, 0.4, 0.6, 0.8, 0.55, 0.95, 0.2],
+            "gt_class": [
+                "prophase",
+                "prometaphase",
+                "metaphase",
+                "anaphase",
+                "telophase",
+                "interphase",
+                "apoptotic",
+            ],
+        }
+    )
+    df = build_class_recall_vs_iou_rows(obj_df, (0.5, 0.7), model="m", condition="c")
+
+    # Every per-phase row still present, PLUS an aggregate "mitotic" row pooling all 5 phases.
+    assert MITOTIC_PHASE_CLASSES | {"interphase", "apoptotic", "mitotic"} <= set(df["gt_class"])
+    mito = df[df["gt_class"] == "mitotic"].set_index("iou_threshold")
+    assert (mito["n_objects"] == 5).all()
+    # pooled best_iou [0.9,0.4,0.6,0.8,0.55]: recall@0.5 = 4/5 (all but 0.4), recall@0.7 = 2/5 (0.9,0.8)
+    assert mito.loc[0.5, "recall"] == pytest.approx(4 / 5)
+    assert mito.loc[0.7, "recall"] == pytest.approx(2 / 5)
+
+
+@pytest.mark.unit
+def test_class_recall_mitotic_phase_matching_is_case_insensitive():
+    """Capitalized phase labels ('Prophase', 'Metaphase') still aggregate into 'mitotic'."""
+    obj_df = pd.DataFrame(
+        {
+            "volume": ["v"] * 3,
+            "gt_label": [1, 2, 3],
+            "best_iou": [0.9, 0.4, 0.95],
+            "gt_class": ["Prophase", "Metaphase", "Interphase"],
+        }
+    )
+    df = build_class_recall_vs_iou_rows(obj_df, (0.5,), model="m", condition="c")
+    mito = df[df["gt_class"] == "mitotic"]
+    assert (mito["n_objects"] == 2).all()  # Prophase + Metaphase pooled despite capitalization
+
+
+@pytest.mark.unit
+def test_class_recall_coarse_mitotic_not_double_counted():
+    """A coarse classifier already emitting 'mitotic' gets no duplicate aggregate row."""
+    obj_df = pd.DataFrame(
+        {
+            "volume": ["v"] * 3,
+            "gt_label": [1, 2, 3],
+            "best_iou": [0.9, 0.4, 0.95],
+            "gt_class": ["mitotic", "mitotic", "interphase"],
+        }
+    )
+    df = build_class_recall_vs_iou_rows(obj_df, (0.5,), model="m", condition="c")
+    mito = df[df["gt_class"] == "mitotic"]
+    # exactly one mitotic row per IoU threshold (n=2), not doubled
+    assert (mito["n_objects"] == 2).all()
+    assert len(mito) == 1  # one threshold, one row
+
+
+@pytest.mark.unit
+def test_class_recall_no_mitotic_row_without_phases():
+    """No mitotic aggregate when the classifier has neither 'mitotic' nor any phase."""
+    obj_df = pd.DataFrame(
+        {"volume": ["v", "v"], "gt_label": [1, 2], "best_iou": [0.9, 0.2], "gt_class": ["interphase", "apoptotic"]}
+    )
+    df = build_class_recall_vs_iou_rows(obj_df, (0.5,), model="m", condition="c")
+    assert "mitotic" not in set(df["gt_class"])
+
+
+@pytest.mark.unit
+def test_depth_cnr_by_class_aggregates_mitotic_phases():
+    """The per-class depth/CNR builder emits an aggregate 'mitotic' curve == pooling all 5 phases."""
+    obj_df = pd.DataFrame(
+        {
+            "volume": ["v"] * 7,
+            "gt_label": range(1, 8),
+            "matched": [True, False, True, True, False, True, False],
+            "best_iou": [0.6, 0.3, 0.7, 0.8, 0.55, 0.9, 0.2],
+            "z_centroid": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+            "cnr": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0],
+            "gt_class": ["prophase", "prometaphase", "metaphase", "anaphase", "telophase", "interphase", "apoptotic"],
+        }
+    )
+    df = build_depth_cnr_by_class_rows(obj_df, model="m", condition="c", voxel_z_um=1.0, n_bins=2)
+    # aggregate curve present alongside every per-phase curve
+    assert MITOTIC_PHASE_CLASSES | {"mitotic"} <= set(df["gt_class"])
+
+    # The aggregate 'mitotic' rows must equal building curves from the 5 pooled phases directly.
+    phases_only = obj_df[obj_df["gt_class"].isin(MITOTIC_PHASE_CLASSES)].assign(gt_class="mitotic")
+    expected = build_depth_cnr_by_class_rows(phases_only, model="m", condition="c", voxel_z_um=1.0, n_bins=2)
+    got_mito = df[df["gt_class"] == "mitotic"].reset_index(drop=True)
+    assert got_mito[["row", "x", "y"]].equals(expected[["row", "x", "y"]].reset_index(drop=True))

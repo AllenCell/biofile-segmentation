@@ -92,3 +92,10 @@ objects from the per-object aggregates.
 To rank a sweep on the mitotic subset instead of global AP, pass `--rank-by=mitotic_recall` as the
 first arg to `collate_ap.py`. Use this for the **mitotic-oversampling** scan (`--oversample-fraction`),
 where the whole point is lifting mitotic recall — the global-AP winner is often not the mitotic winner.
+
+**Fine-grained classifiers.** If the classifier emits mitotic sub-phases (`prophase`, `prometaphase`,
+`metaphase`, `anaphase`, `telophase`) rather than a single `mitotic` label, `recall_vs_iou_by_class.csv`
+keeps a per-phase curve **and** adds a rolled-up `mitotic` row (union of the phases). So the per-phase
+detail is available *and* `--rank-by=mitotic_recall` works unchanged — coarse (`interphase`/`mitotic`/
+`apoptotic`) and fine-grained classifiers rank identically. A coarse classifier that already reports
+`mitotic` is left as-is (no double-counting).

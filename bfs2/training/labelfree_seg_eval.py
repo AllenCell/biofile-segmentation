@@ -45,6 +45,30 @@ logger = get_logger(__name__)
 # IoU thresholds for the AP-vs-IoU sweep (mirrors the Cellpose fine-tune reference grid).
 DEFAULT_IOU_THRESHOLDS: tuple[float, ...] = (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9)
 
+# Standard mitotic sub-phases. A fine-grained classifier emits these instead of a single coarse
+# "mitotic" label, so the per-class eval also pools them into one aggregate "mitotic" row -- then
+# mitotic recall (and the sweep's --rank-by=mitotic_recall) reads the same for coarse and
+# fine-grained classifiers. Names are lower-cased before matching.
+MITOTIC_PHASE_CLASSES: frozenset[str] = frozenset({"prophase", "prometaphase", "metaphase", "anaphase", "telophase"})
+
+
+def _mitotic_phase_subset(df: pd.DataFrame) -> pd.DataFrame | None:
+    """Rows to pool into an aggregate ``"mitotic"`` class, or None when no aggregation is needed.
+
+    Returns the fine-grained mitotic-phase rows (``gt_class`` in :data:`MITOTIC_PHASE_CLASSES`)
+    when the table has phases but NOT an existing coarse ``"mitotic"`` class -- so a coarse
+    classifier (which already reports ``"mitotic"``) is left untouched and never double-counted,
+    while a fine-grained one gains the rolled-up bucket. None when neither applies.
+    """
+    if df is None or df.empty or "gt_class" not in df.columns:
+        return None
+    lc = df["gt_class"].astype(str).str.lower()  # match case-insensitively ("Prophase", "Mitotic")
+    if "mitotic" in set(lc):
+        return None  # coarse classifier already emits the aggregate
+    subset = df[lc.isin(MITOTIC_PHASE_CLASSES)]
+    return subset if not subset.empty else None
+
+
 # Cap voxels used for the histogram/percentile sample so range estimation stays fast on
 # full 3D volumes (hundreds of millions of voxels); subsampling is numerically fine here.
 _RESCALE_SAMPLE_CAP = 8_000_000
@@ -150,21 +174,29 @@ def build_class_recall_vs_iou_rows(
     df = obj_df.copy()
     df["gt_class"] = df["gt_class"].replace("", "unlabeled").fillna("unlabeled")
 
-    rows = []
-    for cls, grp in df.groupby("gt_class"):
+    def _recall_rows(grp: pd.DataFrame, gt_class: str) -> list[dict]:
         ious = grp["best_iou"].to_numpy(dtype=float)
         n = int(len(ious))
-        for t in sorted(iou_thresholds):
-            rows.append(
-                {
-                    "model": model,
-                    "condition": condition,
-                    "gt_class": str(cls),
-                    "iou_threshold": float(t),
-                    "recall": float((ious >= float(t)).mean()) if n else float("nan"),
-                    "n_objects": n,
-                }
-            )
+        return [
+            {
+                "model": model,
+                "condition": condition,
+                "gt_class": gt_class,
+                "iou_threshold": float(t),
+                "recall": float((ious >= float(t)).mean()) if n else float("nan"),
+                "n_objects": n,
+            }
+            for t in sorted(iou_thresholds)
+        ]
+
+    rows = []
+    for cls, grp in df.groupby("gt_class"):
+        rows += _recall_rows(grp, str(cls))
+    # Roll fine-grained mitotic phases up into one "mitotic" bucket (no-op for a coarse classifier
+    # that already reports "mitotic"), so mitotic recall reads the same regardless of granularity.
+    mito = _mitotic_phase_subset(df)
+    if mito is not None:
+        rows += _recall_rows(mito, "mitotic")
     return pd.DataFrame(rows, columns=cols)
 
 
@@ -251,22 +283,31 @@ def build_depth_cnr_by_class_rows(
     if "z_centroid" in df.columns:
         df["z_centroid_um"] = df["z_centroid"].astype(float) * float(voxel_z_um)
 
-    rows: list[dict] = []
-    for cls, grp in df.groupby("gt_class"):
+    def _curve_rows(grp: pd.DataFrame, gt_class: str) -> list[dict]:
+        out: list[dict] = []
         for metric, label in (("z_centroid_um", "accuracy_vs_z_centroid_um"), ("cnr", "accuracy_vs_cnr")):
             if metric not in grp.columns:
                 continue
             for _, r in accuracy_by_bins(grp, metric, n_bins=n_bins).iterrows():
-                rows.append(
+                out.append(
                     {
                         "row": label,
                         "condition": condition,
                         "model": model,
-                        "gt_class": str(cls),
+                        "gt_class": gt_class,
                         "x": float(r["bin_center"]),
                         "y": float(r["accuracy"]),
                     }
                 )
+        return out
+
+    rows: list[dict] = []
+    for cls, grp in df.groupby("gt_class"):
+        rows += _curve_rows(grp, str(cls))
+    # Aggregate mitotic-phase curves into one "mitotic" curve (no-op for a coarse classifier).
+    mito = _mitotic_phase_subset(df)
+    if mito is not None:
+        rows += _curve_rows(mito, "mitotic")
     return pd.DataFrame(rows, columns=columns)
 
 
