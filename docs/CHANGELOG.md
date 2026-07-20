@@ -5,6 +5,27 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.25.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.24.0...v2.25.0) (2026-07-08)
+
+
+### Added
+
+* **workflow:** Claude Code productivity automation — subagents, /loop commands, verify hook, headless process-datasets, Beaker training ([#515](https://github.com/AllenCell/biofile-segmentation/issues/515)) ([741ca41](https://github.com/AllenCell/biofile-segmentation/commit/741ca418c8fbfa252ae8ec5e45e01142619872ce))
+
+
+### Fixed
+
+* **ci:** rebuild-and-retry workflow-HTML push to survive concurrent main pushes ([#513](https://github.com/AllenCell/biofile-segmentation/issues/513)) ([6561a0f](https://github.com/AllenCell/biofile-segmentation/commit/6561a0f95f1c7ebed6a069f2072ee5a649e04dfe))
+* **tools:** remap *_channel_indices lists and preview_channel per plate layout ([#517](https://github.com/AllenCell/biofile-segmentation/issues/517)) ([1dc501b](https://github.com/AllenCell/biofile-segmentation/commit/1dc501b97cc73228cb9d8da9d2b63f1fd77ff0bd))
+* **ui:** debug-mode console logging + concurrent filelist metadata reads ([#516](https://github.com/AllenCell/biofile-segmentation/issues/516)) ([9b25de8](https://github.com/AllenCell/biofile-segmentation/commit/9b25de8f04bd37ad3ba1d6213bfeea2d6ea1d81d))
+* **ui:** persist preview channel selection and sync ROI crop dims on auto-save ([#518](https://github.com/AllenCell/biofile-segmentation/issues/518)) ([c3dc362](https://github.com/AllenCell/biofile-segmentation/commit/c3dc36248f6d5bef9e2a0e5afd05f6f817e2b7bb))
+
+
+### Documentation
+
+* update CLAUDE.md - Load Data debug console level & concurrent metadata reads (PR [#516](https://github.com/AllenCell/biofile-segmentation/issues/516)) ([5462fe4](https://github.com/AllenCell/biofile-segmentation/commit/5462fe41e59927c2f9b9fb1a3c4023855148bff2))
+* **workflows:** regenerate HTML [skip ci] ([e2083b1](https://github.com/AllenCell/biofile-segmentation/commit/e2083b19aface596cc0f67a06fad3a8eebac71c6))
+
 ## [2.24.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.23.0...v2.24.0) (2026-07-08)
 
 
