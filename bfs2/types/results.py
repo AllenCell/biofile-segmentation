@@ -28,6 +28,7 @@ __all__ = [
     "FeatureResult",
     "ClassificationResult",
     "PluginsResult",
+    "NullModelResult",
     "PipelineResult",
 ]
 
@@ -441,6 +442,59 @@ class PluginsResult(BaseResult):
                 "plugins_run": self.plugins_run,
                 "plugins_failed": self.plugins_failed,
                 "manifests_written": [str(p) for p in self.manifests_written],
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
+        return result
+
+
+@dataclass
+class NullModelResult(BaseResult):
+    """
+    Result from the ABP-on-sphere migration null model.
+
+    Attributes:
+        trajectory_path: ``arrays/trajectory_zyx.npy`` -- the (T, N, 3) tensor.
+        tracks_csv_path: ``tables/tracks.csv`` -- long-form track table.
+        tracks_json_path: Tracking-JSON re-emission consumable by the
+            fluidization plugin's auto-discovery (or None).
+        simularium_path: ``metadata/*.simularium`` viewer file (None if the
+            optional simulariumio dependency is absent or export disabled).
+        n_particles: Number of simulated particles.
+        radius_um: Spheroid radius used.
+        centre_zyx: Sphere centre in micrometers.
+        n_timepoints: Number of recorded frames T.
+        fit_from_tracks: Whether radius/centre/count were fit from a tracking JSON.
+        artifacts: Artifact manifest.
+        summary_metrics: Quick fluidization summary of the null (MSD alpha, etc.).
+    """
+
+    trajectory_path: Path | None = None
+    tracks_csv_path: Path | None = None
+    tracks_json_path: Path | None = None
+    simularium_path: Path | None = None
+    n_particles: int = 0
+    radius_um: float = 0.0
+    centre_zyx: tuple[float, float, float] | None = None
+    n_timepoints: int = 0
+    fit_from_tracks: bool = False
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "trajectory_path": str(self.trajectory_path) if self.trajectory_path else None,
+                "tracks_csv_path": str(self.tracks_csv_path) if self.tracks_csv_path else None,
+                "tracks_json_path": str(self.tracks_json_path) if self.tracks_json_path else None,
+                "simularium_path": str(self.simularium_path) if self.simularium_path else None,
+                "n_particles": self.n_particles,
+                "radius_um": self.radius_um,
+                "centre_zyx": list(self.centre_zyx) if self.centre_zyx is not None else None,
+                "n_timepoints": self.n_timepoints,
+                "fit_from_tracks": self.fit_from_tracks,
                 "artifacts": self.artifacts.to_dict() if self.artifacts else None,
                 "summary_metrics": self.summary_metrics,
             }

@@ -301,9 +301,17 @@ installer = [
     "pyinstaller>=6.0",
 ]
 
+# Simularium export for the ABP-on-sphere migration null model. Optional and
+# viewer-only (simularium.allencell.org); the null-model plugin writes its
+# .npy / .csv / tracking-JSON trajectory without it and only skips the
+# .simularium file when absent. Kept out of the locked resolve / conda envs.
+simularium = [
+    "simulariumio>=1.11",
+]
+
 # All optional dependencies
 all = [
-    "bfs2[gpu,dev,dev-graph,docs,gui,logging,pydantic,fastapi,analytics,features,label-free,beaker]",
+    "bfs2[gpu,dev,dev-graph,docs,gui,logging,pydantic,fastapi,analytics,features,label-free,beaker,simularium]",
 ]
 
 [project.scripts]
