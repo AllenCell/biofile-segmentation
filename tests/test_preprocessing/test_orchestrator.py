@@ -590,3 +590,68 @@ def test_z_attenuation_passthrough_falls_back_to_auto_without_gpu_device(tmp_pat
 
     mock_run.assert_called_once()
     assert mock_run.call_args.kwargs["gpu_devices"] == "auto"
+
+
+def test_get_scene_crop_region_empty_params_no_crash():
+    """A headless params CSV with blank crop_* entries yields '' here; the fallback
+    must skip empty strings rather than int('')-crash (regression)."""
+    import logging
+
+    from bfs2.preprocessing.orchestrator import _get_scene_crop_region
+
+    params = {
+        "crop_y_min": "",
+        "crop_y_max": "",
+        "crop_x_min": "",
+        "crop_x_max": "",
+    }
+    # no file_list_csv -> straight to the params fallback
+    assert _get_scene_crop_region(0, params, "s3://bucket/x.nd2", logging.getLogger("t")) is None
+
+
+def test_get_scene_crop_region_valid_params_returns_region():
+    """Populated crop coords (incl. 0) are honored by the params fallback."""
+    import logging
+
+    from bfs2.preprocessing.orchestrator import _get_scene_crop_region
+
+    params = {"crop_y_min": "0", "crop_y_max": "556", "crop_x_min": "10", "crop_x_max": "621"}
+    region = _get_scene_crop_region(0, params, "s3://bucket/x.nd2", logging.getLogger("t"))
+    assert region == {"crop_y_min": 0, "crop_y_max": 556, "crop_x_min": 10, "crop_x_max": 621}
+
+
+def test_record_detected_crop_writes_and_dedupes(tmp_path):
+    """Auto-detected crop is recorded per position (provenance) and re-runs don't dup."""
+    import csv
+
+    from bfs2.preprocessing.orchestrator import _record_detected_crop
+
+    params = {
+        "crop_z_min": 0, "crop_z_max": 151, "crop_y_min": 208,
+        "crop_y_max": 764, "crop_x_min": 201, "crop_x_max": 822,
+    }
+    _record_detected_crop(tmp_path, "E9-124_S0", params)
+    _record_detected_crop(tmp_path, "E9-124_S0", params)  # dedupe
+    _record_detected_crop(tmp_path, "E9-125_S0", {**params, "crop_y_min": 210})
+    rows = list(csv.DictReader(open(tmp_path / "configs" / "detected_crops.csv")))
+    assert [r["file_stem"] for r in rows] == ["E9-124_S0", "E9-125_S0"]  # deduped
+    assert rows[0]["crop_y_min"] == "208" and rows[1]["crop_y_min"] == "210"
+
+
+def test_record_detected_crop_skips_when_no_crop(tmp_path):
+    from bfs2.preprocessing.orchestrator import _record_detected_crop
+
+    _record_detected_crop(tmp_path, "E9-124_S0", {"crop_y_min": "", "crop_y_max": ""})
+    assert not (tmp_path / "configs" / "detected_crops.csv").exists()
+
+
+def test_record_detected_crop_writes_to_project_root_not_preprocessed(tmp_path):
+    """output_dir is <project>/preprocessed; the record must land at <project>/configs/."""
+    from bfs2.preprocessing.orchestrator import _record_detected_crop
+
+    preprocessed = tmp_path / "preprocessed"
+    preprocessed.mkdir()
+    params = {"crop_z_min": 0, "crop_z_max": 151, "crop_y_min": 208, "crop_y_max": 764, "crop_x_min": 201, "crop_x_max": 822}
+    _record_detected_crop(preprocessed, "E9-124_S0", params)
+    assert (tmp_path / "configs" / "detected_crops.csv").exists()
+    assert not (preprocessed / "configs" / "detected_crops.csv").exists()

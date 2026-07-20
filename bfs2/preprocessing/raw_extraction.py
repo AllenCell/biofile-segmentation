@@ -1461,6 +1461,17 @@ def extract_scenes_to_tiff(
                         "z_end": z_max,
                     }
 
+                    # Persist the auto-computed crop into the shared params dict so the
+                    # SAME coords reach downstream stages that read crop_* from params —
+                    # notably black-reference subtraction (_get_scene_crop_region), which
+                    # crops the cached full-size BR median to this position's XY box.
+                    # The GUI/`bfs run` path carries these coords in the file list; headless
+                    # auto-crop must propagate them the same way (no reimplementation).
+                    if isinstance(params, dict):
+                        params["crop_z_min"], params["crop_z_max"] = int(z_min), int(z_max)
+                        params["crop_y_min"], params["crop_y_max"] = int(y_min), int(y_max)
+                        params["crop_x_min"], params["crop_x_max"] = int(x_min), int(x_max)
+
                     logger.info(
                         f"Crop calculated ({crop_percentage}% of ROI): Z[{z_min}:{z_max}], Y[{y_min}:{y_max}], X[{x_min}:{x_max}]"
                     )

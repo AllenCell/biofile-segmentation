@@ -279,6 +279,61 @@ def _batch_scene_selection(row) -> str | None:
     return None
 
 
+def _write_processed_filelist(
+    output_dir: str | Path,
+    dataset_path: Path,
+    dataset_df: Any,
+    path_column: str,
+) -> Path | None:
+    """Write the processed file list (with detected crop dims) to the project root.
+
+    The single source of truth for the FL-processing record: the rows actually processed
+    (after ``selected`` filtering / sharding), with each position's auto-detected crop box
+    merged in from ``configs/detected_crops.csv``. The input file list leaves ``crop_*``
+    blank (batch auto-computes per position), so this captures the box actually used next to
+    ``configs/processing_parameters.csv``. Best-effort — never fails the batch run.
+    """
+    import csv as _csv
+
+    import pandas as pd
+
+    try:
+        root = Path(output_dir)
+        df = dataset_df.copy()
+
+        crop_keys = ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+        crops_csv = root / "configs" / "detected_crops.csv"
+        detected: dict[str, dict[str, str]] = {}
+        if crops_csv.exists():
+            with open(crops_csv, newline="") as fh:
+                for rec in _csv.DictReader(fh):
+                    stem = rec.get("file_stem")
+                    if stem:
+                        detected[stem] = rec
+
+        if detected:
+            for key in crop_keys:
+                # Coerce to object dtype: the input list ships crop_* as all-NaN float64,
+                # and assigning a detected string ("3") into a float64 column raises.
+                df[key] = df[key].astype("object") if key in df.columns else pd.NA
+            for idx, row in df.iterrows():
+                rec = detected.get(_scene_file_stem(str(row[path_column])))
+                if not rec:
+                    continue
+                for key in crop_keys:
+                    # Only fill blanks — an explicit per-row crop in the input list wins.
+                    if pd.isna(df.at[idx, key]) or str(df.at[idx, key]).strip() == "":
+                        df.at[idx, key] = rec.get(key)
+
+        out_path = root / f"{dataset_path.stem}.processed.csv"
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(out_path, index=False)
+        return out_path
+    except Exception as exc:  # noqa: BLE001 — provenance record is best-effort
+        print(f"  Note: could not write processed file list: {exc}")
+        return None
+
+
 def _resolve_tracking_masks_dir(
     project_root: Path,
     params: dict[str, Any],
@@ -387,6 +442,56 @@ def _find_existing_features_output(
         if matches:
             return matches[-1]
     return None
+
+
+def _resolve_features_raw_dir(
+    output_path: Path,
+    feat_input_source: str,
+    masks_dir: Path | None = None,
+    crop_enabled: bool | None = None,
+) -> Path:
+    """Resolve the preprocessed input dir for feature extraction.
+
+    Feature extraction measures raw intensities under the *same* preprocessing
+    variant that was segmented — otherwise the raw images and masks don't align and
+    features finds 0 objects. So when ``masks_dir`` is known, prefer the preprocessed
+    dir matching its variant (segmentation dir names carry a ``_3d_flows`` /
+    ``_masks`` seg suffix; strip it to recover the preprocessing variant, e.g.
+    ``…_Denoised_Crop``).
+
+    Otherwise fall back to ``feat_input_source`` — which may be a ``|``-separated
+    candidate list (the GUI format), and the actual dirs carry a ``_Crop`` suffix
+    when 3D cropping is enabled. ``crop_enabled`` makes the suffix choice
+    deterministic: ``True`` prefers ``…_Crop``, ``False`` prefers the plain dir
+    (so a reused output dir can't route a non-cropped run to stale ``_Crop`` data),
+    and ``None`` keeps the legacy "whichever exists, crop first" behavior. Falls
+    back to the first candidate so a not-found error still names a real directory.
+    """
+    if masks_dir is not None:
+        # masks_dir may be the seg variant dir OR a per-scene subdir under it
+        # (segmentation passes the scene dir; the features-only fallback passes the
+        # variant dir). Take the variant = first path component under segmented/.
+        try:
+            variant = (masks_dir.resolve().relative_to((output_path / "segmented").resolve())).parts[0]
+        except (ValueError, IndexError):
+            variant = masks_dir.name
+        variant = re.sub(r"_(3d|2d)_flows$|_flows$|_masks$", "", variant)
+        matched = output_path / "preprocessed" / variant
+        if matched.is_dir():
+            return matched
+
+    candidates = [c.strip() for c in str(feat_input_source).split("|") if c.strip()] or [str(feat_input_source)]
+    for cand in candidates:
+        # Order the suffixes by the run's crop config so we don't silently reuse a
+        # stale *_Crop dir for a non-cropped run (or vice versa).
+        if crop_enabled is False:
+            names = (cand, f"{cand}_Crop")
+        else:
+            names = (f"{cand}_Crop", cand)
+        for name in names:
+            if (output_path / name).is_dir():
+                return output_path / name
+    return output_path / candidates[0]
 
 
 def _extract_plugin_params(
@@ -1350,6 +1455,12 @@ class BFS2CLI:
         early_stop_min_delta: float = 0.0,
         snapshot_every_n_epochs: int = 0,
         criterion: str = "pearson",
+        seg_eval: bool = True,
+        seg_eval_save_float32: bool = False,
+        seg_eval_out_min: float | None = None,
+        seg_eval_out_max: float | None = None,
+        seg_eval_out_max_percentile: float = 99.0,
+        seg_eval_out_min_mode_offset_bins: int = 0,
         gpu: bool = True,
         seed: int = 0,
     ) -> int:
@@ -1388,6 +1499,12 @@ class BFS2CLI:
             early_stop_patience/early_stop_min_delta/snapshot_every_n_epochs: Shared early-stop +
                 snapshot config applied to every candidate.
             criterion: Primary ranking metric (default "pearson").
+            seg_eval/seg_eval_save_float32/seg_eval_out_min/seg_eval_out_max/seg_eval_out_max_percentile/
+                seg_eval_out_min_mode_offset_bins: Held-out segmentation-eval bundle written per candidate
+                (accuracy-vs-IoU, volumetric object eval, depth/CNR, predicted stacks) — same as
+                `bfs train_labelfree`, so every ranked candidate can be validated, not just compared on
+                regression metrics. The prior experiment recipe uses out_max_percentile 99.5. seg_eval=False
+                skips it (faster ranking).
             gpu: Use GPU acceleration.
             seed: RNG seed.
 
@@ -1474,6 +1591,12 @@ class BFS2CLI:
             early_stop_patience=early_stop_patience,
             early_stop_min_delta=early_stop_min_delta,
             snapshot_every_n_epochs=snapshot_every_n_epochs,
+            seg_eval=seg_eval,
+            seg_eval_save_float32=seg_eval_save_float32,
+            seg_eval_out_min=seg_eval_out_min,
+            seg_eval_out_max=seg_eval_out_max,
+            seg_eval_out_max_percentile=seg_eval_out_max_percentile,
+            seg_eval_out_min_mode_offset_bins=seg_eval_out_min_mode_offset_bins,
             use_gpu=gpu,
             gpu_device=devices[0] if devices else 0,
             seed=seed,
@@ -3195,6 +3318,12 @@ class BFS2CLI:
         print(summary)
         print(f"{'=' * 60}")
 
+        # Provenance: write the processed file list (with detected crop dims) to the project
+        # root — the single source of truth for the FL-processing record.
+        processed_fl = _write_processed_filelist(output_dir, dataset_path, dataset_df, path_column)
+        if processed_fl is not None:
+            print(f"  Processed file list: {processed_fl}")
+
         return 0 if fail_count == 0 and stopped_count == 0 else 1
 
     def _run_batch_pipeline(
@@ -4033,7 +4162,12 @@ class BFS2CLI:
                     else:
                         masks_dir = output_path / "masks"
             feat_input_source = require_param("feat_input_source")
-            raw_dir = output_path / feat_input_source
+            raw_dir = _resolve_features_raw_dir(
+                output_path,
+                feat_input_source,
+                masks_dir,
+                crop_enabled=optional_param_bool("crop_enabled", default=False),
+            )
             feat_output_format = optional_param("feature_output_format", default="parquet") or "parquet"
             feat_skip_existing = optional_param_bool("feat_skip_if_exists", "feat_skip_existing", default=False)
             _skip_features = False

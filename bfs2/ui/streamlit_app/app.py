@@ -549,6 +549,50 @@ def render_settings_page():
     )
 
 
+# Per-page "Debug Mode" checkbox session-state keys -> their default value. Any of
+# these being checked turns on verbose (INFO) console logging app-wide (see
+# render_current_page). ``debug_mode`` (Load Data) defaults on. Keep in sync with the
+# sm.checkbox("Debug Mode", ...) keys in each page module.
+DEBUG_MODE_FLAGS: dict[str, bool] = {
+    "debug_mode": True,  # load_data
+    "debug_mode_preproc": False,  # preprocessing
+    "seg_debug_mode": False,  # segment
+    "feat_debug": False,  # features
+    "track_debug": False,  # track
+}
+
+
+_DEBUG_SNAPSHOT_KEY = "_debug_mode_snapshot"
+_CONSOLE_DEBUG_KEY = "_console_debug_on"
+
+
+def resolve_console_debug(session_state) -> bool:
+    """Resolve the global console-verbose flag with **last-writer-wins** semantics.
+
+    Each page's Debug Mode checkbox uses its own key; whichever one the user just
+    toggled sets the single global flag, regardless of the others' states. Works by
+    snapshotting all debug values each rerun and, when one differs from its
+    snapshot, adopting that box's new value as the global. Mutates ``session_state``
+    (snapshot + global flag). Defaults to ``debug_mode``'s default (on) on first use
+    so the console is verbose out of the box.
+    """
+    current = {key: bool(session_state.get(key, default)) for key, default in DEBUG_MODE_FLAGS.items()}
+    snapshot = session_state.get(_DEBUG_SNAPSHOT_KEY)
+    if snapshot is None:
+        # First render: seed the global from the primary (Load Data) box, which
+        # defaults on -> verbose out of the box.
+        global_on = current["debug_mode"]
+    else:
+        global_on = bool(session_state.get(_CONSOLE_DEBUG_KEY, current["debug_mode"]))
+        # A checkbox that changed since last render is the "last writer" and wins.
+        for key in DEBUG_MODE_FLAGS:
+            if current[key] != bool(snapshot.get(key, DEBUG_MODE_FLAGS[key])):
+                global_on = current[key]
+    session_state[_DEBUG_SNAPSHOT_KEY] = current
+    session_state[_CONSOLE_DEBUG_KEY] = global_on
+    return global_on
+
+
 def render_current_page():
     """Render the current page based on state."""
     from .pages import (
@@ -565,6 +609,18 @@ def render_current_page():
     )
 
     current_page = get_state("current_page", "home")
+
+    # The per-page "Debug Mode" checkboxes all drive console log verbosity globally,
+    # last-writer-wins: whichever box the user just toggled sets the global level.
+    # Applied here in the dispatcher (runs every rerun, every page) so it holds on
+    # all steps. INFO -> all info + errors on the console; WARNING -> only
+    # warnings/errors (info still goes to the JSONL log file). Verbose by default.
+    try:
+        from bfs2.utils.logging_setup import set_console_level
+
+        set_console_level("INFO" if resolve_console_debug(st.session_state) else "WARNING")
+    except Exception:  # noqa: BLE001 — console verbosity is best-effort, never break a page
+        pass
 
     page_renderers = {
         "home": render_home_page,
@@ -647,6 +703,16 @@ def main():
         project_root = Path(get_state("project_root", "project"))
         configure_logging(log_dir=project_root / "logs")
     except Exception:
+        pass
+
+    # configure_logging re-adds the console handler at INFO every rerun; re-apply the
+    # last-known Debug Mode console level NOW so logs emitted before render_current_page
+    # (e.g. widget-state hydration) also honor it. The dispatcher re-resolves toggles.
+    try:
+        from bfs2.utils.logging_setup import set_console_level
+
+        set_console_level("INFO" if st.session_state.get(_CONSOLE_DEBUG_KEY, True) else "WARNING")
+    except Exception:  # noqa: BLE001 — console verbosity is best-effort
         pass
 
     # Auto-restore completed stages on first load

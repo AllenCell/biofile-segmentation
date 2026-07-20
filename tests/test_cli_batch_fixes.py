@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
-from bfs2.cli import _batch_scene_selection, _needs_cublas_warmup
+from bfs2.cli import _batch_scene_selection, _needs_cublas_warmup, _write_processed_filelist
 
 
 @pytest.mark.unit
@@ -57,3 +59,75 @@ class TestBatchSceneSelection:
     def test_none_when_scene_index_is_nan(self):
         row = pd.Series({"path": "a.nd2", "scene_index": float("nan")})
         assert _batch_scene_selection(row) is None
+
+
+@pytest.mark.unit
+def test_write_processed_filelist_merges_detected_crops(tmp_path):
+    """The processed file list lands at the project root with detected crop dims merged in."""
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "detected_crops.csv").write_text(
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nimg,3,40,10,500,20,600\n"
+    )
+    dataset_path = tmp_path / "plate.csv"
+    df = pd.DataFrame({"path": ["/data/img.nd2"], "scene_index": [0]})
+
+    out = _write_processed_filelist(tmp_path, dataset_path, df, "path")
+
+    assert out == tmp_path / "plate.processed.csv"
+    written = pd.read_csv(out)
+    assert int(written.loc[0, "crop_z_min"]) == 3
+    assert int(written.loc[0, "crop_x_max"]) == 600
+    assert written.loc[0, "path"] == "/data/img.nd2"
+
+
+@pytest.mark.unit
+def test_write_processed_filelist_fills_preexisting_float_crop_columns(tmp_path):
+    """Real file lists ship crop_* as all-NaN float64; filling them must not raise on the
+    string detected values (the bug the first cut missed)."""
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "detected_crops.csv").write_text(
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nimg,3,40,10,500,20,600\n"
+    )
+    dataset_path = tmp_path / "plate.csv"
+    # crop_* present but empty -> read as float64 NaN, exactly like the generated file list
+    df = pd.DataFrame(
+        {
+            "path": ["/data/img.nd2"],
+            "scene_index": [0],
+            "crop_z_min": [float("nan")],
+            "crop_z_max": [float("nan")],
+            "crop_y_min": [float("nan")],
+            "crop_y_max": [float("nan")],
+            "crop_x_min": [float("nan")],
+            "crop_x_max": [float("nan")],
+        }
+    )
+    out = _write_processed_filelist(tmp_path, dataset_path, df, "path")
+    written = pd.read_csv(out)
+    assert int(written.loc[0, "crop_z_min"]) == 3
+    assert int(written.loc[0, "crop_x_max"]) == 600
+
+
+@pytest.mark.unit
+def test_write_processed_filelist_no_crops_still_writes(tmp_path):
+    """With no detected_crops.csv the file list is still written (the processing record)."""
+    dataset_path = tmp_path / "plate.csv"
+    df = pd.DataFrame({"scene_path": ["/data/a.nd2", "/data/b.nd2"]})
+    out = _write_processed_filelist(tmp_path, dataset_path, df, "scene_path")
+    assert out == tmp_path / "plate.processed.csv"
+    assert len(pd.read_csv(out)) == 2
+
+
+@pytest.mark.unit
+def test_write_processed_filelist_keeps_explicit_row_crop(tmp_path):
+    """An explicit per-row crop in the input list is not overwritten by the detected box."""
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "detected_crops.csv").write_text(
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nimg,3,40,10,500,20,600\n"
+    )
+    dataset_path = tmp_path / "plate.csv"
+    df = pd.DataFrame({"path": ["/data/img.nd2"], "scene_index": [0], "crop_z_min": [7]})
+    out = _write_processed_filelist(tmp_path, dataset_path, df, "path")
+    written = pd.read_csv(out)
+    assert int(written.loc[0, "crop_z_min"]) == 7  # explicit wins
+    assert int(written.loc[0, "crop_z_max"]) == 40  # blank filled from detected

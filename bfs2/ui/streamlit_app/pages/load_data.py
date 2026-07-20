@@ -54,6 +54,81 @@ def _bump_file_table_version() -> None:
     set_state("file_table_version", get_state("file_table_version", 0) + 1)
 
 
+def _scenes_need_metadata(scenes: pd.Series) -> bool:
+    """True when a file's rows still need a metadata read to label their scenes.
+
+    If every row already has a non-empty ``scenes`` value, the (I/O-bound) ND2
+    metadata read can be skipped — the normalization can't improve an already-set
+    label enough to justify opening a remote/UNC file. This is what lets an
+    already-populated file list (skill-generated, or GUI-saved) load instantly.
+    """
+    if len(scenes) == 0:
+        return False
+    return not (scenes.notna().all() and (scenes.astype(str).str.strip() != "").all())
+
+
+def _read_metadata_concurrent(paths: list, nd2_reader_mode: str, tiff_layout_sig: str) -> dict:
+    """Read ``get_cached_metadata`` for several files concurrently.
+
+    The per-file reads are I/O-bound (remote S3 stream / SMB), so a small thread
+    pool cuts wall-clock roughly linearly vs the old sequential loop. Streamlit's
+    ScriptRunContext is propagated to the workers so ``@st.cache_data`` behaves and
+    reads are cached (and their console output is still captured). Returns
+    ``{path: meta|None}``. Never raises — a per-file failure yields ``None`` for
+    that path so the sync degrades gracefully.
+    """
+    if not paths:
+        return {}
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    try:
+        from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+
+        ctx = get_script_run_ctx()
+    except Exception:  # noqa: BLE001 — ctx propagation is best-effort
+        add_script_run_ctx = None  # type: ignore[assignment]
+        ctx = None
+
+    def _init() -> None:
+        if add_script_run_ctx is not None and ctx is not None:
+            add_script_run_ctx(threading.current_thread(), ctx)
+
+    def _read(path: str) -> tuple[str, dict | None]:
+        try:
+            return path, get_cached_metadata(path, nd2_reader_mode, tiff_layout_sig)
+        except Exception:  # noqa: BLE001 — one bad file must not fail the whole sync
+            return path, None
+
+    str_paths = [str(p) for p in paths]
+    max_workers = min(8, len(str_paths))
+    with ThreadPoolExecutor(max_workers=max_workers, initializer=_init) as ex:
+        return dict(ex.map(_read, str_paths))
+
+
+def _inspector_rows(df: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
+    """Pick the rows the Load Data file-inspector should offer.
+
+    Prefer files that passed the on-disk existence check (``valid``). If *none*
+    are valid — a windows/UNC (``\\\\allen\\...``) file list opened where that
+    share isn't mounted, a remote URL, or a moved file — fall back to the
+    ``selected`` rows so the inspector (and its parameter widgets) still render
+    instead of the whole config UI vanishing. Returns ``(rows, unverified)``
+    where ``unverified`` is True when the fallback was used (caller warns).
+    """
+    if "valid" in df.columns:
+        valid_df = df[df["valid"].fillna(False).astype(bool)]
+    else:
+        valid_df = df
+    if len(valid_df) > 0:
+        return valid_df, False
+    if "selected" in df.columns:
+        fallback = df[df["selected"].fillna(False).astype(bool)]
+    else:
+        fallback = df
+    return fallback, len(fallback) > 0
+
+
 def _sync_load_data_widget_params(*, save: bool = True, backup: bool = False) -> dict[str, str]:
     """Persist current load-data widget state and return a fresh params snapshot."""
     from ..params import batch_update_params
@@ -1658,7 +1733,10 @@ def render_load_data_page():
                 _load_file_list_csv_into_state(candidate_csv, show_feedback=False)
 
     with top_col2:
-        sm.checkbox("Debug Mode", "debug_mode", default=False)
+        # Debug Mode (default on) drives terminal verbosity app-wide; the actual
+        # console-level switch is applied in app.render_current_page so it holds on
+        # every step page, not only here.
+        sm.checkbox("Debug Mode", "debug_mode", default=True)
 
     # ND2 Reader selector (in sidebar for less clutter)
     with st.sidebar:
@@ -2405,30 +2483,38 @@ def _sync_metadata_to_all_files(params: dict):
     if "scenes" in dataset_df.columns and dataset_df["scenes"].dtype != object:
         dataset_df["scenes"] = dataset_df["scenes"].astype(object)
 
-    # Populate or normalize scenes from metadata for each unique file
+    # Populate or normalize scenes from metadata for each unique file. Reading ND2
+    # metadata is I/O-bound (remote S3 stream / SMB stat), so: (1) skip files whose
+    # rows are already labeled — no read needed, which makes an already-populated
+    # file list load instantly — and (2) read the remaining files CONCURRENTLY
+    # instead of one-at-a-time. Reads happen off the main thread; the dataframe is
+    # mutated here on the main thread from the collected results.
     if "scenes" in dataset_df.columns:
-        for file_path in dataset_df["path"].unique():
-            path_mask = dataset_df["path"] == file_path
-            file_rows = dataset_df.loc[path_mask]
-            sys.stderr.write(
-                f"[metadata] scene_normalization calling get_cached_metadata for {Path(str(file_path)).name}\n"
-            )
-            meta = get_cached_metadata(str(file_path), nd2_mode, _current_tiff_layout_sig())
-            if meta:
-                scene_names = meta.get("scene_names", [])
-                estimated_well_ids = meta.get("estimated_well_ids") or []
-                if scene_names:
-                    for _, row in file_rows.iterrows():
-                        si = int(row["scene_index"]) if pd.notna(row.get("scene_index")) else 0
-                        if si < len(scene_names):
-                            expected_label = _scene_display_label(
-                                scene_names[si],
-                                estimated_well_ids[si] if si < len(estimated_well_ids) else None,
-                            )
-                            cur = row.get("scenes")
-                            if pd.isna(cur) or str(cur).strip() != expected_label:
-                                dataset_df.loc[row.name, "scenes"] = expected_label
-                                changed = True
+        paths_needing_meta = [
+            fp
+            for fp in dataset_df["path"].unique()
+            if _scenes_need_metadata(dataset_df.loc[dataset_df["path"] == fp, "scenes"])
+        ]
+        metas = _read_metadata_concurrent(paths_needing_meta, nd2_mode, _current_tiff_layout_sig())
+        for file_path in paths_needing_meta:
+            meta = metas.get(str(file_path))
+            if not meta:
+                continue
+            file_rows = dataset_df.loc[dataset_df["path"] == file_path]
+            scene_names = meta.get("scene_names", [])
+            estimated_well_ids = meta.get("estimated_well_ids") or []
+            if scene_names:
+                for _, row in file_rows.iterrows():
+                    si = int(row["scene_index"]) if pd.notna(row.get("scene_index")) else 0
+                    if si < len(scene_names):
+                        expected_label = _scene_display_label(
+                            scene_names[si],
+                            estimated_well_ids[si] if si < len(estimated_well_ids) else None,
+                        )
+                        cur = row.get("scenes")
+                        if pd.isna(cur) or str(cur).strip() != expected_label:
+                            dataset_df.loc[row.name, "scenes"] = expected_label
+                            changed = True
 
     # Populate tp_start/tp_end from global tp_range param where missing
     if "tp_start" in dataset_df.columns and dataset_df["tp_start"].isna().any():
@@ -6189,7 +6275,17 @@ def render_file_table(df: pd.DataFrame, params: dict):
     # File inspector with preview
     if selected > 0:
         st.markdown("---")
-        valid_df = df[df["valid"].fillna(False).astype(bool)] if "valid" in df.columns else df
+        valid_df, inspector_unverified = _inspector_rows(df)
+        if inspector_unverified:
+            # No selected file passed the on-disk existence check — e.g. a windows/UNC
+            # (\\allen\...) file list opened where that share isn't mounted, a remote URL,
+            # or a moved file. We fall back to the selected rows so params can still be
+            # viewed/edited; say why. File reads still happen on demand (and may fail).
+            st.warning(
+                "None of the selected files could be verified on disk (network share "
+                "not mounted here, remote path, or moved). Showing them anyway so you "
+                "can review parameters — file reads/preview happen on demand and may fail."
+            )
         if len(valid_df) > 0:
             # Build unique labels including scene for multi-scene files
             inspect_options = list(valid_df.index)
@@ -6302,6 +6398,16 @@ def render_file_table(df: pd.DataFrame, params: dict):
                     render_processing_params(meta, params, selected_path)
 
                     render_crop_settings_csv(selected_path, params, meta, selected_scene)
+                else:
+                    # Metadata couldn't be read (unreadable path, unmounted share, or an
+                    # unsupported/remote file in this runtime). Say so instead of leaving
+                    # the inspector silently empty — the per-file widgets need metadata.
+                    st.warning(
+                        f"Could not read metadata from `{Path(selected_path).name}`. "
+                        "The file may be on an unmounted share, moved, or unreadable in this "
+                        "environment. Verify the path resolves here (use the linux/local file-list "
+                        "variant if the app runs where those paths are mounted)."
+                    )
 
             with right:
                 if meta:

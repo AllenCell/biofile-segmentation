@@ -364,12 +364,17 @@ def _get_scene_crop_region(
             log.warning(f"Failed to read per-scene crop coords from {file_list_csv}: {exc}")
 
     # --- Fallback: per-scene coords already in params (set from CSV row) ---
-    # Use 'is not None' instead of truthiness — 0 is a valid coordinate.
-    if any(params.get(k) is not None for k in crop_keys):
+    # Skip None AND empty strings (0 is still a valid coordinate). A params CSV
+    # with blank crop_* entries (headless auto-crop) yields "" here, and int("")
+    # would raise ValueError.
+    def _has_coord(v: Any) -> bool:
+        return v is not None and str(v).strip() != ""
+
+    if any(_has_coord(params.get(k)) for k in crop_keys):
         region = {}
         for k in crop_keys:
             v = params.get(k)
-            if v is not None:
+            if _has_coord(v):
                 region[k] = int(v)
         if region:
             log.info(
@@ -380,6 +385,47 @@ def _get_scene_crop_region(
             return region
 
     return None
+
+
+def _record_detected_crop(output_dir: Path, file_stem: str, params: dict[str, Any]) -> None:
+    """Append the auto-detected crop for one position to ``<project>/configs/detected_crops.csv``.
+
+    Provenance record of the FL-processing settings: the input file list leaves
+    ``crop_*`` blank (batch auto-computes), so this captures the box actually used
+    per position (one row per file_stem). Idempotent — skips a file_stem already
+    recorded so re-runs don't duplicate.
+
+    ``output_dir`` is the preprocessing output dir (``<project>/preprocessed``); the
+    record belongs at the project root so ``bfs train_labelfree`` finds it next to
+    ``configs/processing_parameters.csv``.
+    """
+    keys = ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+    coords = {k: params.get(k) for k in keys}
+    if not all(v not in (None, "") for v in coords.values()):
+        return  # crop not computed (disabled or failed) — nothing to record
+    import csv as _csv
+
+    d = Path(output_dir)
+    project = d.parent if d.name == "preprocessed" else d
+    cfg = project / "configs"
+    cfg.mkdir(parents=True, exist_ok=True)
+    path = cfg / "detected_crops.csv"
+    if path.exists():
+        try:
+            with open(path, newline="") as fh:
+                if any(row.get("file_stem") == file_stem for row in _csv.DictReader(fh)):
+                    return
+        except OSError:
+            pass
+    write_header = not path.exists()
+    try:
+        with open(path, "a", newline="") as fh:
+            w = _csv.writer(fh)
+            if write_header:
+                w.writerow(["file_stem", *keys])
+            w.writerow([file_stem, *(int(coords[k]) for k in keys)])
+    except OSError as exc:  # noqa: BLE001 — provenance record is best-effort
+        logger.warning(f"Could not write detected-crop record to {path}: {exc}")
 
 
 def _parse_channel_filter(params: dict[str, Any]) -> set[int] | None:
@@ -2834,6 +2880,9 @@ def _process_single_raw_file(
             raw_tiffs_dir = raw_dir  # Raw TIFFs now exist
 
         stages_run.append("save_raw")
+        # Record the auto-detected crop box for this position (provenance record;
+        # the input file list leaves crop_* blank for headless auto-crop).
+        _record_detected_crop(output_dir, file_stem, params)
 
     # Stage 1: Extract with black reference correction
     if black_reference and black_reference_mode == "offset":
@@ -2990,11 +3039,25 @@ def _process_single_raw_file(
                 scene_out = br_output / scene_dir.name
                 scene_out.mkdir(parents=True, exist_ok=True)
 
-                # Use explicit BR path if provided, otherwise auto-detect
+                # Use explicit BR path if provided, otherwise auto-detect. A remote
+                # (http/s3) br_path is read in place by RemoteND2Reader (streamed +
+                # median-projected, exactly like a local \\allen BR) — no download.
+                # But Path() collapses the URL (https:// -> https:/) and .exists() is
+                # False for remote, so un-mangle it and skip the local-file checks.
+                from bfs2.io.remote_file_utils import is_remote_url, unmangle_url
+
                 br_manual = None
                 br_auto = True
-                if black_reference_path and black_reference_path.exists():
-                    # If br_path is a file, use it directly; if directory, search for BR files
+                br_raw = str(black_reference_path) if black_reference_path else ""
+                if params and str(params.get("br_path", "")).strip():
+                    br_raw = str(params["br_path"]).strip()  # file-list value is never Path()-mangled
+                br_raw = unmangle_url(br_raw)
+
+                if br_raw and is_remote_url(br_raw):
+                    br_manual = {"C0": br_raw}  # RemoteND2Reader handles the remote read
+                    br_auto = False
+                elif black_reference_path and black_reference_path.exists():
+                    # Local BR: use the file directly, or search a directory for BR files
                     if black_reference_path.is_file():
                         br_manual = {"C0": str(black_reference_path)}
                     else:

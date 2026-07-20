@@ -16,6 +16,7 @@ import re
 import struct
 import threading
 import zlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -494,6 +495,25 @@ def get_file_extension(path: str) -> str:
     clean_path = path.split("?")[0]
     # Get extension
     return clean_path.lower().split(".")[-1]
+
+
+_REMOTE_SCHEMES = ("http://", "https://", "s3://", "gs://", "az://", "abfs://", "gcs://")
+
+
+def is_remote_url(path: str | Path) -> bool:
+    """True if ``path`` is a remote URL (http/https/s3/gs/az) rather than a local path.
+
+    Use this instead of ``Path(path).exists()`` for BR/input paths: ``Path()``
+    collapses ``https://`` to ``https:/`` and ``.exists()`` is always False for
+    remote URLs. Remote ND2s are read (and median-projected) in place via
+    :class:`RemoteND2Reader`, so there is no need to download them first.
+    """
+    return str(path).startswith(_REMOTE_SCHEMES)
+
+
+def unmangle_url(path: str) -> str:
+    """Repair a URL that ``Path()`` collapsed (``https:/host`` -> ``https://host``)."""
+    return re.sub(r"^(https?|s3|gs|az|abfs|gcs):/(?!/)", r"\1://", str(path))
 
 
 def _s3_storage_options() -> dict[str, Any]:
