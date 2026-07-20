@@ -1069,6 +1069,42 @@ def test_resolve_cp3_python_conda_returns_none_python(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+def test_resolve_cp3_python_conda_ignores_stale_venv_path(tmp_path, monkeypatch):
+    """Conda env type must NOT resolve a venv interpreter from a stale
+    cp3_env_path — selecting conda should use the named conda env even when an
+    old venv path is still present in the config."""
+    from bfs2.preprocessing import denoise as denoise_mod
+
+    # A real, resolvable venv directory left over from a prior venv install.
+    stale_venv = _make_fake_venv(tmp_path, ".venv-cp3")
+    monkeypatch.setattr(denoise_mod, "_find_bfs_root_candidates", lambda: [tmp_path])
+
+    params = {
+        "cp3_env_type": "conda",
+        "cp3_env_name": "cp3_3.13",
+        "cp3_env_path": str(stale_venv),
+    }
+    python_exe, env_name = denoise_mod.resolve_cp3_python_from_params(params)
+    assert python_exe is None, "conda mode must not resolve the stale venv python"
+    assert env_name == "cp3_3.13"
+
+
+@pytest.mark.unit
+def test_resolve_cp3_python_conda_explicit_python_still_wins(tmp_path):
+    """An explicit, on-disk cp3_python overrides conda env_type."""
+    from bfs2.preprocessing.denoise import resolve_cp3_python_from_params
+
+    venv = _make_fake_venv(tmp_path, "explicit_env")
+    explicit = venv / "Scripts" / "python.exe"
+
+    python_exe, _env_name = resolve_cp3_python_from_params(
+        {"cp3_env_type": "conda", "cp3_env_name": "cp3_3.13"},
+        cp3_python=str(explicit),
+    )
+    assert python_exe == str(explicit)
+
+
+@pytest.mark.unit
 def test_resolve_cp3_python_venv_missing_returns_none(tmp_path, monkeypatch):
     """venv type with no matching directory returns (None, env_name)."""
     from bfs2.preprocessing import denoise as denoise_mod
@@ -1204,9 +1240,7 @@ def test_discover_preprocessed_scene_indices_finds_noncontiguous(tmp_path):
         d.mkdir(parents=True)
         (d / "x_C0_T0001.tif").touch()
 
-    result = discover_preprocessed_scene_indices(
-        f"/raw/{stem}.nd2", tmp_path, "Auto (use preprocessing chain)", {}
-    )
+    result = discover_preprocessed_scene_indices(f"/raw/{stem}.nd2", tmp_path, "Auto (use preprocessing chain)", {})
     assert result == [0, 1, 3, 9]
 
 

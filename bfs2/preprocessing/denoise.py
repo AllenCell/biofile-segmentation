@@ -121,11 +121,16 @@ def resolve_cp3_python_from_params(
     """Resolve a CP3 python executable and effective env name from params.
 
     Priority:
-      1. Explicit ``cp3_python`` arg / param (must exist on disk)
-      2. ``cp3_env_path`` (treat as venv directory)
-      3. If ``cp3_env_type`` is venv/uv, search BFS root candidates for a
+      1. Explicit ``cp3_python`` arg / param (must exist on disk) — an explicit
+         interpreter always wins, regardless of ``cp3_env_type``.
+      2. If ``cp3_env_type`` is ``conda``, return ``(None, env_name)`` so the
+         caller resolves the named conda env. A venv-style ``cp3_env_path``
+         (often stale from a previous install) must NOT override an explicit
+         conda selection.
+      3. ``cp3_env_path`` (treat as venv directory)
+      4. If ``cp3_env_type`` is venv/uv, search BFS root candidates for a
          directory matching ``cp3_env_name`` (or ``.venv-cp3`` as fallback)
-      4. Return ``(None, env_name)`` to signal conda fallback
+      5. Return ``(None, env_name)`` to signal conda fallback
 
     Returns
     -------
@@ -146,6 +151,13 @@ def resolve_cp3_python_from_params(
     env_type = str(params.get("cp3_env_type", "venv")).lower()
     env_name = params.get("cp3_env_name") or cp3_env_name or ""
     env_path = params.get("cp3_env_path") or ""
+
+    # Conda mode: do not resolve a venv interpreter from cp3_env_path or the
+    # venv search. Signal the caller to resolve the named conda env instead, so
+    # selecting "conda" actually uses the conda env even when a stale
+    # cp3_env_path (from a prior venv install) is still present in the config.
+    if env_type == "conda":
+        return None, env_name or None
 
     if env_path:
         env_dir = Path(env_path)

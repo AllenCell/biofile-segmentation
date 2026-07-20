@@ -491,7 +491,7 @@ def _register_bf16_output_cast(net, device_id: int, slot: int) -> None:
 
         net.register_forward_hook(_hook)
         print(
-            f"[CP3 Runner] GPU {device_id} slot {slot}: bf16 output→fp32 cast hook registered",
+            f"[CP3 Runner] GPU {device_id} slot {slot}: bf16 output->fp32 cast hook registered",
             flush=True,
         )
     except Exception as exc:
