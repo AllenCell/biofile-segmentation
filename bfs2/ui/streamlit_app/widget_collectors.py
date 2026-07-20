@@ -417,7 +417,6 @@ def collect_preprocess_widgets() -> dict[str, str]:
         # Denoise advanced
         "denoise_input_source",
         "denoise_input_path",
-        "denoise_black_offset",
         "cp3_python",
         "cp3_env_name",
         "cp3_env_type",

@@ -302,7 +302,6 @@ def denoise_all_channels_task(
     p_low: float,
     p_high: float,
     channel_params: dict,  # {ch: (raw_max, out_min, out_max)}
-    black_offset: int = 100,
     eval_mode: str = "slice",
     save_raw: bool = False,
     scene_idx: int | None = None,
@@ -356,8 +355,6 @@ def denoise_all_channels_task(
         Percentile bounds for dynamic mode
     channel_params : dict
         Per-channel parameters: {ch: (raw_max, out_min, out_max)}
-    black_offset : int
-        Black offset value
     eval_mode : str
         "slice" or "3d"
     save_raw : bool
@@ -437,8 +434,6 @@ def denoise_all_channels_task(
             str(threaded_workers),
             "--file_workers",
             str(file_workers),
-            "--black_offset",
-            str(black_offset),
             "--eval_mode",
             eval_mode,
             "--tp_start",
@@ -1165,7 +1160,6 @@ def denoise_cp3_parallel(
         "p_low": p_low,
         "p_high": p_high,
         "channel_params": channel_params,
-        "black_offset": int(params.get("denoise_black_offset") or 100),
         "eval_mode": eval_mode,
         "save_raw": False,
         "scene_idx": scene_idx,

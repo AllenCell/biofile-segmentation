@@ -284,14 +284,6 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
                 df.at[idx, "Value"] = "auto"
             elif low == "":
                 df.at[idx, "Value"] = "percentile"
-        elif param_name == "denoise_black_offset":
-            # M-PRE1: the runner default is 100 (denoise_parallel.py uses
-            # int(params.get("denoise_black_offset", 100))), but old CSVs
-            # carried the stale registry default 0. Only heal an empty/blank
-            # legacy value to the runner-intended 100; NEVER rewrite an explicit
-            # numeric value (0 is a deliberate "no offset" choice).
-            if current_val == "":
-                df.at[idx, "Value"] = "100"
         elif param_name == "track_search_radius":
             # M-TRK2: canonical sentinel is the lowercase string "auto"; any
             # numeric value passes through unchanged. Normalize case/blank of

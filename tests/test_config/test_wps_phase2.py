@@ -6,7 +6,6 @@ migration heals (``bfs2/config/params_io.py``). These tests assert:
 * every newly-registered Phase-2 key is present in ``DEFAULT_PARAMS`` with its
   expected default value (mode-A round-trip halves),
 * a representative subset round-trips GUI-persist -> CSV -> reload -> get_param,
-* the M-PRE1 ``denoise_black_offset`` heal (empty -> 100, explicit value kept),
 * the M-TRK2 ``track_search_radius`` sentinel normalization (canonical "auto").
 """
 
@@ -109,44 +108,6 @@ class TestRoundTripSubset:
         params = ensure_default_params(csv_path)
         for key, _default, _stage in _NEWLY_REGISTERED:
             assert key in params, f"{key} not bootstrapped into a fresh CSV"
-
-
-@pytest.mark.unit
-class TestDenoiseBlackOffsetHeal:
-    """M-PRE1: registry default is now 100 (matches runner intent).
-
-    The heal coerces only an empty/blank legacy value to 100; an explicit
-    numeric value (especially a deliberate 0) must be preserved.
-    """
-
-    def _write(self, csv_path: Path, value: str) -> None:
-        save_params_csv(
-            csv_path,
-            [{"Parameter": "denoise_black_offset", "Value": value, "Stage": "denoise", "Description": ""}],
-            backup=False,
-        )
-
-    def test_registry_default_is_100(self) -> None:
-        assert _LOOKUP["denoise_black_offset"]["Value"] == "100"
-
-    def test_empty_legacy_value_healed_to_100(self, tmp_path: Path) -> None:
-        csv_path = tmp_path / "old.csv"
-        self._write(csv_path, "")
-        migrate_params_csv(csv_path)
-        assert load_params_csv(csv_path)["denoise_black_offset"] == "100"
-
-    def test_explicit_zero_preserved(self, tmp_path: Path) -> None:
-        # 0 is a deliberate "no offset" choice and must never be rewritten.
-        csv_path = tmp_path / "old.csv"
-        self._write(csv_path, "0")
-        migrate_params_csv(csv_path)
-        assert load_params_csv(csv_path)["denoise_black_offset"] == "0"
-
-    def test_explicit_value_preserved(self, tmp_path: Path) -> None:
-        csv_path = tmp_path / "old.csv"
-        self._write(csv_path, "250")
-        migrate_params_csv(csv_path)
-        assert load_params_csv(csv_path)["denoise_black_offset"] == "250"
 
 
 @pytest.mark.unit
