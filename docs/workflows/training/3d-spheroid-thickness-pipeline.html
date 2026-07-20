@@ -31,6 +31,13 @@ VAST network share for downstream analysis.
     
 
     <p>A full pipeline for 3D spheroid and organoid imaging: segment nuclei and cell compartments, extract nuclei and cell features, run the <a href="../../plugins/spheroid_thickness_metrics/"><code>spheroid_thickness_metrics</code></a> postprocess plugin to compute shell-vs-lumen geometry and per-cell monolayer/multilayer classification, then convert the volume to OME-Zarr and copy the result to a VAST network share for downstream analysis.</p>
+<h2 id="narrated-walkthrough">Narrated walkthrough</h2>
+<video controls preload="metadata" width="960" style="max-width:100%;height:auto;border-radius:8px" poster="assets/3d-spheroid-thickness-pipeline/1.png">
+  <source src="assets/3d-spheroid-thickness-pipeline/3d-spheroid-thickness-pipeline_narrated.mp4" type="video/mp4">
+  Your browser can't play embedded video — <a href="assets/3d-spheroid-thickness-pipeline/3d-spheroid-thickness-pipeline_narrated.mp4">download the MP4</a>.
+</video>
+
+<p>An 8-minute voice-over walkthrough of this recipe in the BFS2 GUI, page by page, calling out only the settings this recipe changes from a fresh install. Prefer to skim? The annotated screenshots for every step are inlined below.</p>
 <h2 id="what-this-recipe-gives-you">What this recipe gives you</h2>
 <ul>
 <li>A per-spheroid metrics CSV (<code>&lt;scene&gt;_spheroid_metrics.csv</code>) with the ~40 columns documented in the <a href="../../plugins/spheroid_thickness_metrics/">spheroid_thickness_metrics column reference</a>: solid / lumen / shell volumes, equivalent-sphere diameters, principal-axis diameters, and surface-normal thickness statistics.</li>
@@ -184,6 +191,12 @@ VAST network share for downstream analysis.
         <tbody>
           
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/6c11772afac6494cc8a1836fc15f4fa42d21c644">6c11772</a></td>
+            <td class="when">2026-07-03</td>
+            <td>docs(training): add narrated 4K walkthrough video to spheroid recipe</td>
+          </tr>
+          
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/722105cbb4e5fcf07a322dc212c6a6d071facd3d">722105c</a></td>
             <td class="when">2026-05-19</td>
             <td>docs(workflows): restructure 3D spheroid guide + add lightbox image viewer (#290)</td>
@@ -211,11 +224,11 @@ VAST network share for downstream analysis.
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=722105cbb4e5fcf07a322dc212c6a6d071facd3d" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/3d-spheroid-thickness-pipeline%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/3d-spheroid-thickness-pipeline.html&commit=6c11772afac6494cc8a1836fc15f4fa42d21c644" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/722105cbb4e5fcf07a322dc212c6a6d071facd3d"><code>722105c</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/6c11772afac6494cc8a1836fc15f4fa42d21c644"><code>6c11772</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 

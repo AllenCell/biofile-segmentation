@@ -1,0 +1,142 @@
+{
+  "recipe": "3d-spheroid-thickness-pipeline",
+  "title": "3D Spheroid Thickness Pipeline — BFS2 walkthrough",
+  "voice_hint": "calm, clear, instructional; ~150 wpm",
+  "width": 1920,
+  "height": 1080,
+  "fps": 25,
+  "note": "Narration text is authored; the 't' (start seconds) and 'image' fields are filled per source: a live GUI recording sets 't' from the driven pacing (narrate_demo.py); the screenshot fallback uses 'image' (narrate_slideshow.py). One cue per page/tab, matching the recipe's asset numbering.",
+  "cues": [
+    {
+      "step": "intro",
+      "image": "1.png",
+      "text": "This is the BFS2 three-D spheroid thickness pipeline. Starting from a fresh install, we'll segment nuclei and cells in a spheroid, measure per-cell shell thickness, and export everything to OME-Zarr. Along the way I'll only touch the settings this recipe changes from the defaults."
+    },
+    {
+      "step": "project_root",
+      "image": "1.png",
+      "text": "First, set the Project Root in the sidebar — this is the output folder for every stage — and click Create Project Dir. All masks, features, and zarr outputs will land here."
+    },
+    {
+      "step": "load_data",
+      "page": "Load Data",
+      "image": "1.png",
+      "text": "On the Load Data page, point BFS2 at a spheroid file and set the black-reference image path just below it. Voxel sizes auto-detect from the ND2, CZI, or OME metadata — override the X-Y and Z spacing only if the tags are missing, because every downstream measurement is physical-units aware. Choose the nuclear and cell wavelength channels — here 488 and 640 — and set the timepoint range and channels to process. Then enable three-D bounding-box cropping: set Crop to 115 percent and minimum component size to 30, pick the cell channel for R-O-I detection and both channels for Z detection, and check Use Specific Timepoint set to the last frame so the crop is computed from the most-developed spheroid. Click Calculate All Scenes, then Save and Mark Complete, and Save C-S-V so the file list carries the per-scene crop region."
+    },
+    {
+      "step": "preprocess_top",
+      "page": "Preprocess",
+      "image": "2a.png",
+      "text": "Move to Preprocess. Leave Save Raw TIFFs, Skip if exists, and Debug Mode checked at the top. This recipe runs three corrections in order across the four tabs — black reference, Z-attenuation, then Cellpose-3 denoising."
+    },
+    {
+      "step": "preprocess_blackref",
+      "page": "Preprocess",
+      "tab": "Black Reference",
+      "image": "2a.png",
+      "text": "On the Black Reference tab, enable correction and set the mode to Image Subtraction, which subtracts the camera's black-reference frame you supplied on Load Data. Under Channels to Correct, check only the fluorescence channels — 488 and 640 — and leave the dummy and transmitted-light channels off. Check Save B-R Projections so you get a diagnostic per scene."
+    },
+    {
+      "step": "preprocess_zatten",
+      "page": "Preprocess",
+      "tab": "Z-Attenuation",
+      "image": "2b.png",
+      "text": "On the Z-Attenuation tab, enable correction and set the input source to Black-Ref Subtracted so it consumes the previous step. Correct the 488 and 640 channels. Use the exponential Z model with target percentile 99, and for photobleaching set the time model to auto, max gain 50, with Boost Only checked so we brighten deep or bleached planes without ever attenuating signal. Keep the diagnostics and G-P-U options on."
+    },
+    {
+      "step": "preprocess_denoise",
+      "page": "Preprocess",
+      "tab": "Denoise",
+      "image": "2c.png",
+      "text": "On the Denoise tab, enable denoising with the Cellpose-3 denoise-cyto-3 model, dynamic rescaling, and input source Black Ref plus Attenuation so it consumes the z-attenuation output. Denoise the 488 and 640 channels. Denoising runs in the separate Cellpose-3 conda environment as a subprocess."
+    },
+    {
+      "step": "preprocess_perf",
+      "page": "Preprocess",
+      "tab": "Performance",
+      "image": "2d.png",
+      "text": "On the Performance tab, tune the thread pools and multi-G-P-U scheduler to your workstation — here both G-P-Us with several slots each, and a few parallel scenes. Click Save Parameters, then Save and Run Preprocessing. Preprocessing reads the raw across the network and writes the cropped, corrected, denoised stacks locally."
+    },
+    {
+      "step": "segment_model",
+      "page": "Segment",
+      "tab": "Input & Model",
+      "image": "3a.png",
+      "text": "On to Segment. On the Input and Model tab, set both the nuclei and cell input source to the fully preprocessed output — Black Ref plus Attenuation plus Denoised — and enable both compartments. Point the nuclei and cell models at your fine-tuned Cellpose weights, or use the built-in c-p-s-a-m model, with the three-D flows method for both. Set the nuclei and cell flow and cell-probability thresholds, minimum sizes, and smoothing as shown. Importantly, check Override anisotropy and set it to 1.0 — otherwise Cellpose synthesizes Z slices for anisotropic data and slows things down for little benefit."
+    },
+    {
+      "step": "segment_roi",
+      "page": "Segment",
+      "tab": "ROI Detection",
+      "image": "3b.png",
+      "text": "On the R-O-I Detection tab, set the detection channel to the cell channel, use the robust threshold method, padding of 5, 8, 8, and a percentile around 85 — adjust this per cell line from the R-O-I overlay. Keep Save R-O-I Visualization on while you tune, then turn it off once the bounding box is stable."
+    },
+    {
+      "step": "segment_preproc",
+      "page": "Segment",
+      "tab": "Preprocessing",
+      "image": "3c.png",
+      "text": "On the segmentation Preprocessing tab, use Percentile Stretch with normalization in three-D for both the nuclei and cell compartments — a 1 to 99 percentile stretch gives Cellpose consistent contrast across scenes."
+    },
+    {
+      "step": "segment_perf",
+      "page": "Segment",
+      "tab": "Performance",
+      "image": "3d.png",
+      "text": "On the Segment Performance tab, select your G-P-Us and slots. You can enable B-Float-16, TensorRT, and torch-compile for speed. Run segmentation — it produces nuclei masks, then cell masks harmonized so each cell is relabeled by its nucleus."
+    },
+    {
+      "step": "features_measure",
+      "page": "Features",
+      "tab": "Measurements",
+      "image": "4a.png",
+      "text": "On the Features page, Measurements tab, enable G-P-U basic measurements for fast intensity and position stats, then enable CellProfiler measurements with G-P-U acceleration. Check Intensity Statistics, Size and Shape, and Haralick texture; check Neighbors set to the cell mask, touching. Set texture scales to 3 and gray levels to 256, and enable the advanced moments and new cp-measure features."
+    },
+    {
+      "step": "features_channels",
+      "page": "Features",
+      "tab": "Channels",
+      "image": "4b.png",
+      "text": "On the Channels tab, set the feature input source to the preprocessed output — typically Black Ref plus Attenuation plus Denoised — and select both the nuclei and cell masks to measure. Choose the 488 and 640 channels, and leave normalize-per-channel off."
+    },
+    {
+      "step": "features_tp",
+      "page": "Features",
+      "tab": "Timepoint Range",
+      "image": "4c.png",
+      "text": "The Timepoint Range tab only matters for timelapse data. This spheroid is a single timepoint, so there's nothing to set here."
+    },
+    {
+      "step": "features_output",
+      "page": "Features",
+      "tab": "Output Settings",
+      "image": "4d.png",
+      "text": "On Output Settings, choose C-S-V for a new dataset so you can spot-check the feature table in a spreadsheet; switch to Parquet for the full production run. Confirm the physical-units calibration."
+    },
+    {
+      "step": "features_perf",
+      "page": "Features",
+      "tab": "Performance",
+      "image": "4e.png",
+      "text": "On the Features Performance tab, set the number of G-P-Us and run feature extraction. You'll get one row per object with morphology, intensity, texture, and neighbor metrics."
+    },
+    {
+      "step": "plugins",
+      "page": "Plugins",
+      "image": "7.png",
+      "text": "On the Plugins page, enable Spheroid Thickness Metrics. Confirm the auto-detected voxel spacing matches your file, and leave the angular theta and phi bin defaults unless you need very high curvature resolution. This plugin fills the spheroid lumen, classifies exterior, lumen, and shell, and measures per-cell wall thickness."
+    },
+    {
+      "step": "postprocess",
+      "page": "Postprocess",
+      "image": "8.png",
+      "text": "Finally, on Postprocess, set the network base to your VAST share. The stage converts every output to OME-Zarr locally — masks, preprocessed images, and plugin arrays — then mirrors them to the share with a manifest. Note that in headless mode you also set an explicit manifest name."
+    },
+    {
+      "step": "outro",
+      "page": "Postprocess",
+      "image": "8.png",
+      "text": "That's the full pipeline. Save Parameters, then run the rest of your scenes headless with b-f-s batch using the same C-S-V. To verify, check that the spheroid-metrics C-S-V has a row per label with non-zero solid volume, the classification T-I-F shows exterior, lumen, and shell, and the VAST share holds a new zarr plus its manifest."
+    }
+  ]
+}
