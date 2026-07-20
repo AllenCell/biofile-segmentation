@@ -2449,6 +2449,12 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection)",
     },
+    {
+        "Parameter": "track_export_geff",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff)",
+    },
     {"Parameter": "track_verbose_logging", "Value": "False", "Stage": "track", "Description": "Verbose logging"},
     {"Parameter": "track_debug_mode", "Value": "False", "Stage": "track", "Description": "Debug mode"},
     {"Parameter": "track_async_io", "Value": "True", "Stage": "track", "Description": "Async I/O operations"},

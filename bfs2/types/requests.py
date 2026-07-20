@@ -685,6 +685,7 @@ class TrackingRequest(BaseRequest):
     save_lineage: bool = True
     save_cost_matrix: bool = False
     skip_existing: bool = False
+    export_geff: bool = False  # Write tracking_graph.geff (geff spatial-graph format)
 
     # Debug mask export
     save_merged_masks: bool = False  # Write isolated merged-object masks to subfolder
