@@ -537,6 +537,29 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
     # slider, selected row) can trigger a refresh when filters are active.
     state._summary_filter_refresh = update_summary
 
+    # Export per-object contact sheets (xy/xz/yz projections) for ALL annotated
+    # objects, grouped into <version>/<class>/ PNG sheets + an index CSV. Placed
+    # after the table so the table stays at index 6 (other code indexes it there).
+    annotation_export_btn = PushButton(text="Export contact sheets (annotations)")
+
+    def _on_export_annotations():
+        try:
+            from bfs2.visualization import contact_sheet_app
+
+            print("[INFO] Building annotation contact sheets (this may take a while)...")
+            summary = contact_sheet_app.export_annotations(state)
+            print(
+                f"[INFO] Annotation contact sheets: {summary.get('n_objects', 0)} objects, "
+                f"{summary.get('n_skipped', 0)} skipped -> {summary.get('version_dir')}"
+            )
+        except Exception as exc:
+            print(f"[ERROR] Annotation contact-sheet export failed: {exc}")
+            import traceback
+
+            traceback.print_exc()
+
+    annotation_export_btn.changed.connect(_on_export_annotations)
+
     # Build container
     container = Container(
         widgets=[
@@ -547,6 +570,7 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
             reset_filters_btn,
             filter_status_label,
             annotations_table,
+            annotation_export_btn,
         ],
         layout="vertical",
     )  # type: ignore[type-var]
@@ -1651,7 +1675,7 @@ def create_predictions_viewer_widget(
         Widget container with predictions controls
     """
     import numpy as np
-    from magicgui.widgets import CheckBox, Container, Label, PushButton, Table
+    from magicgui.widgets import CheckBox, Container, FloatSpinBox, Label, LineEdit, PushButton, SpinBox, Table
 
     # Store predictions in state for later access
     state._predictions_df = predictions_df
@@ -2457,6 +2481,42 @@ def create_predictions_viewer_widget(
     clear_selection_btn.changed.connect(clear_selection)
 
     # Build container
+    # Export prediction contact sheets. Inputs let the user cap the object count
+    # and restrict the predicted-probability range, so low-confidence objects can
+    # be pulled out for review and added to the training set. Output subfolder is
+    # named after the model. Placed after pred_table so it stays at index 6.
+    _vis_state_for_export = getattr(state, "_visualization_state", None)
+    _default_model = str(getattr(_vis_state_for_export, "model_name", None) or "predictions")
+    export_model_name = LineEdit(value=_default_model, label="Model name")
+    export_max_count = SpinBox(value=100, min=0, max=1000000, label="Max objects")
+    export_prob_min = FloatSpinBox(value=0.0, min=0.0, max=1.0, step=0.05, label="Prob min")
+    export_prob_max = FloatSpinBox(value=1.0, min=0.0, max=1.0, step=0.05, label="Prob max")
+    export_predictions_btn = PushButton(text="Export contact sheets (predictions)")
+
+    def _on_export_predictions():
+        try:
+            from bfs2.visualization import contact_sheet_app
+
+            print("[INFO] Building prediction contact sheets (this may take a while)...")
+            summary = contact_sheet_app.export_predictions(
+                state,
+                prob_min=float(export_prob_min.value),
+                prob_max=float(export_prob_max.value),
+                max_count=int(export_max_count.value),
+                model_name=str(export_model_name.value) or None,
+            )
+            print(
+                f"[INFO] Prediction contact sheets: {summary.get('n_objects', 0)} objects, "
+                f"{summary.get('n_skipped', 0)} skipped -> {summary.get('version_dir')}"
+            )
+        except Exception as exc:
+            print(f"[ERROR] Prediction contact-sheet export failed: {exc}")
+            import traceback
+
+            traceback.print_exc()
+
+    export_predictions_btn.changed.connect(_on_export_predictions)
+
     container = Container(
         widgets=[
             info_label,
@@ -2466,6 +2526,11 @@ def create_predictions_viewer_widget(
             show_current_scene_btn,
             clear_selection_btn,
             pred_table,
+            export_model_name,
+            export_max_count,
+            export_prob_min,
+            export_prob_max,
+            export_predictions_btn,
         ],
         layout="vertical",
     )  # type: ignore[type-var]
