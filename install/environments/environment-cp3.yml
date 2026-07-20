@@ -34,8 +34,8 @@ dependencies:
       # PyTorch GPU build (CUDA 13.2, matches main env) — installed via pip
       # because torch>=2.6 is no longer published to conda channels
       - --extra-index-url https://download.pytorch.org/whl/cu132
-      - torch==2.12.0
-      - torchvision==0.27.0
+      - torch==2.12.1
+      - torchvision==0.27.1
 
       # Cellpose 3 (pinned to 3.x to avoid conflicts with CP4)
       - cellpose>=3.1,<4.0
