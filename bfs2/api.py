@@ -1979,6 +1979,12 @@ def run_features(
                     "gpu_device": getattr(request, "gpu_device", 0),
                     "gpu_auto_tune": getattr(request, "gpu_auto_tune", True),
                     "gpu_slots_per_device": getattr(request, "gpu_slots_per_device", 2),
+                    # batch_processor reads feat_gpu_slots / gpu_slots (NOT gpu_slots_per_device)
+                    # for the CP GPU slot count; alias them so the CLI/API request reaches the
+                    # same GPU-CP throughput the GUI/config path gets. Without this the CP step
+                    # was stuck at the default 1 slot on one device, leaving the other GPU idle.
+                    "feat_gpu_slots": getattr(request, "gpu_slots_per_device", None) or 2,
+                    "gpu_slots": getattr(request, "gpu_slots_per_device", None) or 2,
                     "gpu_batch_size": getattr(request, "gpu_batch_size", 10000),
                     "clear_cache": getattr(request, "clear_cache", True),
                     "batch_size": getattr(request, "batch_size", 1000),
