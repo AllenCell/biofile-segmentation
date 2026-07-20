@@ -14,10 +14,12 @@ from bfs2.training.labelfree_seg_eval import (
     build_accuracy_vs_iou_rows,
     build_depth_cnr_rows,
     compute_uint16_rescale_range,
+    remap_pairs_to_gold_source,
     resolve_gold_mask_path,
     write_accuracy_vs_iou_csv,
     write_depth_cnr_csv,
 )
+from bfs2.training.labelfree_trainer import LFSourcePair
 
 
 def _object_df() -> pd.DataFrame:
@@ -154,3 +156,37 @@ def test_resolve_gold_mask_path_returns_none_when_absent(tmp_path):
     target.parent.mkdir(parents=True)
     target.touch()
     assert resolve_gold_mask_path(target, project, "nuclei") is None
+
+
+def _pair(stem: str, root: str) -> LFSourcePair:
+    from pathlib import Path
+
+    return LFSourcePair(
+        stem=stem,
+        input_path=Path(f"/raw/bf_{stem}.tif"),
+        target_path=Path(f"{root}/fl_{stem}.tif"),
+    )
+
+
+@pytest.mark.unit
+def test_remap_pairs_to_gold_source_swaps_target_keeps_input():
+    """Gold remap swaps target_path to the matching gold pair (by stem) but keeps brightfield input."""
+    test_pairs = [_pair("S0_T0", "/raw"), _pair("S1_T0", "/raw")]
+    gold_pairs = [_pair("S0_T0", "/denoised")]  # only S0 has a denoised gold match
+
+    remapped, dropped = remap_pairs_to_gold_source(test_pairs, gold_pairs)
+
+    assert dropped == 1  # S1_T0 has no gold-source match -> dropped
+    assert len(remapped) == 1
+    assert remapped[0].stem == "S0_T0"
+    # Compare Path objects (not stringified paths) so this is OS-agnostic (Windows uses backslashes).
+    assert remapped[0].input_path == test_pairs[0].input_path  # brightfield input unchanged
+    assert remapped[0].target_path == gold_pairs[0].target_path  # gold/intensity target swapped in
+
+
+@pytest.mark.unit
+def test_remap_pairs_to_gold_source_no_matches_drops_all():
+    """When no gold pair matches, every test pair is dropped (caller falls back)."""
+    test_pairs = [_pair("S0_T0", "/raw"), _pair("S1_T0", "/raw")]
+    remapped, dropped = remap_pairs_to_gold_source(test_pairs, [])
+    assert remapped == [] and dropped == 2

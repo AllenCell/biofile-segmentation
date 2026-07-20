@@ -322,6 +322,37 @@ class CropParameters:
 
 
 # ============================================================================
+# PREPROCESSING STAGE 6: BEAD CHANNEL ALIGNMENT (POST-DENOISE)
+# ============================================================================
+
+
+@dataclass
+class AlignParameters:
+    """Post-denoise bead channel-alignment parameters for preprocessing.
+
+    Warps the moving FL channels (e.g. 488) onto the shared reference/brightfield
+    using the per-barcode transforms computed by ``scripts/align_channels.py`` and
+    saved to the canonical ``configs/channel_alignment.json``.
+    """
+
+    # Enable/disable the post-denoise align stage
+    align_enabled: bool = False
+
+    # Per-barcode transforms JSON (canonical filename, relative to project root)
+    align_transform_path: str = "configs/channel_alignment.json"
+
+    # Interpolation order for the warp (1 = linear)
+    align_interp_order: int = 1
+
+    # Crop all channels to their common valid FOV after warping (no zero rim)
+    align_edge_crop: bool = True
+
+    # Propagate the edge-crop to the other preprocessing crop dirs (Raw_Crop,
+    # BROffsetCorrected_Crop, ...) so every preprocessing output shares the same dims
+    align_crop_siblings: bool = True
+
+
+# ============================================================================
 # SEGMENTATION PARAMETERS
 # ============================================================================
 
@@ -823,6 +854,7 @@ class BFS2Configuration:
     attenuation: AttenuationParameters = field(default_factory=AttenuationParameters)
     bleach: BleachParameters = field(default_factory=BleachParameters)
     crop: CropParameters = field(default_factory=CropParameters)
+    align: AlignParameters = field(default_factory=AlignParameters)
     segmentation: SegmentationParameters = field(default_factory=SegmentationParameters)
     tracking: TrackingParameters = field(default_factory=TrackingParameters)
     features: FeatureExtractionParameters = field(default_factory=FeatureExtractionParameters)

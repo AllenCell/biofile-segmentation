@@ -998,6 +998,18 @@ def build_denoise_command(
         # Add per-channel rescaling parameters
         print(f"[DEBUG denoise.py] Building CONSTANT mode args for channels: {channel_indices}", flush=True)
         for ch in channel_indices:
+            # Constant-mode recast is CSV-driven: warn loudly if any const_ch key is absent so a
+            # silent default never masks an un-tuned channel (produces unstretched/inconsistent output).
+            missing = [
+                k
+                for k in (f"const_ch{ch}_raw_max", f"const_ch{ch}_out_min", f"const_ch{ch}_out_max")
+                if k not in params
+            ]
+            if missing:
+                logger.warning(
+                    f"Denoise constant recast: channel {ch} missing {missing} in the params CSV; using defaults. "
+                    f"Set these (e.g. via batch-norm/optimize) for correct contrast."
+                )
             ch_raw_max = int(params.get(f"const_ch{ch}_raw_max", 2000))
             ch_out_min = float(params.get(f"const_ch{ch}_out_min", 0.0))
             ch_out_max = float(params.get(f"const_ch{ch}_out_max", 65535.0))

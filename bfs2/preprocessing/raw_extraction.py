@@ -1418,37 +1418,97 @@ def extract_scenes_to_tiff(
                     crop_roi_channel = bf_ch
 
                 try:
-                    from .crop import calculate_test_crop_coords
+                    from .crop import br_subtract_and_crop
 
                     ref_scene = scene_indices[0] if scene_indices else 0
+                    # Z-detect channels (both cyto+nuclei etc.) — mirror the GUI/pre-calc path so
+                    # the headless crop detects the Z-extent on ALL configured, BR-subtracted
+                    # channels instead of one raw channel (the bug that regressed the deep crop).
+                    _zstr = str(params.get("crop_z_detect_channels", "") or "").strip()
+                    z_detect_channels = (
+                        [int(c.strip()) for c in _zstr.split(",") if c.strip()] if _zstr else [crop_roi_channel]
+                    )
+                    z_extra_channels = [c for c in z_detect_channels if c != crop_roi_channel]
                     logger.info(
-                        f"Loading reference volume for crop calculation (scene={ref_scene}, ch={crop_roi_channel}, tp={crop_timepoint})..."
+                        f"Loading crop volumes (scene={ref_scene}, roi_ch={crop_roi_channel}, "
+                        f"z_detect={z_detect_channels}, tp={crop_timepoint})..."
                     )
 
+                    z_extra_vols: list = []
                     if is_remote_nd2 or (is_nd2 and use_nd2_reader_local):
                         with RemoteND2Reader(raw_path_str) as reader:
                             ref_volume = reader.read_zstack(t=crop_timepoint, c=crop_roi_channel, s=ref_scene)
+                            for _zc in z_extra_channels:
+                                try:
+                                    z_extra_vols.append(reader.read_zstack(t=crop_timepoint, c=_zc, s=ref_scene))
+                                except Exception as _ze:  # noqa: BLE001
+                                    logger.warning(f"crop Z-channel {_zc} read failed: {_ze}")
                     elif is_czi:
                         with CZIReader(raw_path_str) as reader:
                             ref_volume = reader.read_zstack(
                                 t=crop_timepoint, c=crop_roi_channel, s=ref_scene, max_workers=nd2_reader_threads
                             )
+                            for _zc in z_extra_channels:
+                                try:
+                                    z_extra_vols.append(
+                                        reader.read_zstack(
+                                            t=crop_timepoint, c=_zc, s=ref_scene, max_workers=nd2_reader_threads
+                                        )
+                                    )
+                                except Exception as _ze:  # noqa: BLE001
+                                    logger.warning(f"crop Z-channel {_zc} read failed: {_ze}")
                     else:
                         if img is not None and num_scenes > 1:
                             img.set_scene(ref_scene)
-                        if img is not None:
-                            ref_volume = img.get_image_dask_data("ZYX", C=crop_roi_channel, T=crop_timepoint).compute()
-                        else:
-                            remote_kwargs = get_bioimage_kwargs(raw_path_str)
-                            with BioImage(raw_path_str, **remote_kwargs) as fallback_img:
-                                if num_scenes > 1:
-                                    fallback_img.set_scene(ref_scene)
-                                ref_volume = fallback_img.get_image_dask_data(
-                                    "ZYX", C=crop_roi_channel, T=crop_timepoint
-                                ).compute()
+                        _bio = img
+                        _bio_ctx = None
+                        if _bio is None:
+                            _bio_ctx = BioImage(raw_path_str, **get_bioimage_kwargs(raw_path_str))
+                            _bio = _bio_ctx.__enter__()
+                            if num_scenes > 1:
+                                _bio.set_scene(ref_scene)
+                        try:
+                            ref_volume = _bio.get_image_dask_data("ZYX", C=crop_roi_channel, T=crop_timepoint).compute()
+                            for _zc in z_extra_channels:
+                                try:
+                                    z_extra_vols.append(
+                                        _bio.get_image_dask_data("ZYX", C=_zc, T=crop_timepoint).compute()
+                                    )
+                                except Exception as _ze:  # noqa: BLE001
+                                    logger.warning(f"crop Z-channel {_zc} read failed: {_ze}")
+                        finally:
+                            if _bio_ctx is not None:
+                                _bio_ctx.__exit__(None, None, None)
 
-                    crop_coords, orig_dims, cropped_dims = calculate_test_crop_coords(
-                        ref_volume, crop_percentage=crop_percentage, crop_xy_only=crop_xy_only, params=params
+                    _max_ch = max([crop_roi_channel, *z_detect_channels])
+                    _meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(_max_ch + 1)]
+                    # BR path: params override, else the per-file br_path from the file list.
+                    _br_path = params.get("black_reference_path") or params.get("br_path")
+                    if not _br_path:
+                        _flc = params.get("file_list_csv", "")
+                        if _flc and Path(_flc).exists():
+                            try:
+                                _fldf = pd.read_csv(_flc)
+                                _fr = _fldf[_fldf["path"] == raw_path_str]
+                                if len(_fr) and "br_path" in _fr.columns:
+                                    _bv = _fr.iloc[0]["br_path"]
+                                    if pd.notna(_bv) and str(_bv).strip():
+                                        _br_path = str(_bv).strip()
+                            except Exception:  # noqa: BLE001
+                                pass
+                    _br_path = str(_br_path).strip() if _br_path else None
+                    crop_coords, orig_dims, cropped_dims = br_subtract_and_crop(
+                        ref_volume,
+                        z_extra_vols,
+                        crop_roi_channel,
+                        z_extra_channels,
+                        _br_path,
+                        _meta_channels,
+                        params,
+                        crop_percentage,
+                        crop_xy_only,
+                        cache_dir=(output_dir.parent / "cache") if output_dir else None,
+                        obj_diag_tag=f"{raw_path_stem}_S{ref_scene}",
                     )
 
                     z_min, z_max, y_min, y_max, x_min, x_max = crop_coords

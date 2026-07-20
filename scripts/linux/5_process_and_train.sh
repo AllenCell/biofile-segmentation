@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# ============================================================================
+#  5_process_and_train.sh  (Linux/macOS)
+#  All-in-one: headless `bfs batch` over the chosen plates, then AUTO-kick-off
+#  label-free fine-tuning (nuclei + cell). Always writes the training recipe and
+#  the training report (metrics + seg-eval vs the FL segmentation ground truth).
+# ============================================================================
+set -uo pipefail
+
+SRC="${SRC:-$HOME/BFS2_main_source_aicsfiles/BFS}"
+BFS="${BFS:-$HOME/BFS2_2.26.1_3.14/BFS}"
+ZOO="${ZOO:-$BFS/models/labelfree}"
+STAGES="${STAGES:-preprocess,segment,features,track,postprocess}"
+N_EPOCHS="${N_EPOCHS:-5}"
+SCOPE="${SCOPE:-per-barcode}"
+# Auto-detect GPUs: dual -> train nuclei+cell in PARALLEL (0,1); single -> SEQUENTIAL (0).
+NGPU="$(nvidia-smi -L 2>/dev/null | grep -c GPU || echo 0)"
+[ "$NGPU" -ge 2 ] && GPU_DEVICES="${GPU_DEVICES:-0,1}" || GPU_DEVICES="${GPU_DEVICES:-0}"
+
+PROJ_ROOT="$BFS/project"
+[ -f "$HOME/.bfs_labelfree_root" ] && PROJ_ROOT="$(cat "$HOME/.bfs_labelfree_root")"
+TRAIN_OUT="$BFS/training"
+
+PY="$BFS/.venv/bin/python"; [ -x "$PY" ] || PY="$(command -v python3 || true)"
+export PATH="$BFS/.venv/bin:$PATH"
+[ -n "$PY" ] && [ -x "$PY" ] || { echo "ERROR: no python found"; exit 1; }
+[ -f "$SRC/scripts/process_and_train.py" ] || { echo "ERROR: process_and_train.py not found under $SRC/scripts"; exit 1; }
+[ -f "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt" ] || { echo "ERROR: base checkpoints not found under $ZOO"; exit 1; }
+
+read -rp "Project root [$PROJ_ROOT]: " x; PROJ_ROOT="${x:-$PROJ_ROOT}"
+read -rp "Training output dir [$TRAIN_OUT]: " x; TRAIN_OUT="${x:-$TRAIN_OUT}"
+echo "Which plates (barcodes)?  blank=all built plates"
+read -rp "  Barcodes [all]: " BARCODES; BARCODES="${BARCODES:-all}"
+echo "Which params to run with:  default (canonical) | no_batch_norm | batch_norm"
+read -rp "  Params [default]: " PARAMS_VARIANT; PARAMS_VARIANT="${PARAMS_VARIANT:-default}"
+echo "Target:  local (GPU here) | beaker (cloud processing only; uses beaker/ S3 filelist)"
+read -rp "  Target [local]: " TARGET; TARGET="${TARGET:-local}"
+read -rp "  Stacks per plate [all]: " STACKS
+BEAKER_ARG=()
+if [ "$TARGET" = "beaker" ]; then
+  BEAKER_ARG=(--target beaker --beaker-cluster "${BEAKER_CLUSTER:-ai2/jupiter-cirrascale-2}" \
+    --beaker-budget "${BEAKER_BUDGET:-ai2/bfs2}" --beaker-workspace "${BEAKER_WORKSPACE:-ai2/bfs2}" --beaker-submit)
+fi
+RUN_TYPE="$PARAMS_VARIANT"; [ "$RUN_TYPE" = "default" ] && RUN_TYPE="no_batch_norm"
+RUNTYPE_ARG=(--run-type "$RUN_TYPE")
+[ "$RUN_TYPE" = "batch_norm" ] && RUNTYPE_ARG=(--run-type batch_norm --scaffold-from-run no_batch_norm)
+read -rp "  Test split (eval held-out fraction) [0.2]: " TEST_SPLIT; TEST_SPLIT="${TEST_SPLIT:-0.2}"
+
+CP3_PY=""
+[ -x "$BFS/.venv-cp3/bin/python" ] && CP3_PY="$BFS/.venv-cp3/bin/python"
+[ -z "$CP3_PY" ] && [ -x "$HOME/miniforge3/envs/bfs2-cp3/bin/python" ] && CP3_PY="$HOME/miniforge3/envs/bfs2-cp3/bin/python"
+CP3_ARG=(); [ -n "$CP3_PY" ] && { CP3_ARG=(--cp3-python "$CP3_PY"); echo "Using CP3 denoise python: $CP3_PY"; }
+LIMIT_ARG=(); [ -n "$STACKS" ] && LIMIT_ARG=(--limit-stacks "$STACKS")
+echo "Optimize denoise contrast per-plate from float-stats (y) or use processing_parameters.csv as-is (N)?"
+read -rp "  Optimize contrast [N]: " OPT_CONTRAST; OPT_CONTRAST="${OPT_CONTRAST:-N}"
+OPT_ARG=(); [ "${OPT_CONTRAST,,}" = "y" ] && OPT_ARG=(--optimize-contrast)
+
+"$PY" "$SRC/scripts/process_and_train.py" --project-root "$PROJ_ROOT" --barcodes "$BARCODES" \
+    --variant linux --params-variant "$PARAMS_VARIANT" "${RUNTYPE_ARG[@]}" --stages "$STAGES" --gpu "${LIMIT_ARG[@]}" "${CP3_ARG[@]}" "${OPT_ARG[@]}" "${BEAKER_ARG[@]}" --train \
+    --init-nuclei "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt" \
+    --init-cell   "$ZOO/Nikon_40x_WI_case1/cell/epoch_707.ckpt" \
+    --compartments nuclei,cell --scope "$SCOPE" --n-epochs "$N_EPOCHS" --test-split "$TEST_SPLIT" \
+    --training-output "$TRAIN_OUT" --gpu-devices "$GPU_DEVICES" || { echo "Process/train reported failures"; exit 1; }
+echo "Done. Recipes + training report + seg-eval under $TRAIN_OUT/training/<model>_selection/model_selection.csv"

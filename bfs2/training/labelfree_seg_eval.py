@@ -216,6 +216,31 @@ def resolve_gold_mask_path(target_path: Path, project_dir: Path, compartment: st
     return None
 
 
+def remap_pairs_to_gold_source(test_pairs, gold_pairs):
+    """Point each test pair's gold/intensity target at the matching gold-source target (by stem).
+
+    For a fair raw-vs-preprocessed comparison the held-out models must be scored against ONE
+    fixed gold (the fully-denoised segmentation) and its intensity reference, regardless of
+    which fluorescence source they were trained on. This swaps each test pair's ``target_path``
+    to the gold-source (e.g. preprocessed) target with the same ``stem`` while keeping the
+    brightfield ``input_path`` (prediction is always from brightfield). Pairs with no gold-source
+    match are dropped -- they cannot be scored against the requested gold.
+
+    Returns ``(remapped_pairs, n_dropped)``.
+    """
+    from dataclasses import replace
+
+    gold_by_stem = {p.stem: p for p in gold_pairs}
+    remapped, dropped = [], 0
+    for p in test_pairs:
+        gold = gold_by_stem.get(p.stem)
+        if gold is None:
+            dropped += 1
+            continue
+        remapped.append(replace(p, target_path=gold.target_path))
+    return remapped, dropped
+
+
 # --------------------------------------------------------------------------------------
 # GPU orchestration (no-cover: needs torch + cellpose + GPU)
 # --------------------------------------------------------------------------------------
@@ -505,7 +530,7 @@ def run_training_seg_eval(
     try:
         from cellpose import models
 
-        from .labelfree_project import discover_seg_eval_config
+        from .labelfree_project import discover_project_pairs, discover_seg_eval_config
 
         cfg = discover_seg_eval_config(project_dir)
         seg_model_path = cfg.cell_model if request.compartment == "cell" else cfg.nuclei_model
@@ -521,9 +546,29 @@ def run_training_seg_eval(
         seg_model = models.CellposeModel(gpu=request.use_gpu, pretrained_model=str(seg_model_path), device=None)
         condition = request.fl_source  # preserve the actual source label (raw / preprocessed / folder)
 
+        # Fixed-gold override: score against a single fl_source's gold masks + intensity reference
+        # (e.g. the fully-denoised segmentations) regardless of the training target, so raw- and
+        # preprocessed-trained models are compared against the SAME ground truth.
+        eval_pairs = staging.test_pairs
+        gold_fl = getattr(request, "gold_fl_source", "") or ""
+        if gold_fl and gold_fl != request.fl_source:
+            gold_pairs = discover_project_pairs(project_dir, request.compartment, gold_fl)
+            remapped, dropped = remap_pairs_to_gold_source(staging.test_pairs, gold_pairs)
+            log.info(
+                "Seg-eval gold remapped to fl_source=%r: %d/%d held-out pairs matched (%d dropped).",
+                gold_fl,
+                len(remapped),
+                len(staging.test_pairs),
+                dropped,
+            )
+            if remapped:
+                eval_pairs = remapped
+            else:
+                log.warning("Seg-eval gold remap matched no pairs; falling back to the training targets.")
+
         outcome = run_labelfree_segmentation_eval(
             output_root,
-            staging.test_pairs,
+            eval_pairs,
             seg_model=seg_model,
             project_dir=project_dir,
             device=device,

@@ -1,0 +1,346 @@
+"""Tests for scripts/process_and_train.py — headless batch -> optional label-free training."""
+
+from __future__ import annotations
+
+import csv
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
+
+import batch_norm as bn  # noqa: E402
+import process_and_train as pat  # noqa: E402
+
+pytestmark = pytest.mark.unit
+
+
+def _filelist_text(rows: int) -> str:
+    return "path,selected,scenes\n" + "".join(f"/f{i}.nd2,True,{i}\n" for i in range(rows))
+
+
+def _build_plate(root: Path, barcode: str, *, rows: int = 3) -> None:
+    """Canonical BFS-GUI layout: configs/processing_parameters.csv + paths_csv/file_list.csv."""
+    d = root / barcode
+    (d / "configs").mkdir(parents=True)
+    (d / "paths_csv").mkdir(parents=True)
+    (d / "configs" / "processing_parameters.csv").write_text("Parameter,Value\nnuclei_channel_index,3\n")
+    (d / "paths_csv" / "file_list.csv").write_text(_filelist_text(rows))
+
+
+def _build_plate_variant(root: Path, barcode: str, *, variant: str = "windows", rows: int = 3) -> None:
+    """Legacy fms-tool layout: <barcode>.processing_parameters.csv + <variant>/<barcode>.csv."""
+    d = root / barcode
+    (d / variant).mkdir(parents=True)
+    (d / f"{barcode}.processing_parameters.csv").write_text("Parameter,Value\nnuclei_channel_index,3\n")
+    (d / variant / f"{barcode}.csv").write_text(_filelist_text(rows))
+
+
+def test_resolve_projects_finds_built_plates(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    _build_plate(tmp_path, "3500008806")
+    (tmp_path / "not_a_plate").mkdir()  # no params/filelist -> skipped
+    got = {p.barcode for p in pat.resolve_projects(tmp_path, ["all"])}
+    assert got == {"3500008771", "3500008806"}
+
+
+def test_resolve_projects_accepts_plate_folder_directly(tmp_path):
+    # User pointed at the plate folder itself (…/project/<barcode>), not its parent.
+    _build_plate(tmp_path, "3500008771")
+    got = pat.resolve_projects(tmp_path / "3500008771", ["3500008771"])
+    assert [p.barcode for p in got] == ["3500008771"]
+    # and 'all' works too from the plate folder
+    assert [p.barcode for p in pat.resolve_projects(tmp_path / "3500008771", ["all"])] == ["3500008771"]
+
+
+def test_resolve_projects_skips_reserved_run_dirs(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    # a run-type output dir under the same root must NOT be treated as a barcode
+    _build_plate(tmp_path / "no_batch_norm", "3500008771")
+    got = {p.barcode for p in pat.resolve_projects(tmp_path, ["all"])}
+    assert got == {"3500008771"}  # no_batch_norm skipped
+
+
+def test_prepare_run_dir_copies_scaffolding(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    template = tmp_path / "3500008771"
+    dest = pat.prepare_run_dir(template, tmp_path / "no_batch_norm")
+    assert dest == tmp_path / "no_batch_norm" / "3500008771"
+    assert (dest / "configs" / "processing_parameters.csv").exists()
+    assert (dest / "paths_csv" / "file_list.csv").exists()
+
+
+def test_prepare_run_dir_guarantees_canonical_from_variant_layout(tmp_path):
+    # Legacy fms-tool build (root params + windows/<bc>.csv, no configs/ or paths_csv/file_list.csv):
+    # the run dir must STILL come out GUI-reloadable (configs + paths_csv/file_list.csv present).
+    _build_plate_variant(tmp_path, "3500008771", variant="windows", rows=3)
+    template = tmp_path / "3500008771"
+    dest = pat.prepare_run_dir(template, tmp_path / "no_batch_norm", variant="windows")
+    assert (dest / "configs" / "processing_parameters.csv").exists()
+    assert (dest / "paths_csv" / "file_list.csv").exists()
+    # the derived file_list.csv is the windows variant content (same 16-col format)
+    assert (dest / "paths_csv" / "file_list.csv").read_text() == _filelist_text(3)
+
+
+def test_ensure_run_dir_canonical_reports_missing_when_nothing_to_derive(tmp_path):
+    dest = tmp_path / "no_batch_norm" / "3500008771"
+    dest.mkdir(parents=True)
+    missing = pat.ensure_run_dir_canonical(dest, tmp_path / "3500008771", "3500008771", "windows")
+    assert set(missing) == {"configs/processing_parameters.csv", "paths_csv/file_list.csv"}
+
+
+def test_prepare_run_dir_scaffold_from_source(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    src = tmp_path / "no_batch_norm" / "3500008771"
+    (src / "configs").mkdir(parents=True)
+    (src / "paths_csv").mkdir(parents=True)
+    (src / "configs" / "processing_parameters.csv").write_text("Parameter,Value\ndenoise_method,Constant\n")
+    (src / "paths_csv" / "file_list.csv").write_text("path,selected\n/a.nd2,True\n")
+    dest = pat.prepare_run_dir(tmp_path / "3500008771", tmp_path / "batch_norm", scaffold_from=src)
+    got = {r[0]: r[1] for r in __import__("csv").reader((dest / "configs" / "processing_parameters.csv").open())}
+    assert got["denoise_method"] == "Constant"  # inherited from the no_batch_norm run
+
+
+def test_resolve_projects_canonical_layout_uses_configs_and_paths_csv(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    assert ref.params_csv == tmp_path / "3500008771" / "configs" / "processing_parameters.csv"
+    assert ref.filelist == tmp_path / "3500008771" / "paths_csv" / "file_list.csv"
+
+
+def test_resolve_projects_falls_back_to_variant_layout(tmp_path):
+    _build_plate_variant(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    assert ref.filelist == tmp_path / "3500008771" / "windows" / "3500008771.csv"
+
+
+def test_resolve_projects_filters_and_orders_by_barcodes(tmp_path):
+    for bc in ("3500008771", "3500008806", "3500008807"):
+        _build_plate(tmp_path, bc)
+    got = [p.barcode for p in pat.resolve_projects(tmp_path, ["3500008807", "3500008771"])]
+    assert got == ["3500008807", "3500008771"]  # order follows the request
+
+
+def test_limit_selected_marks_first_n_true():
+    rows = [["path", "selected", "scenes"], ["a", "True", "0"], ["b", "True", "1"], ["c", "True", "2"]]
+    out = pat.limit_selected(rows, 2)
+    assert [r[1] for r in out[1:]] == ["True", "True", "False"]
+
+
+def test_limit_selected_zero_is_noop():
+    rows = [["path", "selected"], ["a", "True"], ["b", "True"]]
+    assert pat.limit_selected(rows, 0) == rows
+
+
+def test_write_limited_filelist_is_non_destructive(tmp_path):
+    _build_plate(tmp_path, "3500008771", rows=4)
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    original = ref.filelist.read_text()
+    out = pat.write_limited_filelist(ref.filelist, 2)
+    assert out.name == "file_list.limited2.csv" and out.parent.name == "limited" and out != ref.filelist
+    assert ref.filelist.read_text() == original  # original untouched
+    selected = [ln.split(",")[1] for ln in out.read_text().splitlines()[1:]]
+    assert selected == ["True", "True", "False", "False"]
+
+
+def test_write_limited_filelist_zero_returns_original(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    assert pat.write_limited_filelist(ref.filelist, 0) == ref.filelist
+
+
+def test_set_params_value_updates_existing_and_appends_missing(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    pat.set_params_value(ref.params_csv, "nuclei_channel_index", "9")  # existing -> updated
+    pat.set_params_value(ref.params_csv, "cp3_python", r"C:\x\python.exe")  # missing -> appended
+    rows = {r[0]: r[1] for r in __import__("csv").reader(ref.params_csv.open())}
+    assert rows["nuclei_channel_index"] == "9"
+    assert rows["cp3_python"] == r"C:\x\python.exe"
+
+
+def test_activate_params_variant_copies_to_canonical(tmp_path):
+    d = tmp_path / "3500008771"
+    (d / "configs").mkdir(parents=True)
+    (d / "configs" / "processing_parameters.csv").write_text("Parameter,Value\ndenoise_method,Dynamic\n")
+    (d / "configs" / "processing_parameters_batch_norm.csv").write_text("Parameter,Value\ndenoise_method,Constant\n")
+    assert pat.activate_params_variant(d, "batch_norm") is True
+    canonical = {r[0]: r[1] for r in __import__("csv").reader((d / "configs" / "processing_parameters.csv").open())}
+    assert canonical["denoise_method"] == "Constant"
+
+
+def test_activate_params_variant_default_is_noop(tmp_path):
+    d = tmp_path / "3500008771"
+    (d / "configs").mkdir(parents=True)
+    (d / "configs" / "processing_parameters.csv").write_text("Parameter,Value\ndenoise_method,Dynamic\n")
+    assert pat.activate_params_variant(d, "default") is False
+
+
+def test_activate_params_variant_missing_variant_is_noop(tmp_path):
+    d = tmp_path / "3500008771"
+    (d / "configs").mkdir(parents=True)
+    (d / "configs" / "processing_parameters.csv").write_text("Parameter,Value\ndenoise_method,Dynamic\n")
+    assert pat.activate_params_variant(d, "batch_norm") is False  # variant file absent
+
+
+def test_apply_cp3_python_sets_python_and_env_type(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    pat.apply_cp3_python(ref, r"D:\BFS\.venv-cp3\Scripts\python.exe")
+    rows = {r[0]: r[1] for r in __import__("csv").reader(ref.params_csv.open())}
+    assert rows["cp3_python"] == r"D:\BFS\.venv-cp3\Scripts\python.exe"
+    assert rows["cp3_env_type"] == "venv"
+
+
+def test_build_batch_argv_includes_gpu_and_stages(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    argv = pat.build_batch_argv(ref, stages="preprocess,segment", gpu=True)
+    assert argv[:2] == ["bfs", "batch"]
+    assert "--gpu" in argv and "preprocess,segment" in argv
+
+
+def test_resolve_bfs_argv_resolves_bare_bfs(tmp_path, monkeypatch):
+    # a leading bare "bfs" is replaced with the full path next to the interpreter
+    scripts = tmp_path / "Scripts"
+    scripts.mkdir()
+    exe = scripts / "bfs.exe"
+    exe.write_text("")
+    monkeypatch.setattr(pat.sys, "executable", str(scripts / "python.exe"))
+    resolved = pat.resolve_bfs_argv(["bfs", "batch", "x"])
+    assert resolved == [str(exe), "batch", "x"]
+    # non-bfs argv is passed through untouched
+    assert pat.resolve_bfs_argv(["python", "-V"]) == ["python", "-V"]
+
+
+def test_bfs_executable_falls_back_to_bare_name(tmp_path, monkeypatch):
+    monkeypatch.setattr(pat.sys, "executable", str(tmp_path / "nope" / "python.exe"))
+    assert pat.bfs_executable() == "bfs"  # nothing next to the interpreter -> PATH lookup
+
+
+def test_build_beaker_spec_argv_uses_beaker_filelist(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    d = tmp_path / "3500008771"
+    (d / "beaker").mkdir()
+    (d / "beaker" / "3500008771.csv").write_text("path,selected\ns3://x/a.nd2,True\n")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    argv = pat.build_beaker_spec_argv(
+        ref,
+        stages="preprocess,segment",
+        cluster="ai2/c",
+        budget="ai2/b",
+        gpu_count=8,
+        gpu_type="h100",
+        num_nodes=1,
+        spec_path=tmp_path / "s.yaml",
+    )
+    assert argv[:3] == ["bfs", "beaker", "spec"]
+    assert str(d / "beaker" / "3500008771.csv") in argv  # S3 filelist, not the canonical
+    assert "--cluster" in argv and "ai2/c" in argv
+
+
+def test_beaker_filelist_falls_back_to_canonical(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    assert pat.beaker_filelist(ref) == ref.filelist  # no beaker/ dir -> canonical
+
+
+def test_build_beaker_submit_argv():
+    spec = Path("/x/s.yaml")
+    argv = pat.build_beaker_submit_argv(spec, "ai2/ws")
+    # str(Path(...)) is OS-native ("\\x\\s.yaml" on Windows) — assert against what the
+    # function actually produces so the test is not tied to POSIX separators.
+    assert argv == ["bfs", "beaker", "submit", str(spec), "--workspace", "ai2/ws"]
+
+
+# --- optimize denoise contrast (2-pass) --------------------------------------
+
+
+def _write_float_stats(project_dir: Path, ch: int, samples, *, with_input: bool = True) -> None:
+    """Write per-scene denoise ``float_stats_ch{ch}.json`` sidecars (one per (p99, mode, in999))."""
+    dn = project_dir / "preprocessed" / bn.STEP_FOLDERS["denoise"]
+    for i, (p99, mode, in999) in enumerate(samples):
+        scene = dn / f"00{i}_x_S0"
+        scene.mkdir(parents=True, exist_ok=True)
+        d: dict = {"p99": p99, "mode": mode}
+        if with_input:
+            d["input_stats"] = {"p99.9": in999}
+        (scene / f"float_stats_ch{ch}.json").write_text(json.dumps({str(ch): d}))
+
+
+def test_compute_optimize_contrast_edits_from_sidecars(tmp_path):
+    proj = tmp_path / "3500008771"
+    _write_float_stats(proj, 3, [(0.4, 0.02, 684.0), (0.6, 0.04, 720.0)])
+    edits = pat.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2)
+    assert edits["const_ch3_out_min"] == "0.03"  # median(0.02, 0.04)
+    assert edits["const_ch3_out_max"] == f"{0.5 * 1.2:.6g}"  # median(0.4, 0.6) * (1 + headroom)
+    assert edits["const_ch3_raw_max"] == "702"  # round(median(684, 720)) input clamp
+    assert edits["denoise_method"] == "Constant Rescaling"
+
+
+def test_compute_optimize_contrast_edits_no_sidecars_is_empty(tmp_path):
+    assert pat.compute_optimize_contrast_edits(tmp_path / "nope", {"nuclei": 3}, headroom=0.2) == {}
+
+
+def test_compute_optimize_contrast_edits_skips_channel_without_input_stats(tmp_path):
+    proj = tmp_path / "3500008771"
+    _write_float_stats(proj, 3, [(0.4, 0.02, 0.0)], with_input=False)  # no input_stats -> raw_max NaN
+    assert pat.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2) == {}
+
+
+def test_apply_const_ch_edits_updates_existing_and_appends_missing(tmp_path):
+    p = tmp_path / "processing_parameters.csv"
+    p.write_text(
+        "Parameter,Value,Stage,Desc\ndenoise_method,Dynamic Rescaling,denoise,x\nconst_ch3_out_max,0.1,denoise,x\n"
+    )
+    pat.apply_const_ch_edits(
+        p, {"const_ch3_out_max": "0.6", "const_ch3_out_min": "0.03", "denoise_method": "Constant Rescaling"}
+    )
+    d = {r[0]: r[1] for r in csv.reader(p.open()) if r}
+    assert d["const_ch3_out_max"] == "0.6"  # existing -> updated
+    assert d["denoise_method"] == "Constant Rescaling"  # existing -> updated
+    assert d["const_ch3_out_min"] == "0.03"  # missing -> appended
+
+
+def test_should_run_pass_b_true_when_const_ch_present():
+    assert pat.should_run_pass_b({"const_ch3_out_max": "1", "denoise_method": "Constant Rescaling"}) is True
+
+
+def test_should_run_pass_b_false_without_const_ch():
+    assert pat.should_run_pass_b({}) is False
+    assert pat.should_run_pass_b({"denoise_method": "Constant Rescaling"}) is False
+
+
+def test_reset_preprocessed_tree_removes_and_reports(tmp_path):
+    proj = tmp_path / "3500008771"
+    (proj / "preprocessed" / "BROffsetCorrected_Crop" / "s0").mkdir(parents=True)
+    assert pat.reset_preprocessed_tree(proj) is True
+    assert not (proj / "preprocessed").exists()
+
+
+def test_reset_preprocessed_tree_noop_when_absent(tmp_path):
+    assert pat.reset_preprocessed_tree(tmp_path / "3500008771") is False
+
+
+def test_build_train_argv_joins_projects_and_keeps_seg_eval(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    _build_plate(tmp_path, "3500008806")
+    refs = pat.resolve_projects(tmp_path, ["all"])
+    argv = pat.build_train_argv(
+        "labelfree_train.py",
+        refs,
+        init_nuclei="n.ckpt",
+        init_cell="c.ckpt",
+        compartments="nuclei,cell",
+        scope="per-barcode",
+        n_epochs=5,
+        test_split=0.2,
+        output_dir="training",
+        gpu_devices="0,1",
+    )
+    spec = argv[argv.index("--projects") + 1]
+    assert "3500008771=" in spec and "3500008806=" in spec
+    assert "--no-seg-eval" not in argv  # seg-eval (report vs FL ground truth) stays ON
+    assert "--n-epochs" in argv and "5" in argv

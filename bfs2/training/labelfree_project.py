@@ -196,17 +196,52 @@ def select_input_folder(project_dir: Path) -> Path:
     return (cropped or raws)[0]
 
 
-def select_target_folder(project_dir: Path, fl_source: str) -> Path:
-    """Return the folder to read the fluorescence TARGET from for ``fl_source``.
+def _gate_alignment_provenance(target_folder: Path, use_aligned: str) -> None:
+    """Assert the resolved fluorescence TARGET folder's bead-alignment provenance for ``use_aligned``.
+
+    ``"auto"`` accepts either state and only logs it; ``"aligned"``/``"unaligned"`` require the
+    target folder to carry (or lack) the dir-level alignment marker, failing loud otherwise so an
+    aligned-vs-unaligned A/B run cannot silently train on the wrong target.
 
     Raises:
-        ValueError: If ``fl_source`` is an explicit name that is not present.
+        ValueError: If ``use_aligned`` is not one of ``"auto"``, ``"aligned"``, ``"unaligned"``,
+            or if the target's alignment state does not match an explicit request.
+    """
+    if use_aligned not in ("auto", "aligned", "unaligned"):
+        raise ValueError(f"use_aligned must be 'auto', 'aligned', or 'unaligned', got {use_aligned!r}.")
+    from bfs2.preprocessing.channel_alignment import is_aligned_folder
+
+    aligned = is_aligned_folder(target_folder)
+    if use_aligned == "aligned" and not aligned:
+        raise ValueError(
+            f"use_aligned='aligned' but target folder {target_folder} has no bead-alignment provenance "
+            f"(no alignment.json marker / .aligned sentinels). Run the 'align' preprocessing stage first, "
+            f"or train with use_aligned='auto'/'unaligned'."
+        )
+    if use_aligned == "unaligned" and aligned:
+        raise ValueError(
+            f"use_aligned='unaligned' but target folder {target_folder} is bead-aligned (carries alignment "
+            f"provenance). Point fl_source at an unaligned folder, or train with use_aligned='auto'/'aligned'."
+        )
+    logger.info("Target folder %s alignment=%s (use_aligned=%s).", target_folder.name, aligned, use_aligned)
+
+
+def select_target_folder(project_dir: Path, fl_source: str, use_aligned: str = "auto") -> Path:
+    """Return the folder to read the fluorescence TARGET from for ``fl_source``.
+
+    ``use_aligned`` gates the resolved folder's bead-alignment provenance: ``"auto"`` accepts and
+    logs whatever the folder is, while ``"aligned"``/``"unaligned"`` assert it IS / IS NOT
+    bead-aligned before training (see :func:`_gate_alignment_provenance`).
+
+    Raises:
+        ValueError: If ``fl_source`` is an explicit name that is not present, or the folder's
+            alignment state does not match an explicit ``use_aligned``.
         FileNotFoundError: If no suitable folder exists.
     """
     dirs = _preproc_dirs(project_dir)
     if fl_source == "raw":
-        return select_input_folder(project_dir)
-    if fl_source == "preprocessed":
+        target = select_input_folder(project_dir)
+    elif fl_source == "preprocessed":
         corrected = [(d, _correction_score(d.name)) for d in dirs]
         corrected = [(d, s) for d, s in corrected if s > 0]
         if not corrected:
@@ -214,15 +249,18 @@ def select_target_folder(project_dir: Path, fl_source: str) -> Path:
                 f"fl_source='preprocessed' but no corrected folder found under {project_dir}/preprocessed."
             )
         corrected.sort(key=lambda ds: ds[1], reverse=True)
-        return corrected[0][0]
-    # Explicit folder name.
-    match = [d for d in dirs if d.name == fl_source]
-    if not match:
-        available = ", ".join(d.name for d in dirs)
-        raise ValueError(
-            f"fl_source folder {fl_source!r} not found under {project_dir}/preprocessed. Available: {available}."
-        )
-    return match[0]
+        target = corrected[0][0]
+    else:
+        # Explicit folder name.
+        match = [d for d in dirs if d.name == fl_source]
+        if not match:
+            available = ", ".join(d.name for d in dirs)
+            raise ValueError(
+                f"fl_source folder {fl_source!r} not found under {project_dir}/preprocessed. Available: {available}."
+            )
+        target = match[0]
+    _gate_alignment_provenance(target, use_aligned)
+    return target
 
 
 def _index_scene_files(folder: Path, channel: int) -> dict[tuple[str, str], Path]:
@@ -236,8 +274,13 @@ def _index_scene_files(folder: Path, channel: int) -> dict[tuple[str, str], Path
     return out
 
 
-def discover_project_pairs(project_dir: Path, compartment: str, fl_source: str) -> list[LFSourcePair]:
+def discover_project_pairs(
+    project_dir: Path, compartment: str, fl_source: str, use_aligned: str = "auto"
+) -> list[LFSourcePair]:
     """Discover (brightfield input, fluorescence target) pairs for one project.
+
+    ``use_aligned`` gates the fluorescence target folder's bead-alignment provenance (see
+    :func:`select_target_folder`).
 
     Raises:
         ValueError: If ``compartment`` is unknown or channel indices are missing.
@@ -251,7 +294,7 @@ def discover_project_pairs(project_dir: Path, compartment: str, fl_source: str) 
     fl_idx = _channel_index(params, _COMPARTMENT_CHANNEL_PARAM[compartment], f"{compartment} fluorescence")
 
     input_folder = select_input_folder(project_dir)
-    target_folder = select_target_folder(project_dir, fl_source)
+    target_folder = select_target_folder(project_dir, fl_source, use_aligned)
 
     inputs = _index_scene_files(input_folder, bf_idx)
     targets = _index_scene_files(target_folder, fl_idx)
@@ -317,8 +360,13 @@ def discover_pairs(
     training_csv: Path | None,
     compartment: str,
     fl_source: str,
+    use_aligned: str = "auto",
 ) -> list[LFSourcePair]:
-    """Pool (input, target) pairs across project dirs and/or a training CSV of project paths."""
+    """Pool (input, target) pairs across project dirs and/or a training CSV of project paths.
+
+    ``use_aligned`` gates each project's fluorescence target folder alignment provenance (see
+    :func:`select_target_folder`).
+    """
     projects: list[Path] = list(project_dirs)
     if training_csv is not None:
         projects.extend(read_training_csv(Path(training_csv)))
@@ -331,6 +379,6 @@ def discover_pairs(
         if not proj.is_dir():
             logger.warning("Skipping project (not a directory): %s", proj)
             continue
-        pairs.extend(discover_project_pairs(proj, compartment, fl_source))
+        pairs.extend(discover_project_pairs(proj, compartment, fl_source, use_aligned))
     logger.info("Discovered %d label-free pair(s) across %d project(s).", len(pairs), len(projects))
     return pairs

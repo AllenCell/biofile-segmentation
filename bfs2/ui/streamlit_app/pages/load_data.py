@@ -366,6 +366,7 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
                 {
                     "path": file_path,
                     "br_path": row.get("br_path", "") if "br_path" in df.columns else "",
+                    "bead_path": row.get("bead_path", "") if "bead_path" in df.columns else "",
                     "scene_index": scene_idx,
                     "valid": valid_flag,
                     "selected": file_selected,
@@ -454,6 +455,13 @@ def _load_file_list_csv_into_state(csv_path: Path, *, show_feedback: bool = Fals
             set_state("br_path_input", str(br_path_val))
             # Persist canonical br_path so the collector/runner pick it up.
             set_param("br_path", str(br_path_val))
+
+    if "bead_path" in df.columns and len(df) > 0:
+        bead_path_val = df["bead_path"].iloc[0]
+        if pd.notna(bead_path_val) and str(bead_path_val).strip():
+            set_state("bead_path_input", str(bead_path_val))
+            # Persist canonical bead_path so the collector/runner pick it up.
+            set_param("bead_path", str(bead_path_val))
 
     if show_feedback:
         st.success(f"Loaded {len(df)} paths from {csv_path.name}")
@@ -1673,7 +1681,17 @@ def normalize_to_8bit(img: np.ndarray, modal_stretch: bool = False) -> np.ndarra
 # Columns every skeleton file-list carries. Kept as a constant so an empty
 # scan still returns a correctly-shaped (0-row) frame instead of a column-less
 # DataFrame that crashes the file table with KeyError: 'selected'.
-_SCAN_SKELETON_COLUMNS = ["path", "valid", "selected", "scenes", "tp_start", "tp_end", "channels", "br_path"]
+_SCAN_SKELETON_COLUMNS = [
+    "path",
+    "valid",
+    "selected",
+    "scenes",
+    "tp_start",
+    "tp_end",
+    "channels",
+    "br_path",
+    "bead_path",
+]
 
 _SCAN_SUPPORTED_EXTENSIONS = (".nd2", ".czi", ".tif", ".tiff", ".ome.tif", ".ome.tiff")
 
@@ -1949,6 +1967,8 @@ def render_single_file_mode(file_path: str, params: dict):
 
         # Get BR path from state (set by BR path widget in render_single_path_mode)
         br_path_value = get_state("br_path_input", "")
+        # Bead calibration path (mirrors br_path; blank unless a filelist carried it)
+        bead_path_value = get_state("bead_path_input", "")
 
         rows = []
         for scene_idx in range(num_scenes):
@@ -1959,6 +1979,7 @@ def render_single_file_mode(file_path: str, params: dict):
                 {
                     "path": file_path,
                     "br_path": br_path_value,  # Black reference path (same for all scenes)
+                    "bead_path": bead_path_value,  # Bead calibration path (same for all scenes)
                     "scene_index": scene_idx,
                     "valid": True,
                     "selected": True,

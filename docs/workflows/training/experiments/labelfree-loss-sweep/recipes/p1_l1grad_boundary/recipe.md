@@ -1,0 +1,42 @@
+# Training Recipe: p1_l1grad_boundary
+
+- Generated: set-at-run-time
+- Base model: p1_l1grad_boundary
+
+## Configuration
+
+| Parameter | Value |
+| --- | --- |
+| data source | project_dirs=/ABS/PATH/TO/single_plate_project |
+| compartment | nuclei |
+| fl_source | preprocessed |
+| init | epoch_590.ckpt |
+| model_name | p1_l1grad_boundary |
+| roi_size (patch, from ckpt) | default |
+| n_epochs | 20 |
+| learning_rate | 0.0001 |
+| weight_decay | 0.0001 |
+| batch_size | 8 |
+| patch_sampling | tile |
+| tile_overlap (training) | 0.5 |
+| overlap (sliding-window inference) | 0.25 |
+| loss | l1grad_boundary (grad_weight=0.5, grad_z_weight=0.5) |
+| deep_supervision | False (heads=2) |
+| lr_schedule | cosine |
+| test_split | 0.1 |
+| seed | 0 |
+| gpu | True (device 0) |
+
+## Reproduce this run
+
+```bash
+bfs train_labelfree --project-dirs /ABS/PATH/TO/single_plate_project --init /ABS/PATH/TO/models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt --compartment nuclei --fl-source preprocessed --input-suffix _input.tif --target-suffix _target.tif --output-dir /ABS/PATH/TO/lf_loss_experiment --model-name p1_l1grad_boundary --overlap 0.25 --sw-batch-size 4 --patch-sampling tile --tile-overlap 0.5 --gpu-resident-stacks True --prefetch True --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True --aug-noise-std 0.0 --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 --exponential-gamma 0.995 --grad-accum-steps 1 --n-epochs 20 --learning-rate 0.0001 --weight-decay 0.0001 --batch-size 8 --loss l1grad_boundary --grad-weight 0.5 --grad-z-weight 0.5 --boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0 --test-split 0.1 --recursive True --gpu True --gpu-device 0 --seed 0 --seg-eval True --require-gold-masks True --seg-eval-out-max-percentile 99.5 --early-stop-patience 5
+```
+
+## Run outside Claude
+
+```bash
+source "$(conda info --base)/etc/profile.d/conda.sh"
+conda activate bfs2
+bfs train_labelfree --project-dirs /ABS/PATH/TO/single_plate_project --init /ABS/PATH/TO/models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt --compartment nuclei --fl-source preprocessed --input-suffix _input.tif --target-suffix _target.tif --output-dir /ABS/PATH/TO/lf_loss_experiment --model-name p1_l1grad_boundary --overlap 0.25 --sw-batch-size 4 --patch-sampling tile --tile-overlap 0.5 --gpu-resident-stacks True --prefetch True --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True --aug-noise-std 0.0 --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 --exponential-gamma 0.995 --grad-accum-steps 1 --n-epochs 20 --learning-rate 0.0001 --weight-decay 0.0001 --batch-size 8 --loss l1grad_boundary --grad-weight 0.5 --grad-z-weight 0.5 --boundary-weight-alpha 3.0 --boundary-weight-sigma 2.0 --test-split 0.1 --recursive True --gpu True --gpu-device 0 --seed 0 --seg-eval True --require-gold-masks True --seg-eval-out-max-percentile 99.5 --early-stop-patience 5
+```

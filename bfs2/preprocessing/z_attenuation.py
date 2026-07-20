@@ -90,6 +90,7 @@ from tifffile import TiffWriter, imread, imwrite
 from tifffile import memmap as tiff_memmap
 from tqdm import tqdm
 
+from bfs2.preprocessing.black_reference import plan_inner_workers
 from bfs2.utils.gpu_scheduler import (
     GPUDeviceScheduler,
     autotune_gpu_slots_per_device,
@@ -441,6 +442,82 @@ def _percentiles_multi_chunked(
     return out
 
 
+def _occupancy_chunked(arr3d, threshold: float, use_gpu: bool, xy_stride: int = 1, z_chunk: int = 8) -> np.ndarray:
+    """Per-slice object occupancy: fraction of pixels above ``threshold``.
+
+    Unlike a per-slice percentile (biased low when only a small area carries
+    signal — e.g. a single dim nucleus at the top of the stack), an above-noise
+    pixel count still registers that object, so it tracks the true z-extent of
+    the objects rather than the bulk signal level. Returns (Z,) in [0, 1].
+    """
+    if xy_stride < 1:
+        xy_stride = 1
+    Z = int(arr3d.shape[0])
+    out = np.empty((Z,), np.float32)
+    if use_gpu and _HAVE_CUPY:
+        for s in range(0, Z, z_chunk):  # pragma: no cover
+            e = min(Z, s + z_chunk)
+            ge = cp.asarray(arr3d[s:e, ::xy_stride, ::xy_stride], dtype=cp.float32)
+            if ge.size == 0:
+                break
+            occ = (ge > float(threshold)).reshape(ge.shape[0], -1).mean(axis=1)
+            out[s : s + ge.shape[0]] = cp.asnumpy(occ).astype(np.float32, copy=False)
+            del ge, occ
+    else:
+        for s in range(0, Z, z_chunk):
+            e = min(Z, s + z_chunk)
+            ae = np.asarray(arr3d[s:e, ::xy_stride, ::xy_stride], dtype=np.float32)
+            if ae.size == 0:
+                break
+            out[s : s + ae.shape[0]] = (ae > float(threshold)).reshape(ae.shape[0], -1).mean(axis=1)
+    return out
+
+
+def _apoptotic_masked_hi(
+    arr3d,
+    bg: np.ndarray,
+    p90: np.ndarray,
+    q_hi: float,
+    bright_k: float,
+    area_max: int,
+    hi_fallback: np.ndarray,
+) -> np.ndarray:
+    """Per-slice ``q_hi`` signal with compact bright apoptotic/mitotic objects masked out.
+
+    Apoptotic bodies / mitotic figures are small, very-bright condensed blobs that
+    inflate a slice's ``q_hi`` (p99.5) where they sit, biasing the z-attenuation exp
+    fit. They overlap bright interphase nuclei in intensity (so a percentile can't
+    separate them) but are morphologically COMPACT. Per slice: threshold bright pixels
+    at ``bg + bright_k*(p90-bg)`` (p90 is the interphase-robust anchor — the tiny
+    apoptotic fraction can't move it), label 2D connected components, drop those with
+    area <= ``area_max`` (compact = apoptotic/mitotic; larger comps are interphase
+    nuclei, kept), and take the ``q_hi`` percentile of the surviving pixels. Falls back
+    to ``hi_fallback[z]`` for slices with no bright pixels or nothing left after masking.
+    Returns (Z,) float32.
+    """
+    from scipy import ndimage as ndi
+
+    Z = int(arr3d.shape[0])
+    out = np.asarray(hi_fallback, dtype=np.float32).copy()
+    for z in range(Z):
+        thr = float(bg[z]) + float(bright_k) * max(float(p90[z]) - float(bg[z]), 1e-6)
+        sl = np.asarray(arr3d[z], dtype=np.float32)
+        bright = sl > thr
+        if not bright.any():
+            continue
+        lab, n = ndi.label(bright)
+        if n == 0:
+            continue
+        sizes = np.bincount(lab.ravel())  # index 0 = background
+        compact = np.nonzero(sizes[1:] <= int(area_max))[0] + 1  # small comps = apoptotic/mitotic
+        if compact.size == 0:
+            continue
+        keep = sl[~np.isin(lab, compact)]
+        if keep.size:
+            out[z] = np.percentile(keep, float(q_hi))
+    return out
+
+
 def _smooth_1d(x: np.ndarray, model: str, window: int) -> np.ndarray:
     """Smooth 1D array using exponential fit or moving average."""
     x = np.asarray(x, dtype=np.float32)
@@ -544,6 +621,37 @@ def _parse_bool_param(v, default: bool) -> bool:
     if s in {"false", "0", "no", "off"}:
         return False
     return default
+
+
+def _trust_crop_z_fit_end(params: dict, z_len: int, manual_index: int | None, nuclei_z_hi: int | None) -> int | None:
+    """z_fit_end override that trusts an object-count 3D-bbox crop's Z-extent.
+
+    When the input's Z was cropped with the object-count 3D-bbox detector, the
+    cropped stack already ends at the last slice with a compact object
+    (+ ``crop_z_obj_pad``), so the whole cropped Z *is* the object extent.
+    Re-detecting ``z_fit_end`` via the occupancy (areal-fraction) metric disagrees
+    with that compact-object criterion -- a few dim nuclei near the top cover <1%
+    of the frame area, so occupancy truncates ``z_fit_end`` early, leaving the dim
+    top uncorrected and inflating the target over the truncated bright band.
+    Returns ``z_len - 1`` (fit/boost across the full stack) when the crop is
+    trusted, else ``None`` (keep auto-detection).
+
+    The crop trims Z only when cropping actually ran (``crop_enabled``), Z was in
+    scope (not ``crop_xy_only``), and the object-count method was used
+    (``crop_z_obj_count`` -- which alone only selects the *method* if cropping runs,
+    so it does not by itself mean Z was cropped). Returns ``None`` -- deferring to
+    the occupancy/SNR path -- when any of those is false, when a manual
+    ``z_fit_end`` index or nuclei z-range is set, or when ``zatt_trust_crop_extent``
+    is disabled.
+    """
+    if manual_index is not None or nuclei_z_hi is not None:
+        return None
+    crop_enabled = _parse_bool_param(params.get("crop_enabled"), False)
+    z_was_cropped = crop_enabled and not _parse_bool_param(params.get("crop_xy_only"), False)
+    obj_count = _parse_bool_param(params.get("crop_z_obj_count"), True)
+    if z_was_cropped and obj_count and _parse_bool_param(params.get("zatt_trust_crop_extent"), True):
+        return int(z_len) - 1
+    return None
 
 
 def _fixed_noise_floor(noise_sigma) -> float:
@@ -951,6 +1059,97 @@ def apply_oblique_gain(
 
 
 # ---------------- Z gain (fit OR reuse) ----------------
+def compute_z_fit_end(
+    stat: np.ndarray,
+    snr: np.ndarray,
+    z_fit_start: int,
+    z_peak: int,
+    *,
+    method: str = "occupancy",
+    occupancy: np.ndarray | None = None,
+    occ_floor: float = 0.01,
+    snr_end: float = 2.0,
+    frac: float = 0.1,
+    debounce: int = 3,
+) -> int:
+    """Deepest z-slice that still contains objects (the object z-extent).
+
+    Walks up from the signal peak and stops at the first run of ``debounce``
+    consecutive slices whose metric has fallen below its floor:
+
+    * ``method='occupancy'`` (default, most robust): the metric is the fraction
+      of above-noise pixels ``occupancy`` and the floor is ``occ_floor``. A single
+      dim nucleus at the top still registers a few above-noise pixels, so this
+      tracks the true object extent and does NOT cut into the dim-but-populated
+      slices the way a percentile/SNR level does (a small bright area barely
+      moves p99, biasing an SNR floor to trip early — inside the objects).
+    * ``method='snr'`` — floor ``snr_end`` on the smoothed per-slice SNR.
+    * ``method='frac'`` — floor ``frac``·peak on the smoothed per-slice signal.
+
+    Above the returned index the volume is out-of-focus / noise, so the exp fit
+    stops there and the gain is pinned to 1 (the exponential would otherwise
+    extrapolate a large boost onto noise). Returns ``Z-1`` when nothing falls
+    below the floor.
+    """
+    Z = int(stat.shape[0])
+    last = Z - 1
+    if method == "none":
+        return last
+    if method == "occupancy" and occupancy is not None:
+        metric = _smooth_1d(np.asarray(occupancy, np.float32), model="ma", window=5)
+        floor = float(occ_floor)
+    elif method == "frac":
+        metric = _smooth_1d(np.asarray(stat, np.float32), model="ma", window=5)
+        peak_val = float(np.max(stat[z_fit_start:])) if z_fit_start < Z else float(np.max(stat))
+        floor = float(frac) * peak_val
+    else:  # 'snr' (or 'occupancy' without an occupancy profile)
+        metric = _smooth_1d(np.asarray(snr, np.float32), model="ma", window=5)
+        floor = float(snr_end)
+    start = max(int(z_peak), int(z_fit_start)) + 1
+    run = 0
+    for zi in range(start, Z):
+        if float(metric[zi]) < floor:
+            run += 1
+            if run >= max(1, int(debounce)):
+                last = zi - run + 1  # first slice of the below-floor run
+                break
+        else:
+            run = 0
+    return int(np.clip(last, z_fit_start + 2, Z - 1))
+
+
+def apply_boundary_taper(
+    gain_z: np.ndarray,
+    z_fit_end: int,
+    *,
+    width: int = 4,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Soft-roll the z-gain to 1 only in the last ``width`` slices below the
+    object boundary ``z_fit_end`` (gain is already pinned to 1 above it).
+
+    This is a POSITIONAL taper anchored at the object extent, NOT a signal-level
+    taper: full boost is preserved through the entire object range — including
+    the dim, sparsely-populated upper slices that need gain normalisation for
+    stable segmentation — and only the 2-4 planes straddling the out-of-focus
+    boundary are eased so there is no hard seam. Returns ``(gain_eff, w)`` with
+    ``w`` the per-slice weight (1 = full boost, 0 = identity). Gain stays ≥ 1.
+    """
+    Z = int(gain_z.shape[0])
+    w = np.ones((Z,), np.float32)
+    width = max(0, int(width))
+    # Only taper when there is an out-of-focus region ABOVE the objects to ease
+    # into (z_fit_end < Z-1). When the objects extend to the volume edge
+    # (z_fit_end == Z-1) there is no boundary — keep full gain to the last slice.
+    if width > 0 and z_fit_end < Z - 1:
+        z = np.arange(Z, dtype=np.float32)
+        # ramp from 1 at (z_fit_end - width) to 0 at z_fit_end, smoothstepped
+        t = np.clip((float(z_fit_end) - z) / float(width), 0.0, 1.0)
+        w = (t * t * (3.0 - 2.0 * t)).astype(np.float32)
+        w[z_fit_end + 1 :] = 0.0
+    gain_eff = (1.0 + (np.asarray(gain_z, np.float32) - 1.0) * w).astype(np.float32)
+    return gain_eff, w
+
+
 def compute_z_gain(
     arr3d,
     q_bg: float,
@@ -981,6 +1180,41 @@ def compute_z_gain(
     # full range.
     nuclei_z_lo: int | None = None,
     nuclei_z_hi: int | None = None,
+    # ---- Auto z_fit_end + boundary taper (stop boosting the out-of-focus slices
+    # ABOVE the object layer, while keeping full gain through the entire object
+    # z-extent — including its dim, sparsely-populated upper slices, which still
+    # need normalisation for stable segmentation). z_fit_end is the object extent;
+    # it bounds the exp fit and pins gain=1 above it. Default detection is
+    # 'occupancy' (above-noise pixel fraction) because a percentile/SNR level is
+    # biased low when only a small area carries signal (one dim nucleus barely
+    # moves p99), which would trip the cut early — inside the objects. The taper
+    # is POSITIONAL (only the last gain_taper_width slices below z_fit_end), not a
+    # signal-level roll-off, so it never eats into dim object slices. ----
+    z_fit_end_auto: str = "occupancy",  # 'none'|'occupancy'|'snr'|'frac'
+    z_fit_end_index: int | None = None,
+    occ_k: float = 4.0,  # object threshold = global_bg + occ_k * global_noise
+    occ_floor: float = 0.01,  # min above-noise pixel fraction to still count as "objects present"
+    snr_relative: bool = True,  # (snr method) interpret snr_end as a fraction of peak SNR
+    snr_end: float = 0.30,  # (snr method) z_fit_end SNR floor
+    z_fit_end_frac: float = 0.1,  # (frac method) fraction-of-peak-signal floor
+    z_fit_end_debounce: int = 3,  # consecutive below-floor slices to confirm the end
+    gain_taper: bool = True,  # positional boundary taper of the z-gain toward 1
+    gain_taper_width: int = 4,  # number of slices below z_fit_end eased to 1 (0 = hard cut)
+    # ---- Per-slice apoptotic/mitotic OBJECT masking for the fit signal. Bright
+    # apoptotic bodies / mitotic figures are small, very-bright condensed blobs that
+    # inflate a slice's q_hi (p99.5) signal where they sit, tilting the exp fit (deep
+    # slices, where interphase signal is dim, are hit hardest -> the tail flattens ->
+    # deep gain drops -> the top of the stack is under-boosted / too dim). They are
+    # NOT separable from bright interphase nuclei by intensity percentile alone (they
+    # overlap in the p99-p99.9 band), but they ARE morphologically distinct: COMPACT.
+    # So per slice, threshold bright pixels (anchored on the interphase-robust p90,
+    # which the tiny apoptotic fraction can't move), label 2D connected components,
+    # and drop the compact ones (area <= debris_area_max) before computing q_hi. The
+    # larger interphase nuclei are kept. Nuclei-specific by nature (membrane channels
+    # have no such outliers). ----
+    debris_mask: bool = True,  # mask compact bright apoptotic/mitotic objects from the fit signal
+    debris_bright_k: float = 2.0,  # bright threshold = bg + k x (p90 - bg)
+    debris_area_max: int = 60,  # max component area (px) to treat as apoptotic/mitotic (compact)
 ) -> tuple[dict[str, np.ndarray], float]:
     """
     Compute per-slice stats and gains.
@@ -1032,6 +1266,7 @@ def compute_z_gain(
             else:
                 gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
 
+        z_fit_end = int(reuse_params.get("z_fit_end", Z - 1))
         info = {
             "bg": bg.astype(np.float32),
             "hi": (bg + stat_model).astype(np.float32),
@@ -1039,9 +1274,16 @@ def compute_z_gain(
             "stat_model": stat_model.astype(np.float32),
             "gain_z_raw": gain_z_raw.astype(np.float32),
             "gain_z": gain_z,
+            "taper_w": np.ones_like(gain_z, dtype=np.float32),
             "noise_sigma": noise_sigma,
             "snr_pre": snr_pre,
             "z_fit_start": int(z_fit_start),
+            "z_fit_end": int(z_fit_end),
+            "z_taper_start": int(z_fit_end),
+            "z_last_boost": int(z_fit_end),
+            "gain_last_boost": float(gain_z[min(z_fit_end, Z - 1)]),
+            "gain_at_taper_start": float(gain_z[min(z_fit_end, Z - 1)]),
+            "gain_taper": False,
             "z_exp_a": float(a),
             "z_exp_b": float(b),
             "z_model_used": "exp",
@@ -1049,9 +1291,20 @@ def compute_z_gain(
         return info, target
 
     # ---------- FIT PATH ----------
-    qs = [q_bg, q_hi, snr_lo_q, snr_hi_q]
+    qs = [q_bg, q_hi, snr_lo_q, snr_hi_q, 50.0, 90.0]
     P = _percentiles_multi_chunked(arr3d, qs, use_gpu, xy_stride=xy_stride, z_chunk=z_chunk)
-    bg, hi, qlo, qhi = P[0], P[1], P[2], P[3]
+    bg, hi, qlo, qhi, med, p90 = P[0], P[1], P[2], P[3], P[4], P[5]
+    # Pre-mask per-slice signal, kept for the QC overlay so the effect of the
+    # apoptotic/mitotic object masking is visible (raw vs masked delta_z).
+    stat_raw = np.clip(hi - bg, 1e-6, None).astype(np.float32)
+    if debris_mask:
+        # Recompute the per-slice q_hi signal with compact bright apoptotic/mitotic
+        # objects masked out, so the exp fit tracks the interphase-nucleus attenuation
+        # (see the debris_mask docstring). Falls back to the plain percentile per slice
+        # where nothing qualifies.
+        hi = _apoptotic_masked_hi(
+            arr3d, bg, p90, float(q_hi), float(debris_bright_k), int(debris_area_max), hi_fallback=hi
+        )
     stat = np.clip(hi - bg, 1e-6, None).astype(np.float32)
     noise_sigma = 0.5 * np.clip(qhi - qlo, 1e-6, None).astype(np.float32)
     snr_pre = (stat / noise_sigma).astype(np.float32)
@@ -1072,6 +1325,52 @@ def compute_z_gain(
     # and below the nuclei dragging the exp slope toward zero.
     eff_z_lo = max(0, int(nuclei_z_lo)) if nuclei_z_lo is not None else 0
     eff_z_hi = min(Z - 1, int(nuclei_z_hi)) if nuclei_z_hi is not None else (Z - 1)
+
+    # Auto z_fit_end: bound the exp fit at the object z-extent. Without this the fit
+    # spans the out-of-focus slices above the objects, which (a) drags the exp slope
+    # toward zero and (b) makes gain=target/exp(...) extrapolate a large boost onto
+    # noise. Pinning eff_z_hi to z_fit_end reuses the existing "gain=1 above eff_z_hi"
+    # path. Detection defaults to 'occupancy' (above-noise pixel fraction), which
+    # tracks the true object extent without cutting into dim, sparsely-populated
+    # object slices the way a percentile/SNR level does.
+    z_peak = int(np.argmax(stat))
+    occupancy = None
+    # Peak SNR sets the reference for the relative snr floor (snr method only).
+    snr_smooth = _smooth_1d(np.asarray(snr_pre, np.float32), model="ma", window=5)
+    snr_peak = float(np.nanmax(snr_smooth[z_fit_start:])) if z_fit_start < Z else float(np.nanmax(snr_smooth))
+    snr_peak = max(snr_peak, 1e-6)
+    snr_end_abs = float(snr_end) * snr_peak if snr_relative else float(snr_end)
+    if nuclei_z_hi is not None:
+        # A manually-specified nuclei z-range (LLS) is authoritative — it already
+        # bounds the object extent, so skip the auto object-extent detection.
+        z_fit_end = eff_z_hi
+    elif z_fit_end_index is not None:
+        z_fit_end = int(np.clip(int(z_fit_end_index), z_fit_start + 2, Z - 1))
+    else:
+        if str(z_fit_end_auto) == "occupancy":
+            # Background-robust noise for the object-presence threshold: (median - p16)
+            # stays inside the background lobe until a slice is >~50% signal, whereas
+            # (p84-p16)/2 (the SNR noise) inflates once a slice is signal-dense (a
+            # dense object slab) and would push the threshold above dim-but-real object
+            # signal, making z_fit_end cut into the objects. Equal to the SNR noise for
+            # sparse slices, so sparse-nuclei behavior is unchanged.
+            bg_noise = np.clip(med - qlo, 1e-6, None)
+            occ_thr = float(np.median(bg)) + float(occ_k) * float(np.median(bg_noise))
+            occupancy = _occupancy_chunked(arr3d, occ_thr, use_gpu, xy_stride=xy_stride, z_chunk=z_chunk)
+        z_fit_end = compute_z_fit_end(
+            stat,
+            snr_pre,
+            z_fit_start,
+            z_peak,
+            method=str(z_fit_end_auto),
+            occupancy=occupancy,
+            occ_floor=float(occ_floor),
+            snr_end=snr_end_abs,
+            frac=float(z_fit_end_frac),
+            debounce=int(z_fit_end_debounce),
+        )
+    eff_z_hi = min(eff_z_hi, z_fit_end)
+
     fit_lo = max(z_fit_start, eff_z_lo)
     fit_hi = eff_z_hi
 
@@ -1129,23 +1428,50 @@ def compute_z_gain(
         else:
             gain_z[:thr] = np.minimum(gain_z[:thr], 1.0)
 
+    # Positional boundary taper: ease the gain to 1 only in the last
+    # gain_taper_width slices below the object boundary z_fit_end (gain is pinned
+    # to 1 above it anyway). Full boost is kept through the whole object range —
+    # including the dim, sparsely-populated upper slices — so we do NOT taper on
+    # signal level. `taper_w` is the per-slice weight (1 = full boost, 0 = identity).
+    taper_w = np.ones_like(gain_z, dtype=np.float32)
+    if gain_taper:
+        gain_z, taper_w = apply_boundary_taper(gain_z, int(eff_z_hi), width=int(gain_taper_width))
+
     # Outside the nuclei z-range, pin gain to identity so we don't try to
-    # amplify the dim background slabs of an LLS deskewed volume.
+    # amplify the dim background slabs of an LLS deskewed volume or the
+    # out-of-focus slices above z_fit_end.
     if eff_z_lo > 0:
         gain_z[:eff_z_lo] = 1.0
     if eff_z_hi < Z - 1:
         gain_z[eff_z_hi + 1 :] = 1.0
 
+    # Inspection anchors for the QC plot / CSV: where the boundary taper begins and
+    # the last slice that still receives a real boost (and its gain value).
+    taper_below = np.where((np.arange(Z) >= z_peak) & (taper_w < 0.999))[0]
+    z_taper_start = int(taper_below[0]) if taper_below.size else int(eff_z_hi)
+    boosted = np.where(gain_z > 1.0 + 1e-3)[0]
+    z_last_boost = int(boosted[-1]) if boosted.size else int(z_fit_start)
+    gain_last_boost = float(gain_z[z_last_boost])
+    gain_at_taper_start = float(gain_z[min(z_taper_start, Z - 1)])
+
     info = {
         "bg": bg.astype(np.float32),
         "hi": hi.astype(np.float32),
         "stat": stat,
+        "stat_raw": stat_raw,
         "stat_model": stat_model.astype(np.float32),
         "gain_z_raw": gain_z_raw.astype(np.float32),
         "gain_z": gain_z,
+        "taper_w": taper_w,
         "noise_sigma": noise_sigma,
         "snr_pre": snr_pre,
         "z_fit_start": int(z_fit_start),
+        "z_fit_end": int(z_fit_end),
+        "z_taper_start": int(z_taper_start),
+        "z_last_boost": int(z_last_boost),
+        "gain_last_boost": float(gain_last_boost),
+        "gain_at_taper_start": float(gain_at_taper_start),
+        "gain_taper": bool(gain_taper),
         "z_exp_a": float(z_exp_a),
         "z_exp_b": float(z_exp_b),
         "z_model_used": z_model_used,
@@ -2050,7 +2376,12 @@ def _run_z_normalization(
                                 continue
                             z = np.arange(len(zz["stat_model"]))
                             fig, ax = plt.subplots(figsize=(7.2, 4.5))
-                            ax.plot(z, zz["stat"], "o", markersize=3, label="Δ_z raw")
+                            zz_raw = zz.get("stat_raw")
+                            if zz_raw is not None:
+                                ax.plot(
+                                    z, zz_raw, ".", markersize=3, color="tab:red", alpha=0.5, label="Δ_z raw (pre-mask)"
+                                )
+                            ax.plot(z, zz["stat"], "o", markersize=3, label="Δ_z (apoptotic-masked)")
                             ax.plot(z, zz["stat_model"], "-", label="Δ_z model")
                             ax.plot(z, zz["post"], "--", label="Δ_z post")
                             target_val = zz.get("target_val")
@@ -2063,11 +2394,13 @@ def _run_z_normalization(
                             fig.tight_layout()
                             pdf.savefig(fig)
                             plt.close(fig)
-                            # CNR plot (detectability vs fixed noise floor)
+                            # CNR plot (detectability vs fixed noise floor). Only CNR
+                            # pre is shown — a valid corrected CNR needs per-object
+                            # local noise from the segmentation masks (not available
+                            # here), so the old "post" curve was a misleading proxy.
                             fig2, ax2 = plt.subplots(figsize=(7.2, 4.5))
-                            if "cnr_pre_z" in zz and "cnr_post_z" in zz:
+                            if "cnr_pre_z" in zz:
                                 ax2.plot(z, zz["cnr_pre_z"], "o", markersize=3, label="CNR pre")
-                                ax2.plot(z, zz["cnr_post_z"], "--", label="CNR post (corrected)")
                             ax2.set_xlabel("z index")
                             ax2.set_ylabel("CNR (vs fixed noise floor)")
                             ax2.set_title(f"CNR (ch {ch}, T={t_pick})")
@@ -2598,6 +2931,18 @@ def _run_z_normalization(
                 if nuclei_z_lo is not None and nuclei_z_hi is not None:
                     eff_nz_lo = int(nuclei_z_lo)
                     eff_nz_hi = int(nuclei_z_hi)
+                _zpd = params_dict or {}
+                # Trust the object-count 3D-bbox crop's Z-extent: force z_fit_end to
+                # the top of the cropped stack so the gain fits/boosts across the full
+                # object range (target then spans the full range; the boundary taper
+                # still eases the top). Falls back to the manual override / occupancy
+                # auto-detection otherwise. See _trust_crop_z_fit_end.
+                _zfe_index = _parse_optional_int(_zpd.get("zatt_z_fit_end_index"))
+                _zfe_index = (
+                    _zfe_index
+                    if _zfe_index is not None
+                    else _trust_crop_z_fit_end(_zpd, int(vol3d.shape[0]), _zfe_index, eff_nz_hi)
+                )
                 info, target_val = compute_z_gain(
                     vol3d,
                     q_bg,
@@ -2619,6 +2964,24 @@ def _run_z_normalization(
                     snr_hi_q=snr_hi_q,
                     nuclei_z_lo=eff_nz_lo,
                     nuclei_z_hi=eff_nz_hi,
+                    # Auto z_fit_end (object extent) + positional boundary taper
+                    # (read from config; defaults enable the fix so the out-of-focus
+                    # slices above the objects aren't boosted, while dim object slices
+                    # keep full gain).
+                    z_fit_end_auto=str(_zpd.get("zatt_z_fit_end_auto", "occupancy")),
+                    z_fit_end_index=_zfe_index,
+                    occ_k=float(_zpd.get("zatt_occ_k", 4.0)),
+                    occ_floor=float(_zpd.get("zatt_occ_floor", 0.01)),
+                    snr_relative=_parse_bool_param(_zpd.get("zatt_snr_relative"), True),
+                    snr_end=float(_zpd.get("zatt_snr_end", 0.30)),
+                    z_fit_end_frac=float(_zpd.get("zatt_z_fit_end_frac", 0.1)),
+                    z_fit_end_debounce=int(_zpd.get("zatt_z_fit_end_debounce", 3)),
+                    gain_taper=_parse_bool_param(_zpd.get("zatt_gain_taper"), True),
+                    gain_taper_width=int(_zpd.get("zatt_gain_taper_width", 4)),
+                    # Per-slice apoptotic/mitotic object masking from the fit signal.
+                    debris_mask=_parse_bool_param(_zpd.get("zatt_debris_mask"), True),
+                    debris_bright_k=float(_zpd.get("zatt_debris_bright_k", 2.0)),
+                    debris_area_max=int(_zpd.get("zatt_debris_area_max", 60)),
                 )
 
             # Clamp total gain (z × t) to max_gain so the widget controls the
@@ -2754,6 +3117,7 @@ def _run_z_normalization(
         cnr_post_z = (stat * info["gain_z"] / noise_ref).astype(np.float32)
         z_overlays[(ch, t)] = {
             "stat": (info["stat"] if not reused_z else None),
+            "stat_raw": (info.get("stat_raw") if not reused_z else None),
             "stat_model": info["stat_model"],
             "post": info["stat_model"] * info["gain_z"],
             "target_val": target_val,
@@ -2771,6 +3135,13 @@ def _run_z_normalization(
             # Nuclei range so the QC PDF can show the fit-window bounds.
             "nuclei_z_lo": int(info.get("nuclei_z_lo", 0)),
             "nuclei_z_hi": int(info.get("nuclei_z_hi", len(info["stat_model"]) - 1)),
+            # z_fit_end + SNR-taper anchors for the QC gain panel.
+            "z_fit_end": int(info.get("z_fit_end", len(info["stat_model"]) - 1)),
+            "z_taper_start": int(info.get("z_taper_start", len(info["stat_model"]) - 1)),
+            "z_last_boost": int(info.get("z_last_boost", int(info["z_fit_start"]))),
+            "gain_last_boost": float(info.get("gain_last_boost", 1.0)),
+            "gain_at_taper_start": float(info.get("gain_at_taper_start", 1.0)),
+            "gain_taper": bool(info.get("gain_taper", False)),
             # Oblique-axis fields (None when not lattice).
             "is_oblique": bool(info.get("z_model_used", "") == "oblique_exp"),
             "t_centers": info.get("t_centers"),
@@ -2791,10 +3162,16 @@ def _run_z_normalization(
                     "time_index": t,
                     "z_len": len(info["stat_model"]),
                     "z_fit_start": int(info["z_fit_start"]),
+                    "z_fit_end": int(info.get("z_fit_end", len(info["stat_model"]) - 1)),
+                    "z_taper_start": int(info.get("z_taper_start", len(info["stat_model"]) - 1)),
+                    "z_last_boost": int(info.get("z_last_boost", int(info["z_fit_start"]))),
+                    "gain_last_boost": float(info.get("gain_last_boost", 1.0)),
                     "z_exp_a": float(info.get("z_exp_a", np.nan)),
                     "z_exp_b": float(info.get("z_exp_b", np.nan)),
                     "target_value": float(target_val),
                     "target_percentile": float(target_percentile),
+                    "z_fit_end_method": str((params_dict or {}).get("zatt_z_fit_end_auto", "occupancy")),
+                    "gain_taper": int(bool(info.get("gain_taper", False))),
                     "z_model_used": info.get("z_model_used", "exp"),
                     "boost_only_z": int(bool(boost_only_z)),
                     "z_boost_min_index": int(z_boost_min_index) if z_boost_min_index is not None else -1,
@@ -3117,9 +3494,12 @@ def _run_z_normalization(
                             title += " (reuse)"
                         axz.set_title(title)
                         if zz["stat"] is not None:
-                            axz.plot(z, zz["stat"], label="Δ_z (raw)")
+                            zz_raw = zz.get("stat_raw")
+                            if zz_raw is not None:
+                                axz.plot(z, zz_raw, color="tab:red", alpha=0.5, label="Δ_z (raw, pre-mask)")
+                            axz.plot(z, zz["stat"], label="Δ_z (apoptotic-masked)")
                         else:
-                            axz.plot([], [], label="Δ_z (raw) [omitted; reuse]")
+                            axz.plot([], [], label="Δ_z [omitted; reuse]")
                         axz.plot(z, zz["stat_model"], label="Δ̂_z (fit)")
                         axz.plot(z, zz["post"], label="Δ̂_z * z_gain (post)")
                         axz.axvline(int(zz["z_fit_start"]), color="k", linestyle=":", linewidth=1)
@@ -3133,16 +3513,13 @@ def _run_z_normalization(
                             )
                         axz.set_ylabel("Δ")
                         axsnr = axz.twinx()
-                        if "cnr_pre_z" in zz and "cnr_post_z" in zz:
+                        if "cnr_pre_z" in zz:
+                            # Only CNR pre is shown. CNR post is NOT plotted: a valid
+                            # corrected CNR needs per-object local noise from the
+                            # segmentation masks, which don't exist at this stage — the
+                            # old "post" curve was a gain-scaled proxy that overlapped
+                            # CNR pre and misled users.
                             axsnr.plot(z, zz["cnr_pre_z"], color="purple", linestyle="--", alpha=0.8, label="CNR pre")
-                            axsnr.plot(
-                                z,
-                                zz["cnr_post_z"],
-                                color="green",
-                                linestyle=":",
-                                alpha=0.8,
-                                label="CNR post (corrected)",
-                            )
                             axsnr.set_ylabel("CNR (vs fixed noise floor)")
                             lines1, labels1 = axz.get_legend_handles_labels()
                             lines2, labels2 = axsnr.get_legend_handles_labels()
@@ -3150,7 +3527,11 @@ def _run_z_normalization(
                         else:
                             axz.legend(loc="best", fontsize=8)
 
-                        # Bottom panel: gain_z_raw vs clamped gain_z + max_gain line
+                        # Bottom panel: gain_z_raw vs applied gain_z. The max_gain
+                        # cap is kept in the legend (empty handle) but NOT drawn as a
+                        # horizontal line — it flattened the y-scale and hid the blue
+                        # applied-gain curve. Instead mark the taper start and the last
+                        # boosted slice (with its gain) so the roll-off is inspectable.
                         g_raw = zz.get("gain_z_raw")
                         g_clamp = zz.get("gain_z")
                         if g_raw is not None and g_clamp is not None:
@@ -3158,19 +3539,44 @@ def _run_z_normalization(
                             axgz.plot(
                                 z, np.asarray(g_clamp, dtype=np.float32), color="#1f77b4", label="gain_z (applied)"
                             )
-                            axgz.axhline(
-                                max_gain_used,
+                            axgz.axhline(1.0, color="k", linestyle=":", linewidth=0.6)
+                            # max_gain: legend-only proxy (no line across the axes)
+                            axgz.plot(
+                                [],
+                                [],
                                 color="r",
                                 linestyle=":",
                                 linewidth=0.8,
-                                label=f"max_gain={max_gain_used:.1f}",
+                                label=f"max_gain={max_gain_used:.1f} (cap)",
                             )
-                            axgz.axhline(1.0, color="k", linestyle=":", linewidth=0.6)
-                            n_clamped = int(np.sum(np.asarray(g_raw) > max_gain_used + 1e-3))
-                            axgz.set_title(f"z-gain clamp: {n_clamped} z-slice(s) at max_gain", fontsize=9)
+                            z_taper = int(zz.get("z_taper_start", len(z) - 1))
+                            z_end = int(zz.get("z_fit_end", len(z) - 1))
+                            z_lastb = int(zz.get("z_last_boost", z_end))
+                            g_lastb = float(zz.get("gain_last_boost", 1.0))
+                            g_taper = float(zz.get("gain_at_taper_start", 1.0))
+                            if zz.get("gain_taper") and z_taper < len(z) - 1:
+                                axgz.axvline(
+                                    z_taper,
+                                    color="orange",
+                                    linestyle="--",
+                                    linewidth=0.9,
+                                    label=f"taper start z={z_taper} (gain={g_taper:.2f})",
+                                )
+                            if z_end < len(z) - 1:
+                                axgz.axvline(
+                                    z_end,
+                                    color="magenta",
+                                    linestyle="--",
+                                    linewidth=0.9,
+                                    label=f"z_fit_end={z_end} (gain→1 above)",
+                                )
+                            axgz.set_title(
+                                f"z-gain: last boost z={z_lastb} gain={g_lastb:.2f} | max_gain cap={max_gain_used:.1f}",
+                                fontsize=9,
+                            )
                         axgz.set_xlabel("z index")
                         axgz.set_ylabel("gain")
-                        axgz.legend(loc="best", fontsize=8)
+                        axgz.legend(loc="best", fontsize=7)
                         fig2.tight_layout()
                         pdf.savefig(fig2)
                         plt.close(fig2)
@@ -3214,14 +3620,16 @@ def _run_z_normalization(
                             axt.legend(loc="best", fontsize=8)
                             axtg.plot(tc, tgr, color="#888", label="gain_raw")
                             axtg.plot(tc, tg, color="#1f77b4", label="gain (applied)")
-                            axtg.axhline(
-                                max_gain_used,
+                            axtg.axhline(1.0, color="k", linestyle=":", linewidth=0.6)
+                            # max_gain: legend-only proxy (no line across the axes)
+                            axtg.plot(
+                                [],
+                                [],
                                 color="r",
                                 linestyle=":",
                                 linewidth=0.8,
-                                label=f"max_gain={max_gain_used:.1f}",
+                                label=f"max_gain={max_gain_used:.1f} (cap)",
                             )
-                            axtg.axhline(1.0, color="k", linestyle=":", linewidth=0.6)
                             axtg.set_xlabel("t (along beam, voxel units)")
                             axtg.set_ylabel("gain")
                             axtg.legend(loc="best", fontsize=8)
@@ -3712,7 +4120,9 @@ def z_atten_batch_from_csv(
             boost_only_z=params.get("zatt_boost_only_z", True),
             boost_only_t=params.get("zatt_boost_only_t", "auto"),
             target_percentile=float(params.get("zatt_target_percentile", 60.0)),
-            workers=int(params.get("cpu_workers", 8)),
+            # Scenes run in an outer pool of ``scene_workers``; split the cpu_workers
+            # budget across it so total live threads stay ~= cpu_workers.
+            workers=plan_inner_workers(scene_workers, int(params.get("cpu_workers", 8))),
             z_chunk=int(params.get("zatt_z_chunk", 32)),
             prepass_fast=params.get("zatt_prepass_fast", True),
             xy_stride=int(params.get("zatt_xy_stride", 16)),

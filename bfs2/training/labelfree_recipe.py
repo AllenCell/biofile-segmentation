@@ -17,6 +17,9 @@ __all__ = ["build_train_labelfree_command", "export_training_recipe"]
 
 # Conda environment used to run the main pipeline (see CLAUDE.md dual-env note).
 _CONDA_ENV = "bfs2"
+# Load Conda's shell hook so `conda activate` works in a non-interactive script (a bare
+# `conda activate` fails when the shell RC that defines the function has not been sourced).
+_CONDA_INIT = 'source "$(conda info --base)/etc/profile.d/conda.sh"'
 
 
 def _q(value: object) -> str:
@@ -65,6 +68,7 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     # --- Target selection. ---
     parts += ["--compartment", _q(request.compartment)]
     parts += ["--fl-source", _q(request.fl_source)]
+    parts += ["--use-aligned", _q(request.use_aligned)]
 
     # --- Suffix-mode pairing. ---
     parts += ["--input-suffix", _q(request.input_suffix)]
@@ -126,6 +130,39 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
             "--boundary-weight-sigma",
             str(request.boundary_weight_sigma),
         ]
+    if request.loss == "l1grad_boundary":
+        parts += [
+            "--grad-weight",
+            str(request.grad_weight),
+            "--grad-z-weight",
+            str(request.grad_z_weight),
+            "--boundary-weight-alpha",
+            str(request.boundary_weight_alpha),
+            "--boundary-weight-sigma",
+            str(request.boundary_weight_sigma),
+        ]
+    if request.dice_weight and request.dice_weight > 0:
+        parts += [
+            "--dice-weight",
+            str(request.dice_weight),
+            "--tversky-alpha",
+            str(request.tversky_alpha),
+            "--tversky-beta",
+            str(request.tversky_beta),
+            "--dice-foreground-pctl",
+            str(request.dice_foreground_pctl),
+            "--tversky-gate",
+            _q(request.tversky_gate),
+        ]
+    if request.deep_supervision:
+        parts += ["--deep-supervision", "True", "--deep-supr-num", str(request.deep_supr_num)]
+    # Efficiency knobs default on; emit only when disabled so recipes stay minimal but reproducible.
+    if not request.torch_compile:
+        parts += ["--torch-compile", "False"]
+    if not request.channels_last:
+        parts += ["--channels-last", "False"]
+    if not request.cache_normalized_stacks:
+        parts += ["--cache-normalized-stacks", "False"]
     if request.grad_clip_norm and request.grad_clip_norm > 0:
         parts += ["--grad-clip-norm", str(request.grad_clip_norm)]
     parts += ["--test-split", str(request.test_split)]
@@ -140,6 +177,10 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
 
     # --- Held-out segmentation eval (captured so the fixed contrast stretch reproduces). ---
     parts += ["--seg-eval", str(request.seg_eval)]
+    if request.gold_fl_source:
+        parts += ["--gold-fl-source", _q(request.gold_fl_source)]
+    if request.require_gold_masks:
+        parts += ["--require-gold-masks", "True"]
     if request.seg_eval_save_float32:
         parts += ["--seg-eval-save-float32", "True"]
     if request.seg_eval_out_min is not None:
@@ -222,6 +263,7 @@ def export_training_recipe(
         ("data source", _data_source_desc(request)),
         ("compartment", request.compartment),
         ("fl_source", request.fl_source),
+        ("use_aligned", request.use_aligned),
         ("init", init),
         ("model_name", request.model_name),
         ("roi_size (patch, from ckpt)", roi),
@@ -245,10 +287,17 @@ def export_training_recipe(
             + (f" (msssim_weight={request.msssim_weight})" if request.loss == "l1_msssim" else "")
             + (
                 f" (grad_weight={request.grad_weight}, grad_z_weight={request.grad_z_weight})"
-                if request.loss == "l1_grad"
+                if request.loss in ("l1_grad", "l1grad_boundary")
+                else ""
+            )
+            + (
+                f" + tversky(dice_weight={request.dice_weight}, alpha={request.tversky_alpha}, "
+                f"beta={request.tversky_beta}, gate={request.tversky_gate})"
+                if request.dice_weight and request.dice_weight > 0
                 else ""
             ),
         ),
+        ("deep_supervision", f"{request.deep_supervision} (heads={request.deep_supr_num})"),
         ("lr_schedule", request.lr_schedule),
         ("test_split", str(request.test_split)),
         ("seed", str(request.seed)),
@@ -279,7 +328,7 @@ def export_training_recipe(
         "",
         "## Run outside Claude",
         "",
-        f"```bash\nconda activate {_CONDA_ENV}\n{command}\n```",
+        f"```bash\n{_CONDA_INIT}\nconda activate {_CONDA_ENV}\n{command}\n```",
         "",
     ]
 
@@ -297,7 +346,7 @@ def export_training_recipe(
     ]
     width = max(len(name) for name, _ in rows)
     txt_lines += [f"  {name.ljust(width)} : {value}" for name, value in rows]
-    txt_lines += ["", "Reproduce this run:", f"  conda activate {_CONDA_ENV}", f"  {command}", ""]
+    txt_lines += ["", "Reproduce this run:", f"  {_CONDA_INIT}", f"  conda activate {_CONDA_ENV}", f"  {command}", ""]
     recipe_txt = output_root / "recipe.txt"
     recipe_txt.write_text("\n".join(txt_lines), encoding="utf-8", newline="\n")
 
@@ -306,6 +355,7 @@ def export_training_recipe(
         [
             "#!/usr/bin/env bash",
             "set -euo pipefail",
+            _CONDA_INIT,
             f"conda activate {_CONDA_ENV}",
             command,
             "",

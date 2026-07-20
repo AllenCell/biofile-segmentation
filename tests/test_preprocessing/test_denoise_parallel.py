@@ -1224,3 +1224,83 @@ def test_denoise_all_channels_task_multi_gpu_does_not_pin(tmp_path, monkeypatch)
     assert argv[argv.index("--device") + 1] == "0,1"
     # Legacy behavior: inherited CUDA_VISIBLE_DEVICES is stripped (not pinned).
     assert "CUDA_VISIBLE_DEVICES" not in captured["env"]
+
+
+@pytest.mark.unit
+def test_plan_gpu_slots_keeps_slots_when_each_slot_has_work():
+    """A slot only needs one task to overlap eval with the next task's I/O, so
+    slots are preserved as long as tasks_per_gpu >= requested slots."""
+    # 2 FL channels x 1 tp on a single GPU → 2 tasks, 2 slots stay put (the old
+    # `>= slots * 2` rule collapsed this to 1 and idled the GPU between evals).
+    assert denoise_parallel.plan_gpu_slots_for_workload(2, 1, 2) == 2
+    # Plenty of work: keep the full requested slot count.
+    assert denoise_parallel.plan_gpu_slots_for_workload(4, 1, 26) == 4
+    assert denoise_parallel.plan_gpu_slots_for_workload(8, 2, 32) == 8
+
+
+@pytest.mark.unit
+def test_plan_gpu_slots_shrinks_only_when_tasks_below_slots():
+    """When a GPU has fewer tasks than slots, shrink to what it can keep busy."""
+    # 1 task per GPU can't overlap anything → single slot.
+    assert denoise_parallel.plan_gpu_slots_for_workload(4, 1, 1) == 1
+    # 3 tasks split over 2 GPUs → 1 task/GPU → 1 slot.
+    assert denoise_parallel.plan_gpu_slots_for_workload(4, 2, 3) == 1
+    # 6 tasks split over 2 GPUs → 3 task/GPU → capped at 3 of the 4 requested.
+    assert denoise_parallel.plan_gpu_slots_for_workload(4, 2, 6) == 3
+
+
+@pytest.mark.unit
+def test_plan_gpu_slots_floors_and_handles_degenerate_inputs():
+    """Never returns below 1; tolerates zero/negative gpu counts and tasks."""
+    assert denoise_parallel.plan_gpu_slots_for_workload(1, 1, 0) == 1
+    assert denoise_parallel.plan_gpu_slots_for_workload(4, 0, 8) == 4  # n_gpus floored to 1
+    assert denoise_parallel.plan_gpu_slots_for_workload(0, 1, 100) == 1  # slots floored to 1
+    assert denoise_parallel.plan_gpu_slots_for_workload(4, 2, 0) == 1
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_keeps_slots_for_two_channel_single_scene(tmp_path, monkeypatch):
+    """A single-scene 2-FL-channel batch (2 tasks on one GPU) must keep 2 slots
+    so the GPU overlaps eval with I/O instead of idling. Previously the
+    `tasks_per_gpu >= slots * 2` rule collapsed this to 1 slot."""
+    input_dir = tmp_path / "sample_S0"
+    input_dir.mkdir(parents=True)
+    for ch in (0, 1):
+        (input_dir / f"sample_S0_C{ch}_T0001.tif").touch()
+
+    output_dir = tmp_path / "out"
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    monkeypatch.setattr(
+        "bfs2.utils.gpu_scheduler.autotune_gpu_slots_per_device",
+        lambda requested_slots, n_workers=None, device=None, vram_per_slot_gb=8.0: requested_slots,
+    )
+
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0,1",
+        "tp_range": "1",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 4,
+        "gpu_slots_per_device": 2,
+        "const_ch0_raw_max": 650,
+        "const_ch1_raw_max": 650,
+        "cp3_env_type": "conda",
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+    )
+
+    assert exit_code == 0
+    assert captured["gpu_slots"] == 2, f"2 tasks on 1 GPU should keep 2 slots, got {captured['gpu_slots']}"

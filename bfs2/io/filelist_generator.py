@@ -59,6 +59,9 @@ CSV_COLUMN_ORDER: list[str] = [
     # Per-row override for folder-of-TIFs inputs: JSON-serialized TiffFolderLayout.
     # Blank for ND2/CZI/zarr rows.
     "tiff_layout_json",
+    # Per-row bead calibration stack path (channel-alignment source); blank when
+    # the dataset has no beads block.
+    "bead_path",
 ]
 
 _CROP_COLUMNS: tuple[str, ...] = (

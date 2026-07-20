@@ -138,6 +138,35 @@ def test_list_open_issues_filters_prs_and_paginates(monkeypatch):
     assert sum(1 for c in sess.calls if c[0] == "GET") == 2
 
 
+def test_list_issue_comments_paginates(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    page1 = _Resp(200, [{"body": f"c{n}"} for n in range(100)])
+    page2 = _Resp(200, [{"body": "last"}])
+    sess = _FakeSession([page1, page2])
+    bodies = gis.list_issue_comments("o/r", 42, session=sess, per_page=100)
+    assert bodies[0] == "c0"
+    assert bodies[-1] == "last"
+    assert len(bodies) == 101
+    assert sum(1 for c in sess.calls if c[0] == "GET") == 2
+
+
+def test_issue_full_text_appends_comment_bodies(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "t")
+    # Beads block posted in a LATER comment, not the opening body.
+    sess = _FakeSession([_Resp(200, [{"body": "## Beads image\n/allen/beads.nd2"}, {"body": ""}])])
+    text = gis.issue_full_text("o/r", {"number": 7, "body": "opening body"}, session=sess)
+    assert "opening body" in text
+    assert "## Beads image" in text
+    assert "/allen/beads.nd2" in text
+
+
+def test_issue_full_text_no_number_skips_fetch():
+    sess = _FakeSession([])
+    text = gis.issue_full_text("o/r", {"body": "just body"}, session=sess)
+    assert text == "just body"
+    assert not sess.calls  # never hit the network without an issue number
+
+
 def test_apply_labels_add_and_remove(monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "t")
     sess = _FakeSession()

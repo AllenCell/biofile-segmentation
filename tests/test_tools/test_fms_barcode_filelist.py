@@ -159,6 +159,41 @@ def test_parse_issue():
     assert ds.br_vast_path_raw.startswith("\\\\allen")
 
 
+# --- beads parsing (section-scoped so it doesn't collide with the black reference) ---
+
+_BODY_BR_AND_BEADS = (
+    "Label free training data\n\n"
+    "Black reference\n"
+    "FMS file ID: d86eabef2c0e437eb60dc1c4a04618fa\n"
+    "VAST file path: //allen/programs/allencell/data/proj0/br_20260630.nd2\n\n"
+    "Beads image\n"
+    "FMS file ID: aa6b1e46c62c40e895dc0dec4832c874\n"
+    "VAST file path: //allen/programs/allencell/data/proj0/3500008293_beads.nd2\n"
+)
+
+
+def test_extract_beads_scoped_to_its_section():
+    path, fid = fbf.extract_beads(_BODY_BR_AND_BEADS)
+    assert fid == "aa6b1e46c62c40e895dc0dec4832c874"
+    assert path.endswith("3500008293_beads.nd2")
+
+
+def test_black_reference_not_contaminated_by_beads_block():
+    raw, fid = fbf.extract_black_reference(_BODY_BR_AND_BEADS)
+    assert fid == "d86eabef2c0e437eb60dc1c4a04618fa"  # BR id, not the beads id
+    assert raw.endswith("br_20260630.nd2")
+
+
+def test_extract_beads_absent_returns_none():
+    assert fbf.extract_beads(BODY_69) == (None, None)  # #69 has no beads block
+
+
+def test_parse_issue_includes_beads_when_present():
+    ds = fbf.parse_issue("3500008848", _BODY_BR_AND_BEADS)
+    assert ds.beads_fms_id == "aa6b1e46c62c40e895dc0dec4832c874"
+    assert ds.br_fms_id == "d86eabef2c0e437eb60dc1c4a04618fa"
+
+
 # --- path rendering per variant ---------------------------------------------
 
 
@@ -232,7 +267,33 @@ def test_render_br_path_per_variant():
     assert fbf.render_br_path(ds, "beaker", None) == ""  # unresolved -> blank
 
 
+def test_render_bead_path_per_variant():
+    ds = fbf.parse_issue("3500008848", _BODY_BR_AND_BEADS)
+    assert fbf.render_bead_path(ds, "windows", None).startswith("\\\\allen\\")
+    assert fbf.render_bead_path(ds, "linux", None).endswith("/proj0/3500008293_beads.nd2")
+    # beaker uses the resolved S3 path, not the VAST one
+    assert fbf.render_bead_path(ds, "beaker", "s3://bucket/beads.nd2") == "s3://bucket/beads.nd2"
+    assert fbf.render_bead_path(ds, "beaker", None) == ""  # unresolved -> blank
+
+
+def test_render_bead_path_absent_beads_is_blank():
+    ds = fbf.parse_issue("3500008771", BODY_69)  # #69 has no beads block
+    assert fbf.render_bead_path(ds, "windows", None) == ""
+    assert fbf.render_bead_path(ds, "linux", None) == ""
+    assert fbf.render_bead_path(ds, "beaker", "s3://bucket/beads.nd2") == "s3://bucket/beads.nd2"
+
+
 # --- filelist DataFrame / CSV -----------------------------------------------
+
+
+def test_build_filelist_dataframe_bead_path_present_and_absent():
+    positions = [_pos()]
+    # WITH beads -> the rendered bead path lands in every row
+    df = fbf.build_filelist_dataframe(positions, variant="linux", br_path="/allen/br.nd2", bead_path="/allen/beads.nd2")
+    assert set(df["bead_path"]) == {"/allen/beads.nd2"}
+    # WITHOUT beads -> column present but blank (never a crash)
+    df_blank = fbf.build_filelist_dataframe(positions, variant="linux", br_path="/allen/br.nd2")
+    assert set(df_blank["bead_path"]) == {""}
 
 
 def test_build_filelist_dataframe_full_schema():
@@ -497,6 +558,145 @@ def test_remap_params_rows_69():
     assert out["seg_input_channel_axis"] == "1"  # axis untouched
     assert out["ch0_name"] == "Dummy" and out["ch3_name"] == "640"  # names refreshed
     assert out["channel_count"] == "4"
+
+
+def _blank_template_rows() -> list[list[str]]:
+    # The stock installer template: most params set, but channel names/indices blank.
+    return [
+        ["Parameter", "Value", "Stage", "Description"],
+        ["nuclei_channel_index", "", "io", "set in Load Data"],
+        ["cyto_channel_index", "", "io", "set in Load Data"],
+        ["bf_channel_index", "", "io", "set in Load Data"],
+        ["channels_to_process", "all", "io", "process"],
+        ["blackref_channels", "all", "preprocessing", "correct"],
+        ["zatt_channels", "all", "preprocessing", "correct"],
+        ["denoise_channels", "0", "denoise", "denoise"],
+        ["crop_roi_channel", "0", "load_data", "roi"],
+        ["seg_threshold", "0.4", "segment", "non-channel param, preserved"],
+        ["ch0_name", "", "io", "n"],
+        ["ch1_name", "", "io", "n"],
+        ["ch2_name", "", "io", "n"],
+        ["ch3_name", "", "io", "n"],
+        ["channel_count", "0", "io", "n"],
+    ]
+
+
+def test_remap_params_rows_assigns_from_target_when_base_layout_blank():
+    # Blank ch*_name -> nothing to remap FROM; channel params come from the plate.
+    out = {r[0]: r[1] for r in fbf.remap_params_rows(_blank_template_rows(), ["640", "488", "Cam1 left", "Cam2 back"])}
+    assert out["nuclei_channel_index"] == "0"  # 640 at 0
+    assert out["cyto_channel_index"] == "1"  # 488 at 1
+    assert out["bf_channel_index"] == "2"  # Cam1 left at 2
+    assert out["channels_to_process"] == "0,1,2"  # drops Cam2 back (empty) at 3
+    assert out["crop_roi_channel"] == "0"  # nuclei
+    assert out["ch0_name"] == "640" and out["ch3_name"] == "Cam2 back"
+    assert out["channel_count"] == "4"
+    assert out["seg_threshold"] == "0.4"  # non-channel row untouched
+
+
+def test_assign_channel_params_from_target_69_layout():
+    out = {
+        r[0]: r[1] for r in fbf.assign_channel_params_from_target(_blank_template_rows(), ["Dummy", "TL", "488", "640"])
+    }
+    assert out["nuclei_channel_index"] == "3"  # 640 at 3
+    assert out["cyto_channel_index"] == "2"  # 488 at 2
+    assert out["bf_channel_index"] == "1"  # TL at 1
+    assert out["channels_to_process"] == "1,2,3"  # drops Dummy (empty) at 0
+    assert out["crop_roi_channel"] == "3"  # nuclei
+    # black ref / z-att / denoise correct the FL channels only (not brightfield/empty).
+    assert out["blackref_channels"] == "2,3"
+    assert out["zatt_channels"] == "2,3"
+    assert out["denoise_channels"] == "2,3"
+
+
+def test_channel_name_map_refreshed_to_target_in_assign_path():
+    rows = _blank_template_rows() + [
+        ["channel_name_map", '{"C0": "640", "C1": "488", "C2": "Cam1 left", "C3": "Cam2 back"}', "io", "map"]
+    ]
+    out = {r[0]: r[1] for r in fbf.remap_params_rows(rows, ["Dummy", "TL", "488", "640"])}
+    assert out["channel_name_map"] == '{"C0": "Dummy", "C1": "TL", "C2": "488", "C3": "640"}'
+
+
+def test_channel_name_map_refreshed_in_remap_path():
+    # A base tuned on the #76 layout (FL=0,1) remapped to #69 (FL=2,3): the stale
+    # channel_name_map + the black-ref/z-att/denoise channel lists must all follow.
+    rows = [
+        ["Parameter", "Value", "Stage", "Description"],
+        ["blackref_channels", "0,1", "preprocessing", "correct"],
+        ["zatt_channels", "0,1", "preprocessing", "correct"],
+        ["denoise_channels", "0,1", "denoise", "denoise"],
+        ["channel_name_map", '{"C0": "640", "C1": "488", "C2": "Cam1 left", "C3": "Cam2 back"}', "io", "map"],
+        ["ch0_name", "640", "io", "n"],
+        ["ch1_name", "488", "io", "n"],
+        ["ch2_name", "Cam1 left", "io", "n"],
+        ["ch3_name", "Cam2 back", "io", "n"],
+    ]
+    out = {r[0]: r[1] for r in fbf.remap_params_rows(rows, ["Dummy", "TL", "488", "640"])}
+    assert out["blackref_channels"] == "2,3"  # 640->3, 488->2
+    assert out["zatt_channels"] == "2,3"
+    assert out["denoise_channels"] == "2,3"
+    assert out["channel_name_map"] == '{"C0": "Dummy", "C1": "TL", "C2": "488", "C3": "640"}'
+
+
+def test_write_channel_map_csv_index_name_role(tmp_path):
+    out = fbf.write_channel_map_csv(["Dummy", "TL", "488", "640"], tmp_path / "bc.channel_map.csv")
+    rows = list(__import__("csv").reader(out.open()))
+    assert rows[0] == ["index", "name", "role"]
+    assert rows[1] == ["0", "Dummy", "empty"]
+    assert rows[2] == ["1", "TL", "brightfield"]
+    assert rows[3] == ["2", "488", "cyto"]
+    assert rows[4] == ["3", "640", "nuclei"]
+
+
+def test_correction_channels_forced_to_fl_even_on_same_layout_base():
+    # Base tuned on the #69 layout but with black-ref/z-att/denoise mis-set to 0,1
+    # (Dummy+TL). Remapping to the SAME layout is identity, so the wrong 0,1 would
+    # survive -- unless we force the FL channels. This is the real-run bug.
+    rows = [
+        ["Parameter", "Value", "Stage", "Description"],
+        ["blackref_channels", "0,1", "preprocessing", "correct"],
+        ["zatt_channels", "0,1", "preprocessing", "correct"],
+        ["denoise_channels", "0,1", "denoise", "denoise"],
+        ["ch0_name", "Dummy", "io", "n"],
+        ["ch1_name", "TL", "io", "n"],
+        ["ch2_name", "488", "io", "n"],
+        ["ch3_name", "640", "io", "n"],
+    ]
+    out = {r[0]: r[1] for r in fbf.remap_params_rows(rows, ["Dummy", "TL", "488", "640"])}
+    assert out["blackref_channels"] == "2,3"  # forced to FL (488,640), not the base's 0,1
+    assert out["zatt_channels"] == "2,3"
+    assert out["denoise_channels"] == "2,3"
+
+
+def test_channels_to_process_by_role_scopes():
+    layout = ["Dummy", "TL", "488", "640"]  # empty0, bf1, cyto2, nuclei3
+    assert fbf.channels_to_process_by_role(layout, "fl+bf") == "1,2,3"  # bf + cyto + nuclei
+    assert fbf.channels_to_process_by_role(layout, "fl") == "2,3"  # cyto + nuclei only (BF dropped)
+
+
+def test_assign_fl_scope_drops_brightfield_but_keeps_bf_index():
+    out = {
+        r[0]: r[1]
+        for r in fbf.assign_channel_params_from_target(
+            _blank_template_rows(), ["Dummy", "TL", "488", "640"], channels_scope="fl"
+        )
+    }
+    assert out["channels_to_process"] == "2,3"  # FL only downstream
+    assert out["bf_channel_index"] == "1"  # BF still recorded (Raw_Crop + label-free input)
+
+
+def test_remap_params_rows_fl_scope_restricts_channels_to_process():
+    # Even with a real tuned base layout, --channels-scope fl narrows channels_to_process.
+    rows = [
+        ["Parameter", "Value", "Stage", "Description"],
+        ["channels_to_process", "0,1,3", "io", "process"],
+        ["ch0_name", "488", "io", "n"],
+        ["ch1_name", "640", "io", "n"],
+        ["ch2_name", "Dummy", "io", "n"],
+        ["ch3_name", "TL", "io", "n"],
+    ]
+    out = {r[0]: r[1] for r in fbf.remap_params_rows(rows, ["Dummy", "TL", "488", "640"], channels_scope="fl")}
+    assert out["channels_to_process"] == "2,3"  # nuclei(640@3) + cyto(488@2), TL dropped
 
 
 def test_remap_secondary_nuclei_index_is_remapped():

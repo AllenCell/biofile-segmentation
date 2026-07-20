@@ -120,7 +120,7 @@ cloudpickle==3.1.2
     # via
     #   dask
     #   distributed
-cmake==4.3.4
+cmake==4.4.0
     # via pylibczirw
 comm==0.2.3
     # via ipykernel
@@ -401,7 +401,7 @@ napari-console==0.1.4
     # via napari
 napari-matplotlib==3.0.2
     # via napari-arboretum
-napari-metadata==0.3.0
+napari-metadata==0.4.0
     # via napari
 napari-ome-zarr==0.9.0
     # via bfs2 (pyproject.toml)

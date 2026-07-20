@@ -1170,6 +1170,78 @@ def _compute_adaptive_z_threshold(nz_fracs: np.ndarray) -> float:
     return max(0.005, min(0.05, adaptive))
 
 
+def _dominant_signal_run(above: np.ndarray, weights: np.ndarray, max_gap: int = 0) -> tuple[int, int]:
+    """Return the bounds of the highest-signal contiguous above-cutoff run.
+
+    Splits the boolean per-slice ``above`` mask into runs, bridging gaps of at
+    most ``max_gap`` consecutive False slices (a debounce for dim interphase
+    slices so they do not fragment a real object), then selects the run whose
+    integrated ``weights`` (object content, e.g. occupancy fraction) is largest.
+
+    Selecting by integrated signal rather than by peak amplitude is what makes
+    this robust to bright apoptotic/mitotic debris: a narrow debris speck near
+    the top of the stack can out-peak a dim interphase object yet carries little
+    total signal, so a detached debris run separated by a real empty gap is
+    excluded and cannot inflate the detected Z extent.
+
+    Parameters
+    ----------
+    above : np.ndarray
+        Boolean per-slice above-cutoff (object-content) mask, in Z-order.
+    weights : np.ndarray
+        Per-slice signal used to score runs (same length as ``above``), e.g. the
+        smoothed occupancy profile.
+    max_gap : int
+        Maximum number of consecutive below-cutoff slices to bridge before a run
+        is considered ended.
+
+    Returns
+    -------
+    z0, z1 : int
+        Run bounds (z1 exclusive). Returns (0, len(above)) if no slice is above.
+    """
+    nz = len(above)
+    if nz == 0:
+        return 0, 0
+
+    best_weight = -1.0
+    best_start = 0
+    best_end = nz - 1
+    run_start: int | None = None
+    run_end: int | None = None
+    gap = 0
+
+    def _score(start: int, end: int) -> None:
+        nonlocal best_weight, best_start, best_end
+        w = float(np.sum(weights[start : end + 1]))
+        if w > best_weight:
+            best_weight = w
+            best_start = start
+            best_end = end
+
+    for z in range(nz):
+        if above[z]:
+            if run_start is None:
+                run_start = z
+            run_end = z
+            gap = 0
+        elif run_start is not None:
+            gap += 1
+            if gap > max_gap:
+                _score(run_start, run_end)
+                run_start = None
+                run_end = None
+                gap = 0
+
+    if run_start is not None:
+        _score(run_start, run_end)
+
+    if best_weight < 0:
+        return 0, nz
+
+    return best_start, best_end + 1
+
+
 def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: float = 0.05) -> tuple[int, int]:
     """Find Z bounds from per-slice signal profile using relative dropoff detection.
 
@@ -1217,14 +1289,18 @@ def _find_z_bounds_from_signal_profile(nz_fracs: np.ndarray, dropoff_fraction: f
     if not np.any(above):
         return 0, nz
 
-    z_indices = np.where(above)[0]
-    z0 = int(z_indices[0])
-    z1 = int(z_indices[-1]) + 1
+    # Restrict to the contiguous above-cutoff run that contains the signal
+    # peak, instead of the global first/last above-cutoff slice. A short
+    # below-cutoff dropout (dim interphase slices) is bridged via a debounce,
+    # but a detached debris/haze blob separated from the object by a real empty
+    # gap is dropped so it cannot push z1 tens of slices past the true top.
+    max_gap = max(2, nz // 40)
+    z0, z1 = _dominant_signal_run(above, smoothed, max_gap=max_gap)
 
     logger.info(
         f"GPU ROI: Z-profile dropoff detection: reference={reference:.2%}, "
         f"cutoff={cutoff:.2%} ({dropoff_fraction:.0%} of peak), "
-        f"Z=[{z0}:{z1}] ({z1 - z0} slices)"
+        f"Z=[{z0}:{z1}] ({z1 - z0} slices, dominant run, gap<={max_gap})"
     )
 
     # If the top boundary is a smooth, slowly decaying tail rather than an
@@ -1538,6 +1614,212 @@ def _extend_z_bounds_for_dim_slices(
         )
 
     return new_z0, new_z1
+
+
+# =============================================================================
+# Object-count Z-extent (robust to autofluorescence / out-of-focus haze)
+# =============================================================================
+# In-slice-only 3D connectivity structure: labels 2D components per z-slice in ONE
+# label() call (no links across z), so a whole volume is labelled in a single pass.
+_INSLICE_STRUCT_NP = np.array(
+    [[[0, 0, 0], [0, 0, 0], [0, 0, 0]], [[0, 1, 0], [1, 1, 1], [0, 1, 0]], [[0, 0, 0], [0, 0, 0], [0, 0, 0]]], bool
+)
+
+
+def _object_count_per_slice(vol, thr, min_area: int, max_area: int, use_gpu: bool, z_chunk: int = 64):
+    """Per-slice count of *compact* bright connected components (area in
+    ``[min_area, max_area]``). Diffuse autofluorescence/scatter forms no such compact
+    objects, so — unlike a pixel-fraction — this count falls to zero at the true object
+    boundary. ``thr`` is either a scalar or a per-slice (Z,) threshold array. GPU path: one
+    batched in-slice label per Z-chunk, then on-GPU area/z reductions (VRAM-bounded by the
+    chunk). Returns (Z,) int32."""
+    Z = int(vol.shape[0])
+    thr_z = np.asarray(thr, np.float32)
+    if thr_z.ndim == 0:
+        thr_z = np.full(Z, float(thr_z), np.float32)
+    counts = np.zeros(Z, np.int32)
+    cp = cp_nd = None
+    if use_gpu:
+        try:
+            import cupy as cp
+            import cupyx.scipy.ndimage as cp_nd
+        except ImportError:
+            cp = None
+    if cp is not None:  # pragma: no cover
+        struct = cp.asarray(_INSLICE_STRUCT_NP)
+        yx = tuple(int(d) for d in vol.shape[1:])
+        for s in range(0, Z, z_chunk):
+            e = min(Z, s + z_chunk)
+            g = cp.asarray(vol[s:e])
+            tchunk = cp.asarray(thr_z[s:e])[:, None, None]
+            lab, n = cp_nd.label(g > tchunk, structure=struct)
+            if n:
+                areas = cp.bincount(lab.ravel())
+                zc = cp.broadcast_to(cp.arange(e - s)[:, None, None], (e - s,) + yx)
+                z_of = cp_nd.minimum(zc, lab, index=cp.arange(1, n + 1)).astype(cp.int32)
+                kz = z_of[(areas[1:] >= min_area) & (areas[1:] <= max_area)]
+                if kz.size:
+                    counts[s:e] = cp.asnumpy(cp.bincount(kz, minlength=e - s)[: e - s])
+                del areas, zc, z_of
+            del g, lab, tchunk
+            cp.get_default_memory_pool().free_all_blocks()
+    else:
+        from scipy import ndimage as ndi
+
+        for z in range(Z):
+            lab, n = ndi.label(np.asarray(vol[z]) > float(thr_z[z]))
+            if n:
+                sizes = np.bincount(lab.ravel())[1:]
+                counts[z] = int(np.sum((sizes >= min_area) & (sizes <= max_area)))
+    return counts
+
+
+def _object_count_z_bounds(
+    volumes,
+    min_area: int,
+    max_area: int,
+    min_count: int,
+    use_gpu: bool,
+    pad: int = 0,
+    diag_tag: str | None = None,
+) -> tuple[int, int] | None:
+    """(z0, z1) Z-extent from the per-slice compact-object count, combined (max) across
+    ``volumes`` (each thresholded at its own global robust threshold). ``z1`` is stop-exclusive.
+    Returns ``None`` if no slice has any object. ``pad`` extends both bounds (clamped).
+
+    The ``volumes`` are the black-reference-subtracted Z-detect channels (ROI + nuclei etc.) — a
+    single channel alone misses objects the other resolves, so passing all configured channels is
+    what makes the deep Z-extent match. When ``BFS_CROP_DIAG_DIR`` is set and ``diag_tag`` given,
+    saves the detector inputs + per-slice thresholds/counts to ``<dir>/<diag_tag>.npz`` (env-gated,
+    zero cost otherwise) so the Z-extent detection can be replayed/tuned offline on real volumes."""
+    counts = None
+    per_vol_thr = []
+    for vol in volumes:
+        thr = calculate_optimal_threshold(vol, method="robust")
+        if thr is None:
+            continue
+        per_vol_thr.append(np.full(int(vol.shape[0]), float(thr), np.float32))
+        c = _object_count_per_slice(vol, float(thr), min_area, max_area, use_gpu)
+        counts = c if counts is None else np.maximum(counts, c)
+    if counts is None:
+        return None
+    idx = np.nonzero(counts >= int(min_count))[0]
+    if len(idx) == 0:
+        return None
+    Z = len(counts)
+    z0, z1 = max(0, int(idx[0]) - int(pad)), min(Z, int(idx[-1]) + 1 + int(pad))
+    _dump_object_count_diag(diag_tag, volumes, per_vol_thr, counts, z0, z1, min_area, max_area)
+    return z0, z1
+
+
+def _dump_object_count_diag(diag_tag, volumes, per_vol_thr, counts, z0, z1, min_area, max_area) -> None:
+    """Env-gated (``BFS_CROP_DIAG_DIR``) save of the object-count detector's real inputs + stats,
+    so bg_k/min_area can be tuned offline without re-extracting. No-op unless both are set."""
+    import os
+
+    diag_dir = os.environ.get("BFS_CROP_DIAG_DIR")
+    if not (diag_dir and diag_tag):
+        return
+    try:
+        from pathlib import Path as _P
+
+        out = _P(diag_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        payload: dict = {
+            "counts": counts,
+            "z0": np.int32(z0),
+            "z1": np.int32(z1),
+            "min_area": np.int32(min_area),
+            "max_area": np.int32(max_area),
+        }
+        for i, (vol, thr) in enumerate(zip(volumes, per_vol_thr)):
+            v = vol.get() if hasattr(vol, "get") else np.asarray(vol)
+            payload[f"vol{i}"] = v.astype(np.uint16, copy=False)
+            payload[f"thr{i}"] = np.asarray(thr, np.float32)
+        np.savez_compressed(out / f"{diag_tag}.npz", **payload)
+        logging.info(f"[crop-diag] saved object-count inputs for {diag_tag} -> {out / f'{diag_tag}.npz'}")
+    except Exception as exc:  # noqa: BLE001 — diagnostic is best-effort
+        logging.warning(f"[crop-diag] could not save {diag_tag}: {exc}")
+
+
+def _otsu_threshold_stretched(s: "np.ndarray", xp) -> float:
+    """Otsu threshold (0..255 scale) of an already 0..255-stretched 2D image, GPU/CPU-agnostic."""
+    hist, _ = xp.histogram(s, bins=256, range=(0.0, 256.0))
+    hist = hist.astype(xp.float64)
+    total = xp.maximum(hist.sum(), 1.0)
+    p = hist / total
+    w = xp.cumsum(p)  # class-0 weight up to each bin
+    mu = xp.cumsum(p * xp.arange(256))
+    mu_t = mu[-1]
+    denom = w * (1.0 - w)
+    sigma_b = xp.where(denom > 0, (mu_t * w - mu) ** 2 / xp.maximum(denom, 1e-12), 0.0)
+    return float(xp.argmax(sigma_b))
+
+
+def detect_xy_bbox_mip_otsu(
+    volume: np.ndarray,
+    stretch_hi_pct: float = 98.5,
+    close_iter: int = 10,
+    open_iter: int = 3,
+    min_area: int = 4096,
+    use_gpu: bool = True,
+) -> tuple[int, int, int, int] | None:
+    """XY bounding box from the contrast-stretched Z-MIP of the ROI (membrane) channel.
+
+    Primary XY-crop detector (issue #540). A raw percentile/robust threshold blows the XY box up
+    to the full frame on plates with granular out-of-focus scatter (bright compact specks spread
+    across the whole frame at every Z). This instead:
+
+    1. Z-max-projects the ROI channel (the membrane MIP shows the full tissue footprint).
+    2. Contrast-stretches to ``[p1, p{stretch_hi_pct}]`` — a LOW high-percentile so the DIM tissue
+       edge survives (blowing out the brightest ``100 - stretch_hi_pct`` % of pixels is harmless).
+    3. Takes a LOW Otsu threshold (catches the dim membrane edge the detector's high threshold
+       misses).
+    4. ``binary_closing`` consolidates the fragmented membrane network, ``binary_opening`` drops
+       isolated scatter specks, then the LARGEST connected component's bbox is the tissue extent.
+
+    GPU-vectorized (CuPy + ``cupyx.scipy.ndimage``) with a NumPy/``scipy.ndimage`` CPU fallback.
+    Returns ``(y0, y1, x0, x1)`` (half-open) or ``None`` if nothing passes.
+    """
+
+    def _run(xp, ndi) -> tuple[int, int, int, int] | None:
+        v = xp.asarray(volume, dtype=xp.float32)
+        mip = v.max(axis=0) if v.ndim == 3 else v.astype(xp.float32)
+        lo = float(xp.percentile(mip, 1.0))
+        hi = float(xp.percentile(mip, stretch_hi_pct))
+        if hi <= lo:
+            return None
+        s = xp.clip((mip - lo) / (hi - lo) * 255.0, 0.0, 255.0)
+        thr = _otsu_threshold_stretched(s, xp)
+        mask = s > thr
+        if not bool(mask.any()):
+            return None
+        if close_iter > 0:
+            mask = ndi.binary_closing(mask, iterations=int(close_iter))
+        if open_iter > 0:
+            mask = ndi.binary_opening(mask, iterations=int(open_iter))
+        lbl, n = ndi.label(mask)
+        if n == 0:
+            return None
+        counts = xp.bincount(lbl.ravel())
+        counts[0] = 0  # background
+        big = int(xp.argmax(counts))
+        if int(counts[big]) < min_area:
+            return None
+        ys, xs = xp.where(lbl == big)
+        return int(ys.min()), int(ys.max()) + 1, int(xs.min()), int(xs.max()) + 1
+
+    if use_gpu:
+        try:
+            import cupy as cp
+            import cupyx.scipy.ndimage as cp_nd
+
+            return _run(cp, cp_nd)
+        except Exception as exc:  # noqa: BLE001 — fall back to CPU on any GPU error
+            logger.warning(f"GPU XY MIP-Otsu detection failed ({exc}); falling back to CPU")
+    import scipy.ndimage as sp_nd
+
+    return _run(np, sp_nd)
 
 
 def detect_roi_gpu(
@@ -1855,14 +2137,12 @@ def detect_roi_gpu(
         else:
             # Standard method: adaptive flat threshold
             adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
-            nz_threshold = adaptive_z_frac * xy_pixels
             passing = nz_fracs > adaptive_z_frac
             logger.info(
                 f"GPU ROI: Adaptive Z threshold={adaptive_z_frac:.2%}, "
                 f"passing={int(passing.sum())}/{len(nz_fracs)} slices"
             )
-            z_idx = cp.where(nz_per_slice > nz_threshold)[0]
-            if z_idx.size == 0:
+            if not passing.any():
                 del fg, zmax, lbl2, sizes2
                 cp.get_default_memory_pool().free_all_blocks()
                 return _ret(
@@ -1879,7 +2159,9 @@ def detect_roi_gpu(
                         br_subtracted=br_subtracted,
                     )
                 )
-            z0, z1 = int(z_idx.min()), int(z_idx.max()) + 1
+            # Highest-signal contiguous run so a detached bright-debris slice
+            # near the stack top cannot inflate z1.
+            z0, z1 = _dominant_signal_run(passing, nz_fracs, max_gap=max(2, len(nz_fracs) // 40))
 
         # Free heavy GPU arrays — only vol and scalar coords needed from here
         del fg, zmax, lbl2, sizes2
@@ -2360,9 +2642,10 @@ def detect_roi_connected_components(
             else:
                 adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
                 passing = nz_fracs > adaptive_z_frac
-                z_idx = np.where(passing)[0]
-                if len(z_idx) > 0:
-                    raw_z_min, raw_z_max = int(z_idx.min()), int(z_idx.max()) + 1
+                if passing.any():
+                    # Highest-signal contiguous run so a detached bright-debris
+                    # slice cannot inflate raw_z_max.
+                    raw_z_min, raw_z_max = _dominant_signal_run(passing, nz_fracs, max_gap=max(2, len(nz_fracs) // 40))
             logger.info(f"CPU ROI Z-bounds after extra channels: Z[{raw_z_min}:{raw_z_max}]")
 
         # Extend Z bounds to include dim boundary slices (skip for BR-subtracted)

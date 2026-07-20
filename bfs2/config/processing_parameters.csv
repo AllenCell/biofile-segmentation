@@ -16,6 +16,8 @@ denoise_p_low,1.0,denoise,Lower percentile
 denoise_p_high,99.0,denoise,Upper percentile
 denoise_channels,"0,1",denoise,"Channels to denoise (0 or 0,1 or all)"
 denoise_eval_mode,3d,denoise,Evaluation mode: slice|3d
+align_enabled,False,denoise,Apply bead channel alignment (moving FL -> reference/brightfield) after denoise
+align_crop_siblings,True,denoise,Propagate the bead-aligned edge-crop to the other preprocessing crop dirs so all outputs share dims
 const_raw_max,2000,denoise,Raw max (constant mode)
 const_p99,8000,denoise,99th percentile (constant mode)
 const_out_min,0,denoise,Output min (constant mode)

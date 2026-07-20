@@ -64,6 +64,34 @@ def test_augment_batch_weight_tracks_target_spatial() -> None:
 
 
 @pytest.mark.unit
+def test_augment_batch_mask_tracks_target_spatial() -> None:
+    """The gold-mask foreground tile gets the SAME flip/rot90 as y (mask-gate alignment)."""
+    y = torch.arange(3 * 5 * 7, dtype=torch.float32).reshape(1, 1, 3, 5, 7)
+    x = torch.randn(1, 1, 3, 5, 7, generator=_gen(4))
+    m = y.clone()
+    out = augment_batch(
+        x, y, gen=_gen(11), flip=True, rot90=True, gamma=None, noise_std=0.0, intensity_shift=0.0, mask=m
+    )
+    assert len(out) == 4  # (x, y, weight=None, mask)
+    xa, ya, wa, ma = out
+    assert wa is None  # weight was not supplied
+    assert torch.equal(ma, ya)  # mask followed the target's spatial transform exactly
+
+
+@pytest.mark.unit
+def test_augment_batch_weight_and_mask_both_returned() -> None:
+    """Passing both weight and mask returns a 4-tuple with both spatially aligned to y."""
+    y = torch.arange(2 * 4 * 4, dtype=torch.float32).reshape(1, 1, 2, 4, 4)
+    x = torch.randn(1, 1, 2, 4, 4, generator=_gen(4))
+    out = augment_batch(
+        x, y, gen=_gen(7), flip=True, rot90=True, gamma=None, noise_std=0.0, weight=y.clone(), mask=y.clone()
+    )
+    assert len(out) == 4
+    _xa, ya, wa, ma = out
+    assert torch.equal(wa, ya) and torch.equal(ma, ya)
+
+
+@pytest.mark.unit
 def test_augment_batch_intensity_leaves_target_unchanged() -> None:
     """Test that intensity augs modify x only and leave y unchanged."""
     base = torch.randn(2, 1, 4, 6, 6, generator=_gen(6))

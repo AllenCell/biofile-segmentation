@@ -900,3 +900,49 @@ def test_load_br_all_channels_local_missing_still_raises(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="Black reference file not found"):
         load_br_all_channels(tmp_path / "nope.nd2")
+
+
+@pytest.mark.unit
+def test_plan_inner_workers_sequential_gets_full_budget():
+    """batch_workers=1 gives the inner loop the entire cpu_workers budget."""
+    from bfs2.preprocessing.black_reference import plan_inner_workers
+
+    assert plan_inner_workers(1, 8) == 8
+    assert plan_inner_workers(1, 1) == 1
+
+
+@pytest.mark.unit
+def test_plan_inner_workers_splits_budget_across_outer_pool():
+    """batch_workers>1 splits cpu_workers so total stays ~= cpu_workers."""
+    from bfs2.preprocessing.black_reference import plan_inner_workers
+
+    # total = batch_workers * inner stays <= cpu_workers, never collapses to 1
+    assert plan_inner_workers(2, 8) == 4  # 2 * 4 == 8
+    assert plan_inner_workers(4, 8) == 2  # 4 * 2 == 8
+    assert plan_inner_workers(8, 8) == 1  # 8 * 1 == 8
+    assert plan_inner_workers(3, 8) == 2  # floor(8/3), 3 * 2 == 6 <= 8
+
+
+@pytest.mark.unit
+def test_plan_inner_workers_never_below_one():
+    """Oversubscribed or zero/negative inputs still yield at least one worker."""
+    from bfs2.preprocessing.black_reference import plan_inner_workers
+
+    assert plan_inner_workers(10, 8) == 1  # more outer than budget -> 1
+    assert plan_inner_workers(0, 8) == 8  # outer clamped to >=1
+    assert plan_inner_workers(-5, 8) == 8  # negative outer clamped to >=1
+    assert plan_inner_workers(4, 0) == 1  # cpu_workers clamped to >=1
+
+
+@pytest.mark.unit
+def test_plan_inner_workers_does_not_explode():
+    """Total live threads (outer * inner) never exceeds cpu_workers."""
+    from bfs2.preprocessing.black_reference import plan_inner_workers
+
+    for batch_workers in range(1, 12):
+        for cpu_workers in (1, 2, 4, 8, 16):
+            inner = plan_inner_workers(batch_workers, cpu_workers)
+            assert inner >= 1
+            # Product stays within budget (except when outer already exceeds it,
+            # where inner is pinned to 1 and outer is the limiting factor).
+            assert max(1, batch_workers) * inner <= max(cpu_workers, max(1, batch_workers))

@@ -175,6 +175,22 @@ def zscore(volume: np.ndarray) -> np.ndarray:
     return (x - float(x.mean())) / std
 
 
+def _zscore_cache_key(path: Path) -> str:
+    """Content-sensitive cache-file stem for a volume's z-scored fp16 cache.
+
+    Fingerprints the resolved path PLUS the file's current size and mtime, so distinct files that
+    share a stem never collide AND replacing a source TIFF in place invalidates the stale cache
+    (the key changes when the bytes change). Keeps the readable stem as a prefix for inspection.
+    Assumes the file exists -- it is always about to be read in :func:`_load_normalized`.
+    """
+    import hashlib
+
+    stat = path.stat()
+    identity = f"zscore-v1\0{path.resolve()}\0{stat.st_size}\0{stat.st_mtime_ns}"
+    digest = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:16]
+    return f"{path.stem}_{digest}"
+
+
 def write_training_set_csv(pairs: list[LFSourcePair], path: Path, split: str) -> Path:
     """Record the staged source volumes (provenance, single source of truth)."""
     import csv
@@ -203,6 +219,7 @@ def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
             training_csv=request.training_csv,
             compartment=request.compartment,
             fl_source=request.fl_source,
+            use_aligned=request.use_aligned,
         )
         if not pairs:
             raise ValueError(
@@ -499,9 +516,186 @@ def _make_l1_boundary_loss():  # pragma: no cover - requires torch
     return _L1BoundaryLoss()
 
 
+def _make_l1grad_boundary_loss(grad_weight: float = 0.5, z_weight: float = 0.5):  # pragma: no cover - requires torch
+    """Boundary-weighted ``L1 + gradient-difference`` -- composes the two edge losses.
+
+    The per-voxel rim weight ``w`` (>=1 on nucleus boundaries, from the FL instance masks --
+    see :func:`_make_l1_boundary_loss`) steers BOTH the L1 term and the first-order
+    gradient-difference term (from :func:`_make_l1_grad_loss`) onto the boundaries Cellpose
+    follows. The gradient term along axis ``d`` is weighted by ``w`` sliced to the diff length
+    (``w.narrow(d, 0, size-1)``), with the z axis scaled by ``z_weight`` so the coarse z axis
+    does not dominate. With a uniform weight this reduces exactly to ``l1_grad``. ``forward``
+    takes a THIRD ``weight`` argument (the aligned rim-weight tile passed by the training loop).
+    """
+    from torch import nn
+
+    class _L1GradBoundaryLoss(nn.Module):
+        def __init__(self, grad_weight: float, z_weight: float):
+            super().__init__()
+            self.grad_weight = float(grad_weight)
+            self.z_weight = float(z_weight)
+
+        @staticmethod
+        def _weighted_mean(values, weight):
+            return (weight * values).sum() / weight.sum().clamp_min(1.0)
+
+        def _wgrad(self, pred, target, weight, dim):
+            d = (pred.diff(dim=dim) - target.diff(dim=dim)).abs()
+            w = weight.narrow(dim, 0, weight.shape[dim] - 1)
+            return self._weighted_mean(d, w)
+
+        def forward(self, pred, target, weight):
+            l1 = self._weighted_mean((pred - target).abs(), weight)
+            grad = (
+                self.z_weight * self._wgrad(pred, target, weight, 2)
+                + self._wgrad(pred, target, weight, 3)
+                + self._wgrad(pred, target, weight, 4)
+            )
+            return l1 + self.grad_weight * grad
+
+    return _L1GradBoundaryLoss(grad_weight, z_weight)
+
+
+def _make_tversky_footprint(  # pragma: no cover - requires torch
+    dice_weight: float, alpha: float = 0.5, beta: float = 0.5, foreground_pctl: float = 70.0
+):
+    """Additive soft-Tversky footprint term: ``dice_weight * (1 - Tversky(pred, target))``.
+
+    Aligns training with the downstream segmentation objective. The soft PREDICTION foreground
+    is always a detached percentile threshold + sigmoid of the intensity. The TARGET foreground
+    (``t``) comes from one of two gates, selectable per run (``tversky_gate``):
+
+    - **intensity** (default): threshold the z-scored target the same way as the prediction --
+      no instance-mask plumbing, composes with any base loss.
+    - **mask**: use the supplied gold-mask foreground ``fg`` (0/1, aligned to the augmented
+      tile) -- the *annotated* footprint Cellpose is scored against. Passed by the training loop.
+
+    ``alpha < beta`` penalizes false-negatives (missed rim) harder, tightening boundaries;
+    ``alpha == beta == 0.5`` is soft-Dice. When ``fg`` is None the mask gate degrades to the
+    intensity gate for that tile (e.g. a stack whose gold mask is missing).
+    """
+    import torch
+    from torch import nn
+
+    class _TverskyFootprint(nn.Module):
+        def __init__(self, weight: float, alpha: float, beta: float, foreground_pctl: float):
+            super().__init__()
+            self.weight = float(weight)
+            self.alpha = float(alpha)
+            self.beta = float(beta)
+            self.q = float(foreground_pctl) / 100.0
+
+        def _foreground_threshold(self, target):
+            # torch.quantile caps input size (~16M elems); stride-subsample large batches
+            # deterministically so the detached threshold never errors or introduces RNG.
+            flat = target.detach().reshape(-1)
+            if flat.numel() > 1_000_000:
+                flat = flat[:: (flat.numel() // 1_000_000 + 1)]
+            return torch.quantile(flat, self.q)
+
+        def forward(self, pred, target, fg=None):
+            thr = self._foreground_threshold(target)
+            scale = target.detach().std().clamp_min(1e-3)
+            p = torch.sigmoid((pred - thr) / scale)
+            # gate="mask": gold-mask foreground; else (intensity gate / mask missing): threshold target.
+            t = fg if fg is not None else torch.sigmoid((target - thr) / scale)
+            tp = (p * t).sum()
+            fp = (p * (1.0 - t)).sum()
+            fn = ((1.0 - p) * t).sum()
+            tversky = (tp + 1.0) / (tp + self.alpha * fp + self.beta * fn + 1.0)
+            return self.weight * (1.0 - tversky)
+
+    return _TverskyFootprint(dice_weight, alpha, beta, foreground_pctl)
+
+
+def _make_composite_loss(base, footprint):  # pragma: no cover - requires torch
+    """Wrap ``base`` so an additive footprint term is always included.
+
+    Preserves the base loss's weight contract: a per-voxel ``weight`` (boundary-weighted losses)
+    flows to ``base``; the ``fg`` gold-mask foreground (mask gate) flows to the footprint. Both
+    are optional -- ``base`` never sees ``fg`` and the footprint never sees ``weight``.
+    """
+    from torch import nn
+
+    class _CompositeLoss(nn.Module):
+        def __init__(self, base, footprint):
+            super().__init__()
+            self.base = base
+            self.footprint = footprint
+
+        def forward(self, pred, target, weight=None, fg=None):
+            base_loss = self.base(pred, target, weight) if weight is not None else self.base(pred, target)
+            return base_loss + self.footprint(pred, target, fg)
+
+    return _CompositeLoss(base, footprint)
+
+
+def _deep_supervision_weights(n: int) -> list[float]:
+    """Normalized ``0.5**i`` weights for ``n`` DynUNet deep-supervision outputs.
+
+    The main head (i=0) gets the largest weight; deeper heads decay geometrically. Weights sum
+    to 1 so the deep-supervised loss stays on the same scale as the single-head loss.
+    """
+    if n <= 0:
+        raise ValueError(f"deep-supervision output count must be >= 1, got {n}.")
+    raw = [0.5**i for i in range(n)]
+    total = sum(raw)
+    return [r / total for r in raw]
+
+
+def _call_loss(loss_fn, pred, target, weight, fg):  # pragma: no cover - requires torch
+    """Invoke ``loss_fn`` with the arguments it expects.
+
+    ``fg`` (gold-mask foreground) is only ever non-None for the composite loss (mask gate), which
+    accepts ``(pred, target, weight, fg)``; plain/boundary losses take ``(pred, target[, weight])``.
+    """
+    if fg is not None:
+        return loss_fn(pred, target, weight, fg)
+    if weight is not None:
+        return loss_fn(pred, target, weight)
+    return loss_fn(pred, target)
+
+
+def _deep_supervision_loss(preds, target, weight, loss_fn, fg=None):  # pragma: no cover - requires torch
+    """Weighted multi-scale loss over a DynUNet deep-supervision output.
+
+    ``preds`` is the ``(B, n_heads, C, Z, Y, X)`` stack MONAI returns in training mode (every
+    head already upsampled to the full output size), so each head is scored against the same
+    ``target`` / ``weight`` / ``fg`` and combined with :func:`_deep_supervision_weights`.
+    """
+    weights = _deep_supervision_weights(preds.shape[1])
+    total = None
+    for i, wi in enumerate(weights):
+        li = _call_loss(loss_fn, preds[:, i], target, weight, fg)
+        total = li * wi if total is None else total + li * wi
+    return total
+
+
 def _loss_needs_weight(loss: str) -> bool:
-    """True when the loss's forward takes a per-voxel weight tile (currently only l1_boundary)."""
-    return loss == "l1_boundary"
+    """True when the loss's forward takes a per-voxel weight tile (boundary-weighted losses)."""
+    return loss in ("l1_boundary", "l1grad_boundary")
+
+
+def missing_gold_stems(pairs, resolve) -> list[str]:
+    """Stems of pairs whose gold mask does not resolve (``resolve(pair)`` returns None).
+
+    Drives the strict preflight that fails a gold-dependent run up front (mask-gate footprint or a
+    boundary loss) rather than silently falling back to uniform/intensity per stack -- which would
+    quietly turn a controlled sweep into a mixed-gating run.
+    """
+    return [p.stem for p in pairs if resolve(p) is None]
+
+
+def gold_target_for_pair(pair, gold_lookup):
+    """Gold-source target path for resolving a training pair's boundary/footprint masks.
+
+    ``gold_lookup`` maps ``(dataset_dir, stem)`` -> the gold-source (e.g. fully-denoised) target
+    path. Falls back to the pair's own ``target_path`` when there is no override or no match, so
+    gold resolution never breaks. The model still TRAINS on the pair's own target; only the gold
+    used to derive the supervision masks is redirected -- letting a raw-target model be supervised
+    (and later scored) against the SAME denoised segmentation as the preprocessed model.
+    """
+    return gold_lookup.get((pair.dataset_dir, pair.stem), pair.target_path)
 
 
 def _clip_grad_norm(params, max_norm: float) -> float | None:
@@ -519,12 +713,13 @@ def _clip_grad_norm(params, max_norm: float) -> float | None:
     return float(clip_grad_norm_(params, max_norm))
 
 
-def _build_loss(request):
-    """Construct the regression loss module from ``request.loss``.
+def _build_base_loss(request):
+    """Construct the base regression loss module from ``request.loss`` (no footprint term).
 
     ``l1`` -> :class:`torch.nn.L1Loss`; ``mse`` -> :class:`torch.nn.MSELoss`;
     ``l1_msssim`` -> ``L1 + msssim_weight * (1 - SSIM)`` (MONAI ``SSIMLoss``, falls back to L1
-    with a warning if monai is unavailable); ``l1_grad`` -> ``L1 + grad_weight * gradient-diff``.
+    with a warning if monai is unavailable); ``l1_grad`` -> ``L1 + grad_weight * gradient-diff``;
+    ``l1_boundary`` -> rim-weighted L1; ``l1grad_boundary`` -> rim-weighted ``L1 + gradient``.
     Raises ``ValueError`` on an unrecognized loss name so a typo never silently trains plain L1.
     """
     from torch import nn
@@ -543,7 +738,29 @@ def _build_loss(request):
         return _make_l1_grad_loss(getattr(request, "grad_weight", 0.5), getattr(request, "grad_z_weight", 0.5))
     if request.loss == "l1_boundary":
         return _make_l1_boundary_loss()
-    raise ValueError(f"Unknown loss {request.loss!r}. Valid: 'l1', 'mse', 'l1_msssim', 'l1_grad', 'l1_boundary'.")
+    if request.loss == "l1grad_boundary":
+        return _make_l1grad_boundary_loss(getattr(request, "grad_weight", 0.5), getattr(request, "grad_z_weight", 0.5))
+    raise ValueError(
+        f"Unknown loss {request.loss!r}. Valid: 'l1', 'mse', 'l1_msssim', 'l1_grad', 'l1_boundary', 'l1grad_boundary'."
+    )
+
+
+def _build_loss(request):
+    """Construct the training loss: the base loss (:func:`_build_base_loss`), optionally wrapped
+    with an additive soft-Tversky footprint term when ``dice_weight > 0`` so training is pulled
+    toward the downstream segmentation objective (see :func:`_make_tversky_footprint`).
+    """
+    base = _build_base_loss(request)
+    dice_weight = getattr(request, "dice_weight", 0.0)
+    if dice_weight and dice_weight > 0:
+        footprint = _make_tversky_footprint(
+            dice_weight,
+            getattr(request, "tversky_alpha", 0.5),
+            getattr(request, "tversky_beta", 0.5),
+            getattr(request, "dice_foreground_pctl", 70.0),
+        )
+        return _make_composite_loss(base, footprint)
+    return base
 
 
 def _build_scheduler(optimizer, request, steps_per_epoch: int, n_epochs: int):
@@ -632,7 +849,33 @@ def finetune_labelfree(
     mode = inf_args.get("mode", "gaussian")
     device = torch.device(f"cuda:{request.gpu_device}" if request.use_gpu and torch.cuda.is_available() else "cpu")
 
-    backbone = reconstruct_backbone(backbone_cfg).to(device)
+    # Deep supervision (DynUNet only): train with extra multi-scale output heads for sharper
+    # boundaries. The heads are kept OUT of the emitted inference config (``backbone_cfg`` stays
+    # pristine) and stripped from the saved weights, so only ``train_backbone_cfg`` carries them
+    # and the reloaded inference model is byte-identical to the non-deep-supervision case.
+    train_backbone_cfg = dict(backbone_cfg)
+    deep_supervision = False
+    if request.deep_supervision:
+        target = str(backbone_cfg.get("_target_", ""))
+        if target.endswith("DynUNet"):
+            strides = backbone_cfg.get("strides") or []
+            max_ds = max(1, len(strides) - 2)
+            n_ds = min(int(request.deep_supr_num), max_ds)
+            if n_ds < request.deep_supr_num:
+                logger.warning(
+                    "deep_supr_num=%d exceeds the max %d for a %d-level DynUNet; using %d.",
+                    request.deep_supr_num,
+                    max_ds,
+                    len(strides),
+                    n_ds,
+                )
+            train_backbone_cfg["deep_supervision"] = True
+            train_backbone_cfg["deep_supr_num"] = n_ds
+            deep_supervision = True
+        else:
+            logger.warning("deep_supervision requested but backbone %s is not a DynUNet; ignoring.", target)
+
+    backbone = reconstruct_backbone(train_backbone_cfg).to(device)
     if not request.from_scratch:
         load_base_weights(backbone, Path(request.base_ckpt))
         logger.info("Fine-tuning from %s", Path(request.base_ckpt).name)
@@ -665,6 +908,23 @@ def finetune_labelfree(
         model = _nn.DataParallel(model, device_ids=devices)
         logger.info("DataParallel training across GPUs %s (batch split per card).", devices)
 
+    # channels_last_3d: lay out (B,C,Z,Y,X) activations channel-last for faster cuDNN 3D convs.
+    if request.channels_last and device.type == "cuda":
+        model = model.to(memory_format=torch.channels_last_3d)
+
+    # torch.compile the TRAINING forward only. ROI + batch are fixed so shapes are static
+    # (dynamic=False, no recompiles). The eager ``model`` is kept for optimizer/eval/save/unwrap;
+    # the compiled handle shares its parameters. Skipped under DataParallel (compile doesn't
+    # compose with it) and on CPU; any compile failure falls back to eager.
+    forward_model = model
+    if request.torch_compile and device.type == "cuda" and not isinstance(model, _nn.DataParallel):
+        try:
+            forward_model = torch.compile(model, dynamic=False)
+            logger.info("torch.compile enabled for the training forward (dynamic=False).")
+        except Exception as e:
+            logger.warning("torch.compile failed (%s); training in eager mode.", e)
+            forward_model = model
+
     loss_fn = _build_loss(request).to(device)
     # AdamW: fused kernel on CUDA (single fused step over all params); peak LR is the
     # schedule's starting LR for cosine/exponential, else request.learning_rate.
@@ -687,9 +947,32 @@ def finetune_labelfree(
     gen = torch.Generator(device=device)
     gen.manual_seed(int(request.seed))
 
+    _zscore_cache_dir = output_root / "zscore_cache"
+
+    def _load_normalized(path: Path) -> np.ndarray:
+        """Z-scored ``(Z, Y, X)`` float32 volume, cached to disk as fp16 to skip re-decode+zscore.
+
+        The first epoch pays the ``tifffile.imread`` + z-score; later epochs (and reruns) mmap the
+        cached fp16 array -- cutting the per-stack host cost the depth-1 prefetch is hiding when
+        stacks are many/distinct or disk is slow. Best-effort: a cache-write failure never fails
+        training. Mirrors the fp16 ``.npy`` caching used for the boundary-weight volumes.
+        """
+        if not request.cache_normalized_stacks:
+            return zscore(_load_volume(path))
+        cache = _zscore_cache_dir / f"{_zscore_cache_key(path)}.npy"
+        if cache.exists():
+            return np.asarray(np.load(cache, mmap_mode="r"), dtype=np.float32)
+        arr = zscore(_load_volume(path))
+        try:
+            _zscore_cache_dir.mkdir(parents=True, exist_ok=True)
+            np.save(cache, arr.astype(np.float16))
+        except OSError as e:  # caching is best-effort; never fail training on a cache-write error
+            logger.warning("z-score cache write failed for %s (%s); proceeding uncached.", path.name, e)
+        return arr
+
     def _stack_to_device(path: Path) -> torch.Tensor:
         """Load a TIFF -> z-score -> ``(1, Z, Y, X)`` GPU tensor (one host->device copy)."""
-        arr = zscore(_load_volume(path))  # (Z, Y, X) float32, host
+        arr = _load_normalized(path)  # (Z, Y, X) float32, host
         host = torch.from_numpy(arr)[None]  # (1, Z, Y, X)
         del arr
         if device.type == "cuda":
@@ -706,18 +989,20 @@ def finetune_labelfree(
         stack_tgt: torch.Tensor,
         tile_flags: list[bool] | None = None,
         stack_w: torch.Tensor | None = None,
+        stack_fg: torch.Tensor | None = None,
     ):
-        """Yield ``(x, y, w)`` GPU tile batches covering the resident stacks (``w`` is None
-        unless ``stack_w`` -- a CPU boundary-weight volume -- is supplied for l1_boundary).
+        """Yield ``(x, y, w, fg)`` GPU tile batches covering the resident stacks.
 
-        Tile-start coords come from the shared ``tile_starts`` helper, shuffled per
-        stack, then chunked into batches. Each tile is sliced directly from the
-        GPU-resident stack (zero per-patch host->device copy) and ``.clone()``-d so it
-        is contiguous for in-place augmentation. When ``tile_flags`` is supplied (phenotype
+        ``w`` is None unless ``stack_w`` (a CPU boundary-weight volume) is supplied for a boundary
+        loss; ``fg`` is None unless ``stack_fg`` (a CPU gold-mask foreground volume) is supplied
+        for the mask-gate Tversky footprint. Tile-start coords come from the shared ``tile_starts``
+        helper, shuffled per stack, then chunked into batches. Each tile is sliced directly from
+        the GPU-resident stack (zero per-patch host->device copy) and ``.clone()``-d so it is
+        contiguous for in-place augmentation. When ``tile_flags`` is supplied (phenotype
         oversampling on), the per-epoch order is biased toward oversample tiles via
         :func:`bfs2.training.labelfree_oversample.build_oversampled_order` instead of a plain
-        permutation. The weight tile is sliced from the CPU ``stack_w`` (same spatial coords)
-        and moved to the tile's device per batch -- kept off-GPU-resident to spare VRAM.
+        permutation. The weight/foreground tiles are sliced from the CPU volumes (same spatial
+        coords) and moved to the tile's device per batch -- kept off-GPU-resident to spare VRAM.
         """
         from bfs2.preprocessing.label_free_prediction import tile_starts
 
@@ -731,28 +1016,34 @@ def finetune_labelfree(
             order = list(rng.permutation(len(coords)))
         shuffled = [coords[i] for i in order]
         for chunk in _chunk_coords(shuffled, request.batch_size):
-            xs, ys, ws = [], [], []
+            xs, ys, ws, fgs = [], [], [], []
             for combo in chunk:
                 sl = (slice(None),) + tuple(slice(st, st + roi[i]) for i, st in enumerate(combo))
                 xs.append(stack_in[sl].clone())
                 ys.append(stack_tgt[sl].clone())
                 if stack_w is not None:
                     ws.append(stack_w[sl].to(stack_tgt.device, non_blocking=True))
+                if stack_fg is not None:
+                    fgs.append(stack_fg[sl].to(stack_tgt.device, non_blocking=True))
             x = torch.stack(xs, dim=0)  # (B, 1, Z, Y, X)
             y = torch.stack(ys, dim=0)
             w = torch.stack(ws, dim=0) if stack_w is not None else None
-            yield x, y, w
+            fg = torch.stack(fgs, dim=0) if stack_fg is not None else None
+            yield x, y, w, fg
 
     def _iter_random_tiles(
         stack_in: torch.Tensor,
         stack_tgt: torch.Tensor,
         tile_flags: list[bool] | None = None,
         stack_w: torch.Tensor | None = None,
+        stack_fg: torch.Tensor | None = None,
     ):
         """Per-epoch-resampled random crops (legacy ``patch_sampling='random'`` path).
 
-        Yields ``(x, y, None)`` -- the random path does not support boundary weighting
-        (l1_boundary requires ``patch_sampling='tile'``); ``stack_w`` is accepted but ignored.
+        Yields ``(x, y, None, fg)`` -- the random path does not support boundary weighting
+        (boundary losses require ``patch_sampling='tile'``, enforced at request validation), so
+        ``stack_w`` is accepted but ignored. The mask-gate foreground ``stack_fg`` IS sliced (the
+        Tversky footprint composes with non-boundary base losses under random sampling too).
         """
         n_patches = max(1, request.patches_per_volume)
         coords: list[tuple[int, ...]] = []
@@ -761,7 +1052,7 @@ def finetune_labelfree(
             combo = tuple(int(rng.integers(0, max(1, d - r) + 1)) for d, r in zip(spatial, roi))
             coords.append(combo)
         for chunk in _chunk_coords(coords, request.batch_size):
-            xs, ys = [], []
+            xs, ys, fgs = [], [], []
             for combo in chunk:
                 sl = (slice(None),) + tuple(
                     slice(min(st, max(0, d - r)), min(st, max(0, d - r)) + min(r, d))
@@ -769,9 +1060,54 @@ def finetune_labelfree(
                 )
                 xs.append(stack_in[sl].clone())
                 ys.append(stack_tgt[sl].clone())
-            yield torch.stack(xs, dim=0), torch.stack(ys, dim=0), None
+                if stack_fg is not None:
+                    fgs.append(stack_fg[sl].to(stack_tgt.device, non_blocking=True))
+            fg = torch.stack(fgs, dim=0) if stack_fg is not None else None
+            yield torch.stack(xs, dim=0), torch.stack(ys, dim=0), None, fg
 
     iter_tiles = _iter_stack_tiles if request.patch_sampling == "tile" else _iter_random_tiles
+
+    # ---- Gold-source override: resolve boundary/footprint masks from a fixed fl_source (e.g. the
+    # fully-denoised segmentation) instead of the training target, so a raw-target model is
+    # supervised against the SAME gold as the preprocessed model. Built once per run. ----
+    _gold_fl = getattr(request, "gold_fl_source", "") or ""
+    _gold_lookup: dict = {}
+    if _gold_fl and _gold_fl != request.fl_source:
+        from bfs2.training.labelfree_project import discover_project_pairs as _discover_gold
+
+        for _pd in {p.dataset_dir for p in staging.train_pairs if p.dataset_dir}:
+            try:
+                for _gp in _discover_gold(_pd, request.compartment, _gold_fl):
+                    _gold_lookup[(_pd, _gp.stem)] = _gp.target_path
+            except Exception as e:  # never let gold discovery break training
+                logger.warning(
+                    "gold_fl_source=%r discovery failed for %s (%s); using training targets.", _gold_fl, _pd, e
+                )
+        logger.info("Gold masks sourced from fl_source=%r for %d stack(s).", _gold_fl, len(_gold_lookup))
+
+    def _gold_target(pair) -> Path:
+        return gold_target_for_pair(pair, _gold_lookup)
+
+    # ---- Strict preflight: fail a gold-dependent run up front if any training stack lacks a
+    # resolvable gold mask, instead of silently falling back per stack (a mixed-gating run). ----
+    if request.require_gold_masks and (
+        _loss_needs_weight(request.loss) or (request.dice_weight > 0 and request.tversky_gate == "mask")
+    ):
+        from bfs2.training.labelfree_seg_eval import resolve_gold_mask_path as _rgmp
+
+        def _resolve_gold(pair):
+            _pd = pair.dataset_dir or (request.project_dirs[0] if request.project_dirs else None)
+            return _rgmp(_gold_target(pair), _pd, request.compartment) if _pd is not None else None
+
+        _missing = missing_gold_stems(staging.train_pairs, _resolve_gold)
+        if _missing:
+            raise ValueError(
+                f"require_gold_masks=True but {len(_missing)} training stack(s) have no resolvable gold mask for "
+                f"loss={request.loss!r}/tversky_gate={request.tversky_gate!r}: {_missing[:10]}"
+                f"{' ...' if len(_missing) > 10 else ''}. Provide the gold masks (segment the "
+                f"{request.gold_fl_source or request.fl_source!r} fluorescence) or set require_gold_masks=False "
+                f"to allow per-stack fallback to uniform/intensity."
+            )
 
     # ---- Boundary-weight (l1_boundary): per-voxel rim weight from the FL instance masks ----
     needs_weight = _loss_needs_weight(request.loss)
@@ -797,7 +1133,7 @@ def finetune_labelfree(
 
                 project_dir = pair.dataset_dir or (request.project_dirs[0] if request.project_dirs else None)
                 gold = (
-                    resolve_gold_mask_path(pair.target_path, project_dir, request.compartment)
+                    resolve_gold_mask_path(_gold_target(pair), project_dir, request.compartment)
                     if project_dir is not None
                     else None
                 )
@@ -817,6 +1153,52 @@ def finetune_labelfree(
         except Exception as e:  # never let weighting break training
             logger.warning("Boundary weight load failed for %s (%s); using uniform.", pair.stem, e)
             return ones()
+
+    # ---- Mask-gate foreground (tversky_gate="mask"): binary gold footprint from the instance masks ----
+    needs_fg = request.dice_weight > 0 and request.tversky_gate == "mask"
+    _fg_cache_dir = output_root / "fg_cache"
+
+    def _load_foreground_cpu(pair, tgt_spatial: tuple[int, ...]) -> torch.Tensor | None:
+        """Return a CPU ``(1, Z, Y, X)`` gold-mask foreground (``mask > 0``, float32), or None.
+
+        Caches the fp16 footprint to disk like the boundary weight. Returns None when the gold
+        mask is missing or shape-mismatched, so the mask gate degrades to the intensity gate for
+        that stack (never crashes training).
+        """
+        import numpy as _np
+
+        cache = _fg_cache_dir / f"{pair.stem}.npy"
+        try:
+            if cache.exists():
+                fg = _np.load(cache)
+            else:
+                from bfs2.training.labelfree_seg_eval import resolve_gold_mask_path
+
+                project_dir = pair.dataset_dir or (request.project_dirs[0] if request.project_dirs else None)
+                gold = (
+                    resolve_gold_mask_path(_gold_target(pair), project_dir, request.compartment)
+                    if project_dir is not None
+                    else None
+                )
+                if gold is None:
+                    logger.warning("No gold mask for %s; mask-gate Tversky falls back to intensity gate.", pair.stem)
+                    return None
+                mask = _np.asarray(tifffile.imread(str(gold)))
+                fg = (mask > 0).astype(_np.float32)
+                _fg_cache_dir.mkdir(parents=True, exist_ok=True)
+                _np.save(cache, fg.astype(_np.float16))
+            if tuple(fg.shape) != tuple(tgt_spatial):
+                logger.warning(
+                    "Foreground %s shape %s != target %s; mask-gate falls back to intensity gate.",
+                    pair.stem,
+                    fg.shape,
+                    tgt_spatial,
+                )
+                return None
+            return torch.from_numpy(_np.ascontiguousarray(fg, dtype=_np.float32)).unsqueeze(0)
+        except Exception as e:  # never let the mask gate break training
+            logger.warning("Foreground load failed for %s (%s); using intensity gate.", pair.stem, e)
+            return None
 
     class _StackPrefetcher:
         """Double-buffer: a worker thread loads the next stack pair to GPU while training.
@@ -992,8 +1374,10 @@ def finetune_labelfree(
         optimizer.zero_grad(set_to_none=True)
         micro = 0
         for pair, stack_in, stack_tgt in _StackPrefetcher(staging.train_pairs):
-            stack_w = _load_boundary_weight_cpu(pair, tuple(stack_tgt.shape[1:])) if needs_weight else None
-            for x, y, w in iter_tiles(stack_in, stack_tgt, oversample_flags.get(pair.stem), stack_w):
+            _tgt_spatial = tuple(stack_tgt.shape[1:])
+            stack_w = _load_boundary_weight_cpu(pair, _tgt_spatial) if needs_weight else None
+            stack_fg = _load_foreground_cpu(pair, _tgt_spatial) if needs_fg else None
+            for x, y, w, fg in iter_tiles(stack_in, stack_tgt, oversample_flags.get(pair.stem), stack_w, stack_fg):
                 if request.augment:
                     from bfs2.training.labelfree_augment import augment_batch
 
@@ -1006,11 +1390,30 @@ def finetune_labelfree(
                         gamma=request.aug_gamma,
                         noise_std=request.aug_noise_std,
                         weight=w,
+                        mask=fg,
                     )
-                    x, y, w = (aug + (None,))[:3] if len(aug) == 2 else aug
+                    aug = aug + (None,) * (4 - len(aug))  # pad (x,y[,w[,fg]]) -> (x, y, w, fg)
+                    x, y, w, fg = aug
+                if request.channels_last and device.type == "cuda":
+                    x = x.contiguous(memory_format=torch.channels_last_3d)
+                    y = y.contiguous(memory_format=torch.channels_last_3d)
                 with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
-                    pred = model(x)
-                    loss = loss_fn(pred, y, w) if w is not None else loss_fn(pred, y)
+                    # torch.compile is lazy: a compile error can surface on the FIRST forward, not
+                    # at torch.compile() setup. On failure, fall back to eager for the rest of the
+                    # run (once); a genuine eager error (forward_model is model) still propagates.
+                    try:
+                        pred = forward_model(x)
+                    except Exception as e:
+                        if forward_model is model:
+                            raise
+                        logger.warning("Compiled forward failed (%s); falling back to eager mode.", e)
+                        forward_model = model
+                        pred = forward_model(x)
+                    if deep_supervision and pred.dim() == y.dim() + 1:
+                        # DynUNet training-mode output: (B, n_heads, C, Z, Y, X) multi-scale stack.
+                        loss = _deep_supervision_loss(pred, y, w, loss_fn, fg)
+                    else:
+                        loss = _call_loss(loss_fn, pred, y, w, fg)
                 bs = x.shape[0]
                 epoch_loss += float(loss.detach()) * bs
                 n += bs
@@ -1026,7 +1429,7 @@ def finetune_labelfree(
                     optimizer.zero_grad(set_to_none=True)
                     if sched_per_step and scheduler is not None:
                         scheduler.step()
-                del x, y, pred, loss
+                del x, y, w, fg, pred, loss
                 # Intra-epoch heartbeat: per-epoch logging alone is too sparse when full
                 # tiling makes an epoch hundreds of steps long.
                 if micro % _LOG_EVERY_STEPS == 0:
@@ -1058,10 +1461,11 @@ def finetune_labelfree(
             t_loss, t_n = 0.0, 0
             with torch.no_grad():
                 for _pair, stack_in, stack_tgt in _StackPrefetcher(staging.test_pairs):
-                    for x, y, _w in _iter_stack_tiles(stack_in, stack_tgt):
+                    for x, y, _w, _fg in _iter_stack_tiles(stack_in, stack_tgt):
                         with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
                             pred = model(x)
-                            # test loss is monitoring-only: uniform weight makes l1_boundary == L1.
+                            # test loss is monitoring-only: uniform weight makes l1_boundary == L1,
+                            # and the footprint (if any) uses the intensity gate here.
                             loss = loss_fn(pred, y, torch.ones_like(y)) if needs_weight else loss_fn(pred, y)
                         t_loss += float(loss) * x.shape[0]
                         t_n += x.shape[0]
@@ -1107,7 +1511,11 @@ def finetune_labelfree(
             ts = datetime.now().strftime("%Y%m%d-%H%M%S")
             snap_path = snapshots_dir / _snapshot_name(epoch + 1, ts)
             torch.save(
-                {f"{BACKBONE_PREFIX}{k}": v.cpu() for k, v in snap_core.state_dict().items()},
+                {
+                    f"{BACKBONE_PREFIX}{k}": v.cpu()
+                    for k, v in snap_core.state_dict().items()
+                    if "deep_supervision_heads" not in k  # training-only heads; keep snapshots drop-in
+                },
                 str(snap_path),
             )
             logger.info("Saved epoch snapshot %s", snap_path.name)
@@ -1132,7 +1540,13 @@ def finetune_labelfree(
     core = model.module if isinstance(model, torch.nn.DataParallel) else model  # _LFForward wrapper
     # Save the bare backbone weights (the Identity head is parameter-free); config.yaml emits the
     # Identity head so LabelFreePredictor reloads the exact model.
-    backbone_state = {f"{BACKBONE_PREFIX}{k}": v.cpu() for k, v in core.backbone.state_dict().items()}
+    # Drop the deep-supervision heads (training-only) so the saved weights match the emitted
+    # inference config (deep_supervision=False) and LabelFreePredictor reloads them cleanly.
+    backbone_state = {
+        f"{BACKBONE_PREFIX}{k}": v.cpu()
+        for k, v in core.backbone.state_dict().items()
+        if "deep_supervision_heads" not in k
+    }
     torch.save(
         {
             "state_dict": backbone_state,
