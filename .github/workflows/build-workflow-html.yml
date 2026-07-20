@@ -18,6 +18,11 @@ on:
       # to either are exercised before they merge.
       - '.github/workflows/build-workflow-html.yml'
       - 'install/requirements/requirements-docs.txt'
+      # The rendered HTML embeds the project version (get_version() reads this),
+      # so a release-please version bump must regenerate it. Push-only — adding
+      # it to the PR verify paths below would fail release-please's own PR (it
+      # bumps the version without regenerating the HTML).
+      - '.release-please-manifest.json'
   pull_request:
     paths:
       - 'docs/workflows/**'
