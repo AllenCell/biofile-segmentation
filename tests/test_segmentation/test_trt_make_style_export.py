@@ -1,0 +1,101 @@
+"""Tests for the export-friendly make_style used during ONNX/TensorRT export."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("torch", reason="trt_compile imports torch at module load")
+
+import torch  # noqa: E402
+import torch.nn as nn  # noqa: E402
+
+from bfs2.segmentation import trt_compile  # noqa: E402
+from bfs2.segmentation.trt_compile import _export_friendly_make_style, _export_onnx  # noqa: E402
+
+
+@pytest.mark.unit
+def test_export_friendly_make_style_matches_cellpose_formula():
+    """The static replacement must be numerically identical to Cellpose's
+    make_style (full-extent avg_pool2d -> flatten -> L2 normalize)."""
+    torch.manual_seed(0)
+    x0 = torch.randn(3, 16, 7, 5)
+
+    ref = torch.nn.functional.avg_pool2d(x0, kernel_size=(x0.shape[-2], x0.shape[-1]))
+    ref = ref.flatten(start_dim=1)
+    ref = ref / (torch.sum(ref**2, dim=1, keepdim=True) ** 0.5)
+
+    out = _export_friendly_make_style(x0)
+    assert out.shape == ref.shape
+    assert torch.allclose(out, ref, atol=1e-6)
+
+
+@pytest.mark.unit
+def test_export_onnx_swaps_make_style_during_export_and_restores(tmp_path: Path, monkeypatch):
+    """_export_onnx must swap the net's make_style for the export-friendly
+    version only for the duration of the export, then restore the original."""
+
+    class _Net(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.conv = nn.Conv2d(1, 1, 1)
+
+        def make_style(self, x0):  # the original (dynamic) implementation
+            return x0.mean()
+
+        def forward(self, x):
+            return x, x
+
+    net = _Net()
+    original_func = _Net.make_style
+    seen: dict[str, object] = {}
+
+    def fake_export(wrapper, dummy, path, **kwargs):
+        # Capture what make_style is bound to *during* export.
+        seen["during"] = net.make_style
+
+    monkeypatch.setattr(torch.onnx, "export", fake_export)
+
+    _export_onnx(
+        net,
+        tmp_path / "model.onnx",
+        batch_size=1,
+        bsize=8,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        in_channels=1,
+    )
+
+    # During export it was the static helper; afterwards the original is restored.
+    assert seen["during"] is trt_compile._export_friendly_make_style
+    assert net.make_style is not trt_compile._export_friendly_make_style
+    assert getattr(net.make_style, "__func__", None) is original_func
+
+
+@pytest.mark.unit
+def test_export_onnx_without_make_style_does_not_crash(tmp_path: Path, monkeypatch):
+    """A net lacking make_style (defensive path) still exports without error."""
+
+    class _Plain(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.conv = nn.Conv2d(1, 1, 1)
+
+        def forward(self, x):
+            return x, x
+
+    net = _Plain()
+    monkeypatch.setattr(torch.onnx, "export", lambda *a, **k: None)
+
+    # Should not raise even though there is no make_style to swap.
+    _export_onnx(
+        net,
+        tmp_path / "model.onnx",
+        batch_size=1,
+        bsize=8,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        in_channels=1,
+    )
+    assert not hasattr(net, "make_style")

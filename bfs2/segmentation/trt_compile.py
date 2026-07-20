@@ -76,6 +76,25 @@ def _plan_filename(
     return f"{model_name}{chan}_b{batch_size}_{bsize}x{bsize}_{precision}.plan"
 
 
+def _export_friendly_make_style(x0: torch.Tensor) -> torch.Tensor:
+    """Static, ONNX-exportable replacement for Cellpose's ``make_style``.
+
+    Cellpose computes the style vector with
+    ``F.avg_pool2d(x0, kernel_size=(x0.shape[-2], x0.shape[-1]))`` — reading the
+    kernel size from the tensor shape produces a data-dependent
+    ``aten::size -> onnx::Gather`` that ``torch.onnx.export`` rejects
+    ("... is not constant"), which is why the denoise/cpsam TRT engine build
+    fails and falls back to eager. A full-extent average pool is exactly a
+    global average, so ``adaptive_avg_pool2d(x0, 1)`` is numerically identical
+    but exports to a static ``GlobalAveragePool``. The L2-style normalization
+    below matches Cellpose's ``make_style`` (flatten -> divide by sqrt(sum(sq))).
+    """
+    style = torch.nn.functional.adaptive_avg_pool2d(x0, 1)
+    style = style.flatten(start_dim=1)
+    style = style / (torch.sum(style**2, dim=1, keepdim=True) ** 0.5)
+    return style
+
+
 class _CPNetWrapper(nn.Module):
     """Wrap Cellpose net to expose exactly (y, style) for ONNX export."""
 
@@ -207,23 +226,37 @@ def _export_onnx(
     wrapper = _CPNetWrapper(net).to(device=device, dtype=dtype).eval()
     dummy = torch.randn(batch_size, in_channels, bsize, bsize, device=device, dtype=dtype)
 
+    # Swap Cellpose's make_style for an export-friendly (static) version during
+    # export so the global-average-pool doesn't emit a data-dependent
+    # aten::size -> onnx::Gather that torch.onnx.export rejects. Restore the
+    # original afterward so eager inference is untouched. Only patch when the
+    # net actually has make_style (CPnet / denoise CPnet do).
+    had_make_style = hasattr(net, "make_style")
+    original_make_style = getattr(net, "make_style", None)
+    if had_make_style:
+        net.make_style = _export_friendly_make_style  # type: ignore[assignment, method-assign]
+
     onnx_path.parent.mkdir(parents=True, exist_ok=True)
-    with torch.no_grad():
-        torch.onnx.export(
-            wrapper,
-            dummy,
-            str(onnx_path),
-            opset_version=20,
-            dynamo=False,
-            input_names=["input"],
-            output_names=["y", "style"],
-            dynamic_axes={
-                "input": {0: "batch"},
-                "y": {0: "batch"},
-                "style": {0: "batch"},
-            },
-            do_constant_folding=True,
-        )
+    try:
+        with torch.no_grad():
+            torch.onnx.export(
+                wrapper,
+                dummy,
+                str(onnx_path),
+                opset_version=20,
+                dynamo=False,
+                input_names=["input"],
+                output_names=["y", "style"],
+                dynamic_axes={
+                    "input": {0: "batch"},
+                    "y": {0: "batch"},
+                    "style": {0: "batch"},
+                },
+                do_constant_folding=True,
+            )
+    finally:
+        if had_make_style:
+            net.make_style = original_make_style  # type: ignore[method-assign]
     logger.info(f"Exported ONNX: {onnx_path}")
 
 
