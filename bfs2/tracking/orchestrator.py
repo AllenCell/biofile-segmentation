@@ -226,6 +226,47 @@ def _resolve_search_radius(
     return float(search_radius)
 
 
+def _export_position_geff(
+    json_path: Path,
+    geff_path: Path,
+    *,
+    voxel_xy_um: float | None,
+    voxel_z_um: float | None,
+) -> str | None:
+    """Export a tracked position's ``tracking_data.json`` to a geff store.
+
+    The caller has explicitly opted into geff export, so a failure here is
+    surfaced — logged at ERROR level and returned as a message — rather than
+    swallowed. It is *returned* instead of raised so that a failed opt-in
+    side-export does not discard the position's already-saved tracking outputs
+    (masks + ``tracking_data.json``).
+
+    Returns
+    -------
+    str or None
+        ``None`` on success, otherwise a human-readable error message that has
+        already been logged at ERROR level.
+    """
+    try:
+        if not json_path.exists():
+            raise FileNotFoundError(f"{json_path} was not written, so there is nothing to export")
+        tracking_data = json.loads(json_path.read_text())
+        write_geff(tracking_data, geff_path, voxel_xy_um=voxel_xy_um, voxel_z_um=voxel_z_um)
+        return None
+    except ImportError as e:
+        msg = (
+            f"geff export to {geff_path} failed: the 'geff' package is not installed ({e}). "
+            "Install it with `pip install geff`."
+        )
+        logger.error(msg)
+        return msg
+    except Exception as e:
+        msg = f"geff export to {geff_path} failed: {e}"
+        logger.error(msg)
+        logger.debug(traceback.format_exc())
+        return msg
+
+
 def process_position_group(
     position_key: tuple[str, str],
     file_list: list[tuple[str, int]],
@@ -872,19 +913,14 @@ def process_position_group(
     )
     geff_voxel_xy_um = float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else None
     geff_voxel_z_um = float(voxel_z_raw_for_vol) if voxel_z_raw_for_vol not in (None, "") else None
+    geff_export_error: str | None = None
     if write_outputs and export_geff:
-        try:
-            json_path = position_output_dir / "tracking_data.json"
-            if json_path.exists():
-                tracking_data = json.loads(json_path.read_text())
-                write_geff(
-                    tracking_data,
-                    position_output_dir / "tracking_graph.geff",
-                    voxel_xy_um=geff_voxel_xy_um,
-                    voxel_z_um=geff_voxel_z_um,
-                )
-        except Exception as e:
-            logger.warning(f"geff export failed: {e}")
+        geff_export_error = _export_position_geff(
+            position_output_dir / "tracking_data.json",
+            position_output_dir / "tracking_graph.geff",
+            voxel_xy_um=geff_voxel_xy_um,
+            voxel_z_um=geff_voxel_z_um,
+        )
 
     # Optional post-filtering (reads from saved JSON)
     if write_outputs and post_filter:
@@ -919,6 +955,7 @@ def process_position_group(
         "stats": stats,
         "files_processed": len(file_list),
         "tracker": tracker,
+        "geff_export_error": geff_export_error,
     }
 
 
