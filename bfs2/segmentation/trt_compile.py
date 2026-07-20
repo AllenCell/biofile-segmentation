@@ -187,6 +187,37 @@ def _patch_make_style_for_export(net: nn.Module):
     return lambda: None
 
 
+def _copy_cellpose_runtime_attrs(src_net: nn.Module, dst: nn.Module) -> list[str]:
+    """Copy Cellpose's plain scalar net attributes onto the TRT replacement.
+
+    Cellpose's ``run_net`` (and friends) read config attributes straight off
+    ``model.net`` — notably ``net.nout`` to size the output array. The TRT
+    engine module only implements ``forward``, so those reads raise
+    ``AttributeError: 'TRTEngineModule' object has no attribute 'nout'``.
+
+    Copy the source net's simple instance attributes (ints/bools/strings/etc.)
+    onto the replacement so the Cellpose call path keeps working. Skips dunder/
+    private names, ``nn.Module``/``Tensor`` values (params, buffers, submodules
+    — the engine has those baked in), and any name that resolves to a property
+    on the destination class (e.g. ``device``/``dtype``). Returns the list of
+    copied attribute names (for logging/tests).
+    """
+    copied: list[str] = []
+    for name, value in vars(src_net).items():
+        if name.startswith("_"):
+            continue
+        if isinstance(value, (nn.Module, torch.Tensor)):
+            continue
+        if isinstance(getattr(type(dst), name, None), property):
+            continue
+        try:
+            setattr(dst, name, value)
+        except (AttributeError, TypeError):
+            continue
+        copied.append(name)
+    return copied
+
+
 class _CPNetWrapper(nn.Module):
     """Wrap Cellpose net to expose exactly (y, style) for ONNX export."""
 
@@ -517,9 +548,16 @@ def compile_model_trt(
                         onnx_path.unlink()
                         logger.info("Cleaned up intermediate ONNX file")
 
-        # Step 3: Load engine and replace model.net
-        model.net = TRTEngineModule(plan_path, device)
-        logger.info("TRT engine active — model.net replaced with TRTEngineModule")
+        # Step 3: Load engine and replace model.net. Carry over Cellpose's
+        # plain net config attributes (e.g. nout) so run_net keeps working.
+        original_net = model.net
+        engine_module = TRTEngineModule(plan_path, device)
+        copied_attrs = _copy_cellpose_runtime_attrs(original_net, engine_module)
+        model.net = engine_module
+        logger.info(
+            f"TRT engine active — model.net replaced with TRTEngineModule "
+            f"(carried {len(copied_attrs)} net attr(s): {sorted(copied_attrs)})"
+        )
         return model
 
     except Exception as e:

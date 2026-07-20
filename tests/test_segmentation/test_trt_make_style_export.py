@@ -13,6 +13,7 @@ import torch.nn as nn  # noqa: E402
 
 from bfs2.segmentation import trt_compile  # noqa: E402
 from bfs2.segmentation.trt_compile import (  # noqa: E402
+    _copy_cellpose_runtime_attrs,
     _export_friendly_make_style,
     _export_onnx,
     _network_creation_flags,
@@ -103,6 +104,62 @@ def test_set_precision_flag_fp16_when_not_requested():
     cfg = _Config()
     assert _set_precision_flag(_TrtWithBF16, cfg, use_bfloat16=False) == "fp16"
     assert cfg.flags == ["FP16"]
+
+
+class _DstWithDeviceProperty(nn.Module):
+    """Replacement module exposing a read-only `device` property (like TRTEngineModule)."""
+
+    @property
+    def device(self):
+        return "cuda:0"
+
+
+@pytest.mark.unit
+def test_copy_cellpose_runtime_attrs_copies_nout_and_scalars():
+    """Plain config attrs (nout, etc.) are copied onto the TRT replacement so
+    Cellpose's run_net can read net.nout."""
+
+    class _SrcNet(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.nout = 3
+            self.sz = 3
+            self.residual_on = True
+            self.conv = nn.Conv2d(1, 1, 1)  # submodule -> must NOT be copied
+            self.register_buffer("diam_mean", torch.tensor([30.0]))  # buffer -> skipped
+
+    src = _SrcNet()
+    dst = nn.Module()
+    copied = _copy_cellpose_runtime_attrs(src, dst)
+
+    assert dst.nout == 3
+    assert dst.sz == 3
+    assert dst.residual_on is True
+    assert "nout" in copied
+    # Submodule and buffer must not have been copied as plain attrs.
+    assert "conv" not in copied
+    assert "diam_mean" not in copied
+
+
+@pytest.mark.unit
+def test_copy_cellpose_runtime_attrs_skips_destination_properties():
+    """A source attr that collides with a read-only property on dst is skipped
+    (no AttributeError from trying to set a property without a setter)."""
+
+    class _SrcNet(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.nout = 2
+            self.device = "cpu"  # collides with dst's device property
+
+    src = _SrcNet()
+    dst = _DstWithDeviceProperty()
+    copied = _copy_cellpose_runtime_attrs(src, dst)
+
+    assert dst.nout == 2
+    assert "nout" in copied
+    assert "device" not in copied
+    assert dst.device == "cuda:0"  # property intact
 
 
 @pytest.mark.unit
