@@ -104,7 +104,12 @@ class DenoiseParameters:
     # Save pipeline (network-share friendly tunables)
     denoise_compression: Literal["zstd", "zlib", "none"] = "zstd"
     denoise_save_queue_depth: int = 0  # 0 = auto (file_workers * 2)
-    denoise_max_inflight: int = 0  # 0 = auto (gpu_slots + 2)
+    # In-flight task depth = GPU slots + prefetch buffer. Threads beyond the
+    # GPU slots pre-read and rescale upcoming timepoints so a ready volume is
+    # always queued when a slot frees (keeps the GPU from idling on imread).
+    # 0 = auto (gpu_slots + 4). Raise on fast storage + ample RAM to deepen
+    # prefetch; each in-flight task holds one Z-stack in host RAM.
+    denoise_max_inflight: int = 0  # 0 = auto (gpu_slots + 4)
 
     # Multi-GPU dispatch. False uses a single subprocess with the fair slot
     # queue across both GPUs (workaround for the per-GPU-subprocess stall

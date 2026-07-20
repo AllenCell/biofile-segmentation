@@ -277,9 +277,81 @@ def test_threaded_denoiser_caps_pending_saves():
 
     denoiser = runner.ThreadedDenoiser(model=DummyModel(), max_workers=16, use_gpu=False)
     try:
-        # max_workers=16 → io_headroom=8 → effective=24 → pending=min(128, 24*4)=96
         # Verify the save queue is bounded (capped at 128).
         assert denoiser.saver.max_pending <= 128
+    finally:
+        denoiser.shutdown()
+
+
+@pytest.mark.unit
+def test_threaded_denoiser_sizes_pool_from_max_inflight():
+    """When max_inflight is given, the load pool grows to that depth so the
+    extra threads act as a prefetch buffer (not capped to gpu_capacity + 2)."""
+
+    class DummyModel:
+        pass
+
+    # Single slot, but request 6 in-flight → pool should be 6 (5 prefetch).
+    denoiser = runner.ThreadedDenoiser(model=DummyModel(), max_workers=2, use_gpu=False, max_inflight=6)
+    try:
+        assert denoiser.max_workers == 6
+    finally:
+        denoiser.shutdown()
+
+
+@pytest.mark.unit
+def test_threaded_denoiser_max_inflight_bounded_by_pool_cap():
+    """A very deep max_inflight request is clamped to the prefetch pool cap so
+    host RAM stays bounded (each in-flight task holds a full Z-stack)."""
+
+    class DummyModel:
+        pass
+
+    denoiser = runner.ThreadedDenoiser(model=DummyModel(), max_workers=2, use_gpu=False, max_inflight=1000)
+    try:
+        assert denoiser.max_workers == runner._PREFETCH_POOL_CAP
+    finally:
+        denoiser.shutdown()
+
+
+@pytest.mark.unit
+def test_resolve_target_inflight_explicit_wins():
+    """An explicit max_inflight is used, floored at the slot count."""
+    assert runner._resolve_target_inflight(n_slots=2, max_workers=4, max_inflight=10) == 10
+    assert runner._resolve_target_inflight(n_slots=4, max_workers=4, max_inflight=1) == 4
+
+
+@pytest.mark.unit
+def test_resolve_target_inflight_auto_uses_slots_plus_prefetch():
+    """Auto (no max_inflight) = slots + 4 prefetch when gpu_workers is small."""
+    assert runner._resolve_target_inflight(n_slots=2, max_workers=2, max_inflight=0) == 6
+    assert runner._resolve_target_inflight(n_slots=1, max_workers=1, max_inflight=None) == 5
+
+
+@pytest.mark.unit
+def test_resolve_target_inflight_honors_gpu_workers_floor():
+    """gpu_workers (max_workers) is a floor on the auto in-flight depth."""
+    assert runner._resolve_target_inflight(n_slots=2, max_workers=8, max_inflight=0) == 8
+
+
+@pytest.mark.unit
+def test_resolve_target_inflight_capped_at_128():
+    """The resolved depth is capped at 128 (pool further bounded at construction)."""
+    assert runner._resolve_target_inflight(n_slots=2, max_workers=4, max_inflight=1000) == 128
+
+
+@pytest.mark.unit
+def test_threaded_denoiser_default_pool_without_max_inflight():
+    """Without max_inflight, the pool keeps the conservative gpu_capacity + 2
+    sizing (no behavior change for callers that don't request prefetch depth)."""
+
+    class DummyModel:
+        pass
+
+    # 1 slot, gpu_capacity=1 → effective = min(8, 1 + 2) = 3.
+    denoiser = runner.ThreadedDenoiser(model=DummyModel(), max_workers=8, use_gpu=False)
+    try:
+        assert denoiser.max_workers == 3
     finally:
         denoiser.shutdown()
 

@@ -1821,7 +1821,13 @@ def render_denoise_tab(params: dict):
                 min_value=0,
                 max_value=128,
                 step=1,
-                help="Max concurrent denoise tasks. 0 = auto (gpu_slots + 2). Each task holds a full Z-stack in RAM.",
+                help=(
+                    "In-flight denoise tasks = GPU slots + prefetch buffer. Threads beyond the "
+                    "GPU slots pre-read/rescale upcoming timepoints so a volume is ready when a "
+                    "slot frees (keeps the GPU from idling on imread). 0 = auto (gpu_slots + 4). "
+                    "Raise on fast storage + ample RAM to deepen prefetch; each task holds a full "
+                    "Z-stack in RAM. Split across GPUs when per-GPU sharding is on."
+                ),
             )
             sm.checkbox(
                 "Per-GPU Subprocess Sharding",
