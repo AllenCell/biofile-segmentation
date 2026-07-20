@@ -4,7 +4,7 @@
 > 🌐 **Try the interactive board.** This page ships as both Markdown (here) and an interactive HTML page with a drag-and-drop progress board — view it rendered: [training board](https://allencell.github.io/biofile-segmentation/latest/workflows/training/board.html).
 <!-- bfs:md-only-banner-end -->
 
-Seven modality-specific BFS2 recipes, each pinned to one acquisition setup and one analysis goal. An interactive [progress board](board.html) lives alongside this page — drag a recipe between columns as you complete training; the board persists in `localStorage` and exports a markdown record on demand.
+Eight BFS2 recipes: seven pinned to one acquisition setup and one analysis goal, plus a cross-cutting tuning recipe. An interactive [progress board](board.html) lives alongside this page — drag a recipe between columns as you complete training; the board persists in `localStorage` and exports a markdown record on demand.
 
 If you're new to BFS2, follow [GUI to Headless Batch](../gui-to-batch.md) first — it covers the GUI fundamentals every recipe builds on.
 
@@ -19,6 +19,7 @@ If you're new to BFS2, follow [GUI to Headless Batch](../gui-to-batch.md) first 
 | [3D fixed-cell immunostain analysis](fixed-cell-immunostain.md) | fixed · multi-channel | short |
 | [3D segmentation and cell sorting plugin](seg-cell-sorting-plugin.md) | plugin · sorting | medium |
 | [3D spheroid thickness pipeline with VAST export](3d-spheroid-thickness-pipeline.md) | spheroid · plugin | medium |
+| [Pipeline tuning — grid-search any parameter](tune-grid-search.md) | tuning · any stage | medium |
 
 Each recipe ships with a starter `processing_parameters.csv` under `configs/` so you can bootstrap a run without re-tuning every parameter.
 

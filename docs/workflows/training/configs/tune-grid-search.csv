@@ -1,0 +1,11 @@
+Parameter,Value,Stage,Description
+input_mode,CSV File List,io,Input mode — point bfs tune grid at a dataset.csv file list
+nuclei_channel_index,0,io,Index of the nuclear channel (edit to your acquisition)
+voxel_xy_um,0.27,metadata,XY voxel size in microns (edit to your acquisition)
+voxel_z_um,0.5,metadata,Z voxel size in microns (edit to your acquisition)
+seg_run_nuclei,True,segment,Run nuclei segmentation
+seg_model_nuc,cpsam,segment,Cellpose nuclei model — built-in name (cpsam) or path to a .pth
+seg_nuclei_flow_threshold,0.4,segment,Cellpose flow-error threshold — TUNABLE
+seg_nuclei_cellprob_threshold,0.0,segment,Cellpose cell-probability threshold — TUNABLE
+seg_nuclei_min_size,150,segment,Minimum object size in voxels — TUNABLE
+seg_enable_merged,True,segment,Detect and re-segment merged nuclei
