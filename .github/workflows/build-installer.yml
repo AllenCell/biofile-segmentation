@@ -63,7 +63,9 @@ jobs:
         run: python scripts/sync_deps.py
 
       - name: Install PyInstaller
-        run: pip install pyinstaller
+        # certifi + truststore are bundled into the frozen EXE so the installer's
+        # fork-wheel downloads can verify TLS on end-user machines.
+        run: pip install pyinstaller certifi truststore
 
       - name: Stage prebuilt mahotas wheels for bundling (Windows)
         # mahotas has no PyPI win_amd64 wheel for cp313/cp314, so the installer

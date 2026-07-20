@@ -20,6 +20,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
@@ -561,6 +562,7 @@ class BFS2Installer:
         self._using_bundled_source = False
         self._bundled_wheel: Path | None = None
         self._torch_index_url: str | None = None  # resolved on first use via _select_torch_index
+        self._ssl_ctx: ssl.SSLContext | None = None  # resolved on first use via _ssl_context
         self._normalize_requested_python_version()
 
     def _select_torch_index(self) -> str:
@@ -609,6 +611,67 @@ class BFS2Installer:
         )
         self._torch_index_url = PYTORCH_CU132_INDEX
         return self._torch_index_url
+
+    def _ssl_context(self) -> ssl.SSLContext:
+        """Return a verifying TLS context that works inside the frozen EXE.
+
+        A PyInstaller freeze has no CA store of its own, so the stdlib default
+        context can't build a trust chain to GitHub's CDN and every fork-wheel
+        download fails with ``CERTIFICATE_VERIFY_FAILED: unable to get local
+        issuer certificate``. Resolve a context with a layered fallback so it
+        works whether the machine trusts public CAs or a corporate MITM root:
+
+        1. ``SSL_CERT_FILE`` / ``REQUESTS_CA_BUNDLE`` env var (admin override).
+        2. ``truststore`` — delegates verification to the OS trust store
+           (Windows CryptoAPI), which already contains corporate roots.
+        3. ``certifi`` cacert.pem — bundled public-CA set (covers the GitHub
+           CDN chain that is the reported failure).
+        4. stdlib default (last resort; warn — it is what already fails).
+
+        Computed once and cached for the installer's lifetime.
+        """
+        if getattr(self, "_ssl_ctx", None) is not None:
+            return self._ssl_ctx
+
+        for env_var in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+            cafile = os.environ.get(env_var)
+            if cafile and Path(cafile).is_file():
+                self._ssl_ctx = ssl.create_default_context(cafile=cafile)
+                return self._ssl_ctx
+
+        try:
+            import truststore
+
+            self._ssl_ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            return self._ssl_ctx
+        except Exception:
+            pass
+
+        try:
+            import certifi
+
+            self._ssl_ctx = ssl.create_default_context(cafile=certifi.where())
+            return self._ssl_ctx
+        except Exception:
+            pass
+
+        self.log(
+            "  WARNING: no truststore/certifi CA bundle available; falling back "
+            "to the system default TLS context. Downloads may fail with "
+            "CERTIFICATE_VERIFY_FAILED on machines without a usable CA store."
+        )
+        self._ssl_ctx = ssl.create_default_context()
+        return self._ssl_ctx
+
+    def _download_file(self, url: str, dest: Path, *, timeout: int = 120) -> None:
+        """Download ``url`` to ``dest`` using the verified TLS context.
+
+        ``urlopen`` follows the GitHub 302 → ``objects.githubusercontent.com``
+        redirect and applies the context to the redirected HTTPS host too.
+        Callers keep their own try/except + SHA256 verification.
+        """
+        with urllib.request.urlopen(url, timeout=timeout, context=self._ssl_context()) as resp, dest.open("wb") as out:
+            shutil.copyfileobj(resp, out)
 
     # -- Steps ---------------------------------------------------------------
 
@@ -1494,7 +1557,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                urllib.request.urlretrieve(wheel_url, local_path)
+                self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(f"pylibCZIrw {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
 
@@ -1594,7 +1657,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                urllib.request.urlretrieve(wheel_url, local_path)
+                self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(f"aicspylibczi {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
 
@@ -1675,7 +1738,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                urllib.request.urlretrieve(wheel_url, local_path)
+                self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(f"PyQt6 cp314t wheel download failed: {e}\n  URL: {wheel_url}") from e
 
@@ -1795,7 +1858,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                urllib.request.urlretrieve(wheel_url, local_path)
+                self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(f"pywin32 {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
 
@@ -1882,7 +1945,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                urllib.request.urlretrieve(wheel_url, local_path)
+                self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(
                     f"opencv-python-headless {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}"
@@ -1968,7 +2031,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                urllib.request.urlretrieve(wheel_url, local_path)
+                self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(f"fastrlock {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
 
@@ -2054,7 +2117,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                urllib.request.urlretrieve(wheel_url, local_path)
+                self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(f"cupy-cuda13x {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
 
@@ -2151,10 +2214,9 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                # urlopen+copyfileobj (not urlretrieve) so the 60s timeout bounds
-                # a stalled connection; socket.timeout is an OSError subclass.
-                with urllib.request.urlopen(wheel_url, timeout=60) as resp, local_path.open("wb") as out:
-                    shutil.copyfileobj(resp, out)
+                # 60s timeout bounds a stalled connection; socket.timeout is an
+                # OSError subclass.
+                self._download_file(wheel_url, local_path, timeout=60)
             except (OSError, urllib.error.URLError) as e:
                 # Non-fatal: with no bundled wheel and an unreachable host, fall
                 # through so uv can source-build mahotas where MSVC Build Tools
@@ -2424,8 +2486,7 @@ class BFS2Installer:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
-                with urllib.request.urlopen(wheel_url, timeout=60) as resp, local_path.open("wb") as out:
-                    shutil.copyfileobj(resp, out)
+                self._download_file(wheel_url, local_path, timeout=60)
             except (OSError, urllib.error.URLError) as e:
                 raise RuntimeError(f"{label} wheel download failed: {e}\n  URL: {wheel_url}") from e
 
