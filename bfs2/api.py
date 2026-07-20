@@ -1515,7 +1515,14 @@ def run_tracking(
                     "min_track_length_for_mitosis": getattr(request, "min_track_length_for_mitosis", 3),
                     "mitosis_phenotype_validation": getattr(request, "mitosis_phenotype_validation", False),
                     "mitosis_phenotype_predictions": getattr(request, "mitosis_phenotype_predictions", ""),
+                    # Post-hoc continuation-relabel merge (orchestrator reads track_* keys)
+                    "track_merge_continuations": getattr(request, "merge_continuations", False),
+                    "track_continuation_max_gap": getattr(request, "continuation_max_gap", 2),
+                    "track_continuation_ratio_lo": getattr(request, "continuation_ratio_lo", 0.7),
+                    "track_continuation_ratio_hi": getattr(request, "continuation_ratio_hi", 1.4),
+                    "track_continuation_max_dist_um": getattr(request, "continuation_max_dist_um", 15.0),
                     # Post-filtering
+                    "min_volume_um3": getattr(request, "min_volume_um3", 0.0),
                     "max_track_length": getattr(request, "max_track_length", 0),
                     "min_displacement": getattr(request, "min_displacement", 0.0),
                     "max_displacement_filter": getattr(request, "max_displacement_filter", 0.0),

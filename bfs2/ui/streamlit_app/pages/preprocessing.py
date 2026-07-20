@@ -11,6 +11,7 @@ from pathlib import Path
 
 import streamlit as st
 
+from bfs2.adapters import params_to_preprocess_request
 from bfs2.utils.folder_naming import (
     get_input_source_display_name,
     get_preproc_folder_name,
@@ -2694,7 +2695,6 @@ def render_run_section(params: dict):
 def run_preprocessing_action(params: dict):
     """Run preprocessing with current parameters."""
     from bfs2.api import run_preprocessing
-    from bfs2.types import PreprocessRequest
 
     from ..params import batch_update_params, reload_params_from_csv
     from ..widget_collectors import collect_preprocess_widgets
@@ -2838,35 +2838,10 @@ def run_preprocessing_action(params: dict):
             else:
                 request_scenes = scenes_list  # From params (legacy fallback)
 
-            # Get BR path from state (set in Load Data page)
-            br_path_str = get_state("br_path_input", "")
-            br_path = Path(br_path_str) if br_path_str else None
-
-            request = PreprocessRequest(
-                input_path=input_path,
-                output_dir=output_dir,  # Orchestrator creates preprocessed/ subdirs
-                project_root=project_root,
-                scenes=request_scenes,  # Pass selected scenes (None = all, or per-row from CSV)
-                save_raw=get_param(params, "save_raw", False),
-                black_reference=blackref_enabled,
-                black_reference_mode=blackref_mode,
-                black_reference_offset=int(get_param(params, "blackref_pixel_offset", 100)),
-                black_reference_path=br_path,
-                z_attenuation=zatt_enabled,
-                z_attenuation_method=get_param(params, "zatt_z_model", "exp"),
-                denoise=denoise_enabled,
-                denoise_model=get_param(params, "denoise_model", "denoise_cyto3"),
-                crop_enabled=crop_enabled,
-                crop_percentage=int(get_param(params, "crop_percentage", 100)),
-                crop_roi_channel=int(get_param(params, "crop_roi_channel", 0)),
-                crop_use_gpu=get_param(params, "crop_use_gpu", True),
-                gpu_device=_primary_gpu(get_param(params, "gpu_devices", get_param(params, "gpu_device", 0))),
-                gpu_devices=_parse_gpu_ids(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0"))),
-                gpu_slots_per_device=int(get_param(params, "gpu_slots_per_device", 1)),
-                gpu_auto_tune=get_param(params, "gpu_auto_tune", True),
-                **build_label_free_request_kwargs(params),
-                # Pass full params dict for channel metadata (channel_count, ch*_name)
-                extra_params=params,
+            # black_reference_path now flows from the CSV key "br_path" via the
+            # adapter (the Load Data page persists it there), matching bfs batch.
+            request = params_to_preprocess_request(
+                params, input_path, output_dir, project_root=project_root, scenes=request_scenes
             )
 
             result = run_preprocessing(request)

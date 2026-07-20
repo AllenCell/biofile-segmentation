@@ -1748,6 +1748,79 @@ class TestInstallTensorrtStack:
 
 
 @pytest.mark.unit
+class TestInstallCupyCtkHeaders:
+    """Test the Windows-only CUDA header install that enables CuPy's NVRTC JIT."""
+
+    def _make(self, *, gpu: bool):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer.gpu = gpu
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        return installer
+
+    def test_install_cupy_ctk_headers_windows_gpu_installs_ctk(self, tmp_path):
+        """Windows GPU install pulls cupy's [ctk] header set via a single uv install."""
+        installer = self._make(gpu=True)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._install_cupy_ctk_headers(tmp_path, tmp_path)
+        assert mock_run.call_count == 1
+        cmd = mock_run.call_args.args[0]
+        assert cmd[:3] == ["uv", "pip", "install"]
+        assert cmd[-1] == inst_mod.CUPY_CTK_HEADER_SPEC
+        assert "cuda-toolkit[" in inst_mod.CUPY_CTK_HEADER_SPEC
+
+    def test_install_cupy_ctk_headers_linux_skipped(self, tmp_path):
+        """Linux gets CUDA headers via torch's cuda-toolkit dep — this step is a no-op."""
+        installer = self._make(gpu=True)
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            installer._install_cupy_ctk_headers(tmp_path, tmp_path)
+        mock_run.assert_not_called()
+
+    def test_install_cupy_ctk_headers_cpu_skipped(self, tmp_path):
+        """CPU-only installs have no CuPy, so the header step never runs."""
+        installer = self._make(gpu=False)
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            installer._install_cupy_ctk_headers(tmp_path, tmp_path)
+        mock_run.assert_not_called()
+
+    def test_install_cupy_ctk_headers_failure_non_fatal(self, tmp_path):
+        """A failed header install warns and does NOT raise (CuPy degrades to CPU JIT)."""
+        installer = self._make(gpu=True)
+        fail = subprocess.CompletedProcess(args=[], returncode=1, stdout="", stderr="boom")
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "_run", return_value=fail),
+        ):
+            installer._install_cupy_ctk_headers(tmp_path, tmp_path)  # must not raise
+        assert any("CUDA header install failed" in str(c) for c in installer.log.call_args_list)
+
+    @pytest.mark.parametrize(
+        "exc",
+        [OSError("uv not found"), subprocess.TimeoutExpired(cmd=["uv"], timeout=1800)],
+    )
+    def test_install_cupy_ctk_headers_run_raises_non_fatal(self, tmp_path, exc):
+        """If _run raises (missing uv / watchdog timeout), the step stays non-fatal."""
+        installer = self._make(gpu=True)
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "_run", side_effect=exc),
+        ):
+            installer._install_cupy_ctk_headers(tmp_path, tmp_path)  # must not raise
+        assert any("CUDA header install failed" in str(c) for c in installer.log.call_args_list)
+
+
+@pytest.mark.unit
 class TestPreinstallTensorrtForkPy314:
     """Test the py3.14/3.14t fork-wheel pre-install steps for the TRT stack."""
 

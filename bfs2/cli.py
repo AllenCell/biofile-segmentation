@@ -31,6 +31,11 @@ if TYPE_CHECKING:
 
     from bfs2.plugins.base import BFS2Plugin
 
+from .adapters import (
+    params_to_feature_request,
+    params_to_preprocess_request,
+    tracking_tuning_params_from_csv,
+)
 from .api import (
     load_params_csv,
     run_classification,
@@ -3428,41 +3433,13 @@ class BFS2CLI:
         # Run preprocessing if in stages
         if "preprocess" in stages:
             print("  Running preprocessing...")
-            _lf_enabled = optional_param_bool("label_free_enabled", default=False)
-            _br_path_raw = optional_param("br_path", default="") or ""
-            request = PreprocessRequest(
-                input_path=_coerce_input_path(input_path),
-                output_dir=output_path,
+            request = params_to_preprocess_request(
+                params,
+                _coerce_input_path(input_path),
+                output_path,
+                project_root=output_path,
                 scenes=self._parse_scene_indices(optional_param("scene")),
-                denoise=require_param_bool("denoise_enabled"),
-                black_reference=require_param_bool("blackref_enabled"),
-                black_reference_mode=cast(
-                    "Literal['offset', 'image']",
-                    require_param("blackref_mode"),
-                ),
-                black_reference_offset=require_param_int("blackref_pixel_offset"),
-                black_reference_path=Path(_br_path_raw) if _br_path_raw else None,
-                z_attenuation=require_param_bool("zatt_enabled"),
-                z_attenuation_method=cast(
-                    "Literal['exponential', 'linear', 'polynomial', 'exp', 'ma', 'none']",
-                    require_param("zatt_z_model"),
-                ),
-                crop_enabled=require_param_bool("crop_enabled"),
-                crop_percentage=require_param_int("crop_percentage"),
-                crop_roi_channel=optional_param_int("crop_roi_channel", default=0) or 0,
-                save_raw=require_param_bool("save_raw"),
-                gpu_devices=parse_gpu_devices_param("gpu_devices"),
-                gpu_slots_per_device=optional_param_int("gpu_slots_per_device"),
-                label_free_enabled=_lf_enabled,
-                label_free_backend=cast(
-                    "Literal['pytorch', 'tensorrt']",
-                    require_param("label_free_backend") if _lf_enabled else "pytorch",
-                ),
-                label_free_model_dir=self._resolve_path(require_param("label_free_model_dir"), output_path)
-                if _lf_enabled
-                else "",
-                label_free_model_variant=optional_param("lf_model_variant", default="") or "",
-                extra_params=params,
+                use_gpu_flag=gpu,
             )
 
             # Handle timepoint range — clamp tp_end to the file's actual
@@ -3608,8 +3585,12 @@ class BFS2CLI:
                 if require_param_bool("seg_anisotropy_override")
                 else require_param_float("anisotropy_ratio")
             )
-            nuclei_method = optional_param("seg_nuclei_method") or require_param("seg_method")
-            cell_method = optional_param("seg_cell_method") or nuclei_method
+            # Parity with the GUI (segment.py): default both methods to "3d_flows"
+            # when the CSV omits them (silent, no require_param abort), while still
+            # honoring the legacy "seg_method" key for nuclei. The GUI defaults
+            # cell_method independently rather than inheriting nuclei_method.
+            nuclei_method = optional_param("seg_nuclei_method", "seg_method", default="3d_flows") or "3d_flows"
+            cell_method = optional_param("seg_cell_method", default="3d_flows") or "3d_flows"
             nuc_method_suffix = "stitch" if nuclei_method == "2d_stitched" else "flow"
             nuc_preproc_prefix = f"seg_{nuc_method_suffix}_"
             cell_method_suffix = "stitch" if cell_method == "2d_stitched" else "flow"
@@ -4184,107 +4165,7 @@ class BFS2CLI:
                 )
                 channels = [c.strip() for c in channels_str.split(",") if c.strip()]
 
-                request = FeatureRequest(
-                    masks_dir=masks_dir,
-                    raw_dir=raw_dir,
-                    channels=channels,
-                    output_dir=output_path,
-                    # Structure-mask (megaseg/nellie) per-compartment metrics.
-                    struct_volume_per_compartment=optional_param_bool("feat_struct_volume", default=True),
-                    struct_intensity_stats=optional_param_bool("feat_struct_intensity", default=True),
-                    struct_instance_counts=optional_param_bool("feat_struct_instances", default=True),
-                    measurements=[
-                        m.strip()
-                        for m in optional_param("feature_measurements", default="intensity,shape").split(",")
-                        if m.strip()
-                    ],
-                    basic_metrics=optional_param("feat_basic_metrics", default="volume,surface_area,sphericity"),
-                    position_metrics=optional_param("feat_position_metrics", default="centroid,bbox"),
-                    percentiles=optional_param("feat_percentiles", default="p25,p50,p75"),
-                    shape_basic=optional_param("feat_shape_basic", default="volume,surface_area,sphericity"),
-                    shape_advanced=optional_param("feat_shape_advanced", default="major_axis,minor_axis"),
-                    cp_enabled=optional_param_bool("feat_cp_enabled", default=True),
-                    cp_use_gpu=optional_param_bool("cp_use_gpu", default=True),
-                    cp_enable_intensity=optional_param_bool("cp_enable_intensity", default=True),
-                    cp_enable_sizeshape=optional_param_bool("cp_enable_sizeshape", default=True),
-                    cp_enable_texture=optional_param_bool("cp_enable_texture", default=False),
-                    cp_enable_granularity=optional_param_bool("cp_enable_granularity", default=False),
-                    cp_enable_neighbors=optional_param_bool("cp_enable_neighbors", default=True),
-                    cp_enable_overlap=optional_param_bool("cp_enable_overlap", default=False),
-                    cp_enable_zernike=optional_param_bool("cp_enable_zernike", default=False),
-                    cp_enable_ferret=optional_param_bool("cp_enable_ferret", default=False),
-                    cp_enable_radial_distribution=optional_param_bool("cp_enable_radial_distribution", default=False),
-                    cp_enable_radial_zernikes=optional_param_bool("cp_enable_radial_zernikes", default=False),
-                    cp_enable_pearson=optional_param_bool("cp_enable_pearson", default=False),
-                    cp_enable_manders=optional_param_bool("cp_enable_manders", default=False),
-                    cp_enable_costes=optional_param_bool("cp_enable_costes", default=False),
-                    cp_enable_rwc=optional_param_bool("cp_enable_rwc", default=False),
-                    cp_intensity=optional_param("feat_cp_intensity", default="", allow_empty=True) or "",
-                    cp_areashape=optional_param("feat_cp_areashape", default="", allow_empty=True) or "",
-                    cp_texture=optional_param("feat_cp_texture", default="", allow_empty=True) or "",
-                    cp_neighbors=optional_param("feat_cp_neighbors", default="", allow_empty=True) or "",
-                    cp_texture_scale=optional_param_int("cp_texture_scales", default=3) or 3,
-                    cp_texture_gray_levels=optional_param_int("cp_texture_gray_levels", default=256) or 256,
-                    cp_granularity_subsample=optional_param_float("cp_granularity_subsample", default=0.25) or 0.25,
-                    cp_granularity_image_sample=optional_param_float("cp_granularity_image_sample", default=0.25)
-                    or 0.25,
-                    cp_granularity_element_size=optional_param_int("cp_granularity_element_size", default=10) or 10,
-                    cp_granularity_spectrum_length=optional_param_int("cp_granularity_spectrum_length", default=16)
-                    or 16,
-                    cp_sizeshape_advanced=optional_param_bool("cp_sizeshape_advanced", default=False),
-                    cp_sizeshape_new_features=optional_param_bool("cp_sizeshape_new_features", default=False),
-                    cp_zernike_degree=optional_param_int("cp_zernike_degree", default=9) or 9,
-                    cp_radial_scaled=optional_param_bool("cp_radial_scaled", default=True),
-                    cp_radial_bin_count=optional_param_int("cp_radial_bin_count", default=4) or 4,
-                    cp_radial_max_radius=optional_param_int("cp_radial_max_radius", default=100) or 100,
-                    cp_coloc_threshold=optional_param_int("cp_coloc_threshold", default=15) or 15,
-                    cp_neighbor_distance_method=optional_param("cp_neighbor_distance_method", default="centroid")
-                    or "centroid",
-                    cp_neighbor_expand_distance=optional_param_int("cp_neighbor_expand_distance", default=0) or 0,
-                    cp_neighbor_mask_path=optional_param("cp_neighbor_mask_path", default="", allow_empty=True) or "",
-                    cp_neighbor_mask_pattern=optional_param("cp_neighbor_mask_pattern", default="", allow_empty=True)
-                    or "",
-                    calc_neighbors=optional_param_bool("feat_neighbors", default=True),
-                    n_neighbors=optional_param_int("feat_n_neighbors", default=5) or 5,
-                    calc_radial=optional_param_bool("feat_radial", default=False),
-                    n_rings=optional_param_int("feat_n_rings", default=3) or 3,
-                    all_channels=optional_param_bool("feat_all_channels", default=True),
-                    selected_channels=optional_param("feat_selected_channels", default="", allow_empty=True) or "",
-                    selected_channel_indices=optional_param(
-                        "feat_selected_channel_indices", default="", allow_empty=True
-                    )
-                    or "",
-                    normalize_channel=optional_param_bool("feat_normalize_channel", default=False),
-                    channel_prefix=optional_param_bool("feat_channel_prefix", default=True),
-                    all_timepoints=optional_param_bool("feat_all_timepoints", default=True),
-                    start_timepoint=optional_param_int("feat_start_tp", default=1) or 1,
-                    end_timepoint=optional_param_int("feat_end_tp", default=999999) or 999999,
-                    timepoint_step=optional_param_int("feat_tp_step", default=1) or 1,
-                    voxel_xy_um=optional_param_float("voxel_xy_um"),
-                    voxel_z_um=optional_param_float("voxel_z_um"),
-                    physical_units=optional_param_bool("feat_physical_units", default=False),
-                    use_gpu=gpu and optional_param_bool("feature_use_gpu", default=True),
-                    gpu_device=(parse_gpu_devices_param("feat_gpu_device") or [0])[0],
-                    gpu_devices=parse_gpu_devices_param("feat_gpu_device"),
-                    gpu_slots_per_device=optional_param_int("feat_gpu_slots", default=2) or 2,
-                    gpu_auto_tune=optional_param_bool("feat_gpu_auto_tune", default=True),
-                    gpu_batch_size=optional_param_int("feat_gpu_batch", default=4) or 4,
-                    clear_cache=optional_param_bool("feat_clear_cache", default=True),
-                    batch_size=optional_param_int("feat_chunk_size", default=4) or 4,
-                    io_workers=optional_param_int("feat_io_workers", default=4) or 4,
-                    compute_workers=optional_param_int("feat_compute_workers", default=8) or 8,
-                    chunk_size=optional_param_int("feat_chunk_size", default=4) or 4,
-                    prefetch=optional_param_int("feat_prefetch", default=16) or 16,
-                    memory_limit_gb=optional_param_int("feat_memory_limit", default=32) or 32,
-                    output_format=feat_output_format,
-                    csv_compression=optional_param("feat_csv_compression", default="none") or "none",
-                    split_by_timepoint=optional_param_bool("feat_split_tp", default=False),
-                    split_by_scene=optional_param_bool("feat_split_scene", default=False),
-                    include_metadata=optional_param_bool("feat_include_meta", default=True),
-                    skip_existing=feat_skip_existing,
-                    input_source=feat_input_source,
-                    add_timestamp=optional_param_bool("feat_output_add_timestamp", default=True),
-                )
+                request = params_to_feature_request(params, masks_dir, raw_dir, output_path, channels, use_gpu_flag=gpu)
 
                 result = run_features(request, progress_callback=_progress_callback if verbose else None)
                 if not result.success:
@@ -4382,6 +4263,12 @@ class BFS2CLI:
                 # the real track_output_dir so BaseRequest's absolute-path validation
                 # doesn't reject the placeholder.
                 track_defaults = TrackingRequest(output_dir=track_output_dir)
+                # z_scale is derived from voxel_z_um/voxel_xy_um when
+                # anisotropy_ratio is blank, and raises if sampling is undefined
+                # — never a silent isotropic (z_scale=1) fallback on 3D data.
+                from bfs2.config.voxel_sampling import resolve_track_z_scale
+
+                track_z_scale = resolve_track_z_scale(params)
                 request = TrackingRequest(
                     masks_dir=masks_dir,
                     output_dir=track_output_dir,
@@ -4404,16 +4291,14 @@ class BFS2CLI:
                     anisotropy_enabled=optional_param_bool(
                         "track_anisotropy", default=track_defaults.anisotropy_enabled
                     ),
-                    anisotropy_ratio=optional_param_float("anisotropy_ratio", default=track_defaults.anisotropy_ratio)
-                    or track_defaults.anisotropy_ratio,
+                    anisotropy_ratio=track_z_scale,
                     auto_anisotropy=True,
                     max_jump_factor=optional_param_float(
                         "track_max_jump_factor", default=track_defaults.max_jump_factor
                     )
                     or track_defaults.max_jump_factor,
                     max_z_step=optional_param_int("track_max_z_step", default=5),
-                    z_scale=optional_param_float("anisotropy_ratio", default=track_defaults.z_scale)
-                    or track_defaults.z_scale,
+                    z_scale=track_z_scale,
                     dist_weight_in_cost=optional_param_float(
                         "track_dist_weight_in_cost", default=track_defaults.dist_weight_in_cost
                     )
@@ -4427,29 +4312,10 @@ class BFS2CLI:
                     motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight)
                     or track_defaults.motion_weight,
                     allow_division=optional_param_bool("track_allow_division", default=track_defaults.allow_division),
-                    mitosis_cost_threshold=optional_param_float(
-                        "track_mitosis_cost_threshold", default=track_defaults.mitosis_cost_threshold
-                    )
-                    or track_defaults.mitosis_cost_threshold,
-                    daughter_max_distance_factor=optional_param_float(
-                        "track_daughter_max_distance_factor", default=track_defaults.daughter_max_distance_factor
-                    )
-                    or track_defaults.daughter_max_distance_factor,
-                    daughter_volume_ratio_max=optional_param_float(
-                        "track_daughter_volume_ratio_max", default=track_defaults.daughter_volume_ratio_max
-                    )
-                    or track_defaults.daughter_volume_ratio_max,
-                    mitosis_volume_percentile=optional_param_float(
-                        "track_mitosis_volume_percentile", default=track_defaults.mitosis_volume_percentile
-                    )
-                    or track_defaults.mitosis_volume_percentile,
-                    min_track_length_for_mitosis=optional_param_int(
-                        "track_min_track_length_for_mitosis", default=track_defaults.min_track_length_for_mitosis
-                    )
-                    or track_defaults.min_track_length_for_mitosis,
-                    mitosis_phenotype_validation=optional_param_bool(
-                        "track_mitosis_phenotype_validation", default=track_defaults.mitosis_phenotype_validation
-                    ),
+                    # Mitosis / continuation-merge / min-volume families — single
+                    # source of truth shared with the GUI, pipeline and REST API so
+                    # headless and GUI runs build identical requests (parity).
+                    **tracking_tuning_params_from_csv(params),
                     max_track_length=optional_param_int("track_max_length", default=track_defaults.max_track_length)
                     or track_defaults.max_track_length,
                     min_displacement=optional_param_float(

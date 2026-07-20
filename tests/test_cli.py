@@ -716,6 +716,7 @@ class TestCLIBatchLayout:
         )
 
         params = {
+            "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
             "track_max_gap_dist": "100",
@@ -756,6 +757,7 @@ class TestCLIBatchLayout:
         )
 
         params = {
+            "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
             "track_max_gap_dist": "100",
@@ -792,6 +794,7 @@ class TestCLIBatchLayout:
         )
 
         params = {
+            "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
             "track_max_gap_dist": "100",
@@ -830,6 +833,7 @@ class TestCLIBatchLayout:
         )
 
         params = {
+            "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
             "track_max_gap_dist": "100",
@@ -869,6 +873,7 @@ class TestCLIBatchLayout:
         )
 
         params = {
+            "anisotropy_ratio": "1.0",  # tracking requires a defined z-scale (no silent 1.0)
             "track_physical_units": "false",
             "track_search_radius": "auto",
             "track_max_gap_dist": "100",

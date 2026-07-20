@@ -12,6 +12,9 @@ from pathlib import Path
 
 import streamlit as st
 
+from bfs2.adapters import tracking_tuning_params_from_csv
+from bfs2.config.voxel_sampling import resolve_track_z_scale
+
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, set_state
 from ..state_manager import sm
@@ -1927,6 +1930,57 @@ def render_division_merge_tab(params: dict):
     else:
         st.caption("Division detection disabled. All new nuclei start independent tracks.")
 
+    st.markdown("#### Fragmentation cleanup (continuation merge)")
+    st.caption(
+        "Fold single-child, volume-conserving relabels (track fragmentation) back "
+        "into one track. Real ~0.5 half-divisions are left alone."
+    )
+    sm.checkbox(
+        "Merge continuation relabels",
+        "track_merge_continuations",
+        default=False,
+        help="Post-tracking pass that stitches single-child relabels caused by momentary IoU dropout.",
+    )
+    if sm.get("track_merge_continuations"):
+        ccol1, ccol2 = st.columns(2)
+        with ccol1:
+            sm.number_input(
+                "Continuation max gap (frames)",
+                "track_continuation_max_gap",
+                default=2,
+                min_value=1,
+                max_value=20,
+                help="Max frame gap between a parent's end and the child's start to treat it as a relabel.",
+            )
+            sm.number_input(
+                "Continuation max distance (µm)",
+                "track_continuation_max_dist_um",
+                default=15.0,
+                min_value=1.0,
+                max_value=100.0,
+                step=1.0,
+                help="Max parent→child centroid distance to merge.",
+            )
+        with ccol2:
+            sm.number_input(
+                "Volume ratio low",
+                "track_continuation_ratio_lo",
+                default=0.7,
+                min_value=0.1,
+                max_value=1.0,
+                step=0.05,
+                help="Min child/parent volume ratio to treat a single-child link as a relabel.",
+            )
+            sm.number_input(
+                "Volume ratio high",
+                "track_continuation_ratio_hi",
+                default=1.4,
+                min_value=1.0,
+                max_value=3.0,
+                step=0.05,
+                help="Max child/parent volume ratio to treat a single-child link as a relabel.",
+            )
+
 
 def render_postfilter_tab(params: dict):
     """Render post-filtering options tab."""
@@ -1951,6 +2005,20 @@ def render_postfilter_tab(params: dict):
             min_value=0,
             max_value=10000,
             help="Remove tracks longer than this (0 = no limit)",
+        )
+
+        sm.number_input(
+            "Min Nucleus Volume (µm³, 0=off)",
+            "track_min_volume_um3",
+            default=0.0,
+            min_value=0.0,
+            max_value=5000.0,
+            step=10.0,
+            help=(
+                "Drop nuclei below this volume at extraction. Lineage-safe noise filter: "
+                "removes small spurious masks (segmentation specks) without deleting full-size "
+                "short tracks the way a min-track-length filter does."
+            ),
         )
 
     with col2:
@@ -2489,6 +2557,7 @@ def run_tracking_action(params: dict):
                 search_radius_px = get_param(params, "track_search_radius", 50.0)
                 max_gap_dist_px = get_param(params, "track_max_gap_dist", 100.0)
 
+            _track_z_scale = resolve_track_z_scale(params)
             request = TrackingRequest(
                 masks_dir=project_root / masks_folder,  # Use selected masks folder
                 output_dir=track_output_dir,  # Use named tracking output folder
@@ -2504,14 +2573,16 @@ def run_tracking_action(params: dict):
                 # Physical calibration (for anisotropy-corrected statistics)
                 voxel_xy_um=get_param(params, "voxel_xy_um", None),
                 voxel_z_um=get_param(params, "voxel_z_um", None),
-                # Anisotropy (from load data metadata)
+                # Anisotropy (from load data metadata). z_scale is derived from
+                # voxel_z_um/voxel_xy_um when anisotropy_ratio is blank, and
+                # raises if sampling is undefined — never a silent isotropic 1.0.
                 anisotropy_enabled=get_param(params, "track_anisotropy", True),
-                anisotropy_ratio=float(get_param(params, "anisotropy_ratio", 1.0)),
+                anisotropy_ratio=_track_z_scale,
                 auto_anisotropy=True,  # Always use metadata value
                 # Plausibility gates (used by overlap matcher)
                 max_jump_factor=float(get_param(params, "track_max_jump_factor", 1.8)),
                 max_z_step=get_param(params, "track_max_z_step", None),
-                z_scale=float(get_param(params, "anisotropy_ratio", 1.0)),
+                z_scale=_track_z_scale,
                 dist_weight_in_cost=float(get_param(params, "track_dist_weight_in_cost", 0.03)),
                 min_overlap_fraction=float(get_param(params, "track_min_overlap_fraction", 0.05)),
                 # Cost weights
@@ -2519,6 +2590,9 @@ def run_tracking_action(params: dict):
                 motion_weight=get_param(params, "track_motion_weight", 0.0),
                 # Division handling
                 allow_division=get_param(params, "track_allow_division", True),
+                # Mitosis / continuation-merge / min-volume families — shared
+                # CSV mapper so GUI runs match headless `bfs batch` exactly.
+                **tracking_tuning_params_from_csv(params),
                 # Post-filtering
                 max_track_length=get_param(params, "track_max_length", 0),
                 min_displacement=get_param(params, "track_min_displacement", 0.0),
