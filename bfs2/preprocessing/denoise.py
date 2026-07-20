@@ -65,10 +65,39 @@ except ImportError:
 
 
 def _venv_python(venv_dir: Path) -> Path | None:
-    """Return the python executable for a venv directory, or None if missing."""
-    for candidate in (venv_dir / "Scripts" / "python.exe", venv_dir / "bin" / "python"):
+    """Return the python interpreter for an environment directory, or None.
+
+    Handles both venv layout (``Scripts/python.exe`` on Windows, ``bin/python``
+    on POSIX) and conda-env layout (``python.exe`` at the env root on Windows),
+    so a user can point at either kind of environment directory.
+    """
+    for candidate in (
+        venv_dir / "Scripts" / "python.exe",  # venv (Windows)
+        venv_dir / "python.exe",  # conda env (Windows)
+        venv_dir / "bin" / "python",  # venv/conda (POSIX)
+    ):
         if candidate.exists():
             return candidate
+    return None
+
+
+def _resolve_python_arg(value: str | None) -> str | None:
+    """Resolve a cp3_python value that may be an interpreter file OR an env dir.
+
+    Returns the interpreter path as a string, or None if ``value`` is empty or
+    neither a python file nor a directory containing one. Accepting a directory
+    lets users point ``cp3_python`` at a conda/venv env folder (e.g.
+    ``...\\.conda\\envs\\cp3_3.13``) instead of the exact ``python.exe``.
+    """
+    if not value:
+        return None
+    path = Path(value)
+    if path.is_file():
+        return str(path)
+    if path.is_dir():
+        exe = _venv_python(path)
+        if exe is not None:
+            return str(exe)
     return None
 
 
@@ -138,15 +167,16 @@ def resolve_cp3_python_from_params(
         (python_executable_path, resolved_env_name). Python path is None when
         no venv-style executable could be resolved.
     """
-    # Explicit python paths must point at an actual interpreter file, not a
-    # directory — accepting a directory would silently fall through and pick
-    # the wrong interpreter.
-    if cp3_python and Path(cp3_python).is_file():
-        return cp3_python, cp3_env_name
+    # An explicit cp3_python wins. Accept either an interpreter file or an
+    # environment directory (conda or venv) and resolve the interpreter inside
+    # it — pointing at the env folder is a common, reasonable user input.
+    resolved_arg = _resolve_python_arg(cp3_python)
+    if resolved_arg:
+        return resolved_arg, cp3_env_name
 
-    params_python = params.get("cp3_python") or ""
-    if params_python and Path(params_python).is_file():
-        return params_python, cp3_env_name
+    resolved_param = _resolve_python_arg(params.get("cp3_python"))
+    if resolved_param:
+        return resolved_param, cp3_env_name
 
     env_type = str(params.get("cp3_env_type", "venv")).lower()
     env_name = params.get("cp3_env_name") or cp3_env_name or ""
