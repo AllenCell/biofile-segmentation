@@ -55,7 +55,7 @@ dependencies:
       # Napari + PyQt6 — installed via pip because conda-forge's napari
       # feedstock pins pyqt<6.0 (napari-base 0.7.0 pyhc364b38_1 metadata),
       # making conda-side pyqt>=6.10 unsatisfiable.
-      - napari>=0.7.0
+      - napari>=0.7.1
       - PyQt6>=6.10
 
       # GPU acceleration
