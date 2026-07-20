@@ -49,8 +49,10 @@ nav:
           - Fixed-cell immunostain: workflows/training/fixed-cell-immunostain.md
           - Cell sorting plugin: workflows/training/seg-cell-sorting-plugin.md
           - 3D spheroid thickness pipeline: workflows/training/3d-spheroid-thickness-pipeline.md
+          - Pipeline tuning (grid search): workflows/training/tune-grid-search.md
   - User Guide:
       - Parameter Guide: BFS2_Parameter_Guide.md
+      - Pipeline Tuning (bfs tune): pipeline-tuning.md
       - Nellie Structure Tuning: nellie_structure_tuning.md
       - CLI Usage: cli.md
       - Fine-Tuning Cellpose Models: cellpose-finetuning.md

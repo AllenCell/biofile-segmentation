@@ -97,6 +97,13 @@ TRAINING_RECIPES = [
         "stage_class": "r-plugin",
         "rationale": "Full pipeline ending in spheroid wall-thickness metrics and OME-Zarr export to a VAST network share.",
     },
+    {
+        "slug": "tune-grid-search",
+        "title": "Pipeline tuning — grid-search any parameter with bfs tune grid",
+        "modality_label": "tuning · any stage",
+        "stage_class": "r-plugin",
+        "rationale": "Grid-search any processing parameter across a stage, score the outputs, rank, and write back the winning values.",
+    },
 ]
 
 
@@ -337,6 +344,18 @@ def git_changelog(file_path: Path, limit: int = 20) -> list[dict]:
 def stage_inner_html(recipe: dict) -> str:
     """Return the HTML that goes inside `.stage` for a recipe artboard."""
     cls = recipe["stage_class"]
+    if recipe["slug"] == "tune-grid-search":
+        # Cross-cutting tuning recipe: reuse the .r-plugin card styling but
+        # give it tuning-specific steps (the generic r-plugin copy talks about
+        # "channel layout", which doesn't apply to a parameter sweep).
+        return f"""<div class="r-plugin">
+  <h3>{recipe["title"].split(" — ")[0]}</h3>
+  <ol>
+    <li>Validate a base config<span>Run <code>bfs tune analyze</code> until the stage is headless-valid.</span></li>
+    <li>Grid-search the stage<span>Sweep any <code>seg_nuclei_*</code> param(s) over 2–4 values each.</span></li>
+    <li>Rank and write back<span>Score the outputs and save the winning params CSV.</span></li>
+  </ol>
+</div>"""
     if cls in ("r-confocal", "r-fixed"):
         # simple/typographic stage
         return f"""<div class="{cls}">
