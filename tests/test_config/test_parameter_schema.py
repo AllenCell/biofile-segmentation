@@ -111,7 +111,7 @@ class TestDenoiseParameters:
         assert params.denoise_compile_model is False
         assert params.denoise_stall_timeout_s == 1800.0
         assert params.denoise_max_runtime_s == 0.0  # 0 = disabled
-        assert params.denoise_multislot_3d is False
+        assert params.denoise_vram_per_slot_gb == 8.0
 
     @pytest.mark.unit
     def test_perf_custom_values(self):
@@ -511,6 +511,14 @@ class TestBFS2ConfigurationValidation:
         assert any("denoise_max_runtime_s" in msg for msg in messages)
 
     @pytest.mark.unit
+    def test_validate_denoise_vram_per_slot_non_positive(self):
+        """Validation fails for a non-positive denoise_vram_per_slot_gb."""
+        config = BFS2Configuration()
+        config.denoise.denoise_vram_per_slot_gb = 0
+        messages = config.validate()
+        assert any("denoise_vram_per_slot_gb" in msg for msg in messages)
+
+    @pytest.mark.unit
     def test_validate_denoise_perf_defaults_pass(self):
         """Default denoise perf values must not produce validation messages."""
         config = BFS2Configuration()
@@ -520,6 +528,7 @@ class TestBFS2ConfigurationValidation:
         assert not any("denoise_max_inflight" in msg for msg in messages)
         assert not any("denoise_stall_timeout_s" in msg for msg in messages)
         assert not any("denoise_max_runtime_s" in msg for msg in messages)
+        assert not any("denoise_vram_per_slot_gb" in msg for msg in messages)
 
     @pytest.mark.unit
     def test_validate_valid_config(self, tmp_path):

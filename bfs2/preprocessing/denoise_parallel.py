@@ -1145,21 +1145,30 @@ def denoise_cp3_parallel(
 
     n_gpus = len(gpu_devices) if gpu_devices else 1
 
-    # Extra GPU slots only help when a single model leaves the device under-
-    # utilized. For 3D eval on large lattice volumes the GPU is already
-    # compute-bound, so additional slots per device just serialize on the SM
-    # (heartbeats showed ~1 completion / slot-time, not 2) while doubling VRAM
-    # and multiplying host-RAM — each extra in-flight task pins a full volume.
-    # Cap to one slot for 3D unless the user explicitly opts in.
-    allow_multislot_3d = str(params.get("denoise_multislot_3d", "false")).lower() in ("true", "1", "yes")
-    if gpu_slots > 1 and eval_mode == "3d" and not allow_multislot_3d:
-        logger.info(
-            f"[Denoise] Capping gpu_slots {gpu_slots} -> 1 for 3D eval "
-            f"(compute-bound; extra slots add no throughput but multiply VRAM/RAM). "
-            f"Set denoise_multislot_3d=true to override."
+    # Honor the user's requested slots, but let the VRAM-aware autotuner drop
+    # them when the device can't actually hold that many concurrent models
+    # (the proper "over-scheduled" fallback). A second slot overlaps eval on
+    # one model with the inter-timepoint I/O of the other, which keeps the GPU
+    # busy instead of dropping to 0% between evals — so we do NOT cap multi-slot
+    # 3D unconditionally. The earlier stats/in-place memory fixes keep the host
+    # RAM of the extra in-flight volume bounded.
+    from bfs2.utils.gpu_scheduler import autotune_gpu_slots_per_device
+
+    if gpu_slots > 1:
+        vram_per_slot_gb = float(params.get("denoise_vram_per_slot_gb", 8.0) or 8.0)
+        tuned_slots = autotune_gpu_slots_per_device(
+            requested_slots=gpu_slots,
+            n_workers=threaded_workers,
+            device=gpu_devices[0] if gpu_devices else None,
+            vram_per_slot_gb=vram_per_slot_gb,
         )
-        gpu_slots = 1
-        common_kwargs["gpu_slots"] = 1
+        if tuned_slots != gpu_slots:
+            logger.info(
+                f"[Denoise] Autotuned gpu_slots {gpu_slots} -> {tuned_slots} "
+                f"(free VRAM / {vram_per_slot_gb:.0f} GB-per-slot, bounded by {threaded_workers} workers)"
+            )
+            gpu_slots = tuned_slots
+            common_kwargs["gpu_slots"] = gpu_slots
 
     # Scale gpu_slots down for small batches — no point loading 4 models per
     # GPU when there are only a handful of tasks to process.

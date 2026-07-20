@@ -11,8 +11,8 @@ from bfs2.preprocessing import denoise_parallel
 
 @pytest.mark.unit
 def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
-    """Test that denoise_cp3_parallel keeps gpu_slots for 3D inputs when batches are
-    large enough AND the user has explicitly opted into multi-slot 3D."""
+    """3D inputs keep the requested gpu_slots when the batch is large enough and
+    VRAM is not the constraint (the autotuner returns the requested count)."""
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     # Create enough timepoints so gpu_slots are preserved (>= gpu_slots * 2 per GPU)
@@ -28,13 +28,17 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
 
     monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
     monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    # Autotuner is VRAM-bound; force "plenty of VRAM" so slots are preserved.
+    monkeypatch.setattr(
+        "bfs2.utils.gpu_scheduler.autotune_gpu_slots_per_device",
+        lambda requested_slots, n_workers=None, device=None, vram_per_slot_gb=8.0: requested_slots,
+    )
 
     params = {
         "denoise_method": "constant",
         "denoise_channels": "0",
         "tp_range": "1-32",
         "denoise_eval_mode": "3d",
-        "denoise_multislot_3d": "true",  # opt in: 3D otherwise caps to 1 slot
         "gpu_workers": 16,
         "gpu_slots_per_device": 8,
         "const_ch0_raw_max": 200,
@@ -76,12 +80,16 @@ def test_denoise_cp3_parallel_preserves_gpu_slots_for_single_tp_multi_scene(tmp_
     monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
     monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
 
+    monkeypatch.setattr(
+        "bfs2.utils.gpu_scheduler.autotune_gpu_slots_per_device",
+        lambda requested_slots, n_workers=None, device=None, vram_per_slot_gb=8.0: requested_slots,
+    )
+
     params = {
         "denoise_method": "constant",
         "denoise_channels": "0,1",
         "tp_range": "1",
         "denoise_eval_mode": "3d",
-        "denoise_multislot_3d": "true",  # opt in: 3D otherwise caps to 1 slot
         "gpu_workers": 8,
         "gpu_slots_per_device": 4,
         "const_ch0_raw_max": 650,
@@ -939,9 +947,9 @@ def test_progressing_stream_survives_beyond_old_fixed_budget(tmp_path, monkeypat
 
 
 @pytest.mark.unit
-def test_denoise_cp3_parallel_caps_gpu_slots_for_3d_by_default(tmp_path, monkeypatch):
-    """3D eval is compute-bound, so multi-slot is capped to 1 by default even
-    when the batch is large enough to otherwise keep the user's slot count."""
+def test_denoise_cp3_parallel_autotune_reduces_oversubscribed_slots(tmp_path, monkeypatch):
+    """When the VRAM-aware autotuner says the device can't hold the requested
+    slots, gpu_slots is reduced to the tuned value (the over-scheduled fallback)."""
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     for t in range(1, 33):
@@ -956,6 +964,11 @@ def test_denoise_cp3_parallel_caps_gpu_slots_for_3d_by_default(tmp_path, monkeyp
 
     monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
     monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+    # Simulate a VRAM-constrained device: only 2 slots fit despite 8 requested.
+    monkeypatch.setattr(
+        "bfs2.utils.gpu_scheduler.autotune_gpu_slots_per_device",
+        lambda requested_slots, n_workers=None, device=None, vram_per_slot_gb=8.0: 2,
+    )
 
     params = {
         "denoise_method": "constant",
@@ -979,7 +992,7 @@ def test_denoise_cp3_parallel_caps_gpu_slots_for_3d_by_default(tmp_path, monkeyp
     )
 
     assert exit_code == 0
-    assert captured["gpu_slots"] == 1
+    assert captured["gpu_slots"] == 2
 
 
 @pytest.mark.unit

@@ -118,11 +118,12 @@ class DenoiseParameters:
     denoise_stall_timeout_s: float = 1800.0
     denoise_max_runtime_s: float = 0.0
 
-    # Allow more than one model slot per GPU during 3D eval. Off by default:
-    # 3D inference on large volumes is compute-bound, so extra slots add no
-    # throughput while multiplying VRAM and host-RAM. Enable only when 3D
-    # volumes are small enough to leave the GPU under-utilized.
-    denoise_multislot_3d: bool = False
+    # Estimated VRAM per concurrent model slot, used by the autotuner to drop
+    # gpu_slots_per_device when the device can't hold that many models at once.
+    # A second slot overlaps GPU eval of one model with the inter-timepoint I/O
+    # of the other (keeps the GPU from idling between evals), so slots are kept
+    # unless free VRAM actually can't support them.
+    denoise_vram_per_slot_gb: float = 8.0
 
     # Inference perf knobs (validate per-dataset before flipping defaults).
     # cudnn.benchmark=True pays a one-time ~50s autotune on Blackwell first
@@ -936,6 +937,11 @@ class BFS2Configuration:
             messages.append(
                 f"ERROR: denoise.denoise_max_runtime_s={self.denoise.denoise_max_runtime_s!r} is invalid. "
                 "Set it to a number >= 0 (0 = disabled; otherwise an absolute wall-clock ceiling in seconds)."
+            )
+        if isinstance(self.denoise.denoise_vram_per_slot_gb, bool) or self.denoise.denoise_vram_per_slot_gb <= 0:
+            messages.append(
+                f"ERROR: denoise.denoise_vram_per_slot_gb={self.denoise.denoise_vram_per_slot_gb!r} is invalid. "
+                "Set it to a number > 0 (estimated GB of VRAM per concurrent model slot)."
             )
 
         return messages
