@@ -458,6 +458,12 @@ DEFAULT_PARAMS = [
         "Stage": "preprocessing",
         "Description": "Virtual channel index for label-free cell (auto-set)",
     },
+    {
+        "Parameter": "lf_models_to_run",
+        "Value": "both",
+        "Stage": "preprocessing",
+        "Description": "Which label-free compartments to run: both, nuclei, or cell",
+    },
     # Label-free rescaling
     {
         "Parameter": "lf_rescale_mode",
