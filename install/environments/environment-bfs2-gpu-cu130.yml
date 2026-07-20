@@ -64,7 +64,7 @@ dependencies:
 
       # Triton kernel backend for torch.compile / TensorRT inductor on
       # Windows (torch pins triton Linux-only; PyPI ships no Windows triton).
-      - triton-windows==3.7.0.post26 ; platform_system == 'Windows'
+      - triton-windows==3.7.1.post27 ; platform_system == 'Windows'
 
       # Cellpose 4 (for segmentation, will use GPU automatically)
       - cellpose>=4.2.1.1
