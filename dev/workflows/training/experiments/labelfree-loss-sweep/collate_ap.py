@@ -38,8 +38,27 @@ def mean_depth_accuracy(model_dir: Path) -> float:
     return float(depth["y"].mean()) if len(depth) else float("nan")
 
 
-def rank_arms(out_root: Path, arms: list[tuple[str, str]]) -> pd.DataFrame:
-    """Build an AP@0.5-ranked table for ``arms`` = list of (arm_id, model_name)."""
+def mitotic_recall_at_0_5(model_dir: Path) -> float:
+    """Held-out MITOTIC recall@0.5 from a run's recall_vs_iou_by_class.csv, or NaN if absent.
+
+    This is the phenotype-subset metric (fraction of mitotic gold nuclei recovered at IoU>=0.5),
+    written only when a classifier predictions CSV tagged the eval objects. It is the metric the
+    mitotic-oversampling scan should rank on — global AP@0.5 barely moves for rare mitotics.
+    """
+    rc = model_dir / "recall_vs_iou_by_class.csv"
+    if not rc.exists():
+        return float("nan")
+    df = pd.read_csv(rc)
+    m = df[(df["gt_class"] == "mitotic") & (df["iou_threshold"] == 0.5)]
+    return float(m["recall"].iloc[0]) if len(m) else float("nan")
+
+
+def rank_arms(out_root: Path, arms: list[tuple[str, str]], rank_by: str = "AP@0.5") -> pd.DataFrame:
+    """Build a ranked table for ``arms`` = list of (arm_id, model_name).
+
+    ``rank_by`` selects the primary sort column: ``"AP@0.5"`` (default, global) or
+    ``"mitotic_recall@0.5"`` (the phenotype-subset metric, for the mitotic-oversampling scan).
+    """
     rows = []
     for arm_id, model_name in arms:
         model_dir = out_root / "training" / model_name
@@ -47,30 +66,49 @@ def rank_arms(out_root: Path, arms: list[tuple[str, str]]) -> pd.DataFrame:
             {
                 "arm": arm_id,
                 "AP@0.5": ap_at_0_5(model_dir),
+                "mitotic_recall@0.5": mitotic_recall_at_0_5(model_dir),
                 "depth_acc(mean)": mean_depth_accuracy(model_dir),
                 "model": model_name,
             }
         )
-    df = pd.DataFrame(rows, columns=["arm", "AP@0.5", "depth_acc(mean)", "model"])
-    if not df["AP@0.5"].notna().any():
+    df = pd.DataFrame(rows, columns=["arm", "AP@0.5", "mitotic_recall@0.5", "depth_acc(mean)", "model"])
+    if rank_by not in ("AP@0.5", "mitotic_recall@0.5"):
+        raise ValueError(f"rank_by must be 'AP@0.5' or 'mitotic_recall@0.5', got {rank_by!r}.")
+    if not df[rank_by].notna().any():
         raise ValueError(
-            "No arm has a valid AP@0.5 result — check that --seg-eval produced accuracy_vs_iou.csv "
-            "for each run (all arms are missing the 0.5 IoU row or the CSV)."
+            f"No arm has a valid {rank_by} result — check that --seg-eval produced the metric "
+            f"(mitotic_recall@0.5 needs a classifier predictions CSV; AP@0.5 needs accuracy_vs_iou.csv)."
         )
-    return df.sort_values(["AP@0.5", "depth_acc(mean)"], ascending=False).reset_index(drop=True)
+    tiebreak = "AP@0.5" if rank_by == "mitotic_recall@0.5" else "depth_acc(mean)"
+    return df.sort_values([rank_by, tiebreak], ascending=False).reset_index(drop=True)
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 4:
+    # Optional leading --rank-by=mitotic_recall|ap flag; default ranks on global AP@0.5.
+    rank_by = "AP@0.5"
+    rest = list(argv[1:])
+    if rest and rest[0].startswith("--rank-by="):
+        choice = rest.pop(0).split("=", 1)[1].lower()
+        if choice in ("mitotic", "mitotic_recall", "mitotic_recall@0.5"):
+            rank_by = "mitotic_recall@0.5"
+        elif choice in ("ap", "ap@0.5", "ap_at_0.5"):
+            rank_by = "AP@0.5"
+        else:
+            print(f"unknown --rank-by={choice!r}; use 'ap' or 'mitotic_recall'", file=sys.stderr)
+            return 2
+    if len(rest) < 3:
         print(__doc__)
         return 2
-    out_root, phase = Path(argv[1]), argv[2]
-    arms = [(a.split("=", 1)[0], a.split("=", 1)[1]) for a in argv[3:]]
-    ranked = rank_arms(out_root, arms)
-    print(f"\n===== {phase}: ranked by held-out AP@0.5 (tiebreak: depth accuracy) =====")
+    out_root, phase = Path(rest[0]), rest[1]
+    arms = [(a.split("=", 1)[0], a.split("=", 1)[1]) for a in rest[2:]]
+    ranked = rank_arms(out_root, arms, rank_by=rank_by)
+    print(f"\n===== {phase}: ranked by held-out {rank_by} =====")
     print(ranked.to_string(index=False))
     winner = ranked.iloc[0]
-    print(f"\nWINNER: {winner['arm']}  (AP@0.5={winner['AP@0.5']:.4f}, depth_acc={winner['depth_acc(mean)']:.3f})\n")
+    print(
+        f"\nWINNER: {winner['arm']}  (ranked by {rank_by}={winner[rank_by]:.4f}; "
+        f"AP@0.5={winner['AP@0.5']:.4f}, mitotic_recall@0.5={winner['mitotic_recall@0.5']:.4f})\n"
+    )
     print(winner["arm"])  # last line: machine-readable winner id
     return 0
 
