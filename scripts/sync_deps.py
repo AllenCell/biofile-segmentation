@@ -271,11 +271,13 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
 
     gpu_deps = deps_dict(opt.get(dep_group, []))
     feat_deps = deps_dict(opt.get("features", []))
+    compile_deps = deps_dict(opt.get("compile", []))
 
     torch_ver = gpu_deps.get("torch", ">=2.11")
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
     cupy_ver = gpu_deps.get("cupy-cuda13x", "==14.0.1")
     nvcomp_ver = gpu_deps.get("nvidia-nvcomp-cu13", ">=5.1")
+    triton_win_ver = compile_deps.get("triton-windows", "==3.7.0.post26")
 
     yaml_filename = f"environment-{env_name}.yml"
 
@@ -345,6 +347,10 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           # GPU acceleration
           - cupy-cuda13x{cupy_ver}
           - nvidia-nvcomp-cu13{nvcomp_ver}
+
+          # Triton kernel backend for torch.compile / TensorRT inductor on
+          # Windows (torch pins triton Linux-only; PyPI ships no Windows triton).
+          - triton-windows{triton_win_ver} ; platform_system == 'Windows'
 
           # Cellpose 4 (for segmentation, will use GPU automatically)
           - cellpose{core.get("cellpose", "")}

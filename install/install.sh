@@ -653,6 +653,97 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
     fi
 fi
 
+# -----------------------------------------------------------------------------
+# Free-threaded (cp314t) Linux pre-installs — mirror bfs2_installer.py
+# (_preinstall_opencv_py314, _preinstall_freethreaded). These run BEFORE the
+# main resolve so uv sees them as already satisfied and doesn't source-build.
+# Linux x86_64 cp314t only; every block is non-fatal (warn + continue) and an
+# empty/unpinned SHA means skip-with-warning. Windows-only deps (pywin32,
+# PyQt6, fastrlock, cupy-cuda13x, mahotas, triton-windows) are intentionally
+# NOT ported — Linux gets those from PyPI or ships a compiler.
+# -----------------------------------------------------------------------------
+
+# Shared helper: download a wheel, SHA256-verify it, and uv pip install it.
+# Returns non-zero on download/SHA/install failure; callers decide fatality.
+install_verified_wheel() {
+    local label="$1" url="$2" expected_sha="$3"
+    shift 3  # remaining args are extra `uv pip install` flags (e.g. --no-deps)
+    local fname tmp_wheel actual_sha
+    fname=$(basename "${url%%\?*}")
+    tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/${label}.XXXXXX.whl")
+    echo -e "${BLUE}  Downloading ${url}${NC}"
+    if ! curl -sSfL "$url" -o "$tmp_wheel"; then
+        rm -f "$tmp_wheel"
+        echo -e "${RED}  ${label} wheel download failed (url: $url)${NC}"
+        return 1
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then
+        actual_sha=$(sha256sum "$tmp_wheel" | awk '{print $1}')
+    else
+        actual_sha=$(shasum -a 256 "$tmp_wheel" | awk '{print $1}')
+    fi
+    if [ "$actual_sha" != "$expected_sha" ]; then
+        rm -f "$tmp_wheel"
+        echo -e "${RED}  ${label} SHA256 mismatch — refusing to install.${NC}"
+        echo -e "${RED}    Expected: $expected_sha${NC}"
+        echo -e "${RED}    Actual:   $actual_sha${NC}"
+        return 1
+    fi
+    echo -e "${GREEN}  SHA256 verified${NC}"
+    if ! uv pip install "$tmp_wheel" "$@"; then
+        rm -f "$tmp_wheel"
+        echo -e "${RED}  ${label} pip install failed${NC}"
+        return 1
+    fi
+    rm -f "$tmp_wheel"
+    return 0
+}
+
+# opencv-python-headless cp314t (Linux x86_64). The manylinux SHA is EMPTY in
+# OPENCV_CP314T_SHA256, so mirror the .exe by skipping with a warning until a
+# Linux wheel is published — do NOT download. Non-fatal regardless.
+if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+    opencv_plat="manylinux_2_39_x86_64"
+    opencv_sha=""  # OPENCV_CP314T_SHA256["manylinux_2_39_x86_64"] is empty in bfs2_installer.py
+    if [ -z "$opencv_sha" ]; then
+        echo -e "${YELLOW}  Skipping opencv-python-headless cp314t pre-install: no Linux wheel pinned for ${opencv_plat}. uv may attempt a source build.${NC}"
+    else
+        opencv_url="https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314/opencv_python_headless-4.13.0.92-cp314-cp314t-${opencv_plat}.whl"
+        echo -e "${BLUE}  Pre-installing opencv-python-headless 4.13.0.92 (cp314t wheel from fork)...${NC}"
+        if ! install_verified_wheel "opencv_cp314t" "$opencv_url" "$opencv_sha"; then
+            echo -e "${YELLOW}  WARNING: opencv-python-headless cp314t pre-install failed (non-fatal).${NC}"
+        fi
+    fi
+fi
+
+# Free-threaded set: zstandard, duckdb, numcodecs, centrosome (Linux x86_64
+# cp314t). Each carries its own auditwheel platform tag. Empty SHA => skip;
+# each package is non-fatal independently. Mirrors FREETHREADED_WHEELS.
+if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+    freethreaded_release="https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1"
+    # name|version|linux_tag|sha256  (one entry per package; tag matches the asset filename verbatim)
+    freethreaded_set=(
+        "zstandard|0.25.0|manylinux_2_34_x86_64.manylinux_2_39_x86_64|cca8d68ab1cfe1edd5fb7511e12f8a4ab9856a17cbadc8a163b4f0c2f3572c4c"
+        "duckdb|1.5.3|manylinux_2_39_x86_64|3a06b60231140f5f41ad0390d1195b95059d701b8b04c175db24e0b906eee6e1"
+        "numcodecs|0.16.5|manylinux_2_34_x86_64.manylinux_2_39_x86_64|226b4d1b4647d1e6543aaf886f88907bd241ce4656666aa91117f193a3a0b6b9"
+        "centrosome|1.3.3|manylinux_2_34_x86_64.manylinux_2_39_x86_64|17bc28a8d4d97c889167ba2cd5c31d79e9846259c8c4b8e2972b117488891bbc"
+    )
+    for ft_entry in "${freethreaded_set[@]}"; do
+        IFS='|' read -r ft_name ft_version ft_tag ft_sha <<< "$ft_entry"
+        if [ -z "$ft_sha" ]; then
+            echo -e "${YELLOW}  No prebuilt ${ft_name} cp314t wheel pinned for '${ft_tag}'; uv will source-build it (needs a C/C++ compiler).${NC}"
+            continue
+        fi
+        # PEP 427: dist name normalizes '-' to '_'; python tag is always cp314.
+        ft_dist="${ft_name//-/_}"
+        ft_url="${freethreaded_release}/${ft_dist}-${ft_version}-cp314-cp314t-${ft_tag}.whl"
+        echo -e "${BLUE}  Pre-installing ${ft_name} ${ft_version} prebuilt cp314t wheel (${ft_tag})...${NC}"
+        if ! install_verified_wheel "${ft_name}_cp314t" "$ft_url" "$ft_sha"; then
+            echo -e "${YELLOW}  WARNING: ${ft_name} cp314t wheel pre-install failed (non-fatal).${NC}"
+        fi
+    done
+fi
+
 if [ -n "$EXTRAS" ]; then
     echo -e "${BLUE}  Installing with extras: [${EXTRAS}]${NC}"
     uv pip install -e ".[$EXTRAS]"
@@ -662,6 +753,89 @@ else
 fi
 
 echo -e "${GREEN}  BFS2 installed successfully${NC}"
+
+# -----------------------------------------------------------------------------
+# TensorRT optimization stack (onnx + tensorrt + torch-tensorrt) — GPU-only,
+# post-resolve (torch must already be present). Mirrors _install_tensorrt_stack.
+# NON-FATAL: TensorRT degrades to plain PyTorch at runtime, so any failure here
+# warns and continues. Only the Linux x86_64 branches of the .exe are ported.
+#   - py3.13 (and any version with upstream wheels): resolve from PyPI +
+#     pypi.nvidia.com + the torch index (cu132/cu130).
+#   - py3.14 / 3.14t: onnx from PyPI, then the cp314/cp314t fork wheels for the
+#     tensorrt bindings and torch-tensorrt (each skip-with-warning on empty SHA).
+# -----------------------------------------------------------------------------
+if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" = "x86_64" ]; then
+    NVIDIA_PYPI_INDEX="https://pypi.nvidia.com"
+    if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+        # onnx HAS cp314/cp314t wheels on PyPI; bindings + torch-tensorrt do not.
+        echo -e "${BLUE}  Installing onnx (TensorRT stack) from PyPI...${NC}"
+        if ! uv pip install "onnx>=1.17"; then
+            echo -e "${YELLOW}  WARNING: onnx install failed (non-fatal).${NC}"
+        fi
+
+        if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+            trt_abi="cp314t"
+        else
+            trt_abi="cp314"
+        fi
+
+        # tensorrt bindings: cp314 from the standalone fork repo, cp314t from the
+        # BFS-repo release. Bare linux_x86_64 platform tag. Declares Requires-Dist:
+        # tensorrt-cu13-libs, so add the NVIDIA index.
+        if [ "$trt_abi" = "cp314t" ]; then
+            tensorrt_release="https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v10.16.1.11"
+            tensorrt_sha="92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8"
+        else
+            tensorrt_release="https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
+            tensorrt_sha="949b7d70bc3bcf606668d14299640c0a7ae133249994575b03c55f1ceefe4615"
+        fi
+        if [ -z "$tensorrt_sha" ]; then
+            echo -e "${YELLOW}  NOTE: no prebuilt tensorrt wheel for ${trt_abi}/linux_x86_64. TensorRT acceleration unavailable; segmentation falls back to plain PyTorch.${NC}"
+        else
+            tensorrt_url="${tensorrt_release}/tensorrt-10.16.1.11-cp314-${trt_abi}-linux_x86_64.whl"
+            echo -e "${BLUE}  Pre-installing tensorrt 10.16.1.11 (${trt_abi}/linux_x86_64)...${NC}"
+            if ! install_verified_wheel "tensorrt_${trt_abi}" "$tensorrt_url" "$tensorrt_sha" --extra-index-url "$NVIDIA_PYPI_INDEX"; then
+                echo -e "${YELLOW}  WARNING: tensorrt ${trt_abi} wheel install failed (non-fatal).${NC}"
+            fi
+        fi
+
+        # torch-tensorrt: BFS-repo release. COMPOUND linux platform tag verbatim.
+        # Installed --no-deps (torch + tensorrt already present).
+        torch_tensorrt_linux_tag="manylinux_2_38_x86_64.manylinux_2_39_x86_64"
+        if [ "$trt_abi" = "cp314t" ]; then
+            torch_tensorrt_sha="77e4ee4004fb1e6c51363684aa253d9a77c3bf9473ce992acb244db7c4935f0f"
+        else
+            torch_tensorrt_sha="dfd24d0514e0d9cda4235bddc5c8f4656ecf8cd3e16343147c74910b9f345732"
+        fi
+        if [ -z "$torch_tensorrt_sha" ]; then
+            echo -e "${YELLOW}  NOTE: no torch-tensorrt wheel for ${trt_abi}/${torch_tensorrt_linux_tag}. Label-free TensorRT backend unavailable.${NC}"
+        else
+            torch_tensorrt_url="https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v2.12.0/torch_tensorrt-2.12.0-cp314-${trt_abi}-${torch_tensorrt_linux_tag}.whl"
+            echo -e "${BLUE}  Pre-installing torch-tensorrt 2.12.0 (${trt_abi}/${torch_tensorrt_linux_tag})...${NC}"
+            if ! install_verified_wheel "torch_tensorrt_${trt_abi}" "$torch_tensorrt_url" "$torch_tensorrt_sha" --no-deps --extra-index-url "$NVIDIA_PYPI_INDEX"; then
+                echo -e "${YELLOW}  WARNING: torch-tensorrt ${trt_abi} wheel install failed (non-fatal).${NC}"
+            fi
+        fi
+    else
+        # py3.13 path: upstream wheels exist for everything. Pick the torch index
+        # to match the main install (cu132 default, cu130 fallback for driver < R580).
+        TRT_TORCH_INDEX="https://download.pytorch.org/whl/cu132"
+        if command -v nvidia-smi >/dev/null 2>&1; then
+            TRT_DRIVER_VER=$(nvidia-smi --query-gpu=driver_version --format=csv,noheader 2>/dev/null | head -n 1)
+            TRT_DRIVER_MAJOR=${TRT_DRIVER_VER%%.*}
+            if [ -n "$TRT_DRIVER_MAJOR" ] && [ "$TRT_DRIVER_MAJOR" -ge 570 ] 2>/dev/null && [ "$TRT_DRIVER_MAJOR" -lt 580 ] 2>/dev/null; then
+                TRT_TORCH_INDEX="https://download.pytorch.org/whl/cu130"
+            fi
+        fi
+        echo -e "${BLUE}  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)...${NC}"
+        if ! uv pip install "onnx>=1.17" "tensorrt>=10.16.1,<10.17" "torch-tensorrt>=2.12,<2.13" \
+            --extra-index-url "$NVIDIA_PYPI_INDEX" \
+            --extra-index-url "$TRT_TORCH_INDEX" \
+            --index-strategy unsafe-best-match; then
+            echo -e "${YELLOW}  WARNING: TensorRT stack install failed — continuing without it. Segmentation and label-free fall back to plain PyTorch (slower, still correct).${NC}"
+        fi
+    fi
+fi
 
 # -----------------------------------------------------------------------------
 # Step 7a: Copy models bundle (if provided)

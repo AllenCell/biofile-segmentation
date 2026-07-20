@@ -933,6 +933,301 @@ if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $archAMD64) 
     Write-Host "  Skipping aicspylibczi pre-install: venv Python is '$actualPyMinor' / arch '$actualPyArch' / bits '$actualPyBits'. Pip may attempt a source build." -ForegroundColor Yellow
 }
 
+# ---------------------------------------------------------------------------
+# Free-threaded (cp314t) Windows fork-wheel pre-installs.
+#
+# Mirrors bfs2_installer.py's _preinstall_* methods for the cp314t ABI on
+# win_amd64. Each is OPTIONAL/GPU/UI, so a failure WARNS and continues
+# (skip-with-warning) — unlike the bioio-czi hard deps above which throw.
+# All gate on the PROBED venv ABI ($actualPyMinor) + $archAMD64, matching
+# the .exe which gates on the venv interpreter, not the requested version.
+# Must run BEFORE the main editable install so uv sees them satisfied and
+# does not attempt a source build. ORDERING: fastrlock before cupy (cupy's
+# Requires-Dist: fastrlock>=0.5 is resolved during the cupy install).
+# ---------------------------------------------------------------------------
+
+# fastrlock (cupy 14.0.1+py314.fork Requires-Dist: fastrlock>=0.5). GPU-only,
+# cp314t-only on Windows; Linux's cupy 14.1.0 dropped the dep. SHA from
+# FASTRLOCK_CP314T_SHA256["win_amd64"] in bfs2_installer.py. MUST precede cupy.
+if ($InstallGpu -and ($actualPyMinor -eq "3.14t") -and $archAMD64) {
+    $fastrlockSha = "c89b8c5bf2fd371fd47a50390a0bed921bffdb063f8d84954065033c551e6e25"
+    $fastrlockWheelName = "fastrlock-0.8.3-cp314-cp314t-win_amd64.whl"
+    $fastrlockWheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$fastrlockWheelName"
+    Write-Host "  Pre-installing fastrlock 0.8.3 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
+    $tmpWheel = Join-Path $env:TEMP $fastrlockWheelName
+    try {
+        Invoke-WebRequest -Uri $fastrlockWheel -OutFile $tmpWheel -UseBasicParsing
+    } catch {
+        Write-Host "  ERROR: fastrlock cp314t wheel download failed: $_" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "fastrlock cp314t download failed (url: $fastrlockWheel)"
+    }
+    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+    if ($actualSha -ne $fastrlockSha) {
+        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        Write-Host "  ERROR: fastrlock cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+        Write-Host "    Expected: $fastrlockSha" -ForegroundColor Red
+        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "fastrlock cp314t SHA256 mismatch"
+    }
+    Write-Host "  SHA256 verified" -ForegroundColor Green
+    & uv pip install $tmpWheel 2>&1 | Write-Host
+    $installRC = $LASTEXITCODE
+    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+    if ($installRC -ne 0) {
+        Write-Host "  ERROR: fastrlock cp314t pre-install failed" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "fastrlock cp314t pre-install failed"
+    }
+}
+
+# cupy-cuda13x (GPU [gpu] extra). cp314t-only on Windows; Linux gets cupy
+# 14.1.0 cp314t from PyPI. Install AFTER fastrlock. SHA from
+# CUPY_CP314T_SHA256["win_amd64"] in bfs2_installer.py.
+if ($InstallGpu -and ($actualPyMinor -eq "3.14t") -and $archAMD64) {
+    $cupySha = "59e8e85f3edc0df544d73e268d1914a16164360c2144a7802fd4fd9e750f3e06"
+    $cupyWheelName = "cupy_cuda13x-14.0.1+py314.fork-cp314-cp314t-win_amd64.whl"
+    $cupyWheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$cupyWheelName"
+    Write-Host "  Pre-installing cupy-cuda13x 14.0.1+py314.fork from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
+    $tmpWheel = Join-Path $env:TEMP $cupyWheelName
+    try {
+        Invoke-WebRequest -Uri $cupyWheel -OutFile $tmpWheel -UseBasicParsing
+    } catch {
+        Write-Host "  ERROR: cupy-cuda13x cp314t wheel download failed: $_" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "cupy-cuda13x cp314t download failed (url: $cupyWheel)"
+    }
+    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+    if ($actualSha -ne $cupySha) {
+        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        Write-Host "  ERROR: cupy-cuda13x cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+        Write-Host "    Expected: $cupySha" -ForegroundColor Red
+        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "cupy-cuda13x cp314t SHA256 mismatch"
+    }
+    Write-Host "  SHA256 verified" -ForegroundColor Green
+    & uv pip install $tmpWheel 2>&1 | Write-Host
+    $installRC = $LASTEXITCODE
+    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+    if ($installRC -ne 0) {
+        Write-Host "  ERROR: cupy-cuda13x cp314t pre-install failed" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "cupy-cuda13x cp314t pre-install failed"
+    }
+}
+
+# opencv-python-headless: ships only an abi3 wheel which uv rejects on cp314t.
+# cp314t-only. SHA from OPENCV_CP314T_SHA256["win_amd64"] in bfs2_installer.py.
+if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
+    $opencvSha = "610ae02e696ce0aa614c64b97a04e2624f2d9bac495a3ca21a84b059333747c3"
+    $opencvWheelName = "opencv_python_headless-4.13.0.92-cp314-cp314t-win_amd64.whl"
+    $opencvWheel = "https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314/$opencvWheelName"
+    Write-Host "  Pre-installing opencv-python-headless 4.13.0.92 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
+    $tmpWheel = Join-Path $env:TEMP $opencvWheelName
+    try {
+        Invoke-WebRequest -Uri $opencvWheel -OutFile $tmpWheel -UseBasicParsing
+    } catch {
+        Write-Host "  ERROR: opencv-python-headless cp314t wheel download failed: $_" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "opencv-python-headless cp314t download failed (url: $opencvWheel)"
+    }
+    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+    if ($actualSha -ne $opencvSha) {
+        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        Write-Host "  ERROR: opencv-python-headless cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+        Write-Host "    Expected: $opencvSha" -ForegroundColor Red
+        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "opencv-python-headless cp314t SHA256 mismatch"
+    }
+    Write-Host "  SHA256 verified" -ForegroundColor Green
+    & uv pip install $tmpWheel 2>&1 | Write-Host
+    $installRC = $LASTEXITCODE
+    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+    if ($installRC -ne 0) {
+        Write-Host "  ERROR: opencv-python-headless cp314t pre-install failed" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "opencv-python-headless cp314t pre-install failed"
+    }
+}
+
+# pywin32 (napari transitive on Windows). cp314t-only, Windows-only.
+# Piggybacks on the cupy fork release. SHA from PYWIN32_CP314T_SHA256["win_amd64"].
+if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
+    $pywin32Sha = "48e98eb349eaefc62baeb95bd346a77948464c61ae0b6a71b7be2bad5892625f"
+    $pywin32WheelName = "pywin32-311-cp314-cp314t-win_amd64.whl"
+    $pywin32Wheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$pywin32WheelName"
+    Write-Host "  Pre-installing pywin32 311 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
+    $tmpWheel = Join-Path $env:TEMP $pywin32WheelName
+    try {
+        Invoke-WebRequest -Uri $pywin32Wheel -OutFile $tmpWheel -UseBasicParsing
+    } catch {
+        Write-Host "  ERROR: pywin32 cp314t wheel download failed: $_" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "pywin32 cp314t download failed (url: $pywin32Wheel)"
+    }
+    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+    if ($actualSha -ne $pywin32Sha) {
+        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        Write-Host "  ERROR: pywin32 cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+        Write-Host "    Expected: $pywin32Sha" -ForegroundColor Red
+        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "pywin32 cp314t SHA256 mismatch"
+    }
+    Write-Host "  SHA256 verified" -ForegroundColor Green
+    & uv pip install $tmpWheel 2>&1 | Write-Host
+    $installRC = $LASTEXITCODE
+    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+    if ($installRC -ne 0) {
+        Write-Host "  ERROR: pywin32 cp314t pre-install failed" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "pywin32 cp314t pre-install failed"
+    }
+}
+
+# PyQt6 (napari GUI dep): ships only an abi3 wheel; uv rejects abi3 on cp314t.
+# cp314t-only, Windows-only (fork release carries only the Windows wheel).
+# Piggybacks on the cupy fork release. SHA from PYQT6_CP314T_SHA256["win_amd64"].
+if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
+    $pyqt6Sha = "5b18c37d238b070ce3548393354c3f526a28dde3d7c595a10527334cd8b61f9a"
+    $pyqt6WheelName = "pyqt6-6.11.0-cp314-cp314t-win_amd64.whl"
+    $pyqt6Wheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$pyqt6WheelName"
+    Write-Host "  Pre-installing PyQt6 6.11.0 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
+    $tmpWheel = Join-Path $env:TEMP $pyqt6WheelName
+    try {
+        Invoke-WebRequest -Uri $pyqt6Wheel -OutFile $tmpWheel -UseBasicParsing
+    } catch {
+        Write-Host "  ERROR: PyQt6 cp314t wheel download failed: $_" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "PyQt6 cp314t download failed (url: $pyqt6Wheel)"
+    }
+    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+    if ($actualSha -ne $pyqt6Sha) {
+        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        Write-Host "  ERROR: PyQt6 cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
+        Write-Host "    Expected: $pyqt6Sha" -ForegroundColor Red
+        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "PyQt6 cp314t SHA256 mismatch"
+    }
+    Write-Host "  SHA256 verified" -ForegroundColor Green
+    & uv pip install $tmpWheel 2>&1 | Write-Host
+    $installRC = $LASTEXITCODE
+    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+    if ($installRC -ne 0) {
+        Write-Host "  ERROR: PyQt6 cp314t pre-install failed" -ForegroundColor Red
+        $ErrorActionPreference = $oldErrorAction
+        throw "PyQt6 cp314t pre-install failed"
+    }
+}
+
+# mahotas (cp_measure transitive): PyPI ships win_amd64 only through cp312, so
+# cp313/cp314/cp314t source-build (needs MSVC). Pre-install a prebuilt wheel.
+# BFS-repo release (sync rewrites derekthirstrup/BFS -> AllenCell). An empty SHA
+# => skip-with-warning (uv source-builds where MSVC exists); non-fatal throughout.
+# SHAs from MAHOTAS_SHA256 in bfs2_installer.py.
+if ($archAMD64) {
+    $mahotasAbi = ""
+    $mahotasSha = ""
+    if ($actualPyMinor -eq "3.13") {
+        $mahotasAbi = "cp313"
+        $mahotasSha = "dabc71f56b618f2c5e7e8cbfa4c3a170d321a87e54cc3eb464ec1d9029576066"
+    } elseif ($actualPyMinor -eq "3.14") {
+        $mahotasAbi = "cp314"
+        $mahotasSha = "b20b0e634dd39b8f1125546e1044f64694dac5241c5a443fa30724a3f27355be"
+    } elseif ($actualPyMinor -eq "3.14t") {
+        $mahotasAbi = "cp314t"
+        $mahotasSha = "d0f5747eea68fbcf5029afe0d5eefff90950a6f85e1c114cecfbc9f7ba10906d"
+    }
+    if ($mahotasAbi -ne "") {
+        if ([string]::IsNullOrWhiteSpace($mahotasSha)) {
+            Write-Host "  No prebuilt mahotas $mahotasAbi wheel pinned for win_amd64; uv will source-build mahotas (needs Microsoft C++ Build Tools)." -ForegroundColor Yellow
+        } else {
+            # Wheel filename uses the interpreter tag then the ABI tag; the
+            # interpreter tag is cp314 for the cp314t free-threaded ABI.
+            $mahotasPyTag = if ($mahotasAbi -eq "cp314t") { "cp314" } else { $mahotasAbi }
+            $mahotasWheelName = "mahotas-1.4.18-${mahotasPyTag}-${mahotasAbi}-win_amd64.whl"
+            $mahotasWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/mahotas-wheels-v1.4.18/$mahotasWheelName"
+            Write-Host "  Pre-installing mahotas 1.4.18 prebuilt wheel ($mahotasAbi for win_amd64)..." -ForegroundColor Cyan
+            $tmpWheel = Join-Path $env:TEMP $mahotasWheelName
+            $mahotasDownloaded = $true
+            try {
+                Invoke-WebRequest -Uri $mahotasWheel -OutFile $tmpWheel -UseBasicParsing
+            } catch {
+                Write-Host "  Warning: mahotas $mahotasAbi download failed (non-fatal; uv will source-build if MSVC Build Tools exist): $_" -ForegroundColor Yellow
+                $mahotasDownloaded = $false
+            }
+            if ($mahotasDownloaded) {
+                $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+                if ($actualSha -ne $mahotasSha) {
+                    Write-Host "  Warning: mahotas $mahotasAbi SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
+                    Write-Host "    Expected: $mahotasSha" -ForegroundColor Yellow
+                    Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
+                } else {
+                    & uv pip install $tmpWheel 2>&1 | Write-Host
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "  Warning: mahotas $mahotasAbi install failed (non-fatal)." -ForegroundColor Yellow
+                    }
+                }
+                Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+            }
+        }
+    }
+}
+
+# Free-threaded (cp314t) set: zstandard / duckdb / numcodecs / centrosome have
+# no cp314t wheel on PyPI; pre-install prebuilt ones so 3.14t doesn't need a
+# compiler. cp314t-only. BFS-repo release (sync -> AllenCell). Each empty SHA =>
+# skip-with-warning; each package non-fatal independently. SHAs (win_amd64) from
+# FREETHREADED_WHEELS in bfs2_installer.py.
+if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
+    $freethreadedWheels = @(
+        @{ Name = "zstandard"; Version = "0.25.0"; Sha = "af9ee366c9a7f89a6094e795cf4af64298cb19ebf79837c7d7f56e378102353f" },
+        @{ Name = "duckdb"; Version = "1.5.3"; Sha = "610e3bc0c14114c56c113cdffe14361e5406587ae68d3d6feb05cc4b0e4204cb" },
+        @{ Name = "numcodecs"; Version = "0.16.5"; Sha = "5dd9a57e79081f825f755747379084cc480ba811f409e01dd74bf4699e871ddb" },
+        @{ Name = "centrosome"; Version = "1.3.3"; Sha = "a773664807ae0b01780f944f9716c945c1e8d060c932c66780b59a629d32acf1" }
+    )
+    foreach ($ft in $freethreadedWheels) {
+        $ftName = $ft.Name
+        $ftVer = $ft.Version
+        $ftSha = $ft.Sha
+        if ([string]::IsNullOrWhiteSpace($ftSha)) {
+            Write-Host "  No prebuilt $ftName cp314t wheel pinned for win_amd64; uv will source-build $ftName (needs a C/C++ compiler)." -ForegroundColor Yellow
+            continue
+        }
+        # PEP 427: dist name normalizes '-' to '_'. Interpreter tag is cp314 for cp314t.
+        $ftDist = $ftName.Replace("-", "_")
+        $ftWheelName = "$ftDist-$ftVer-cp314-cp314t-win_amd64.whl"
+        $ftWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1/$ftWheelName"
+        Write-Host "  Pre-installing $ftName $ftVer prebuilt cp314t wheel (win_amd64)..." -ForegroundColor Cyan
+        $tmpWheel = Join-Path $env:TEMP $ftWheelName
+        $ftDownloaded = $true
+        try {
+            Invoke-WebRequest -Uri $ftWheel -OutFile $tmpWheel -UseBasicParsing
+        } catch {
+            Write-Host "  Warning: $ftName cp314t download failed (non-fatal): $_" -ForegroundColor Yellow
+            $ftDownloaded = $false
+        }
+        if ($ftDownloaded) {
+            $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+            if ($actualSha -ne $ftSha) {
+                Write-Host "  Warning: $ftName cp314t SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
+                Write-Host "    Expected: $ftSha" -ForegroundColor Yellow
+                Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
+            } else {
+                & uv pip install $tmpWheel 2>&1 | Write-Host
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "  Warning: $ftName cp314t install failed (non-fatal)." -ForegroundColor Yellow
+                }
+            }
+            Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 if ($extras.Count -gt 0) {
     $extrasStr = $extras -join ","
     Write-Host "  Installing with extras: [$extrasStr]" -ForegroundColor Cyan
@@ -940,6 +1235,173 @@ if ($extras.Count -gt 0) {
 } else {
     Write-Host "  Installing base package" -ForegroundColor Cyan
     & uv pip install -e "." 2>&1 | Write-Host
+}
+
+# triton-windows: torch.compile / TensorRT inductor kernel backend on Windows.
+# torch pins `triton` only on Linux and PyPI ships no Windows triton, so without
+# this a Windows GPU env can't generate kernels (lowering fails with "object()
+# takes no arguments"). Kept out of the [gpu] extra because triton-windows has no
+# cp314t wheel, which would break the 3.14t resolve (see pyproject [compile]).
+# Non-fatal throughout: torch.compile/TRT degrade to eager. 3.13/3.14 resolve from
+# PyPI; 3.14t installs the source-built cp314t wheel from the freethreaded release
+# (github.com/AllenCell/biofile-segmentation -> AllenCell on sync), matching the .exe route.
+if ($InstallGpu) {
+    # Gate on the PROBED venv ABI ($actualPyMinor), not the requested
+    # $PythonVersion: venv creation may fall back (e.g. 3.14t -> 3.13/3.14), and a
+    # compatible fallback env still needs triton-windows.
+    if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
+        # No cp314t triton-windows on PyPI; pull the source-built wheel from the
+        # freethreaded release and SHA-verify it. Keep the SHA in sync with
+        # TRITON_CP314T_SHA256 in bfs2_installer.py.
+        $tritonSha = "c779eddf19081e80d1b3a1e15416506ec9afb50a1080e4ab9082fd519defaaac"
+        $tritonWheelName = "triton_windows-3.7.0.post26-cp314-cp314t-win_amd64.whl"
+        $tritonWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1/$tritonWheelName"
+        Write-Host "  Pre-installing triton-windows 3.7.0.post26 cp314t (source-built free-threaded wheel)..." -ForegroundColor Cyan
+        $tmpWheel = Join-Path $env:TEMP $tritonWheelName
+        $tritonDownloaded = $true
+        try {
+            Invoke-WebRequest -Uri $tritonWheel -OutFile $tmpWheel -UseBasicParsing
+        } catch {
+            Write-Host "  Warning: triton-windows cp314t download failed (non-fatal; torch.compile falls back to eager): $_" -ForegroundColor Yellow
+            $tritonDownloaded = $false
+        }
+        if ($tritonDownloaded) {
+            $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+            if ($actualSha -ne $tritonSha) {
+                Write-Host "  Warning: triton-windows cp314t SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
+                Write-Host "    Expected: $tritonSha" -ForegroundColor Yellow
+                Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
+            } else {
+                & uv pip install $tmpWheel 2>&1 | Write-Host
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "  Warning: triton-windows cp314t install failed (non-fatal)." -ForegroundColor Yellow
+                }
+            }
+            Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        }
+    } elseif (($actualPyMinor -in @("3.13", "3.14")) -and $archAMD64) {
+        Write-Host "  Installing triton-windows (torch.compile / TensorRT kernel backend)..." -ForegroundColor Cyan
+        & uv pip install "triton-windows==3.7.0.post26" 2>&1 | Write-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  Warning: triton-windows install failed (non-fatal; torch.compile falls back to eager)." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "  Skipping triton-windows: venv Python is '$actualPyMinor' / arch '$actualPyArch' / bits '$actualPyBits' (no matching wheel)." -ForegroundColor Yellow
+    }
+}
+
+# ---------------------------------------------------------------------------
+# TensorRT optimization stack (onnx + tensorrt + torch-tensorrt). GPU-only,
+# post-resolve (torch already present). Mirrors _install_tensorrt_stack:
+#   - 3.13 (upstream wheels exist): resolve onnx>=1.17, tensorrt>=10.16.1,<10.17,
+#     torch-tensorrt>=2.12,<2.13 from PyPI + pypi.nvidia.com + the torch index.
+#   - 3.14 / 3.14t: onnx from PyPI, then fork wheels for the tensorrt bindings
+#     (_preinstall_tensorrt_py314) and torch-tensorrt (_preinstall_torchtensorrt_py314).
+# NON-FATAL throughout: TRT degrades to plain PyTorch at runtime, so a hiccup
+# never aborts the install. SHAs from TENSORRT_*/TORCH_TENSORRT_* in bfs2_installer.py.
+# ---------------------------------------------------------------------------
+if ($InstallGpu -and $archAMD64) {
+    if ($actualPyMinor -in @("3.14", "3.14t")) {
+        # onnx HAS cp314/cp314t wheels on PyPI; bindings + torch-tensorrt do not.
+        Write-Host "  Installing onnx (TensorRT stack) from PyPI..." -ForegroundColor Cyan
+        & uv pip install "onnx>=1.17" 2>&1 | Write-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  Warning: onnx install failed (non-fatal)." -ForegroundColor Yellow
+        }
+
+        # tensorrt bindings (cp314 GIL from derekthirstrup/tensorrt; cp314t from the
+        # BFS-repo release). Declares Requires-Dist: tensorrt-cu13-libs==10.16.1.11,
+        # so add the NVIDIA index. Bare win_amd64 platform tag.
+        if ($actualPyMinor -eq "3.14t") {
+            $trtAbi = "cp314t"
+            $trtSha = "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb"
+            $trtRelease = "https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v10.16.1.11"
+        } else {
+            $trtAbi = "cp314"
+            $trtSha = "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d"
+            $trtRelease = "https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
+        }
+        if ([string]::IsNullOrWhiteSpace($trtSha)) {
+            Write-Host "  NOTE: no prebuilt tensorrt wheel for $trtAbi/win_amd64. TensorRT acceleration unavailable on Python $actualPyMinor (falls back to plain PyTorch)." -ForegroundColor Yellow
+        } else {
+            $trtWheelName = "tensorrt-10.16.1.11-cp314-${trtAbi}-win_amd64.whl"
+            $trtWheel = "$trtRelease/$trtWheelName"
+            Write-Host "  Pre-installing tensorrt 10.16.1.11 ($trtAbi/win_amd64)..." -ForegroundColor Cyan
+            $tmpWheel = Join-Path $env:TEMP $trtWheelName
+            $trtDownloaded = $true
+            try {
+                Invoke-WebRequest -Uri $trtWheel -OutFile $tmpWheel -UseBasicParsing
+            } catch {
+                Write-Host "  Warning: tensorrt $trtAbi download failed (non-fatal): $_" -ForegroundColor Yellow
+                $trtDownloaded = $false
+            }
+            if ($trtDownloaded) {
+                $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+                if ($actualSha -ne $trtSha) {
+                    Write-Host "  Warning: tensorrt $trtAbi SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
+                    Write-Host "    Expected: $trtSha" -ForegroundColor Yellow
+                    Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
+                } else {
+                    & uv pip install $tmpWheel --extra-index-url "https://pypi.nvidia.com" 2>&1 | Write-Host
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "  Warning: tensorrt $trtAbi install failed (non-fatal)." -ForegroundColor Yellow
+                    }
+                }
+                Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+            }
+        }
+
+        # torch-tensorrt (BFS-repo release for both ABIs). --no-deps: torch + tensorrt
+        # already present. Interpreter tag is always cp314; only the ABI tag differs.
+        if ($actualPyMinor -eq "3.14t") {
+            $ttAbi = "cp314t"
+            $ttSha = "91ded23518f9e0e0135995fe7b65671a120f007702d1d8ba9b373f3a2935cb4a"
+        } else {
+            $ttAbi = "cp314"
+            $ttSha = "32692f14ed24ceb62968c52604f81db3065a713b0d9874841e44a1b282a00198"
+        }
+        if ([string]::IsNullOrWhiteSpace($ttSha)) {
+            Write-Host "  NOTE: no torch-tensorrt wheel for $ttAbi/win_amd64. The label-free TensorRT backend is unavailable on Python $actualPyMinor." -ForegroundColor Yellow
+        } else {
+            $ttWheelName = "torch_tensorrt-2.12.0-cp314-${ttAbi}-win_amd64.whl"
+            $ttWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v2.12.0/$ttWheelName"
+            Write-Host "  Pre-installing torch-tensorrt 2.12.0 ($ttAbi/win_amd64)..." -ForegroundColor Cyan
+            $tmpWheel = Join-Path $env:TEMP $ttWheelName
+            $ttDownloaded = $true
+            try {
+                Invoke-WebRequest -Uri $ttWheel -OutFile $tmpWheel -UseBasicParsing
+            } catch {
+                Write-Host "  Warning: torch-tensorrt $ttAbi download failed (non-fatal): $_" -ForegroundColor Yellow
+                $ttDownloaded = $false
+            }
+            if ($ttDownloaded) {
+                $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+                if ($actualSha -ne $ttSha) {
+                    Write-Host "  Warning: torch-tensorrt $ttAbi SHA256 mismatch — skipping (non-fatal)." -ForegroundColor Yellow
+                    Write-Host "    Expected: $ttSha" -ForegroundColor Yellow
+                    Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
+                } else {
+                    & uv pip install $tmpWheel --no-deps --extra-index-url "https://pypi.nvidia.com" 2>&1 | Write-Host
+                    if ($LASTEXITCODE -ne 0) {
+                        Write-Host "  Warning: torch-tensorrt $ttAbi install failed (non-fatal)." -ForegroundColor Yellow
+                    }
+                }
+                Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+            }
+        }
+    } else {
+        # py3.13 (and any version with upstream wheels): resolve the whole stack
+        # from PyPI + the NVIDIA index + the torch index. Default to cu132 (the
+        # repo default; matches _select_torch_index's fallback).
+        Write-Host "  Installing TensorRT stack (onnx, tensorrt, torch-tensorrt)..." -ForegroundColor Cyan
+        & uv pip install "onnx>=1.17" "tensorrt>=10.16.1,<10.17" "torch-tensorrt>=2.12,<2.13" `
+            --extra-index-url "https://pypi.nvidia.com" `
+            --extra-index-url "https://download.pytorch.org/whl/cu132" `
+            --index-strategy unsafe-best-match 2>&1 | Write-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "  Warning: TensorRT stack install failed — continuing without it. Segmentation and label-free will fall back to plain PyTorch (slower, still correct)." -ForegroundColor Yellow
+        }
+    }
 }
 
 $ErrorActionPreference = $oldErrorAction

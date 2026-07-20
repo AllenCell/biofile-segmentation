@@ -31,6 +31,7 @@ coverage:
     - "bfs2/features/gpu_features.py"
     - "bfs2/utils/gpu_scheduler.py"
     - "bfs2/segmentation/megaseg_prediction.py"  # torch/GPU DynUNet inference; needs GPU + checkpoint
+    - "bfs2/segmentation/trt_compile.py"  # imports torch/tensorrt at module load; CI excludes torch (CPU-only, disk)
     - "bfs2/utils/qt_dock.py"  # Lazy-loads qtpy; only exercised under napari
     - "bfs2/postprocessing/nvcomp_codec.py"
     - "bfs2/io/remote_file_utils.py"

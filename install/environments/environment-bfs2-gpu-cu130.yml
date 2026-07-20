@@ -62,6 +62,10 @@ dependencies:
       - cupy-cuda13x>=14.0.1,<15
       - nvidia-nvcomp-cu13>=5.1
 
+      # Triton kernel backend for torch.compile / TensorRT inductor on
+      # Windows (torch pins triton Linux-only; PyPI ships no Windows triton).
+      - triton-windows==3.7.0.post26 ; platform_system == 'Windows'
+
       # Cellpose 4 (for segmentation, will use GPU automatically)
       - cellpose>=4.2.1.1
 
