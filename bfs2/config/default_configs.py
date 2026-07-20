@@ -1,6 +1,7 @@
 """
 Pre-configured parameter sets for common use cases.
 """
+
 from .parameter_schema import BFS2Configuration
 
 
@@ -26,6 +27,48 @@ def get_config_40x_widefield_h2b() -> BFS2Configuration:
     # Tracking
     config.tracking.z_scale = 3.125  # 0.5/0.16
     config.tracking.max_z_step = 6.0
+    config.tracking.global_window = 6
+
+    return config
+
+
+def get_config_lattice_isotropic_h2b() -> BFS2Configuration:
+    """Lattice light-sheet H2B config with isotropic voxels.
+
+    Use case: nuclear tracking + automated lineage trees in 3D organoids/lumenoids
+    imaged on a lattice light-sheet (near-isotropic sampling).
+    Voxel size: ~0.145 µm isotropic (XY == Z), so ``z_scale = 1.0``.
+
+    Tracking defaults come from the r80 sweep on AICS61 H2B (2026-07): a larger
+    search radius is the dominant fix for fast-moving nuclei — radius 80 µm (the
+    clean knee before over-merging begins) + ``max_jump_factor`` 2.0 cut the
+    fragmentation (continuation relabels) ~43% with zero over-merge. See the
+    ``/tune-tracking`` skill for the method.
+
+    This factory sets the schema-representable subset of the tuned preset
+    (``search_radius``, ``max_jump_factor``, ``z_scale``, ``max_z_step``,
+    ``dist_weight_in_cost``, ``global_window``). The remaining validated knobs —
+    ``size_weight`` (0.3), ``motion_weight`` (0.15), ``min_overlap_fraction``
+    (0.03) — are CSV-level parameters with no dedicated ``TrackingParameters``
+    field, so the **authoritative, complete** lattice default is the ``"lattice"``
+    entry in :data:`bfs2.tracking.auto_tuner.TRACKING_PROFILES`; prefer it to
+    reproduce the exact validated run.
+    """
+    config = get_config_40x_widefield_h2b()
+
+    voxel_um = 0.145
+    config.input.voxel_size_xy_um = voxel_um
+    config.input.voxel_size_z_um = voxel_um  # isotropic
+
+    # Segmentation: isotropic, so anisotropy = 1.0
+    config.segmentation.anisotropy = 1.0
+
+    # Tracking — tuned optimum (r80). search_radius is in pixels; 80 µm / 0.145 ≈ 552.
+    config.tracking.z_scale = 1.0  # isotropic: voxel_z_um / voxel_xy_um == 1
+    config.tracking.max_z_step = 5.0
+    config.tracking.search_radius = round(80.0 / voxel_um)  # 80 µm ≈ 552 px
+    config.tracking.max_jump_factor = 2.0
+    config.tracking.dist_weight_in_cost = 0.10  # validated r80 value (schema default 0.03)
     config.tracking.global_window = 6
 
     return config
@@ -104,9 +147,6 @@ def get_config_high_quality() -> BFS2Configuration:
     config.tracking.post_filter = True
 
     # Full feature set
-    config.features.gpu_metrics = [
-        "voxels", "int_mean", "int_std",
-        "min", "max", "centroid", "bbox"
-    ]
+    config.features.gpu_metrics = ["voxels", "int_mean", "int_std", "min", "max", "centroid", "bbox"]
 
     return config

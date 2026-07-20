@@ -835,6 +835,14 @@ class TrackingRequest(BaseRequest):
     division_size_ratio: float = 0.3
     division_distance_factor: float = 1.5
     use_intensity_drop: bool = False
+    # Mitosis-precision gates (consumed by the tracker/orchestrator per-frame mitosis
+    # detection). Previously hardcoded defaults in the orchestrator; exposed here so
+    # they are tunable via the CSV (track_mitosis_cost_threshold, etc.) and the GUI.
+    mitosis_cost_threshold: float = 0.7  # both parent→daughter costs must be < this to call a division
+    daughter_max_distance_factor: float = 2.0  # max daughter-from-parent distance (× base)
+    daughter_volume_ratio_max: float = 3.0  # max daughter/daughter volume ratio
+    mitosis_volume_percentile: float = 25.0  # percentile defining the "normal" parent volume
+    min_track_length_for_mitosis: int = 3  # parent must persist ≥ N frames before it may divide
 
     # Merge handling
     allow_merge: bool = False

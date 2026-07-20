@@ -1856,9 +1856,62 @@ def render_division_merge_tab(params: dict):
     if sm.get("track_allow_division"):
         st.caption(
             "Mitosis is detected automatically during tracking: when an unmatched "
-            "current nucleus overlaps a previously-matched parent with cost < 0.7, "
-            "both are assigned as daughter tracks with lineage linkage to the parent."
+            "current nucleus overlaps a previously-matched parent with both link costs "
+            "below the mitosis cost threshold, both are assigned as daughter tracks with "
+            "lineage linkage to the parent."
         )
+        st.markdown("#### Mitosis-precision gates")
+        st.caption(
+            "Tighten these to reduce falsely-called divisions (volume-conservation "
+            "violations); loosen to catch more true divisions."
+        )
+        mcol1, mcol2 = st.columns(2)
+        with mcol1:
+            sm.number_input(
+                "Mitosis cost threshold",
+                "track_mitosis_cost_threshold",
+                default=0.7,
+                min_value=0.1,
+                max_value=1.0,
+                step=0.05,
+                help="Both parent→daughter link costs must be below this to call a division (lower = stricter).",
+            )
+            sm.number_input(
+                "Daughter max distance factor",
+                "track_daughter_max_distance_factor",
+                default=2.0,
+                min_value=0.5,
+                max_value=5.0,
+                step=0.25,
+                help="Max daughter-from-parent distance as a factor of the base link distance.",
+            )
+            sm.number_input(
+                "Min track length before division (frames)",
+                "track_min_track_length_for_mitosis",
+                default=3,
+                min_value=1,
+                max_value=50,
+                help="A parent must persist at least this many frames before it may divide.",
+            )
+        with mcol2:
+            sm.number_input(
+                "Daughter volume ratio max",
+                "track_daughter_volume_ratio_max",
+                default=3.0,
+                min_value=1.0,
+                max_value=10.0,
+                step=0.25,
+                help="Max allowed volume ratio between the two daughters (lower = more symmetric divisions only).",
+            )
+            sm.number_input(
+                "Mitosis volume percentile",
+                "track_mitosis_volume_percentile",
+                default=25.0,
+                min_value=1.0,
+                max_value=99.0,
+                step=5.0,
+                help="Percentile of a track's volumes defining its normal pre-division volume.",
+            )
     else:
         st.caption("Division detection disabled. All new nuclei start independent tracks.")
 

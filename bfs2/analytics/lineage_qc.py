@@ -50,20 +50,25 @@ __all__ = [
     "ConservationViolation",
     "ContinuationChain",
     "ContinuationLink",
+    "annotate_conservation_phenotype",
     "build_lineage_qc_report",
     "collapse_continuation_chains",
+    "compute_track_accounting",
     "find_conservation_violations",
     "find_continuation_links",
+    "phenotype_division_verdict",
+    "recommend_division_action",
+    "summarize_frame_statistics",
     "write_lineage_qc_report",
 ]
 
 # Failure-mode legend (§6): mode -> one-line "what tripped → knob to tune". Kept
 # here (not in the pure-core classifier) because it is markdown-presentation only.
 FAILURE_MODE_LEGEND: dict[str, str] = {
-    "merge_undersegmentation": "volume spike + a previous neighbor lost → raise `track_size_weight`, check segmentation merge",
-    "split_oversegmentation": "sharp volume drop + a new short-lived nearby track → check `min_overlap_fraction`, mitosis thresholds",
+    "merge_undersegmentation": "volume spike + a previous neighbor lost → raise `track_size_weight`, check segmentation merge (authoritative under-segmentation counts + merged_object_ids are in the Frame-level segmentation stability section)",
+    "split_oversegmentation": "sharp volume drop + a new short-lived nearby track → check `min_overlap_fraction`, mitosis thresholds (over-segmentation surfaces as parentless track births in the Track accounting section)",
     "continuation_relabel": "single-child relabel (often a frame gap) → search radius too small / enable gap closing (`track_max_gap_length`)",
-    "volume_conservation_violation": "(D1+D2)/parent off-band → division miscalled / mitosis volume gates",
+    "volume_conservation_violation": "(D1+D2)/parent off-band → division miscalled. See the phenotype column in Volume-conservation violations: `support`=real division, recover the missing daughter; `contradict`=spurious, collapse the continuation.",
     "weak_link_high_cost": "reconstructed cost near `cost_threshold` → tune the dominant term's weight",
     "ambiguous_candidates": "≥2 candidates with a near-tie alternative cost → search radius too large or `dist_weight` too low",
     "gate_violation": "displacement / |Δz| near a hard gate → loosen `track_max_jump_factor` / `track_max_z_step`",
@@ -73,6 +78,15 @@ FAILURE_MODE_LEGEND: dict[str, str] = {
 DEFAULT_CONS_LOW = 0.85
 DEFAULT_CONS_HIGH = 1.15
 DEFAULT_INTERVAL_MIN = 5.0
+
+# Mitotic-phenotype vocabulary (from the nuclei phenotype classifier). Used as an
+# ORTHOGONAL (volume-independent) signal to validate division calls: a real parent
+# shows a mitotic phenotype just before division; daughters show telophase just after.
+# Kept as module constants (overridable by callers) since class names are model-defined.
+MITOTIC_LABELS = frozenset({"prophase", "prometaphase", "metaphase", "anaphase"})
+POSTDIV_LABELS = frozenset({"telophase"})
+# Low-confidence / non-committal labels map to an UNKNOWN verdict (never a rejection).
+UNCERTAIN_LABELS = frozenset({"uncertain", "unknown", "", "none"})
 
 
 @dataclass
@@ -110,6 +124,10 @@ class ConservationViolation:
     ratio: float
     division_timepoint: int | None = None
     direction: str = "high"  # "low" or "high"
+    # Orthogonal phenotype cross-check (populated by annotate_conservation_phenotype):
+    # verdict in {"support", "contradict", "unknown"} and a recommended action.
+    phenotype_verdict: str | None = None
+    recommended_action: str | None = None
 
 
 def _spans(time_spans):
@@ -226,6 +244,247 @@ def find_conservation_violations(
     return out
 
 
+def phenotype_division_verdict(
+    parent_track_id: int,
+    daughter_track_ids: list[int],
+    division_timepoint: int | None,
+    phenotype: dict[tuple[int, int], tuple[str, float]],
+    *,
+    window: int = 3,
+    min_confidence: float = 0.5,
+    mitotic_labels: frozenset[str] = MITOTIC_LABELS,
+    postdiv_labels: frozenset[str] = POSTDIV_LABELS,
+    uncertain_labels: frozenset[str] = UNCERTAIN_LABELS,
+) -> str:
+    """Cross-check a candidate division against the classifier phenotype.
+
+    Independent of volume: a genuine division shows a **mitotic** phenotype
+    (prophase..anaphase) in the parent's last ``window`` frames before
+    ``division_timepoint``, and/or **telophase** in the daughters' first frames.
+
+    ``phenotype`` maps ``(track_id, timepoint) -> (label, confidence)``. Labels below
+    ``min_confidence`` or in ``uncertain_labels`` are ignored. Returns:
+
+    - ``"support"`` — mitotic parent pre-division OR post-division telophase daughters,
+    - ``"contradict"`` — the parent is confidently interphase across the window AND no
+      daughter shows telophase (a likely spurious/volume-only "division"),
+    - ``"unknown"`` — no confident phenotype evidence either way (never rejects).
+    """
+
+    def _conf_label(track_id: int, t: int) -> str | None:
+        lab = phenotype.get((int(track_id), int(t)))
+        if lab is None:
+            return None
+        name, conf = lab
+        name = str(name).strip().lower()
+        if name in uncertain_labels or (conf is not None and float(conf) < min_confidence):
+            return None
+        return name
+
+    parent_labels: list[str] = []
+    if division_timepoint is not None:
+        for t in range(int(division_timepoint) - window + 1, int(division_timepoint) + 1):
+            name = _conf_label(parent_track_id, t)
+            if name is not None:
+                parent_labels.append(name)
+
+    daughter_labels: list[str] = []
+    for d in daughter_track_ids:
+        start = int(division_timepoint) + 1 if division_timepoint is not None else None
+        if start is None:
+            continue
+        for t in range(start, start + window):
+            name = _conf_label(d, t)
+            if name is not None:
+                daughter_labels.append(name)
+
+    parent_mitotic = any(n in mitotic_labels for n in parent_labels)
+    daughter_telophase = any(n in postdiv_labels for n in daughter_labels)
+    if parent_mitotic or daughter_telophase:
+        return "support"
+    # Contradict only on positive evidence of interphase (not on absence of data).
+    if parent_labels and all(n == "interphase" for n in parent_labels) and not daughter_telophase:
+        return "contradict"
+    return "unknown"
+
+
+def recommend_division_action(direction: str, verdict: str) -> str:
+    """Combine the volume-conservation direction with the phenotype verdict → action.
+
+    ``direction``: ``"low"`` (daughters sum too small — missing/tiny daughter),
+    ``"high"`` (too large — over-count/merge). ``verdict``: from
+    :func:`phenotype_division_verdict`.
+    """
+    table = {
+        ("low", "support"): "real division — recover the missing/under-segmented daughter",
+        ("low", "contradict"): "reject division — spurious (parent interphase); keep as continuation",
+        ("low", "unknown"): "reject division — no phenotype evidence to override the volume gate",
+        ("high", "support"): "real division — trim the spurious extra/over-segmented daughter",
+        ("high", "contradict"): "reject division — a merge masquerading as mitosis",
+        ("high", "unknown"): "review — daughters over-conserve volume, no phenotype evidence",
+    }
+    return table.get((direction, verdict), "review")
+
+
+def annotate_conservation_phenotype(
+    violations: list[ConservationViolation],
+    instance_diagnostics: list | None,
+    *,
+    window: int = 3,
+    min_confidence: float = 0.5,
+) -> list[ConservationViolation]:
+    """Stamp each volume-conservation violation with a phenotype verdict + action.
+
+    Uses the per-instance ``predicted_class`` / ``class_probability`` already carried by
+    ``instance_diagnostics`` (``track_diagnostics.InstanceDiagnostics``) as the orthogonal
+    signal. Mutates and returns ``violations`` (no-op when diagnostics lack phenotype).
+    """
+    phenotype: dict[tuple[int, int], tuple[str, float]] = {}
+    for d in instance_diagnostics or []:
+        cls = getattr(d, "predicted_class", None)
+        if cls is None:
+            continue
+        conf = getattr(d, "class_probability", None)
+        phenotype[(int(d.track_id), int(d.timepoint))] = (str(cls), float(conf) if conf is not None else 1.0)
+    if not phenotype:
+        return violations
+    for v in violations:
+        v.phenotype_verdict = phenotype_division_verdict(
+            v.parent_track_id,
+            v.daughter_track_ids,
+            v.division_timepoint,
+            phenotype,
+            window=window,
+            min_confidence=min_confidence,
+        )
+        v.recommended_action = recommend_division_action(v.direction, v.phenotype_verdict)
+    return violations
+
+
+def compute_track_accounting(
+    graph: dict[int, list[int]],
+    time_spans: dict[int, tuple[int, int]] | None,
+) -> dict:
+    """Reconcile the unique-track count into legitimate vs spurious sources.
+
+    A well-tracked movie should have unique tracks ≈ ``initial pool`` + ``real
+    division daughters`` (≈ the object count in the last frame plus cells that
+    legitimately died). Everything else is fragmentation. Classifies each track by
+    how it was born:
+
+    - **initial** — starts at the first frame of the series (legitimate),
+    - **division_daughter** — starts mid-movie with a parent that has ≥2 children
+      (legitimate real mitosis),
+    - **relabel_child** — starts mid-movie with a single-child parent (SPURIOUS
+      track-id relabel; see :func:`find_continuation_links`),
+    - **parentless_birth** — starts mid-movie with no parent (SPURIOUS: an
+      over-segmentation split, a re-acquisition after a lost link, or a cell
+      entering the field of view).
+
+    Returns a JSON-serializable dict with the per-source counts, the legitimate /
+    spurious split, and the ideal-track estimate.
+    """
+    children = _reverse_graph(graph)[0] if graph else {}
+    n_children = {int(p): len(kids) for p, kids in children.items()}
+    spans = _spans(time_spans)
+    if not spans:
+        return {}
+    series_start = min(t0 for t0, _ in spans.values())
+
+    initial = division_daughter = relabel_child = parentless = 0
+    for tid, (t0, _t1) in spans.items():
+        if t0 <= series_start:
+            initial += 1
+            continue
+        parents = graph.get(tid) or graph.get(int(tid)) or []
+        if not parents:
+            parentless += 1
+        elif n_children.get(int(parents[0]), 0) >= 2:
+            division_daughter += 1
+        else:
+            relabel_child += 1
+
+    total = len(spans)
+    legitimate = initial + division_daughter
+    spurious = relabel_child + parentless
+    return {
+        "total_tracks": total,
+        "initial_pool": initial,
+        "division_daughters": division_daughter,
+        "relabel_children": relabel_child,
+        "parentless_births": parentless,
+        "legitimate_tracks": legitimate,
+        "spurious_tracks": spurious,
+        "spurious_pct": round(100.0 * spurious / total, 1) if total else 0.0,
+        "ideal_track_estimate": legitimate,
+    }
+
+
+def summarize_frame_statistics(frame_rows: list[dict], top_n: int = 15) -> dict:
+    """Summarize the tracker's per-frame ``frame_statistics.csv`` for the QC report.
+
+    Per timepoint the tracker records ``new_object_count`` (track births),
+    ``lost_object_count`` (deaths), ``split_object_count``, ``merged_object_count``
+    (with ``merged_object_ids``), and ``total_objects``. Semantics matter:
+
+    - ``merged_object_count`` is the authoritative **under-segmentation** signal —
+      objects whose volume is ≥2× the frame median or that absorbed a lost neighbor
+      (``tracking_statistics.compute_frame_statistics_gpu``); ``merged_object_ids``
+      are the offending ``_cp_masks.tif`` label ids, for localization.
+    - ``split_object_count`` is **NOT over-segmentation** — it counts objects that
+      carry a ``parent_id`` (division daughters + relabel children). Over-segmentation
+      is not directly counted here; it surfaces as *parentless* track births
+      (see :func:`compute_track_accounting`).
+
+    Returns totals, per-frame object-count stats, and the ``top_n`` **under-segmentation
+    (merge)** hotspot frames with their ``merged_object_ids``.
+    """
+
+    def _i(row, key):
+        try:
+            return int(float(str(row.get(key, 0)).strip() or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    rows = [r for r in (frame_rows or []) if r.get("timepoint") not in (None, "")]
+    if not rows:
+        return {}
+    rows.sort(key=lambda r: _i(r, "timepoint"))
+    totals = {
+        "new": sum(_i(r, "new_object_count") for r in rows),
+        "lost": sum(_i(r, "lost_object_count") for r in rows),
+        "split": sum(_i(r, "split_object_count") for r in rows),
+        "merged": sum(_i(r, "merged_object_count") for r in rows),
+    }
+    obj = [_i(r, "total_objects") for r in rows]
+    obj_sorted = sorted(obj)
+    # Rank hotspots by under-segmentation (merges) — the real segmentation-error
+    # signal. split_object_count is parent-linked bookkeeping, not a seg error.
+    hotspots = sorted(rows, key=lambda r: _i(r, "merged_object_count"), reverse=True)[:top_n]
+    return {
+        "n_frames": len(rows),
+        "objects_first_frame": obj[0],
+        "objects_last_frame": obj[-1],
+        "objects_per_frame_min": min(obj),
+        "objects_per_frame_median": obj_sorted[len(obj_sorted) // 2],
+        "objects_per_frame_max": max(obj),
+        "totals": totals,
+        "hotspot_frames": [
+            {
+                "timepoint": _i(r, "timepoint"),
+                "split": _i(r, "split_object_count"),
+                "merged": _i(r, "merged_object_count"),
+                "lost": _i(r, "lost_object_count"),
+                "new": _i(r, "new_object_count"),
+                "total_objects": _i(r, "total_objects"),
+                "merged_object_ids": str(r.get("merged_object_ids", "") or ""),
+            }
+            for r in hotspots
+            if _i(r, "merged_object_count") > 0
+        ],
+    }
+
+
 def build_lineage_qc_report(
     scene: str,
     continuation_links: list[ContinuationLink],
@@ -240,6 +499,8 @@ def build_lineage_qc_report(
     instance_diagnostics: list[InstanceDiagnostics] | None = None,
     classifier: dict | None = None,
     reproducibility: dict | None = None,
+    track_accounting: dict | None = None,
+    frame_statistics: dict | None = None,
 ) -> dict:
     """Assemble a JSON-serializable QC report dict.
 
@@ -262,6 +523,9 @@ def build_lineage_qc_report(
     """
     generated = generated_at or datetime.now().isoformat(timespec="seconds")
     diags = instance_diagnostics or []
+    # Orthogonal phenotype cross-check for each division (volume-independent): stamps
+    # phenotype_verdict + recommended_action onto the conservation violations in place.
+    annotate_conservation_phenotype(conservation_violations, diags)
     tracking_config = asdict(config_snapshot) if config_snapshot is not None else None
 
     report: dict = {
@@ -285,6 +549,8 @@ def build_lineage_qc_report(
             "conservation_violations": len(conservation_violations),
             "instance_diagnostics": len(diags),
         },
+        "track_accounting": track_accounting or {},
+        "frame_statistics": frame_statistics or {},
         "failure_mode_summary": dict(Counter(d.failure_mode for d in diags)),
         "continuation_links": [asdict(c) for c in continuation_links],
         "continuation_chains": [asdict(c) for c in continuation_chains],
@@ -376,6 +642,63 @@ def _markdown_report(report: dict) -> str:
         f"- Per-instance diagnostics: {s.get('instance_diagnostics', 0)}",
     ]
 
+    acct = report.get("track_accounting") or {}
+    if acct:
+        ideal = acct.get("ideal_track_estimate")
+        lines += [
+            "",
+            "## Track accounting (why the unique-track count is what it is)",
+            "A well-tracked movie should have unique tracks ≈ initial pool + real division "
+            "daughters (≈ the last frame's object count plus cells that legitimately died). "
+            "Everything else is fragmentation.",
+            "",
+            "| track source | count | verdict |",
+            "| --- | --- | --- |",
+            f"| initial pool (born at first frame) | {acct.get('initial_pool')} | legitimate |",
+            f"| division daughters (parent ≥2 children) | {acct.get('division_daughters')} | legitimate (real mitosis) |",
+            f"| continuation-relabel children (single-child parent) | {acct.get('relabel_children')} | **spurious** (track relabel) |",
+            f"| parentless mid-movie births | {acct.get('parentless_births')} | **spurious** (seg split / re-acquisition / FOV entry) |",
+            f"| **total unique tracks** | **{acct.get('total_tracks')}** | |",
+            "",
+            f"- Legitimate tracks: **{acct.get('legitimate_tracks')}** · "
+            f"Spurious tracks: **{acct.get('spurious_tracks')}** ({acct.get('spurious_pct')}%)",
+            f"- Ideal unique-track estimate ≈ **{ideal}** (initial pool + real divisions).",
+        ]
+
+    fst = report.get("frame_statistics") or {}
+    if fst:
+        tot = fst.get("totals", {})
+        lines += [
+            "",
+            "## Frame-level segmentation stability (authoritative tracker counts)",
+            "From the tracker's own `frame_statistics.csv`. The key segmentation-error "
+            "signal is **MERGED** (under-segmentation): objects ≥2× the frame-median volume "
+            "or that absorbed a lost neighbor — `merged_object_ids` are the offending mask "
+            "labels. **Over-segmentation is not directly counted here**; it surfaces as "
+            "*parentless* track births in the Track accounting above. NOTE: "
+            "`split_object_count` counts parent-linked objects (division daughters + "
+            "relabels), it is **not** an over-segmentation count. Under-segmentation is a "
+            "segmentation problem (fix segmentation / add merge reconciliation), not a "
+            "tracking-parameter one.",
+            "",
+            f"- Objects/frame: first {fst.get('objects_first_frame')} → last "
+            f"{fst.get('objects_last_frame')} (min {fst.get('objects_per_frame_min')}, "
+            f"median {fst.get('objects_per_frame_median')}, max {fst.get('objects_per_frame_max')}) "
+            f"over {fst.get('n_frames')} frames",
+            f"- Total NEW (track births): {tot.get('new')} · LOST (deaths): {tot.get('lost')}",
+            f"- **MERGED events (under-segmentation): {tot.get('merged')}** · "
+            f"parent-linked objects (divisions+relabels, not a seg error): {tot.get('split')}",
+            "",
+            "### Highest under-segmentation (merge) frames — localize with merged_object_ids",
+            "| t | merged | lost | new | objects | merged_object_ids |",
+            "| --- | --- | --- | --- | --- | --- |",
+        ]
+        for h in fst.get("hotspot_frames", []):
+            lines.append(
+                f"| {h['timepoint']} | {h['merged']} | {h['lost']} | "
+                f"{h['new']} | {h['total_objects']} | {h['merged_object_ids']} |"
+            )
+
     cfg = report.get("tracking_config")
     if cfg:
         lines += [
@@ -407,18 +730,27 @@ def _markdown_report(report: dict) -> str:
     for c in report["continuation_chains"]:
         ids = " → ".join(str(t) for t in c["track_ids"])
         lines.append(f"| {ids} | {c['n_links']} | {c['t_start']} | {c['t_end']} |")
+    has_pheno = any(v.get("phenotype_verdict") for v in report["conservation_violations"])
     lines += [
         "",
         "## Volume-conservation violations",
-        "| parent | daughters | parent vol (pre-div) | daughter first vols | ratio | dir | t |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "The `phenotype` column is an ORTHOGONAL (volume-independent) cross-check from the "
+        "mitotic classifier — `support` = parent shows a mitotic phenotype / daughters show "
+        "telophase (a real division; recover the missing daughter), `contradict` = parent is "
+        "confidently interphase (a spurious volume-only division), `unknown` = no phenotype "
+        "evidence."
+        if has_pheno
+        else "",
+        "| parent | daughters | parent vol (pre-div) | daughter first vols | ratio | dir | t | phenotype | recommended action |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for v in report["conservation_violations"]:
         ds = ", ".join(str(t) for t in v["daughter_track_ids"])
         dv = ", ".join(f"{x:g}" if x is not None else "—" for x in v["daughter_first_volumes"])
         pv = f"{v['parent_predivision_volume']:g}" if v["parent_predivision_volume"] is not None else "—"
         lines.append(
-            f"| {v['parent_track_id']} | {ds} | {pv} | {dv} | {v['ratio']:g} | {v['direction']} | {v['division_timepoint']} |"
+            f"| {v['parent_track_id']} | {ds} | {pv} | {dv} | {v['ratio']:g} | {v['direction']} | "
+            f"{v['division_timepoint']} | {v.get('phenotype_verdict') or '—'} | {v.get('recommended_action') or '—'} |"
         )
 
     diags = report.get("instance_diagnostics") or []

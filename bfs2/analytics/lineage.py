@@ -110,6 +110,27 @@ def _load_lineage_cached(json_path: str) -> dict[int, tuple[int, ...]]:
     return {int(k): tuple(v) for k, v in load_lineage_graph_from_json(json_path).items()}
 
 
+def load_frame_statistics(project_root: str | Path, scene: str | None) -> list[dict]:
+    """Load the tracker's per-frame ``frame_statistics.csv`` rows for ``scene``.
+
+    ``frame_statistics.csv`` sits beside the scene's ``tracking_data.json`` (same
+    directory, resolved via :func:`resolve_lineage_json`) and records the
+    authoritative per-timepoint ``new_object_count`` / ``lost_object_count`` /
+    ``split_object_count`` / ``merged_object_count`` (+ ``merged_object_ids``) /
+    ``total_objects``. Returns ``[]`` when the file is absent.
+    """
+    import csv
+
+    json_path = resolve_lineage_json(project_root, scene)
+    if json_path is None:
+        return []
+    fs_path = Path(json_path).parent / "frame_statistics.csv"
+    if not fs_path.exists():
+        return []
+    with open(fs_path, newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
 def load_track_time_spans(project_root: str | Path, scene: str | None) -> dict[int, tuple[int, int]]:
     """Load each track's ``(t_start, t_end)`` timepoint span for ``scene``.
 

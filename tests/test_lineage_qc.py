@@ -9,12 +9,18 @@ import pytest
 from bfs2.analytics.lineage_qc import (
     FAILURE_MODE_LEGEND,
     _classifier_token,
+    _markdown_report,
     _safe_stem,
     _write_instance_diagnostics_csv,
+    annotate_conservation_phenotype,
     build_lineage_qc_report,
     collapse_continuation_chains,
+    compute_track_accounting,
     find_conservation_violations,
     find_continuation_links,
+    phenotype_division_verdict,
+    recommend_division_action,
+    summarize_frame_statistics,
     write_lineage_qc_report,
 )
 from bfs2.analytics.track_diagnostics import (
@@ -370,3 +376,183 @@ def test_write_lineage_qc_report_omits_svg_when_none(tmp_path):
     paths = write_lineage_qc_report(report, tmp_path)
     assert not any(p.suffix == ".svg" for p in paths)
     assert len(paths) == 4  # json + md + csv + _instances.csv
+
+
+# --- Track accounting + frame-statistics integration (segmentation-stability QC) ---
+
+
+@pytest.mark.unit
+def test_compute_track_accounting_classifies_track_birth_sources():
+    """Accounting splits tracks into initial / division / relabel / parentless."""
+    # graph: child -> [parents]. tracks 1,5 start at t1; 2,3 = division daughters of 1;
+    # 4 = single-child relabel of 5; 6 = parentless mid-movie birth.
+    graph = {2: [1], 3: [1], 4: [5], 6: []}
+    spans = {1: (1, 10), 5: (1, 5), 2: (11, 20), 3: (11, 20), 4: (6, 10), 6: (7, 12)}
+    acct = compute_track_accounting(graph, spans)
+    assert acct["initial_pool"] == 2
+    assert acct["division_daughters"] == 2
+    assert acct["relabel_children"] == 1
+    assert acct["parentless_births"] == 1
+    assert acct["total_tracks"] == 6
+    assert acct["legitimate_tracks"] == 4
+    assert acct["spurious_tracks"] == 2
+    assert acct["ideal_track_estimate"] == 4
+
+
+@pytest.mark.unit
+def test_compute_track_accounting_empty_spans_returns_empty():
+    assert compute_track_accounting({}, {}) == {}
+
+
+@pytest.mark.unit
+def test_summarize_frame_statistics_totals_and_hotspots():
+    rows = [
+        {
+            "timepoint": "1",
+            "new_object_count": "5",
+            "lost_object_count": "0",
+            "split_object_count": "0",
+            "merged_object_count": "0",
+            "merged_object_ids": "",
+            "total_objects": "5",
+        },
+        {
+            "timepoint": "2",
+            "new_object_count": "1",
+            "lost_object_count": "2",
+            "split_object_count": "3",
+            "merged_object_count": "4",
+            "merged_object_ids": "12;13",
+            "total_objects": "6",
+        },
+    ]
+    fs = summarize_frame_statistics(rows)
+    assert fs["totals"] == {"new": 6, "lost": 2, "split": 3, "merged": 4}
+    assert fs["objects_first_frame"] == 5
+    assert fs["objects_last_frame"] == 6
+    assert fs["n_frames"] == 2
+    # only the frame with split+merge > 0 is a hotspot, and it carries merged ids
+    assert len(fs["hotspot_frames"]) == 1
+    assert fs["hotspot_frames"][0]["merged_object_ids"] == "12;13"
+
+
+@pytest.mark.unit
+def test_summarize_frame_statistics_empty_returns_empty():
+    assert summarize_frame_statistics([]) == {}
+
+
+@pytest.mark.unit
+def test_markdown_report_includes_accounting_and_frame_stats_sections():
+    graph = {2: [1], 3: [1], 4: [5], 6: []}
+    spans = {1: (1, 10), 5: (1, 5), 2: (11, 20), 3: (11, 20), 4: (6, 10), 6: (7, 12)}
+    acct = compute_track_accounting(graph, spans)
+    rows = [
+        {
+            "timepoint": "1",
+            "new_object_count": "5",
+            "lost_object_count": "0",
+            "split_object_count": "2",
+            "merged_object_count": "3",
+            "merged_object_ids": "9;10",
+            "total_objects": "5",
+        },
+    ]
+    fs = summarize_frame_statistics(rows)
+    report = build_lineage_qc_report(
+        "S0",
+        [],
+        [],
+        [],
+        generated_at="2026-01-01T00:00:00",
+        track_accounting=acct,
+        frame_statistics=fs,
+    )
+    assert report["track_accounting"]["spurious_tracks"] == 2
+    assert report["frame_statistics"]["totals"]["merged"] == 3
+    md = _markdown_report(report)
+    assert "## Track accounting" in md
+    assert "## Frame-level segmentation stability" in md
+    assert "9;10" in md  # merged_object_ids surfaced for localization
+
+
+# --- WS1 Tier 2: phenotype validation of divisions (orthogonal to volume) ---
+
+
+@pytest.mark.unit
+def test_phenotype_division_verdict_support_from_parent_mitotic():
+    ph = {(10, 18): ("metaphase", 0.9), (10, 19): ("anaphase", 0.8)}
+    assert phenotype_division_verdict(10, [11, 12], 20, ph) == "support"
+
+
+@pytest.mark.unit
+def test_phenotype_division_verdict_support_from_daughter_telophase():
+    ph = {(11, 21): ("telophase", 0.7), (12, 21): ("telophase", 0.7)}
+    assert phenotype_division_verdict(10, [11, 12], 20, ph) == "support"
+
+
+@pytest.mark.unit
+def test_phenotype_division_verdict_contradict_when_parent_interphase():
+    ph = {(10, 18): ("interphase", 0.9), (10, 19): ("interphase", 0.9), (10, 20): ("interphase", 0.9)}
+    assert phenotype_division_verdict(10, [11, 12], 20, ph) == "contradict"
+
+
+@pytest.mark.unit
+def test_phenotype_division_verdict_unknown_without_evidence():
+    assert phenotype_division_verdict(10, [11, 12], 20, {}) == "unknown"
+
+
+@pytest.mark.unit
+def test_phenotype_division_verdict_low_confidence_and_uncertain_are_unknown():
+    ph = {(10, 20): ("uncertain", 0.9), (10, 19): ("interphase", 0.3)}  # 0.3 < min_conf
+    assert phenotype_division_verdict(10, [11, 12], 20, ph) == "unknown"
+
+
+@pytest.mark.unit
+def test_recommend_division_action_rule_table():
+    assert "recover" in recommend_division_action("low", "support")
+    assert "reject" in recommend_division_action("low", "contradict")
+    assert "reject" in recommend_division_action("low", "unknown")
+    assert "trim" in recommend_division_action("high", "support")
+    assert "reject" in recommend_division_action("high", "contradict")
+
+
+class _Diag:
+    """Stand-in for InstanceDiagnostics (phenotype-carrying subset)."""
+
+    def __init__(self, track_id, timepoint, predicted_class, class_probability):
+        self.track_id = track_id
+        self.timepoint = timepoint
+        self.predicted_class = predicted_class
+        self.class_probability = class_probability
+
+
+@pytest.mark.unit
+def test_annotate_conservation_phenotype_stamps_verdict_and_action():
+    from bfs2.analytics.lineage_qc import ConservationViolation
+
+    v = ConservationViolation(10, [11, 12], [100.0, 50.0], 300.0, 0.5, division_timepoint=20, direction="low")
+    annotate_conservation_phenotype([v], [_Diag(10, 19, "anaphase", 0.9)])
+    assert v.phenotype_verdict == "support"
+    assert "recover" in v.recommended_action
+
+
+@pytest.mark.unit
+def test_annotate_conservation_phenotype_noop_without_predictions():
+    from bfs2.analytics.lineage_qc import ConservationViolation
+
+    v = ConservationViolation(10, [11, 12], [100.0, 50.0], 300.0, 0.5, division_timepoint=20, direction="low")
+    annotate_conservation_phenotype([v], [_Diag(10, 19, None, None)])
+    assert v.phenotype_verdict is None  # no phenotype -> untouched
+
+
+@pytest.mark.unit
+def test_markdown_conservation_table_includes_phenotype_columns():
+    from bfs2.analytics.lineage_qc import ConservationViolation
+
+    v = ConservationViolation(10, [11, 12], [100.0, 50.0], 300.0, 0.5, division_timepoint=20, direction="low")
+    annotate_conservation_phenotype([v], [_Diag(10, 19, "anaphase", 0.9)])  # stamp verdict first
+    # build report with the already-annotated violation (empty diags -> annotate is a no-op)
+    report = build_lineage_qc_report("S0", [], [], [v], generated_at="2026-01-01T00:00:00")
+    md = _markdown_report(report)
+    assert "phenotype" in md and "recommended action" in md
+    assert "recover" in md  # the action text is surfaced

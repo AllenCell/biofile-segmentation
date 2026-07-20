@@ -757,3 +757,28 @@ def test_build_lineage_tree_figure_fit_focus_true_sets_axis_ranges():
     # Y is drawn reversed: range is [high, low].
     assert list(fig.layout.yaxis.range) == [y_max, y_min]
     assert fig.layout.yaxis.autorange is None
+
+
+@pytest.mark.unit
+def test_load_frame_statistics_reads_sibling_csv(tmp_path):
+    """load_frame_statistics reads frame_statistics.csv beside the tracking JSON."""
+    from bfs2.analytics.lineage import load_frame_statistics
+
+    scene_dir = tmp_path / "tracked" / "myrun_tracked" / "S0"
+    scene_dir.mkdir(parents=True)
+    _write_tracking_json(scene_dir / "tracking_data.json", {2: [1]})
+    (scene_dir / "frame_statistics.csv").write_text(
+        "timepoint,new_object_count,lost_object_count,split_object_count,"
+        "merged_object_count,merged_object_ids,total_objects\n"
+        "1,5,0,0,0,,5\n2,1,2,3,4,12;13,6\n"
+    )
+    rows = load_frame_statistics(tmp_path, "Position_S0")
+    assert len(rows) == 2
+    assert rows[1]["merged_object_ids"] == "12;13"
+
+
+@pytest.mark.unit
+def test_load_frame_statistics_absent_returns_empty(tmp_path):
+    from bfs2.analytics.lineage import load_frame_statistics
+
+    assert load_frame_statistics(tmp_path, "S0") == []
