@@ -83,7 +83,7 @@ dependencies = [
     "imagecodecs>=2026.1",
 
     # Visualization
-    "napari>=0.7.1",
+    "napari>=0.8",
     "napari-ome-zarr>=0.6",
     "napari-arboretum>=0.2.0",
     "magicgui>=0.10",
