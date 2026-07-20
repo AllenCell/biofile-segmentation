@@ -448,6 +448,20 @@ def test_direct_pipeline_requires_input_path_without_params_csv():
 
 
 @pytest.mark.unit
+def test_labelfree_training_commands_exposed_on_console():
+    """Fire only dispatches commands present in ``dir(console)``.
+
+    These must be explicitly defined on ``CSVParityBFS2CLI`` (not just reachable
+    via ``__getattr__``), otherwise Fire reports "Could not consume arg".
+    """
+    from bfs2.cli_entry import BFS2Console
+
+    names = dir(BFS2Console())
+    for command in ("train_labelfree", "train_labelfree_select", "train_sweep"):
+        assert command in names
+
+
+@pytest.mark.unit
 def test_console_exposes_train_commands_for_fire():
     """Fire dispatches only methods present in dir(); train/train_sweep must be explicit.
 

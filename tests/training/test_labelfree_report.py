@@ -1,0 +1,149 @@
+"""Unit tests for the label-free training run report (WI-3)."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from bfs2.training.labelfree_report import (
+    LFRunReport,
+    StackStat,
+    render_run_report_md,
+    write_run_report,
+)
+
+
+def _make_report() -> LFRunReport:
+    return LFRunReport(
+        n_stacks=2,
+        stacks=[
+            StackStat(stem="S0_T0001", n_z_slices=32, n_tiles=10, n_oversample_tiles=3),
+            StackStat(stem="S1_T0002", n_z_slices=40, n_tiles=12, n_oversample_tiles=0),
+        ],
+        roi=(16, 128, 128),
+        tile_overlap=0.25,
+        crops_per_epoch=22,
+        oversample_fraction_target=0.3,
+        oversample_fraction_achieved=0.28,
+        n_epochs_run=5,
+        early_stopped=True,
+        plateau_epoch=3,
+        crops_seen_total=110,
+        crops_seen_at_plateau=66,
+        stacks_seen_per_epoch=2,
+        train_losses=[0.9, 0.7, 0.55, 0.54, 0.53],
+        test_losses=[1.0, 0.8, 0.6, 0.61, 0.62],
+    )
+
+
+@pytest.mark.unit
+def test_stackstat_builder_holds_fields():
+    """Test that StackStat stores its tiling counts."""
+    s = StackStat(stem="abc", n_z_slices=20, n_tiles=5, n_oversample_tiles=2)
+    assert (s.stem, s.n_z_slices, s.n_tiles, s.n_oversample_tiles) == ("abc", 20, 5, 2)
+
+
+@pytest.mark.unit
+def test_lfrunreport_builder_defaults_losses_empty():
+    """Test that LFRunReport loss lists default to empty."""
+    r = LFRunReport(
+        n_stacks=0,
+        stacks=[],
+        roi=(8, 8, 8),
+        tile_overlap=0.0,
+        crops_per_epoch=0,
+        oversample_fraction_target=0.0,
+        oversample_fraction_achieved=0.0,
+        n_epochs_run=0,
+        early_stopped=False,
+        plateau_epoch=None,
+        crops_seen_total=0,
+        crops_seen_at_plateau=0,
+        stacks_seen_per_epoch=0,
+    )
+    assert r.train_losses == [] and r.test_losses == []
+
+
+@pytest.mark.unit
+def test_render_run_report_md_contains_stack_lines():
+    """Test that the markdown reports stack count and per-stack z-slices/tiles."""
+    md = render_run_report_md(_make_report())
+    assert "Stacks used: 2" in md
+    # Per-stack z-slices and tiles (crops) row present.
+    assert "| S0_T0001 | 32 | 10 | 3 |" in md
+    assert "| S1_T0002 | 40 | 12 | 0 |" in md
+    assert "Total crops per epoch: 22" in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_contains_oversample_lines():
+    """Test that the markdown reports oversample target vs achieved fractions."""
+    md = render_run_report_md(_make_report())
+    assert "Target non-interphase fraction: 0.300" in md
+    assert "Achieved non-interphase fraction: 0.280" in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_contains_plateau_and_earlystop():
+    """Test that the markdown reports plateau epoch, crops seen at plateau, early-stop, final epoch."""
+    md = render_run_report_md(_make_report())
+    assert "Plateau epoch (best test loss): 3" in md
+    assert "Crops seen at plateau: 66" in md
+    assert "Stacks seen at plateau: 6" in md  # stacks_seen_per_epoch(2) * plateau_epoch(3)
+    assert "Early stopped: yes" in md
+    assert "Final epoch: 5" in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_plateau_none_reads_na():
+    """Test that a None plateau_epoch renders as n/a, not a crash."""
+    report = _make_report()
+    report.plateau_epoch = None
+    md = render_run_report_md(report)
+    assert "Plateau epoch (best test loss): n/a" in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_loss_table_rows():
+    """Test that the loss table has a row per epoch with train and test losses."""
+    md = render_run_report_md(_make_report())
+    assert "| epoch | train loss | test loss |" in md
+    assert "| 1 | 0.9000 | 1.0000 |" in md
+    assert "| 5 | 0.5300 | 0.6200 |" in md
+
+
+@pytest.mark.unit
+def test_write_run_report_creates_both_files(tmp_path):
+    """Test that write_run_report writes training_report.md and .json."""
+    md_path, json_path = write_run_report(_make_report(), tmp_path)
+    assert md_path.name == "training_report.md"
+    assert json_path.name == "training_report.json"
+    assert md_path.exists() and json_path.exists()
+
+
+@pytest.mark.unit
+def test_write_run_report_json_round_trips(tmp_path):
+    """Test that the JSON twin round-trips the report fields."""
+    report = _make_report()
+    _, json_path = write_run_report(report, tmp_path)
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert data["n_stacks"] == 2
+    assert data["plateau_epoch"] == 3
+    assert data["early_stopped"] is True
+    assert data["roi"] == [16, 128, 128]
+    assert data["stacks"][0]["stem"] == "S0_T0001"
+    assert data["stacks"][0]["n_oversample_tiles"] == 3
+    assert data["train_losses"] == report.train_losses
+    assert data["test_losses"] == report.test_losses
+
+
+@pytest.mark.unit
+def test_write_run_report_uses_lf_line_endings(tmp_path):
+    """Test that both artifacts use LF (not CRLF) line endings."""
+    md_path, json_path = write_run_report(_make_report(), tmp_path)
+    md_bytes = md_path.read_bytes()
+    json_bytes = json_path.read_bytes()
+    assert b"\r\n" not in md_bytes
+    assert b"\r\n" not in json_bytes
+    assert b"\n" in md_bytes

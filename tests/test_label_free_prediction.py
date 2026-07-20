@@ -430,3 +430,76 @@ class TestDiscoverModels:
         result = discover_models(tmp_path, variant="nonexistent_variant")
         assert result == {}
 
+
+# ---------------------------------------------------------------------------
+# tile_starts (shared tiling coordinates)
+# ---------------------------------------------------------------------------
+
+
+class TestTileStarts:
+    """Tests for the shared deterministic tile-start coordinate helper."""
+
+    @pytest.mark.unit
+    def test_full_coverage_every_voxel_in_at_least_one_tile(self):
+        """Every voxel along each dim is covered by at least one tile."""
+        from bfs2.preprocessing.label_free_prediction import tile_starts
+
+        spatial_shape = (40, 100, 73)
+        roi = (16, 32, 32)
+        overlap = 0.5
+
+        starts = tile_starts(spatial_shape, roi, overlap)
+
+        for dim_idx, (dim_size, r) in enumerate(zip(spatial_shape, roi)):
+            covered = [False] * dim_size
+            for combo in starts:
+                st = combo[dim_idx]
+                for v in range(st, st + r):
+                    covered[v] = True
+            assert all(covered), f"dim {dim_idx} not fully covered"
+
+    @pytest.mark.unit
+    def test_overlap_step_spacing(self):
+        """Adjacent (non-edge) starts are spaced by step = int(r*(1-overlap))."""
+        from bfs2.preprocessing.label_free_prediction import tile_starts
+
+        # 1-D-style: only the first dim varies; others are single-tile dims.
+        spatial_shape = (100, 16, 16)
+        roi = (16, 16, 16)
+        overlap = 0.5
+
+        starts = tile_starts(spatial_shape, roi, overlap)
+        first_dim_starts = sorted({combo[0] for combo in starts})
+
+        expected_step = max(1, int(16 * (1.0 - 0.5)))  # 8
+        # The regular (pre-edge) starts follow the step exactly.
+        assert first_dim_starts[0] == 0
+        assert first_dim_starts[1] - first_dim_starts[0] == expected_step
+        # Far edge is always covered.
+        assert first_dim_starts[-1] == max(0, 100 - 16)
+
+    @pytest.mark.unit
+    def test_dim_smaller_than_roi_single_zero_start(self):
+        """A dim smaller than the roi yields a single 0 start."""
+        from bfs2.preprocessing.label_free_prediction import tile_starts
+
+        spatial_shape = (8, 8, 8)
+        roi = (16, 32, 32)
+        overlap = 0.5
+
+        starts = tile_starts(spatial_shape, roi, overlap)
+        assert starts == [(0, 0, 0)]
+
+    @pytest.mark.unit
+    def test_returns_product_of_per_dim_starts(self):
+        """Result is the cartesian product of per-dim start lists."""
+        from bfs2.preprocessing.label_free_prediction import tile_starts
+
+        spatial_shape = (32, 32, 16)
+        roi = (16, 16, 16)
+        overlap = 0.0
+
+        starts = tile_starts(spatial_shape, roi, overlap)
+        # dim0: 0,16 ; dim1: 0,16 ; dim2: 0 -> 2*2*1 = 4 tiles
+        assert len(starts) == 4
+        assert set(starts) == {(0, 0, 0), (0, 16, 0), (16, 0, 0), (16, 16, 0)}

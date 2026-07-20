@@ -209,6 +209,22 @@ class CSVParityBFS2CLI:
         """
         return self._base.merge_fragments(*args, **kwargs)
 
+    def train_labelfree(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate label-free model training to ``BFS2CLI``.
+
+        Fire only surfaces commands explicitly defined on the composed console
+        class, so the ``__getattr__`` fallback is not enough to expose this one.
+        """
+        return self._base.train_labelfree(*args, **kwargs)
+
+    def train_labelfree_select(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate label-free model selection to ``BFS2CLI``.
+
+        Fire only surfaces commands explicitly defined on the composed console
+        class, so the ``__getattr__`` fallback is not enough to expose this one.
+        """
+        return self._base.train_labelfree_select(*args, **kwargs)
+
     def train(self, *args: Any, **kwargs: Any) -> int:
         """Delegate Cellpose fine-tuning to ``BFS2CLI.train``.
 

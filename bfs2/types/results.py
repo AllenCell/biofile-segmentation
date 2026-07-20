@@ -23,6 +23,7 @@ __all__ = [
     "PreprocessResult",
     "SegmentationResult",
     "TrainingResult",
+    "LabelFreeTrainingResult",
     "TrackingResult",
     "FeatureResult",
     "ClassificationResult",
@@ -222,6 +223,62 @@ class TrainingResult(BaseResult):
                 "model_path": str(self.model_path) if self.model_path else None,
                 "compartment": self.compartment,
                 "base_model": self.base_model,
+                "n_source_volumes": self.n_source_volumes,
+                "n_train_samples": self.n_train_samples,
+                "n_test_samples": self.n_test_samples,
+                "train_losses": self.train_losses,
+                "test_losses": self.test_losses,
+                "loss_curve_path": str(self.loss_curve_path) if self.loss_curve_path else None,
+                "eval_metrics": self.eval_metrics,
+                "artifacts": self.artifacts.to_dict() if self.artifacts else None,
+                "summary_metrics": self.summary_metrics,
+            }
+        )
+        return result
+
+
+@dataclass
+class LabelFreeTrainingResult(BaseResult):
+    """
+    Result from fine-tuning a label-free (brightfield -> fluorescence) model.
+
+    Attributes:
+        model_path: Path to the trained model directory (model.ckpt + config.yaml),
+            drop-in for the label-free preprocessing inference path.
+        base_model: Registry architecture key the fine-tune started from.
+        base_ckpt: Released checkpoint that supplied the starting weights.
+        n_source_volumes: Number of 3D (input, target) pairs collected.
+        n_train_samples: Number of training source volumes.
+        n_test_samples: Number of held-out evaluation volumes.
+        train_losses: Per-epoch training loss.
+        test_losses: Per-epoch held-out loss.
+        loss_curve_path: Path to the saved loss-curve PNG (if rendered).
+        eval_metrics: Held-out regression metrics, e.g. {"volume": {"psnr": ...,
+            "pearson": ..., "mse": ...}}.
+        artifacts: Output artifact manifest.
+        summary_metrics: Summary statistics.
+    """
+
+    model_path: Path | None = None
+    base_model: str = ""
+    base_ckpt: Path | None = None
+    n_source_volumes: int = 0
+    n_train_samples: int = 0
+    n_test_samples: int = 0
+    train_losses: list[float] = field(default_factory=list)
+    test_losses: list[float] = field(default_factory=list)
+    loss_curve_path: Path | None = None
+    eval_metrics: dict[str, Any] = field(default_factory=dict)
+    artifacts: ArtifactManifest | None = None
+    summary_metrics: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "model_path": str(self.model_path) if self.model_path else None,
+                "base_model": self.base_model,
+                "base_ckpt": str(self.base_ckpt) if self.base_ckpt else None,
                 "n_source_volumes": self.n_source_volumes,
                 "n_train_samples": self.n_train_samples,
                 "n_test_samples": self.n_test_samples,

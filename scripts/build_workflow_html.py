@@ -70,6 +70,20 @@ TRAINING_RECIPES = [
         "rationale": "Label-free predictor feeding into the epithelium-thickness postprocess plugin.",
     },
     {
+        "slug": "labelfree-finetune-nuclei",
+        "title": "Label-free fine-tune — nuclei (ANM)",
+        "modality_label": "label-free · train",
+        "stage_class": "r-labelfree",
+        "rationale": "Fine-tune the Allen nuclei label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.",
+    },
+    {
+        "slug": "labelfree-finetune-cell",
+        "title": "Label-free fine-tune — cell / membrane (ACM v2)",
+        "modality_label": "label-free · train",
+        "stage_class": "r-labelfree",
+        "rationale": "Fine-tune the Allen cell label-free model from your own BFS project; raw-vs-preprocessed z-attenuation experiment.",
+    },
+    {
         "slug": "lls-seg-track",
         "title": "Lattice light sheet — segmentation and tracking",
         "modality_label": "lls · 3d+t",

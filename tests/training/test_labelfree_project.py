@@ -1,0 +1,175 @@
+"""Unit tests for label-free project-folder channel autodiscovery."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+import tifffile
+
+from bfs2.training.labelfree_project import (
+    _resolve_existing_model,
+    _wslify,
+    discover_pairs,
+    discover_project_pairs,
+    discover_seg_eval_config,
+    read_training_csv,
+    select_input_folder,
+    select_target_folder,
+)
+
+
+def _make_project(root, *, n_scenes=3, channels=(0, 1, 3), corrected_channels=(0, 1)):
+    """Build a minimal BFS project: param CSV + Raw_Crop + a corrected FL folder."""
+    (root / "configs").mkdir(parents=True, exist_ok=True)
+    (root / "configs" / "processing_parameters.csv").write_text(
+        "Parameter,Value,Stage,Description\n"
+        "nuclei_channel_index,1,io,Nuclei channel\n"
+        "cyto_channel_index,0,io,Cyto channel\n"
+        "bf_channel_index,3,io,Brightfield channel\n"
+        "channel_count,4,io,Channels\n"
+    )
+    stem = "exp"
+    raw = root / "preprocessed" / "Raw_Crop"
+    deep = root / "preprocessed" / "BROffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    for s in range(n_scenes):
+        sd_raw = raw / f"{stem}_S{s}"
+        sd_raw.mkdir(parents=True, exist_ok=True)
+        for c in channels:
+            tifffile.imwrite(str(sd_raw / f"{stem}_S{s}_C{c}_T0001.tif"), np.ones((4, 8, 8), np.uint16))
+        sd_deep = deep / f"{stem}_S{s}"
+        sd_deep.mkdir(parents=True, exist_ok=True)
+        for c in corrected_channels:
+            tifffile.imwrite(str(sd_deep / f"{stem}_S{s}_C{c}_T0001.tif"), np.ones((4, 8, 8), np.uint16) * 2)
+    return root
+
+
+@pytest.mark.unit
+def test_discover_project_pairs_nuclei_raw(tmp_path):
+    """Nuclei/raw pairs input C3 (brightfield) with target C1 from the raw folder."""
+    proj = _make_project(tmp_path / "proj")
+    pairs = discover_project_pairs(proj, compartment="nuclei", fl_source="raw")
+    assert len(pairs) == 3
+    assert all("_C3_" in p.input_path.name for p in pairs)
+    assert all("_C1_" in p.target_path.name for p in pairs)
+    assert all("Raw_Crop" in str(p.target_path) for p in pairs)
+
+
+@pytest.mark.unit
+def test_discover_project_pairs_cell_preprocessed(tmp_path):
+    """Cell/preprocessed pairs target C0 from the deepest-correction folder."""
+    proj = _make_project(tmp_path / "proj")
+    pairs = discover_project_pairs(proj, compartment="cell", fl_source="preprocessed")
+    assert len(pairs) == 3
+    assert all("_C0_" in p.target_path.name for p in pairs)
+    assert all("Denoised" in str(p.target_path) for p in pairs)
+
+
+@pytest.mark.unit
+def test_select_folders_raw_vs_preprocessed(tmp_path):
+    """Input is the raw folder; preprocessed target resolves to the deepest correction."""
+    proj = _make_project(tmp_path / "proj")
+    assert select_input_folder(proj).name == "Raw_Crop"
+    assert select_target_folder(proj, "raw").name == "Raw_Crop"
+    assert select_target_folder(proj, "preprocessed").name == "BROffsetCorrected_AttenuationCorrected_Denoised_Crop"
+
+
+@pytest.mark.unit
+def test_select_target_folder_explicit_missing_raises(tmp_path):
+    """An explicit fl_source folder that does not exist is rejected."""
+    proj = _make_project(tmp_path / "proj")
+    with pytest.raises(ValueError, match="not found"):
+        select_target_folder(proj, "NoSuchFolder")
+
+
+@pytest.mark.unit
+def test_discover_pairs_pools_multiple_projects(tmp_path):
+    """discover_pairs pools across multiple project dirs."""
+    a = _make_project(tmp_path / "a", n_scenes=2)
+    b = _make_project(tmp_path / "b", n_scenes=3)
+    pairs = discover_pairs([a, b], None, compartment="nuclei", fl_source="raw")
+    assert len(pairs) == 5
+
+
+@pytest.mark.unit
+def test_read_training_csv_with_header(tmp_path):
+    """A training CSV with a project_path column yields the listed paths."""
+    csv = tmp_path / "train.csv"
+    csv.write_text("project_path,note\n/data/p1,first\n/data/p2,second\n# comment\n")
+    paths = read_training_csv(csv)
+    # as_posix() so the assertion is platform-agnostic (str(Path) backslashes on Windows)
+    assert [p.as_posix() for p in paths] == ["/data/p1", "/data/p2"]
+
+
+@pytest.mark.unit
+def test_read_training_csv_plain_lines(tmp_path):
+    """A plain one-path-per-line file (no header) is accepted."""
+    csv = tmp_path / "plain.txt"
+    csv.write_text("/data/p1\n/data/p2\n")
+    paths = read_training_csv(csv)
+    assert len(paths) == 2
+
+
+@pytest.mark.unit
+def test_discover_project_pairs_missing_param_csv_raises(tmp_path):
+    """A project without a parameter CSV gives an actionable error."""
+    (tmp_path / "preprocessed").mkdir()
+    with pytest.raises(FileNotFoundError, match="processing_parameters"):
+        discover_project_pairs(tmp_path, compartment="nuclei", fl_source="raw")
+
+
+@pytest.mark.unit
+def test_wslify_rewrites_windows_drive():
+    assert _wslify("C:\\dev\\models\\m.ckpt") == "/mnt/c/dev/models/m.ckpt"
+    assert _wslify("D:/data/x") == "/mnt/d/data/x"
+    # A POSIX path is returned unchanged (only backslashes normalized).
+    assert _wslify("/mnt/c/dev/x") == "/mnt/c/dev/x"
+
+
+@pytest.mark.unit
+def test_resolve_existing_model_prefers_existing_and_wslifies(tmp_path):
+    model = tmp_path / "model.ckpt"
+    model.touch()
+    assert _resolve_existing_model(str(model)) == model
+    assert _resolve_existing_model("") is None
+    assert _resolve_existing_model("/no/such/path.ckpt") is None
+
+
+@pytest.mark.unit
+def test_discover_seg_eval_config_reads_models_and_anisotropy(tmp_path):
+    """Seg-eval config pulls model paths, voxel size, and effective anisotropy."""
+    (tmp_path / "configs").mkdir()
+    nuc = tmp_path / "nuc.ckpt"
+    nuc.touch()
+    rows = [
+        ("seg_model_nuc", str(nuc)),
+        ("seg_model_cyto", "/missing/cyto.ckpt"),
+        ("voxel_z_um", "0.5"),
+        ("seg_anisotropy_override", "true"),
+        ("seg_anisotropy_override_value", "1.0"),
+        ("anisotropy_ratio", "3.08"),
+        ("seg_nuclei_min_size", "1000"),
+        ("seg_cell_min_size", "2000"),
+    ]
+    body = "Parameter,Value,Stage,Description\n" + "".join(f"{k},{v},segment,desc\n" for k, v in rows)
+    (tmp_path / "configs" / "processing_parameters.csv").write_text(body)
+
+    cfg = discover_seg_eval_config(tmp_path)
+    assert cfg.nuclei_model == nuc
+    assert cfg.cell_model is None  # missing path -> None
+    assert cfg.voxel_z_um == 0.5
+    assert cfg.anisotropy == 1.0  # override on -> uses override value, not anisotropy_ratio
+    assert cfg.nuclei_min_size == 1000 and cfg.cell_min_size == 2000
+
+
+@pytest.mark.unit
+def test_discover_seg_eval_config_anisotropy_ratio_when_no_override(tmp_path):
+    (tmp_path / "configs").mkdir()
+    body = (
+        "Parameter,Value,Stage,Description\n"
+        "seg_anisotropy_override,false,segment,desc\n"
+        "anisotropy_ratio,3.08,metadata,desc\n"
+    )
+    (tmp_path / "configs" / "processing_parameters.csv").write_text(body)
+    cfg = discover_seg_eval_config(tmp_path)
+    assert cfg.anisotropy == 3.08
+    assert cfg.voxel_z_um == 1.0  # default when absent

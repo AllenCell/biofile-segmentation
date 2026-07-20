@@ -19,6 +19,7 @@ For help:
 
 from __future__ import annotations
 
+import re
 import signal
 import sys
 import time
@@ -34,6 +35,8 @@ from .api import (
     load_params_csv,
     run_classification,
     run_features,
+    run_labelfree_selection,
+    run_labelfree_training,
     run_pipeline,
     run_preprocessing,
     run_segmentation,
@@ -43,6 +46,7 @@ from .api import (
 from .types import (
     ClassificationRequest,
     FeatureRequest,
+    LabelFreeTrainingRequest,
     PipelineRequest,
     PreprocessRequest,
     SegmentationRequest,
@@ -115,8 +119,17 @@ def _parse_gpu_devices_param_raw(raw: str | None) -> list[int] | None:
     Accepts comma-separated integers (``"0,1"``) or the literal ``"auto"``,
     which expands to all currently-available GPUs (or ``[0]`` if none are
     visible). Raises ``ValueError`` on any other non-numeric value.
+
+    Python Fire parses ``--gpu-devices 0,1`` into a tuple ``(0, 1)`` and a single
+    ``--gpu-devices 0`` into an int, so normalize non-string inputs to a CSV string.
     """
-    if raw is None or not raw.strip():
+    if raw is None:
+        return None
+    if isinstance(raw, (tuple, list)):
+        raw = ",".join(str(x) for x in raw)
+    elif not isinstance(raw, str):
+        raw = str(raw)
+    if not raw.strip():
         return None
     if raw.strip().lower() == "auto":
         from bfs2.utils.gpu_scheduler import detect_available_gpu_count
@@ -158,6 +171,32 @@ def _parse_gpu_devices(gpu_devices, fallback: int = 0) -> list[int]:
         seen.add(gpu_id)
         out.append(gpu_id)
     return out or [int(fallback)]
+
+
+def _resolve_labelfree_output_dir(
+    output_dir: str, projects: list[Path], dirs: list[Path], training_csv: str | Path | None = None
+) -> Path:
+    """Resolve the label-free training output directory.
+
+    The CLI default is the literal ``"project"`` sentinel; ``Path("project").resolve()``
+    would create a stray ``<cwd>/project`` folder. When the sentinel is seen, anchor the
+    output at the first project dir (project mode), else the first project listed in
+    ``training_csv`` (training_csv-only mode), else the first dataset dir, else the
+    current working directory. An explicit path is resolved unchanged.
+    """
+    if str(output_dir) == "project":
+        if projects:
+            return projects[0].resolve()
+        if training_csv:
+            from bfs2.training.labelfree_project import read_training_csv
+
+            csv_projects = read_training_csv(Path(training_csv))
+            if csv_projects:
+                return csv_projects[0].resolve()
+        if dirs:
+            return dirs[0].resolve()
+        return Path.cwd().resolve()
+    return Path(output_dir).resolve()
 
 
 def _parse_base_models(base_models: str) -> list[str]:
@@ -956,6 +995,483 @@ class BFS2CLI:
 
         return 0 if result.success else 1
 
+    def train_labelfree(
+        self,
+        project_dirs: str = "",
+        training_csv: str = "",
+        init: str = "",
+        from_scratch: bool = False,
+        compartment: str = "nuclei",
+        fl_source: str = "preprocessed",
+        dataset_dirs: str = "",
+        output_dir: str = "project",
+        model_name: str = "",
+        input_suffix: str = "_input.tif",
+        target_suffix: str = "_target.tif",
+        roi_size: str = "",
+        overlap: float = 0.25,
+        sw_batch_size: int = 4,
+        patch_sampling: str = "tile",
+        tile_overlap: float = 0.5,
+        gpu_resident_stacks: bool = True,
+        prefetch: bool = True,
+        augment: bool = True,
+        aug_gamma: str = "0.9,1.5",
+        aug_flip: bool = True,
+        aug_rot90: bool = True,
+        aug_noise_std: float = 0.0,
+        lr_schedule: str = "cosine",
+        warmup_frac: float = 0.04,
+        lr_peak: float = 2e-4,
+        min_lr_ratio: float = 0.005,
+        exponential_gamma: float = 0.995,
+        grad_accum_steps: int = 1,
+        n_epochs: int = 50,
+        learning_rate: float = 1e-4,
+        weight_decay: float = 1e-4,
+        batch_size: int = 1,
+        patches_per_volume: int = 4,
+        loss: str = "l1",
+        msssim_weight: float = 0.1,
+        msssim_warmup_epochs: float = 0.0,
+        grad_weight: float = 0.5,
+        grad_z_weight: float = 0.5,
+        grad_clip_norm: float = 0.0,
+        boundary_weight_alpha: float = 3.0,
+        boundary_weight_sigma: float = 2.0,
+        test_split: float = 0.1,
+        recursive: bool = True,
+        gpu: bool = True,
+        gpu_device: int = 0,
+        gpu_devices: str = "",
+        seed: int = 0,
+        seg_eval: bool = True,
+        seg_eval_save_float32: bool = False,
+        seg_eval_out_min: float | None = None,
+        seg_eval_out_max: float | None = None,
+        seg_eval_out_max_percentile: float = 99.0,
+        seg_eval_out_min_mode_offset_bins: int = 0,
+        oversample_fraction: float = 0.0,
+        interphase_class: str = "interphase",
+        class_fraction_rules: str = "",
+        class_min_confidence: float = 0.0,
+        predictions_csv: str = "",
+        early_stop_patience: int = 0,
+        early_stop_min_delta: float = 0.0,
+        snapshot_every_n_epochs: int = 0,
+        dry_run: bool = False,
+        verbose: bool = False,
+    ) -> int:
+        """
+        Train/fine-tune a label-free (brightfield -> fluorescence) model from BFS volumes.
+
+        Project mode (recommended): pass ``project_dirs`` (and/or ``training_csv``) and the
+        brightfield input + ``compartment`` fluorescence target are autodiscovered from each
+        project's processing_parameters.csv. ``fl_source`` picks the raw or preprocessed
+        target channel — train one model per source to test whether fluorescence
+        z-attenuation is a property of the training data. The trained model directory
+        (``model.ckpt`` + ``config.yaml``) drops straight into the label-free preprocessing path.
+
+        Args:
+            project_dirs: Comma-separated BFS project folders (autodiscovery mode).
+            training_csv: CSV listing project folder paths (one per row; pooled with project_dirs).
+            init: Initialization. A checkpoint path (e.g. acm_v2.ckpt) fine-tunes from it;
+                "scratch" random-initializes the default label-free DynUNet.
+            from_scratch: Train from random weights. With ``--init <ckpt>`` this keeps that
+                checkpoint's architecture but discards its weights (architecture-matched
+                scratch run); with ``--init scratch`` it uses the default DynUNet.
+            compartment: Target fluorescence compartment: "nuclei" or "cell".
+            fl_source: Target channel version: "raw", "preprocessed" (deepest correction),
+                or an explicit preprocessed folder name.
+            dataset_dirs: Suffix mode alternative — dirs of paired input/target TIFFs.
+            output_dir: Output directory (default: project).
+            model_name: Trained model directory name (default: lf_<compartment>_<fl_source>).
+            input_suffix: (suffix mode) transmitted-light input suffix.
+            target_suffix: (suffix mode) ground-truth fluorescence suffix.
+            roi_size: Comma-separated 3D patch size "Z,Y,X" (empty = checkpoint/default roi).
+            overlap: Sliding-window overlap for held-out inference.
+            sw_batch_size: Sliding-window batch size for held-out inference.
+            patch_sampling: "tile" (GPU-resident full-coverage z-stack tiling) or "random"
+                (legacy per-epoch random crops, for A/B comparison).
+            tile_overlap: Tile-start overlap fraction in [0, 1) for patch_sampling="tile".
+            gpu_resident_stacks: Keep the whole stack on GPU and slice tiles there.
+            prefetch: Background-load the next stack while training the current.
+            augment: Enable on-GPU augmentation.
+            aug_gamma: Gamma range "lo,hi" applied to input only (empty disables).
+            aug_flip: Random flips over Z/Y/X (applied to input and target).
+            aug_rot90: Random in-plane rot90 on Y,X (applied to input and target).
+            aug_noise_std: Gaussian noise std added to input only.
+            lr_schedule: "cosine", "plateau", "constant", or "exponential".
+            warmup_frac: Fraction of total steps used for cosine warmup, in [0, 1).
+            lr_peak: Cosine/exponential peak LR; "constant" uses learning_rate.
+            min_lr_ratio: Cosine floor = lr_peak * min_lr_ratio, in [0, 1].
+            exponential_gamma: Per-epoch decay for lr_schedule="exponential".
+            grad_accum_steps: Optimizer-step accumulation count (>= 1).
+            n_epochs: Number of training epochs.
+            learning_rate: Learning rate.
+            weight_decay: Weight decay.
+            batch_size: Training batch size (patches per step).
+            patches_per_volume: Random patches drawn per source volume each epoch.
+            loss: Regression loss, "l1", "mse", "l1_msssim", "l1_grad", or "l1_boundary".
+            boundary_weight_alpha: l1_boundary rim up-weight strength (weight = 1 + alpha*blur).
+            boundary_weight_sigma: l1_boundary Gaussian boundary-falloff sigma in voxels.
+            msssim_weight: Weight on the (1 - SSIM) term when loss="l1_msssim" (default 0.1).
+            msssim_warmup_epochs: Ramp the SSIM weight 0->target over N epochs (0 = constant).
+                Use ~1.0 to stably train a larger weight (constant large weights diverge).
+            grad_weight: Weight on the gradient-difference term when loss="l1_grad" (default 0.5).
+            grad_z_weight: Relative z-axis weight in the l1_grad gradient term (default 0.5).
+            grad_clip_norm: Clip global grad-norm before each optimizer step (0 = off). Use
+                ~1.0 to stabilize sharp losses (e.g. l1_msssim) on oversampled tiles.
+            test_split: Fraction of source volumes held out for evaluation.
+            recursive: (suffix mode) search dataset_dirs recursively.
+            gpu: Use GPU acceleration.
+            gpu_device: GPU device index.
+            seed: RNG seed for splitting/cropping reproducibility.
+            seg_eval: After training, segment the predicted channel with the project's
+                Cellpose model and benchmark vs ground-truth masks (accuracy vs IoU/depth/CNR).
+            seg_eval_save_float32: Also save the raw float32 predicted stacks (for tuning
+                the contrast clip from their histograms), in addition to the uint16 stacks.
+            seg_eval_out_min: Constant float lower clip (noise floor) for float32->uint16.
+                Empty = sample the modal floor off the first held-out volume and hold constant.
+            seg_eval_out_max: Constant float upper clip for float32->uint16. Empty = use
+                seg_eval_out_max_percentile of the first held-out volume, held constant.
+            seg_eval_out_max_percentile: Upper percentile (90-99.9) for the auto out_max.
+            seg_eval_out_min_mode_offset_bins: Nudge the auto modal floor by N histogram bins.
+            oversample_fraction: Target fraction of crops/epoch containing a non-interphase
+                object (0 = off). Needs the project gold masks + classifier predictions.
+            interphase_class: The "common" class name; every OTHER class is oversampled.
+            class_fraction_rules: Comma/semicolon-separated cellpose-style per-class targets,
+                e.g. "mitotic>=1:0.3;apoptosis>=1:0.1". Explicit rules win for their class.
+            class_min_confidence: Drop classifier predictions below this confidence (0-1).
+            predictions_csv: Explicit classifier predictions.csv (else newest under
+                classifier_predictions/).
+            early_stop_patience: Stop if test loss hasn't improved for N epochs (0 = off,
+                always runs to n_epochs).
+            early_stop_min_delta: Min test-loss improvement to reset early-stop patience.
+            snapshot_every_n_epochs: Save a timestamped model snapshot every N epochs (0 = off).
+            dry_run: Stage the dataset only; skip the actual training.
+            verbose: Show detailed output.
+
+        Returns:
+            Exit code (0 = success, 1 = failure).
+        """
+        projects = [Path(d.strip()) for d in str(project_dirs).split(",") if d.strip()]
+        dirs = [Path(d.strip()) for d in str(dataset_dirs).split(",") if d.strip()]
+        if not projects and not dirs and not training_csv:
+            print("Error: provide project_dirs (and/or training_csv) or dataset_dirs")
+            sys.exit(1)
+
+        # Three init modes:
+        #   --init <ckpt>                      -> fine-tune (architecture + weights from ckpt)
+        #   --init scratch                     -> random weights, DEFAULT architecture
+        #   --init <ckpt> --from-scratch True  -> random weights, but that ckpt's ARCHITECTURE
+        explicit_scratch = str(init).strip().lower() == "scratch"
+        ckpt_path = None if explicit_scratch else (Path(init) if init else None)
+        from_scratch = explicit_scratch or bool(from_scratch)
+        if not from_scratch and ckpt_path is None:
+            print(
+                "Error: --init must be a checkpoint path to fine-tune from, or 'scratch'. "
+                "To train from scratch using an existing model's architecture, pass "
+                "--init <ckpt> --from-scratch True."
+            )
+            sys.exit(1)
+
+        try:
+            roi_tuple = tuple(int(v.strip()) for v in str(roi_size).split(",") if v.strip())
+        except ValueError:
+            print("Error: roi_size must be comma-separated integers in Z,Y,X order, e.g. '16,128,128'")
+            sys.exit(1)
+        if roi_tuple and len(roi_tuple) != 3:
+            print("Error: roi_size must contain exactly 3 integers in Z,Y,X order (or be empty)")
+            sys.exit(1)
+
+        gamma_str = str(aug_gamma).strip()
+        if not gamma_str:
+            gamma_tuple = None
+        else:
+            try:
+                gamma_vals = tuple(float(v.strip()) for v in gamma_str.split(",") if v.strip())
+            except ValueError:
+                print("Error: aug_gamma must be 'lo,hi' floats (e.g. '0.9,1.5') or empty to disable")
+                sys.exit(1)
+            if len(gamma_vals) != 2:
+                print("Error: aug_gamma must contain exactly 2 floats 'lo,hi' (or be empty)")
+                sys.exit(1)
+            gamma_tuple = gamma_vals
+
+        # Accept class-fraction rules as a comma- or semicolon-separated string.
+        rules_list = [r.strip() for r in re.split(r"[,;]", str(class_fraction_rules)) if r.strip()]
+
+        if from_scratch:
+            label = f"scratch_{ckpt_path.stem}" if ckpt_path is not None else "scratch"
+        else:
+            label = ckpt_path.stem
+        name = model_name or f"lf_{compartment}_{fl_source}_{label}"
+
+        request = LabelFreeTrainingRequest(
+            project_dirs=projects,
+            training_csv=Path(training_csv) if training_csv else None,
+            compartment=compartment,
+            fl_source=fl_source,
+            dataset_dirs=dirs,
+            base_ckpt=ckpt_path,
+            from_scratch=from_scratch,
+            output_dir=_resolve_labelfree_output_dir(output_dir, projects, dirs, training_csv=training_csv),
+            base_model=label,
+            model_name=name,
+            input_suffix=input_suffix,
+            target_suffix=target_suffix,
+            roi_size=roi_tuple,
+            overlap=overlap,
+            sw_batch_size=sw_batch_size,
+            patch_sampling=patch_sampling,
+            tile_overlap=tile_overlap,
+            gpu_resident_stacks=gpu_resident_stacks,
+            prefetch=prefetch,
+            augment=augment,
+            aug_gamma=gamma_tuple,
+            aug_flip=aug_flip,
+            aug_rot90=aug_rot90,
+            aug_noise_std=aug_noise_std,
+            lr_schedule=lr_schedule,
+            warmup_frac=warmup_frac,
+            lr_peak=lr_peak,
+            min_lr_ratio=min_lr_ratio,
+            exponential_gamma=exponential_gamma,
+            grad_accum_steps=grad_accum_steps,
+            n_epochs=n_epochs,
+            learning_rate=learning_rate,
+            weight_decay=weight_decay,
+            batch_size=batch_size,
+            patches_per_volume=patches_per_volume,
+            loss=loss,
+            msssim_weight=msssim_weight,
+            msssim_warmup_epochs=msssim_warmup_epochs,
+            grad_weight=grad_weight,
+            grad_z_weight=grad_z_weight,
+            grad_clip_norm=grad_clip_norm,
+            boundary_weight_alpha=boundary_weight_alpha,
+            boundary_weight_sigma=boundary_weight_sigma,
+            test_split=test_split,
+            recursive=recursive,
+            use_gpu=gpu,
+            gpu_device=gpu_device,
+            gpu_devices=_parse_gpu_devices_param_raw(gpu_devices),
+            seed=seed,
+            seg_eval=seg_eval,
+            seg_eval_save_float32=seg_eval_save_float32,
+            seg_eval_out_min=seg_eval_out_min,
+            seg_eval_out_max=seg_eval_out_max,
+            seg_eval_out_max_percentile=seg_eval_out_max_percentile,
+            seg_eval_out_min_mode_offset_bins=seg_eval_out_min_mode_offset_bins,
+            oversample_fraction=oversample_fraction,
+            interphase_class=interphase_class,
+            class_fraction_rules=rules_list,
+            class_min_confidence=class_min_confidence,
+            predictions_csv=Path(predictions_csv) if predictions_csv else None,
+            early_stop_patience=early_stop_patience,
+            early_stop_min_delta=early_stop_min_delta,
+            snapshot_every_n_epochs=snapshot_every_n_epochs,
+            dry_run=dry_run,
+        )
+
+        src = f"{len(projects)} project(s)" if projects else f"{len(dirs)} dataset dir(s)"
+        if from_scratch:
+            init_desc = f"scratch (arch from {ckpt_path.name})" if ckpt_path is not None else "scratch"
+        else:
+            init_desc = f"fine-tune {ckpt_path.name}"
+        print(f"Label-free training '{name}' [{compartment}/{fl_source}, {init_desc}] from {src}")
+        result = run_labelfree_training(request, progress_callback=_progress_callback)
+        _print_result(result, verbose)
+
+        return 0 if result.success else 1
+
+    def train_labelfree_select(
+        self,
+        project_dirs: str = "",
+        ckpts: str = "",
+        compartment: str = "nuclei",
+        fl_source: str = "preprocessed",
+        training_csv: str = "",
+        include_scratch: bool = True,
+        gpu_devices: str = "",
+        output_dir: str = "project",
+        model_name: str = "lf_select",
+        roi_size: str = "",
+        patch_sampling: str = "tile",
+        tile_overlap: float = 0.5,
+        gpu_resident_stacks: bool = True,
+        prefetch: bool = True,
+        augment: bool = True,
+        aug_gamma: str = "0.9,1.5",
+        aug_flip: bool = True,
+        aug_rot90: bool = True,
+        aug_noise_std: float = 0.0,
+        lr_schedule: str = "cosine",
+        warmup_frac: float = 0.04,
+        lr_peak: float = 2e-4,
+        min_lr_ratio: float = 0.005,
+        exponential_gamma: float = 0.995,
+        grad_accum_steps: int = 1,
+        n_epochs: int = 50,
+        learning_rate: float = 1e-4,
+        weight_decay: float = 1e-4,
+        batch_size: int = 1,
+        patches_per_volume: int = 4,
+        loss: str = "l1",
+        test_split: float = 0.1,
+        oversample_fraction: float = 0.0,
+        interphase_class: str = "interphase",
+        class_fraction_rules: str = "",
+        class_min_confidence: float = 0.0,
+        predictions_csv: str = "",
+        early_stop_patience: int = 0,
+        early_stop_min_delta: float = 0.0,
+        snapshot_every_n_epochs: int = 0,
+        criterion: str = "pearson",
+        gpu: bool = True,
+        seed: int = 0,
+    ) -> int:
+        """
+        Compare label-free base models and rank them by held-out regression quality.
+
+        The label-free analog of Cellpose base-model selection: fine-tunes each candidate
+        checkpoint (and optionally a from-scratch model) on the SAME autodiscovered
+        project data and volume split, then ranks them by Pearson/SSIM/MSE. Candidate runs
+        are distributed across ``gpu_devices``. Writes ``model_selection.csv`` + a plot to
+        ``<output_dir>/training/<model_name>_selection/``.
+
+        Args:
+            project_dirs: Comma-separated BFS project folders (autodiscovery).
+            ckpts: Comma-separated checkpoint paths to compare as fine-tune bases
+                (e.g. acm_v2.ckpt,acm_v3.ckpt for cell; anm.ckpt for nuclei).
+            compartment: Target fluorescence compartment: "nuclei" or "cell".
+            fl_source: Target channel version: "raw", "preprocessed", or a folder name.
+            training_csv: CSV of project paths (pooled with project_dirs).
+            include_scratch: Also train a from-scratch model as a candidate.
+            gpu_devices: Comma-separated GPU indices (e.g. "0,1"); empty = single device.
+            output_dir: Output directory (default: project).
+            model_name: Base name for the selection run.
+            roi_size: Comma-separated 3D patch size "Z,Y,X" (empty = checkpoint/default).
+            patch_sampling/tile_overlap/gpu_resident_stacks/prefetch: Tiled-training data path
+                applied to every candidate (see `bfs train_labelfree`).
+            augment/aug_gamma/aug_flip/aug_rot90/aug_noise_std: On-GPU augmentation applied to
+                every candidate (aug_gamma is "lo,hi" floats or empty to disable).
+            lr_schedule/warmup_frac/lr_peak/min_lr_ratio/exponential_gamma/grad_accum_steps:
+                Shared LR schedule + grad-accumulation recipe applied to every candidate.
+            n_epochs/learning_rate/weight_decay/batch_size/patches_per_volume/loss/test_split:
+                Shared training recipe applied to every candidate.
+            oversample_fraction/interphase_class/class_fraction_rules/class_min_confidence/predictions_csv:
+                Shared phenotype-oversampling config applied to every candidate (see
+                `bfs train_labelfree`); class_fraction_rules is a comma/semicolon-separated string.
+            early_stop_patience/early_stop_min_delta/snapshot_every_n_epochs: Shared early-stop +
+                snapshot config applied to every candidate.
+            criterion: Primary ranking metric (default "pearson").
+            gpu: Use GPU acceleration.
+            seed: RNG seed.
+
+        Returns:
+            Exit code (0 = success, 1 = failure).
+        """
+        projects = [Path(d.strip()) for d in str(project_dirs).split(",") if d.strip()]
+        ckpt_list = [Path(c.strip()) for c in str(ckpts).split(",") if c.strip()]
+        try:
+            devices = _parse_gpu_devices_param_raw(gpu_devices) or []
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            sys.exit(1)
+        if not projects and not training_csv:
+            print("Error: provide project_dirs (and/or training_csv)")
+            sys.exit(1)
+        if not ckpt_list and not include_scratch:
+            print("Error: provide --ckpts to compare and/or --include-scratch")
+            sys.exit(1)
+        try:
+            roi_tuple = tuple(int(v.strip()) for v in str(roi_size).split(",") if v.strip())
+        except ValueError:
+            print("Error: roi_size must be comma-separated integers in Z,Y,X order")
+            sys.exit(1)
+
+        gamma_str = str(aug_gamma).strip()
+        if not gamma_str:
+            gamma_tuple = None
+        else:
+            try:
+                gamma_vals = tuple(float(v.strip()) for v in gamma_str.split(",") if v.strip())
+            except ValueError:
+                print("Error: aug_gamma must be 'lo,hi' floats (e.g. '0.9,1.5') or empty to disable")
+                sys.exit(1)
+            if len(gamma_vals) != 2:
+                print("Error: aug_gamma must contain exactly 2 floats 'lo,hi' (or be empty)")
+                sys.exit(1)
+            gamma_tuple = gamma_vals
+
+        candidates = [{"name": c.stem, "base_ckpt": c, "from_scratch": False} for c in ckpt_list]
+        if include_scratch:
+            candidates.append({"name": "scratch", "base_ckpt": None, "from_scratch": True})
+
+        # Accept class-fraction rules as a comma- or semicolon-separated string.
+        rules_list = [r.strip() for r in re.split(r"[,;]", str(class_fraction_rules)) if r.strip()]
+
+        # Shared recipe request; per-candidate base_ckpt/from_scratch are set in the sweep.
+        request = LabelFreeTrainingRequest(
+            project_dirs=projects,
+            training_csv=Path(training_csv) if training_csv else None,
+            compartment=compartment,
+            fl_source=fl_source,
+            from_scratch=True,  # placeholder so construction validates; overridden per candidate
+            output_dir=_resolve_labelfree_output_dir(output_dir, projects, [], training_csv=training_csv),
+            model_name=model_name,
+            roi_size=roi_tuple,
+            patch_sampling=patch_sampling,
+            tile_overlap=tile_overlap,
+            gpu_resident_stacks=gpu_resident_stacks,
+            prefetch=prefetch,
+            augment=augment,
+            aug_gamma=gamma_tuple,
+            aug_flip=aug_flip,
+            aug_rot90=aug_rot90,
+            aug_noise_std=aug_noise_std,
+            lr_schedule=lr_schedule,
+            warmup_frac=warmup_frac,
+            lr_peak=lr_peak,
+            min_lr_ratio=min_lr_ratio,
+            exponential_gamma=exponential_gamma,
+            grad_accum_steps=grad_accum_steps,
+            n_epochs=n_epochs,
+            learning_rate=learning_rate,
+            weight_decay=weight_decay,
+            batch_size=batch_size,
+            patches_per_volume=patches_per_volume,
+            loss=loss,
+            test_split=test_split,
+            oversample_fraction=oversample_fraction,
+            interphase_class=interphase_class,
+            class_fraction_rules=rules_list,
+            class_min_confidence=class_min_confidence,
+            predictions_csv=Path(predictions_csv) if predictions_csv else None,
+            early_stop_patience=early_stop_patience,
+            early_stop_min_delta=early_stop_min_delta,
+            snapshot_every_n_epochs=snapshot_every_n_epochs,
+            use_gpu=gpu,
+            gpu_device=devices[0] if devices else 0,
+            seed=seed,
+        )
+
+        print(
+            f"Label-free model selection [{compartment}/{fl_source}]: "
+            f"{len(candidates)} candidate(s) across GPU(s) {devices or [0]}"
+        )
+        df = run_labelfree_selection(request, candidates, gpu_devices=devices or None, criterion=criterion)
+        try:
+            best = df[df["best"]].iloc[0] if "best" in df.columns and df["best"].any() else None
+        except Exception:
+            best = None
+        if best is not None:
+            print(f"\nBest model: {best['model']}  (pearson={best.get('pearson')}, ssim={best.get('ssim')})")
+        print(df.to_string(index=False))
+        return 0
+
     def train_sweep(
         self,
         dataset_dirs: str,
@@ -1010,9 +1526,11 @@ class BFS2CLI:
         devices = _parse_gpu_devices(gpu_devices, fallback=0) if gpu_devices else None
         plane_tuple = tuple(p.strip().upper() for p in str(planes).split(",") if p.strip())
 
+        resolved_output_dir = _resolve_labelfree_output_dir(output_dir, [], dirs)
+
         request = TrainingRequest(
             dataset_dirs=dirs,
-            output_dir=Path(output_dir).resolve(),
+            output_dir=resolved_output_dir,
             compartment=compartment,
             channel=None if int(channel) < 0 else int(channel),
             base_model=base_model,
@@ -1030,7 +1548,7 @@ class BFS2CLI:
             seed=seed,
         )
 
-        output_root = Path(output_dir).resolve() / "training" / f"{model_name}_sweep"
+        output_root = resolved_output_dir / "training" / f"{model_name}_sweep"
         print(f"Learning-curve sweep: sizes={size_list} devices={devices or 'single'}")
         df = run_sweep(request, size_list, output_root, gpu_devices=devices)
         if df.empty:

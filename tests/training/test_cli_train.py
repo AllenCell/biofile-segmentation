@@ -37,6 +37,91 @@ def test_cli_train_dry_run_returns_success(tmp_path):
     assert rc == 0
 
 
+def _make_labelfree_dataset(d, n=2):
+    d.mkdir(parents=True, exist_ok=True)
+    for i in range(n):
+        tifffile.imwrite(str(d / f"fov{i}_input.tif"), np.random.randint(0, 255, (5, 16, 16), dtype=np.uint16))
+        tifffile.imwrite(str(d / f"fov{i}_target.tif"), np.random.randint(0, 255, (5, 16, 16), dtype=np.uint16))
+
+
+@pytest.mark.unit
+def test_cli_train_labelfree_dry_run_wires_new_flags(tmp_path):
+    """`bfs train_labelfree` (dry run) accepts the tiling/schedule/aug flags and returns 0."""
+    data = tmp_path / "data"
+    _make_labelfree_dataset(data)
+
+    rc = BFS2CLI().train_labelfree(
+        dataset_dirs=str(data),
+        init="scratch",
+        output_dir=str(tmp_path / "out"),
+        patch_sampling="random",
+        tile_overlap=0.25,
+        augment=False,
+        aug_gamma="",
+        lr_schedule="constant",
+        grad_accum_steps=2,
+        loss="l1_msssim",
+        seg_eval=False,
+        dry_run=True,
+    )
+    assert rc == 0
+
+
+@pytest.mark.unit
+def test_cli_train_labelfree_dry_run_wires_oversample_flags(tmp_path):
+    """`bfs train_labelfree` parses the oversample/early-stop/snapshot flags (rules as a string)."""
+    data = tmp_path / "data"
+    _make_labelfree_dataset(data)
+
+    rc = BFS2CLI().train_labelfree(
+        dataset_dirs=str(data),
+        init="scratch",
+        output_dir=str(tmp_path / "out"),
+        oversample_fraction=0.3,
+        interphase_class="g1",
+        class_fraction_rules="mitotic>=1:0.3;apoptosis>=1:0.1",
+        class_min_confidence=0.5,
+        early_stop_patience=5,
+        snapshot_every_n_epochs=10,
+        seg_eval=False,
+        dry_run=True,
+    )
+    assert rc == 0
+
+
+@pytest.mark.unit
+def test_cli_train_labelfree_rejects_bad_class_fraction_rule(tmp_path):
+    """A malformed class_fraction_rules string is rejected at request construction."""
+    data = tmp_path / "data"
+    _make_labelfree_dataset(data)
+
+    with pytest.raises(ValueError, match="class-fraction rule"):
+        BFS2CLI().train_labelfree(
+            dataset_dirs=str(data),
+            init="scratch",
+            output_dir=str(tmp_path / "out"),
+            class_fraction_rules="mitotic>=1",  # missing :fraction
+            seg_eval=False,
+            dry_run=True,
+        )
+
+
+@pytest.mark.unit
+def test_cli_train_labelfree_rejects_bad_aug_gamma(tmp_path):
+    """A single-value aug_gamma is rejected before constructing the request."""
+    data = tmp_path / "data"
+    _make_labelfree_dataset(data)
+
+    with pytest.raises(SystemExit):
+        BFS2CLI().train_labelfree(
+            dataset_dirs=str(data),
+            init="scratch",
+            output_dir=str(tmp_path / "out"),
+            aug_gamma="0.9",
+            dry_run=True,
+        )
+
+
 @pytest.mark.unit
 def test_cli_train_requires_dataset_dirs(tmp_path):
     """Test that an empty dataset_dirs exits with an error."""

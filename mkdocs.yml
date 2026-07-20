@@ -45,6 +45,8 @@ nav:
           - 40x spinning-disk seg+track: workflows/training/40x-spinning-disk-seg-track.md
           - Mitotic classification: workflows/training/mitotic-classification.md
           - Zeiss 20x label-free epithelium: workflows/training/zeiss-20x-labelfree-epithelium.md
+          - Label-free fine-tune — nuclei (ANM): workflows/training/labelfree-finetune-nuclei.md
+          - Label-free fine-tune — cell (ACM v2): workflows/training/labelfree-finetune-cell.md
           - Lattice light sheet seg+track: workflows/training/lls-seg-track.md
           - Fixed-cell immunostain: workflows/training/fixed-cell-immunostain.md
           - Cell sorting plugin: workflows/training/seg-cell-sorting-plugin.md
