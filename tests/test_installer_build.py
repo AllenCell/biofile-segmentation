@@ -2276,3 +2276,161 @@ def test_verify_cp3_env_torch_failure_suggests_torch_reinstall(tmp_path):
     assert "torch" in msg
     assert "torchvision" in msg
     assert "cu132" in msg
+
+
+@pytest.mark.unit
+class TestPreinstallTritonPy314:
+    """Test _preinstall_triton_py314 (cp314t-retagged triton-windows on Windows)."""
+
+    def test_skips_when_not_gpu(self, tmp_path):
+        """Triton is a GPU-only kernel backend — CPU installs skip it entirely."""
+        installer = _make_installer()
+        installer.gpu = False
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_install_fork_wheel") as mock_fork,
+        ):
+            installer._preinstall_triton_py314(tmp_path, tmp_path)
+        mock_fork.assert_not_called()
+
+    def test_skips_when_minor_is_3_13(self, tmp_path):
+        """Non-free-threaded venvs install triton-windows from PyPI, not here."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(installer, "_install_fork_wheel") as mock_fork,
+        ):
+            installer._preinstall_triton_py314(tmp_path, tmp_path)
+        mock_fork.assert_not_called()
+
+    def test_skips_on_linux_3_14t(self, tmp_path):
+        """Linux 3.14t resolves triton from PyPI — no retagged wheel needed."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_install_fork_wheel") as mock_fork,
+        ):
+            installer._preinstall_triton_py314(tmp_path, tmp_path)
+        mock_fork.assert_not_called()
+
+    def test_skips_with_warning_when_sha_unpinned(self, tmp_path):
+        """3.14t Windows with no pinned SHA warns and continues (non-fatal)."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TRITON_CP314T_SHA256", {"win_amd64": ""}),
+            patch.object(installer, "_install_fork_wheel") as mock_fork,
+        ):
+            installer._preinstall_triton_py314(tmp_path, tmp_path)
+        mock_fork.assert_not_called()
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("No cp314t triton-windows wheel pinned" in m for m in log_messages)
+
+    def test_installs_when_sha_pinned(self, tmp_path):
+        """3.14t Windows with a pinned SHA downloads + installs the retagged wheel."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TRITON_WINDOWS_VERSION", "3.7.0.post26"),
+            patch.object(inst_mod, "TRITON_CP314T_SHA256", {"win_amd64": "abc123"}),
+            patch.object(installer, "_install_fork_wheel") as mock_fork,
+        ):
+            installer._preinstall_triton_py314(tmp_path, tmp_path)
+        mock_fork.assert_called_once()
+        kwargs = mock_fork.call_args.kwargs
+        assert kwargs["label"] == "triton-windows"
+        assert kwargs["expected_sha"] == "abc123"
+        assert kwargs["wheel_url"].endswith("triton_windows-3.7.0.post26-cp314-cp314t-win_amd64.whl")
+
+    def test_install_failure_is_non_fatal(self, tmp_path):
+        """A download/install error warns but does not raise (torch.compile optional)."""
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(inst_mod, "TRITON_CP314T_SHA256", {"win_amd64": "abc123"}),
+            patch.object(installer, "_install_fork_wheel", side_effect=RuntimeError("download boom")),
+        ):
+            installer._preinstall_triton_py314(tmp_path, tmp_path)  # must not raise
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("non-fatal" in m for m in log_messages)
+
+
+@pytest.mark.unit
+class TestInstallTritonWindows:
+    """Test _install_triton_windows (triton-windows from PyPI on Windows GPU)."""
+
+    def test_skips_when_not_gpu(self, tmp_path):
+        installer = _make_installer()
+        installer.gpu = False
+        installer.log = MagicMock()
+        with patch.object(inst_mod, "IS_WINDOWS", True), patch.object(inst_mod, "_run") as mock_run:
+            installer._install_triton_windows(tmp_path, tmp_path)
+        mock_run.assert_not_called()
+
+    def test_skips_off_windows(self, tmp_path):
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        with patch.object(inst_mod, "IS_WINDOWS", False), patch.object(inst_mod, "_run") as mock_run:
+            installer._install_triton_windows(tmp_path, tmp_path)
+        mock_run.assert_not_called()
+
+    def test_installs_compile_extra_on_windows_gpu(self, tmp_path):
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        ok = MagicMock()
+        ok.returncode = 0
+        ok.stderr = ""
+        spec = "triton-windows==3.7.0.post26; platform_system == 'Windows'"
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(installer, "_resolve_extra_requirements", return_value=[spec]),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._install_triton_windows(tmp_path, tmp_path)
+        mock_run.assert_called_once()
+        cmd = mock_run.call_args.args[0]
+        assert cmd[:3] == ["uv", "pip", "install"]
+        assert spec in cmd
+
+    def test_install_failure_is_non_fatal(self, tmp_path):
+        installer = _make_installer()
+        installer.gpu = True
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        fail = MagicMock()
+        fail.returncode = 1
+        fail.stderr = "no cp314t wheel"
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(installer, "_resolve_extra_requirements", return_value=["triton-windows==3.7.0.post26"]),
+            patch.object(inst_mod, "_run", return_value=fail),
+        ):
+            installer._install_triton_windows(tmp_path, tmp_path)  # must not raise
+        log_messages = [str(c) for c in installer.log.call_args_list]
+        assert any("non-fatal" in m for m in log_messages)

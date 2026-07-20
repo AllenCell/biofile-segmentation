@@ -587,6 +587,17 @@ def compile_model_torch(model: Any) -> Any:
         return model
 
     try:
+        # torch.compile is lazy: Inductor lowering happens on the first forward
+        # pass inside Cellpose's eval, NOT here — so a LoweringException would
+        # escape this try/except and hard-abort segmentation. Cellpose-SAM's ViT
+        # patch-embed (vit.py: F.conv2d(x, proj.weight.data[:, :x.shape[1]])) is a
+        # dynamic weight slice that Inductor cannot lower under max-autotune
+        # ("TypeError: object() takes no arguments" on aten.convolution.default).
+        # suppress_errors makes dynamo fall back to eager on that subgraph instead
+        # of raising, so inference still completes.
+        import torch._dynamo as _dynamo
+
+        _dynamo.config.suppress_errors = True
         logger.info("Compiling Cellpose model with torch.compile(mode='max-autotune')")
         model.net = torch.compile(model.net, mode="max-autotune")
         logger.info("torch.compile configured — compilation will occur on first inference")

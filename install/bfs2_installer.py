@@ -325,6 +325,30 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
     },
 }
 
+# triton-windows — torch.compile / TensorRT inductor kernel backend on Windows
+# (see pyproject [compile] for the rationale). torch pins `triton` only on Linux
+# and PyPI has no Windows triton, so a Windows GPU env without triton-windows
+# can't generate kernels (lowering fails with "object() takes no arguments").
+#   - 3.13 / 3.14: installed from PyPI by _install_triton_windows (cp313/cp314
+#     wheels exist).
+#   - 3.14t: triton-windows ships NO cp314t wheel on PyPI, and retagging the cp314
+#     wheel does NOT work (a GIL-built libtriton.pyd links against python314.dll,
+#     absent from a free-threaded interpreter → "DLL load failed", CI run
+#     28183498244). So _preinstall_triton_py314 installs a genuine cp314t wheel
+#     SOURCE-BUILT from the official triton-lang/triton-windows repo at tag
+#     v3.7.0-windows.post26 (triton 3.7.0) via cibuildwheel
+#     (build-freethreaded-wheels.yml: build-triton-windows) and published to the
+#     freethreaded release. Empty SHA => skip-with-warning (torch.compile/TRT are
+#     optional and degrade to eager, so a missing wheel never aborts the install).
+#   - Linux 3.14t: triton cp314t ships on PyPI — no action.
+TRITON_WINDOWS_VERSION = "3.7.0.post26"
+TRITON_CP314T_SHA256: dict[str, str] = {
+    # Source-built from triton-lang/triton-windows @ v3.7.0-windows.post26 by
+    # build-freethreaded-wheels.yml (CI run 28193860814): "triton 3.7.0 - import
+    # ok (free-threaded)" on windows-2022.
+    "win_amd64": "c779eddf19081e80d1b3a1e15416506ec9afb50a1080e4ab9082fd519defaaac",
+}
+
 # TensorRT optimization stack — onnx + tensorrt + torch-tensorrt. Always
 # installed on GPU installs by _install_tensorrt_stack (see pyproject [tensorrt]
 # for the version pins and rationale). NVIDIA's pip packages live on this index;
@@ -1175,6 +1199,10 @@ class BFS2Installer:
         self._preinstall_pywin32_py314(venv_dir, bfs_dir)
         # PyQt6 (napari GUI dep) — same abi3 retag situation as opencv.
         self._preinstall_pyqt6_py314(venv_dir, bfs_dir)
+        # triton-windows ([compile] extra) has no cp314t wheel on PyPI; pre-install
+        # a source-built cp314t wheel so torch.compile/TRT work on 3.14t Windows.
+        # No-op on 3.13/3.14 (installed from PyPI post-resolve) and off-Windows.
+        self._preinstall_triton_py314(venv_dir, bfs_dir)
         # mahotas (cp_measure transitive) has no cp313/cp314 win_amd64 wheel on
         # PyPI; pre-install a prebuilt one so Windows doesn't need a C++ compiler.
         self._preinstall_mahotas(venv_dir, bfs_dir)
@@ -1247,6 +1275,7 @@ class BFS2Installer:
                     if result.returncode != 0:
                         raise RuntimeError(f"pip install failed: {result.stderr}")
             self._install_tensorrt_stack(venv_dir, bfs_dir)
+            self._install_triton_windows(venv_dir, bfs_dir)
             return
         if self._using_bundled_source:
             self.log("  Installing bundled source into the target environment...")
@@ -1262,6 +1291,7 @@ class BFS2Installer:
         if result.returncode != 0:
             raise RuntimeError(f"pip install failed: {result.stderr}")
         self._install_tensorrt_stack(venv_dir, bfs_dir)
+        self._install_triton_windows(venv_dir, bfs_dir)
 
     def _resolve_uv_python_path(self, requested: str) -> str | None:
         """Find a uv-managed Python whose version + ABI match ``requested``.
@@ -1654,6 +1684,51 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"PyQt6 cp314t pip install failed: {result.stderr}")
+
+    def _preinstall_triton_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Pre-install a SOURCE-BUILT cp314t triton-windows wheel on free-threaded Windows.
+
+        triton-windows ships cp314 (GIL) win_amd64 wheels but NO cp314t on PyPI,
+        and retagging the cp314 wheel does not work (its libtriton.pyd links
+        against python314.dll, absent from a free-threaded interpreter). So we
+        consume a genuine cp314t wheel built from source via cibuildwheel
+        (build-freethreaded-wheels.yml: build-triton-windows). Linux cp314t triton
+        ships on PyPI, so this is Windows-only.
+
+        NON-FATAL: torch.compile/TRT are optional and degrade to eager via the
+        segmentation guard, so a missing/unpinned wheel only warns. Must run
+        before the main resolve so [compile]'s triton-windows pin is satisfied.
+        """
+        if not self.gpu:
+            return  # triton is a GPU-only kernel backend (matches _install_triton_windows)
+        if self._detect_venv_python_minor(venv_dir) != "3.14t":
+            return  # 3.13/3.14 install triton-windows from PyPI (_install_triton_windows)
+        if not (IS_WINDOWS and IS_X86_64):
+            return  # Linux 3.14t gets triton from PyPI; only Windows lacks a cp314t wheel
+
+        expected_sha = TRITON_CP314T_SHA256.get("win_amd64")
+        if not expected_sha:
+            self.log(
+                "  No cp314t triton-windows wheel pinned; torch.compile/TensorRT will be "
+                "unavailable on 3.14t Windows (segmentation falls back to eager). Run the "
+                "build-triton-windows job in build-freethreaded-wheels.yml and pin its "
+                "SHA256 in TRITON_CP314T_SHA256."
+            )
+            return
+
+        wheel_filename = f"triton_windows-{TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl"
+        wheel_url = f"{FREETHREADED_WHEELS_RELEASE}/{wheel_filename}"
+        self.log(f"  Pre-installing triton-windows {TRITON_WINDOWS_VERSION} cp314t wheel (win_amd64)...")
+        try:
+            self._install_fork_wheel(
+                venv_dir,
+                bfs_dir,
+                label="triton-windows",
+                wheel_url=wheel_url,
+                expected_sha=expected_sha,
+            )
+        except RuntimeError as e:
+            self.log(f"  WARNING: triton-windows cp314t wheel pre-install failed (non-fatal): {e}")
 
     def _preinstall_pywin32_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install pywin32 cp314t wheel from the cupy fork release.
@@ -2154,6 +2229,42 @@ class BFS2Installer:
                 # Non-fatal: uv can still source-build downstream where a
                 # compiler exists. Warn and continue with the next package.
                 self.log(f"  WARNING: {pkg} cp314t wheel pre-install failed (non-fatal): {e}")
+
+    def _install_triton_windows(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install triton-windows on Windows GPU envs (torch.compile / TRT backend).
+
+        torch pins `triton` only on Linux and PyPI has no Windows triton, so
+        without this a Windows GPU env can't run torch.compile / TensorRT inductor
+        (kernel lowering fails with "object() takes no arguments"). The pin lives
+        in pyproject [compile]; it is installed here post-resolve rather than via
+        the locked `gpu` extra because triton-windows has no cp314t wheel, which
+        would break the free-threaded resolve (see pyproject [compile]).
+
+        - 3.13 / 3.14: resolve `triton-windows` from PyPI (cp313/cp314 wheels).
+        - 3.14t: already satisfied by _preinstall_triton_py314's retagged wheel
+          (this resolve is then a no-op), or skipped if that wheel isn't pinned.
+
+        GPU-only and NON-FATAL: torch.compile degrades to eager, so a hiccup never
+        aborts the install (mirrors _install_tensorrt_stack).
+        """
+        if not self.gpu or not IS_WINDOWS:
+            return  # Linux gets triton via torch; nothing to do off-Windows
+
+        specs = self._resolve_extra_requirements(["compile"]) or [
+            f"triton-windows=={TRITON_WINDOWS_VERSION}; platform_system == 'Windows'"
+        ]
+        if not specs:
+            return
+
+        self.log("  Installing triton-windows (torch.compile / TensorRT kernel backend)...")
+        result = _run(
+            [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), *specs],
+            cwd=bfs_dir,
+            log_fn=self.log,
+        )
+        if result.returncode != 0:
+            # Non-fatal: torch.compile/TRT fall back to eager at runtime.
+            self.log(f"  WARNING: triton-windows install failed (non-fatal): {result.stderr}")
 
     def _install_tensorrt_stack(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Always-install the TensorRT optimization stack (onnx, tensorrt, torch-tensorrt).

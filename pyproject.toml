@@ -207,6 +207,24 @@ tensorrt = [
     "torch-tensorrt>=2.12,<2.13",
 ]
 
+# Triton kernel backend for torch.compile / TensorRT inductor on WINDOWS.
+# torch declares `triton==3.7.0` only for `platform_system == "Linux"`, and PyPI
+# `triton` ships no Windows wheels — so a Windows GPU env has torch's Inductor
+# backend with NO Triton, and torch.compile/TRT fail kernel lowering with
+# "object() takes no arguments". `triton-windows` 3.7.x matches triton 3.7.0
+# (torch 2.12's pin) and bundles ptxas-blackwell (sm_120). Linux gets triton via
+# torch itself, so this group is Windows-only by marker.
+#
+# Kept OUT of `gpu`/LOCK_EXTRAS ON PURPOSE: triton-windows ships cp313/cp314 but
+# NO cp314t wheel, so a hard pin in the locked resolve would break free-threaded
+# (3.14t) Windows installs. Instead it is installed by a dedicated non-fatal
+# installer step (bfs2_installer.py:_install_triton_windows) for 3.13/3.14, and a
+# cp314t-retagged wheel is pre-installed for 3.14t (_preinstall_triton_py314).
+# Also directly installable via `uv pip install bfs2[compile]` on 3.13/3.14.
+compile = [
+    "triton-windows==3.7.0.post26; platform_system == 'Windows'",
+]
+
 # Analytics (DuckDB + Arrow)
 analytics = [
     "duckdb>=1.4",
