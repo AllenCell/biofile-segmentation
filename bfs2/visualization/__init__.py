@@ -123,6 +123,10 @@ _LAZY_IMPORTS = {
     "VisualizationState": (".widgets", "VisualizationState"),
     "create_position_selector_widget": (".widgets", "create_position_selector_widget"),
     "create_track_filter_widget": (".widgets", "create_track_filter_widget"),
+    "apply_track_filter": (".widgets", "apply_track_filter"),
+    "build_napari_script": (".napari_launch", "build_napari_script"),
+    "launch_napari": (".napari_launch", "launch_napari"),
+    "export_track_movie": (".track_movie", "export_track_movie"),
     "load_additional_layers": (".widgets", "load_additional_layers"),
     "update_track_filter_choices": (".widgets", "update_track_filter_choices"),
     # Resolution scale widget

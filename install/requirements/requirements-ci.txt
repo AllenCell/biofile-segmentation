@@ -71,6 +71,11 @@ fastapi==0.133.1
 uvicorn==0.41.0
 duckdb==1.4.4
 
+# Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
+# importable headless; gated behind lazy import in dashboard/launch.py).
+plotly==6.8.0
+dash==4.2.0
+
 # Networking / async
 aiobotocore==3.2.1
 aiohttp==3.13.3

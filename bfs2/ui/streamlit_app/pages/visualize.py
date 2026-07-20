@@ -808,6 +808,33 @@ def render_napari_tab(params: dict, project_root: Path):
                 else:
                     st.warning("No TIF mask directories found. Run segmentation or tracking first.")
 
+    # ==================== DATA VIEWER ====================
+    # Rendered before the mask-required guard below: the Data Viewer only needs
+    # discovered feature artifacts, so it must stay available in feature-only
+    # workflows that have no mask source selected.
+    st.divider()
+    sm.checkbox(
+        "Data Viewer (interactive analysis window)",
+        "viz_enable_data_viewer",
+        default=False,
+        help="Open a Plotly dashboard to graph track features over time and "
+        "filter the napari viewer by clicking/selecting tracks.",
+    )
+    if sm.get("viz_enable_data_viewer"):
+        from uuid import uuid4
+
+        from .data_viewer_panel import render_data_viewer_launcher
+
+        dv_session = st.session_state.setdefault("dv_session", uuid4().hex)
+        render_data_viewer_launcher(
+            image_dirs,
+            mask_dirs,
+            "zarr" if is_zarr_mode else "tif",
+            project_root,
+            params,
+            dv_session,
+        )
+
     if not mask_dirs:
         st.error("Cannot launch visualization without mask data. Select at least one mask source.")
         return
