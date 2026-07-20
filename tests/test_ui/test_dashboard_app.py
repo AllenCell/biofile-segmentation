@@ -3922,19 +3922,33 @@ def _make_store_with_lineage(root: Path, *, with_predictions: bool = True, with_
     return TrackDataStore(discover_sources(root))
 
 
+def _lineage_qc_export_callback():
+    """Return the server export callback's inner closure from the global registry.
+
+    The export callback drives TWO outputs (the status text + the button's loading
+    spinner), so Dash keys it by the combined output spec
+    (``..dv-lineage-qc-status.children...dv-lineage-qc-export-btn.loading..``) rather
+    than the plain ``dv-lineage-qc-status.children``. The instant-feedback clientside
+    callback writes the SAME two props with ``allow_duplicate=True`` and gets an
+    ``@<hash>`` suffix. Match the server callback: the status-text key WITHOUT that
+    suffix. ``__wrapped__`` is the inner closure (callable outside a Dash request).
+    """
+    from dash._callback import GLOBAL_CALLBACK_MAP
+
+    key = next(k for k in GLOBAL_CALLBACK_MAP if "dv-lineage-qc-status.children" in k and "@" not in k)
+    return GLOBAL_CALLBACK_MAP[key]["callback"].__wrapped__
+
+
 def _lineage_qc_callback(store, project_root):
     """Build the app for ``store`` and return its (freshly re-bound) export callback.
 
     The dashboard registers its callbacks via the module-level ``@callback`` (the
     global Dash registry), and each ``build_dash_app`` re-binds the closure for a
     given output id to its own ``store``/``cfg`` — so grabbing the callback right
-    after the build under test yields that build's callback. ``__wrapped__`` is the
-    inner closure (callable outside a Dash request context).
+    after the build under test yields that build's callback.
     """
-    from dash._callback import GLOBAL_CALLBACK_MAP
-
     app = build_dash_app(store, DashboardConfig(project_root=str(project_root), session_id="s"))
-    return app, GLOBAL_CALLBACK_MAP["dv-lineage-qc-status.children"]["callback"].__wrapped__
+    return app, _lineage_qc_export_callback()
 
 
 @pytest.mark.unit
@@ -3963,8 +3977,9 @@ def test_export_lineage_qc_writes_diagnostics_svg_and_provenance(tmp_path):
     assert store.volume_column() == "gpu_volume_um3"  # exercises the volume_col-truthy branch
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg = cb(1, "Position_S0", False)  # toggle off -> proxy IoU
+    msg, loading = cb(1, "Position_S0", False)  # toggle off -> proxy IoU
     assert msg.startswith("Wrote ")
+    assert loading is False  # button spinner (set clientside on click) is cleared
 
     out = tmp_path / "lineage_qc"
     suffixes = {p.suffix for p in out.glob("lineage_qc_*")}
@@ -3995,7 +4010,7 @@ def test_export_lineage_qc_noclf_when_no_predictions(tmp_path):
     store = _make_store_with_lineage(tmp_path, with_predictions=False)
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg = cb(1, "Position_S0", False)
+    msg, _ = cb(1, "Position_S0", False)
     assert msg.startswith("Wrote ")
     json_path = next((tmp_path / "lineage_qc").glob("*.json"))
     assert "_noclf_" in json_path.name
@@ -4016,7 +4031,7 @@ def test_export_lineage_qc_graceful_without_volume_column(tmp_path):
     assert store.volume_column() is None  # exercises the volume_col-falsy branch
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg = cb(1, "Position_S0", False)
+    msg, _ = cb(1, "Position_S0", False)
     assert msg.startswith("Wrote ")
     report = json.loads(next((tmp_path / "lineage_qc").glob("*.json")).read_text())
     assert report["conservation_violations"] == []
@@ -4028,11 +4043,9 @@ def test_export_lineage_qc_graceful_without_volume_column(tmp_path):
 def test_export_lineage_qc_no_project_root(tmp_path):
     # §5.8: with no open project the callback returns a prompt, writing nothing.
     store = _make_store_with_lineage(tmp_path)
-    from dash._callback import GLOBAL_CALLBACK_MAP
-
     build_dash_app(store, DashboardConfig(project_root="", session_id="s"))
-    cb = GLOBAL_CALLBACK_MAP["dv-lineage-qc-status.children"]["callback"].__wrapped__
-    assert cb(1, "Position_S0", False) == "Open a project first."
+    cb = _lineage_qc_export_callback()
+    assert cb(1, "Position_S0", False) == ("Open a project first.", False)
 
 
 @pytest.mark.unit
@@ -4046,7 +4059,7 @@ def test_export_lineage_qc_true_iou_toggle_falls_back_to_proxy(tmp_path):
     store = _make_store_with_lineage(tmp_path)
     _app, cb = _lineage_qc_callback(store, tmp_path)
 
-    msg = cb(1, "Position_S0", True)  # toggle ON
+    msg, _ = cb(1, "Position_S0", True)  # toggle ON
     assert msg.startswith("Wrote ")
     report = json.loads(next((tmp_path / "lineage_qc").glob("*.json")).read_text())
     assert {d["iou_source"] for d in report["instance_diagnostics"]} == {"proxy"}
