@@ -57,7 +57,7 @@ dependencies:
       - PyQt6>=6.10
 
       # Cellpose 4 (for segmentation)
-      - cellpose>=4.1.1
+      - cellpose>=4.2.1.1
 
       # Organelle segmentation
       - nellie>=1.0.3

@@ -262,6 +262,28 @@ The builder stage will `COPY` whatever you point `MODELS_SRC` at into
 `install/.empty-models/` sentinel directory so the build still succeeds
 with an empty `/app/models`.
 
+### Cellpose built-in models (cpsam, cpsam_v2, cpdino, cpdino-vitb)
+
+Cellpose's four built-in models (`cpsam`, `cpsam_v2`, `cpdino`, `cpdino-vitb`)
+download from HuggingFace on first use into `CELLPOSE_LOCAL_MODELS_PATH`
+(default `~/.cellpose/models`). These are distinct from the custom/trained
+bundle under `/app/models/segmentation_models` and are selectable in the
+Segment page model dropdowns.
+
+The Dockerfile bakes them into `/app/models/cellpose_cache` at build time
+(controlled by the `CACHE_CELLPOSE_MODELS` build arg, default `1`) and sets
+`ENV CELLPOSE_LOCAL_MODELS_PATH=/app/models/cellpose_cache` so the runtime
+image segments offline. This adds several GB to the image — pass
+`--build-arg CACHE_CELLPOSE_MODELS=0` for slim images and let the models
+download (or mount a pre-populated cache) at runtime.
+
+To pre-populate a cache outside Docker (e.g. for an installer or an offline
+mount), run:
+
+```bash
+python scripts/cache_cellpose_models.py --cache-dir /path/to/cellpose_cache
+```
+
 ### Using the pre-baked full image (models already inside)
 
 The **`bfs2-gpu-full`** image ships the Cellpose + label-free (+ optional

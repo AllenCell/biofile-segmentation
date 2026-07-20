@@ -1106,7 +1106,7 @@ DEFAULT_PARAMS = [
         "Parameter": "seg_model_nuc",
         "Value": "",
         "Stage": "segment",
-        "Description": "Absolute path to Cellpose nuclei weights file (empty = built-in 'cpsam')",
+        "Description": "Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default",
     },
     {
         "Parameter": "seg_nuclei_method",
@@ -1155,7 +1155,7 @@ DEFAULT_PARAMS = [
         "Parameter": "seg_model_cyto",
         "Value": "",
         "Stage": "segment",
-        "Description": "Absolute path to Cellpose cell weights file (empty = built-in 'cpsam')",
+        "Description": "Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default",
     },
     {
         "Parameter": "seg_cell_method",

@@ -17,6 +17,7 @@ from bfs2.utils.folder_naming import get_seg_folder_name, is_label_free_source
 from bfs2.utils.scene_selection import get_selected_scene_keys
 
 from ..model_discovery import (
+    add_builtin_model_options,
     ensure_option_for_value,
     list_cellpose_models,
     list_cellpose_variant_options,
@@ -549,7 +550,7 @@ def render_input_model_settings(params: dict):
 
             _discovered_nuc = list_cellpose_models("nuclei", _cellpose_model_dir, variant=_cellpose_variant)
             _nuc_options = ensure_option_for_value(
-                _discovered_nuc,
+                add_builtin_model_options(_discovered_nuc),
                 str(get_param(params, "seg_model_nuc", "") or ""),
             )
             _nuc_labels = {value: label for label, value in _nuc_options}
@@ -692,7 +693,7 @@ def render_input_model_settings(params: dict):
 
             _discovered_cell = list_cellpose_models("cell", _cellpose_model_dir, variant=_cellpose_variant)
             _cell_options = ensure_option_for_value(
-                _discovered_cell,
+                add_builtin_model_options(_discovered_cell),
                 str(get_param(params, "seg_model_cyto", "") or ""),
             )
             _cell_labels = {value: label for label, value in _cell_options}
