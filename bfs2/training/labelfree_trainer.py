@@ -1,0 +1,1211 @@
+"""
+Fine-tune a label-free (brightfield -> fluorescence) model from BFS volumes.
+
+Pipeline: collect 3D ``(input, target)`` volume pairs across dataset directories,
+split them at the volume level into train/test, then fine-tune the registry-selected
+backbone (a MONAI ``DynUNet`` for ``acm_v2``/``anm``) on random 3D patches with an
+MSE/L1 regression loss, starting from a released checkpoint's weights. The trained
+model is written as ``model.ckpt`` + ``config.yaml`` so it drops directly into the
+label-free preprocessing path (:class:`bfs2.preprocessing.label_free_prediction.LabelFreePredictor`).
+
+Staging (collection + split, :func:`prepare_lf_staging`) is GPU-free and unit-tested;
+:func:`finetune_labelfree` requires torch + GPU.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import tifffile
+
+from bfs2.training.labelfree_arch import (
+    BACKBONE_PREFIX,
+    emit_inference_config,
+    read_checkpoint_arch,
+    reconstruct_backbone,
+    resolve_roi_size,
+)
+from bfs2.utils.logging_setup import get_logger
+
+logger = get_logger(__name__)
+
+#: Intra-epoch progress is logged every this many optimizer steps.
+_LOG_EVERY_STEPS = 50
+
+
+def _primary_output(z):
+    """Reduce a backbone's forward output to the single prediction tensor.
+
+    A MONAI ``DynUNet`` returns the output tensor directly (returned unchanged). ViT / masked-
+    autoencoder backbones (e.g. ``cyto_dl`` ``HieraMAE``) may return a ``(out, ...)`` tuple/list
+    or a ``{head: out}`` dict; take the first element / value so the training forward matches the
+    inference forward regardless of backbone family. Torch-free (isinstance only) so it is unit-
+    testable without a GPU.
+    """
+    if isinstance(z, (tuple, list)):
+        return z[0]
+    if isinstance(z, dict):
+        return next(iter(z.values()))
+    return z
+
+
+@dataclass
+class LFSourcePair:
+    """A single 3D ``(input, target)`` sample for label-free training."""
+
+    stem: str
+    input_path: Path
+    target_path: Path
+    dataset_dir: Path | None = None
+
+
+@dataclass
+class LFStagingInfo:
+    """Result of collecting and splitting label-free source volumes."""
+
+    train_pairs: list[LFSourcePair] = field(default_factory=list)
+    test_pairs: list[LFSourcePair] = field(default_factory=list)
+    n_source_volumes: int = 0
+    training_set_csv: Path | None = None
+
+
+@dataclass
+class LFTrainOutcome:
+    """Result of a label-free fine-tuning run."""
+
+    model_path: Path
+    train_losses: list[float] = field(default_factory=list)
+    test_losses: list[float] = field(default_factory=list)
+    loss_curve_path: Path | None = None
+    # {"volume": {"psnr": ..., "pearson": ..., "mse": ...}}
+    eval_metrics: dict[str, dict[str, float]] = field(default_factory=dict)
+    # Run report (training_report.md/json) + any timestamped epoch snapshots.
+    report_md_path: Path | None = None
+    report_json_path: Path | None = None
+    snapshots_dir: Path | None = None
+
+
+def collect_lf_pairs(
+    dataset_dirs: list[Path],
+    input_suffix: str,
+    target_suffix: str,
+    recursive: bool = True,
+) -> list[LFSourcePair]:
+    """Discover ``(input, target)`` volume pairs across one or more directories.
+
+    Targets are located by ``target_suffix``; the matching input is derived from the
+    stem. Targets whose input partner is missing are skipped with a warning.
+
+    Raises:
+        ValueError: If ``dataset_dirs`` is empty.
+    """
+    if not dataset_dirs:
+        raise ValueError("dataset_dirs is empty; provide at least one directory of input/target pairs.")
+
+    pairs: list[LFSourcePair] = []
+    for raw_dir in dataset_dirs:
+        dataset_dir = Path(raw_dir)
+        if not dataset_dir.is_dir():
+            logger.warning("Skipping dataset_dir (not a directory): %s", dataset_dir)
+            continue
+
+        target_paths = dataset_dir.rglob(f"*{target_suffix}") if recursive else dataset_dir.glob(f"*{target_suffix}")
+        for target_path in sorted(target_paths):
+            stem = target_path.name[: -len(target_suffix)]
+            input_path = target_path.parent / f"{stem}{input_suffix}"
+            if not input_path.exists():
+                logger.warning("No input for target %s (expected %s); skipping.", target_path, input_path)
+                continue
+            pairs.append(
+                LFSourcePair(stem=stem, input_path=input_path, target_path=target_path, dataset_dir=dataset_dir)
+            )
+
+    logger.info("Collected %d label-free pair(s) from %d directory(ies).", len(pairs), len(dataset_dirs))
+    return pairs
+
+
+def _split_pairs(
+    pairs: list[LFSourcePair], test_split: float, seed: int
+) -> tuple[list[LFSourcePair], list[LFSourcePair]]:
+    """Split source pairs into (train, test) at the volume level.
+
+    Keeps at least one training volume; only holds out a test set when >1 volume.
+    """
+    if not pairs:
+        return [], []
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(len(pairs))
+    n_test = int(round(len(pairs) * test_split))
+    n_test = min(n_test, len(pairs) - 1) if len(pairs) > 1 else 0
+    test_idx = set(order[:n_test].tolist())
+    train = [p for i, p in enumerate(pairs) if i not in test_idx]
+    test = [p for i, p in enumerate(pairs) if i in test_idx]
+    return train, test
+
+
+def _load_volume(path: Path) -> np.ndarray:
+    """Load a TIFF as a squeezed 3D ``(Z, Y, X)`` float32 array.
+
+    Raises:
+        ValueError: If the array is not 3D after squeezing.
+    """
+    arr = np.squeeze(np.asarray(tifffile.imread(str(path))))
+    if arr.ndim != 3:
+        raise ValueError(
+            f"Expected a 3D volume (Z, Y, X) from {path}, got shape {arr.shape}. "
+            f"Multi-channel volumes must be split into single-channel files first."
+        )
+    return arr.astype(np.float32)
+
+
+def zscore(volume: np.ndarray) -> np.ndarray:
+    """Z-score normalize a volume, matching the label-free inference transform.
+
+    Mirrors ``NormalizeIntensityd(channel_wise=True)`` used by both CytoDL training and
+    :meth:`LabelFreePredictor.predict` (global per-volume mean/std). Applied to BOTH
+    input and target so the MSE/L1 loss is computed in the same space the released
+    model was trained in.
+    """
+    x = volume.astype(np.float32)
+    std = float(x.std())
+    if std < 1e-8:
+        return np.zeros_like(x, dtype=np.float32)
+    return (x - float(x.mean())) / std
+
+
+def write_training_set_csv(pairs: list[LFSourcePair], path: Path, split: str) -> Path:
+    """Record the staged source volumes (provenance, single source of truth)."""
+    import csv
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as f:
+        writer = csv.writer(f, lineterminator="\n")  # LF-only per repo policy
+        writer.writerow(["split", "dataset_dir", "stem", "input_path", "target_path"])
+        for p in pairs:
+            writer.writerow([split, str(p.dataset_dir or ""), p.stem, str(p.input_path), str(p.target_path)])
+    return path
+
+
+def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
+    """Collect and volume-split label-free source pairs (GPU-free, testable).
+
+    Project mode (``project_dirs``/``training_csv``) autodiscovers the brightfield input
+    and ``compartment`` fluorescence target from each project's parameter CSV; suffix
+    mode (``dataset_dirs``) pairs files by ``input_suffix``/``target_suffix``.
+    """
+    if request.project_dirs or request.training_csv:
+        from bfs2.training.labelfree_project import discover_pairs
+
+        pairs = discover_pairs(
+            project_dirs=list(request.project_dirs),
+            training_csv=request.training_csv,
+            compartment=request.compartment,
+            fl_source=request.fl_source,
+        )
+        if not pairs:
+            raise ValueError(
+                f"No (input, target) pairs autodiscovered for compartment={request.compartment!r}, "
+                f"fl_source={request.fl_source!r}. Check the project's processing_parameters.csv "
+                f"channel indices and preprocessed/ folders."
+            )
+    else:
+        pairs = collect_lf_pairs(
+            dataset_dirs=list(request.dataset_dirs),
+            input_suffix=request.input_suffix,
+            target_suffix=request.target_suffix,
+            recursive=request.recursive,
+        )
+        if not pairs:
+            raise ValueError(
+                f"No (input, target) pairs found in {[str(d) for d in request.dataset_dirs]}. "
+                f"Check input_suffix={request.input_suffix!r} and target_suffix={request.target_suffix!r}."
+            )
+
+    train_pairs, test_pairs = _split_pairs(pairs, request.test_split, request.seed)
+    training_set_csv = write_training_set_csv(train_pairs, output_root / "training_set.csv", split="train")
+
+    return LFStagingInfo(
+        train_pairs=train_pairs,
+        test_pairs=test_pairs,
+        n_source_volumes=len(pairs),
+        training_set_csv=training_set_csv,
+    )
+
+
+def _plot_loss_curve(train_losses: list[float], test_losses: list[float], out_path: Path) -> Path | None:
+    """Render a train/test loss curve PNG. Returns the path, or None on failure."""
+    try:  # pragma: no cover - plotting is environment-dependent
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.plot(range(1, len(train_losses) + 1), train_losses, label="train")
+        if test_losses:
+            ax.plot(range(1, len(test_losses) + 1), test_losses, label="test")
+        ax.set_xlabel("epoch")
+        ax.set_ylabel("loss")
+        ax.set_title("Label-free fine-tuning loss")
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(out_path, dpi=120)
+        plt.close(fig)
+        return out_path
+    except Exception as e:  # pragma: no cover
+        logger.warning("Could not render loss curve: %s", e)
+        return None
+
+
+def load_base_weights(model, base_ckpt: Path) -> None:  # pragma: no cover - requires torch + ckpt
+    """Load a released checkpoint's backbone weights into a bare backbone module.
+
+    The released checkpoints store weights under ``backbone.*`` (from MultiTaskIm2Im);
+    the BFS training model is the bare backbone, so the prefix is stripped. Non-backbone
+    keys (task-head/optimizer/metric state) are ignored.
+    """
+    import torch
+
+    # weights_only=True avoids the pickle RCE vector; released checkpoints hold only
+    # tensors + primitive hyper_parameters.
+    ckpt = torch.load(str(base_ckpt), map_location="cpu", weights_only=True)
+    state_dict = ckpt.get("state_dict", ckpt)
+    backbone_state = {k[len(BACKBONE_PREFIX) :]: v for k, v in state_dict.items() if k.startswith(BACKBONE_PREFIX)}
+    if not backbone_state:
+        raise ValueError(
+            f"No 'backbone.*' weights found in {base_ckpt}. Is this a label-free checkpoint "
+            f"(acm_v2/anm)? Found top-level state_dict keys like: {list(state_dict)[:5]}."
+        )
+    missing, unexpected = model.load_state_dict(backbone_state, strict=False)
+    if missing:
+        logger.warning("Backbone keys missing from base checkpoint: %s ...", list(missing)[:10])
+    if unexpected:
+        logger.warning("Unexpected backbone keys in base checkpoint: %s ...", list(unexpected)[:10])
+
+
+def _random_patch(
+    vol_in: np.ndarray, vol_tgt: np.ndarray, roi: tuple[int, int, int], rng
+) -> tuple[np.ndarray, np.ndarray]:  # pragma: no cover - exercised only in GPU training
+    """Crop a random ``roi`` patch from a matched (input, target) pair, padding if smaller."""
+    out_in = np.zeros(roi, dtype=np.float32)
+    out_tgt = np.zeros(roi, dtype=np.float32)
+    starts_src = []
+    starts_dst = []
+    sizes = []
+    for dim, r in zip(vol_in.shape, roi):
+        if dim >= r:
+            s = int(rng.integers(0, dim - r + 1))
+            starts_src.append(s)
+            starts_dst.append(0)
+            sizes.append(r)
+        else:
+            starts_src.append(0)
+            starts_dst.append((r - dim) // 2)
+            sizes.append(dim)
+    sl_src = tuple(slice(s, s + n) for s, n in zip(starts_src, sizes))
+    sl_dst = tuple(slice(s, s + n) for s, n in zip(starts_dst, sizes))
+    out_in[sl_dst] = vol_in[sl_src]
+    out_tgt[sl_dst] = vol_tgt[sl_src]
+    return out_in, out_tgt
+
+
+def _chunk_coords(coords: list[tuple[int, ...]], batch_size: int) -> list[list[tuple[int, ...]]]:
+    """Split a flat list of tile-start coords into consecutive batches of ``batch_size``.
+
+    The final chunk may be shorter when ``len(coords)`` is not a multiple of
+    ``batch_size``. ``batch_size`` is floored at 1. This is the pure, testable core
+    of the GPU tile-batching loop (which shuffles coords, then chunks them here).
+    """
+    bs = max(1, batch_size)
+    return [coords[i : i + bs] for i in range(0, len(coords), bs)]
+
+
+def _should_early_stop(test_losses: list[float], patience: int, min_delta: float) -> bool:
+    """True when test loss hasn't improved by ``min_delta`` for the last ``patience`` epochs.
+
+    ``patience <= 0`` disables early stopping (always ``False``). "Improvement" is measured
+    against the best (lowest) test loss seen *before* the trailing ``patience`` window: if no
+    epoch in that window beat the prior best by at least ``min_delta``, the run has plateaued.
+    Pure/testable; the GPU loop calls it after each epoch's test pass.
+    """
+    if patience <= 0 or len(test_losses) <= patience:
+        return False
+    best_before = min(test_losses[:-patience])
+    recent_best = min(test_losses[-patience:])
+    return recent_best > best_before - min_delta
+
+
+def _snapshot_name(epoch: int, ts: str) -> str:
+    """Build a non-overwriting snapshot filename ``model_epoch{e:03d}_{ts}.ckpt``.
+
+    ``ts`` is stamped by the caller (e.g. ``datetime.now().strftime('%Y%m%d-%H%M%S')``) and
+    passed in so this helper stays pure/testable (no clock). ``epoch`` is 1-based.
+    """
+    return f"model_epoch{epoch:03d}_{ts}.ckpt"
+
+
+def _stack_oversample_flags(  # pragma: no cover - exercised only with real project gold masks
+    pair: LFSourcePair,
+    project_dir: Path,
+    predictions_csv: Path,
+    roi: tuple[int, int, int],
+    overlap: float,
+    *,
+    compartment: str,
+    interphase_class: str,
+    rules,
+    min_confidence: float,
+) -> list[bool] | None:
+    """Per-tile oversample flags for one training stack, aligned to ``tile_starts`` order.
+
+    Resolves the stack's full-resolution gold mask, builds its ``{label: class}`` map from
+    the classifier predictions (timepoint/scene parsed from the pair), then marks each tile
+    as an oversample tile when its objects' centroids fall in a non-interphase tile (see
+    :func:`bfs2.training.labelfree_oversample.is_oversample_tile`). Returns ``None`` (and logs)
+    when the gold mask can't be resolved, so the caller falls back to unweighted training.
+    """
+    from bfs2.preprocessing.label_free_prediction import tile_starts
+    from bfs2.training.class_filter import extract_timepoint, load_label_class_map
+    from bfs2.training.labelfree_oversample import (
+        is_oversample_tile,
+        object_centroids,
+        tile_class_counts,
+    )
+    from bfs2.training.labelfree_seg_eval import resolve_gold_mask_path
+
+    gold_path = resolve_gold_mask_path(pair.target_path, project_dir, compartment)
+    if gold_path is None:
+        logger.warning("No gold mask for %s; oversampling disabled for this stack.", pair.stem)
+        return None
+
+    mask = np.asarray(tifffile.imread(str(gold_path)))
+    centroids = object_centroids(mask)
+    if not centroids:
+        logger.info("Gold mask %s has no objects; oversampling skipped for this stack.", gold_path.name)
+        return [False] * len(tile_starts(tuple(mask.shape), tuple(roi), overlap))
+
+    timepoint = extract_timepoint(pair.stem)
+    scene = pair.target_path.parent.name
+    label_class_map = load_label_class_map(predictions_csv, timepoint, scene, min_confidence)
+
+    flags: list[bool] = []
+    for start in tile_starts(tuple(mask.shape), tuple(roi), overlap):
+        counts = tile_class_counts(centroids, label_class_map, start, tuple(roi))
+        flags.append(is_oversample_tile(counts, interphase_class, rules))
+    return flags
+
+
+def _make_l1_msssim_loss(ssim_weight: float = 0.1):  # pragma: no cover - requires torch + monai
+    """``L1 + ssim_weight * (1 - SSIM)`` loss module (MONAI ``SSIMLoss``, spatial_dims=3).
+
+    MONAI 1.5.x ships only single-scale ``SSIMLoss`` (no ``MultiScaleSSIMLoss``); the name
+    "msssim" is historical. SSIM's stabilizer constants ``C1=(k1*data_range)^2`` and
+    ``C2=(k2*data_range)^2`` assume inputs span ``[0, data_range]``. The training tensors are
+    z-scored (mean~0, std~1, signed, ~6-10 units peak-to-peak), so the default ``data_range=1.0``
+    miscalibrates the constants by ~100x and the luminance term degenerates near mean 0. We
+    min-max normalize the target to ``[0, 1]`` and apply the SAME affine to the prediction, then
+    score SSIM with ``data_range=1.0`` so the structural term is correctly scaled.
+    """
+    from monai.losses import SSIMLoss
+    from torch import nn
+
+    class _L1MSSSIMLoss(nn.Module):
+        def __init__(self, ssim_weight: float):
+            super().__init__()
+            self.l1 = nn.L1Loss()
+            self.ssim = SSIMLoss(spatial_dims=3, data_range=1.0)
+            self.ssim_weight = float(ssim_weight)
+            # Optional weight warmup: ramp the SSIM weight 0 -> ssim_weight over the first
+            # ``warmup_steps`` training steps so it doesn't fight the LR warmup (which is what
+            # makes a large constant SSIM weight diverge). 0 = constant weight from step 1.
+            self.warmup_steps = 0
+            self._step = 0
+
+        def set_warmup_steps(self, n: int) -> None:
+            self.warmup_steps = int(n)
+
+        def current_weight(self) -> float:
+            if self.warmup_steps > 0 and self._step < self.warmup_steps:
+                return self.ssim_weight * (self._step / self.warmup_steps)
+            return self.ssim_weight
+
+        def forward(self, pred, target):
+            w = self.current_weight()
+            if self.training and self.warmup_steps > 0:
+                self._step += 1
+            # Normalize to [0, 1] (SSIM data_range=1.0). The affine uses the target's span as
+            # DETACHED calibration constants (not a gradient path), floored at 1.0 -- z-scored
+            # data has std~1, so a low-variance tile must not divide by a near-zero scale.
+            t_min = target.amin().detach()
+            scale = (target.amax().detach() - t_min).clamp_min(1.0)
+            p = (pred - t_min) / scale
+            t = (target - t_min) / scale
+            return self.l1(pred, target) + w * self.ssim(p, t)
+
+    return _L1MSSSIMLoss(ssim_weight)
+
+
+def _make_l1_grad_loss(grad_weight: float = 0.5, z_weight: float = 0.5):  # pragma: no cover - requires torch
+    """``L1 + grad_weight * gradient-difference`` loss (sharpens edges Cellpose follows).
+
+    The gradient term matches first-order spatial differences of pred and target along each
+    axis: ``|d/dz pred - d/dz target| + |d/dy ...| + |d/dx ...|``, with the z term scaled by
+    ``z_weight`` so the anisotropic, lower-resolution z axis does not dominate. Penalizing the
+    gradient field directly discourages the smooth, ramped edges that pure L1 (regression to the
+    conditional median) tolerates.
+    """
+    from torch import nn
+
+    class _L1GradLoss(nn.Module):
+        def __init__(self, grad_weight: float, z_weight: float):
+            super().__init__()
+            self.l1 = nn.L1Loss()
+            self.grad_weight = float(grad_weight)
+            self.z_weight = float(z_weight)
+
+        @staticmethod
+        def _axis_grad_l1(pred, target, dim):
+            return (pred.diff(dim=dim) - target.diff(dim=dim)).abs().mean()
+
+        def forward(self, pred, target):
+            # dims: (B, C, Z=2, Y=3, X=4)
+            grad = (
+                self.z_weight * self._axis_grad_l1(pred, target, 2)
+                + self._axis_grad_l1(pred, target, 3)
+                + self._axis_grad_l1(pred, target, 4)
+            )
+            return self.l1(pred, target) + self.grad_weight * grad
+
+    return _L1GradLoss(grad_weight, z_weight)
+
+
+def _make_l1_boundary_loss():  # pragma: no cover - requires torch
+    """Boundary-weighted L1: ``sum(w * |pred - target|) / sum(w)``.
+
+    ``w`` is a per-voxel weight (>=1, larger on nucleus rims) derived from the FL instance masks
+    (see :func:`bfs2.training.labelfree_oversample.boundary_weight_volume`). It steers L1 capacity
+    onto the boundaries the downstream Cellpose follows, without the SSIM instability. ``forward``
+    takes a THIRD ``weight`` argument (the training loop passes the aligned weight tile)."""
+    from torch import nn
+
+    class _L1BoundaryLoss(nn.Module):
+        def forward(self, pred, target, weight):
+            num = (weight * (pred - target).abs()).sum()
+            den = weight.sum().clamp_min(1.0)
+            return num / den
+
+    return _L1BoundaryLoss()
+
+
+def _loss_needs_weight(loss: str) -> bool:
+    """True when the loss's forward takes a per-voxel weight tile (currently only l1_boundary)."""
+    return loss == "l1_boundary"
+
+
+def _clip_grad_norm(params, max_norm: float) -> float | None:
+    """Clip the global grad-norm of ``params`` in-place when ``max_norm > 0``; else no-op.
+
+    Returns the total grad-norm BEFORE clipping (so callers can log it), or ``None`` when
+    clipping is disabled. Stabilizes training when a sharp loss (e.g. l1_msssim on
+    high-contrast oversampled tiles) produces occasional large-gradient batches that would
+    otherwise blow up the optimizer step.
+    """
+    if not max_norm or max_norm <= 0:
+        return None
+    from torch.nn.utils import clip_grad_norm_
+
+    return float(clip_grad_norm_(params, max_norm))
+
+
+def _build_loss(request):
+    """Construct the regression loss module from ``request.loss``.
+
+    ``l1`` -> :class:`torch.nn.L1Loss`; ``mse`` -> :class:`torch.nn.MSELoss`;
+    ``l1_msssim`` -> ``L1 + msssim_weight * (1 - SSIM)`` (MONAI ``SSIMLoss``, falls back to L1
+    with a warning if monai is unavailable); ``l1_grad`` -> ``L1 + grad_weight * gradient-diff``.
+    Raises ``ValueError`` on an unrecognized loss name so a typo never silently trains plain L1.
+    """
+    from torch import nn
+
+    if request.loss == "l1":
+        return nn.L1Loss()
+    if request.loss == "mse":
+        return nn.MSELoss()
+    if request.loss == "l1_msssim":
+        try:
+            return _make_l1_msssim_loss(getattr(request, "msssim_weight", 0.1))
+        except Exception:
+            logger.warning("monai MS-SSIM loss unavailable; falling back to L1 for loss='l1_msssim'.")
+            return nn.L1Loss()
+    if request.loss == "l1_grad":
+        return _make_l1_grad_loss(getattr(request, "grad_weight", 0.5), getattr(request, "grad_z_weight", 0.5))
+    if request.loss == "l1_boundary":
+        return _make_l1_boundary_loss()
+    raise ValueError(f"Unknown loss {request.loss!r}. Valid: 'l1', 'mse', 'l1_msssim', 'l1_grad', 'l1_boundary'.")
+
+
+def _build_scheduler(optimizer, request, steps_per_epoch: int, n_epochs: int):
+    """Build the LR scheduler and report whether it steps per optimizer-step.
+
+    Returns ``(scheduler_or_None, step_per_optimizer_step)``:
+
+    - ``cosine``: ``LinearLR`` warmup (``warmup_frac`` of total steps) chained into
+      ``CosineAnnealingLR`` over the remaining steps (floor ``lr_peak*min_lr_ratio``),
+      stepped **per optimizer step** -> ``step_per_optimizer_step=True``.
+    - ``exponential``: ``ExponentialLR(gamma=exponential_gamma)``, stepped **per epoch**.
+    - ``plateau``: ``ReduceLROnPlateau`` on the train loss, stepped **per epoch**.
+    - ``constant``: no scheduler (``None``); LR stays at ``learning_rate``.
+    """
+    from torch.optim import lr_scheduler
+
+    if request.lr_schedule == "constant":
+        return None, False
+
+    if request.lr_schedule == "exponential":
+        return lr_scheduler.ExponentialLR(optimizer, gamma=request.exponential_gamma), False
+
+    if request.lr_schedule == "plateau":
+        sched = lr_scheduler.ReduceLROnPlateau(optimizer, mode="min", factor=0.5, patience=5)
+        return sched, False
+
+    # cosine: linear warmup -> cosine annealing, stepped per optimizer step.
+    total_steps = max(1, steps_per_epoch * max(1, n_epochs))
+    warmup_steps = int(total_steps * request.warmup_frac)
+    eta_min = request.lr_peak * request.min_lr_ratio
+    if warmup_steps > 0:
+        warmup = lr_scheduler.LinearLR(
+            optimizer, start_factor=request.min_lr_ratio if request.min_lr_ratio > 0 else 1e-3, total_iters=warmup_steps
+        )
+        cosine = lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(1, total_steps - warmup_steps), eta_min=eta_min)
+        sched = lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[warmup_steps])
+    else:
+        sched = lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps, eta_min=eta_min)
+    return sched, True
+
+
+def _select_training_devices(use_gpu: bool, gpu_device: int, gpu_devices: list[int] | None) -> list[int]:
+    """Resolve the CUDA device ids for training.
+
+    Returns ``[]`` on CPU, a single ``[gpu_device]`` for one card, or the de-duplicated
+    ``gpu_devices`` list (primary first) for DataParallel. The trainer only wraps in
+    ``nn.DataParallel`` when this returns >1 id and that many CUDA devices are present.
+    """
+    if not use_gpu:
+        return []
+    if gpu_devices:
+        seen: list[int] = []
+        for d in gpu_devices:
+            di = int(d)
+            if di not in seen:
+                seen.append(di)
+        return seen
+    return [int(gpu_device)]
+
+
+def finetune_labelfree(
+    request, staging: LFStagingInfo, output_root: Path
+) -> LFTrainOutcome:  # pragma: no cover - requires torch + GPU
+    """Fine-tune the backbone on staged volumes and write a drop-in model directory."""
+    import torch
+    from torch import optim
+
+    from bfs2.training.labelfree_arch import DEFAULT_LF_DYNUNET, DEFAULT_LF_INFERENCE_ARGS
+
+    if request.from_scratch:
+        # Random-init the default label-free DynUNet (or a base_ckpt's architecture if given).
+        if request.base_ckpt is not None:
+            arch = read_checkpoint_arch(request.base_ckpt)
+            backbone_cfg, inf_args = arch.backbone_cfg, arch.inference_args
+        else:
+            backbone_cfg, inf_args = dict(DEFAULT_LF_DYNUNET), dict(DEFAULT_LF_INFERENCE_ARGS)
+    else:
+        if request.base_ckpt is None:
+            raise ValueError("base_ckpt is required unless from_scratch=True.")
+        # The checkpoint is self-describing — reconstruct the exact backbone from its
+        # embedded hyper_parameters, then resolve the patch size from the same source.
+        arch = read_checkpoint_arch(request.base_ckpt)
+        backbone_cfg, inf_args = arch.backbone_cfg, arch.inference_args
+
+    roi = resolve_roi_size(backbone_cfg, inf_args, request.roi_size)
+    mode = inf_args.get("mode", "gaussian")
+    device = torch.device(f"cuda:{request.gpu_device}" if request.use_gpu and torch.cuda.is_available() else "cpu")
+
+    backbone = reconstruct_backbone(backbone_cfg).to(device)
+    if not request.from_scratch:
+        load_base_weights(backbone, Path(request.base_ckpt))
+        logger.info("Fine-tuning from %s", Path(request.base_ckpt).name)
+    else:
+        logger.info("Training from scratch (random init), backbone=%s", backbone_cfg.get("_target_"))
+
+    # Wrap so the TRAINING forward matches inference (_CombinedModel: head(backbone(x))) for ANY
+    # backbone, not just DynUNet. DynUNet returns a (B,1,Z,Y,X) tensor (no-op here); ViT/MAE
+    # backbones (e.g. HieraMAE) may return a tuple/list/dict, which _primary_output reduces to the
+    # prediction tensor. The label-free head is parameter-free, so a torch Identity head matches
+    # emit_inference_config without needing cyto_dl to instantiate the checkpoint's BaseHead.
+    class _LFForward(torch.nn.Module):
+        def __init__(self, bb: torch.nn.Module):
+            super().__init__()
+            self.backbone = bb
+            self.head = torch.nn.Identity()
+
+        def forward(self, t: torch.Tensor) -> torch.Tensor:
+            return self.head(_primary_output(self.backbone(t)))
+
+    model = _LFForward(backbone).to(device)
+
+    # Multi-GPU: DataParallel scatters each tile-batch across cards (primary = gpu_device,
+    # which __post_init__ pins to gpu_devices[0]). Wrap AFTER base weights load so the master
+    # copy carries them; unwrap via `.module` before state_dict()/eval (see below).
+    from torch import nn as _nn
+
+    devices = _select_training_devices(request.use_gpu, request.gpu_device, request.gpu_devices)
+    if len(devices) > 1 and device.type == "cuda" and torch.cuda.device_count() >= len(devices):
+        model = _nn.DataParallel(model, device_ids=devices)
+        logger.info("DataParallel training across GPUs %s (batch split per card).", devices)
+
+    loss_fn = _build_loss(request).to(device)
+    # AdamW: fused kernel on CUDA (single fused step over all params); peak LR is the
+    # schedule's starting LR for cosine/exponential, else request.learning_rate.
+    init_lr = request.lr_peak if request.lr_schedule in ("cosine", "exponential") else request.learning_rate
+    optimizer = optim.AdamW(
+        model.parameters(),
+        lr=init_lr,
+        weight_decay=request.weight_decay,
+        fused=(device.type == "cuda"),
+    )
+
+    # AMP dtype: prefer bf16 (no GradScaler needed — wide exponent range) when CUDA
+    # supports it; fall back to fp16 + GradScaler otherwise.
+    use_amp = request.use_amp and device.type == "cuda"
+    use_bf16 = use_amp and torch.cuda.is_bf16_supported()
+    amp_dtype = torch.bfloat16 if use_bf16 else torch.float16
+    scaler = torch.amp.GradScaler("cuda", enabled=(use_amp and not use_bf16))
+
+    rng = np.random.default_rng(request.seed)
+    gen = torch.Generator(device=device)
+    gen.manual_seed(int(request.seed))
+
+    def _stack_to_device(path: Path) -> torch.Tensor:
+        """Load a TIFF -> z-score -> ``(1, Z, Y, X)`` GPU tensor (one host->device copy)."""
+        arr = zscore(_load_volume(path))  # (Z, Y, X) float32, host
+        host = torch.from_numpy(arr)[None]  # (1, Z, Y, X)
+        del arr
+        if device.type == "cuda":
+            host = host.pin_memory()
+        t = host.to(device, non_blocking=True)
+        del host
+        return t
+
+    def _stack_pair_to_device(pair: LFSourcePair) -> tuple[torch.Tensor, torch.Tensor]:
+        return _stack_to_device(pair.input_path), _stack_to_device(pair.target_path)
+
+    def _iter_stack_tiles(
+        stack_in: torch.Tensor,
+        stack_tgt: torch.Tensor,
+        tile_flags: list[bool] | None = None,
+        stack_w: torch.Tensor | None = None,
+    ):
+        """Yield ``(x, y, w)`` GPU tile batches covering the resident stacks (``w`` is None
+        unless ``stack_w`` -- a CPU boundary-weight volume -- is supplied for l1_boundary).
+
+        Tile-start coords come from the shared ``tile_starts`` helper, shuffled per
+        stack, then chunked into batches. Each tile is sliced directly from the
+        GPU-resident stack (zero per-patch host->device copy) and ``.clone()``-d so it
+        is contiguous for in-place augmentation. When ``tile_flags`` is supplied (phenotype
+        oversampling on), the per-epoch order is biased toward oversample tiles via
+        :func:`bfs2.training.labelfree_oversample.build_oversampled_order` instead of a plain
+        permutation. The weight tile is sliced from the CPU ``stack_w`` (same spatial coords)
+        and moved to the tile's device per batch -- kept off-GPU-resident to spare VRAM.
+        """
+        from bfs2.preprocessing.label_free_prediction import tile_starts
+
+        spatial = tuple(stack_in.shape[1:])  # (Z, Y, X)
+        coords = tile_starts(spatial, tuple(roi), request.tile_overlap)
+        if tile_flags is not None and len(tile_flags) == len(coords):
+            from bfs2.training.labelfree_oversample import build_oversampled_order
+
+            order = build_oversampled_order(tile_flags, eff_oversample_fraction, rng)
+        else:
+            order = list(rng.permutation(len(coords)))
+        shuffled = [coords[i] for i in order]
+        for chunk in _chunk_coords(shuffled, request.batch_size):
+            xs, ys, ws = [], [], []
+            for combo in chunk:
+                sl = (slice(None),) + tuple(slice(st, st + roi[i]) for i, st in enumerate(combo))
+                xs.append(stack_in[sl].clone())
+                ys.append(stack_tgt[sl].clone())
+                if stack_w is not None:
+                    ws.append(stack_w[sl].to(stack_tgt.device, non_blocking=True))
+            x = torch.stack(xs, dim=0)  # (B, 1, Z, Y, X)
+            y = torch.stack(ys, dim=0)
+            w = torch.stack(ws, dim=0) if stack_w is not None else None
+            yield x, y, w
+
+    def _iter_random_tiles(
+        stack_in: torch.Tensor,
+        stack_tgt: torch.Tensor,
+        tile_flags: list[bool] | None = None,
+        stack_w: torch.Tensor | None = None,
+    ):
+        """Per-epoch-resampled random crops (legacy ``patch_sampling='random'`` path).
+
+        Yields ``(x, y, None)`` -- the random path does not support boundary weighting
+        (l1_boundary requires ``patch_sampling='tile'``); ``stack_w`` is accepted but ignored.
+        """
+        n_patches = max(1, request.patches_per_volume)
+        coords: list[tuple[int, ...]] = []
+        spatial = tuple(stack_in.shape[1:])
+        for _ in range(n_patches):
+            combo = tuple(int(rng.integers(0, max(1, d - r) + 1)) for d, r in zip(spatial, roi))
+            coords.append(combo)
+        for chunk in _chunk_coords(coords, request.batch_size):
+            xs, ys = [], []
+            for combo in chunk:
+                sl = (slice(None),) + tuple(
+                    slice(min(st, max(0, d - r)), min(st, max(0, d - r)) + min(r, d))
+                    for st, d, r in zip(combo, spatial, roi)
+                )
+                xs.append(stack_in[sl].clone())
+                ys.append(stack_tgt[sl].clone())
+            yield torch.stack(xs, dim=0), torch.stack(ys, dim=0), None
+
+    iter_tiles = _iter_stack_tiles if request.patch_sampling == "tile" else _iter_random_tiles
+
+    # ---- Boundary-weight (l1_boundary): per-voxel rim weight from the FL instance masks ----
+    needs_weight = _loss_needs_weight(request.loss)
+    _bweight_cache_dir = output_root / "bweight_cache"
+
+    def _load_boundary_weight_cpu(pair, tgt_spatial: tuple[int, ...]) -> torch.Tensor:
+        """Return a CPU ``(1, Z, Y, X)`` boundary weight aligned to the target, or all-ones.
+
+        Computes :func:`boundary_weight_volume` from the stack's gold mask ONCE and caches it to
+        disk (float16) so later epochs just reload. Falls back to a uniform weight (== plain L1
+        for that stack) when the mask is missing or its shape doesn't match the target.
+        """
+        import numpy as _np
+
+        ones = lambda: torch.ones((1, *tgt_spatial), dtype=torch.float32)  # noqa: E731
+        cache = _bweight_cache_dir / f"{pair.stem}.npy"
+        try:
+            if cache.exists():
+                w = _np.load(cache)
+            else:
+                from bfs2.training.labelfree_oversample import boundary_weight_volume
+                from bfs2.training.labelfree_seg_eval import resolve_gold_mask_path
+
+                project_dir = pair.dataset_dir or (request.project_dirs[0] if request.project_dirs else None)
+                gold = (
+                    resolve_gold_mask_path(pair.target_path, project_dir, request.compartment)
+                    if project_dir is not None
+                    else None
+                )
+                if gold is None:
+                    logger.warning("No gold mask for %s; l1_boundary uses uniform weight (=L1) for it.", pair.stem)
+                    return ones()
+                mask = _np.asarray(tifffile.imread(str(gold)))
+                w = boundary_weight_volume(mask, request.boundary_weight_alpha, request.boundary_weight_sigma)
+                _bweight_cache_dir.mkdir(parents=True, exist_ok=True)
+                _np.save(cache, w.astype(_np.float16))
+            if tuple(w.shape) != tuple(tgt_spatial):
+                logger.warning(
+                    "Boundary weight %s shape %s != target %s; using uniform.", pair.stem, w.shape, tgt_spatial
+                )
+                return ones()
+            return torch.from_numpy(_np.ascontiguousarray(w, dtype=_np.float32)).unsqueeze(0)
+        except Exception as e:  # never let weighting break training
+            logger.warning("Boundary weight load failed for %s (%s); using uniform.", pair.stem, e)
+            return ones()
+
+    class _StackPrefetcher:
+        """Double-buffer: a worker thread loads the next stack pair to GPU while training.
+
+        Depth-1 queue; ``prefetch=False`` makes ``next()`` load synchronously instead.
+        """
+
+        def __init__(self, pairs: list[LFSourcePair]):
+            import queue
+            import threading
+
+            self._pairs = pairs
+            self._enabled = request.prefetch and len(pairs) > 1
+            self._q: queue.Queue = queue.Queue(maxsize=1)
+            self._idx = 0
+            self._thread = None
+            if self._enabled:
+                self._thread = threading.Thread(target=self._worker, daemon=True)
+                self._thread.start()
+
+        def _worker(self):
+            for pair in self._pairs:
+                self._q.put((pair, _stack_pair_to_device(pair)))
+            self._q.put(None)
+
+        def __iter__(self):
+            if self._enabled:
+                while True:
+                    item = self._q.get()
+                    if item is None:
+                        break
+                    pair, (stack_in, stack_tgt) = item
+                    yield pair, stack_in, stack_tgt
+            else:
+                for pair in self._pairs:
+                    stack_in, stack_tgt = _stack_pair_to_device(pair)
+                    yield pair, stack_in, stack_tgt
+
+    # Estimate steps/epoch for the cosine schedule (sum of tile-batches across stacks).
+    def _estimate_steps_per_epoch() -> int:
+        from bfs2.preprocessing.label_free_prediction import tile_starts
+
+        if request.patch_sampling != "tile":
+            per = -(-max(1, request.patches_per_volume) // max(1, request.batch_size))
+            return max(1, per * max(1, len(staging.train_pairs)))
+        total = 0
+        for p in staging.train_pairs:
+            spatial = _load_volume(p.input_path).shape
+            total += len(
+                _chunk_coords(tile_starts(tuple(spatial), tuple(roi), request.tile_overlap), request.batch_size)
+            )
+        return max(1, total)
+
+    steps_per_epoch = _estimate_steps_per_epoch()
+    scheduler, sched_per_step = _build_scheduler(optimizer, request, steps_per_epoch, request.n_epochs)
+
+    # SSIM-weight warmup (l1_msssim only): ramp the SSIM weight 0 -> target over the first
+    # ``msssim_warmup_epochs`` epochs so it doesn't fight the LR warmup. Lets a larger target
+    # weight train stably (a large constant weight diverges during warmup).
+    _warmup_epochs = getattr(request, "msssim_warmup_epochs", 0.0)
+    if request.loss == "l1_msssim" and _warmup_epochs and _warmup_epochs > 0 and hasattr(loss_fn, "set_warmup_steps"):
+        _ws = int(_warmup_epochs * steps_per_epoch)
+        loss_fn.set_warmup_steps(_ws)
+        logger.info(
+            "SSIM-weight warmup: ramping weight 0 -> %.3f over %d steps (%.2f epochs).",
+            request.msssim_weight,
+            _ws,
+            _warmup_epochs,
+        )
+
+    # ---- Phenotype (mitotic) oversampling plan: per-stem tile flags (built once) ----
+    # Active when oversample_fraction>0 or class_fraction_rules are set; needs the project's
+    # gold masks + classifier predictions. Skips gracefully (training runs unweighted) when
+    # the project / predictions / gold masks can't be resolved.
+    oversample_flags: dict[str, list[bool]] = {}
+    oversample_rules = []
+    if request.class_fraction_rules:
+        from bfs2.training.sampling import parse_class_fraction_rules
+
+        oversample_rules = parse_class_fraction_rules(request.class_fraction_rules)
+    # Boost target for build_oversampled_order: the explicit convenience fraction wins; when it
+    # is 0 but class-fraction rules are set, use the largest rule fraction so rules-only
+    # oversampling actually boosts (otherwise a 0 target yields a plain, unboosted order).
+    eff_oversample_fraction = request.oversample_fraction
+    if eff_oversample_fraction <= 0.0 and oversample_rules:
+        eff_oversample_fraction = max(frac for _rule, frac in oversample_rules)
+    oversample_active = (
+        request.oversample_fraction > 0.0 or bool(oversample_rules)
+    ) and request.patch_sampling == "tile"
+    if oversample_active:
+        from bfs2.training.labelfree_oversample import resolve_predictions_csv
+
+        pair_dirs = {p.dataset_dir for p in staging.train_pairs if p.dataset_dir}
+        project_dir = next(iter(pair_dirs), None) or (request.project_dirs[0] if request.project_dirs else None)
+        predictions_csv = (
+            resolve_predictions_csv(project_dir, request.predictions_csv) if project_dir is not None else None
+        )
+        if project_dir is None or predictions_csv is None:
+            logger.warning("Oversampling requested but no project/predictions CSV resolved; training unweighted.")
+        else:
+            logger.info(
+                "Phenotype oversampling on: predictions=%s target_fraction=%.3f",
+                predictions_csv.name,
+                request.oversample_fraction,
+            )
+            for pair in staging.train_pairs:
+                flags = _stack_oversample_flags(
+                    pair,
+                    project_dir,
+                    predictions_csv,
+                    roi,
+                    request.tile_overlap,
+                    compartment=request.compartment,
+                    interphase_class=request.interphase_class,
+                    rules=oversample_rules,
+                    min_confidence=request.class_min_confidence,
+                )
+                if flags is not None and any(flags):
+                    oversample_flags[pair.stem] = flags
+            if not oversample_flags:
+                logger.warning("Oversampling: no oversample tiles found across stacks; training unweighted.")
+
+    # ---- Per-stack report stats (z-slices / tiles / oversample tiles), built once ----
+    from bfs2.preprocessing.label_free_prediction import tile_starts as _tile_starts
+    from bfs2.training.labelfree_report import StackStat
+
+    stack_stats: list[StackStat] = []
+    for p in staging.train_pairs:
+        spatial = _load_volume(p.input_path).shape
+        n_tiles = len(_tile_starts(tuple(spatial), tuple(roi), request.tile_overlap))
+        flags = oversample_flags.get(p.stem, [])
+        stack_stats.append(
+            StackStat(
+                stem=p.stem,
+                n_z_slices=int(spatial[0]),
+                n_tiles=int(n_tiles),
+                n_oversample_tiles=int(sum(flags)),
+            )
+        )
+    # crops_per_epoch + achieved fraction reflect the BOOSTED training order (oversample tiles
+    # are duplicated to hit the target), not the raw per-stack tile counts, so the report shows
+    # what the model actually trains on.
+    if oversample_active and any(s.n_oversample_tiles for s in stack_stats):
+        from bfs2.training.labelfree_oversample import build_oversampled_order as _bos
+
+        _rep_rng = np.random.default_rng(request.seed)
+        crops_per_epoch, boosted_over = 0, 0
+        for p, s in zip(staging.train_pairs, stack_stats):
+            flags = oversample_flags.get(p.stem, [])
+            if flags and len(flags) == s.n_tiles:
+                order = _bos(flags, eff_oversample_fraction, _rep_rng)
+                crops_per_epoch += len(order)
+                boosted_over += sum(1 for i in order if flags[i])
+            else:
+                crops_per_epoch += s.n_tiles
+        achieved_fraction = (boosted_over / crops_per_epoch) if crops_per_epoch else 0.0
+    else:
+        crops_per_epoch = sum(s.n_tiles for s in stack_stats)
+        achieved_fraction = 0.0
+
+    train_losses: list[float] = []
+    test_losses: list[float] = []
+    snapshots_dir: Path | None = None
+    plateau_epoch: int | None = None
+    best_test_loss = float("inf")
+    early_stopped = False
+    epochs_completed = 0
+    for epoch in range(request.n_epochs):
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats(device)
+        model.train()
+        epoch_loss, n = 0.0, 0
+        optimizer.zero_grad(set_to_none=True)
+        micro = 0
+        for pair, stack_in, stack_tgt in _StackPrefetcher(staging.train_pairs):
+            stack_w = _load_boundary_weight_cpu(pair, tuple(stack_tgt.shape[1:])) if needs_weight else None
+            for x, y, w in iter_tiles(stack_in, stack_tgt, oversample_flags.get(pair.stem), stack_w):
+                if request.augment:
+                    from bfs2.training.labelfree_augment import augment_batch
+
+                    aug = augment_batch(
+                        x,
+                        y,
+                        gen=gen,
+                        flip=request.aug_flip,
+                        rot90=request.aug_rot90,
+                        gamma=request.aug_gamma,
+                        noise_std=request.aug_noise_std,
+                        weight=w,
+                    )
+                    x, y, w = (aug + (None,))[:3] if len(aug) == 2 else aug
+                with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
+                    pred = model(x)
+                    loss = loss_fn(pred, y, w) if w is not None else loss_fn(pred, y)
+                bs = x.shape[0]
+                epoch_loss += float(loss.detach()) * bs
+                n += bs
+                scaler.scale(loss / request.grad_accum_steps).backward()
+                micro += 1
+                if micro % request.grad_accum_steps == 0:
+                    if request.grad_clip_norm and request.grad_clip_norm > 0:
+                        if scaler.is_enabled():
+                            scaler.unscale_(optimizer)
+                        _clip_grad_norm(model.parameters(), request.grad_clip_norm)
+                    scaler.step(optimizer)
+                    scaler.update()
+                    optimizer.zero_grad(set_to_none=True)
+                    if sched_per_step and scheduler is not None:
+                        scheduler.step()
+                del x, y, pred, loss
+                # Intra-epoch heartbeat: per-epoch logging alone is too sparse when full
+                # tiling makes an epoch hundreds of steps long.
+                if micro % _LOG_EVERY_STEPS == 0:
+                    logger.info(
+                        "  epoch %d/%d step %d/~%d running_loss=%.4f lr=%.2e",
+                        epoch + 1,
+                        request.n_epochs,
+                        micro,
+                        steps_per_epoch,
+                        epoch_loss / max(1, n),
+                        optimizer.param_groups[0]["lr"],
+                    )
+            del stack_in, stack_tgt
+        # Flush a trailing partial accumulation window.
+        if micro % request.grad_accum_steps != 0:
+            if request.grad_clip_norm and request.grad_clip_norm > 0:
+                if scaler.is_enabled():
+                    scaler.unscale_(optimizer)
+                _clip_grad_norm(model.parameters(), request.grad_clip_norm)
+            scaler.step(optimizer)
+            scaler.update()
+            optimizer.zero_grad(set_to_none=True)
+            if sched_per_step and scheduler is not None:
+                scheduler.step()
+        train_losses.append(epoch_loss / max(1, n))
+
+        if staging.test_pairs:
+            model.eval()
+            t_loss, t_n = 0.0, 0
+            with torch.no_grad():
+                for _pair, stack_in, stack_tgt in _StackPrefetcher(staging.test_pairs):
+                    for x, y, _w in _iter_stack_tiles(stack_in, stack_tgt):
+                        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
+                            pred = model(x)
+                            # test loss is monitoring-only: uniform weight makes l1_boundary == L1.
+                            loss = loss_fn(pred, y, torch.ones_like(y)) if needs_weight else loss_fn(pred, y)
+                        t_loss += float(loss) * x.shape[0]
+                        t_n += x.shape[0]
+                        del x, y, loss
+                    del stack_in, stack_tgt
+            test_losses.append(t_loss / max(1, t_n))
+
+        if scheduler is not None and not sched_per_step:
+            if request.lr_schedule == "plateau":
+                scheduler.step(train_losses[-1])
+            else:
+                scheduler.step()
+
+        cur_lr = optimizer.param_groups[0]["lr"]
+        peak_gb = (torch.cuda.max_memory_allocated(device) / 2**30) if device.type == "cuda" else 0.0
+        logger.info(
+            "epoch %d/%d train_loss=%.5f%s lr=%.2e peak_mem=%.2fGB",
+            epoch + 1,
+            request.n_epochs,
+            train_losses[-1],
+            f" test_loss={test_losses[-1]:.5f}" if test_losses else "",
+            cur_lr,
+            peak_gb,
+        )
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+        epochs_completed = epoch + 1
+
+        # Track the best (lowest) test-loss epoch (1-based) for the plateau report.
+        if test_losses and test_losses[-1] < best_test_loss:
+            best_test_loss = test_losses[-1]
+            plateau_epoch = epoch + 1
+
+        # Timestamped epoch snapshot of the *unwrapped* backbone (never overwrites).
+        if request.snapshot_every_n_epochs > 0 and (epoch + 1) % request.snapshot_every_n_epochs == 0:
+            from datetime import datetime
+
+            if snapshots_dir is None:
+                snapshots_dir = output_root / "snapshots"
+                snapshots_dir.mkdir(parents=True, exist_ok=True)
+            snap_core = (model.module if isinstance(model, torch.nn.DataParallel) else model).backbone
+            ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+            snap_path = snapshots_dir / _snapshot_name(epoch + 1, ts)
+            torch.save(
+                {f"{BACKBONE_PREFIX}{k}": v.cpu() for k, v in snap_core.state_dict().items()},
+                str(snap_path),
+            )
+            logger.info("Saved epoch snapshot %s", snap_path.name)
+
+        # Optional early stopping on a test-loss plateau.
+        if request.early_stop_patience > 0 and _should_early_stop(
+            test_losses, request.early_stop_patience, request.early_stop_min_delta
+        ):
+            early_stopped = True
+            logger.info(
+                "Early stopping at epoch %d/%d (test loss plateaued, patience=%d).",
+                epoch + 1,
+                request.n_epochs,
+                request.early_stop_patience,
+            )
+            break
+
+    # ---- Write a drop-in model directory (model.ckpt + config.yaml) ----
+    output_root.mkdir(parents=True, exist_ok=True)
+    ckpt_path = output_root / "model.ckpt"
+    # Unwrap DataParallel so the saved keys/inference use the bare backbone (no "module." prefix).
+    core = model.module if isinstance(model, torch.nn.DataParallel) else model  # _LFForward wrapper
+    # Save the bare backbone weights (the Identity head is parameter-free); config.yaml emits the
+    # Identity head so LabelFreePredictor reloads the exact model.
+    backbone_state = {f"{BACKBONE_PREFIX}{k}": v.cpu() for k, v in core.backbone.state_dict().items()}
+    torch.save(
+        {
+            "state_dict": backbone_state,
+            "hyper_parameters": {
+                "inference_args": {
+                    "roi_size": list(roi),
+                    "overlap": request.overlap,
+                    "sw_batch_size": request.sw_batch_size,
+                    "mode": mode,
+                }
+            },
+        },
+        str(ckpt_path),
+    )
+    emit_inference_config(
+        backbone_cfg,
+        output_root / "config.yaml",
+        roi_size=roi,
+        overlap=request.overlap,
+        sw_batch_size=request.sw_batch_size,
+        mode=mode,
+    )
+
+    loss_curve_path = _plot_loss_curve(train_losses, test_losses, output_root / "loss_curve.png")
+
+    eval_metrics: dict[str, dict[str, float]] = {}
+    if staging.test_pairs:
+        from bfs2.training.labelfree_eval import evaluate_labelfree
+
+        vol_metrics = evaluate_labelfree(
+            core,
+            staging.test_pairs,
+            roi_size=roi,
+            overlap=request.overlap,
+            sw_batch_size=request.sw_batch_size,
+            mode=mode,
+            device=device,
+            use_amp=use_amp,
+            out_dir=output_root,  # writes z_profile.csv/png (surfaces z-attenuation)
+        )
+        if vol_metrics:
+            eval_metrics["volume"] = vol_metrics
+
+    # ---- Human + machine run report (stacks/crops/oversampling/plateau/early-stop) ----
+    from bfs2.training.labelfree_report import LFRunReport, write_run_report
+
+    crops_seen_total = crops_per_epoch * max(0, epochs_completed)
+    report = LFRunReport(
+        n_stacks=len(stack_stats),
+        stacks=stack_stats,
+        roi=(int(roi[0]), int(roi[1]), int(roi[2])),
+        tile_overlap=float(request.tile_overlap),
+        crops_per_epoch=int(crops_per_epoch),
+        oversample_fraction_target=float(request.oversample_fraction),
+        oversample_fraction_achieved=float(achieved_fraction),
+        n_epochs_run=int(epochs_completed),
+        early_stopped=bool(early_stopped),
+        plateau_epoch=plateau_epoch,
+        crops_seen_total=int(crops_seen_total),
+        crops_seen_at_plateau=int(crops_per_epoch * (plateau_epoch or 0)),
+        stacks_seen_per_epoch=len(stack_stats),
+        train_losses=train_losses,
+        test_losses=test_losses,
+    )
+    report_md_path, report_json_path = write_run_report(report, output_root)
+
+    return LFTrainOutcome(
+        model_path=output_root,
+        train_losses=train_losses,
+        test_losses=test_losses,
+        loss_curve_path=loss_curve_path,
+        eval_metrics=eval_metrics,
+        report_md_path=report_md_path,
+        report_json_path=report_json_path,
+        snapshots_dir=snapshots_dir,
+    )

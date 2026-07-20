@@ -13,6 +13,22 @@ from __future__ import annotations
 
 from .class_filter import ClassRule, count_classes, parse_class_rule, parse_class_rules
 from .dataset import SourcePair, collect_pairs, load_volume
+from .labelfree_recipe import build_train_labelfree_command, export_training_recipe
+from .labelfree_sweep import (
+    default_candidates,
+    run_labelfree_selection,
+    summarize_selection,
+    write_selection_report,
+)
+from .labelfree_trainer import (
+    LFSourcePair,
+    LFStagingInfo,
+    LFTrainOutcome,
+    collect_lf_pairs,
+    finetune_labelfree,
+    prepare_lf_staging,
+    zscore,
+)
 from .slicing import iter_plane_slices, write_training_slices
 
 __all__ = [
@@ -25,4 +41,17 @@ __all__ = [
     "parse_class_rule",
     "parse_class_rules",
     "count_classes",
+    "LFSourcePair",
+    "LFStagingInfo",
+    "LFTrainOutcome",
+    "collect_lf_pairs",
+    "prepare_lf_staging",
+    "finetune_labelfree",
+    "zscore",
+    "build_train_labelfree_command",
+    "export_training_recipe",
+    "default_candidates",
+    "run_labelfree_selection",
+    "summarize_selection",
+    "write_selection_report",
 ]

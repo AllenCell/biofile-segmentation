@@ -41,6 +41,7 @@ from .types.requests import (
     BaseRequest,
     ClassificationRequest,
     FeatureRequest,
+    LabelFreeTrainingRequest,
     PipelineRequest,
     PluginsRequest,
     PreprocessRequest,
@@ -52,6 +53,7 @@ from .types.results import (
     ArtifactManifest,
     ClassificationResult,
     FeatureResult,
+    LabelFreeTrainingResult,
     PipelineResult,
     PluginsResult,
     PreprocessResult,
@@ -65,6 +67,8 @@ __all__ = [
     "run_preprocessing",
     "run_segmentation",
     "run_training",
+    "run_labelfree_training",
+    "run_labelfree_selection",
     "run_tracking",
     "run_features",
     "run_classification",
@@ -865,7 +869,7 @@ def run_segmentation(
     return result
 
 
-def _warn_if_gpu_unavailable(request: TrainingRequest, log: Any) -> None:
+def _warn_if_gpu_unavailable(request: TrainingRequest | LabelFreeTrainingRequest, log: Any) -> None:
     """Warn (don't fail) when GPU training is requested but no CUDA device is visible.
 
     Cellpose fine-tuning is impractically slow on CPU, so surface a clear heads-up rather
@@ -1067,6 +1071,325 @@ def run_training(
     _complete_processing_log(_processing_log_path, result.duration_seconds, result)
     result.manifest_path = _write_manifest(request, result)
     return result
+
+
+def _run_labelfree_seg_eval(request, staging, output_root, artifacts, log) -> None:  # pragma: no cover - GPU
+    """Run the segmentation-based label-free eval; best-effort (never fails the run).
+
+    Synthesizes the nuclei (or cell) channel from brightfield with the freshly-trained
+    model, segments it with the project's Cellpose model, and benchmarks predicted objects
+    against the existing ground-truth masks (accuracy vs IoU threshold / depth / CNR). Only
+    runs in project mode with a held-out split and a resolvable Cellpose model; otherwise it
+    logs why it skipped and returns.
+    """
+    if not getattr(request, "seg_eval", True):
+        log.info("Label-free seg eval skipped: disabled via request.seg_eval=False.")
+        return
+    if not staging.test_pairs:
+        log.info("Label-free seg eval skipped: no held-out test volumes.")
+        return
+
+    # Resolve the project from the held-out pairs themselves (set for project mode AND
+    # training_csv mode), falling back to the first project_dirs entry. The ground-truth
+    # masks + Cellpose settings live in that project. NB: a single project's config is used;
+    # mixing projects with different voxel/anisotropy/models in one run is not supported here.
+    pair_dirs = {p.dataset_dir for p in staging.test_pairs if p.dataset_dir}
+    project_dir = next(iter(pair_dirs), None) or (request.project_dirs[0] if request.project_dirs else None)
+    if project_dir is None:
+        log.info("Label-free seg eval skipped: could not resolve a project for the ground-truth masks.")
+        return
+    if len(pair_dirs) > 1:
+        log.warning(
+            "Label-free seg eval: held-out volumes span %d projects; using %s for masks/config.",
+            len(pair_dirs),
+            project_dir,
+        )
+
+    try:
+        from cellpose import models
+
+        from .training.labelfree_project import discover_seg_eval_config
+        from .training.labelfree_seg_eval import run_labelfree_segmentation_eval
+
+        cfg = discover_seg_eval_config(project_dir)
+        seg_model_path = cfg.cell_model if request.compartment == "cell" else cfg.nuclei_model
+        min_size = cfg.cell_min_size if request.compartment == "cell" else cfg.nuclei_min_size
+        if seg_model_path is None:
+            log.warning(
+                "Label-free seg eval skipped: no Cellpose %s model resolved from the project config.",
+                request.compartment,
+            )
+            return
+
+        device = f"cuda:{request.gpu_device}" if request.use_gpu else "cpu"
+        seg_model = models.CellposeModel(gpu=request.use_gpu, pretrained_model=str(seg_model_path), device=None)
+        condition = request.fl_source  # preserve the actual source label (raw / preprocessed / folder)
+
+        outcome = run_labelfree_segmentation_eval(
+            output_root,
+            staging.test_pairs,
+            seg_model=seg_model,
+            project_dir=project_dir,
+            device=device,
+            output_root=output_root,
+            model_name=request.model_name,
+            condition=condition,
+            voxel_z_um=cfg.voxel_z_um,
+            compartment=request.compartment,
+            roi_size=request.roi_size or None,
+            overlap=request.overlap,
+            sw_batch_size=request.sw_batch_size,
+            use_amp=request.use_amp,
+            anisotropy=cfg.anisotropy,
+            min_size=min_size,
+            gpu_device=request.gpu_device if request.use_gpu else None,
+            save_predictions=request.seg_eval_save_predictions,
+            save_float32_predictions=request.seg_eval_save_float32,
+            out_min=request.seg_eval_out_min,
+            out_max=request.seg_eval_out_max,
+            out_max_percentile=request.seg_eval_out_max_percentile,
+            out_min_mode_offset_bins=request.seg_eval_out_min_mode_offset_bins,
+        )
+        for key, path in (
+            ("accuracy_vs_iou", outcome.accuracy_vs_iou_csv),
+            ("accuracy_vs_depth_and_cnr", outcome.depth_cnr_csv),
+            ("seg_object_eval", outcome.object_eval_csv),
+        ):
+            if path is not None:
+                artifacts.add_artifact(key, path)
+        for plot in outcome.plots:
+            artifacts.add_artifact(f"plot_{plot.stem}", plot)
+        if outcome.prediction_dir is not None:
+            artifacts.add_artifact("predictions", outcome.prediction_dir)
+        log.info("Label-free seg eval complete (%d volume(s)).", outcome.n_volumes)
+    except Exception as e:
+        log.warning("Label-free seg eval failed (continuing without it): %s", e)
+
+
+def run_labelfree_training(
+    request: LabelFreeTrainingRequest,
+    progress_callback: ProgressCallbackType = None,
+    output_callback: OutputCallbackType = None,
+) -> LabelFreeTrainingResult:
+    """
+    Fine-tune a label-free (brightfield -> fluorescence) model from BFS volumes.
+
+    Source ``(input, target)`` volume pairs are pooled across ``request.dataset_dirs``,
+    split at the volume level, and used to fine-tune the backbone reconstructed from
+    ``request.base_ckpt`` (a released label-free checkpoint, e.g. ``acm_v2`` for cells or
+    ``anm`` for nuclei). The architecture, patch size and head are read from the
+    checkpoint itself — no hydra ``config.yaml`` required. The trained model is written
+    as ``model.ckpt`` + ``config.yaml`` and drops directly into the label-free
+    preprocessing inference path.
+
+    Args:
+        request: LabelFreeTrainingRequest with dataset dirs, base checkpoint and hyperparameters.
+        progress_callback: Optional callback for progress updates.
+        output_callback: Optional callback for log messages.
+
+    Returns:
+        LabelFreeTrainingResult with the model directory, loss curves and regression metrics.
+    """
+    from .utils.context import context_scope
+    from .utils.run_logger import get_run_logger
+
+    log = _get_logger()
+    started_at = datetime.now().isoformat()
+    start_time = time.perf_counter()
+
+    run_logger = get_run_logger()
+    is_pipeline_run = run_logger.has_active_run()
+    if not is_pipeline_run:
+        run_logger.start_run(
+            run_id=request.run_id,
+            analysis_id=request.analysis_id,
+            output_dir=request.output_dir,
+            input_file=",".join(str(d) for d in request.dataset_dirs),
+            config_csv_path=_get_config_csv_path(request),
+        )
+
+    with context_scope(run_id=request.run_id, analysis_id=request.analysis_id, stage="labelfree_training"):
+        # Escape CR/LF in user-controlled paths so they can't forge extra log lines.
+        _safe_ckpt = str(request.base_ckpt).replace("\r", "\\r").replace("\n", "\\n")
+        _safe_dirs = [str(d).replace("\r", "\\r").replace("\n", "\\n") for d in request.dataset_dirs]
+        log.info(
+            "Starting label-free training: base_model=%s base_ckpt=%s dataset_dirs=%s",
+            request.base_model,
+            _safe_ckpt,
+            _safe_dirs,
+        )
+        _warn_if_gpu_unavailable(request, log)
+        _processing_log_path = _write_processing_log(request, "labelfree_training")
+        run_logger.start_step("labelfree_training")
+
+        try:
+            from .training.labelfree_trainer import finetune_labelfree, prepare_lf_staging
+
+            output_root = request.output_dir / "training" / request.model_name
+            output_root.mkdir(parents=True, exist_ok=True)
+
+            if progress_callback:
+                progress_callback("labelfree_training", 0, 3, "staging dataset")
+            staging = prepare_lf_staging(request, output_root)
+            log.info(
+                "Staged %d train / %d test volume(s) from %d source volume(s).",
+                len(staging.train_pairs),
+                len(staging.test_pairs),
+                staging.n_source_volumes,
+            )
+            if not staging.train_pairs:
+                raise RuntimeError(
+                    "No training volumes were produced. Check input_suffix/target_suffix and dataset_dirs."
+                )
+
+            artifacts = ArtifactManifest()
+            if staging.training_set_csv:
+                artifacts.add_artifact("training_set", staging.training_set_csv)
+
+            # Write the recipe record (recipe.md + recipe.txt + run.sh) BEFORE training so the
+            # run is documented from the start — it survives a long or interrupted fine-tune
+            # and is reproducible outside this environment. Built from the request, not the outcome.
+            from .training.labelfree_recipe import export_training_recipe
+
+            recipe_path = export_training_recipe(request, output_root, extra={"timestamp": started_at})
+            artifacts.add_artifact("recipe", recipe_path)
+            recipe_txt = output_root / "recipe.txt"
+            if recipe_txt.exists():
+                artifacts.add_artifact("recipe_txt", recipe_txt)
+            run_script = output_root / "run.sh"
+            if run_script.exists():
+                artifacts.add_artifact("run_script", run_script)
+
+            if request.dry_run:
+                outcome = None
+            else:
+                if progress_callback:
+                    progress_callback("labelfree_training", 1, 3, "fine-tuning")
+                outcome = finetune_labelfree(request, staging, output_root)
+
+            if outcome is not None:
+                artifacts.add_artifact("model", outcome.model_path)
+                if outcome.loss_curve_path:
+                    artifacts.add_artifact("loss_curve", outcome.loss_curve_path)
+                if outcome.eval_metrics:
+                    from .training.labelfree_eval import write_regression_metrics_csv
+
+                    eval_csv = write_regression_metrics_csv(outcome.eval_metrics, output_root / "eval_metrics.csv")
+                    artifacts.add_artifact("eval_metrics", eval_csv)
+                z_csv = output_root / "z_profile.csv"
+                if z_csv.exists():
+                    artifacts.add_artifact("z_profile", z_csv)
+                z_png = output_root / "z_profile.png"
+                if z_png.exists():
+                    artifacts.add_artifact("z_profile_plot", z_png)
+
+                # Training run report (stacks/crops/oversampling/plateau/early-stop) + snapshots.
+                if outcome.report_md_path:
+                    artifacts.add_artifact("training_report", outcome.report_md_path)
+                if outcome.report_json_path:
+                    artifacts.add_artifact("training_report_json", outcome.report_json_path)
+                if outcome.snapshots_dir:
+                    artifacts.add_artifact("snapshots", outcome.snapshots_dir)
+
+                # Segmentation-based eval: synthesize nuclei from BF with the trained model,
+                # segment with the project's Cellpose model, benchmark vs ground-truth masks.
+                _run_labelfree_seg_eval(request, staging, output_root, artifacts, log)
+
+            if progress_callback:
+                progress_callback("labelfree_training", 3, 3, "done")
+
+            run_logger.complete_step(
+                "labelfree_training",
+                metadata={
+                    "n_source_volumes": staging.n_source_volumes,
+                    "n_train_volumes": len(staging.train_pairs),
+                    "n_test_volumes": len(staging.test_pairs),
+                },
+            )
+
+            result = LabelFreeTrainingResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=True,
+                model_path=outcome.model_path if outcome else None,
+                base_model=request.base_model,
+                base_ckpt=request.base_ckpt,
+                n_source_volumes=staging.n_source_volumes,
+                n_train_samples=len(staging.train_pairs),
+                n_test_samples=len(staging.test_pairs),
+                train_losses=outcome.train_losses if outcome else [],
+                test_losses=outcome.test_losses if outcome else [],
+                loss_curve_path=outcome.loss_curve_path if outcome else None,
+                eval_metrics=outcome.eval_metrics if outcome else {},
+                artifacts=artifacts,
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+            if not is_pipeline_run:
+                run_logger.complete_run()
+
+        except Exception as e:
+            log.error(f"Label-free training failed: {e}")
+            run_logger.fail_step("labelfree_training", str(e))
+            if not is_pipeline_run:
+                run_logger.fail_run(str(e))
+
+            result = LabelFreeTrainingResult(
+                analysis_id=request.analysis_id,
+                run_id=request.run_id,
+                success=False,
+                error_message=str(e),
+                started_at=started_at,
+                completed_at=datetime.now().isoformat(),
+                duration_seconds=time.perf_counter() - start_time,
+            )
+
+    _complete_processing_log(_processing_log_path, result.duration_seconds, result)
+    result.manifest_path = _write_manifest(request, result)
+    return result
+
+
+def run_labelfree_selection(
+    request: LabelFreeTrainingRequest,
+    candidates: list[dict],
+    gpu_devices: list[int] | None = None,
+    criterion: str = "pearson",
+):
+    """
+    Compare label-free base models by fine-tuning each candidate and ranking them.
+
+    The analog of the Cellpose cpsam/cpsam_v2/dino comparison: each candidate
+    ``{"name", "base_ckpt", "from_scratch"}`` is fine-tuned with the same recipe on the
+    same volume-level split, then ranked by held-out regression quality (default:
+    highest Pearson, tie-break SSIM then MSE). Writes ``model_selection.csv`` + a plot
+    under ``<output_dir>/training/<model_name>_selection/`` and returns the ranked
+    DataFrame.
+
+    Args:
+        request: Base training request (shared recipe/data source for every candidate).
+        candidates: List of ``{"name", "base_ckpt", "from_scratch"}`` dicts.
+        gpu_devices: GPU indices to distribute candidate runs across (round-robin).
+        criterion: Primary ranking metric (default ``"pearson"``).
+
+    Returns:
+        pandas.DataFrame ranked across candidates (also written to model_selection.csv).
+    """
+    from .training.labelfree_sweep import run_labelfree_selection as _run_selection
+    from .training.labelfree_sweep import write_selection_report
+    from .utils.context import context_scope
+
+    log = _get_logger()
+    output_root = request.output_dir / "training" / f"{request.model_name}_selection"
+    output_root.mkdir(parents=True, exist_ok=True)
+
+    with context_scope(run_id=request.run_id, analysis_id=request.analysis_id, stage="labelfree_selection"):
+        log.info("Label-free model selection: %d candidate(s) -> %s", len(candidates), output_root)
+        df = _run_selection(request, candidates, output_root, gpu_devices=gpu_devices, criterion=criterion)
+        csv_path, plot_path = write_selection_report(df, output_root)
+        log.info("Wrote model selection report: %s%s", csv_path, f" (+ {plot_path})" if plot_path else "")
+    return df
 
 
 def run_tracking(

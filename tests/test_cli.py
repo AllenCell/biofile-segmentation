@@ -1411,6 +1411,15 @@ class TestParseGpuDevicesParamRaw:
         assert _parse_gpu_devices_param_raw("0, 1, 2") == [0, 1, 2]
 
     @pytest.mark.unit
+    def test_fire_tuple_and_int_inputs(self):
+        """Fire parses --gpu-devices 0,1 into a tuple and 0 into an int."""
+        from bfs2.cli import _parse_gpu_devices_param_raw
+
+        assert _parse_gpu_devices_param_raw((0, 1)) == [0, 1]
+        assert _parse_gpu_devices_param_raw([1, 2]) == [1, 2]
+        assert _parse_gpu_devices_param_raw(0) == [0]
+
+    @pytest.mark.unit
     def test_auto_expands_to_all_gpus(self):
         from bfs2.cli import _parse_gpu_devices_param_raw
 
@@ -1451,3 +1460,70 @@ class TestParseGpuDevicesParamRaw:
         assert _parse_gpu_devices_param_raw("0,0") == [0]
         assert _parse_gpu_devices_param_raw("0, 0, 1") == [0, 1]
         assert _parse_gpu_devices_param_raw("1, 0, 1, 0") == [1, 0]
+
+
+class TestResolveLabelfreeOutputDir:
+    """Tests for the label-free output-dir sentinel resolution."""
+
+    @pytest.mark.unit
+    def test_sentinel_with_projects_uses_first_project(self, tmp_path):
+        from bfs2.cli import _resolve_labelfree_output_dir
+
+        proj_a = tmp_path / "proj_a"
+        proj_b = tmp_path / "proj_b"
+        result = _resolve_labelfree_output_dir("project", [proj_a, proj_b], [])
+
+        assert result == proj_a.resolve()
+
+    @pytest.mark.unit
+    def test_sentinel_with_only_dataset_dirs_uses_first_dataset_dir(self, tmp_path):
+        from bfs2.cli import _resolve_labelfree_output_dir
+
+        ds_a = tmp_path / "ds_a"
+        ds_b = tmp_path / "ds_b"
+        result = _resolve_labelfree_output_dir("project", [], [ds_a, ds_b])
+
+        assert result == ds_a.resolve()
+
+    @pytest.mark.unit
+    def test_sentinel_with_neither_falls_back_to_cwd(self):
+        from bfs2.cli import _resolve_labelfree_output_dir
+
+        result = _resolve_labelfree_output_dir("project", [], [])
+
+        assert result == Path.cwd().resolve()
+
+    @pytest.mark.unit
+    def test_sentinel_training_csv_only_uses_first_csv_project(self, tmp_path):
+        from bfs2.cli import _resolve_labelfree_output_dir
+
+        proj_a = tmp_path / "proj_a"
+        proj_b = tmp_path / "proj_b"
+        csv_path = tmp_path / "train.csv"
+        csv_path.write_text(f"project_path\n{proj_a}\n{proj_b}\n")
+
+        # No project_dirs / dataset_dirs: must anchor on the first CSV project, not cwd.
+        result = _resolve_labelfree_output_dir("project", [], [], training_csv=csv_path)
+
+        assert result == proj_a.resolve()
+
+    @pytest.mark.unit
+    def test_sentinel_explicit_projects_win_over_training_csv(self, tmp_path):
+        from bfs2.cli import _resolve_labelfree_output_dir
+
+        explicit_proj = tmp_path / "explicit_proj"
+        csv_path = tmp_path / "train.csv"
+        csv_path.write_text(f"project_path\n{tmp_path / 'csv_proj'}\n")
+
+        result = _resolve_labelfree_output_dir("project", [explicit_proj], [], training_csv=csv_path)
+
+        assert result == explicit_proj.resolve()
+
+    @pytest.mark.unit
+    def test_explicit_path_is_resolved_unchanged(self, tmp_path):
+        from bfs2.cli import _resolve_labelfree_output_dir
+
+        explicit = tmp_path / "custom_out"
+        result = _resolve_labelfree_output_dir(str(explicit), [tmp_path / "proj"], [tmp_path / "ds"])
+
+        assert result == explicit.resolve()

@@ -27,6 +27,7 @@ __all__ = [
     "PreprocessRequest",
     "SegmentationRequest",
     "TrainingRequest",
+    "LabelFreeTrainingRequest",
     "TrackingRequest",
     "FeatureRequest",
     "ClassificationRequest",
@@ -574,6 +575,202 @@ class TrainingRequest(BaseRequest):
                 raise ValueError(f"dataset_dirs entry {d!r} is not a valid path (expected str or Path).")
             validated.append(Path(d))
         self.dataset_dirs = validated
+
+
+@dataclass
+class LabelFreeTrainingRequest(BaseRequest):
+    """
+    Request for fine-tuning a label-free (brightfield -> fluorescence) model.
+
+    Label-free models are 3D image-to-image regressors: a MONAI ``DynUNet`` backbone
+    that maps a transmitted-light volume to a predicted fluorescence volume. Training
+    runs natively in 3D on random ``roi_size`` patches.
+
+    Two ways to supply training data:
+
+    - **Project mode** (recommended): set ``project_dirs`` (and/or ``training_csv``,
+      a CSV of project paths). The brightfield input and the ``compartment``
+      fluorescence target are autodiscovered from each project's
+      ``processing_parameters.csv`` channel indices. ``fl_source`` selects the raw or
+      preprocessed version of the target channel.
+    - **Suffix mode**: set ``dataset_dirs`` and pair files by ``input_suffix`` /
+      ``target_suffix``.
+
+    Initialization: ``base_ckpt`` fine-tunes from a released checkpoint (architecture
+    + weights read from the ckpt — no config.yaml needed). ``from_scratch=True``
+    random-initializes the default label-free DynUNet instead.
+    """
+
+    # --- Project mode: autodiscover channels from each project's parameter CSV. ---
+    project_dirs: list[Path] = field(default_factory=list)
+    training_csv: Path | None = None  # CSV listing project folder paths (one per row)
+    compartment: Literal["nuclei", "cell"] = "nuclei"  # which fluorescence channel is the target
+    # Which version of the target fluorescence channel to learn against:
+    # "raw" | "preprocessed" (deepest-correction folder) | an explicit folder name.
+    # Train one model per source and compare to test whether z-attenuation is data-driven.
+    fl_source: str = "preprocessed"
+
+    # --- Suffix mode: directories of paired input/target TIFF volumes. ---
+    dataset_dirs: list[Path] = field(default_factory=list)
+    recursive: bool = True
+    input_suffix: str = "_input.tif"  # transmitted-light / brightfield volume
+    target_suffix: str = "_target.tif"  # ground-truth fluorescence volume
+
+    # Initialization: fine-tune from base_ckpt, or random-init when from_scratch.
+    base_model: str = "acm_v2"  # cosmetic label (default derived from base_ckpt in the CLI)
+    base_ckpt: Path | None = None
+    from_scratch: bool = False
+    model_name: str = "bfs_labelfree_custom"
+
+    # 3D patch sampling / sliding-window inference. roi_size=() uses the registry
+    # default for ``base_model``; an explicit value must be divisible by the DynUNet
+    # downsampling factor (validated against the registry at train time).
+    roi_size: tuple[int, ...] = ()
+    overlap: float = 0.25
+    sw_batch_size: int = 4
+
+    # Training hyperparameters.
+    n_epochs: int = 50
+    learning_rate: float = 1e-4
+    weight_decay: float = 1e-4
+    batch_size: int = 1
+    patches_per_volume: int = 4  # random patches drawn per source volume each epoch
+    loss: Literal["l1", "mse", "l1_msssim", "l1_grad", "l1_boundary"] = "l1"  # L1/MAE matches cyto-dl convention
+    msssim_weight: float = 0.1  # weight on the (1 - SSIM) term when loss="l1_msssim"
+    msssim_warmup_epochs: float = 0.0  # ramp SSIM weight 0->target over N epochs (0 = constant)
+    grad_weight: float = 0.5  # weight on the gradient-difference term when loss="l1_grad"
+    grad_z_weight: float = 0.5  # relative weight of the z-axis gradient term when loss="l1_grad"
+    grad_clip_norm: float = 0.0  # clip global grad-norm before optimizer.step (0 = off)
+    boundary_weight_alpha: float = 3.0  # l1_boundary: rim up-weight strength (weight = 1 + alpha*blur)
+    boundary_weight_sigma: float = 2.0  # l1_boundary: Gaussian sigma (voxels) of the boundary falloff
+    test_split: float = 0.1  # fraction of source volumes held out for evaluation
+
+    # --- High-performance tiled training (GPU-resident full-coverage z-stack tiling). ---
+    # "tile" tiles each stack to full coverage and trains on batches of its tiles;
+    # "random" preserves the legacy per-epoch random-crop resample for A/B comparison.
+    patch_sampling: Literal["tile", "random"] = "tile"
+    tile_overlap: float = 0.5  # tile-start overlap fraction; 0 <= x < 1
+    gpu_resident_stacks: bool = True  # keep the whole stack on GPU, slice tiles there
+    prefetch: bool = True  # background-load the next stack while training the current
+
+    # --- On-GPU augmentation (spatial augs to input+target; intensity augs to input only). ---
+    augment: bool = True
+    aug_gamma: tuple[float, float] | None = (0.9, 1.5)  # gamma range; None disables
+    aug_flip: bool = True
+    aug_rot90: bool = True
+    aug_noise_std: float = 0.0
+
+    # --- LR schedule. ---
+    lr_schedule: Literal["cosine", "plateau", "constant", "exponential"] = "cosine"
+    warmup_frac: float = 0.04  # fraction of total steps used for cosine warmup; 0 <= x < 1
+    lr_peak: float = 2e-4  # cosine/exponential peak LR; constant uses learning_rate
+    min_lr_ratio: float = 0.005  # cosine floor = lr_peak * min_lr_ratio
+    exponential_gamma: float = 0.995  # cyto-dl style per-epoch decay (schedule="exponential")
+    grad_accum_steps: int = 1
+
+    # Compute
+    use_gpu: bool = True
+    gpu_device: int = 0
+    # >1 entry trains with nn.DataParallel across these cards (batch split per card);
+    # None/single uses gpu_device. __post_init__ pins gpu_device to gpu_devices[0].
+    gpu_devices: list[int] | None = None
+    use_amp: bool = True
+    seed: int = 0
+
+    # --- Held-out segmentation eval (project mode only) ---------------------------------
+    # After training, synthesize the channel from brightfield, segment with the project's
+    # Cellpose model, and benchmark vs ground-truth masks (accuracy vs IoU/depth/CNR).
+    seg_eval: bool = True
+    seg_eval_save_predictions: bool = True  # write rescaled uint16 predicted stacks
+    seg_eval_save_float32: bool = False  # also write raw float32 predictions (for histogram/clip tuning)
+    # float32 -> uint16 contrast stretch (mirrors the GUI label-free inference tab). When
+    # out_min/out_max are None they are sampled once off the first held-out volume (modal
+    # floor + ``seg_eval_out_max_percentile``) and held constant across the dataset.
+    seg_eval_out_min: float | None = None
+    seg_eval_out_max: float | None = None
+    seg_eval_out_max_percentile: float = 99.0
+    seg_eval_out_min_mode_offset_bins: int = 0
+
+    # --- Mitotic / phenotype oversampling (crop-level; needs gold masks + classifier). ---
+    # Mirrors the cellpose fine-tune's class-oversampling. The non-interphase fraction is a
+    # convenience knob; class_fraction_rules give cellpose-style per-class targets.
+    oversample_fraction: float = 0.0  # 0 = off; target fraction of crops/epoch with a non-interphase object
+    interphase_class: str = "interphase"  # the "common" class; every OTHER class is oversampled
+    class_fraction_rules: list[str] = field(default_factory=list)  # e.g. ["mitotic>=1:0.3"] (cellpose-style)
+    class_min_confidence: float = 0.0  # drop classifier predictions below this confidence
+    predictions_csv: Path | None = None  # explicit predictions.csv; else newest under classifier_predictions/
+
+    # --- Early stop (default off) + snapshots. ---
+    early_stop_patience: int = 0  # 0 = off; stop if test loss hasn't improved for N epochs
+    early_stop_min_delta: float = 0.0  # min test-loss improvement to reset patience
+    snapshot_every_n_epochs: int = 0  # 0 = off; save a timestamped model snapshot every N epochs
+
+    def __post_init__(self):
+        super().__post_init__()
+        if isinstance(self.base_ckpt, str):
+            self.base_ckpt = Path(self.base_ckpt)
+        if isinstance(self.training_csv, str):
+            self.training_csv = Path(self.training_csv)
+        if isinstance(self.predictions_csv, str):
+            self.predictions_csv = Path(self.predictions_csv)
+        self.project_dirs = [Path(d) for d in self.project_dirs]
+        self.dataset_dirs = [Path(d) for d in self.dataset_dirs]
+        self.roi_size = tuple(int(x) for x in self.roi_size)
+
+        if not (self.project_dirs or self.training_csv or self.dataset_dirs):
+            raise ValueError(
+                "No training data source: set project_dirs and/or training_csv (project mode) "
+                "or dataset_dirs (suffix mode)."
+            )
+        if self.compartment not in ("nuclei", "cell"):
+            raise ValueError(f"compartment must be 'nuclei' or 'cell', got {self.compartment!r}.")
+        if not self.from_scratch and self.base_ckpt is None:
+            raise ValueError(
+                "base_ckpt is required unless from_scratch=True. Pass a released checkpoint to "
+                "fine-tune (architecture + weights are read from it), or set from_scratch to "
+                "random-initialize the default label-free DynUNet."
+            )
+        if self.patch_sampling not in ("tile", "random"):
+            raise ValueError(f"patch_sampling must be 'tile' or 'random', got {self.patch_sampling!r}.")
+        if not (0.0 <= self.tile_overlap < 1.0):
+            raise ValueError(f"tile_overlap must be in [0, 1), got {self.tile_overlap}.")
+        if self.lr_schedule not in ("cosine", "plateau", "constant", "exponential"):
+            raise ValueError(
+                f"lr_schedule must be one of 'cosine', 'plateau', 'constant', 'exponential', got {self.lr_schedule!r}."
+            )
+        if not (0.0 <= self.warmup_frac < 1.0):
+            raise ValueError(f"warmup_frac must be in [0, 1), got {self.warmup_frac}.")
+        if not (0.0 <= self.min_lr_ratio <= 1.0):
+            raise ValueError(f"min_lr_ratio must be in [0, 1], got {self.min_lr_ratio}.")
+        if self.grad_accum_steps < 1:
+            raise ValueError(f"grad_accum_steps must be >= 1, got {self.grad_accum_steps}.")
+        if self.aug_gamma is not None:
+            self.aug_gamma = (float(self.aug_gamma[0]), float(self.aug_gamma[1]))
+        # Multi-GPU (DataParallel) training: dedupe, keep order, anchor gpu_device to the primary.
+        if self.gpu_devices:
+            seen: list[int] = []
+            for d in self.gpu_devices:
+                di = int(d)
+                if di not in seen:
+                    seen.append(di)
+            self.gpu_devices = seen
+            self.gpu_device = self.gpu_devices[0]
+
+        # --- Phenotype oversampling + early-stop + snapshots. ---
+        if not (0.0 <= self.oversample_fraction <= 1.0):
+            raise ValueError(f"oversample_fraction must be in [0, 1], got {self.oversample_fraction}.")
+        if not (0.0 <= self.class_min_confidence <= 1.0):
+            raise ValueError(f"class_min_confidence must be in [0, 1], got {self.class_min_confidence}.")
+        if self.early_stop_patience < 0:
+            raise ValueError(f"early_stop_patience must be >= 0, got {self.early_stop_patience}.")
+        if self.snapshot_every_n_epochs < 0:
+            raise ValueError(f"snapshot_every_n_epochs must be >= 0, got {self.snapshot_every_n_epochs}.")
+        # Each class-fraction rule must parse via the cellpose-style "<class><op><int>:<frac>" grammar.
+        if self.class_fraction_rules:
+            from bfs2.training.sampling import parse_class_fraction_rule
+
+            for spec in self.class_fraction_rules:
+                parse_class_fraction_rule(spec)
 
 
 @dataclass

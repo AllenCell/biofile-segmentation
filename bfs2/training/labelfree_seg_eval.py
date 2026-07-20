@@ -1,0 +1,450 @@
+"""
+Segmentation-based held-out evaluation for label-free (brightfield -> fluorescence) models.
+
+Regression metrics (PSNR/SSIM/Pearson, see ``labelfree_eval.py``) say how close the
+predicted fluorescence is pixel-wise, but the prediction's real job is to feed downstream
+segmentation. This module measures that directly: it runs the fine-tuned label-free model
+on brightfield to synthesize the nuclei channel, segments that synthetic channel with the
+*same* Cellpose model the project uses on real fluorescence, then matches the predicted
+objects against the existing ground-truth nuclei masks (produced by segmenting the real
+fluorescence). The result is the same object-detection accuracy axes reported for
+fine-tuned Cellpose models, so a label-free model is benchmarked on equal footing:
+
+  - average precision vs IoU threshold      (``accuracy_vs_iou.csv``)
+  - detection accuracy vs object depth       (z-centroid in micrometers)
+  - detection accuracy vs contrast-to-noise  (CNR)
+
+The depth/CNR axes are written long-form (``row,condition,model,x,y``) to match the
+reference ``accuracy_vs_depth_and_cnr_*.csv`` schema so label-free and Cellpose curves can
+be overlaid by the same plotting code.
+
+The dataframe/CSV builders are pure (numpy/pandas) and unit-tested; the Cellpose +
+label-free inference orchestration is GPU-only and marked no-cover.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from bfs2.training.volumetric_eval import (
+    accuracy_by_bins,
+    per_object_eval,
+    plot_accuracy_vs,
+    write_volumetric_object_eval_csv,
+)
+from bfs2.utils.logging_setup import get_logger
+
+logger = get_logger(__name__)
+
+# IoU thresholds for the AP-vs-IoU sweep (mirrors the Cellpose fine-tune reference grid).
+DEFAULT_IOU_THRESHOLDS: tuple[float, ...] = (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9)
+
+# Cap voxels used for the histogram/percentile sample so range estimation stays fast on
+# full 3D volumes (hundreds of millions of voxels); subsampling is numerically fine here.
+_RESCALE_SAMPLE_CAP = 8_000_000
+
+
+def compute_uint16_rescale_range(
+    volume: np.ndarray,
+    *,
+    max_percentile: float = 99.0,
+    mode_offset_bins: int = 0,
+    bins: int = 256,
+) -> tuple[float, float]:
+    """Pick constant (out_min, out_max) float thresholds for float32 -> uint16 rescaling.
+
+    Mirrors the GUI label-free inference histogram step: ``out_min`` is the modal intensity
+    (the noise floor / camera-offset peak) optionally nudged by ``mode_offset_bins``
+    histogram bins, and ``out_max`` is an upper percentile (90-99.9) of the signal. Sample
+    these once on a representative volume and reuse the same constants across the dataset so
+    the contrast stretch ratio is fixed. Returns ``(out_min, out_max)`` with ``out_max``
+    guaranteed strictly greater than ``out_min``.
+    """
+    flat = np.asarray(volume, dtype=np.float64).ravel()
+    if flat.size > _RESCALE_SAMPLE_CAP:
+        flat = flat[:: flat.size // _RESCALE_SAMPLE_CAP]
+
+    hist, edges = np.histogram(flat, bins=bins)
+    mode_idx = int(np.argmax(hist))
+    bin_width = float(edges[1] - edges[0]) if len(edges) > 1 else 0.0
+    out_min = float((edges[mode_idx] + edges[mode_idx + 1]) / 2.0) + mode_offset_bins * bin_width
+    out_max = float(np.percentile(flat, max_percentile))
+    if out_max - out_min < 1e-8:
+        out_max = out_min + max(bin_width, 1e-6)
+    return out_min, out_max
+
+
+@dataclass
+class LFSegEvalOutcome:
+    """Artifacts produced by the label-free segmentation eval."""
+
+    accuracy_vs_iou_csv: Path | None = None
+    depth_cnr_csv: Path | None = None
+    object_eval_csv: Path | None = None
+    prediction_dir: Path | None = None
+    plots: list[Path] = field(default_factory=list)
+    # {iou_threshold: mean average precision across volumes}
+    ap_by_threshold: dict[float, float] = field(default_factory=dict)
+    n_volumes: int = 0
+    # Constant float32->uint16 stretch thresholds used for the predicted stacks.
+    out_min: float | None = None
+    out_max: float | None = None
+
+
+# --------------------------------------------------------------------------------------
+# Pure builders (unit-tested)
+# --------------------------------------------------------------------------------------
+def build_accuracy_vs_iou_rows(ap_by_threshold: dict[float, float], *, model: str, condition: str) -> pd.DataFrame:
+    """Tidy ``model,condition,iou_threshold,average_precision`` rows.
+
+    Matches the reference ``raw_vs_preprocessed_4model_eval.csv`` schema so label-free AP
+    curves stack with the Cellpose ones.
+    """
+    rows = [
+        {
+            "model": model,
+            "condition": condition,
+            "iou_threshold": float(t),
+            "average_precision": float(ap),
+        }
+        for t, ap in sorted(ap_by_threshold.items())
+    ]
+    return pd.DataFrame(rows, columns=["model", "condition", "iou_threshold", "average_precision"])
+
+
+def build_depth_cnr_rows(
+    obj_df: pd.DataFrame,
+    *,
+    model: str,
+    condition: str,
+    voxel_z_um: float,
+    n_bins: int = 10,
+) -> pd.DataFrame:
+    """Long-form ``row,condition,model,x,y`` accuracy-vs-depth and accuracy-vs-CNR rows.
+
+    ``row`` is ``accuracy_vs_z_centroid_um`` or ``accuracy_vs_cnr``; ``x`` is the bin
+    center (depth in micrometers, or CNR) and ``y`` is the fraction of objects matched in
+    that bin. Mirrors the reference ``accuracy_vs_depth_and_cnr_*.csv`` schema.
+    """
+    columns = ["row", "condition", "model", "x", "y"]
+    if obj_df is None or obj_df.empty:
+        return pd.DataFrame(columns=columns)
+
+    df = obj_df.copy()
+    rows: list[dict] = []
+
+    if "z_centroid" in df.columns:
+        df["z_centroid_um"] = df["z_centroid"].astype(float) * float(voxel_z_um)
+        for _, r in accuracy_by_bins(df, "z_centroid_um", n_bins=n_bins).iterrows():
+            rows.append(
+                {
+                    "row": "accuracy_vs_z_centroid_um",
+                    "condition": condition,
+                    "model": model,
+                    "x": float(r["bin_center"]),
+                    "y": float(r["accuracy"]),
+                }
+            )
+
+    if "cnr" in df.columns:
+        for _, r in accuracy_by_bins(df, "cnr", n_bins=n_bins).iterrows():
+            rows.append(
+                {
+                    "row": "accuracy_vs_cnr",
+                    "condition": condition,
+                    "model": model,
+                    "x": float(r["bin_center"]),
+                    "y": float(r["accuracy"]),
+                }
+            )
+
+    return pd.DataFrame(rows, columns=columns)
+
+
+def write_accuracy_vs_iou_csv(df: pd.DataFrame, path: Path) -> Path:
+    """Write the AP-vs-IoU-threshold record CSV (LF line endings)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False, lineterminator="\n")
+    logger.info("Wrote label-free accuracy-vs-IoU to %s", path)
+    return path
+
+
+def write_depth_cnr_csv(df: pd.DataFrame, path: Path) -> Path:
+    """Write the long-form accuracy-vs-depth/CNR record CSV (LF line endings)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False, lineterminator="\n")
+    logger.info("Wrote label-free accuracy-vs-depth/CNR to %s", path)
+    return path
+
+
+def resolve_gold_mask_path(target_path: Path, project_dir: Path, compartment: str = "nuclei") -> Path | None:
+    """Locate the full-volume ground-truth mask for a fluorescence ``target_path``.
+
+    BFS writes the segment-stage mask next to the scene in
+    ``<project>/segmented/<correction>_3d_flows/<scene>/<stem>_cp_masks.tif`` — a
+    full-resolution label volume the same shape as the fluorescence target. The
+    ``<correction>`` folder and ``<scene>`` are read back off ``target_path``
+    (``.../preprocessed/<correction>/<scene>/<stem>.tif``); the channel embedded in the
+    stem already identifies the compartment (e.g. ``_C1_`` = nuclei). Falls back to
+    ``Training/Masks/<stem>_cp_masks.tif`` then returns None if nothing matches.
+
+    NB: the sibling ``PreprocessCrops/*_masks_preprocessed.tif`` is a *downsampled* working
+    crop (different shape) and must NOT be used for object matching.
+    """
+    target_path = Path(target_path)
+    scene = target_path.parent.name
+    correction = target_path.parent.parent.name
+    project_dir = Path(project_dir)
+
+    candidates = [
+        project_dir / "segmented" / f"{correction}_3d_flows" / scene / f"{target_path.stem}_cp_masks.tif",
+        project_dir / "Training" / "Masks" / f"{target_path.stem}_cp_masks.tif",
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            return candidate
+
+    scene_dir = project_dir / "segmented" / f"{correction}_3d_flows" / scene
+    if scene_dir.is_dir():
+        matches = sorted(scene_dir.glob(f"{target_path.stem}*cp_masks.tif"))
+        if matches:
+            return matches[0]
+    return None
+
+
+# --------------------------------------------------------------------------------------
+# GPU orchestration (no-cover: needs torch + cellpose + GPU)
+# --------------------------------------------------------------------------------------
+def _segment_nuclei(seg_model, volume, *, anisotropy, min_size, gpu_device=None):  # pragma: no cover - GPU
+    """Segment a single-channel (Z,Y,X) volume with a loaded Cellpose model."""
+    from bfs2.segmentation.cellpose_wrapper import eval_3d_flows
+
+    masks, _flows, _styles = eval_3d_flows(
+        seg_model,
+        np.asarray(volume),
+        anisotropy=anisotropy,
+        min_size=min_size,
+        channel_axis=None,
+        gpu_device=gpu_device,
+    )
+    return np.asarray(masks)
+
+
+def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cellpose + GPU
+    model_dir: Path,
+    test_pairs,
+    *,
+    seg_model,
+    project_dir: Path,
+    device,
+    ckpt_path: Path | None = None,
+    output_root: Path,
+    model_name: str,
+    condition: str,
+    voxel_z_um: float,
+    compartment: str = "nuclei",
+    roi_size: tuple[int, int, int] | None = None,
+    overlap: float = 0.25,
+    sw_batch_size: int = 4,
+    use_amp: bool = True,
+    anisotropy: float = 1.0,
+    min_size: int = 1000,
+    gpu_device: int | None = None,
+    iou_thresholds: tuple[float, ...] = DEFAULT_IOU_THRESHOLDS,
+    n_bins: int = 10,
+    save_predictions: bool = True,
+    save_masks: bool = True,
+    save_float32_predictions: bool = False,
+    out_min: float | None = None,
+    out_max: float | None = None,
+    out_max_percentile: float = 99.0,
+    out_min_mode_offset_bins: int = 0,
+) -> LFSegEvalOutcome:
+    """Synthesize nuclei from brightfield, segment, and benchmark vs ground-truth masks.
+
+    Reuses BFS's production label-free inference (``LabelFreePredictor``, pointed at the
+    freshly-trained ``model_dir`` = ``config.yaml`` + ``model.ckpt``) to synthesize the
+    nuclei channel from brightfield, then segments it with ``seg_model`` (the project's
+    Cellpose nuclei model) exactly as the segment stage would. Predicted objects are matched
+    against the existing ground-truth mask (resolved via :func:`resolve_gold_mask_path`);
+    CNR uses the *real* fluorescence target as the intrinsic-contrast reference. Writes the
+    AP-vs-IoU, depth/CNR, and per-object CSVs plus accuracy plots into ``output_root``.
+    Pairs with no resolvable gold mask are skipped.
+
+    The float32 model output is rescaled to uint16 (what the segment stage consumes) with a
+    fixed contrast stretch, mirroring the GUI label-free inference tab: ``out_min`` defaults
+    to the modal noise floor (optionally nudged by ``out_min_mode_offset_bins``) and
+    ``out_max`` to ``out_max_percentile``. When either is None they are sampled ONCE off the
+    first volume and held constant across the dataset (so the stretch ratio is fixed); pass
+    explicit ``out_min``/``out_max`` to fix them yourself. See
+    :func:`compute_uint16_rescale_range`.
+    """
+    import tifffile
+    from cellpose import metrics
+
+    from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+    from bfs2.training.labelfree_trainer import _load_volume
+
+    if not test_pairs:
+        return LFSegEvalOutcome()
+
+    output_root = Path(output_root)
+    prediction_dir = output_root / "predictions"
+    if save_predictions or save_masks:
+        prediction_dir.mkdir(parents=True, exist_ok=True)
+
+    model_dir = Path(model_dir)
+    predictor = LabelFreePredictor(
+        config_path=model_dir / "config.yaml",
+        ckpt_path=Path(ckpt_path) if ckpt_path else model_dir / "model.ckpt",
+        device=device,
+        roi_size_override=list(roi_size) if roi_size else None,
+        overlap=overlap,
+        sw_batch_size=sw_batch_size,
+        use_amp=use_amp,
+    )
+
+    gt_list: list[np.ndarray] = []
+    pred_mask_list: list[np.ndarray] = []
+    per_object_frames: list[pd.DataFrame] = []
+    eff_out_min, eff_out_max = out_min, out_max  # filled from the first volume if None
+
+    try:
+        for pair in test_pairs:
+            gold_path = resolve_gold_mask_path(pair.target_path, project_dir, compartment)
+            if gold_path is None:
+                logger.warning("No ground-truth mask found for %s; skipping in seg eval.", pair.stem)
+                continue
+
+            # Brightfield -> predicted nuclei (float32) via the production label-free path.
+            brightfield = _load_volume(pair.input_path)
+            pred_float = predictor.predict(brightfield, return_float=True)
+
+            # Fix the contrast stretch on the first volume, then reuse (constant for dataset).
+            if eff_out_min is None or eff_out_max is None:
+                eff_out_min, eff_out_max = compute_uint16_rescale_range(
+                    pred_float,
+                    max_percentile=out_max_percentile,
+                    mode_offset_bins=out_min_mode_offset_bins,
+                )
+                logger.info(
+                    "Label-free uint16 rescale range (constant): out_min=%.4f out_max=%.4f", eff_out_min, eff_out_max
+                )
+
+            pred_fl = LabelFreePredictor.rescale_float_to_uint16(pred_float, eff_out_min, eff_out_max)
+            if save_predictions:
+                tifffile.imwrite(prediction_dir / f"{pair.stem}_pred_{compartment}.tif", pred_fl)
+            if save_float32_predictions:
+                tifffile.imwrite(
+                    prediction_dir / f"{pair.stem}_pred_{compartment}_float32.tif", pred_float.astype(np.float32)
+                )
+
+            pred_masks = _segment_nuclei(
+                seg_model, pred_fl, anisotropy=anisotropy, min_size=min_size, gpu_device=gpu_device
+            )
+            if save_masks:
+                tifffile.imwrite(
+                    prediction_dir / f"{pair.stem}_pred_{compartment}_masks.tif", pred_masks.astype(np.int32)
+                )
+            gold_masks = _load_volume(gold_path).astype(np.int32)
+            # Intrinsic contrast reference: the real fluorescence target.
+            intensity = _load_volume(pair.target_path).astype(np.float32)
+
+            gt_list.append(gold_masks)
+            pred_mask_list.append(pred_masks)
+            per_object_frames.append(
+                per_object_eval(
+                    gold_masks,
+                    pred_masks,
+                    intensity,
+                    iou_threshold=iou_thresholds[0],
+                    volume=pair.stem,
+                )
+            )
+    finally:
+        predictor.close()
+
+    if not gt_list:
+        logger.warning("Label-free seg eval produced no comparable volumes (no gold masks resolved).")
+        return LFSegEvalOutcome(prediction_dir=prediction_dir if (save_predictions or save_masks) else None)
+
+    # AP per IoU threshold, averaged across volumes.
+    ap = np.asarray(metrics.average_precision(gt_list, pred_mask_list, threshold=list(iou_thresholds))[0])
+    means = ap.mean(axis=0) if ap.ndim == 2 else ap
+    ap_by_threshold = {float(t): float(m) for t, m in zip(iou_thresholds, np.atleast_1d(means))}
+
+    obj_df = pd.concat(per_object_frames, ignore_index=True) if per_object_frames else pd.DataFrame()
+
+    outcome = LFSegEvalOutcome(
+        prediction_dir=prediction_dir if (save_predictions or save_masks) else None,
+        ap_by_threshold=ap_by_threshold,
+        n_volumes=len(gt_list),
+        out_min=eff_out_min,
+        out_max=eff_out_max,
+    )
+
+    outcome.accuracy_vs_iou_csv = write_accuracy_vs_iou_csv(
+        build_accuracy_vs_iou_rows(ap_by_threshold, model=model_name, condition=condition),
+        output_root / "accuracy_vs_iou.csv",
+    )
+    if not obj_df.empty:
+        outcome.object_eval_csv = write_volumetric_object_eval_csv(obj_df, output_root / "volumetric_object_eval.csv")
+        outcome.depth_cnr_csv = write_depth_cnr_csv(
+            build_depth_cnr_rows(obj_df, model=model_name, condition=condition, voxel_z_um=voxel_z_um, n_bins=n_bins),
+            output_root / "accuracy_vs_depth_and_cnr.csv",
+        )
+        z_plot = plot_accuracy_vs(
+            obj_df.assign(z_centroid_um=obj_df["z_centroid"].astype(float) * float(voxel_z_um)),
+            "z_centroid_um",
+            output_root / "accuracy_vs_zcentroid.png",
+            n_bins=n_bins,
+            xlabel="z-centroid (um)",
+        )
+        cnr_plot = plot_accuracy_vs(obj_df, "cnr", output_root / "accuracy_vs_cnr.png", n_bins=n_bins, xlabel="CNR")
+        outcome.plots = [p for p in (z_plot, cnr_plot) if p]
+
+    iou_plot = _plot_accuracy_vs_iou(ap_by_threshold, output_root / "accuracy_vs_iou.png", model_name, condition)
+    if iou_plot:
+        outcome.plots.append(iou_plot)
+
+    logger.info(
+        "Label-free seg eval: %d volume(s), AP@0.5=%.4f -> %s",
+        outcome.n_volumes,
+        ap_by_threshold.get(0.5, float("nan")),
+        output_root,
+    )
+    return outcome
+
+
+def _plot_accuracy_vs_iou(  # pragma: no cover - plotting
+    ap_by_threshold: dict[float, float], path: Path, model: str, condition: str
+) -> Path | None:
+    """Line plot of average precision vs IoU threshold."""
+    if not ap_by_threshold:
+        return None
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        thresholds = sorted(ap_by_threshold)
+        fig, ax = plt.subplots(figsize=(6, 4))
+        ax.plot(thresholds, [ap_by_threshold[t] for t in thresholds], "o-", label=f"{model} ({condition})")
+        ax.set_xlabel("IoU threshold")
+        ax.set_ylabel("average precision")
+        ax.set_ylim(0, 1)
+        ax.set_title("Label-free segmentation AP vs IoU threshold")
+        ax.legend()
+        fig.tight_layout()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=120)
+        plt.close(fig)
+        return path
+    except Exception as e:
+        logger.warning("Could not render accuracy-vs-IoU plot: %s", e)
+        return None

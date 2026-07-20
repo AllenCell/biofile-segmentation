@@ -1,0 +1,130 @@
+"""
+Human- and machine-readable run report for the label-free tiled trainer.
+
+The GPU-resident tiled trainer (:mod:`bfs2.training.labelfree_trainer`) accumulates
+per-stack tile statistics and per-epoch losses while it runs; after training it hands
+those off here to emit a matched pair of artifacts:
+
+- ``training_report.md`` — the human summary (stacks used, z-slices/tiles per stack,
+  crops per epoch, oversample target vs achieved, plateau epoch + crops/stacks seen at
+  plateau, early-stop status, final epoch, and a compact train/test loss table).
+- ``training_report.json`` — the machine-readable twin (round-trips the dataclasses).
+
+Pure assembly only: no GPU, no clock, no I/O beyond the two writes. Timestamps (if any)
+are stamped by the caller and passed in via the report fields. Files are written with LF
+line endings regardless of platform.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from bfs2.utils.logging_setup import get_logger
+
+logger = get_logger(__name__)
+
+
+@dataclass
+class StackStat:
+    """Per-stack tiling stats accumulated during training."""
+
+    stem: str
+    n_z_slices: int
+    n_tiles: int
+    n_oversample_tiles: int
+
+
+@dataclass
+class LFRunReport:
+    """Full record of a label-free training run (fed to :func:`write_run_report`)."""
+
+    n_stacks: int
+    stacks: list[StackStat]
+    roi: tuple[int, int, int]
+    tile_overlap: float
+    crops_per_epoch: int
+    oversample_fraction_target: float
+    oversample_fraction_achieved: float
+    n_epochs_run: int
+    early_stopped: bool
+    plateau_epoch: int | None
+    crops_seen_total: int
+    crops_seen_at_plateau: int
+    stacks_seen_per_epoch: int
+    train_losses: list[float] = field(default_factory=list)
+    test_losses: list[float] = field(default_factory=list)
+
+
+def _loss_table(train_losses: list[float], test_losses: list[float]) -> list[str]:
+    """Build a compact ``epoch | train | test`` markdown table (1-based epochs)."""
+    n = max(len(train_losses), len(test_losses))
+    lines = ["| epoch | train loss | test loss |", "| --- | --- | --- |"]
+    for i in range(n):
+        train = f"{train_losses[i]:.4f}" if i < len(train_losses) else ""
+        test = f"{test_losses[i]:.4f}" if i < len(test_losses) else ""
+        lines.append(f"| {i + 1} | {train} | {test} |")
+    return lines
+
+
+def render_run_report_md(report: LFRunReport) -> str:
+    """Render the human-readable training report markdown (LF newlines)."""
+    r = report
+    plateau = "n/a" if r.plateau_epoch is None else str(r.plateau_epoch)
+    lines: list[str] = [
+        "# Label-Free Training Run Report",
+        "",
+        "## Dataset",
+        f"- Stacks used: {r.n_stacks}",
+        f"- ROI (z, y, x): {r.roi[0]} x {r.roi[1]} x {r.roi[2]}",
+        f"- Tile overlap: {r.tile_overlap:g}",
+        f"- Total crops per epoch: {r.crops_per_epoch}",
+        f"- Stacks seen per epoch: {r.stacks_seen_per_epoch}",
+        "",
+        "### Per-stack z-slices and tiles (crops)",
+        "| stack | z-slices | tiles (crops) | oversample tiles |",
+        "| --- | --- | --- | --- |",
+    ]
+    for s in r.stacks:
+        lines.append(f"| {s.stem} | {s.n_z_slices} | {s.n_tiles} | {s.n_oversample_tiles} |")
+    lines += [
+        "",
+        "## Oversampling",
+        f"- Target non-interphase fraction: {r.oversample_fraction_target:.3f}",
+        f"- Achieved non-interphase fraction: {r.oversample_fraction_achieved:.3f}",
+        "",
+        "## Convergence",
+        f"- Plateau epoch (best test loss): {plateau}",
+        f"- Crops seen at plateau: {r.crops_seen_at_plateau}",
+        f"- Stacks seen at plateau: {r.stacks_seen_per_epoch * (r.plateau_epoch or 0)}",
+        f"- Crops seen total: {r.crops_seen_total}",
+        f"- Early stopped: {'yes' if r.early_stopped else 'no'}",
+        f"- Final epoch: {r.n_epochs_run}",
+        "",
+        "## Loss table",
+        *_loss_table(r.train_losses, r.test_losses),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def write_run_report(report: LFRunReport, out_dir: Path) -> tuple[Path, Path]:
+    """Write ``training_report.md`` + ``training_report.json`` to ``out_dir``.
+
+    The markdown is the human summary; the JSON is its machine-readable twin (round-trips
+    the dataclasses). Both are written with LF line endings. Returns ``(md_path, json_path)``.
+    """
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    md_path = out_dir / "training_report.md"
+    json_path = out_dir / "training_report.json"
+
+    md_path.write_text(render_run_report_md(report), encoding="utf-8", newline="\n")
+    json_path.write_text(
+        json.dumps(asdict(report), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    logger.info("Wrote training run report to %s and %s", md_path, json_path)
+    return md_path, json_path

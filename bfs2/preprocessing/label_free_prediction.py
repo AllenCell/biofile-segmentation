@@ -34,6 +34,7 @@ Architecture reference (from cyto-dl source):
 
 from __future__ import annotations
 
+import itertools
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -533,6 +534,26 @@ class _nullcontext:
 # ---------------------------------------------------------------------------
 
 
+def tile_starts(spatial_shape: tuple[int, ...], roi: tuple[int, ...], overlap: float) -> list[tuple[int, ...]]:
+    """Deterministic per-dim tile start coords covering the volume.
+
+    Uses the same step/end-cover rule as sliding-window inference:
+    ``step = max(1, int(r * (1 - overlap)))`` per dim, and always appends
+    ``max(0, d - r)`` so the far edge is covered. Returns the
+    ``itertools.product`` of the per-dim start lists.
+    """
+    ranges: list[list[int]] = []
+    for dim_size, r in zip(spatial_shape, roi):
+        s = max(1, int(r * (1.0 - overlap)))
+        starts = list(range(0, max(dim_size - r, 0) + 1, s))
+        # Ensure last window covers the end
+        if not starts or starts[-1] + r < dim_size:
+            starts.append(max(0, dim_size - r))
+        ranges.append(starts)
+
+    return [tuple(combo) for combo in itertools.product(*ranges)]
+
+
 def _sliding_window_inference(
     inputs: torch.Tensor,
     roi_size: list[int] | tuple[int, ...],
@@ -561,28 +582,11 @@ def _sliding_window_inference(
         roi.append(roi[-1])
     roi = roi[:spatial_dims]
 
-    # Compute step sizes from overlap
-    steps = [max(1, int(r * (1.0 - overlap))) for r in roi]
-
-    # Generate all window start positions
-    slices_list: list[tuple[slice, ...]] = []
-    ranges = []
-    for dim_idx in range(spatial_dims):
-        dim_size = spatial_shape[dim_idx]
-        r = roi[dim_idx]
-        s = steps[dim_idx]
-        starts = list(range(0, max(dim_size - r, 0) + 1, s))
-        # Ensure last window covers the end
-        if not starts or starts[-1] + r < dim_size:
-            starts.append(max(0, dim_size - r))
-        ranges.append(starts)
-
-    # Build all combinations of start positions
-    import itertools
-
-    for combo in itertools.product(*ranges):
-        sl = tuple(slice(st, st + roi[i]) for i, st in enumerate(combo))
-        slices_list.append(sl)
+    # Generate all window start positions (shared with tiled training)
+    starts = tile_starts(tuple(spatial_shape), tuple(roi), overlap)
+    slices_list: list[tuple[slice, ...]] = [
+        tuple(slice(st, st + roi[i]) for i, st in enumerate(combo)) for combo in starts
+    ]
 
     # Build importance map for weighting
     if mode == "gaussian":
