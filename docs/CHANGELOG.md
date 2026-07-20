@@ -5,6 +5,113 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.23.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.22.3...v2.23.0) (2026-07-01)
+
+
+### Added
+
+* add Beaker hello-world connectivity smoke test ([#461](https://github.com/AllenCell/biofile-segmentation/issues/461)) ([c51adb4](https://github.com/AllenCell/biofile-segmentation/commit/c51adb48953a7d47ad733b9d1bbb61fda1544f4e))
+* add interactive Data Viewer (Dash app with napari integration) ([#467](https://github.com/AllenCell/biofile-segmentation/issues/467)) ([bd3ae11](https://github.com/AllenCell/biofile-segmentation/commit/bd3ae112fc26dd243d394ef476d284e783476f76))
+* **cli:** --from-scratch flag — scratch weights with an existing model's architecture ([94e5b05](https://github.com/AllenCell/biofile-segmentation/commit/94e5b05944c8247d19791a136ac8efa7f98a993e))
+* **cli:** expose label-free training commands; recipe record + seg-eval wiring ([118d127](https://github.com/AllenCell/biofile-segmentation/commit/118d1270abf9291f47c31481062b85ceda313a66))
+* Export tracking lineage graphs to geff format ([#489](https://github.com/AllenCell/biofile-segmentation/issues/489)) ([4980322](https://github.com/AllenCell/biofile-segmentation/commit/498032236e0204a32f1e0b7fa087159c511cbf68))
+* **install:** wire triton-windows for torch.compile across Windows py3.13/3.14/3.14t ([#482](https://github.com/AllenCell/biofile-segmentation/issues/482)) ([e7f9835](https://github.com/AllenCell/biofile-segmentation/commit/e7f9835fc9de1bc74164bbe5b0b43541c83b388b))
+* numeric table sorting, annotation coloring, and Track ID LUT discovery ([#463](https://github.com/AllenCell/biofile-segmentation/issues/463)) ([3ca15f4](https://github.com/AllenCell/biofile-segmentation/commit/3ca15f4b0d473686fcb971b89755704d6433aa58))
+* pre-cache cellpose built-in models at build time ([#469](https://github.com/AllenCell/biofile-segmentation/issues/469)) ([8d2b517](https://github.com/AllenCell/biofile-segmentation/commit/8d2b517f889170b761a8be414b9f072b2ea51d00))
+* **preprocessing:** label-free eval metrics, model selection, recipe export, docs ([697fa6f](https://github.com/AllenCell/biofile-segmentation/commit/697fa6f7be6bec243003be1bae0a49d6559e9d44))
+* **preprocessing:** label-free model fine-tuning CLI (bfs train_labelfree) ([abd61d7](https://github.com/AllenCell/biofile-segmentation/commit/abd61d74aba75eb5e1b191341271e96e2592e4b0))
+* **preprocessing:** label-free model fine-tuning CLI (bfs train_labelfree) ([cc1af9f](https://github.com/AllenCell/biofile-segmentation/commit/cc1af9f218c6d1725f39310056deb3887b258065))
+* **preprocessing:** label-free training project autodiscovery + scratch init ([43d3b89](https://github.com/AllenCell/biofile-segmentation/commit/43d3b899f8dfb379396ba3d0a5925e2f6f2424da))
+* **segmentation:** bfs train — fine-tune Cellpose from BFS 3D masks ([#470](https://github.com/AllenCell/biofile-segmentation/issues/470)) ([737f3a7](https://github.com/AllenCell/biofile-segmentation/commit/737f3a72cfa3de8b6f0d36b30e5ff180481705fc))
+* **training:** architecture-agnostic training forward (DynUNet + ViT/MAE) ([87322af](https://github.com/AllenCell/biofile-segmentation/commit/87322af330fe1f397e777d0c7a27f9e9e1d7f893))
+* **training:** boundary-weighted L1 loss from FL instance masks (l1_boundary) ([52260ee](https://github.com/AllenCell/biofile-segmentation/commit/52260ee418ab58b5cf0affd77ae3a9811e1d2fde))
+* **training:** calibrated l1_msssim + new l1_grad edge-aware losses ([8db3821](https://github.com/AllenCell/biofile-segmentation/commit/8db382103f16e91b8a617977a3155a4a502cfbf2))
+* **training:** channel filtering + bfs train hardening (CLI, staging, GPU/cuBLAS fixes) ([#473](https://github.com/AllenCell/biofile-segmentation/issues/473)) ([4dd0c81](https://github.com/AllenCell/biofile-segmentation/commit/4dd0c815db32f8f405fd993b5c6197c452978e60))
+* **training:** GPU-resident tiled label-free fine-tuning ([e0307e1](https://github.com/AllenCell/biofile-segmentation/commit/e0307e1b3441972ea55e89a69a360b8af15d6b13))
+* **training:** intra-epoch step heartbeat logging for label-free fine-tune ([44d106c](https://github.com/AllenCell/biofile-segmentation/commit/44d106cc0b1ad5f24f03255fbfe5e1111087eb72))
+* **training:** mitotic oversampling, run report, snapshots, optional early-stop ([777c141](https://github.com/AllenCell/biofile-segmentation/commit/777c14149d367555a8cdcb26949a95cda08725cb))
+* **training:** multi-GPU (DataParallel) label-free fine-tuning ([2326612](https://github.com/AllenCell/biofile-segmentation/commit/2326612a461cf21d3a07282f3e663409306c2093))
+* **training:** optional gradient clipping (--grad-clip-norm) for loss stability ([49bc6ee](https://github.com/AllenCell/biofile-segmentation/commit/49bc6ee05880943fc9ea42860f7ef98d8153fe2f))
+* **training:** save Cellpose instance masks in label-free seg-eval ([cf9fc18](https://github.com/AllenCell/biofile-segmentation/commit/cf9fc18664124f4d7c934860bc401ad7f09a2b8b))
+* **training:** segmentation-based label-free eval (accuracy vs IoU/CNR/z) ([3b0cdbb](https://github.com/AllenCell/biofile-segmentation/commit/3b0cdbb5360f0bba5a7cc7263206329e7a011a0c))
+* **training:** SSIM-weight warmup (--msssim-warmup-epochs) for l1_msssim ([6783d2e](https://github.com/AllenCell/biofile-segmentation/commit/6783d2e089c28654dd2d46f099c4dbca98a60993))
+* **ui:** data-viewer polish + LLM-grade lineage/tracking QC diagnostics export ([#471](https://github.com/AllenCell/biofile-segmentation/issues/471)) ([2690f7f](https://github.com/AllenCell/biofile-segmentation/commit/2690f7f778604536410c955c00949badd6f2fea5))
+* **ui:** per-object contact-sheet export for annotations and predictions ([#465](https://github.com/AllenCell/biofile-segmentation/issues/465)) ([5deb897](https://github.com/AllenCell/biofile-segmentation/commit/5deb897116e7a3b2d15986c17fccd1be5a542d91))
+
+
+### Fixed
+
+* **cli:** address CodeRabbit findings on label-free train CLI ([fc6f800](https://github.com/AllenCell/biofile-segmentation/commit/fc6f80003b9f89d46c6adbbaeb43ed290b83e5d3))
+* **features:** restore vectorized 3D GPU euler_number in size/shape path ([#446](https://github.com/AllenCell/biofile-segmentation/issues/446)) ([dbd93ee](https://github.com/AllenCell/biofile-segmentation/commit/dbd93ee1a71c86e66a2017f5fc90ea7ae6cb30ca))
+* **install:** pin CP3 conda env to Python 3.12 to avoid numpy source build ([#443](https://github.com/AllenCell/biofile-segmentation/issues/443)) ([74ea93a](https://github.com/AllenCell/biofile-segmentation/commit/74ea93a9411e3e9edaa4a206332a07f5eb4c07a4))
+* **io:** top up short ND2 chunk reads when chunkmap size under-reports ([#478](https://github.com/AllenCell/biofile-segmentation/issues/478)) ([f991af7](https://github.com/AllenCell/biofile-segmentation/commit/f991af72e75d88eb60920dfc0d9d04b4024eaf49))
+* **preprocessing:** accept an env directory for cp3_python (conda or venv) ([#453](https://github.com/AllenCell/biofile-segmentation/issues/453)) ([5f1d7dc](https://github.com/AllenCell/biofile-segmentation/commit/5f1d7dc8ff11fd5b0c7756b1ae422a5aa8baf3e6))
+* **preprocessing:** address CodeRabbit findings on label-free training ([439aa6b](https://github.com/AllenCell/biofile-segmentation/commit/439aa6be7bcdf9467b2746223d9cd6e4c5f0c75e))
+* **preprocessing:** address CodeRabbit PR review findings ([9080c21](https://github.com/AllenCell/biofile-segmentation/commit/9080c21289532e0f73a0c0833c2efbbfbb9b0457))
+* **preprocessing:** denoise jobs complete on large 3D volumes (stall watchdog + host-RAM working set) ([#448](https://github.com/AllenCell/biofile-segmentation/issues/448)) ([4103a42](https://github.com/AllenCell/biofile-segmentation/commit/4103a42bac2a1bd6599c775d5765051630b0f192))
+* **preprocessing:** drop denoise black-offset subtraction; gate zatt skip-if-exists ([#479](https://github.com/AllenCell/biofile-segmentation/issues/479)) ([3e0484b](https://github.com/AllenCell/biofile-segmentation/commit/3e0484b0a31d613d3fe920839c508198c216b84e))
+* **preprocessing:** label-free model selector + Generate Float Stats raw path ([#483](https://github.com/AllenCell/biofile-segmentation/issues/483)) ([d6dd693](https://github.com/AllenCell/biofile-segmentation/commit/d6dd693972e861128601701a51fc469fbe2f778e))
+* **preprocessing:** pin sharded denoise subprocesses to one GPU via CUDA_VISIBLE_DEVICES ([#460](https://github.com/AllenCell/biofile-segmentation/issues/460)) ([7297337](https://github.com/AllenCell/biofile-segmentation/commit/7297337fb9a938a97c849e8ad355c298cf43f512))
+* **preprocessing:** respect cp3_env_type=conda and fix bf16 hook crash on Windows ([#452](https://github.com/AllenCell/biofile-segmentation/issues/452)) ([a52f733](https://github.com/AllenCell/biofile-segmentation/commit/a52f7335755472d13a7ce7e064c398afe8dd6d30))
+* **preprocessing:** use VRAM autotuner for denoise slots, not a hard 3D cap ([#450](https://github.com/AllenCell/biofile-segmentation/issues/450)) ([593b1fb](https://github.com/AllenCell/biofile-segmentation/commit/593b1fbfbc71de8caa38f7b56a16444b7ca5b05e))
+* **segmentation:** carry Cellpose net config attrs (nout) onto TRTEngineModule ([#459](https://github.com/AllenCell/biofile-segmentation/issues/459)) ([f37c50a](https://github.com/AllenCell/biofile-segmentation/commit/f37c50aa34d36bf32571398afb2c8fe27078e526))
+* **segmentation:** drop removed EXPLICIT_BATCH flag for TensorRT 10+ ([#456](https://github.com/AllenCell/biofile-segmentation/issues/456)) ([ff755b3](https://github.com/AllenCell/biofile-segmentation/commit/ff755b3d17b3b2aadaba7b42ac4de5325fec0b83))
+* **segmentation:** make Cellpose make_style ONNX-exportable for TensorRT ([#454](https://github.com/AllenCell/biofile-segmentation/issues/454)) ([4d3b378](https://github.com/AllenCell/biofile-segmentation/commit/4d3b378ed5a0921dfbb9fa648a306cfbbcd028bf))
+* **segmentation:** make TensorRT precision flags optional (binding lacks FP16/BF16) ([#458](https://github.com/AllenCell/biofile-segmentation/issues/458)) ([a39489e](https://github.com/AllenCell/biofile-segmentation/commit/a39489e66b54b09e711dd60b36486ba9fc6eb79b))
+* **segmentation:** nuclei_by_cell harmonize no longer deletes nuclei ([#484](https://github.com/AllenCell/biofile-segmentation/issues/484)) ([249cecf](https://github.com/AllenCell/biofile-segmentation/commit/249cecfe59b65c53b3dc90e70ab4aae9ed44caf2))
+* **segmentation:** override make_style submodule forward (not attribute) for export ([#455](https://github.com/AllenCell/biofile-segmentation/issues/455)) ([c19b861](https://github.com/AllenCell/biofile-segmentation/commit/c19b861367bf630867c594f71a5c0f7b05d1f236))
+* **segmentation:** tolerate TensorRT bindings without BuilderFlag.BF16 ([#457](https://github.com/AllenCell/biofile-segmentation/issues/457)) ([64a494f](https://github.com/AllenCell/biofile-segmentation/commit/64a494fc24586321bde23152274a521d331942d0))
+* **tracking:** surface geff export failures instead of swallowing them ([7e317e9](https://github.com/AllenCell/biofile-segmentation/commit/7e317e9dc8c3d8fbb8a84af1aae59bb0f91022b1))
+* **tracking:** surface geff export failures instead of swallowing them ([7f5e727](https://github.com/AllenCell/biofile-segmentation/commit/7f5e72777c6d5a965f7f38a0f9c213f2cf58ed91))
+* **training:** clarify label-free recipe (tile vs inference overlap; drop unused patches_per_volume) ([4f8e870](https://github.com/AllenCell/biofile-segmentation/commit/4f8e870ff29ff5afdcf6f0a4478c9608b6e82ec4))
+* **training:** harden l1_msssim normalization (detach stats, floor scale) ([3b3b0bc](https://github.com/AllenCell/biofile-segmentation/commit/3b3b0bc5af48730dd731fb879b2b39b82bdedb5f))
+* **training:** torch-only GPU bind in labelfree selection (no CuPy) ([bcdb8a9](https://github.com/AllenCell/biofile-segmentation/commit/bcdb8a951f797defe9a503a906076b4f3b808dd7))
+* **training:** write model_selection.csv with LF endings (Windows CRLF) ([6ee231d](https://github.com/AllenCell/biofile-segmentation/commit/6ee231d66650055f62f9b30c1b7dbd8077d899a6))
+* widget↔param-CSV sync remediation (phases 1-3 + deferred items) ([#447](https://github.com/AllenCell/biofile-segmentation/issues/447)) ([a79c299](https://github.com/AllenCell/biofile-segmentation/commit/a79c29983cbe244490bd00777a729e601c62407f))
+
+
+### Performance
+
+* **preprocessing:** deepen denoise prefetch so the GPU never idles on imread ([#451](https://github.com/AllenCell/biofile-segmentation/issues/451)) ([115eeb3](https://github.com/AllenCell/biofile-segmentation/commit/115eeb36ac9e8cbdce7d902cbcecdd95a020908a))
+* **training:** memory-light object_centroids for oversample-flag building ([dc97057](https://github.com/AllenCell/biofile-segmentation/commit/dc97057621ca064c07c4f4d3fab365cadf215138))
+
+
+### Changed
+
+* **training:** bound label-free trainer RAM via one-pass patch pool ([2215d25](https://github.com/AllenCell/biofile-segmentation/commit/2215d2524ea8fe0524c6ebcbaf19945f32b2b816))
+
+
+### Documentation
+
+* add Cursor Cloud environment setup notes (AGENTS.md) ([#449](https://github.com/AllenCell/biofile-segmentation/issues/449)) ([22e2b1d](https://github.com/AllenCell/biofile-segmentation/commit/22e2b1d0b00aebc1b02cb46ae0817699f65922d2))
+* labelfree-finetune-vs-cytodl.md (cyto-dl contrast) + the implementation spec. ([777c141](https://github.com/AllenCell/biofile-segmentation/commit/777c14149d367555a8cdcb26949a95cda08725cb))
+* **training:** commit rebuilt board/cell/tune HTML to match build (--check green) ([f3d823b](https://github.com/AllenCell/biofile-segmentation/commit/f3d823ba5c7a3e99e00c96906577fa901f02cb93))
+* **training:** exhaustive label-free cell fine-tune recipe + lessons (match nuclei) ([f7aac55](https://github.com/AllenCell/biofile-segmentation/commit/f7aac557179adeb5bd6b0f7bebb5d8ffa3d68870))
+* **training:** exhaustive label-free nuclei fine-tune recipe + lessons learned ([11fbe35](https://github.com/AllenCell/biofile-segmentation/commit/11fbe3523a6136820ca2237e1322522ccdb1d8c3))
+* **training:** record measured edge-loss results in nuclei recipe ([8ee8917](https://github.com/AllenCell/biofile-segmentation/commit/8ee8917120e3f9f91317273cdc27d4c39c57e3ab))
+* **tune:** add grid-search training recipe + surface pipeline-tuning in nav ([#488](https://github.com/AllenCell/biofile-segmentation/issues/488)) ([668df7e](https://github.com/AllenCell/biofile-segmentation/commit/668df7e567e0bb879edf4dc16d72ff15f6ea4e58))
+* **workflows:** regenerate HTML [skip ci] ([c10dfce](https://github.com/AllenCell/biofile-segmentation/commit/c10dfcea5449044386211dab5b863c007823fbb1))
+* **workflows:** regenerate HTML [skip ci] ([dfe46e6](https://github.com/AllenCell/biofile-segmentation/commit/dfe46e6a8ea75e367f73e799865daefb469cae33))
+
+
+### Testing
+
+* **preprocessing:** make label-free result path assertion OS-agnostic ([2bd3481](https://github.com/AllenCell/biofile-segmentation/commit/2bd34819ee43cfb9ff099400e2b7474ccd77fc2f))
+* **preprocessing:** skip torch-dependent label-free arch tests when torch is absent ([79658e9](https://github.com/AllenCell/biofile-segmentation/commit/79658e9f0b63f284a7f6cb449e27214fa75cbb58))
+* **tracking:** importorskip geff in success-path test ([478a181](https://github.com/AllenCell/biofile-segmentation/commit/478a181f95b2b924ad06a47e27d78119d2650ef9))
+* **training:** make read_training_csv path assertion platform-agnostic ([ccdb68a](https://github.com/AllenCell/biofile-segmentation/commit/ccdb68a8eae8ebd060402bf474b8fc099642b5c1))
+* **training:** quote recipe init path in assertion (Windows _q quoting) ([dc4b9a8](https://github.com/AllenCell/biofile-segmentation/commit/dc4b9a8d45a2a4eb8ad767f57c748b03c87a1ba4))
+* **training:** skip unknown-loss test when torch is absent (CI has no torch) ([7a933b9](https://github.com/AllenCell/biofile-segmentation/commit/7a933b98e7e264b8d05edc4a9e03d5d2eeae5743))
+
+
+### CI/CD
+
+* bump actions/cache from 5 to 6 ([#486](https://github.com/AllenCell/biofile-segmentation/issues/486)) ([da4950e](https://github.com/AllenCell/biofile-segmentation/commit/da4950e25ac9f0fed1ff3858fa9811e30e964b4b))
+* bump actions/checkout from 6 to 7 ([#474](https://github.com/AllenCell/biofile-segmentation/issues/474)) ([a9f866d](https://github.com/AllenCell/biofile-segmentation/commit/a9f866d7d7716d117886ff5519965fe13bae0e7a))
+* bump actions/checkout from 6 to 7 ([#485](https://github.com/AllenCell/biofile-segmentation/issues/485)) ([6ee2ce2](https://github.com/AllenCell/biofile-segmentation/commit/6ee2ce2aecc07cb8132c224ba5363fbf9ed27041))
+* **deps:** auto-sync derived dependency files on Dependabot PRs ([#480](https://github.com/AllenCell/biofile-segmentation/issues/480)) ([3d445f9](https://github.com/AllenCell/biofile-segmentation/commit/3d445f9ceb8cdecf27d482c53328f35a34315d04))
+* **docs:** keep workflow HTML synced with release-please version bumps ([#481](https://github.com/AllenCell/biofile-segmentation/issues/481)) ([daa7cd1](https://github.com/AllenCell/biofile-segmentation/commit/daa7cd1840d76e55ebbd9fea1e2e3a6c816428a3))
+
 ## [2.22.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.22.2...v2.22.3) (2026-06-11)
 
 
