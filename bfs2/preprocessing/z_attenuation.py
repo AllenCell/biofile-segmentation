@@ -493,6 +493,42 @@ def _parse_optional_int(v) -> int | None:
         return None
 
 
+def _parse_bool_param(v, default: bool) -> bool:
+    """Parse a CSV/string parameter cell into a bool.
+
+    Parameters arrive from the CSV as strings, so ``bool("False")`` would be
+    ``True`` -- callers must not use ``bool()`` directly. Treats
+    ``"false"/"0"/"no"/"off"`` as False and ``"true"/"1"/"yes"/"on"`` as True
+    (case-insensitive); blank or unrecognized values fall back to ``default``.
+    """
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    s = str(v).strip().lower()
+    if s in {"true", "1", "yes", "on"}:
+        return True
+    if s in {"false", "0", "no", "off"}:
+        return False
+    return default
+
+
+def _fixed_noise_floor(noise_sigma) -> float:
+    """Median background-noise floor used as the fixed CNR denominator.
+
+    A per-slice multiplicative gain scales signal and noise together, so a CNR
+    with a per-slice noise denominator is gain-invariant. Anchoring to a single
+    fixed floor (the median over z) instead lets the corrected curve show the
+    depth-dependent detectability the gain actually buys. Clips to a small
+    positive value so the median is finite and ``> 0``; falls back to ``1.0``
+    when the input is empty or all-NaN.
+    """
+    ref = float(np.nanmedian(np.clip(noise_sigma, 1e-6, None)))
+    if not np.isfinite(ref) or ref <= 0:
+        return 1.0
+    return ref
+
+
 def detect_nuclei_z_range(
     hi: np.ndarray,
     hi_frac: float = 0.5,
@@ -1955,10 +1991,10 @@ def _run_z_normalization(
                             fig, ax = plt.subplots(figsize=(7.2, 4.5))
                             ax.plot(z, zz["stat"], "o", markersize=3, label="Δ_z raw")
                             ax.plot(z, zz["stat_model"], "-", label="Δ_z model")
-                            ax.plot(z, zz["stat_post"], "--", label="Δ_z post")
-                            ax.axhline(
-                                zz["target_val"], color="gray", linestyle=":", label=f"target={zz['target_val']:.1f}"
-                            )
+                            ax.plot(z, zz["post"], "--", label="Δ_z post")
+                            target_val = zz.get("target_val")
+                            if target_val is not None:
+                                ax.axhline(target_val, color="gray", linestyle=":", label=f"target={target_val:.1f}")
                             ax.set_xlabel("z index")
                             ax.set_ylabel("Δ̂_z")
                             ax.set_title(f"Z profile (ch {ch}, T={t_pick})")
@@ -1966,13 +2002,14 @@ def _run_z_normalization(
                             fig.tight_layout()
                             pdf.savefig(fig)
                             plt.close(fig)
-                            # SNR plot
+                            # CNR plot (detectability vs fixed noise floor)
                             fig2, ax2 = plt.subplots(figsize=(7.2, 4.5))
-                            ax2.plot(z, zz["snr_pre"], "o", markersize=3, label="SNR pre")
-                            ax2.plot(z, zz["snr_post"], "--", label="SNR post")
+                            if "cnr_pre_z" in zz and "cnr_post_z" in zz:
+                                ax2.plot(z, zz["cnr_pre_z"], "o", markersize=3, label="CNR pre")
+                                ax2.plot(z, zz["cnr_post_z"], "--", label="CNR post (corrected)")
                             ax2.set_xlabel("z index")
-                            ax2.set_ylabel("SNR")
-                            ax2.set_title(f"SNR (ch {ch}, T={t_pick})")
+                            ax2.set_ylabel("CNR (vs fixed noise floor)")
+                            ax2.set_title(f"CNR (ch {ch}, T={t_pick})")
                             ax2.legend(loc="best")
                             fig2.tight_layout()
                             pdf.savefig(fig2)
@@ -2266,8 +2303,21 @@ def _run_z_normalization(
             elif time_anchor_avg_n and time_anchor_avg_n > 1:
                 k = int(time_anchor_avg_n)
                 baseline = float(np.mean(stats_model[: max(1, min(k, len(stats_model)))]))
+            elif len(stats_model):
+                # Anchor the photobleach correction to the brightness PEAK, not
+                # the first timepoint. choose_time_model already detects t_peak
+                # (and holds the model flat before it) when time_fit_auto="max";
+                # the baseline must follow it. For a monotonic decay t_peak==0,
+                # so this is exactly stats_model[0] (unchanged). But for a series
+                # that ramps up before bleaching, the first timepoint is dim, so
+                # anchoring there made gains_t_raw = baseline/stats_model <= 1
+                # across the whole decay tail — boost_only_t then clamped it all
+                # to 1.0 and the photobleaching went uncorrected. Anchoring at
+                # the peak boosts the decay tail up to the peak level so signal
+                # is held constant in t.
+                baseline = float(stats_model[max(0, min(int(t_peak), len(stats_model) - 1))])
             else:
-                baseline = float(stats_model[0]) if len(stats_model) else 1.0
+                baseline = 1.0
 
             gains_t_raw = baseline / np.clip(stats_model, 1e-6, None)
             effective_boost_only_t = _resolve_boost_only_t(boost_only_t, stats_model, channel_label=ch)
@@ -2466,18 +2516,25 @@ def _run_z_normalization(
                 if c_label in lattice_first_arr_cache and "oblique_alpha" not in lattice_first_arr_cache[c_label]:
                     lattice_first_arr_cache[c_label]["oblique_alpha"] = float(info.get("oblique_alpha", 0.0))
             else:
-                # Epifluorescence (or LLS reuse): z-axis fit, optionally
-                # restricted to the bright-nuclei z-range.
+                # Epifluorescence (or LLS reuse): fit and apply the
+                # z-attenuation exponential across the FULL stack so the gain
+                # is the continuous inverse of the depth decay (monotonically
+                # increasing with depth, clipped only by max_gain).
+                #
+                # The bright-nuclei z-range restriction is a deskewed-lattice
+                # feature: it exists to keep the dim background slabs above and
+                # below the imaging wedge from flattening the exp fit, and it
+                # pins the gain to identity outside that band. True LLS data is
+                # handled in the oblique path above (which has its own nuclei
+                # detection), so auto-detecting a range here only ever fired on
+                # epifluorescence stacks — where the signal decays monotonically
+                # with no dim slabs — and pinned the deepest, most-attenuated
+                # slices to gain=1.0. That produced a flat "step" in the gain
+                # curve instead of correcting attenuation. Honor only an
+                # explicit manual range here; ignore nuclei_zrange_auto.
                 eff_nz_lo: int | None = None
                 eff_nz_hi: int | None = None
-                if rparams is None and nuclei_zrange_auto and (nuclei_z_lo is None or nuclei_z_hi is None):
-                    qs_seed = [q_hi]
-                    P_seed = _percentiles_multi_chunked(
-                        vol3d, qs_seed, use_gpu, xy_stride=full_xy_stride, z_chunk=z_chunk
-                    )
-                    hi_seed = P_seed[0]
-                    eff_nz_lo, eff_nz_hi = detect_nuclei_z_range(hi_seed, hi_frac=float(nuclei_hi_frac))
-                elif nuclei_z_lo is not None and nuclei_z_hi is not None:
+                if nuclei_z_lo is not None and nuclei_z_hi is not None:
                     eff_nz_lo = int(nuclei_z_lo)
                     eff_nz_hi = int(nuclei_z_hi)
                 info, target_val = compute_z_gain(
@@ -2559,7 +2616,16 @@ def _run_z_normalization(
             Z = vol3d.shape[0]
             stat_z_post = info["stat_model"] * info["gain_z"]
             stat_zt_post = stat_z_post * float(t_gain) * float(scale_factor)
-            snr_post_z = (stat_z_post / (info["noise_sigma"] * info["gain_z"] + 1e-9)).astype(np.float32)
+            # Detectability CNR against a FIXED background-noise floor (median
+            # over z). A per-slice multiplicative gain scales signal and noise
+            # together, so a CNR with a per-slice noise denominator is
+            # gain-invariant and pre/post overlap exactly. Holding the floor
+            # constant (the level a global normalization imposes downstream)
+            # makes the post curve show the depth-dependent detectability the
+            # correction buys: pre decays with depth, post is lifted flat.
+            noise_ref = _fixed_noise_floor(info["noise_sigma"])
+            cnr_pre = (info["stat_model"] / noise_ref).astype(np.float32)
+            cnr_post = (stat_z_post / noise_ref).astype(np.float32)
             my_rows = []
             for zi in range(Z):
                 my_rows.append(
@@ -2579,13 +2645,13 @@ def _run_z_normalization(
                         "total_gain": float(info["gain_z"][zi] * t_gain),
                         "stat_z_post": float(stat_z_post[zi]),
                         "stat_zt_post": float(stat_zt_post[zi]),
-                        "snr_pre": float(info["snr_pre"][zi]),
-                        "snr_post_z": float(snr_post_z[zi]),
+                        "cnr_pre": float(cnr_pre[zi]),
+                        "cnr_post": float(cnr_post[zi]),
                         "scale_factor": float(scale_factor),
                         "z_fit_start": int(info["z_fit_start"]),
                         "applied": int(bool(apply_gain)),
                         "boost_only_z": int(bool(boost_only_z)),
-                        "boost_only_t": int(bool(boost_only_t)),
+                        "boost_only_t": int(bool(boost_only_t_by_ch.get(ch_name, boost_only_t))),
                         "time_model_used": diag[ch_name]["chosen"],
                     }
                 )
@@ -2620,19 +2686,21 @@ def _run_z_normalization(
         if info is None:
             return
         stat = info["stat_model"]
-        noise_sigma = info["noise_sigma"]
-        snr_pre_z = (stat / np.clip(noise_sigma, 1e-6, None)).astype(np.float32)
-        post_stat = stat * info["gain_z"]
-        post_noise = noise_sigma * info["gain_z"]
-        snr_post_z = (post_stat / np.clip(post_noise, 1e-6, None)).astype(np.float32)
+        # Detectability CNR against a fixed background-noise floor (see
+        # _fixed_noise_floor): pre decays with depth, post is lifted flat.
+        noise_ref = _fixed_noise_floor(info["noise_sigma"])
+        cnr_pre_z = (stat / noise_ref).astype(np.float32)
+        cnr_post_z = (stat * info["gain_z"] / noise_ref).astype(np.float32)
         z_overlays[(ch, t)] = {
             "stat": (info["stat"] if not reused_z else None),
             "stat_model": info["stat_model"],
             "post": info["stat_model"] * info["gain_z"],
+            "target_val": target_val,
             "z_fit_start": info["z_fit_start"],
             "reused": reused_z,
-            "snr_pre_z": snr_pre_z,
-            "snr_post_z": snr_post_z,
+            "cnr_pre_z": cnr_pre_z,
+            "cnr_post_z": cnr_post_z,
+            "noise_ref": noise_ref,
             # Surface the gain clamp in the PDF: gain_z_raw vs gain_z lets
             # the user see immediately when max_gain (or boost_only) is
             # clipping the correction.
@@ -2714,8 +2782,8 @@ def _run_z_normalization(
                 "total_gain",
                 "stat_z_post",
                 "stat_zt_post",
-                "snr_pre",
-                "snr_post_z",
+                "cnr_pre",
+                "cnr_post",
                 "scale_factor",
                 "z_fit_start",
                 "applied",
@@ -2951,6 +3019,15 @@ def _run_z_normalization(
                     )
                     fig3.tight_layout()
                     pdf.savefig(fig3)
+                    # Also export the tilt-axis overlay as a standalone PNG so the
+                    # detected beam axis can be verified without opening the QC PDF.
+                    try:
+                        safe_ch = re.sub(r"[^A-Za-z0-9._-]+", "_", str(ch_lab)).strip("_") or "ch"
+                        tilt_png_path = pdf_path.parent / f"TiltAxis_Detected_{safe_ch}.png"
+                        fig3.savefig(win_safe_path(tilt_png_path), dpi=150, bbox_inches="tight")
+                        logging.info(f"Saved tilt-axis verification PNG -> {tilt_png_path}")
+                    except Exception as e:
+                        logging.warning(f"Failed to save standalone tilt-axis PNG for ch {ch_lab}: {e}")
                     plt.close(fig3)
 
             # ---- Z overlays (Δ_z raw + fitted + post + gain_z) for first/last time ----
@@ -2995,10 +3072,17 @@ def _run_z_normalization(
                             )
                         axz.set_ylabel("Δ")
                         axsnr = axz.twinx()
-                        if "snr_pre_z" in zz and "snr_post_z" in zz:
-                            axsnr.plot(z, zz["snr_pre_z"], color="purple", linestyle="--", alpha=0.8, label="SNR pre")
-                            axsnr.plot(z, zz["snr_post_z"], color="green", linestyle=":", alpha=0.8, label="SNR post")
-                            axsnr.set_ylabel("SNR (per z)")
+                        if "cnr_pre_z" in zz and "cnr_post_z" in zz:
+                            axsnr.plot(z, zz["cnr_pre_z"], color="purple", linestyle="--", alpha=0.8, label="CNR pre")
+                            axsnr.plot(
+                                z,
+                                zz["cnr_post_z"],
+                                color="green",
+                                linestyle=":",
+                                alpha=0.8,
+                                label="CNR post (corrected)",
+                            )
+                            axsnr.set_ylabel("CNR (vs fixed noise floor)")
                             lines1, labels1 = axz.get_legend_handles_labels()
                             lines2, labels2 = axsnr.get_legend_handles_labels()
                             axz.legend(lines1 + lines2, labels1 + labels2, loc="best", fontsize=8)
@@ -3575,7 +3659,7 @@ def z_atten_batch_from_csv(
             save_fits=params.get("zatt_save_fits", True),
             save_z_fits=params.get("zatt_save_z_fits", True),
             time_fit_auto=str(params.get("zatt_time_fit_auto", "max")),
-            nuclei_zrange_auto=bool(params.get("zatt_nuclei_zrange_auto", True)),
+            nuclei_zrange_auto=_parse_bool_param(params.get("zatt_nuclei_zrange_auto"), True),
             nuclei_hi_frac=float(params.get("zatt_nuclei_hi_frac", 0.5)),
             nuclei_z_lo=_parse_optional_int(params.get("zatt_nuclei_z_lo")),
             nuclei_z_hi=_parse_optional_int(params.get("zatt_nuclei_z_hi")),
@@ -3681,7 +3765,7 @@ def z_atten_batch_from_csv(
                     time_auto_exp_margin=float(params.get("zatt_time_auto_exp_margin", 0.98)),
                     max_gain=float(params.get("zatt_max_gain", 10.0)),
                     boost_only_z=params.get("zatt_boost_only_z", True),
-                    boost_only_t=params.get("zatt_boost_only_t", True),
+                    boost_only_t=params.get("zatt_boost_only_t", "auto"),
                     target_percentile=float(params.get("zatt_target_percentile", 60.0)),
                     workers=int(params.get("cpu_workers", 8)),
                     z_chunk=int(params.get("zatt_z_chunk", 32)),
@@ -3690,6 +3774,13 @@ def z_atten_batch_from_csv(
                     save_plots=params.get("zatt_save_plots", True),
                     save_fits=params.get("zatt_save_fits", True),
                     save_z_fits=params.get("zatt_save_z_fits", True),
+                    time_fit_auto=str(params.get("zatt_time_fit_auto", "max")),
+                    nuclei_zrange_auto=_parse_bool_param(params.get("zatt_nuclei_zrange_auto"), True),
+                    nuclei_hi_frac=float(params.get("zatt_nuclei_hi_frac", 0.5)),
+                    nuclei_z_lo=_parse_optional_int(params.get("zatt_nuclei_z_lo")),
+                    nuclei_z_hi=_parse_optional_int(params.get("zatt_nuclei_z_hi")),
+                    dataset_modality=str(params.get("dataset_modality", "epifluorescence")),
+                    lattice_n_t_bins=int(params.get("zatt_lattice_n_t_bins", 64)),
                     channels_to_process=channels_to_process,
                     params_dict=params,
                 )

@@ -337,7 +337,7 @@ DEFAULT_PARAMS = [
         "Parameter": "zatt_nuclei_zrange_auto",
         "Value": "True",
         "Stage": "preprocessing",
-        "Description": "Auto-detect bright-nuclei z range to restrict the z exp fit (prevents flat-top on LLS-like data)",
+        "Description": "Lattice-lightsheet only: auto-detect bright-nuclei z range to restrict the z exp fit (keeps the dim background slabs outside the wedge from flattening the fit). Ignored for epifluorescence, which fits/applies the exp across the full stack so the gain stays a continuous monotonic inverse of the depth decay.",
     },
     {
         "Parameter": "zatt_nuclei_hi_frac",

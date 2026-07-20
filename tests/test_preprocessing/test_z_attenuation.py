@@ -449,6 +449,89 @@ def test_z_atten_batch_missing_input_dir(temp_output_dir):
 
 
 @pytest.mark.unit
+def test_z_atten_batch_fallback_forwards_lattice_params(temp_output_dir):
+    """The non-scene fallback path must forward dataset_modality + lattice params.
+
+    Regression: the direct (no scene subfolders) call site dropped
+    dataset_modality, the nuclei_* range controls, time_fit_auto and
+    lattice_n_t_bins, so lattice data on a flat folder layout was silently
+    processed as epifluorescence (and boost_only_t was forced True, not auto).
+    """
+    from bfs2.preprocessing.z_attenuation import z_atten_batch_from_csv
+
+    fp = temp_output_dir / "file1.nd2"
+    csv_data = pd.DataFrame({"path": [str(fp)], "valid": [True]})
+    output_base_dir = temp_output_dir / "AttenuationCorrected"
+    # Build the direct (no-scene) input layout so the fallback branch is taken.
+    # The batch helper sanitizes the dir name by stripping all extensions.
+    input_dir = output_base_dir.parent / "Raw" / "file1"
+    input_dir.mkdir(parents=True, exist_ok=True)
+
+    params = {
+        "blackref_enabled": False,
+        "dataset_modality": "lattice_lightsheet",
+        "zatt_lattice_n_t_bins": 32,
+        "zatt_nuclei_hi_frac": 0.4,
+        "zatt_time_fit_auto": "median",
+        # String "False" must parse to a real bool (CSV params are strings).
+        "zatt_nuclei_zrange_auto": "False",
+    }
+    with patch("bfs2.preprocessing.z_attenuation.run_z_attenuation_correction") as mock_run:
+        mock_run.return_value = str(output_base_dir)
+        z_atten_batch_from_csv(dataset_paths=csv_data, output_base_dir=output_base_dir, params=params)
+
+    assert mock_run.called
+    kwargs = mock_run.call_args.kwargs
+    assert kwargs["dataset_modality"] == "lattice_lightsheet"
+    assert kwargs["lattice_n_t_bins"] == 32
+    assert kwargs["nuclei_hi_frac"] == 0.4
+    assert kwargs["boost_only_t"] == "auto"
+    assert kwargs["time_fit_auto"] == "median"
+    assert kwargs["nuclei_zrange_auto"] is False
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("value", "default", "expected"),
+    [
+        ("False", True, False),
+        ("false", True, False),
+        ("0", True, False),
+        ("no", True, False),
+        ("True", False, True),
+        ("1", False, True),
+        ("yes", False, True),
+        (True, False, True),
+        (False, True, False),
+        (None, True, True),
+        (None, False, False),
+        ("", True, True),  # blank falls back to default
+        ("maybe", False, False),  # unrecognized falls back to default
+    ],
+)
+def test_parse_bool_param_string_and_default(value, default, expected):
+    """_parse_bool_param converts CSV/string cells to bool without bool('False')==True."""
+    from bfs2.preprocessing.z_attenuation import _parse_bool_param
+
+    assert _parse_bool_param(value, default) is expected
+
+
+@pytest.mark.unit
+@pytest.mark.filterwarnings("ignore:All-NaN slice encountered:RuntimeWarning")
+@pytest.mark.filterwarnings("ignore:Mean of empty slice:RuntimeWarning")
+def test_fixed_noise_floor_normal_empty_and_all_nan():
+    """_fixed_noise_floor returns the clipped median, or 1.0 for empty/all-NaN."""
+    from bfs2.preprocessing.z_attenuation import _fixed_noise_floor
+
+    assert _fixed_noise_floor(np.array([2.0, 4.0, 6.0], dtype=np.float32)) == 4.0
+    # Values below the clip floor are lifted to 1e-6, never zero/negative.
+    assert _fixed_noise_floor(np.array([0.0, -5.0, 0.0], dtype=np.float32)) == pytest.approx(1e-6)
+    # Degenerate inputs fall back to 1.0 rather than NaN.
+    assert _fixed_noise_floor(np.array([], dtype=np.float32)) == 1.0
+    assert _fixed_noise_floor(np.array([np.nan, np.nan], dtype=np.float32)) == 1.0
+
+
+@pytest.mark.unit
 def test_run_z_attenuation_correction_diagnostic_flags(temp_output_dir):
     """Test diagnostic save flags."""
     from bfs2.preprocessing.z_attenuation import run_z_attenuation_correction
