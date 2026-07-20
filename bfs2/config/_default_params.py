@@ -2458,6 +2458,36 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results",
     },
+    {
+        "Parameter": "track_merge_continuations",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Post-tracking cleanup: merge single-child continuation-relabel tracks (fragmentation) into one track. Only clean relabels merge; ratio~0.5 half-divisions are left alone",
+    },
+    {
+        "Parameter": "track_continuation_max_gap",
+        "Value": "2",
+        "Stage": "track",
+        "Description": "Continuation merge: max frame gap between parent end and child start",
+    },
+    {
+        "Parameter": "track_continuation_ratio_lo",
+        "Value": "0.7",
+        "Stage": "track",
+        "Description": "Continuation merge: min child/parent volume ratio to treat a single-child link as a relabel",
+    },
+    {
+        "Parameter": "track_continuation_ratio_hi",
+        "Value": "1.4",
+        "Stage": "track",
+        "Description": "Continuation merge: max child/parent volume ratio to treat a single-child link as a relabel",
+    },
+    {
+        "Parameter": "track_continuation_max_dist_um",
+        "Value": "15.0",
+        "Stage": "track",
+        "Description": "Continuation merge: max parent-child centroid distance (micrometers) to merge",
+    },
     # Tracking - I/O and Output
     {
         "Parameter": "track_save_visualization",

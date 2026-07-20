@@ -9,6 +9,7 @@ Lines: 2446-2740 (process_position_group), 3160-3557 (main entry point)
 
 import json
 import logging
+import re
 import time
 import traceback
 from collections.abc import Callable
@@ -265,6 +266,45 @@ def _export_position_geff(
         logger.error(msg)
         logger.debug(traceback.format_exc())
         return msg
+
+
+def _relabel_tracked_masks(
+    position_output_dir: Path,
+    remap: dict[int, int],
+    affected_timepoints: set[int] | None = None,
+) -> None:
+    """Apply a ``{old_track_id: new_track_id}`` remap to the written ``*_tracked.tif`` masks.
+
+    Tracked masks use track ids as labels and are written during the tracking loop, so a
+    post-tracking continuation merge must relabel them here to stay consistent with the JSON.
+    Only the merged labels change (a small LUT); other labels pass through unchanged.
+
+    Each file is written to a temp sibling and atomically renamed, so a mid-loop failure
+    leaves the original mask intact (never a partially written file that would desync from
+    ``tracking_data.json``). When ``affected_timepoints`` is provided, only files whose
+    ``_T<nnn>`` timepoint is in that set are touched — a continuation merge is localized, so
+    the rest of a long series would be a no-op read/write.
+    """
+    if not remap or tifffile is None:
+        return
+    for tracked_path in sorted(position_output_dir.glob("*_tracked.tif*")):
+        if affected_timepoints is not None:
+            m_tp = re.search(r"_T(\d+)", tracked_path.stem)
+            if m_tp and int(m_tp.group(1)) not in affected_timepoints:
+                continue
+        tmp_path = tracked_path.with_name(tracked_path.name + ".relabel.tmp")
+        try:
+            mask = tifffile.imread(win_safe_path(tracked_path))
+            m = int(mask.max())
+            lut = np.arange(m + 1, dtype=np.int64)
+            for old, new in remap.items():
+                if 0 < old <= m:
+                    lut[old] = new
+            tifffile.imwrite(win_safe_path(tmp_path), lut[mask].astype(np.uint16), compression="lzw")
+            tmp_path.replace(tracked_path)  # atomic; original stays intact if imwrite failed
+        except Exception as e:
+            tmp_path.unlink(missing_ok=True)
+            logger.warning(f"Failed to relabel tracked mask {tracked_path}: {e}")
 
 
 def process_position_group(
@@ -864,6 +904,34 @@ def process_position_group(
 
         except Exception as e:
             logger.warning(f"Failed to compute tracking statistics: {e}")
+            logger.debug(traceback.format_exc())
+
+    # Optional continuation-relabel merge: collapse the single-child track relabels the
+    # division detector emitted (fragmentation) back into one track, then relabel the
+    # already-written *_tracked.tif masks so JSON, masks, and geff stay consistent. Runs
+    # before the debug masks + save_tracking_data below.
+    merge_cont_raw = params.get("track_merge_continuations", False)
+    merge_continuations = (
+        str(merge_cont_raw).strip().lower() in ("true", "1", "yes")
+        if not isinstance(merge_cont_raw, bool)
+        else merge_cont_raw
+    )
+    if merge_continuations:
+        try:
+            remap = tracker.merge_continuation_relabels(
+                max_gap=int(params.get("track_continuation_max_gap", 2)),
+                ratio_lo=float(params.get("track_continuation_ratio_lo", 0.7)),
+                ratio_hi=float(params.get("track_continuation_ratio_hi", 1.4)),
+                max_dist_um=float(params.get("track_continuation_max_dist_um", 15.0)),
+                voxel_um=float(voxel_xy_raw) if voxel_xy_raw not in (None, "") else 0.145,
+                voxel_z_um=(float(params.get("voxel_z_um")) if params.get("voxel_z_um") not in (None, "") else None),
+            )
+            if remap and write_outputs and tifffile is not None:
+                _relabel_tracked_masks(
+                    position_output_dir, remap, affected_timepoints=tracker.last_continuation_timepoints
+                )
+        except Exception as e:
+            logger.warning(f"Continuation-relabel merge failed: {e}")
             logger.debug(traceback.format_exc())
 
     # Optional: save debug masks for merged objects and mitosis detections

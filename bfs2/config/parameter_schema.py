@@ -547,6 +547,16 @@ class TrackingParameters:
     # reconstruction. Off by default; no behavior change to tracking when off.
     track_dump_diagnostics: bool = False
 
+    # Continuation-relabel merge (post-tracking cleanup): collapse single-child track
+    # relabels the division detector emits (fragmentation) back into one track. Only clean
+    # relabels are merged (small gap, volume ratio near 1, child close to parent); ratio~0.5
+    # half-divisions are left alone so real mitoses are preserved. Off by default.
+    track_merge_continuations: bool = False
+    track_continuation_max_gap: int = 2  # max frame gap between parent end and child start
+    track_continuation_ratio_lo: float = 0.7  # min child/parent volume ratio to treat as relabel
+    track_continuation_ratio_hi: float = 1.4  # max child/parent volume ratio to treat as relabel
+    track_continuation_max_dist_um: float = 15.0  # max parent-child centroid distance (um)
+
 
 # ============================================================================
 # FEATURE EXTRACTION PARAMETERS

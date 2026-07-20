@@ -1085,6 +1085,103 @@ class NucleusTracker:
             "timepoints_processed": len(self.timepoint_nuclei),
         }
 
+    def merge_continuation_relabels(
+        self,
+        *,
+        max_gap: int = 2,
+        ratio_lo: float = 0.7,
+        ratio_hi: float = 1.4,
+        max_dist_um: float = 15.0,
+        voxel_um: float = 0.145,
+        voxel_z_um: float | None = None,
+    ) -> dict[int, int]:
+        """Merge high-confidence continuation-relabel tracks in place; return the id remap.
+
+        A continuation relabel is a single-child parent->child link the tracker created for a
+        track that really just continues under a new id. Only clean relabels (small gap,
+        volume ratio near 1, child close to the parent) are merged; ratio~0.5 half-divisions
+        are left alone. Chains collapse to their earliest id. The returned ``{old_id: new_id}``
+        remap lets the caller relabel the already-written tracked masks. Empty dict = no-op.
+        """
+        from .continuation_merge import plan_continuation_merges
+
+        graph: dict[int, list[int]] = {}
+        spans: dict[int, tuple[int, int]] = {}
+        first_vol: dict[int, float] = {}
+        last_vol: dict[int, float] = {}
+        first_c: dict[int, tuple[float, float, float]] = {}
+        last_c: dict[int, tuple[float, float, float]] = {}
+        for tid, nuclei in self.tracks.items():
+            if not nuclei:
+                continue
+            ns = sorted(nuclei, key=lambda n: n.timepoint)
+            spans[tid] = (ns[0].timepoint, ns[-1].timepoint)
+            first_vol[tid] = float(ns[0].volume_um3 or 0.0)
+            last_vol[tid] = float(ns[-1].volume_um3 or 0.0)
+            first_c[tid] = tuple(ns[0].centroid) if ns[0].centroid else None
+            last_c[tid] = tuple(ns[-1].centroid) if ns[-1].centroid else None
+            parents = {int(n.parent_id) for n in nuclei if n.parent_id is not None}
+            if parents:
+                graph[tid] = sorted(parents)
+
+        remap, stats = plan_continuation_merges(
+            graph,
+            spans,
+            first_vol,
+            last_vol,
+            first_c,
+            last_c,
+            max_gap=max_gap,
+            ratio_lo=ratio_lo,
+            ratio_hi=ratio_hi,
+            max_dist_um=max_dist_um,
+            voxel_um=voxel_um,
+            voxel_z_um=voxel_z_um,
+        )
+        if not remap:
+            self.last_continuation_timepoints = set()
+            return {}
+
+        # Timepoints touched by the merge (old + new ids), so the caller can relabel
+        # only the affected *_tracked.tif files instead of the whole series.
+        affected_tps: set[int] = set()
+        for old, new in remap.items():
+            for tid in (old, new):
+                if tid in spans:
+                    s, e = spans[tid]
+                    affected_tps.update(range(s, e + 1))
+        self.last_continuation_timepoints = affected_tps
+
+        def rr(x: int | None) -> int | None:
+            return remap.get(x, x) if x is not None else None
+
+        for nuclei in self.tracks.values():
+            for n in nuclei:
+                n.track_id = rr(n.track_id)
+                n.parent_id = rr(n.parent_id)
+                if n.parent_id == n.track_id:  # a merged track can't be its own parent
+                    n.parent_id = None
+                    n.parent_object_number = None
+                    n.parent_image_number = None
+                n.children_ids = sorted({rr(c) for c in (n.children_ids or [])} - {n.track_id})
+
+        merged: dict[int, list] = {}
+        for tid, nuclei in self.tracks.items():
+            merged.setdefault(rr(tid), []).extend(nuclei)
+        for nuclei in merged.values():
+            nuclei.sort(key=lambda n: n.timepoint)
+        self.tracks = merged
+
+        logger.info(
+            "Continuation merge: %d links, merged %d relabel track(s) (rejected gap=%d ratio=%d dist=%d)",
+            stats["continuation_links"],
+            stats["merged"],
+            stats["rejected_gap"],
+            stats["rejected_ratio"],
+            stats["rejected_dist"],
+        )
+        return remap
+
     def save_tracking_data(self, output_path: str, position_key: str) -> None:
         """Save tracking data to JSON and pickle files.
 
