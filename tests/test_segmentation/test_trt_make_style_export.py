@@ -31,17 +31,63 @@ def test_export_friendly_make_style_matches_cellpose_formula():
     assert torch.allclose(out, ref, atol=1e-6)
 
 
+class _MakeStyleModule(nn.Module):
+    """Stand-in for Cellpose's make_style submodule (dynamic kernel size)."""
+
+    def forward(self, x0):
+        return torch.nn.functional.avg_pool2d(x0, kernel_size=(x0.shape[-2], x0.shape[-1])).flatten(start_dim=1)
+
+
+class _NetWithMakeStyleModule(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv = nn.Conv2d(1, 1, 1)
+        self.make_style = _MakeStyleModule()  # registered submodule, like Cellpose
+
+    def forward(self, x):
+        return x, self.make_style(x)
+
+
 @pytest.mark.unit
-def test_export_onnx_swaps_make_style_during_export_and_restores(tmp_path: Path, monkeypatch):
-    """_export_onnx must swap the net's make_style for the export-friendly
-    version only for the duration of the export, then restore the original."""
+def test_export_onnx_swaps_make_style_submodule_forward_and_restores(tmp_path: Path, monkeypatch):
+    """When make_style is an nn.Module submodule, _export_onnx overrides its
+    forward for the export and restores the class method afterward."""
+    net = _NetWithMakeStyleModule()
+    class_forward = _MakeStyleModule.forward
+    seen: dict[str, object] = {}
+
+    def fake_export(wrapper, dummy, path, **kwargs):
+        seen["during"] = net.make_style.forward
+
+    monkeypatch.setattr(torch.onnx, "export", fake_export)
+
+    _export_onnx(
+        net,
+        tmp_path / "model.onnx",
+        batch_size=1,
+        bsize=8,
+        device=torch.device("cpu"),
+        dtype=torch.float32,
+        in_channels=1,
+    )
+
+    # During export the submodule's forward was the static helper...
+    assert seen["during"] is trt_compile._export_friendly_make_style
+    # ...and afterward the override is gone (class method restored).
+    assert "forward" not in net.make_style.__dict__
+    assert net.make_style.forward.__func__ is class_forward
+
+
+@pytest.mark.unit
+def test_export_onnx_swaps_make_style_method_and_restores(tmp_path: Path, monkeypatch):
+    """Fallback: a plain-method make_style is swapped via the attribute and restored."""
 
     class _Net(nn.Module):
         def __init__(self):
             super().__init__()
             self.conv = nn.Conv2d(1, 1, 1)
 
-        def make_style(self, x0):  # the original (dynamic) implementation
+        def make_style(self, x0):  # plain method variant
             return x0.mean()
 
         def forward(self, x):
@@ -52,7 +98,6 @@ def test_export_onnx_swaps_make_style_during_export_and_restores(tmp_path: Path,
     seen: dict[str, object] = {}
 
     def fake_export(wrapper, dummy, path, **kwargs):
-        # Capture what make_style is bound to *during* export.
         seen["during"] = net.make_style
 
     monkeypatch.setattr(torch.onnx, "export", fake_export)
@@ -67,7 +112,6 @@ def test_export_onnx_swaps_make_style_during_export_and_restores(tmp_path: Path,
         in_channels=1,
     )
 
-    # During export it was the static helper; afterwards the original is restored.
     assert seen["during"] is trt_compile._export_friendly_make_style
     assert net.make_style is not trt_compile._export_friendly_make_style
     assert getattr(net.make_style, "__func__", None) is original_func
