@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import hashlib
 import json
+import os
 import sys
 import threading
 import time
@@ -1550,33 +1551,64 @@ def normalize_to_8bit(img: np.ndarray, modal_stretch: bool = False) -> np.ndarra
     return img_norm.astype(np.uint8)
 
 
+# Columns every skeleton file-list carries. Kept as a constant so an empty
+# scan still returns a correctly-shaped (0-row) frame instead of a column-less
+# DataFrame that crashes the file table with KeyError: 'selected'.
+_SCAN_SKELETON_COLUMNS = ["path", "valid", "selected", "scenes", "tp_start", "tp_end", "channels", "br_path"]
+
+_SCAN_SUPPORTED_EXTENSIONS = (".nd2", ".czi", ".tif", ".tiff", ".ome.tif", ".ome.tiff")
+
+
 def scan_directory_for_files(directory: str) -> pd.DataFrame:
-    """Scan directory for supported microscopy files.
+    """Scan directory for supported microscopy inputs.
+
+    Discovers file-based inputs (ND2/CZI/TIFF) and directory-based zarr stores
+    (OME-Zarr v2 and v3). A zarr store is itself an input, so the walk records
+    it and does **not** descend into its chunk/level subdirectories. ``.geff``
+    sidecars — Zarr-backed tracking-graph exports that sit next to image
+    stores — are skipped entirely: they are graphs, not image data.
 
     Produces one row per scene (not per file) so multi-scene ND2/CZI files
     get fully enumerated up front — matching the contract that downstream
     pipeline stages and the file table both expect.
     """
-    supported_extensions = {".nd2", ".czi", ".tif", ".tiff", ".ome.tif", ".ome.tiff"}
-    files = []
-    dir_path = Path(directory)
-    for ext in supported_extensions:
-        files.extend(dir_path.glob(f"*{ext}"))
-        files.extend(dir_path.glob(f"**/*{ext}"))
-    data = []
-    for f in sorted(set(files)):
-        data.append(
-            {
-                "path": str(f),
-                "valid": True,
-                "selected": True,
-                "scenes": "all",
-                "tp_start": "",
-                "tp_end": "",
-                "channels": "",
-                "br_path": "",
-            }
-        )
+    paths: list[str] = []
+    for root, dirs, filenames in os.walk(directory):
+        # Decide, per subdirectory, whether it is an input (zarr store), a
+        # skip (.geff graph export), or a container to descend into. Prune
+        # inputs/skips from `dirs` in place so os.walk never enters them —
+        # avoids enumerating thousands of zarr chunk files and prevents a
+        # chunk/graph from being mistaken for an input.
+        descend = []
+        for d in dirs:
+            full = os.path.join(root, d)
+            if d.lower().endswith(".geff"):
+                continue  # graph export, not image data — skip and don't descend
+            if d.lower().endswith(".zarr") or is_zarr_directory(full):
+                paths.append(full)  # the store is the input; don't descend into it
+                continue
+            descend.append(d)
+        dirs[:] = descend
+
+        for name in filenames:
+            if name.lower().endswith(_SCAN_SUPPORTED_EXTENSIONS):
+                paths.append(os.path.join(root, name))
+
+    data = [
+        {
+            "path": p,
+            "valid": True,
+            "selected": True,
+            "scenes": "all",
+            "tp_start": "",
+            "tp_end": "",
+            "channels": "",
+            "br_path": "",
+        }
+        for p in sorted(set(paths))
+    ]
+    if not data:
+        return pd.DataFrame(columns=_SCAN_SKELETON_COLUMNS)
     skeleton = pd.DataFrame(data)
     return _expand_paths_to_per_scene_rows(skeleton)
 
@@ -5624,13 +5656,26 @@ def _directory_is_tiff_folder(directory: str) -> bool:
     if is_zarr_directory(directory):
         return False
     try:
-        root = Path(directory)
-        # Recursive ND2/CZI check: a mixed tree (e.g. scene_a/*.tif + scene_b/raw.nd2)
-        # must not be routed down the TIFF-folder path.
-        if any(p.is_file() and p.suffix.lower() in _RAW_SUFFIXES for p in root.rglob("*")):
-            return False
-        # Recursive TIFF detection (handles both flat folders and subdir-per-scene).
-        return any(p.is_file() and p.suffix.lower() in _TIFF_SUFFIXES for p in root.rglob("*"))
+        # Single pruned walk: descend the tree once, but never into zarr stores
+        # or .geff graph exports. Those hold thousands of chunk files that are
+        # never part of a TIFF folder — walking them (as the old rglob("*") did)
+        # hangs for minutes on a directory of many zarr stores, especially over
+        # a slow drvfs (/mnt/*) mount. A mixed tree with any ND2/CZI anywhere is
+        # not a TIFF folder, so those short-circuit to False.
+        found_tif = False
+        for root_dir, dirs, filenames in os.walk(directory):
+            dirs[:] = [
+                d
+                for d in dirs
+                if not (d.lower().endswith((".zarr", ".geff")) or is_zarr_directory(os.path.join(root_dir, d)))
+            ]
+            for name in filenames:
+                low = name.lower()
+                if low.endswith(tuple(_RAW_SUFFIXES)):
+                    return False
+                if low.endswith(tuple(_TIFF_SUFFIXES)):
+                    found_tif = True
+        return found_tif
     except Exception:
         return False
 
@@ -5897,6 +5942,13 @@ def render_directory_scan_mode(directory: str, params: dict):
         set_state("scanned_directory", None)
         set_state("dataset_paths", None)
         st.rerun()
+
+    if dataset_paths is None or len(dataset_paths) == 0:
+        st.warning(
+            "No supported image inputs found in this directory. Expected ND2, CZI, "
+            "OME-TIFF, or zarr (OME-Zarr) stores. `.geff` graph exports are skipped."
+        )
+        return
 
     render_file_table(dataset_paths, params)
 

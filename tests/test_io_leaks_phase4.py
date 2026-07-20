@@ -615,6 +615,15 @@ class TestI19ZarrDirectoryCheck:
         # Missing path is not a zarr.
         assert is_zarr_directory(str(tmp_path / "nope")) is False
 
+    def test_v3_store_detected_via_zarr_json(self, tmp_path):
+        """Zarr v3 (OME-Zarr 0.5+) uses a single root zarr.json, not .zgroup."""
+        from bfs2.io.metadata_extractor import is_zarr_directory
+
+        store = tmp_path / "v3.zarr"
+        store.mkdir()
+        (store / "zarr.json").write_text("{}")
+        assert is_zarr_directory(str(store)) is True
+
     def test_no_recursive_walk_for_unmarked_roots(self, tmp_path):
         """A deep nested .zarray without root markers is no longer scanned for."""
         from bfs2.io.metadata_extractor import is_zarr_directory
