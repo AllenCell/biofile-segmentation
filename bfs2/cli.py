@@ -139,16 +139,18 @@ def _parse_gpu_devices_param_raw(raw: str | None) -> list[int] | None:
     return devices or None
 
 
-def _parse_gpu_devices(gpu_devices: str, fallback: int = 0) -> list[int]:
-    """Parse comma-separated GPU IDs with fallback."""
+def _parse_gpu_devices(gpu_devices, fallback: int = 0) -> list[int]:
+    """Parse GPU IDs with fallback.
+
+    Accepts a comma-separated string ("0,1") OR an already-parsed sequence — Fire turns
+    a ``--gpu-devices 0,1`` value into a tuple ``(0, 1)``, so handle both.
+    """
+    items = gpu_devices if isinstance(gpu_devices, (list, tuple)) else str(gpu_devices).split(",")
     out: list[int] = []
     seen: set[int] = set()
-    for part in str(gpu_devices).split(","):
-        part = part.strip()
-        if not part:
-            continue
+    for part in items:
         try:
-            gpu_id = int(part)
+            gpu_id = int(str(part).strip())
         except ValueError:
             continue
         if gpu_id < 0 or gpu_id in seen:
@@ -156,6 +158,23 @@ def _parse_gpu_devices(gpu_devices: str, fallback: int = 0) -> list[int]:
         seen.add(gpu_id)
         out.append(gpu_id)
     return out or [int(fallback)]
+
+
+def _parse_base_models(base_models: str) -> list[str]:
+    """Parse the ``--base-models`` value into a list of base-model names.
+
+    Empty string -> ``[]`` (single-model mode). The sentinel ``"all"`` expands to all
+    of cellpose's built-in models. Otherwise a comma-separated list is split and
+    trimmed.
+    """
+    raw = str(base_models).strip()
+    if not raw:
+        return []
+    if raw.lower() == "all":
+        from .training.trainer import builtin_cellpose_model_names
+
+        return builtin_cellpose_model_names()
+    return [m.strip() for m in raw.split(",") if m.strip()]
 
 
 def _looks_like_absolute_path(path_str: str) -> bool:
@@ -696,8 +715,10 @@ class BFS2CLI:
         self,
         dataset_dirs: str,
         output_dir: str = "project",
+        masks_dir: str = "",
         compartment: str = "nuclei",
         base_model: str = "cpsam",
+        base_models: str = "",
         model_name: str = "bfs_custom_model",
         mask_suffix: str = "_masks.tif",
         image_suffix: str = ".tif",
@@ -720,16 +741,28 @@ class BFS2CLI:
         class_min_confidence: float = 0.0,
         test_split: float = 0.1,
         eval_mode: str = "slice",
+        save_eval_masks: bool = False,
+        save_iou_masks: bool = False,
+        save_cnr_masks: bool = False,
+        eval_batch_size: int = 256,
+        eval_resample: bool = False,
+        eval_max_slices: int = 2000,
+        eval_max_volumes: int = 2,
+        voxel_z_um: float = 0.0,
         n_epochs: int = 100,
         learning_rate: float = 1e-5,
         weight_decay: float = 0.1,
-        batch_size: int = 1,
+        batch_size: int = 8,
         recursive: bool = True,
         gpu: bool = True,
-        gpu_device: int = 0,
+        training_gpu_device: int = 0,
+        eval_gpu_devices: str = "",
         seed: int = 0,
         dry_run: bool = False,
         verbose: bool = False,
+        channel: int = -1,
+        num_workers: int = 0,
+        reuse_staged: bool = False,
     ) -> int:
         """
         Fine-tune a custom Cellpose model from 3D masks and images.
@@ -740,12 +773,30 @@ class BFS2CLI:
         ``bfs segment`` via ``--model <path>``.
 
         Args:
-            dataset_dirs: Comma-separated directories holding paired image/mask TIFFs.
+            dataset_dirs: Comma-separated directories holding the IMAGE stacks (masks
+                co-located unless --masks-dir is given). For the BFS layout pass the
+                preprocessed variant dir, e.g. ".../preprocessed/Raw_Crop" or
+                ".../preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop".
             output_dir: Output directory (default: project).
+            masks_dir: Separate ground-truth mask tree (BFS layout), e.g.
+                ".../segmented/<variant>_3d_flows". Masks are discovered here and each
+                image is found in a dataset_dir at the same scene subpath + stem, so the
+                same GT masks pair against raw vs preprocessed images. Empty = masks are
+                co-located with images in dataset_dirs.
             compartment: "nuclei" (single image) or "cell" (nuclei+cell composited).
             base_model: Base model to fine-tune (e.g. cpsam, cpsam_v2, cpdino,
                 cpdino-vitb, or a custom model path).
+            base_models: Compare multiple base models on the SAME staged training set
+                and identical hyperparameters. Comma-separated names, or "all" for every
+                cellpose built-in. Empty (default) = single-model run using --base-model.
+                Writes model_sweep_results.csv + loss_curve_comparison.png and logs the
+                best base model.
             model_name: Name for the saved fine-tuned model.
+            channel: Channel index to train on; keeps only files whose name contains
+                the ``_C<n>_`` token (the BFS app writes all channels into one folder).
+                -1 (default) = auto-detect from each dataset dir's project
+                (nuclei_channel_index, or cyto_channel_index for the cell compartment);
+                if no project is found, all files are used.
             mask_suffix: Filename suffix identifying mask files.
             image_suffix: Image suffix for the nuclei compartment.
             nuclei_suffix: Nuclei-channel suffix for the cell compartment.
@@ -774,13 +825,38 @@ class BFS2CLI:
             test_split: Fraction of source volumes held out for evaluation.
             eval_mode: "slice" (2D AP, fast), "volume" (3D do_3D AP on held-out
                 whole volumes), or "both".
+            save_eval_masks: Save predicted 3D instance masks (named with --mask-suffix,
+                BFS-compatible) under <output>/eval_masks/ for napari. The intensity
+                image is not re-saved. Requires eval_mode "volume" or "both".
+            save_iou_masks: Also write per-object IoU-encoded masks under
+                <output>/iou_masks/ (each nucleus' voxels = its detection IoU).
+            save_cnr_masks: Also write per-object CNR-encoded masks under
+                <output>/cnr_masks/ (each nucleus' voxels = its CNR).
+            eval_batch_size: Tiles-per-forward for evaluation inference (model.eval).
+            eval_resample: Run slice-eval mask dynamics at full resolution (slower,
+                exact boundaries). Default False is much faster.
+            eval_max_slices: Cap held-out slices used for the 2D slice AP (0 = all).
+            eval_max_volumes: Cap held-out volumes run through 3D do_3D eval in
+                volume/both mode (0 = all). do_3D per stack is slow.
+            voxel_z_um: Physical z voxel size (um/slice) for the accuracy-vs-depth axis.
+                0 = auto-detect from the project's processing_parameters.csv.
             n_epochs: Number of training epochs.
             learning_rate: Learning rate.
             weight_decay: Weight decay.
-            batch_size: Training batch size.
+            batch_size: Training patches-per-forward (GPU utilization lever; lower on
+                small-VRAM machines if OOM).
             recursive: Search dataset_dirs recursively.
+            num_workers: Parallel source-volume staging workers (load + slice). 0 = auto
+                (min(4, CPU count)); raise it to speed up staging on machines with RAM
+                headroom, lower it for very large volumes.
+            training_gpu_device: GPU id used for the training step.
+            eval_gpu_devices: Comma-separated GPU ids (e.g. "0,1") to fan out the
+                EVALUATION step across multiple GPUs; training stays on
+                --training-gpu-device. Also used to spread --base-models comparison
+                runs across GPUs. Empty = use the training device only.
+            reuse_staged: Reuse already-staged train/test slices under --output-dir
+                instead of re-slicing (skips the multi-minute staging when retrying).
             gpu: Use GPU acceleration.
-            gpu_device: GPU device index.
             seed: RNG seed for splitting/cropping reproducibility.
             dry_run: Stage the dataset only; skip the actual training.
             verbose: Show detailed output.
@@ -801,7 +877,9 @@ class BFS2CLI:
         request = TrainingRequest(
             dataset_dirs=dirs,
             output_dir=Path(output_dir).resolve(),
+            masks_dir=Path(masks_dir).resolve() if masks_dir else None,
             compartment=compartment,
+            channel=None if int(channel) < 0 else int(channel),
             base_model=base_model,
             model_name=model_name,
             mask_suffix=mask_suffix,
@@ -825,16 +903,52 @@ class BFS2CLI:
             class_min_confidence=class_min_confidence,
             test_split=test_split,
             eval_mode=eval_mode,
+            save_eval_masks=save_eval_masks,
+            save_iou_masks=save_iou_masks,
+            save_cnr_masks=save_cnr_masks,
+            eval_batch_size=eval_batch_size,
+            eval_resample=eval_resample,
+            eval_max_slices=eval_max_slices,
+            eval_max_volumes=eval_max_volumes,
+            voxel_z_um=voxel_z_um,
             n_epochs=n_epochs,
             learning_rate=learning_rate,
             weight_decay=weight_decay,
             batch_size=batch_size,
             recursive=recursive,
+            num_workers=num_workers,
+            reuse_staged=reuse_staged,
             use_gpu=gpu,
-            gpu_device=gpu_device,
+            gpu_device=training_gpu_device,
+            eval_gpu_devices=_parse_gpu_devices(eval_gpu_devices, fallback=training_gpu_device)
+            if eval_gpu_devices
+            else [],
             seed=seed,
             dry_run=dry_run,
         )
+
+        models_list = _parse_base_models(base_models)
+        if models_list:
+            from dataclasses import replace
+
+            from .training.sweep import run_model_comparison
+
+            devices = (
+                _parse_gpu_devices(eval_gpu_devices, fallback=training_gpu_device)
+                if eval_gpu_devices
+                else [training_gpu_device]
+            )
+            output_root = Path(output_dir).resolve() / "training" / f"{model_name}_models"
+            print(f"Comparing {len(models_list)} base model(s) {models_list} on one training set; devices={devices}")
+            df = run_model_comparison(
+                replace(request, base_model=models_list[0]), models_list, output_root, gpu_devices=devices
+            )
+            if df.empty:
+                print("Model comparison produced no results (no training slices?).")
+                return 1
+            print(f"\nModel comparison complete -> {output_root / 'model_sweep_results.csv'}")
+            print(df.to_string(index=False))
+            return 0
 
         print(f"Training {compartment} model '{model_name}' from {len(dirs)} dataset dir(s)")
         result = run_training(request, progress_callback=_progress_callback)
@@ -861,6 +975,8 @@ class BFS2CLI:
         batch_size: int = 1,
         gpu: bool = True,
         seed: int = 0,
+        channel: int = -1,
+        num_workers: int = 0,
     ) -> int:
         """
         Learning-curve sweep: fine-tune at increasing training-set sizes.
@@ -898,11 +1014,13 @@ class BFS2CLI:
             dataset_dirs=dirs,
             output_dir=Path(output_dir).resolve(),
             compartment=compartment,
+            channel=None if int(channel) < 0 else int(channel),
             base_model=base_model,
             model_name=model_name,
             anisotropy=anisotropy,
             planes=plane_tuple,
             total_slices=total_slices,
+            num_workers=num_workers,
             eval_mode=eval_mode,
             n_epochs=n_epochs,
             learning_rate=learning_rate,
@@ -4474,6 +4592,24 @@ def main():
     Console guards and signal handlers are installed here so they apply
     regardless of which subcommand the parity console dispatches to.
     """
+    # Windows + Blackwell cuBLAS fix: the parity console below transitively imports the
+    # preprocessing pipeline, which imports CuPy. On Windows + Blackwell GPUs a CuPy
+    # import poisons PyTorch's batched cublasSgemm so Cellpose 4.2.x training dies with
+    # CUBLAS_STATUS_NOT_INITIALIZED. Initialize PyTorch's cuBLAS handles (matmul + bmm)
+    # on every visible GPU BEFORE that CuPy import so PyTorch wins the cuBLAS DLL race.
+    # Scoped to the train subcommand so other commands don't pay an eager torch import.
+    if any(arg in ("train", "train_sweep") for arg in sys.argv[1:]):
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                from .training.trainer import warmup_cublas_before_cupy
+
+                for _dev in range(torch.cuda.device_count()):
+                    warmup_cublas_before_cupy(_dev, use_gpu=True)
+        except Exception:
+            pass
+
     from .cli_entry import main as _parity_main
     from .utils.console_guard import install_console_guards
 

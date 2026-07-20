@@ -209,6 +209,18 @@ class CSVParityBFS2CLI:
         """
         return self._base.merge_fragments(*args, **kwargs)
 
+    def train(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate Cellpose fine-tuning to ``BFS2CLI.train``.
+
+        Fire only dispatches commands explicitly defined on the composed console
+        class, so the ``__getattr__`` fallback is not enough to surface this one.
+        """
+        return self._base.train(*args, **kwargs)
+
+    def train_sweep(self, *args: Any, **kwargs: Any) -> int:
+        """Delegate the learning-curve training sweep to ``BFS2CLI.train_sweep``."""
+        return self._base.train_sweep(*args, **kwargs)
+
     def _run_batch_pipeline(self, *args: Any, **kwargs: Any) -> Any:
         """Delegate shared pipeline execution to ``BFS2CLI``."""
         return self._base._run_batch_pipeline(*args, **kwargs)

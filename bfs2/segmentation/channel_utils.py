@@ -15,6 +15,47 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+def channel_token(index: int) -> str:
+    """Return the BFS filename channel token for a channel index (e.g. ``"_C1_"``).
+
+    BFS encodes a file's channel as a ``_C<n>_`` token in the filename. Filtering on
+    the trailing ``_`` keeps ``"_C1_"`` from also matching ``"_C10_"``.
+    """
+    return f"_C{int(index)}_"
+
+
+def resolve_compartment_channel_token(project_root: Path, compartment: str) -> str:
+    """Resolve a compartment's channel as a ``"_C<n>_"`` filename token from a project.
+
+    Reads ``configs/processing_parameters.csv`` under ``project_root`` and returns the
+    channel token used to filter training image/mask files by channel. Returns ``""``
+    when the project, the CSV, or the relevant parameter is absent.
+
+    Channel selection by compartment:
+
+    - ``"nuclei"`` — first set value of ``lf_nuclei_channel_index``,
+      ``nuclei_channel_index`` then ``seg_nuclei_channel_index``.
+    - ``"cell"`` — ``cyto_channel_index``.
+    """
+    from bfs2.config.params_io import get_param, load_params_csv
+
+    csv_path = Path(project_root) / "configs" / "processing_parameters.csv"
+    params = load_params_csv(csv_path)
+    if not params:
+        return ""
+
+    if compartment == "cell":
+        names: tuple[str, ...] = ("cyto_channel_index",)
+    else:
+        names = ("lf_nuclei_channel_index", "nuclei_channel_index", "seg_nuclei_channel_index")
+
+    for name in names:
+        idx = get_param(params, name, -1)
+        if isinstance(idx, int) and idx >= 0:
+            return channel_token(idx)
+    return ""
+
+
 def standardize_to_zcyx(
     img: np.ndarray,
     multichannel_input: bool,

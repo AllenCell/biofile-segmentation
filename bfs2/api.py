@@ -875,9 +875,13 @@ def _warn_if_gpu_unavailable(request: TrainingRequest, log: Any) -> None:
         log.warning("Training requested with use_gpu=False; cellpose fine-tuning on CPU is very slow.")
         return
     try:
-        from .utils.gpu_scheduler import detect_available_gpu_count
+        # Probe with PyTorch, NOT bfs2.utils.gpu_scheduler: the latter imports CuPy, and a
+        # CuPy import in the training process triggers the Windows+Blackwell cuBLAS conflict
+        # that breaks Cellpose 4.2.x training (see warmup_cublas_before_cupy). Keep the whole
+        # `bfs train` process CuPy-free.
+        import torch
 
-        if detect_available_gpu_count() <= 0:
+        if not torch.cuda.is_available() or torch.cuda.device_count() <= 0:
             log.warning("use_gpu=True but no GPU is visible; cellpose training will fall back to CPU and be very slow.")
     except Exception as e:  # pragma: no cover - detection is best-effort
         log.debug("GPU availability check skipped: %s", e)
@@ -905,8 +909,16 @@ def run_training(
     Returns:
         TrainingResult with the model path, loss curves and evaluation metrics.
     """
+    from .training.trainer import warmup_cublas_before_cupy
     from .utils.context import context_scope
     from .utils.run_logger import get_run_logger
+
+    # Initialize PyTorch's cuBLAS handles BEFORE anything imports CuPy (the GPU-probe
+    # in _warn_if_gpu_unavailable is the first CuPy importer). On Windows + Blackwell
+    # GPUs, importing CuPy after the cpsam model load makes PyTorch's batched
+    # cublasSgemm (Cellpose 4.2.x's torchvision augmentation bmm) fail with
+    # CUBLAS_STATUS_NOT_INITIALIZED; warming PyTorch's cuBLAS first avoids the clash.
+    warmup_cublas_before_cupy(request.gpu_device, request.use_gpu)
 
     log = _get_logger()
     started_at = datetime.now().isoformat()
@@ -940,6 +952,18 @@ def run_training(
             output_root = request.output_dir / "training" / request.model_name
             output_root.mkdir(parents=True, exist_ok=True)
 
+            # Resolve voxel_z_um (auto-detect from processing_parameters.csv) BEFORE
+            # recording the command so the txt logs the value actually used, not 0.0.
+            from .training.reporting import write_training_command
+            from .training.trainer import _discover_voxel_z_um
+
+            if not getattr(request, "voxel_z_um", 0.0):
+                request.voxel_z_um = _discover_voxel_z_um(request.dataset_dirs)
+
+            # Always record the exact headless command that produced this model so the
+            # model and its training recipe stay linked (even for dry runs / failures).
+            command_txt = write_training_command(request, output_root / "training_command.txt")
+
             if progress_callback:
                 progress_callback("training", 0, 3, "staging dataset")
             staging = prepare_staging(request, output_root)
@@ -963,17 +987,20 @@ def run_training(
                 outcome = finetune(request, staging, output_root)
 
             artifacts = ArtifactManifest()
+            artifacts.add_artifact("training_command", command_txt)
             if staging.training_set_csv:
                 artifacts.add_artifact("training_set", staging.training_set_csv)
             if outcome is not None:
+                from .training.reporting import plot_eval_metrics, write_eval_metrics_csv
+
                 artifacts.add_artifact("model", outcome.model_path)
                 if outcome.loss_curve_path:
                     artifacts.add_artifact("loss_curve", outcome.loss_curve_path)
+                # Always write the eval-metrics CSV (header-only if empty) so every run
+                # leaves a validation record on disk; only plot when there are metrics.
+                eval_csv = write_eval_metrics_csv(outcome.eval_metrics, output_root / "eval_metrics.csv")
+                artifacts.add_artifact("eval_metrics", eval_csv)
                 if outcome.eval_metrics:
-                    from .training.reporting import plot_eval_metrics, write_eval_metrics_csv
-
-                    eval_csv = write_eval_metrics_csv(outcome.eval_metrics, output_root / "eval_metrics.csv")
-                    artifacts.add_artifact("eval_metrics", eval_csv)
                     eval_plot = plot_eval_metrics(outcome.eval_metrics, output_root / "eval_metrics.png")
                     if eval_plot:
                         artifacts.add_artifact("eval_plot", eval_plot)

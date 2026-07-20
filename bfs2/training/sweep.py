@@ -16,6 +16,7 @@ The size/device/summary helpers are pure and unit-tested; the per-size training
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -24,6 +25,14 @@ import pandas as pd
 from bfs2.utils.logging_setup import get_logger
 
 logger = get_logger(__name__)
+
+
+def _metric_col(df: pd.DataFrame) -> str | None:
+    """Return the AP column to rank base models by (volume preferred over slice)."""
+    for col in ("ap_volume", "ap_slice"):
+        if col in df.columns and df[col].notna().any():
+            return col
+    return None
 
 
 def compute_sweep_sizes(total: int, sizes: list[float]) -> list[int]:
@@ -199,4 +208,203 @@ def run_sweep(
     metric_col = "ap_volume" if "ap_volume" in df.columns else "ap_slice"
     if metric_col in df.columns:
         plot_learning_curves(df, output_root, metric_col)
+    return df
+
+
+def _safe_model_name(model: str) -> str:
+    """Sanitize a base-model name (or custom path) into a filesystem-safe token.
+
+    Custom base models can be paths; keep only the final component, then map any
+    character outside ``[A-Za-z0-9._-]`` to ``_`` so it is safe as a directory and
+    Cellpose ``model_name``.
+    """
+    stem = Path(str(model)).name or "model"
+    return re.sub(r"[^0-9A-Za-z._-]", "_", stem)
+
+
+def summarize_model_comparison(records: list[dict]) -> pd.DataFrame:
+    """Build the model-comparison frame, sorted by AP descending (best first)."""
+    if not records:
+        return pd.DataFrame(columns=["base_model"])
+    df = pd.DataFrame(records)
+    metric_col = _metric_col(df)
+    if metric_col is not None:
+        df = df.sort_values(metric_col, ascending=False, na_position="last").reset_index(drop=True)
+    return df
+
+
+def best_base_model(df: pd.DataFrame) -> tuple[str, str, float] | None:
+    """Return ``(base_model, metric_col, value)`` for the top-AP row, or None.
+
+    Picks ``ap_volume`` over ``ap_slice`` when present; returns None when there is no
+    AP metric or no finite values to rank by.
+    """
+    if df.empty or "base_model" not in df.columns:
+        return None
+    metric_col = _metric_col(df)
+    if metric_col is None:
+        return None
+    top = df.loc[df[metric_col].idxmax()]
+    return str(top["base_model"]), metric_col, float(top[metric_col])
+
+
+def plot_model_loss_curves(curves: list[tuple[str, list[float], list[float]]], out_dir: Path) -> Path | None:
+    """Overlay each base model's train/test fine-tuning loss curve in one PNG.
+
+    ``curves`` is ``(label, train_losses, test_losses)`` per model; train loss is drawn
+    solid and test loss dashed in the same color. Returns the PNG path, or None when
+    there is nothing to plot or plotting is unavailable (never raises).
+    """
+    valid = [(label, tr, te) for (label, tr, te) in curves if tr]
+    if not valid:
+        return None
+    try:  # pragma: no cover - plotting is environment-dependent
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        cmap = plt.get_cmap("tab10")
+        fig, ax = plt.subplots(figsize=(7, 5))
+        for i, (label, tr, te) in enumerate(valid):
+            color = cmap(i % 10)
+            ax.plot(range(1, len(tr) + 1), tr, "-", color=color, label=f"{label} (train)")
+            # Plot only real eval-epoch test points (cellpose leaves 0.0 between them).
+            te_pts = [(j + 1, v) for j, v in enumerate(te or []) if v > 0]
+            if te_pts:
+                ax.plot([x for x, _ in te_pts], [y for _, y in te_pts], "--o", color=color, label=f"{label} (test)")
+        ax.set_xlabel("epoch")
+        ax.set_ylabel("loss")
+        ax.set_title("Fine-tuning loss by base model")
+        ax.legend(fontsize=8)
+        fig.tight_layout()
+        path = out_dir / "loss_curve_comparison.png"
+        fig.savefig(path, dpi=120)
+        plt.close(fig)
+        return path
+    except Exception as e:  # pragma: no cover
+        logger.warning("Could not render model loss comparison: %s", e)
+        return None
+
+
+def run_model_comparison(
+    request,
+    base_models: list[str],
+    output_root: Path,
+    gpu_devices: list[int] | None = None,
+    metric_threshold: float = 0.5,
+) -> pd.DataFrame:  # pragma: no cover - requires cellpose + GPU
+    """Fine-tune several base models on one shared training set and compare them.
+
+    Stages the dataset once, then fine-tunes each base model on that identical staging
+    with the same hyperparameters, distributing the independent runs round-robin across
+    ``gpu_devices``. Records AP at ``metric_threshold`` (per eval mode) plus final
+    losses, writes ``model_sweep_results.csv`` sorted best-first, logs the winning base
+    model, and overlays the per-model loss curves in ``loss_curve_comparison.png``.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+
+    import tifffile
+
+    from bfs2.training.trainer import builtin_cellpose_model_names, finetune, prepare_staging, resolve_base_model
+    from bfs2.utils.gpu_scheduler import bind_gpu_device
+
+    models_list = [m for m in base_models if m]
+    if not models_list:
+        logger.warning("No base models supplied for comparison.")
+        return pd.DataFrame()
+
+    # Validate every name up front so a typo fails before the expensive staging.
+    known = builtin_cellpose_model_names()
+    for model in models_list:
+        resolve_base_model(model, known)
+
+    output_root.mkdir(parents=True, exist_ok=True)
+    staging = prepare_staging(request, output_root / "_full")
+
+    # The staged training set is identical for every model, so count objects once.
+    n_train_objects = 0
+    for mask_path in sorted(staging.train_dir.glob(f"*{staging.mask_filter}")):
+        n_train_objects += int(np.asarray(tifffile.imread(str(mask_path))).max())
+
+    devices = gpu_devices or [request.gpu_device]
+    device_for = assign_devices(len(models_list), devices)
+
+    def _one(i: int, model: str) -> tuple[dict, tuple[str, list[float], list[float]]]:
+        device = device_for[i]
+        safe = _safe_model_name(model)
+        model_dir = output_root / f"model_{safe}"
+        # Runs are already spread one-per-GPU, so each run evaluates on its OWN device
+        # (eval_gpu_devices=[device]); otherwise concurrent runs would fight over both GPUs.
+        model_request = replace(
+            request,
+            base_model=model,
+            gpu_device=device,
+            eval_gpu_devices=[device],
+            model_name=f"{request.model_name}_{safe}",
+        )
+        base_row: dict[str, object] = {
+            "base_model": model,
+            "n_train_images": staging.n_train_slices,
+            "n_train_objects": n_train_objects,
+            "gpu_device": device,
+        }
+        # Save the per-model training recipe up front (even if the run later fails) so
+        # every fine-tuned model can be reproduced/verified — the comparison calls
+        # finetune directly and bypasses run_training's recipe writer.
+        from bfs2.training.reporting import write_training_command
+
+        write_training_command(model_request, model_dir / "training_command.txt")
+        try:
+            with bind_gpu_device(device):
+                outcome = finetune(model_request, staging, model_dir)
+        except Exception as e:
+            # One base model failing (e.g. cpdino without dinov3 installed) must not abort
+            # the whole comparison — record the error and keep the other models' results.
+            logger.error("Base model %r failed; skipping: %s", model, e)
+            base_row.update(error=str(e).splitlines()[0][:300], final_train_loss=None, final_test_loss=None)
+            return base_row, (model, [], [])
+
+        # Cellpose leaves test loss at 0.0 between eval epochs, so the last array slot is
+        # usually 0; report the last REAL (non-zero) eval-epoch test loss instead.
+        nonzero_test = [v for v in (outcome.test_losses or []) if v > 0]
+        base_row.update(
+            final_train_loss=outcome.train_losses[-1] if outcome.train_losses else None,
+            final_test_loss=nonzero_test[-1] if nonzero_test else None,
+        )
+        for mode, by_threshold in outcome.eval_metrics.items():
+            # Keep ap_{mode} (at metric_threshold) for ranking; add every swept threshold.
+            base_row[f"ap_{mode}"] = by_threshold.get(str(metric_threshold))
+            for thr, ap in by_threshold.items():
+                base_row[f"ap_{mode}_{thr}"] = ap
+        # finetune() returns metrics but only run_training() writes the per-run AP CSV/plot;
+        # the comparison calls finetune directly, so write them here per model.
+        if outcome.eval_metrics:
+            from bfs2.training.reporting import plot_eval_metrics, write_eval_metrics_csv
+
+            write_eval_metrics_csv(outcome.eval_metrics, model_dir / "eval_metrics.csv")
+            plot_eval_metrics(outcome.eval_metrics, model_dir / "eval_metrics.png")
+        return base_row, (model, outcome.train_losses, outcome.test_losses)
+
+    max_workers = max(1, len(devices))
+    if max_workers > 1:
+        with ThreadPoolExecutor(max_workers=max_workers) as ex:
+            results = list(ex.map(lambda args: _one(*args), list(enumerate(models_list))))
+    else:
+        results = [_one(i, model) for i, model in enumerate(models_list)]
+
+    records = [row for row, _ in results]
+    curves = [curve for _, curve in results]
+
+    df = summarize_model_comparison(records)
+    write_sweep_results_csv(df, output_root / "model_sweep_results.csv")
+
+    best = best_base_model(df)
+    if best is not None:
+        winner, metric_col, value = best
+        logger.info("Best base model: %s (%s@%.2f = %.4f)", winner, metric_col, metric_threshold, value)
+
+    plot_model_loss_curves(curves, output_root)
     return df

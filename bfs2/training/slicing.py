@@ -11,6 +11,7 @@ and ``test/`` staging directories that ``cellpose.io.load_train_test_data`` can 
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -178,41 +179,93 @@ def write_training_slices(
         Number of slice pairs written.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    rng = np.random.default_rng(seed)
-    skip_rules = skip_rules or []
-    boost_rules = boost_rules or []
     written = 0
-
-    for stem, image, mask, label_class_map in pairs_volumes:
-        # (image_2d, relabeled_mask, is_priority)
-        candidates: list[tuple[np.ndarray, np.ndarray, bool]] = []
-        for img2d, mask2d in iter_plane_slices(image, mask, planes=planes, anisotropy=anisotropy):
-            img2d, mask2d = _random_crop(img2d, mask2d, crop_size, rng)
-            relabeled = cc_label(mask2d)
-            n_objects = int(relabeled.max())
-            if n_objects < min_objects_per_slice:
-                continue
-            if max_objects_per_slice and n_objects > max_objects_per_slice:
-                continue
-
-            priority = False
-            if label_class_map and (skip_rules or boost_rules):
-                orig_labels = np.unique(mask2d)
-                orig_labels = orig_labels[orig_labels != 0]
-                counts = count_classes(orig_labels.tolist(), label_class_map)
-                if matches_any(counts, skip_rules):
-                    continue
-                priority = matches_any(counts, boost_rules)
-
-            candidates.append((img2d, relabeled.astype(np.uint16), priority))
-
-        candidates = _subsample(candidates, nimg_per_volume, rng)
-
-        for i, (img2d, mask2d, _priority) in enumerate(candidates):
-            name = f"{stem}_{i:04d}"
-            tifffile.imwrite(str(out_dir / f"{name}.tif"), img2d)
-            tifffile.imwrite(str(out_dir / f"{name}{mask_filter}"), mask2d)
-            written += 1
+    for vol_i, vol_tuple in enumerate(pairs_volumes, start=1):
+        logger.info("Writing test slices from source volume %d: %s", vol_i, vol_tuple[0])
+        written += write_volume_test_slices(
+            vol_tuple,
+            out_dir,
+            planes=planes,
+            anisotropy=anisotropy,
+            crop_size=crop_size,
+            nimg_per_volume=nimg_per_volume,
+            min_objects_per_slice=min_objects_per_slice,
+            max_objects_per_slice=max_objects_per_slice,
+            skip_rules=skip_rules,
+            boost_rules=boost_rules,
+            mask_filter=mask_filter,
+            seed=seed,
+        )
 
     logger.info("Wrote %d training slice(s) to %s", written, out_dir)
+    return written
+
+
+def _stable_volume_seed(stem: str, seed: int) -> int:
+    """Process-stable 32-bit RNG seed for one volume's crops/subsample.
+
+    A per-volume seed (rather than a single RNG advanced across volumes) makes the
+    written test slices independent of volume processing order, so the result is
+    identical whether volumes are staged sequentially or in parallel.
+    """
+    digest = hashlib.blake2s(f"{stem}|{seed}".encode(), digest_size=8).digest()
+    return int.from_bytes(digest, "little") & 0xFFFFFFFF
+
+
+def write_volume_test_slices(
+    vol_tuple: tuple[str, np.ndarray, np.ndarray, dict[int, str] | None],
+    out_dir: Path,
+    *,
+    planes: tuple[str, ...] = _PLANES,
+    anisotropy: float = 1.0,
+    crop_size: int = 0,
+    nimg_per_volume: int = 0,
+    min_objects_per_slice: int = 2,
+    max_objects_per_slice: int = 0,
+    skip_rules: list[ClassRule] | None = None,
+    boost_rules: list[ClassRule] | None = None,
+    mask_filter: str = "_masks.tif",
+    seed: int = 0,
+) -> int:
+    """Write 2D test slices for a single volume (parallel-safe: unique filenames + seed).
+
+    Uses a deterministic per-volume RNG (:func:`_stable_volume_seed`) so crops and the
+    ``nimg_per_volume`` subsample are reproducible regardless of execution order.
+    ``out_dir`` must already exist. Returns the count written.
+    """
+    stem, image, mask, label_class_map = vol_tuple
+    skip_rules = skip_rules or []
+    boost_rules = boost_rules or []
+    rng = np.random.default_rng(_stable_volume_seed(stem, seed))
+
+    # (image_2d, relabeled_mask, is_priority)
+    candidates: list[tuple[np.ndarray, np.ndarray, bool]] = []
+    for img2d, mask2d in iter_plane_slices(image, mask, planes=planes, anisotropy=anisotropy):
+        img2d, mask2d = _random_crop(img2d, mask2d, crop_size, rng)
+        relabeled = cc_label(mask2d)
+        n_objects = int(relabeled.max())
+        if n_objects < min_objects_per_slice:
+            continue
+        if max_objects_per_slice and n_objects > max_objects_per_slice:
+            continue
+
+        priority = False
+        if label_class_map and (skip_rules or boost_rules):
+            orig_labels = np.unique(mask2d)
+            orig_labels = orig_labels[orig_labels != 0]
+            counts = count_classes(orig_labels.tolist(), label_class_map)
+            if matches_any(counts, skip_rules):
+                continue
+            priority = matches_any(counts, boost_rules)
+
+        candidates.append((img2d, relabeled.astype(np.uint16), priority))
+
+    candidates = _subsample(candidates, nimg_per_volume, rng)
+
+    written = 0
+    for i, (img2d, mask2d, _priority) in enumerate(candidates):
+        name = f"{stem}_{i:04d}"
+        tifffile.imwrite(str(out_dir / f"{name}.tif"), img2d)
+        tifffile.imwrite(str(out_dir / f"{name}{mask_filter}"), mask2d)
+        written += 1
     return written

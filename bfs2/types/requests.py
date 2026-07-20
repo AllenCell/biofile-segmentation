@@ -415,10 +415,28 @@ class TrainingRequest(BaseRequest):
     compartment, nuclei and cell channels are composited into a 2-channel input.
     """
 
-    # Source data — one or more directories holding paired image/mask TIFFs.
+    # Source data — one or more directories holding the IMAGE stacks.
     dataset_dirs: list[Path] = field(default_factory=list)
+    # Optional separate directory tree holding the ground-truth masks (BFS layout:
+    # images under preprocessed/<variant>/<scene>/, masks under
+    # segmented/<variant>_3d_flows/<scene>/). When set, masks are discovered here and
+    # each image is found in a dataset_dir at the same relative subpath + stem — so the
+    # same GT masks pair against raw vs preprocessed images by only changing dataset_dirs.
+    # None = images and masks are co-located in dataset_dirs.
+    masks_dir: Path | None = None
+    # Optional intrinsic-CNR reference image tree (e.g. the RAW acquisition). When set, the
+    # volumetric eval also records, per object, the CNR measured on the matching reference
+    # image (column ``intrinsic_cnr``) in addition to the CNR of the evaluated image (``cnr``).
+    # This makes accuracy-vs-CNR comparable across conditions (raw vs preprocessed) because the
+    # same nucleus then has the same CNR in every condition. None = intrinsic_cnr equals cnr.
+    reference_image_dir: Path | None = None
     compartment: Literal["nuclei", "cell"] = "nuclei"
     recursive: bool = True  # search dataset_dirs recursively for pairs
+    # Restrict discovery to one channel's files (matched by the ``_C<n>_`` filename
+    # token) so a multi-channel export isn't pooled into one compartment. ``None`` =
+    # auto-detect from each dataset dir's project (nuclei_channel_index /
+    # cyto_channel_index); no project ⇒ no filter (original behavior).
+    channel: int | None = None
 
     # Pairing conventions (stem + suffix). A mask ``<stem><mask_suffix>`` pairs with
     # an image ``<stem><image_suffix>`` (nuclei compartment) or with both
@@ -449,6 +467,13 @@ class TrainingRequest(BaseRequest):
     boost_class_rules: list[str] = field(default_factory=list)  # sample matching slices first
     classification_csv: str = ""  # explicit predictions CSV (else auto-discovered)
     class_min_confidence: float = 0.0  # ignore predictions below this confidence
+    # Volumetric-eval only: drop GT objects of these phenotype classes (e.g. ["apoptotic"])
+    # from the per-object accuracy / IoU / CNR metrics, using classification_csv. Object-level
+    # (vs the slice-level skip_class_rules used during training staging). Empty = keep all.
+    eval_skip_classes: list[str] = field(default_factory=list)
+    # Drop accuracy/IoU-vs-covariate bins with fewer than this many objects (suppresses a
+    # noisy sparse tail, e.g. the few brightest nuclei). 0 = keep all bins.
+    eval_min_bin_n: int = 0
     # Global slice sampling across all FOVs (cuts training time; single source of truth
     # recorded to training_set.csv). total_slices<=0 keeps all slices that pass filters.
     total_slices: int = 0  # global training-slice budget across all volumes
@@ -463,21 +488,86 @@ class TrainingRequest(BaseRequest):
     n_epochs: int = 100
     learning_rate: float = 1e-5
     weight_decay: float = 0.1
-    batch_size: int = 1
+    # Patches-per-forward during training. cpsam tiles are fixed at 256x256, but this
+    # batch dimension is tunable and is the main lever for GPU utilization (batch_size=1
+    # leaves a 48 GB GPU mostly idle). Lower it on small-VRAM machines if OOM.
+    batch_size: int = 8
 
     # Evaluation
-    eval_iou_thresholds: tuple[float, ...] = (0.5, 0.75, 0.9)
+    # AP is computed at every threshold in one pass, so a fine sweep is ~free and gives
+    # the Cellpose-paper-style AP-vs-IoU curve (0.5..0.95 step 0.05). Override via CLI.
+    eval_iou_thresholds: tuple[float, ...] = (0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95)
     # "slice" = 2D AP on held-out slices (fast); "volume" = 3D AP via do_3D on
     # held-out whole volumes (real-world); "both" = report each.
     eval_mode: Literal["slice", "volume", "both"] = "slice"
+    # Save the predicted 3D instance masks from volumetric eval, named with mask_suffix
+    # (BFS pattern) so BFS's napari viewer pairs them with the source images, under
+    # <out>/eval_masks/. The intensity image is NOT re-saved (only read for CNR).
+    # Requires eval_mode "volume" or "both".
+    save_eval_masks: bool = False
+    # Also write per-object IoU-encoded masks under <out>/iou_masks/ (each GT nucleus'
+    # voxels hold its detection IoU) so per-object accuracy can be inspected in napari.
+    save_iou_masks: bool = False
+    # Also write per-object CNR-encoded masks under <out>/cnr_masks/ (each GT nucleus'
+    # voxels hold its CNR) to evaluate accuracy vs contrast per object in napari.
+    save_cnr_masks: bool = False
+    # Physical z voxel size (um/slice) so accuracy-vs-depth is plotted in microns, letting
+    # volumes acquired at different z sampling be compared on one axis. 0 = auto-detect
+    # from the project's processing_parameters.csv (voxel_z_um); falls back to slices.
+    # Named to match the canonical voxel_z_um key used across config/voxel_sampling.
+    voxel_z_um: float = 0.0
+    # Tiles-per-forward for model.eval during evaluation (cpsam tiles are 256x256).
+    eval_batch_size: int = 256
+    # Run slice-eval mask dynamics at the rescaled (smaller) resolution. False is much
+    # faster (the dominant slice-eval cost); True restores exact boundary accuracy.
+    eval_resample: bool = False
+    # Cap held-out slices used for the 2D slice AP (0 = all). 4178 slices ~= 13 min;
+    # subsampling deterministically (by seed) keeps eval tractable.
+    eval_max_slices: int = 2000
+    # Cap held-out volumes run through 3D (do_3D) eval in volume/both mode (0 = all).
+    # do_3D per stack is slow, so a small N keeps volume eval feasible for many stacks.
+    eval_max_volumes: int = 2
 
     # Compute
     use_gpu: bool = True
+    # GPU used for the TRAINING step (canonical gpu_device, shared with other requests).
     gpu_device: int = 0
+    # GPUs to fan out the EVAL step across (subprocess per device); empty = [gpu_device].
+    # Named eval_gpu_devices (vs gpu_device) so it is clear which step each targets.
+    eval_gpu_devices: list[int] = field(default_factory=list)
     seed: int = 0
+    # Per-source-volume staging concurrency (load + slice). 0 = auto (min(4, cpu)).
+    num_workers: int = 0
+    # Reuse already-staged train/test slices in output_dir instead of re-slicing.
+    reuse_staged: bool = False
 
     def __post_init__(self):
         super().__post_init__()
+        if self.channel is not None and self.channel < 0:
+            raise ValueError(f"channel must be >= 0 or None, got {self.channel!r}")
+        if self.num_workers < 0:
+            raise ValueError(f"num_workers must be >= 0, got {self.num_workers!r}")
+        if self.batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {self.batch_size!r}")
+        for name in ("eval_batch_size", "eval_max_slices", "eval_max_volumes"):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must be >= 0, got {getattr(self, name)!r}")
+        # Coerce eval_gpu_devices entries to non-negative ints, dropping invalid/duplicate ids.
+        coerced: list[int] = []
+        seen: set[int] = set()
+        for d in self.eval_gpu_devices or []:
+            try:
+                idev = int(d)
+            except (TypeError, ValueError):
+                continue
+            if idev >= 0 and idev not in seen:
+                seen.add(idev)
+                coerced.append(idev)
+        self.eval_gpu_devices = coerced
+        if self.masks_dir is not None and not isinstance(self.masks_dir, Path):
+            self.masks_dir = Path(self.masks_dir)
+        if self.reference_image_dir is not None and not isinstance(self.reference_image_dir, Path):
+            self.reference_image_dir = Path(self.reference_image_dir)
         validated: list[Path] = []
         for d in self.dataset_dirs:
             if not isinstance(d, (str, Path)):

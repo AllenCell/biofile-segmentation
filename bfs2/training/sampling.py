@@ -92,6 +92,64 @@ def parse_class_fraction_rules(specs: Iterable[str]) -> list[tuple[ClassRule, fl
     return [parse_class_fraction_rule(s) for s in specs if s and s.strip()]
 
 
+def candidates_for_volume(
+    vol_tuple: VolumeTuple,
+    *,
+    planes: tuple[str, ...] = _PLANES,
+    anisotropy: float = 1.0,
+    min_objects_per_slice: int = 2,
+    max_objects_per_slice: int = 0,
+    skip_rules: list[ClassRule] | None = None,
+    boost_rules: list[ClassRule] | None = None,
+) -> list[SliceMeta]:
+    """Enumerate candidate slices for a single source volume.
+
+    Pure per-volume work (no cross-volume state) so it can be run concurrently across
+    volumes. Applies the object-count range filter and class **skip** rules; tags
+    slices satisfying a **boost** rule as priority. Holds no pixel arrays in its result.
+    """
+    skip_rules = skip_rules or []
+    boost_rules = boost_rules or []
+    name, image, mask, label_class_map = vol_tuple
+    out: list[SliceMeta] = []
+    z_dim = int(mask.shape[0])
+    for plane in planes:
+        for idx, (_img2d, mask2d) in enumerate(iter_plane_slices(image, mask, planes=(plane,), anisotropy=anisotropy)):
+            relabeled = cc_label(mask2d)
+            n_objects = int(relabeled.max())
+            if n_objects < min_objects_per_slice:
+                continue
+            if max_objects_per_slice and n_objects > max_objects_per_slice:
+                continue
+
+            counts: dict[str, int] = {}
+            priority = False
+            if label_class_map:
+                orig = np.unique(mask2d)
+                orig = orig[orig != 0]
+                cc = count_classes(orig.tolist(), label_class_map)
+                if matches_any(cc, skip_rules):
+                    continue
+                counts = dict(cc)
+                priority = matches_any(cc, boost_rules)
+
+            h, w = mask2d.shape[:2]
+            out.append(
+                SliceMeta(
+                    volume=name,
+                    plane=plane,
+                    slice_index=idx,
+                    n_objects=n_objects,
+                    height=int(h),
+                    width=int(w),
+                    z_dim=z_dim,
+                    priority=priority,
+                    class_counts=counts,
+                )
+            )
+    return out
+
+
 def enumerate_candidates(
     volumes: Iterable[VolumeTuple],
     *,
@@ -102,54 +160,25 @@ def enumerate_candidates(
     skip_rules: list[ClassRule] | None = None,
     boost_rules: list[ClassRule] | None = None,
 ) -> list[SliceMeta]:
-    """Enumerate candidate slices and their metadata across all volumes.
+    """Enumerate candidate slices and their metadata across all volumes (sequential).
 
-    Applies the object-count range filter and class **skip** rules; tags slices that
-    satisfy a **boost** rule as priority. Holds no pixel arrays.
+    Thin wrapper over :func:`candidates_for_volume`; the parallel staging path in
+    ``trainer.prepare_staging`` calls the per-volume helper directly across a thread pool.
     """
-    skip_rules = skip_rules or []
-    boost_rules = boost_rules or []
     out: list[SliceMeta] = []
-
-    for name, image, mask, label_class_map in volumes:
-        z_dim = int(mask.shape[0])
-        for plane in planes:
-            for idx, (_img2d, mask2d) in enumerate(
-                iter_plane_slices(image, mask, planes=(plane,), anisotropy=anisotropy)
-            ):
-                relabeled = cc_label(mask2d)
-                n_objects = int(relabeled.max())
-                if n_objects < min_objects_per_slice:
-                    continue
-                if max_objects_per_slice and n_objects > max_objects_per_slice:
-                    continue
-
-                counts: dict[str, int] = {}
-                priority = False
-                if label_class_map:
-                    orig = np.unique(mask2d)
-                    orig = orig[orig != 0]
-                    cc = count_classes(orig.tolist(), label_class_map)
-                    if matches_any(cc, skip_rules):
-                        continue
-                    counts = dict(cc)
-                    priority = matches_any(cc, boost_rules)
-
-                h, w = mask2d.shape[:2]
-                out.append(
-                    SliceMeta(
-                        volume=name,
-                        plane=plane,
-                        slice_index=idx,
-                        n_objects=n_objects,
-                        height=int(h),
-                        width=int(w),
-                        z_dim=z_dim,
-                        priority=priority,
-                        class_counts=counts,
-                    )
-                )
-
+    for vol_i, vol_tuple in enumerate(volumes, start=1):
+        logger.info("Scanning slices in source volume %d: %s", vol_i, vol_tuple[0])
+        out.extend(
+            candidates_for_volume(
+                vol_tuple,
+                planes=planes,
+                anisotropy=anisotropy,
+                min_objects_per_slice=min_objects_per_slice,
+                max_objects_per_slice=max_objects_per_slice,
+                skip_rules=skip_rules,
+                boost_rules=boost_rules,
+            )
+        )
     return out
 
 
@@ -272,6 +301,47 @@ def select_slices(
     return [candidates[i] for i in selected_idx]
 
 
+def build_wanted_index(selected: list[SliceMeta]) -> dict[tuple[str, str], set[int]]:
+    """Index selected slices by ``(volume, plane)`` for a single pass over each volume."""
+    wanted: dict[tuple[str, str], set[int]] = {}
+    for meta in selected:
+        wanted.setdefault((meta.volume, meta.plane), set()).add(meta.slice_index)
+    return wanted
+
+
+def materialize_volume_slices(
+    vol_tuple: VolumeTuple,
+    wanted: dict[tuple[str, str], set[int]],
+    out_dir: Path,
+    *,
+    anisotropy: float = 1.0,
+    crop_size: int = 0,
+    mask_filter: str = "_masks.tif",
+    seed: int = 0,
+) -> int:
+    """Write the selected slices for a single volume (parallel-safe: unique filenames).
+
+    Crops are seeded deterministically per ``(volume, plane, slice_index)`` so the
+    written slice is reproducible regardless of execution order. Returns the count written.
+    """
+    name, image, mask, _label_class_map = vol_tuple
+    planes_for_vol = {plane for (vol, plane) in wanted if vol == name}
+    written = 0
+    for plane in planes_for_vol:
+        indices = wanted[(name, plane)]
+        for idx, (img2d, mask2d) in enumerate(iter_plane_slices(image, mask, planes=(plane,), anisotropy=anisotropy)):
+            if idx not in indices:
+                continue
+            crop_rng = np.random.default_rng(_stable_slice_seed(name, plane, idx, seed))
+            img2d, mask2d = _random_crop(img2d, mask2d, crop_size, crop_rng)
+            relabeled = cc_label(mask2d).astype(np.uint16)
+            base = f"{name}_{plane}_{idx:04d}"
+            tifffile.imwrite(str(out_dir / f"{base}.tif"), img2d)
+            tifffile.imwrite(str(out_dir / f"{base}{mask_filter}"), relabeled)
+            written += 1
+    return written
+
+
 def materialize_slices(
     volumes: Iterable[VolumeTuple],
     selected: list[SliceMeta],
@@ -282,34 +352,26 @@ def materialize_slices(
     mask_filter: str = "_masks.tif",
     seed: int = 0,
 ) -> int:
-    """Re-extract and write the selected slices to ``out_dir``.
+    """Re-extract and write the selected slices to ``out_dir`` (sequential).
 
-    Crops are seeded deterministically per ``(volume, plane, slice_index)`` so the
-    written slice is reproducible. Returns the number of slice pairs written.
+    Thin wrapper over :func:`materialize_volume_slices`; the parallel staging path in
+    ``trainer.prepare_staging`` calls the per-volume helper directly across a thread pool.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Index selections by volume and plane for a single pass over each volume.
-    wanted: dict[tuple[str, str], set[int]] = {}
-    for meta in selected:
-        wanted.setdefault((meta.volume, meta.plane), set()).add(meta.slice_index)
+    wanted = build_wanted_index(selected)
 
     written = 0
-    for name, image, mask, _label_class_map in volumes:
-        planes_for_vol = {plane for (vol, plane) in wanted if vol == name}
-        for plane in planes_for_vol:
-            indices = wanted[(name, plane)]
-            for idx, (img2d, mask2d) in enumerate(
-                iter_plane_slices(image, mask, planes=(plane,), anisotropy=anisotropy)
-            ):
-                if idx not in indices:
-                    continue
-                crop_rng = np.random.default_rng(_stable_slice_seed(name, plane, idx, seed))
-                img2d, mask2d = _random_crop(img2d, mask2d, crop_size, crop_rng)
-                relabeled = cc_label(mask2d).astype(np.uint16)
-                base = f"{name}_{plane}_{idx:04d}"
-                tifffile.imwrite(str(out_dir / f"{base}.tif"), img2d)
-                tifffile.imwrite(str(out_dir / f"{base}{mask_filter}"), relabeled)
-                written += 1
+    for vol_i, vol_tuple in enumerate(volumes, start=1):
+        logger.info("Writing selected slices from source volume %d: %s", vol_i, vol_tuple[0])
+        written += materialize_volume_slices(
+            vol_tuple,
+            wanted,
+            out_dir,
+            anisotropy=anisotropy,
+            crop_size=crop_size,
+            mask_filter=mask_filter,
+            seed=seed,
+        )
 
     logger.info("Materialized %d selected slice(s) to %s", written, out_dir)
     return written

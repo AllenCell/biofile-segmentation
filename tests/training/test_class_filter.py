@@ -9,10 +9,12 @@ import pytest
 
 from bfs2.training.class_filter import (
     ClassRule,
+    apply_object_classes,
     count_classes,
     discover_predictions_csv,
     extract_timepoint,
     load_label_class_map,
+    load_object_class_lut,
     matches_any,
     parse_class_rule,
     parse_class_rules,
@@ -165,3 +167,43 @@ def test_load_label_class_map_single_timepoint_mismatch_returns_empty(tmp_path):
 
     assert load_label_class_map(csv, timepoint=3) == {}  # no T3 rows -> empty
     assert load_label_class_map(csv, timepoint=5) == {1: "apoptosis", 2: "apoptosis", 3: "apoptosis"}
+
+
+@pytest.mark.unit
+def test_load_object_class_lut_keys_by_scene_number(tmp_path):
+    """Test that the object-class LUT is keyed by (scene_num, object_id) with lowercased class."""
+    csv = tmp_path / "predictions.csv"
+    pd.DataFrame(
+        {
+            "scene_id": ["3500_x_S0", "3500_x_S0", "3500_x_S10"],
+            "object_id": [1, 2, 1],
+            "predicted_class": ["Apoptotic", "interphase", "mitotic"],
+            "confidence": [0.9, 0.99, 0.4],
+        }
+    ).to_csv(csv, index=False)
+    lut = load_object_class_lut(csv)
+    assert lut[("S0", 1)] == "apoptotic"
+    assert lut[("S0", 2)] == "interphase"
+    assert lut[("S10", 1)] == "mitotic"
+
+
+@pytest.mark.unit
+def test_load_object_class_lut_min_confidence_drops_low(tmp_path):
+    """Test that rows below min_confidence are excluded."""
+    csv = tmp_path / "predictions.csv"
+    pd.DataFrame(
+        {"scene_id": ["x_S0", "x_S0"], "object_id": [1, 2], "predicted_class": ["a", "b"], "confidence": [0.9, 0.3]}
+    ).to_csv(csv, index=False)
+    lut = load_object_class_lut(csv, min_confidence=0.5)
+    assert ("S0", 1) in lut and ("S0", 2) not in lut
+
+
+@pytest.mark.unit
+def test_apply_object_classes_tags_and_skips():
+    """Test that gt_class is tagged and skip_classes rows are dropped (by scene+label)."""
+    df = pd.DataFrame({"volume": ["BR_x_S0_C1_T0001"] * 3, "gt_label": [1, 2, 3], "best_iou": [0.8, 0.7, 0.9]})
+    lut = {("S0", 1): "apoptotic", ("S0", 2): "interphase"}  # label 3 unknown
+    tagged = apply_object_classes(df, lut)
+    assert list(tagged["gt_class"]) == ["apoptotic", "interphase", ""]
+    kept = apply_object_classes(df, lut, skip_classes={"apoptotic"})
+    assert list(kept["gt_label"]) == [2, 3]  # apoptotic object 1 dropped

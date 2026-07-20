@@ -26,6 +26,13 @@ import streamlit as st
 
 from bfs2.classification.model_paths import resolve_classification_model as _resolve_classification_model
 
+# Canonical home is the headless training layer so CLI/sweep can list the built-in
+# models without importing Streamlit; re-exported here for existing UI callers.
+from bfs2.training.trainer import (  # noqa: F401  (_BUILTIN_MODEL_NAMES_FALLBACK is re-exported)
+    _BUILTIN_MODEL_NAMES_FALLBACK,
+    builtin_cellpose_model_names,
+)
+
 logger = logging.getLogger(__name__)
 
 Role = Literal["nuclei", "cell"]
@@ -34,26 +41,6 @@ BUILTIN_DEFAULTS: dict[Role, str] = {
     "nuclei": "cpsam",
     "cell": "cpsam",
 }
-
-#: Fallback for :func:`builtin_cellpose_model_names` when cellpose isn't
-#: importable (CI ships no cellpose). Mirrors ``cellpose.models.MODEL_NAMES``
-#: for the pinned 4.2.1.1 release.
-_BUILTIN_MODEL_NAMES_FALLBACK: tuple[str, ...] = ("cpsam_v2", "cpdino", "cpdino-vitb", "cpsam")
-
-
-def builtin_cellpose_model_names() -> list[str]:
-    """Return cellpose's built-in ``MODEL_NAMES``, with a pinned fallback.
-
-    Imports lazily from ``cellpose.models`` so this module stays importable in
-    environments without cellpose (CI). Any import/attribute failure falls back
-    to the names shipped with the pinned cellpose release.
-    """
-    try:
-        from cellpose.models import MODEL_NAMES  # pragma: no cover - cellpose absent in CI
-
-        return list(MODEL_NAMES)  # pragma: no cover - cellpose absent in CI
-    except Exception:
-        return list(_BUILTIN_MODEL_NAMES_FALLBACK)
 
 
 def add_builtin_model_options(

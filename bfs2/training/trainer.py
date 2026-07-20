@@ -10,8 +10,14 @@ into BFS segmentation via the custom-model path (``model_nuc``/``model_cyto``).
 
 from __future__ import annotations
 
+import os
+import random
+import shutil
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -23,16 +29,162 @@ from bfs2.training.class_filter import (
 )
 from bfs2.training.dataset import SourcePair, collect_pairs, load_pair_volumes
 from bfs2.training.sampling import (
-    enumerate_candidates,
-    materialize_slices,
+    build_wanted_index,
+    candidates_for_volume,
+    materialize_volume_slices,
     parse_class_fraction_rules,
     select_slices,
     write_training_set_csv,
 )
-from bfs2.training.slicing import write_training_slices
+from bfs2.training.slicing import write_volume_test_slices
 from bfs2.utils.logging_setup import get_logger
 
 logger = get_logger(__name__)
+
+
+def warmup_cublas_before_cupy(device: int | None, use_gpu: bool = True) -> None:  # pragma: no cover - GPU only
+    """Initialize PyTorch's cuBLAS handles (plain + batched) before CuPy is imported.
+
+    On Windows + Blackwell (sm_120) GPUs, importing CuPy (``cupy-cuda13x``) loads a
+    cuBLAS runtime that conflicts with PyTorch's. Once CuPy is imported, PyTorch's
+    *batched* ``cublasSgemm`` — the path Cellpose 4.2.x's torchvision data
+    augmentation uses (``random_rotate_and_resize`` -> ``_gen_affine_grid`` ->
+    ``Tensor.bmm``) — fails with ``CUBLAS_STATUS_NOT_INITIALIZED`` after the large
+    cpsam model is loaded, even with tens of GB of free VRAM. Forcing PyTorch to
+    create its cuBLAS handles for BOTH the plain (``matmul``) and batched (``bmm``)
+    paths *before* any CuPy import makes PyTorch's runtime win the DLL race, after
+    which CuPy can be imported harmlessly.
+
+    This is harmless on Linux (where the conflict does not occur) and must be called
+    **before the first CuPy import in the process**. For ``bfs train`` that is the very
+    top of :func:`bfs2.cli.main` (the parity console transitively imports the
+    preprocessing pipeline, which imports CuPy), so the CLI warms every visible GPU
+    there. :func:`bfs2.api.run_training` also calls it as a secondary guard for API/UI
+    callers. Best-effort and silent on failure so a genuinely unusable GPU still
+    surfaces its real error later.
+    """
+    if not use_gpu:
+        return
+    try:
+        import torch
+
+        if not torch.cuda.is_available():
+            return
+        dev = 0 if device is None else int(device)
+        with torch.cuda.device(dev):
+            a = torch.empty((8, 8), device=f"cuda:{dev}", dtype=torch.float32)
+            torch.matmul(a, a)  # plain cublasSgemm handle
+            bg = torch.empty((1, 256 * 256, 3), device=f"cuda:{dev}", dtype=torch.float32)
+            th = torch.empty((1, 3, 2), device=f"cuda:{dev}", dtype=torch.float32)
+            bg.bmm(th)  # batched cublasSgemm handle (the torchvision-augmentation path)
+            torch.cuda.synchronize(dev)
+        logger.info("Initialized PyTorch cuBLAS (matmul+bmm) on cuda:%d before CuPy import.", dev)
+    except Exception as e:
+        logger.debug("PyTorch cuBLAS pre-warm skipped: %s", e)
+
+
+def _resolve_num_workers(num_workers: int, n_items: int) -> int:
+    """Resolve a bounded staging worker count (``0`` = auto = ``min(4, cpu)``).
+
+    Capped at the number of volumes so we never spawn idle workers, and bounded low by
+    default to limit how many large volumes are held in RAM at once on lattice data.
+    """
+    n_items = max(1, n_items)
+    if num_workers and num_workers > 0:
+        return min(num_workers, n_items)
+    return min(min(4, os.cpu_count() or 1), n_items)
+
+
+def _count_staged_images(staged_dir: Path, mask_filter: str = "_masks.tif") -> int:
+    """Count staged image slices (``*.tif`` that are not the ``mask_filter`` masks)."""
+    if not staged_dir.is_dir():
+        return 0
+    return sum(1 for p in staged_dir.glob("*.tif") if not p.name.endswith(mask_filter))
+
+
+def _staging_map(fn: Callable[[Any], Any], items: list[Any], num_workers: int, desc: str) -> list[Any]:
+    """Run ``fn`` over ``items`` (≤ ``num_workers`` at a time), returning results in order.
+
+    Threads overlap TIFF I/O and GIL-releasing numpy/scipy work; results are reassembled
+    by input index so the output is identical to a sequential run regardless of worker
+    count. Progress is logged on each completion.
+    """
+    n = len(items)
+    if n == 0:
+        return []
+    if num_workers <= 1:
+        out: list[Any] = []
+        for i, item in enumerate(items, start=1):
+            logger.info("Staging (%s) volume %d/%d", desc, i, n)
+            out.append(fn(item))
+        return out
+    indexed: dict[int, Any] = {}
+    with ThreadPoolExecutor(max_workers=num_workers) as ex:
+        fut_to_idx = {ex.submit(fn, item): i for i, item in enumerate(items)}
+        done = 0
+        for fut in as_completed(fut_to_idx):
+            indexed[fut_to_idx[fut]] = fut.result()
+            done += 1
+            logger.info("Staging (%s) %d/%d volumes done", desc, done, n)
+    return [indexed[i] for i in range(n)]
+
+
+def cellpose_mask_filter(mask_filter: str) -> str:
+    """Convert a BFS mask suffix to the form Cellpose's loader expects.
+
+    BFS writes mask slices as ``<stem><mask_filter>`` where ``mask_filter`` carries
+    the extension (e.g. ``"_masks.tif"``). Cellpose's ``io.load_train_test_data`` /
+    ``train_seg`` instead append ``.tif`` to ``mask_filter`` themselves, so passing
+    ``"_masks.tif"`` makes Cellpose look for ``<stem>_masks.tif.tif`` and fail with
+    "labels not provided with correct --mask_filter". Strip a trailing ``.tif`` so the
+    written ``<stem>_masks.tif`` files are found.
+    """
+    if mask_filter.endswith(".tif"):
+        return mask_filter[: -len(".tif")]
+    if mask_filter.endswith(".tiff"):
+        return mask_filter[: -len(".tiff")]
+    return mask_filter
+
+
+#: Fallback for :func:`builtin_cellpose_model_names` when cellpose isn't importable
+#: (CI ships no cellpose). Mirrors ``cellpose.models.MODEL_NAMES`` for the pinned
+#: 4.2.1.1 release.
+_BUILTIN_MODEL_NAMES_FALLBACK: tuple[str, ...] = ("cpsam_v2", "cpdino", "cpdino-vitb", "cpsam")
+
+
+def builtin_cellpose_model_names() -> list[str]:
+    """Return cellpose's built-in ``MODEL_NAMES``, with a pinned fallback.
+
+    Imports lazily from ``cellpose.models`` so this stays importable in
+    environments without cellpose (CI). Any import/attribute failure falls back
+    to the names shipped with the pinned cellpose release.
+    """
+    try:
+        from cellpose.models import MODEL_NAMES  # pragma: no cover - cellpose absent in CI
+
+        return list(MODEL_NAMES)  # pragma: no cover - cellpose absent in CI
+    except Exception:
+        return list(_BUILTIN_MODEL_NAMES_FALLBACK)
+
+
+def resolve_base_model(base_model: str, model_names: Iterable[str]) -> str:
+    """Validate the fine-tune base model, returning it unchanged when valid.
+
+    Cellpose silently falls back to its default ``cpsam`` when ``pretrained_model`` is
+    an unrecognized name, so ``--base-model cpsam_v2`` can quietly train from ``cpsam``
+    instead. Fail loudly: accept an existing weights-file path or a name present in
+    cellpose's ``MODEL_NAMES``; otherwise raise listing the valid built-ins.
+    """
+    if os.path.exists(base_model):
+        return base_model
+    names = list(model_names)
+    if base_model in names:
+        return base_model
+    raise ValueError(
+        f"base_model {base_model!r} is not a Cellpose built-in and is not an existing "
+        f"weights file, so Cellpose would silently fall back to its default model. "
+        f"Use one of the built-ins {sorted(names)} or pass a path to a custom model."
+    )
 
 
 def _resolve_label_class_map(pair: SourcePair, request) -> dict[int, str] | None:
@@ -116,6 +268,8 @@ def prepare_staging(request, output_root: Path) -> StagingInfo:
         nuclei_suffix=request.nuclei_suffix,
         cell_suffix=request.cell_suffix,
         recursive=request.recursive,
+        channel=request.channel,
+        masks_dir=getattr(request, "masks_dir", None),
     )
     if not pairs:
         raise ValueError(
@@ -124,32 +278,77 @@ def prepare_staging(request, output_root: Path) -> StagingInfo:
         )
 
     train_pairs, test_pairs = _split_pairs(pairs, request.test_split, request.seed)
-
     train_dir = output_root / "train"
     test_dir = output_root / "test"
+
+    # Resume: reuse already-staged slices (skip the multi-minute load+slice) when asked
+    # and the staged train dir already holds slices. The pair split is recomputed (cheap,
+    # deterministic) so volumetric eval still has its source SourcePairs.
+    staged_train = _count_staged_images(train_dir)
+    staged_test = _count_staged_images(test_dir) if test_pairs else 0
+    can_reuse = staged_train > 0 and (not test_pairs or staged_test > 0)
+    if getattr(request, "reuse_staged", False) and can_reuse:
+        n_train_slices = staged_train
+        n_test_slices = staged_test
+        logger.info(
+            "Reusing %d existing staged train + %d test slice(s) in %s (skipping re-staging).",
+            n_train_slices,
+            n_test_slices,
+            output_root,
+        )
+        existing_csv = output_root / "training_set.csv"
+        return StagingInfo(
+            train_dir=train_dir,
+            test_dir=test_dir if test_pairs else train_dir,
+            n_source_volumes=len(pairs),
+            n_train_volumes=len(train_pairs),
+            n_test_volumes=len(test_pairs),
+            n_train_slices=n_train_slices,
+            n_test_slices=n_test_slices,
+            training_set_csv=existing_csv if existing_csv.exists() else None,
+            test_pairs=test_pairs,
+        )
+
+    nw_train = _resolve_num_workers(request.num_workers, len(train_pairs))
+    nw_test = _resolve_num_workers(request.num_workers, len(test_pairs))
+    logger.info(
+        "Staging %d train + %d test source volume(s) into 2D slices "
+        "(CPU-bound; %d worker(s)). Loading and slicing each volume can take a few minutes...",
+        len(train_pairs),
+        len(test_pairs),
+        max(nw_train, nw_test),
+    )
 
     skip_rules = parse_class_rules(request.skip_class_rules)
     boost_rules = parse_class_rules(request.boost_class_rules)
     class_fraction_rules = parse_class_fraction_rules(request.class_fraction_rules)
     use_classes = bool(skip_rules or boost_rules or class_fraction_rules)
 
-    def _volumes(src_pairs: list[SourcePair]):
-        for p in src_pairs:
-            image, mask = load_pair_volumes(p, request.compartment)
-            name = f"{p.dataset_dir.name}_{p.stem}" if p.dataset_dir else p.stem
-            label_class_map = _resolve_label_class_map(p, request) if use_classes else None
-            yield name, image, mask, label_class_map
+    def _prep(pair: SourcePair):
+        image, mask = load_pair_volumes(pair, request.compartment)
+        name = f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem
+        label_class_map = _resolve_label_class_map(pair, request) if use_classes else None
+        return name, image, mask, label_class_map
 
-    # Train set: global stratified sampling -> the training_set.csv record.
-    candidates = enumerate_candidates(
-        _volumes(train_pairs),
-        planes=tuple(request.planes),
-        anisotropy=request.anisotropy,
-        min_objects_per_slice=request.min_objects_per_slice,
-        max_objects_per_slice=request.max_objects_per_slice,
-        skip_rules=skip_rules,
-        boost_rules=boost_rules,
+    # Train set: global stratified sampling -> the training_set.csv record. Each source
+    # volume is scanned independently across a bounded thread pool; results are gathered
+    # in input order so selection stays deterministic.
+    candidate_lists = _staging_map(
+        lambda p: candidates_for_volume(
+            _prep(p),
+            planes=tuple(request.planes),
+            anisotropy=request.anisotropy,
+            min_objects_per_slice=request.min_objects_per_slice,
+            max_objects_per_slice=request.max_objects_per_slice,
+            skip_rules=skip_rules,
+            boost_rules=boost_rules,
+        ),
+        train_pairs,
+        nw_train,
+        "scan",
     )
+    candidates = [meta for sub in candidate_lists for meta in sub]
+
     selected = select_slices(
         candidates,
         total_slices=request.total_slices,
@@ -159,29 +358,52 @@ def prepare_staging(request, output_root: Path) -> StagingInfo:
         class_fraction_rules=class_fraction_rules,
         seed=request.seed,
     )
-    n_train_slices = materialize_slices(
-        _volumes(train_pairs),
-        selected,
-        train_dir,
-        anisotropy=request.anisotropy,
-        crop_size=request.crop_size,
-        seed=request.seed,
+
+    wanted = build_wanted_index(selected)
+    if train_dir.exists():
+        shutil.rmtree(train_dir)  # drop stale slices from a previous, differently-sampled run
+    train_dir.mkdir(parents=True, exist_ok=True)
+    n_train_slices = sum(
+        _staging_map(
+            lambda p: materialize_volume_slices(
+                _prep(p),
+                wanted,
+                train_dir,
+                anisotropy=request.anisotropy,
+                crop_size=request.crop_size,
+                seed=request.seed,
+            ),
+            train_pairs,
+            nw_train,
+            "write-train",
+        )
     )
     training_set_csv = write_training_set_csv(selected, output_root / "training_set.csv", split="train")
+
     n_test_slices = 0
     if test_pairs:
-        n_test_slices = write_training_slices(
-            _volumes(test_pairs),
-            test_dir,
-            planes=tuple(request.planes),
-            anisotropy=request.anisotropy,
-            crop_size=request.crop_size,
-            nimg_per_volume=request.nimg_per_volume,
-            min_objects_per_slice=request.min_objects_per_slice,
-            max_objects_per_slice=request.max_objects_per_slice,
-            skip_rules=skip_rules,
-            boost_rules=boost_rules,
-            seed=request.seed + 1,
+        if test_dir.exists():
+            shutil.rmtree(test_dir)  # drop stale test slices before a fresh stage
+        test_dir.mkdir(parents=True, exist_ok=True)
+        n_test_slices = sum(
+            _staging_map(
+                lambda p: write_volume_test_slices(
+                    _prep(p),
+                    test_dir,
+                    planes=tuple(request.planes),
+                    anisotropy=request.anisotropy,
+                    crop_size=request.crop_size,
+                    nimg_per_volume=request.nimg_per_volume,
+                    min_objects_per_slice=request.min_objects_per_slice,
+                    max_objects_per_slice=request.max_objects_per_slice,
+                    skip_rules=skip_rules,
+                    boost_rules=boost_rules,
+                    seed=request.seed + 1,
+                ),
+                test_pairs,
+                nw_test,
+                "write-test",
+            )
         )
 
     return StagingInfo(
@@ -206,9 +428,17 @@ def _plot_loss_curve(train_losses: list[float], test_losses: list[float], out_pa
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots(figsize=(6, 4))
-        ax.plot(range(1, len(train_losses) + 1), train_losses, label="train")
-        if test_losses:
-            ax.plot(range(1, len(test_losses) + 1), test_losses, label="test")
+        # marker="o" so a single-epoch run (n_epochs=1) shows a visible point, not a
+        # zero-length (invisible) line.
+        ax.plot(range(1, len(train_losses) + 1), train_losses, marker="o", label="train")
+        # Cellpose only computes test loss on eval epochs (0/5/10/...), leaving 0.0
+        # elsewhere; plot ONLY those real points so the curve doesn't sawtooth to zero.
+        test_pts = [(i + 1, v) for i, v in enumerate(test_losses or []) if v > 0]
+        if test_pts:
+            ax.plot([x for x, _ in test_pts], [y for _, y in test_pts], marker="o", label="test (eval epochs)")
+        if len(train_losses) == 1:
+            ax.set_xticks([1])
+            ax.annotate(f"{train_losses[0]:.4f}", (1, train_losses[0]), textcoords="offset points", xytext=(6, 0))
         ax.set_xlabel("epoch")
         ax.set_ylabel("loss")
         ax.set_title("Cellpose fine-tuning loss")
@@ -222,95 +452,372 @@ def _plot_loss_curve(train_losses: list[float], test_losses: list[float], out_pa
         return None
 
 
+def _eval_devices(request) -> list[int]:
+    """Resolve the device list used to fan out evaluation inference."""
+    if not getattr(request, "use_gpu", True):
+        return []
+    devices = [int(d) for d in (getattr(request, "eval_gpu_devices", None) or [])]
+    return devices or [int(request.gpu_device)]
+
+
+def _shard(seq: list, k: int) -> list[list]:
+    """Split ``seq`` into ``k`` contiguous, roughly equal shards (drops empties)."""
+    n = len(seq)
+    bounds = [round(i * n / k) for i in range(k + 1)]
+    return [seq[bounds[i] : bounds[i + 1]] for i in range(k) if bounds[i] < bounds[i + 1]]
+
+
+def _run_eval_workers(
+    base_spec: dict, shards: list[list], devices: list[int]
+) -> list[dict]:  # pragma: no cover - GPU/subprocess
+    """Run one ``eval_worker`` subprocess per device (true multi-GPU) and return their JSON results.
+
+    Each worker sees only its physical GPU (via ``CUDA_VISIBLE_DEVICES``) addressed as
+    cuda:0, so workers cannot contend for a device. The worker is CuPy-free and warms
+    cuBLAS first, so this is safe on Windows + Blackwell.
+    """
+    import json
+    import os
+    import subprocess
+    import sys
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="bfs_eval_"))
+    procs = []
+    for i, (shard, phys_dev) in enumerate(zip(shards, devices)):
+        out_path = tmp / f"out_{i}.json"
+        spec = {**base_spec, "device": 0, "pairs": shard, "out": str(out_path)}
+        spec_path = tmp / f"spec_{i}.json"
+        spec_path.write_text(json.dumps(spec))
+        env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(int(phys_dev))}
+        proc = subprocess.Popen([sys.executable, "-m", "bfs2.training.eval_worker", str(spec_path)], env=env)
+        procs.append((proc, out_path, phys_dev))
+
+    results = []
+    for proc, out_path, phys_dev in procs:
+        ret = proc.wait()
+        if ret != 0 or not out_path.exists():
+            raise RuntimeError(f"Eval worker on GPU {phys_dev} failed (exit {ret}).")
+        results.append(json.loads(out_path.read_text()))
+    return results
+
+
 def _average_precision(
-    model, test_data, test_labels, thresholds: tuple[float, ...]
+    model,
+    model_path,
+    test_data,
+    test_labels,
+    thresholds: tuple[float, ...],
+    eval_batch_size: int,
+    resample: bool,
+    devices: list[int],
+    slice_file_pairs: list | None = None,
 ) -> dict[str, float]:  # pragma: no cover - requires cellpose + GPU
-    """Run the model on held-out test slices and compute mean AP@IoU."""
+    """Compute mean slice AP@IoU. Fans out across GPUs (subprocess per device) when
+    >1 device is given and staged slice files are available; else runs in-process."""
     from cellpose import metrics
 
-    if not test_data:
-        return {}
-    preds = model.eval(test_data, channel_axis=None)[0]
-    ap = np.asarray(metrics.average_precision(test_labels, preds, threshold=list(thresholds))[0])
+    if len(devices) > 1 and slice_file_pairs:
+        base = {
+            "mode": "slice",
+            "model_path": str(model_path),
+            "thresholds": list(thresholds),
+            "eval_batch_size": eval_batch_size,
+            "resample": resample,
+        }
+        shards = _shard(slice_file_pairs, len(devices))
+        results = _run_eval_workers(base, shards, devices[: len(shards)])
+        rows = [r for res in results for r in res.get("ap", [])]
+        if not rows:
+            return {}
+        ap = np.asarray(rows)
+    else:
+        if not test_data:
+            return {}
+        preds = model.eval(test_data, channel_axis=None, batch_size=eval_batch_size, resample=resample)[0]
+        ap = np.asarray(metrics.average_precision(test_labels, preds, threshold=list(thresholds))[0])
     means = ap.mean(axis=0) if ap.ndim == 2 else ap
     return {str(t): float(m) for t, m in zip(thresholds, np.atleast_1d(means))}
+
+
+def _staged_slice_pairs(test_dir: Path, mask_filter: str) -> list[tuple[str, str]]:
+    """List staged (image, mask) slice file pairs in ``test_dir`` (cellpose mask suffix)."""
+    cp_filter = cellpose_mask_filter(mask_filter)
+    pairs = []
+    for img in sorted(test_dir.glob("*.tif")):
+        if img.name.endswith(cp_filter + ".tif"):
+            continue
+        mask = img.with_name(f"{img.stem}{cp_filter}.tif")
+        if mask.exists():
+            pairs.append((str(img), str(mask)))
+    return pairs
+
+
+def _discover_voxel_z_um(dataset_dirs) -> float:
+    """Read ``voxel_z_um`` (um/slice) from the project's ``processing_parameters.csv``.
+
+    Read-only metadata lookup used ONLY to label the accuracy-vs-depth axis in microns;
+    it never overwrites the CSV and is NOT used to derive the do_3D eval anisotropy (the
+    eval always uses the anisotropy passed to training — see :func:`_volumetric_eval`).
+    Walks up from each dataset dir to ``configs/processing_parameters.csv`` and returns
+    the first positive ``voxel_z_um`` (or alias); 0.0 if not found (best-effort).
+    """
+    import csv as _csv
+
+    keys = {"voxel_z_um", "voxel_size_z_um", "voxel_size_z", "pixel_size_z"}
+    checked: set = set()
+    for d in dataset_dirs or []:
+        base = Path(d)
+        for parent in (base, *base.parents):
+            cfg = parent / "configs" / "processing_parameters.csv"
+            if cfg in checked:
+                continue
+            checked.add(cfg)
+            if not cfg.exists():
+                continue
+            try:
+                with open(cfg, newline="") as fh:
+                    for row in _csv.reader(fh):
+                        if len(row) >= 2 and row[0].strip() in keys:
+                            try:
+                                val = float(row[1].strip())
+                            except ValueError:
+                                continue
+                            if val > 0:
+                                logger.info("Auto-detected voxel_z_um=%.4f um from %s (depth axis only).", val, cfg)
+                                return val
+            except Exception as e:  # pragma: no cover - best-effort metadata read
+                logger.debug("Could not read %s: %s", cfg, e)
+    return 0.0
 
 
 def finetune(
     request, staging: StagingInfo, output_root: Path
 ) -> TrainOutcome:  # pragma: no cover - requires cellpose + GPU
     """Run cellpose fine-tuning on staged slices and evaluate the test set."""
+    import contextlib
+
+    import torch
     from cellpose import io, models, train
+    from cellpose.models import MODEL_NAMES
 
-    model = models.CellposeModel(gpu=request.use_gpu, pretrained_model=request.base_model)
+    base_model = resolve_base_model(request.base_model, MODEL_NAMES)
+    device = request.gpu_device if request.use_gpu else None
 
-    train_out = io.load_train_test_data(str(staging.train_dir), mask_filter=staging.mask_filter)
-    train_data, train_labels = train_out[0], train_out[1]
+    # Bind the GPU with PyTorch ONLY (no CuPy). On Windows + Blackwell GPUs, importing
+    # CuPy into the training process makes PyTorch's batched cublasSgemm (Cellpose
+    # 4.2.x's torchvision augmentation bmm) fail with CUBLAS_STATUS_NOT_INITIALIZED
+    # after the cpsam model loads. ``bfs2.utils.gpu_scheduler`` imports CuPy at module
+    # load, so we deliberately do NOT use bind_gpu_device/make_torch_device here and
+    # keep the whole fine-tuning process CuPy-free. (Harmless on Linux.)
+    use_cuda = bool(request.use_gpu) and device is not None and torch.cuda.is_available()
+    cp_device = torch.device(f"cuda:{int(device)}") if use_cuda else None
+    dev_ctx = torch.cuda.device(int(device)) if use_cuda else contextlib.nullcontext()
 
-    # Load the held-out split once: it feeds both the loss curve and AP evaluation.
-    test_data: list = []
-    test_labels: list = []
-    if staging.n_test_slices > 0:
-        test_out = io.load_train_test_data(str(staging.test_dir), mask_filter=staging.mask_filter)
-        test_data, test_labels = test_out[0], test_out[1]
+    with dev_ctx:
+        # Force cuBLAS handle creation (plain + batched) on the target device before the
+        # first Cellpose matmul. Handles are created lazily, so a headless CLI run would
+        # otherwise raise CUBLAS_STATUS_NOT_INITIALIZED at the first training matmul.
+        warmup_cublas_before_cupy(device, use_gpu=use_cuda)
+        model = models.CellposeModel(
+            gpu=request.use_gpu,
+            pretrained_model=base_model,
+            device=cp_device,
+        )
 
-    models_dir = output_root / "models"
-    models_dir.mkdir(parents=True, exist_ok=True)
+        cp_mask_filter = cellpose_mask_filter(staging.mask_filter)
+        train_out = io.load_train_test_data(str(staging.train_dir), mask_filter=cp_mask_filter)
+        train_data, train_labels = train_out[0], train_out[1]
 
-    model_path, train_losses, test_losses = train.train_seg(
-        model.net,
-        train_data=train_data,
-        train_labels=train_labels,
-        test_data=test_data or None,
-        test_labels=test_labels or None,
-        channel_axis=None,
-        batch_size=request.batch_size,
-        n_epochs=request.n_epochs,
-        learning_rate=request.learning_rate,
-        weight_decay=request.weight_decay,
-        nimg_per_epoch=max(2, len(train_data)),
-        save_path=str(models_dir),
-        model_name=request.model_name,
-    )
+        # Load the held-out split once: it feeds both the loss curve and AP evaluation.
+        # Cap it to eval_max_slices up front so train_seg doesn't recompute flows for the
+        # entire held-out set every run (the dominant per-run/per-model cost); the slice
+        # AP below reuses this same capped, seeded subset.
+        test_data: list = []
+        test_labels: list = []
+        if staging.n_test_slices > 0:
+            test_out = io.load_train_test_data(str(staging.test_dir), mask_filter=cp_mask_filter)
+            test_data, test_labels = test_out[0], test_out[1]
+            max_slices = getattr(request, "eval_max_slices", 0)
+            if max_slices and len(test_data) > max_slices:
+                sub = sorted(random.Random(request.seed).sample(range(len(test_data)), max_slices))
+                test_data = [test_data[i] for i in sub]
+                test_labels = [test_labels[i] for i in sub]
+                logger.info(
+                    "Held-out test set capped to %d of %d slices for loss + slice AP.", max_slices, len(test_out[0])
+                )
 
-    train_losses = [float(x) for x in np.atleast_1d(train_losses)]
-    test_losses = [float(x) for x in np.atleast_1d(test_losses)] if test_losses is not None else []
+        models_dir = output_root / "models"
+        models_dir.mkdir(parents=True, exist_ok=True)
 
-    loss_curve_path = _plot_loss_curve(train_losses, test_losses, output_root / "loss_curve.png")
+        # Reclaim GPU memory used by flow generation before the first training matmul.
+        try:
+            import torch
 
-    thresholds = tuple(request.eval_iou_thresholds)
-    eval_metrics: dict[str, dict[str, float]] = {}
-    eval_mode = getattr(request, "eval_mode", "slice")
-    if eval_mode in ("slice", "both"):
-        slice_ap = _average_precision(model, test_data, test_labels, thresholds)
-        if slice_ap:
-            eval_metrics["slice"] = slice_ap
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
-    volumetric_eval_csv: Path | None = None
-    volumetric_plots: list[Path] = []
-    if eval_mode in ("volume", "both") and staging.test_pairs:
-        vol_ap, volumetric_eval_csv, volumetric_plots = _volumetric_eval(model, request, staging, output_root)
-        if vol_ap:
-            eval_metrics["volume"] = vol_ap
+        try:
+            model_path, train_losses, test_losses = train.train_seg(
+                model.net,
+                train_data=train_data,
+                train_labels=train_labels,
+                test_data=test_data or None,
+                test_labels=test_labels or None,
+                channel_axis=None,
+                batch_size=request.batch_size,
+                n_epochs=request.n_epochs,
+                learning_rate=request.learning_rate,
+                weight_decay=request.weight_decay,
+                nimg_per_epoch=max(2, len(train_data)),
+                save_path=str(models_dir),
+                model_name=request.model_name,
+            )
+        except RuntimeError as e:
+            msg = str(e)
+            if "CUBLAS_STATUS_NOT_INITIALIZED" in msg:
+                raise RuntimeError(
+                    "Cellpose GPU training failed (" + msg.splitlines()[0] + "). This is the "
+                    "PyTorch/CuPy cuBLAS conflict seen on Windows + Blackwell GPUs: it should be "
+                    "prevented by the cuBLAS pre-warm in run_training(). If you still hit it, make "
+                    "sure PyTorch's cuBLAS is initialized before CuPy is imported in this process "
+                    "(warmup_cublas_before_cupy must run first), or run the training on Linux/WSL "
+                    "where the conflict does not occur. It is NOT out-of-memory."
+                ) from e
+            if "CUBLAS" in msg or "CUDA" in msg or "out of memory" in msg.lower():
+                raise RuntimeError(
+                    "Cellpose GPU training failed (" + msg.splitlines()[0] + "). Try: target a "
+                    "specific GPU with --gpu-device N (or set CUDA_VISIBLE_DEVICES), confirm no "
+                    "other process holds VRAM (nvidia-smi), shrink the eval set (--eval-mode slice "
+                    "and/or --nimg-per-volume) if VRAM is tight, and verify torch sees CUDA: "
+                    'python -c "import torch; print(torch.__version__, torch.version.cuda, torch.cuda.is_available())".'
+                ) from e
+            raise
 
-    return TrainOutcome(
-        model_path=Path(model_path),
-        train_losses=train_losses,
-        test_losses=test_losses,
-        loss_curve_path=loss_curve_path,
-        eval_metrics=eval_metrics,
-        volumetric_eval_csv=volumetric_eval_csv,
-        volumetric_plots=volumetric_plots,
-    )
+        train_losses = [float(x) for x in np.atleast_1d(train_losses)]
+        test_losses = [float(x) for x in np.atleast_1d(test_losses)] if test_losses is not None else []
+
+        loss_curve_path = _plot_loss_curve(train_losses, test_losses, output_root / "loss_curve.png")
+
+        thresholds = tuple(request.eval_iou_thresholds)
+        eval_devices = _eval_devices(request)
+        eval_metrics: dict[str, dict[str, float]] = {}
+        eval_mode = getattr(request, "eval_mode", "slice")
+        if eval_mode in ("slice", "both"):
+            # Deterministically cap the slice-eval set (do NOT touch the lists fed to
+            # train_seg) so AP stays tractable on huge held-out splits.
+            max_slices = getattr(request, "eval_max_slices", 0)
+            eval_data, eval_labels = test_data, test_labels
+            if max_slices and len(test_data) > max_slices:
+                idx = sorted(random.Random(request.seed).sample(range(len(test_data)), max_slices))
+                eval_data = [test_data[i] for i in idx]
+                eval_labels = [test_labels[i] for i in idx]
+                logger.info("Slice eval subsampled to %d of %d held-out slices.", max_slices, len(test_data))
+            # For multi-GPU, eval from staged files via per-device subprocesses (the
+            # in-process list path is single-GPU, GIL-bound).
+            slice_file_pairs = None
+            if len(eval_devices) > 1:
+                slice_file_pairs = _staged_slice_pairs(staging.test_dir, staging.mask_filter)
+                if max_slices and len(slice_file_pairs) > max_slices:
+                    fidx = sorted(random.Random(request.seed).sample(range(len(slice_file_pairs)), max_slices))
+                    slice_file_pairs = [slice_file_pairs[i] for i in fidx]
+                logger.info("Slice eval fanning out %d slice(s) across GPUs %s.", len(slice_file_pairs), eval_devices)
+            slice_ap = _average_precision(
+                model,
+                model_path,
+                eval_data,
+                eval_labels,
+                thresholds,
+                request.eval_batch_size,
+                request.eval_resample,
+                eval_devices,
+                slice_file_pairs,
+            )
+            if slice_ap:
+                eval_metrics["slice"] = slice_ap
+
+        volumetric_eval_csv: Path | None = None
+        volumetric_plots: list[Path] = []
+        if eval_mode in ("volume", "both") and staging.test_pairs:
+            vol_ap, volumetric_eval_csv, volumetric_plots = _volumetric_eval(
+                model, model_path, request, staging, output_root, eval_devices
+            )
+            if vol_ap:
+                eval_metrics["volume"] = vol_ap
+
+        return TrainOutcome(
+            model_path=Path(model_path),
+            train_losses=train_losses,
+            test_losses=test_losses,
+            loss_curve_path=loss_curve_path,
+            eval_metrics=eval_metrics,
+            volumetric_eval_csv=volumetric_eval_csv,
+            volumetric_plots=volumetric_plots,
+        )
+
+
+def save_eval_volumes(
+    stem: str,
+    gt_mask: np.ndarray,
+    pred_mask: np.ndarray,
+    out_root: Path,
+    *,
+    mask_suffix: str = "_cp_masks.tif",
+    per_object=None,
+    save_iou: bool = False,
+    save_cnr: bool = False,
+) -> list[Path]:
+    """Write the predicted 3D instance masks (and optional per-object IoU/CNR-encoded
+    masks) for per-object evaluation in napari. Returns the written paths.
+
+    The intensity image is NOT re-saved (only read for CNR) — BFS already has the source
+    images, and the predicted masks use ``mask_suffix`` (e.g. ``_cp_masks.tif``) so BFS's
+    napari viewer pairs them with the source ``<stem>.tif`` automatically. Layout:
+
+    - ``<out_root>/eval_masks/<stem><mask_suffix>``  — predicted instance labels.
+    - ``<out_root>/iou_masks/<stem>_iou.tif``        — each GT nucleus' voxels = its IoU.
+    - ``<out_root>/cnr_masks/<stem>_cnr.tif``        — each GT nucleus' voxels = its CNR.
+
+    The IoU/CNR-encoded volumes are float32 with NaN background, so the 4 fine-tuned
+    models' per-object accuracy/contrast can be compared side by side in napari.
+    """
+    import tifffile
+
+    from bfs2.training.volumetric_eval import encode_per_object_value
+
+    written: list[Path] = []
+
+    def _write(sub: str, fname: str, arr: np.ndarray) -> None:
+        d = out_root / sub
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / fname
+        tifffile.imwrite(str(path), np.asarray(arr), photometric="minisblack", compression="zlib")
+        written.append(path)
+
+    _write("eval_masks", f"{stem}{mask_suffix}", np.asarray(pred_mask))
+    if per_object is not None and not getattr(per_object, "empty", True):
+        if save_iou:
+            _write("iou_masks", f"{stem}_iou.tif", encode_per_object_value(gt_mask, per_object, "best_iou"))
+        if save_cnr:
+            _write("cnr_masks", f"{stem}_cnr.tif", encode_per_object_value(gt_mask, per_object, "cnr"))
+    return written
 
 
 def _volumetric_eval(
-    model, request, staging: StagingInfo, output_root: Path
+    model, model_path, request, staging: StagingInfo, output_root: Path, devices: list[int]
 ) -> tuple[dict[str, float], Path | None, list[Path]]:  # pragma: no cover - requires cellpose + GPU
-    """Run 3D inference on held-out whole volumes; record per-object depth/CNR accuracy."""
+    """Run 3D inference on held-out whole volumes; record per-object depth/CNR accuracy.
+
+    ``do_3D`` inference per stack is slow, so the held-out volumes are capped at
+    ``request.eval_max_volumes`` (deterministic by seed) and, when more than one GPU is
+    given, the volumes are processed round-robin across devices.
+    """
+    import pandas as pd
     from cellpose import metrics
 
-    from bfs2.training.dataset import load_pair_volumes
+    from bfs2.training.dataset import load_pair_volumes, load_reference_intensity
     from bfs2.training.volumetric_eval import (
         per_object_eval,
         plot_accuracy_vs,
@@ -318,37 +825,195 @@ def _volumetric_eval(
     )
 
     thresholds = list(request.eval_iou_thresholds)
-    gt_list: list[np.ndarray] = []
-    pred_list: list[np.ndarray] = []
-    per_object_frames = []
+    voxel_z_um = getattr(request, "voxel_z_um", 0.0) or _discover_voxel_z_um(request.dataset_dirs)
+    reference_image_dir = getattr(request, "reference_image_dir", None)
+    # Optional per-object class exclusion (e.g. drop apoptotic GT from accuracy/IoU/CNR).
+    skip_classes = {c.lower() for c in getattr(request, "eval_skip_classes", []) or []}
+    classification_csv = getattr(request, "classification_csv", "") if skip_classes else ""
+    class_lut: dict = {}
+    if skip_classes:
+        if classification_csv:
+            from bfs2.training.class_filter import load_object_class_lut
 
-    for pair in staging.test_pairs:
-        image, mask = load_pair_volumes(pair, request.compartment)
-        channel_axis = 1 if image.ndim == 4 else None
-        pred = model.eval(image, do_3D=True, z_axis=0, channel_axis=channel_axis, anisotropy=request.anisotropy)[0]
-        intensity = image[:, 0] if image.ndim == 4 else image
-        name = f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem
-        gt_list.append(mask)
-        pred_list.append(np.asarray(pred))
-        per_object_frames.append(
-            per_object_eval(mask, np.asarray(pred), intensity, iou_threshold=thresholds[0], volume=name)
-        )
+            class_lut = load_object_class_lut(
+                classification_csv, min_confidence=getattr(request, "class_min_confidence", 0.0)
+            )
+            logger.info(
+                "Eval skip-class %s: %d object classes from %s.",
+                sorted(skip_classes),
+                len(class_lut),
+                classification_csv,
+            )
+        else:
+            logger.warning(
+                "eval_skip_classes=%s set but classification_csv empty; no class filtering.", sorted(skip_classes)
+            )
+    save_eval_masks = getattr(request, "save_eval_masks", False)
+    save_iou_masks = getattr(request, "save_iou_masks", False)
+    save_cnr_masks = getattr(request, "save_cnr_masks", False)
+    mask_suffix = getattr(request, "mask_suffix", "_cp_masks.tif")
+    saved_volumes: list[Path] = []
+    # do_3D uses the anisotropy PASSED to training (request.anisotropy), never the
+    # metadata/CSV anisotropy: a high anisotropy makes Cellpose upsample synthetic z
+    # planes, slowing 3D eval without improving segmentation quality.
+    logger.info(
+        "Volume eval do_3D anisotropy=%s (from --anisotropy; metadata anisotropy intentionally ignored).",
+        request.anisotropy,
+    )
 
-    ap = np.asarray(metrics.average_precision(gt_list, pred_list, threshold=thresholds)[0])
+    pairs = list(staging.test_pairs)
+    max_vol = getattr(request, "eval_max_volumes", 0)
+    if max_vol and len(pairs) > max_vol:
+        idx = sorted(random.Random(request.seed).sample(range(len(pairs)), max_vol))
+        pairs = [pairs[i] for i in idx]
+        logger.info("Volume eval capped to %d of %d held-out volume(s).", max_vol, len(staging.test_pairs))
+
+    ap_rows: list = []
+    per_object_frames: list = []
+
+    if len(devices) > 1:
+        # True multi-GPU: one subprocess per device over a shard of volumes (do_3D is
+        # GIL-bound, so threads can't parallelize it — see eval_worker).
+        logger.info("Volume eval fanning out %d volume(s) across GPUs %s.", len(pairs), devices)
+        base = {
+            "mode": "volume",
+            "model_path": str(model_path),
+            "thresholds": thresholds,
+            "eval_batch_size": request.eval_batch_size,
+            "compartment": request.compartment,
+            "anisotropy": request.anisotropy,
+            "voxel_z_um": voxel_z_um,
+            "save_eval_masks": save_eval_masks,
+            "save_iou_masks": save_iou_masks,
+            "save_cnr_masks": save_cnr_masks,
+            "mask_suffix": mask_suffix,
+            "out_root": str(output_root),
+            "reference_image_dir": str(reference_image_dir) if reference_image_dir else "",
+            "classification_csv": classification_csv,
+            "eval_skip_classes": sorted(skip_classes),
+            "class_min_confidence": getattr(request, "class_min_confidence", 0.0),
+        }
+
+        def _vp(pair):
+            return {
+                "stem": pair.stem,
+                "mask_path": str(pair.mask_path) if pair.mask_path else "",
+                "image_paths": [str(p) for p in pair.image_paths],
+                "dataset_dir": str(pair.dataset_dir) if pair.dataset_dir else "",
+                "name": f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem,
+            }
+
+        shards = _shard([_vp(p) for p in pairs], len(devices))
+        for res in _run_eval_workers(base, shards, devices[: len(shards)]):
+            ap_rows.extend(res.get("ap_rows", []))
+            per_object_frames.append(pd.DataFrame(res.get("records", [])))
+            saved_volumes.extend(Path(p) for p in res.get("saved", []))
+    else:
+        import contextlib as _ctx
+
+        import torch as _torch
+
+        dev = devices[0] if devices else None
+        use_dev = dev is not None and _torch.cuda.is_available()
+        for pair in pairs:
+            image, mask = load_pair_volumes(pair, request.compartment)
+            channel_axis = 1 if image.ndim == 4 else None
+            with _torch.cuda.device(int(dev)) if use_dev else _ctx.nullcontext():
+                pred = model.eval(
+                    image,
+                    do_3D=True,
+                    z_axis=0,
+                    channel_axis=channel_axis,
+                    anisotropy=request.anisotropy,
+                    batch_size=request.eval_batch_size,
+                )[0]
+                if _torch.cuda.is_available():
+                    _torch.cuda.empty_cache()
+            intensity = image[:, 0] if image.ndim == 4 else image
+            reference_intensity = (
+                load_reference_intensity(reference_image_dir, pair.image_paths[0].name, stem=pair.stem)
+                if reference_image_dir and pair.image_paths
+                else None
+            )
+            pred = np.asarray(pred)
+            name = f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem
+            row = np.asarray(metrics.average_precision([mask], [pred], threshold=thresholds)[0])
+            ap_rows.append(np.atleast_2d(row)[0])
+            frame = per_object_eval(
+                mask,
+                pred,
+                intensity,
+                reference_intensity=reference_intensity,
+                class_lut=class_lut or None,
+                skip_classes=skip_classes or None,
+                iou_threshold=thresholds[0],
+                volume=name,
+                voxel_z_um=voxel_z_um,
+            )
+            per_object_frames.append(frame)
+            if save_eval_masks:
+                saved_volumes.extend(
+                    save_eval_volumes(
+                        pair.stem,
+                        mask,
+                        pred,
+                        output_root,
+                        mask_suffix=mask_suffix,
+                        per_object=frame,
+                        save_iou=save_iou_masks,
+                        save_cnr=save_cnr_masks,
+                    )
+                )
+
+    ap = np.asarray(ap_rows)
     means = ap.mean(axis=0) if ap.ndim == 2 else ap
-    vol_ap = {str(t): float(m) for t, m in zip(thresholds, np.atleast_1d(means))}
+    vol_ap = {str(t): float(m) for t, m in zip(thresholds, np.atleast_1d(means))} if len(ap_rows) else {}
 
-    import pandas as pd
-
-    obj_df = pd.concat(per_object_frames, ignore_index=True) if per_object_frames else pd.DataFrame()
+    frames = [f for f in per_object_frames if f is not None and not f.empty]
+    obj_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()
     csv_path = None
     plots: list[Path] = []
     if not obj_df.empty:
         csv_path = write_volumetric_object_eval_csv(obj_df, output_root / "volumetric_object_eval.csv")
+        # Depth axis in microns when a z step is given (comparable across z sampling),
+        # else in slices.
+        if voxel_z_um and voxel_z_um > 0 and obj_df["z_centroid_um"].notna().any():
+            z_col, z_label = "z_centroid_um", "z-centroid (um)"
+        else:
+            z_col, z_label = "z_centroid", "z-centroid (slice)"
+        min_bin_n = getattr(request, "eval_min_bin_n", 0)
         z_plot = plot_accuracy_vs(
-            obj_df, "z_centroid", output_root / "accuracy_vs_zcentroid.png", xlabel="z-centroid (slice)"
+            obj_df, z_col, output_root / "accuracy_vs_zcentroid.png", xlabel=z_label, min_n=min_bin_n
         )
-        cnr_plot = plot_accuracy_vs(obj_df, "cnr", output_root / "accuracy_vs_cnr.png", xlabel="CNR")
-        plots = [p for p in (z_plot, cnr_plot) if p]
+        # CNR accuracy drops off a cliff around CNR 1-3, so start the axis at 0.1.
+        cnr_plot = plot_accuracy_vs(
+            obj_df, "cnr", output_root / "accuracy_vs_cnr.png", xlabel="CNR", x_min=0.1, min_n=min_bin_n
+        )
+        made = [z_plot, cnr_plot]
+        # Intrinsic-CNR accuracy (CNR on the common reference image) — only when a reference
+        # was given AND it actually differs from the evaluated image, so it is comparable
+        # across conditions (raw vs preprocessed).
+        if reference_image_dir and "intrinsic_cnr" in obj_df and not obj_df["intrinsic_cnr"].equals(obj_df["cnr"]):
+            made.append(
+                plot_accuracy_vs(
+                    obj_df,
+                    "intrinsic_cnr",
+                    output_root / "accuracy_vs_intrinsic_cnr.png",
+                    xlabel="intrinsic CNR (reference image)",
+                    x_min=0.1,
+                    min_n=min_bin_n,
+                )
+            )
+        plots = [p for p in made if p]
+        # Include the per-plot datapoint CSVs (written next to each PNG) as artifacts.
+        plots += [p.with_suffix(".csv") for p in made if p and p.with_suffix(".csv").exists()]
+
+    if saved_volumes:
+        logger.info(
+            "Saved %d eval mask TIFF(s) for napari under %s (eval_masks/iou_masks/cnr_masks).",
+            len(saved_volumes),
+            output_root,
+        )
+        plots += saved_volumes
 
     return vol_ap, csv_path, plots

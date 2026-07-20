@@ -500,3 +500,82 @@ class TestCreateCompositeImage:
         # Channel 0 is cyto, channel 1 is nuclei (Cellpose 4+ order)
         assert composite[0, 0, 0, 0] == 5  # cyto
         assert composite[0, 1, 0, 0] == 1  # nuclei
+
+
+# ============================================================================
+# channel_token / resolve_compartment_channel_token
+# ============================================================================
+
+
+def _write_params_csv(project_root: Path, rows: dict[str, str]) -> None:
+    """Write a minimal processing_parameters.csv under <project_root>/configs/."""
+    configs = project_root / "configs"
+    configs.mkdir(parents=True, exist_ok=True)
+    lines = ["Parameter,Value,Stage,Description"]
+    for k, v in rows.items():
+        lines.append(f"{k},{v},io,")
+    (configs / "processing_parameters.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+class TestChannelToken:
+    """Tests for channel_token."""
+
+    @pytest.mark.unit
+    def test_formats_index_with_trailing_underscore(self):
+        """Test that the token brackets the index with underscores."""
+        from bfs2.segmentation.channel_utils import channel_token
+
+        assert channel_token(0) == "_C0_"
+        assert channel_token(1) == "_C1_"
+        assert channel_token(10) == "_C10_"
+
+    @pytest.mark.unit
+    def test_token_disambiguates_one_from_ten(self):
+        """Test that _C1_ does not substring-match _C10_."""
+        from bfs2.segmentation.channel_utils import channel_token
+
+        assert channel_token(1) not in "img_S0_C10_T0001_masks.tif"
+        assert channel_token(1) in "img_S0_C1_T0001_masks.tif"
+
+
+class TestResolveCompartmentChannelToken:
+    """Tests for resolve_compartment_channel_token."""
+
+    @pytest.mark.unit
+    def test_nuclei_reads_nuclei_channel_index(self, tmp_path):
+        """Test that the nuclei compartment resolves nuclei_channel_index."""
+        from bfs2.segmentation.channel_utils import resolve_compartment_channel_token
+
+        _write_params_csv(tmp_path, {"nuclei_channel_index": "1"})
+        assert resolve_compartment_channel_token(tmp_path, "nuclei") == "_C1_"
+
+    @pytest.mark.unit
+    def test_nuclei_prefers_lf_then_falls_back(self, tmp_path):
+        """Test that lf_nuclei_channel_index takes precedence over nuclei_channel_index."""
+        from bfs2.segmentation.channel_utils import resolve_compartment_channel_token
+
+        _write_params_csv(tmp_path, {"lf_nuclei_channel_index": "3", "nuclei_channel_index": "1"})
+        assert resolve_compartment_channel_token(tmp_path, "nuclei") == "_C3_"
+
+    @pytest.mark.unit
+    def test_cell_reads_cyto_channel_index(self, tmp_path):
+        """Test that the cell compartment resolves cyto_channel_index."""
+        from bfs2.segmentation.channel_utils import resolve_compartment_channel_token
+
+        _write_params_csv(tmp_path, {"cyto_channel_index": "0", "nuclei_channel_index": "1"})
+        assert resolve_compartment_channel_token(tmp_path, "cell") == "_C0_"
+
+    @pytest.mark.unit
+    def test_missing_csv_returns_empty(self, tmp_path):
+        """Test that a project without a params CSV yields no token."""
+        from bfs2.segmentation.channel_utils import resolve_compartment_channel_token
+
+        assert resolve_compartment_channel_token(tmp_path, "nuclei") == ""
+
+    @pytest.mark.unit
+    def test_blank_param_returns_empty(self, tmp_path):
+        """Test that an unset (blank) channel index yields no token."""
+        from bfs2.segmentation.channel_utils import resolve_compartment_channel_token
+
+        _write_params_csv(tmp_path, {"nuclei_channel_index": ""})
+        assert resolve_compartment_channel_token(tmp_path, "nuclei") == ""

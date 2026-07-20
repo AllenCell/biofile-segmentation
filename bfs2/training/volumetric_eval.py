@@ -119,19 +119,32 @@ def per_object_eval(
     iou_threshold: float = 0.5,
     z_centroids: dict[int, float] | None = None,
     cnr: dict[int, float] | None = None,
+    reference_intensity: np.ndarray | None = None,
+    class_lut: dict[tuple[str, int], str] | None = None,
+    skip_classes: set[str] | None = None,
     volume: str = "",
+    voxel_z_um: float = 0.0,
 ) -> pd.DataFrame:
     """Build the per-object eval table joining matches to z-centroid and CNR.
 
     ``z_centroids``/``cnr`` may be supplied (e.g. from ``features.csv``); otherwise they
-    are computed from the GT mask (and ``intensity`` for CNR).
+    are computed from the GT mask (and ``intensity`` for CNR). When ``voxel_z_um`` > 0 a
+    physical ``z_centroid_um`` column is added so depth accuracy can be compared across
+    acquisitions with different z sampling.
+
+    ``cnr`` is the CNR of the *evaluated* image. ``intrinsic_cnr`` is the CNR on a common
+    reference image (``reference_intensity``, e.g. the raw acquisition) when given — so the
+    same nucleus has the same CNR across conditions and accuracy-vs-CNR is comparable raw vs
+    preprocessed. With no reference, ``intrinsic_cnr`` equals ``cnr`` (the evaluated image is
+    its own intrinsic reference, as in a raw-only eval).
     """
     df = match_objects_3d(gt, pred, iou_threshold=iou_threshold)
     if df.empty:
-        return df.assign(volume=volume, z_centroid=[], cnr=[])
+        return df.assign(volume=volume, z_centroid=[], z_centroid_um=[], cnr=[], intrinsic_cnr=[], gt_class=[])
 
     zc = z_centroids if z_centroids is not None else object_z_centroids(gt)
     df["z_centroid"] = df["gt_label"].map(lambda label: zc.get(int(label), float("nan")))
+    df["z_centroid_um"] = df["z_centroid"] * float(voxel_z_um) if voxel_z_um and voxel_z_um > 0 else float("nan")
 
     if cnr is not None:
         df["cnr"] = df["gt_label"].map(lambda label: cnr.get(int(label), float("nan")))
@@ -141,22 +154,46 @@ def per_object_eval(
     else:
         df["cnr"] = float("nan")
 
+    # Intrinsic CNR: measured on a common reference image (e.g. raw) so it is identical for a
+    # given nucleus across conditions; falls back to the evaluated-image CNR when no reference.
+    ref = np.asarray(reference_intensity) if reference_intensity is not None else None
+    if ref is not None and ref.shape == np.asarray(gt).shape:
+        ref_map = compute_object_cnr(ref, gt)
+        df["intrinsic_cnr"] = df["gt_label"].map(lambda label: ref_map.get(int(label), float("nan")))
+    else:
+        df["intrinsic_cnr"] = df["cnr"]
+
     df.insert(0, "volume", volume)
+    # Tag each object with its phenotype class and optionally drop skipped classes (e.g.
+    # apoptotic) so they are excluded from accuracy / IoU / CNR aggregation.
+    if class_lut is not None:
+        from bfs2.training.class_filter import apply_object_classes
+
+        df = apply_object_classes(df, class_lut, skip_classes=skip_classes)
     return df
 
 
-def accuracy_by_bins(df: pd.DataFrame, column: str, n_bins: int = 10) -> pd.DataFrame:
+def accuracy_by_bins(
+    df: pd.DataFrame, column: str, n_bins: int = 10, x_min: float | None = None, min_n: int = 0
+) -> pd.DataFrame:
     """Aggregate detection accuracy and mean IoU over equal-width bins of ``column``.
 
     Returns one row per non-empty bin with ``bin_center``, ``n``, ``accuracy``
-    (fraction matched) and ``mean_iou``.
+    (fraction matched) and ``mean_iou``. ``x_min`` drops objects below that value before
+    binning (e.g. CNR < 0.1) so the informative range is not compressed. ``min_n`` drops bins
+    with fewer than that many objects, so a sparse tail (e.g. the few brightest nuclei) does
+    not show noisy, unreliable accuracy.
     """
     valid = df[df[column].notna()]
+    if x_min is not None:
+        valid = valid[valid[column] >= x_min]
     if valid.empty:
         return pd.DataFrame(columns=["bin_center", "n", "accuracy", "mean_iou"])
     values = valid[column].to_numpy(dtype=float)
     lo, hi = float(values.min()), float(values.max())
     if hi <= lo:
+        if len(valid) < min_n:
+            return pd.DataFrame(columns=["bin_center", "n", "accuracy", "mean_iou"])
         return pd.DataFrame(
             [
                 {
@@ -172,7 +209,7 @@ def accuracy_by_bins(df: pd.DataFrame, column: str, n_bins: int = 10) -> pd.Data
     rows = []
     for b in range(n_bins):
         sel = idx == b
-        if not sel.any():
+        if sel.sum() < max(1, min_n):
             continue
         sub = valid.iloc[sel]
         rows.append(
@@ -186,6 +223,24 @@ def accuracy_by_bins(df: pd.DataFrame, column: str, n_bins: int = 10) -> pd.Data
     return pd.DataFrame(rows)
 
 
+def encode_per_object_value(gt_mask: np.ndarray, per_object_df: pd.DataFrame, column: str) -> np.ndarray:
+    """Paint each GT object's voxels with its per-object ``column`` value (e.g. best_iou, cnr).
+
+    Returns a float32 volume the same shape as ``gt_mask`` where every ground-truth
+    nucleus' voxels hold that object's value and the background is NaN (so napari can
+    overlay per-object IoU/CNR on the source image). Uses a label->value LUT for speed.
+    """
+    gt = np.asarray(gt_mask)
+    max_label = int(gt.max()) if gt.size else 0
+    lut = np.full(max_label + 1, np.nan, dtype=np.float32)
+    if not per_object_df.empty and "gt_label" in per_object_df.columns and column in per_object_df.columns:
+        for label, val in zip(per_object_df["gt_label"], per_object_df[column]):
+            ilabel = int(label)
+            if 0 <= ilabel <= max_label and val == val:  # skip NaN
+                lut[ilabel] = np.float32(val)
+    return lut[gt.astype(np.int64)]
+
+
 def write_volumetric_object_eval_csv(df: pd.DataFrame, path: Path) -> Path:
     """Write the per-object volumetric eval record CSV."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -195,12 +250,27 @@ def write_volumetric_object_eval_csv(df: pd.DataFrame, path: Path) -> Path:
 
 
 def plot_accuracy_vs(
-    df: pd.DataFrame, column: str, path: Path, *, n_bins: int = 10, xlabel: str | None = None
+    df: pd.DataFrame,
+    column: str,
+    path: Path,
+    *,
+    n_bins: int = 10,
+    xlabel: str | None = None,
+    x_min: float | None = None,
+    min_n: int = 0,
 ) -> Path | None:
-    """Plot detection accuracy and mean IoU vs binned ``column``. None on failure."""
-    binned = accuracy_by_bins(df, column, n_bins=n_bins)
+    """Plot detection accuracy and mean IoU vs binned ``column``. None on failure.
+
+    Also writes the binned datapoints alongside the PNG as ``<path>.csv`` so accuracy
+    curves from different runs / base-model weights can be compared quantitatively. ``min_n``
+    drops bins below that object count (suppresses a noisy sparse tail).
+    """
+    binned = accuracy_by_bins(df, column, n_bins=n_bins, x_min=x_min, min_n=min_n)
     if binned.empty:
         return None
+    csv_path = path.with_suffix(".csv")
+    binned.to_csv(csv_path, index=False)
+    logger.info("Wrote accuracy-vs-%s datapoints to %s", column, csv_path)
     try:  # pragma: no cover - plotting is environment-dependent
         import matplotlib
 

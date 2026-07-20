@@ -7,7 +7,7 @@ import pytest
 import tifffile
 
 from bfs2.training.dataset import SourcePair
-from bfs2.training.trainer import _split_pairs, prepare_staging
+from bfs2.training.trainer import _split_pairs, prepare_staging, save_eval_volumes
 from bfs2.types import TrainingRequest
 
 
@@ -181,3 +181,436 @@ def test_prepare_staging_no_pairs_raises(tmp_path):
     request = TrainingRequest(dataset_dirs=[empty], output_dir=tmp_path / "out")
     with pytest.raises(ValueError, match="No \\(image, mask\\) pairs found"):
         prepare_staging(request, tmp_path / "out")
+
+
+@pytest.mark.unit
+def test_cellpose_mask_filter_strips_tif_extension():
+    """Cellpose appends .tif, so the BFS mask suffix must drop its extension."""
+    from bfs2.training.trainer import cellpose_mask_filter
+
+    assert cellpose_mask_filter("_masks.tif") == "_masks"
+    assert cellpose_mask_filter("_cp_masks.tif") == "_cp_masks"
+    assert cellpose_mask_filter("_masks.tiff") == "_masks"
+    # Already extension-less: returned unchanged.
+    assert cellpose_mask_filter("_masks") == "_masks"
+
+
+@pytest.mark.unit
+def test_resolve_num_workers_bounds():
+    """0 -> auto (<=4) capped at item count; explicit -> min(explicit, items)."""
+    from bfs2.training.trainer import _resolve_num_workers
+
+    assert _resolve_num_workers(2, 10) == 2
+    assert _resolve_num_workers(8, 3) == 3  # capped at items
+    assert _resolve_num_workers(0, 1) == 1  # auto capped at items
+    assert 1 <= _resolve_num_workers(0, 100) <= 4
+
+
+@pytest.mark.unit
+def test_warmup_cublas_before_cupy_noop_when_gpu_disabled(monkeypatch):
+    """use_gpu=False returns immediately without importing torch."""
+    import builtins
+
+    from bfs2.training.trainer import warmup_cublas_before_cupy
+
+    real_import = builtins.__import__
+
+    def _guard(name, *args, **kwargs):
+        assert name != "torch", "warmup must not import torch when use_gpu=False"
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _guard)
+    assert warmup_cublas_before_cupy(0, use_gpu=False) is None
+
+
+@pytest.mark.unit
+def test_warmup_cublas_before_cupy_warms_target_device(monkeypatch):
+    """With a GPU available it warms matmul AND bmm on the requested device."""
+    import contextlib
+    import sys
+    import types
+
+    from bfs2.training import trainer
+
+    calls = {"matmul": 0, "bmm": 0, "sync": None, "device": None}
+
+    @contextlib.contextmanager
+    def _device_ctx(d):
+        calls["device"] = d
+        yield
+
+    class _FakeTensor:
+        def bmm(self, _other):
+            calls["bmm"] += 1
+            return self
+
+    fake_torch = types.ModuleType("torch")
+    fake_torch.float32 = "f32"
+    fake_torch.cuda = types.SimpleNamespace(
+        is_available=lambda: True,
+        device=_device_ctx,
+        synchronize=lambda d: calls.__setitem__("sync", d),
+    )
+    fake_torch.empty = lambda *a, **k: _FakeTensor()
+    fake_torch.matmul = lambda a, b: calls.__setitem__("matmul", calls["matmul"] + 1)
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    trainer.warmup_cublas_before_cupy(2, use_gpu=True)
+
+    assert calls["matmul"] == 1 and calls["bmm"] == 1
+    assert calls["device"] == 2 and calls["sync"] == 2
+
+
+@pytest.mark.unit
+def test_count_staged_images_excludes_masks(tmp_path):
+    """Only non-mask image slices are counted."""
+    from bfs2.training.trainer import _count_staged_images
+
+    (tmp_path / "a.tif").write_bytes(b"")
+    (tmp_path / "a_masks.tif").write_bytes(b"")
+    (tmp_path / "b.tif").write_bytes(b"")
+    assert _count_staged_images(tmp_path) == 2
+    assert _count_staged_images(tmp_path / "missing") == 0
+
+
+def _make_source_dataset(d, n_vols=4):
+    """Write n image+mask volume pairs with a few z-spanning blobs."""
+    d.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(0)
+    for v in range(n_vols):
+        img = rng.integers(0, 100, (6, 24, 24), dtype=np.uint16)
+        mask = np.zeros((6, 24, 24), dtype=np.uint16)
+        mask[1:5, 2:8, 2:8] = 1
+        mask[1:5, 14:20, 14:20] = 2
+        mask[1:5, 2:8, 14:20] = 3
+        tifffile.imwrite(str(d / f"vol{v}.tif"), img)
+        tifffile.imwrite(str(d / f"vol{v}_masks.tif"), mask)
+
+
+def _staged_listing(out_root):
+    """Return (name, content-hash) pairs so determinism tests catch pixel regressions."""
+    import hashlib
+
+    def _listing(split):
+        return sorted((p.name, hashlib.sha256(p.read_bytes()).hexdigest()) for p in (out_root / split).glob("*.tif"))
+
+    return _listing("train"), _listing("test")
+
+
+def _staging_request(data, out_dir, **kw):
+    return TrainingRequest(
+        dataset_dirs=[data],
+        compartment="nuclei",
+        planes=("YX",),
+        total_slices=6,
+        test_split=0.25,
+        min_objects_per_slice=1,
+        output_dir=str(out_dir),
+        **kw,
+    )
+
+
+@pytest.mark.unit
+def test_prepare_staging_parallel_matches_sequential(tmp_path):
+    """Parallel staging (num_workers=4) yields identical files/counts as sequential."""
+    data = tmp_path / "data"
+    _make_source_dataset(data, 4)
+
+    seq = prepare_staging(_staging_request(data, tmp_path / "od", num_workers=1), tmp_path / "seq")
+    par = prepare_staging(_staging_request(data, tmp_path / "od", num_workers=4), tmp_path / "par")
+
+    assert _staged_listing(tmp_path / "seq") == _staged_listing(tmp_path / "par")
+    assert (seq.n_train_slices, seq.n_test_slices) == (par.n_train_slices, par.n_test_slices)
+    assert seq.n_train_slices > 0
+
+
+@pytest.mark.unit
+def test_prepare_staging_reuse_does_not_restage(tmp_path, monkeypatch):
+    """reuse_staged returns existing counts without re-running materialization."""
+    import bfs2.training.trainer as tr
+
+    data = tmp_path / "data"
+    _make_source_dataset(data, 3)
+    out = tmp_path / "out"
+
+    first = prepare_staging(_staging_request(data, tmp_path / "od"), out)
+
+    def _boom(*_a, **_k):
+        raise AssertionError("re-staging should be skipped when reuse_staged=True")
+
+    monkeypatch.setattr(tr, "materialize_volume_slices", _boom)
+    monkeypatch.setattr(tr, "write_volume_test_slices", _boom)
+
+    reused = prepare_staging(_staging_request(data, tmp_path / "od", reuse_staged=True), out)
+
+    assert reused.n_train_slices == first.n_train_slices
+    assert reused.n_test_slices == first.n_test_slices
+
+
+@pytest.mark.unit
+def test_resolve_base_model_accepts_known_name_and_path(tmp_path):
+    """A built-in name or an existing weights file is accepted unchanged."""
+    from bfs2.training.trainer import resolve_base_model
+
+    assert resolve_base_model("cpsam", ["cpsam", "cpsam_v2"]) == "cpsam"
+    weights = tmp_path / "custom.pt"
+    weights.write_bytes(b"")
+    assert resolve_base_model(str(weights), ["cpsam"]) == str(weights)
+
+
+@pytest.mark.unit
+def test_resolve_base_model_rejects_unknown_name():
+    """An unrecognized name raises instead of silently falling back to cpsam."""
+    from bfs2.training.trainer import resolve_base_model
+
+    with pytest.raises(ValueError, match="not a Cellpose built-in"):
+        resolve_base_model("cpsam_v2", ["cpsam"])
+
+
+def _install_fake_cellpose(monkeypatch, model_names, created, train_calls=None):
+    """Inject a minimal fake ``cellpose`` (io/models/train) into sys.modules."""
+    import sys
+    import types
+
+    cellpose = types.ModuleType("cellpose")
+    cellpose_io = types.ModuleType("cellpose.io")
+    cellpose_models = types.ModuleType("cellpose.models")
+    cellpose_train = types.ModuleType("cellpose.train")
+    cellpose_models.MODEL_NAMES = list(model_names)
+
+    class _FakeModel:
+        def __init__(self, gpu=False, pretrained_model=None, device=None):
+            created.update(gpu=gpu, pretrained_model=pretrained_model, device=device)
+            self.net = object()
+
+    def _fake_train_seg(net, **kwargs):
+        if train_calls is not None:
+            train_calls["called"] = True
+        return ("/fake/model", [0.5, 0.4], [0.6, 0.5])
+
+    cellpose_models.CellposeModel = _FakeModel
+    cellpose_io.load_train_test_data = lambda *a, **k: (["img"], ["lbl"])
+    cellpose_train.train_seg = _fake_train_seg
+    cellpose.io, cellpose.models, cellpose.train = cellpose_io, cellpose_models, cellpose_train
+    for name, mod in {
+        "cellpose": cellpose,
+        "cellpose.io": cellpose_io,
+        "cellpose.models": cellpose_models,
+        "cellpose.train": cellpose_train,
+    }.items():
+        monkeypatch.setitem(sys.modules, name, mod)
+
+
+def _install_fake_torch(monkeypatch, cuda_available):
+    """Inject a fake ``torch`` so finetune's device logic is deterministic without a GPU."""
+    import contextlib
+    import sys
+    import types
+
+    class _Dev:
+        def __init__(self, spec):
+            self.spec = spec
+
+        def __eq__(self, other):
+            return isinstance(other, _Dev) and other.spec == self.spec
+
+        def __repr__(self):
+            return f"device({self.spec})"
+
+    @contextlib.contextmanager
+    def _devctx(_d):
+        yield
+
+    fake = types.ModuleType("torch")
+    fake.device = _Dev
+    fake.cuda = types.SimpleNamespace(
+        is_available=lambda: cuda_available,
+        device_count=lambda: 4 if cuda_available else 0,
+        device=_devctx,
+        empty_cache=lambda: None,
+    )
+    monkeypatch.setitem(sys.modules, "torch", fake)
+    return _Dev
+
+
+@pytest.mark.unit
+def test_finetune_binds_gpu_with_torch_only(tmp_path, monkeypatch):
+    """finetune builds CellposeModel on the requested CUDA device WITHOUT importing CuPy.
+
+    Guards the Windows+Blackwell fix: the fine-tuning process must stay CuPy-free
+    (no bfs2.utils.gpu_scheduler import) and bind the GPU with PyTorch only, warming
+    cuBLAS via warmup_cublas_before_cupy.
+    """
+    from pathlib import Path
+
+    import bfs2.training.trainer as tr
+
+    created: dict = {}
+    train_calls: dict = {}
+    _install_fake_cellpose(monkeypatch, ["cpsam", "cpsam_v2"], created, train_calls)
+    Dev = _install_fake_torch(monkeypatch, cuda_available=True)
+
+    warm_calls: list = []
+    monkeypatch.setattr(tr, "warmup_cublas_before_cupy", lambda d, use_gpu=True: warm_calls.append((d, use_gpu)))
+    monkeypatch.setattr(tr, "_plot_loss_curve", lambda *a, **k: None)
+    monkeypatch.setattr(tr, "_average_precision", lambda *a, **k: {})
+
+    staging = tr.StagingInfo(
+        train_dir=tmp_path / "train",
+        test_dir=tmp_path / "test",
+        n_source_volumes=1,
+        n_train_volumes=1,
+        n_test_volumes=0,
+        n_train_slices=1,
+        n_test_slices=0,
+    )
+    request = TrainingRequest(
+        dataset_dirs=[tmp_path],
+        output_dir=tmp_path / "out",
+        base_model="cpsam_v2",
+        use_gpu=True,
+        gpu_device=1,
+        eval_mode="slice",
+    )
+
+    outcome = tr.finetune(request, staging, tmp_path / "out")
+
+    assert created["device"] == Dev("cuda:1")
+    assert created["pretrained_model"] == "cpsam_v2"
+    assert created["gpu"] is True
+    assert warm_calls == [(1, True)]
+    assert train_calls.get("called") is True
+    assert outcome.model_path == Path("/fake/model")
+
+
+@pytest.mark.unit
+def test_finetune_no_gpu_resolves_device_to_none(tmp_path, monkeypatch):
+    """With use_gpu=False the device is None and the cuBLAS warmup is a no-op call."""
+    import bfs2.training.trainer as tr
+
+    created: dict = {}
+    _install_fake_cellpose(monkeypatch, ["cpsam"], created)
+    _install_fake_torch(monkeypatch, cuda_available=True)  # GPU present but use_gpu=False
+
+    warm_calls: list = []
+    monkeypatch.setattr(tr, "warmup_cublas_before_cupy", lambda d, use_gpu=True: warm_calls.append((d, use_gpu)))
+    monkeypatch.setattr(tr, "_plot_loss_curve", lambda *a, **k: None)
+    monkeypatch.setattr(tr, "_average_precision", lambda *a, **k: {})
+
+    staging = tr.StagingInfo(
+        train_dir=tmp_path / "train",
+        test_dir=tmp_path / "test",
+        n_source_volumes=1,
+        n_train_volumes=1,
+        n_test_volumes=0,
+        n_train_slices=1,
+        n_test_slices=0,
+    )
+    request = TrainingRequest(
+        dataset_dirs=[tmp_path],
+        output_dir=tmp_path / "out",
+        base_model="cpsam",
+        use_gpu=False,
+        gpu_device=2,
+    )
+
+    tr.finetune(request, staging, tmp_path / "out")
+
+    assert created["device"] is None
+    assert created["gpu"] is False
+    # use_gpu=False -> device resolved to None, warmup invoked as a no-op.
+    assert warm_calls == [(None, False)]
+
+
+@pytest.mark.unit
+def test_save_eval_volumes_writes_pred_and_encoded_masks(tmp_path):
+    """save_eval_volumes writes BFS-named pred masks + per-object IoU/CNR masks, no image."""
+    import pandas as pd
+
+    from bfs2.training.trainer import save_eval_volumes
+
+    gt = np.zeros((3, 8, 8), dtype=np.uint16)
+    gt[0, :2, :2] = 1
+    gt[0, 4:6, 4:6] = 2
+    pred = np.zeros((3, 8, 8), dtype=np.uint16)
+    pred[0, :2, :2] = 7
+    per_object = pd.DataFrame({"gt_label": [1, 2], "best_iou": [0.9, 0.3], "cnr": [5.0, 1.2]})
+
+    written = save_eval_volumes(
+        "S0", gt, pred, tmp_path, mask_suffix="_cp_masks.tif", per_object=per_object, save_iou=True, save_cnr=True
+    )
+    rels = sorted(str(p.relative_to(tmp_path)).replace("\\", "/") for p in written)
+    assert rels == ["cnr_masks/S0_cnr.tif", "eval_masks/S0_cp_masks.tif", "iou_masks/S0_iou.tif"]
+    # No intensity image is written.
+    assert not (tmp_path / "eval_masks" / "S0_image.tif").exists()
+    # Pred instance mask is preserved; IoU mask paints each GT object with its IoU.
+    np.testing.assert_array_equal(tifffile.imread(str(tmp_path / "eval_masks" / "S0_cp_masks.tif")), pred)
+    iou = tifffile.imread(str(tmp_path / "iou_masks" / "S0_iou.tif"))
+    assert iou[0, 0, 0] == np.float32(0.9) and iou[0, 4, 4] == np.float32(0.3)
+    assert np.isnan(iou[2, 0, 0])  # background is NaN
+
+
+@pytest.mark.unit
+def test_save_eval_volumes_pred_only_when_encodings_disabled(tmp_path):
+    """Without save_iou/save_cnr only the predicted instance mask is written."""
+    from bfs2.training.trainer import save_eval_volumes
+
+    gt = np.zeros((2, 4, 4), dtype=np.uint16)
+    pred = np.zeros((2, 4, 4), dtype=np.uint16)
+    written = save_eval_volumes("S1", gt, pred, tmp_path, mask_suffix="_cp_masks.tif")
+    assert [p.name for p in written] == ["S1_cp_masks.tif"]
+    assert (tmp_path / "eval_masks" / "S1_cp_masks.tif").exists()
+
+
+@pytest.mark.unit
+def test_eval_devices_resolves_list_single_and_cpu(tmp_path):
+    """_eval_devices: explicit list wins, else [gpu_device], else [] for CPU."""
+    from bfs2.training.trainer import _eval_devices
+
+    base = {"dataset_dirs": [tmp_path], "output_dir": tmp_path / "o"}
+    assert _eval_devices(TrainingRequest(**base, gpu_device=2)) == [2]
+    assert _eval_devices(TrainingRequest(**base, eval_gpu_devices=[0, 1])) == [0, 1]
+    assert _eval_devices(TrainingRequest(**base, use_gpu=False)) == []
+
+
+@pytest.mark.unit
+def test_training_request_coerces_eval_gpu_devices(tmp_path):
+    """eval_gpu_devices entries are coerced to unique, non-negative ints."""
+    r = TrainingRequest(dataset_dirs=[tmp_path], output_dir=tmp_path / "o", eval_gpu_devices=[0, 1, 1, -3, "2"])
+    assert r.eval_gpu_devices == [0, 1, 2]
+
+
+@pytest.mark.unit
+def test_training_request_rejects_batch_size_below_one(tmp_path):
+    """batch_size must be >= 1."""
+    with pytest.raises(ValueError, match="batch_size must be >= 1"):
+        TrainingRequest(dataset_dirs=[tmp_path], output_dir=tmp_path / "o", batch_size=0)
+
+
+@pytest.mark.unit
+def test_shard_splits_contiguously_and_drops_empty():
+    """_shard splits into k contiguous near-equal shards covering all items."""
+    from bfs2.training.trainer import _shard
+
+    s = _shard(list(range(10)), 3)
+    assert [len(x) for x in s] == [3, 3, 4] or sum(len(x) for x in s) == 10
+    assert [i for shard in s for i in shard] == list(range(10))  # contiguous, complete
+    # More devices than items -> no empty shards returned.
+    assert _shard([1, 2], 4) == [[1], [2]]
+
+
+@pytest.mark.unit
+def test_staged_slice_pairs_pairs_images_with_masks(tmp_path):
+    """_staged_slice_pairs pairs each image tif with its mask, ignoring mask files."""
+    from pathlib import Path
+
+    from bfs2.training.trainer import _staged_slice_pairs
+
+    (tmp_path / "a.tif").write_bytes(b"")
+    (tmp_path / "a_masks.tif").write_bytes(b"")
+    (tmp_path / "b.tif").write_bytes(b"")
+    (tmp_path / "b_masks.tif").write_bytes(b"")
+    (tmp_path / "c.tif").write_bytes(b"")  # no mask -> excluded
+    pairs = _staged_slice_pairs(tmp_path, "_masks.tif")
+    names = sorted((Path(i).name, Path(m).name) for i, m in pairs)
+    assert names == [("a.tif", "a_masks.tif"), ("b.tif", "b_masks.tif")]
