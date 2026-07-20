@@ -40,6 +40,8 @@ nav:
       - Direct CLI (no CSV): workflows/direct-cli.md
       - Python API and FastAPI Service: workflows/python-api-and-service.md
       - Analytics (Cross-Run Training): workflows/analytics.md
+      - Process Datasets from Issues: process-datasets.md
+      - Running Loops (Automation): running-loops.md
       - Training Recipes:
           - Overview: workflows/training/index.md
           - 40x spinning-disk seg+track: workflows/training/40x-spinning-disk-seg-track.md

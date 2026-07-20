@@ -102,6 +102,19 @@ class BeakerJobConfig:
     output_dir: str = "/results"
     extra_batch_args: list[str] = field(default_factory=list)
 
+    # Command override. When ``command_args`` is non-empty it *replaces* the
+    # auto-built ``["batch", ...]`` argument list entirely — used to run a
+    # different subcommand in-container (e.g. ``train_labelfree_select``). The
+    # batch-specific ``/config`` param/dataset mounts and argument rewriting are
+    # skipped in that case; provide any needed mounts via ``extra_data_mounts``.
+    task_name: str = "bfs2-batch"
+    command_args: list[str] = field(default_factory=list)
+    # Arbitrary extra data mounts, keyed by **container mount_path -> source**
+    # (mount paths are unique, so two mounts can share one source without
+    # colliding). Sources follow the same host_path/weka/beaker heuristics as the
+    # other *_source fields. Use for training project dirs and the model zoo.
+    extra_data_mounts: dict[str, str] = field(default_factory=dict)
+
     # Environment
     env_vars: dict[str, str] = field(default_factory=dict)
     env_secrets: dict[str, str] = field(default_factory=dict)
@@ -145,47 +158,71 @@ def generate_beaker_spec(config: BeakerJobConfig) -> dict[str, Any]:
     Returns a dict matching Beaker's v2 experiment spec schema, ready
     to be serialized to YAML and submitted via ``beaker experiment create``.
     """
-    # Build command. ``stages`` may arrive as a tuple/list (Fire parses
-    # ``--stages preprocess,segment`` into a tuple) — normalize to the
-    # comma-separated string ``bfs batch`` expects so the spec stays valid.
-    if isinstance(config.stages, (list, tuple)):
-        stages_arg = ",".join(str(s).strip() for s in config.stages)
-    else:
-        stages_arg = str(config.stages)
-
-    arguments: list[str] = [
-        "batch",
-        "/config/params.csv",
-        "/config/dataset.csv",
-        "--stages",
-        stages_arg,
-        "--output-dir",
-        config.output_dir,
-        "--gpu",
-    ]
-    arguments.extend(config.extra_batch_args)
-
     # Datasets to mount
     datasets: list[dict[str, Any]] = []
 
-    if config.params_csv_source and config.dataset_csv_source:
-        # If both are from the same source, mount once
-        if config.params_csv_source == config.dataset_csv_source:
-            datasets.append(_make_data_mount(config.params_csv_source, "/config"))
+    if config.command_args:
+        # Explicit command override (e.g. train_labelfree_select). Use it
+        # verbatim and skip the batch-specific /config param/dataset mounts.
+        arguments: list[str] = list(config.command_args)
+    else:
+        # Build the default ``bfs batch`` command. ``stages`` may arrive as a
+        # tuple/list (Fire parses ``--stages preprocess,segment`` into a tuple)
+        # — normalize to the comma-separated string ``bfs batch`` expects.
+        if isinstance(config.stages, (list, tuple)):
+            stages_arg = ",".join(str(s).strip() for s in config.stages)
         else:
-            datasets.append(_make_data_mount(config.params_csv_source, "/config/params"))
-            datasets.append(_make_data_mount(config.dataset_csv_source, "/config/dataset"))
-            # Adjust arguments for split mounts
-            arguments[1] = "/config/params/processing_parameters.csv"
-            arguments[2] = "/config/dataset/dataset.csv"
-    elif config.params_csv_source:
-        datasets.append(_make_data_mount(config.params_csv_source, "/config"))
+            stages_arg = str(config.stages)
+
+        arguments = [
+            "batch",
+            "/config/params.csv",
+            "/config/dataset.csv",
+            "--stages",
+            stages_arg,
+            "--output-dir",
+            config.output_dir,
+            "--gpu",
+        ]
+        arguments.extend(config.extra_batch_args)
+
+        if config.params_csv_source and config.dataset_csv_source:
+            # If both are from the same source, mount once
+            if config.params_csv_source == config.dataset_csv_source:
+                datasets.append(_make_data_mount(config.params_csv_source, "/config"))
+            else:
+                datasets.append(_make_data_mount(config.params_csv_source, "/config/params"))
+                datasets.append(_make_data_mount(config.dataset_csv_source, "/config/dataset"))
+                # Adjust arguments for split mounts
+                arguments[1] = "/config/params/processing_parameters.csv"
+                arguments[2] = "/config/dataset/dataset.csv"
+        elif config.params_csv_source:
+            datasets.append(_make_data_mount(config.params_csv_source, "/config"))
 
     if config.input_data_source:
         datasets.append(_make_data_mount(config.input_data_source, config.input_data_mount))
 
     if config.models_source:
         datasets.append(_make_data_mount(config.models_source, config.models_mount))
+
+    # Arbitrary extra mounts (training project dirs, model zoo, ...), keyed by
+    # container mount_path -> source.
+    for mount_path, source in config.extra_data_mounts.items():
+        if not source or not mount_path:
+            raise ValueError(
+                "Invalid extra_data_mounts entry: both mount_path and source must be "
+                f"non-empty (got mount_path={mount_path!r}, source={source!r})."
+            )
+        datasets.append(_make_data_mount(source, mount_path))
+
+    # Fail fast on duplicate container mount paths — two dataset entries pointing
+    # at the same mount_path (e.g. an extra_data_mounts key colliding with
+    # models_mount or /config) are silently accepted by us but fail opaquely at
+    # Beaker submission time.
+    mount_paths = [d["mount_path"] for d in datasets]
+    dupes = sorted({p for p in mount_paths if mount_paths.count(p) > 1})
+    if dupes:
+        raise ValueError(f"Duplicate dataset mount_path(s): {', '.join(dupes)}.")
 
     # Environment variables
     env_vars: list[dict[str, str]] = [
@@ -248,7 +285,7 @@ def generate_beaker_spec(config: BeakerJobConfig) -> dict[str, Any]:
 
     # Task spec
     task: dict[str, Any] = {
-        "name": "bfs2-batch",
+        "name": config.task_name,
         "image": image_ref,
         "command": ["bfs"],
         "arguments": arguments,

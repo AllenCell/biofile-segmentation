@@ -288,6 +288,191 @@ class TestGenerateBeakerSpec:
 
 
 @pytest.mark.unit
+class TestCommandOverride:
+    """Test the command_args / task_name / extra_data_mounts generalization
+    that lets a spec run a training subcommand instead of ``bfs batch``."""
+
+    def test_command_args_replace_batch_arguments(self):
+        config = BeakerJobConfig(
+            task_name="bfs2-labelfree-train",
+            command_args=[
+                "train_labelfree_select",
+                "--project-dirs",
+                "/projects/3500008771",
+                "--ckpts",
+                "/zoo/case1/nuclei/epoch_590.ckpt",
+                "--compartment",
+                "nuclei",
+                "--output-dir",
+                "/results",
+            ],
+        )
+        spec = generate_beaker_spec(config)
+        task = spec["tasks"][0]
+
+        assert task["name"] == "bfs2-labelfree-train"
+        assert task["command"] == ["bfs"]
+        assert task["arguments"][0] == "train_labelfree_select"
+        # No batch leftovers.
+        assert "batch" not in task["arguments"]
+
+    def test_command_args_skip_config_mounts(self):
+        """With a command override, the batch-specific /config param/dataset
+        mounts and argument rewriting are skipped."""
+        config = BeakerJobConfig(
+            command_args=["train_labelfree_select", "--output-dir", "/results"],
+            params_csv_source="user/should-not-mount",
+            dataset_csv_source="user/should-not-mount-either",
+        )
+        spec = generate_beaker_spec(config)
+        task = spec["tasks"][0]
+        mounts = task.get("datasets") or []
+        assert not any(m.get("mount_path", "").startswith("/config") for m in mounts)
+
+    def test_extra_data_mounts_appended(self):
+        # keyed by container mount_path -> source
+        config = BeakerJobConfig(
+            command_args=["train_labelfree_select"],
+            extra_data_mounts={"/projects": "ai2/projects", "/zoo": "ai2/zoo"},
+        )
+        spec = generate_beaker_spec(config)
+        datasets = spec["tasks"][0]["datasets"]
+        by_mount = {d["mount_path"]: d["source"] for d in datasets}
+        assert by_mount["/projects"] == {"beaker": "ai2/projects"}
+        assert by_mount["/zoo"] == {"beaker": "ai2/zoo"}
+
+    def test_extra_data_mounts_host_and_weka(self):
+        config = BeakerJobConfig(
+            command_args=["train_labelfree_select"],
+            extra_data_mounts={"/projects": "/data/projects", "/zoo": "weka://ns/zoo"},
+        )
+        spec = generate_beaker_spec(config)
+        by_mount = {d["mount_path"]: d["source"] for d in spec["tasks"][0]["datasets"]}
+        assert by_mount["/projects"] == {"host_path": "/data/projects"}
+        assert by_mount["/zoo"] == {"weka": "ns/zoo"}
+
+    def test_extra_data_mounts_same_source_two_mounts(self):
+        """One source mounted at two paths must not collapse (mount_path key)."""
+        config = BeakerJobConfig(
+            command_args=["train_labelfree_select"],
+            extra_data_mounts={"/projects": "ai2/shared", "/zoo": "ai2/shared"},
+        )
+        spec = generate_beaker_spec(config)
+        mounts = {d["mount_path"] for d in spec["tasks"][0]["datasets"]}
+        assert mounts == {"/projects", "/zoo"}
+
+    def test_empty_extra_data_mount_raises(self):
+        config = BeakerJobConfig(
+            command_args=["train_labelfree_select"],
+            extra_data_mounts={"/projects": ""},
+        )
+        with pytest.raises(ValueError, match="non-empty"):
+            generate_beaker_spec(config)
+
+    def test_duplicate_mount_path_raises(self):
+        """An extra mount colliding with models_mount must fail fast, not silently."""
+        config = BeakerJobConfig(
+            command_args=["train_labelfree_select"],
+            models_source="ai2/models",
+            models_mount="/app/models",
+            extra_data_mounts={"/app/models": "ai2/other"},
+        )
+        with pytest.raises(ValueError, match="Duplicate dataset mount_path"):
+            generate_beaker_spec(config)
+
+    def test_default_task_name_still_batch(self):
+        """No override → unchanged batch behavior and task name."""
+        config = BeakerJobConfig()
+        spec = generate_beaker_spec(config)
+        task = spec["tasks"][0]
+        assert task["name"] == "bfs2-batch"
+        assert "batch" in task["arguments"]
+
+    def test_command_override_yaml_has_no_python_tags(self, tmp_path: Path):
+        config = BeakerJobConfig(
+            task_name="lf-train",
+            command_args=["train_labelfree_select", "--compartment", "nuclei"],
+            extra_data_mounts={"/projects": "ai2/projects"},
+        )
+        output = tmp_path / "spec.yaml"
+        generate_beaker_yaml(config, output)
+        text = output.read_text()
+        assert "!!python" not in text
+        loaded = yaml.safe_load(text)
+        assert loaded["tasks"][0]["arguments"][0] == "train_labelfree_select"
+
+
+@pytest.mark.unit
+class TestBeakerTrainSpecCLI:
+    """`bfs beaker train_spec` emits a spec that runs a training command."""
+
+    def test_train_spec_writes_training_yaml(self, tmp_path: Path):
+        from bfs2.cli import BeakerCommands
+
+        out = tmp_path / "train-spec.yaml"
+        BeakerCommands().train_spec(
+            "train_labelfree_select --project-dirs /projects/3500008771 "
+            "--ckpts /zoo/case1/nuclei/epoch_590.ckpt --compartment nuclei --output-dir /results",
+            projects_source="ai2/projects",
+            zoo_source="ai2/zoo",
+            cluster="ai2/jupiter",
+            budget="ai2/bfs2",
+            gpu_count=2,
+            output=str(out),
+        )
+        loaded = yaml.safe_load(out.read_text())
+        task = loaded["tasks"][0]
+
+        assert task["name"] == "bfs2-labelfree-train"
+        assert task["command"] == ["bfs"]
+        assert task["arguments"][0] == "train_labelfree_select"
+        by_mount = {d["mount_path"]: d["source"] for d in task["datasets"]}
+        assert by_mount["/projects"] == {"beaker": "ai2/projects"}
+        assert by_mount["/zoo"] == {"beaker": "ai2/zoo"}
+        assert task["resources"]["gpu_count"] == 2
+        assert loaded["budget"] == "ai2/bfs2"
+
+    def test_train_spec_empty_command_raises(self, tmp_path: Path):
+        from bfs2.cli import BeakerCommands
+
+        with pytest.raises(ValueError, match="empty"):
+            BeakerCommands().train_spec(
+                "   ",
+                projects_source="ai2/p",
+                zoo_source="ai2/z",
+                output=str(tmp_path / "x.yaml"),
+            )
+
+    def test_train_spec_identical_mounts_raise(self, tmp_path: Path):
+        from bfs2.cli import BeakerCommands
+
+        with pytest.raises(ValueError, match="must differ"):
+            BeakerCommands().train_spec(
+                "train_labelfree_select --compartment nuclei",
+                projects_source="ai2/p",
+                zoo_source="ai2/z",
+                projects_mount="/shared",
+                zoo_mount="/shared",
+                output=str(tmp_path / "x.yaml"),
+            )
+
+    def test_train_spec_result_path_follows_command_output_dir(self, tmp_path: Path):
+        """Beaker's result.path must track the command's own --output-dir."""
+        from bfs2.cli import BeakerCommands
+
+        out = tmp_path / "spec.yaml"
+        BeakerCommands().train_spec(
+            "train_labelfree_select --compartment nuclei --output-dir /custom/out",
+            projects_source="ai2/p",
+            zoo_source="ai2/z",
+            output_dir="/results",  # divergent param — command wins
+            output=str(out),
+        )
+        task = yaml.safe_load(out.read_text())["tasks"][0]
+        assert task["result"]["path"] == "/custom/out"
+
+
+@pytest.mark.unit
 class TestGenerateBeakerYaml:
     """Test YAML file output."""
 

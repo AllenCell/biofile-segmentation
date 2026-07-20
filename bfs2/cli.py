@@ -5035,6 +5035,119 @@ class BeakerCommands:
         if num_nodes > 1:
             print(f"\n  ({num_nodes} replicas — dataset will be auto-sharded across nodes)")
 
+    def train_spec(
+        self,
+        command: str,
+        projects_source: str,
+        zoo_source: str,
+        projects_mount: str = "/projects",
+        zoo_mount: str = "/zoo",
+        output_dir: str = "/results",
+        task_name: str = "bfs2-labelfree-train",
+        docker_image: str = "ghcr.io/allencell/bfs2-gpu:latest",
+        beaker_image: str = "",
+        cluster: str = "",
+        budget: str = "",
+        gpu_count: int = 1,
+        gpu_type: str = "h100",
+        memory: str = "64GiB",
+        shared_memory: str = "16GiB",
+        cpu_count: float = 16.0,
+        output: str = "beaker-train-spec.yaml",
+        priority: str = "normal",
+        preemptible: bool = False,
+        description: str = "",
+        timeout_hours: float = 0,
+        max_retries: int = 3,
+    ) -> None:
+        """Generate a Beaker spec that runs a label-free training command in-container.
+
+        Unlike ``bfs beaker spec`` (which runs ``bfs batch``), this runs an
+        arbitrary training subcommand — pass ``command`` as the argv *after*
+        ``bfs`` using container paths, e.g.::
+
+            bfs beaker train-spec \\
+              "train_labelfree_select --project-dirs /projects/3500008771 \\
+               --ckpts /zoo/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt \\
+               --compartment nuclei --output-dir /results --model-name lf_nuclei" \\
+              --projects-source ai2/lumenoid-projects --zoo-source ai2/labelfree-zoo \\
+              --cluster ai2/jupiter-cirrascale-2 --budget ai2/bfs2 --gpu-count 1
+
+        ``scripts/labelfree_train.py --target beaker`` builds these specs for you
+        across many projects; use this for a single manual job.
+
+        Args:
+            command: Training argv after ``bfs`` (container paths), space-separated.
+            projects_source: Beaker dataset id / ``weka://…`` / host path mounted at projects_mount.
+            zoo_source: Beaker dataset id / ``weka://…`` / host path for the model zoo, mounted at zoo_mount.
+            projects_mount: Container mount for project dirs (default /projects).
+            zoo_mount: Container mount for the model zoo (default /zoo).
+            output_dir: Container result dir (default /results).
+            task_name: Beaker task name.
+            docker_image: Docker image for the training container.
+            beaker_image: Beaker-hosted image (takes precedence over docker_image).
+            cluster: Beaker cluster name.
+            budget: Beaker budget account.
+            gpu_count: GPUs for the job.
+            gpu_type: GPU type constraint.
+            memory: Memory per job.
+            shared_memory: Shared memory per job.
+            cpu_count: CPUs per job.
+            output: Output YAML file path.
+            priority: Task priority.
+            preemptible: Whether the job can be preempted.
+            description: Experiment description.
+            timeout_hours: Max runtime in hours (0 = no limit).
+            max_retries: Auto-retries on preemption (only applied when preemptible).
+        """
+        import shlex
+
+        from .beaker import BeakerJobConfig, generate_beaker_yaml
+
+        command_args = shlex.split(command) if isinstance(command, str) else [str(c) for c in command]
+        if not command_args:
+            raise ValueError("`command` is empty — pass the training argv after `bfs` (container paths).")
+
+        if projects_mount == zoo_mount:
+            raise ValueError(
+                f"projects_mount and zoo_mount must differ (both are {projects_mount!r}); "
+                "identical mounts would silently drop one dataset."
+            )
+
+        # Single source of truth for the result path: if the command bakes in its
+        # own --output-dir, Beaker must archive *that* dir (where training writes),
+        # not the separately-defaulted output_dir param.
+        if "--output-dir" in command_args:
+            idx = command_args.index("--output-dir")
+            if idx + 1 < len(command_args):
+                output_dir = command_args[idx + 1]
+
+        config = BeakerJobConfig(
+            docker_image=docker_image,
+            beaker_image=beaker_image,
+            cluster=cluster,
+            budget=budget or None,
+            priority=priority,
+            preemptible=preemptible,
+            gpu_count=gpu_count,
+            gpu_type=gpu_type,
+            memory=memory,
+            shared_memory=shared_memory,
+            cpu_count=cpu_count,
+            output_dir=output_dir,
+            task_name=task_name,
+            command_args=command_args,
+            extra_data_mounts={projects_mount: projects_source, zoo_mount: zoo_source},
+            description=description,
+            timeout_hours=timeout_hours,
+            max_retries=max_retries if preemptible else 0,
+        )
+
+        out = generate_beaker_yaml(config, Path(output))
+        print(f"Beaker training spec written to: {out}")
+        print("\nSubmit with:")
+        print(f"  bfs beaker submit {out} --workspace <ai2/your-workspace>")
+
     @staticmethod
     def hello(
         cluster: str = "",

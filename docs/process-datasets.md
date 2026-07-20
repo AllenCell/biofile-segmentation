@@ -255,21 +255,26 @@ Usage examples:
 Three ways, matching how durable it must be:
 
 - **One-shot** — `/process-datasets <scope>` now (supervised, current session).
-- **`/loop` (supervised)** — `/loop <cadence> /process-datasets --label dataset --skip-done`.
-  Full agent reasoning per tick; not durable (dies with the session, 7-day cap). Good for
-  "watch the queue with me today."
-- **Durable OS timer (unattended)** — write the loop config to `~/.bfs-issue-watcher/config.json`
-  and install a `cron` line or `systemd --user` timer that invokes the skill **headless** on the
-  GPU/data host (only the local host has the GPU + `\\allen` mounts; the cloud can't run
-  `bfs batch`). Wrap each tick in `flock -n` so a long batch never double-launches:
+- **`/loop` (supervised)** — `/loop <cadence> /process-datasets --auto`. Full agent reasoning per
+  tick; reads `~/.bfs-issue-watcher/config.json` instead of prompting; not durable (dies with the
+  session, 7-day cap). Good for "watch the queue with me today."
+- **Durable OS timer (unattended)** — install `scripts/watcher_tick.sh` and a `cron` line or
+  `systemd --user` timer that runs it **headless** on the GPU/data host (only the local host has
+  the GPU + `\\allen` mounts; the cloud can't run `bfs batch`). No Claude session, so GitHub state
+  goes through `scripts/github_issue_state.py` + `GITHUB_TOKEN`. Wrap each tick in `flock -n` so a
+  long batch never double-launches:
 
   ```cron
-  0 6 * * * flock -n ~/.bfs-issue-watcher/.lock \
-      ~/.bfs-issue-watcher/tick.sh >> ~/.bfs-issue-watcher/watcher.log 2>&1
+  0 6 * * * GITHUB_TOKEN=ghp_... flock -n ~/.bfs-issue-watcher/.lock \
+      ~/.bfs-issue-watcher/watcher_tick.sh >> ~/.bfs-issue-watcher/watcher.log 2>&1
   ```
 
 Each tick: list open `dataset` issues not already marked done → parse → build filelists + params →
 validate → launch → record outcome (dedupe by barcode via label + local state file).
+
+**Full step-by-step setup** for all three tiers — the annotated `config.json`, the dry-run test,
+cron **and** systemd unit files, how to verify it's running, and how to stop it — is in
+[Running Loops (Automation)](running-loops.md#loop-a-dataset-watcher-process-datasets).
 
 ---
 

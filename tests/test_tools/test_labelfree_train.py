@@ -140,3 +140,154 @@ def test_ensure_project_config_keeps_existing(tmp_path):
 
 def test_ensure_project_config_none_when_nothing(tmp_path):
     assert lft.ensure_project_config(tmp_path / "proj", None) is None
+
+
+# --- Beaker planning (pure) ---
+
+
+def test_remap_container_path():
+    assert lft.remap_container_path("/proj/3500008771", "/proj", "/projects") == "/projects/3500008771"
+    assert lft.remap_container_path("/zoo/case1/nuclei/e.ckpt", "/zoo", "/zoo") == "/zoo/case1/nuclei/e.ckpt"
+    # trailing slash on the root is tolerated
+    assert lft.remap_container_path("/proj/a/b", "/proj/", "/projects") == "/projects/a/b"
+
+
+def test_remap_container_path_not_under_root_raises():
+    with pytest.raises(ValueError, match="not under root"):
+        lft.remap_container_path("/elsewhere/x", "/proj", "/projects")
+
+
+def test_common_root_multiple_and_single():
+    assert lft._common_root(["/proj/a", "/proj/b"]) == "/proj"
+    assert lft._common_root(["/proj/only"]) == "/proj"  # parent of a lone path
+
+
+def test_plan_beaker_train_remaps_paths_and_builds_command():
+    job = lft.TrainJob(
+        compartment="nuclei",
+        project_dirs=["/proj/3500008771"],
+        ckpts=["/zoo/case1/nuclei/epoch_590.ckpt"],
+        model_name="lf_select_nuclei_3500008771",
+        scope="per-barcode",
+        barcode="3500008771",
+    )
+    plan = lft.plan_beaker_train(
+        job,
+        projects_root="/proj",
+        zoo_root="/zoo",
+        projects_source="ai2/projects",
+        zoo_source="ai2/zoo",
+        n_epochs=5,
+    )
+    # task name is DNS-friendly (underscores -> dashes)
+    assert plan.task_name == "lf-train-lf-select-nuclei-3500008771"
+    # command uses container paths, no leading "bfs", no --gpu-devices
+    assert plan.command_args[0] == "train_labelfree_select"
+    assert "bfs" not in plan.command_args
+    assert "--gpu-devices" not in plan.command_args
+
+    def _val(flag):
+        return plan.command_args[plan.command_args.index(flag) + 1]
+
+    assert _val("--project-dirs") == "/projects/3500008771"
+    assert _val("--ckpts") == "/zoo/case1/nuclei/epoch_590.ckpt"
+    assert _val("--output-dir") == "/results"
+    assert _val("--n-epochs") == "5"
+    # mounts keyed by container path -> source
+    assert plan.extra_data_mounts == {"/projects": "ai2/projects", "/zoo": "ai2/zoo"}
+
+
+def test_plan_beaker_train_pooled_multi_project():
+    job = lft.TrainJob(
+        compartment="cell",
+        project_dirs=["/proj/a", "/proj/b"],
+        ckpts=["/zoo/c/cell/e.ckpt"],
+        model_name="lf_select_cell_pooled",
+        scope="pooled",
+    )
+    plan = lft.plan_beaker_train(job, projects_root="/proj", zoo_root="/zoo")
+    idx = plan.command_args.index("--project-dirs") + 1
+    assert plan.command_args[idx] == "/projects/a,/projects/b"
+    # sources default to the host roots when not given (keyed by mount path)
+    assert plan.extra_data_mounts == {"/projects": "/proj", "/zoo": "/zoo"}
+
+
+def test_plan_beaker_train_identical_mounts_raises():
+    job = lft.TrainJob("nuclei", ["/proj/x"], ["/zoo/c.ckpt"], "m", "per-barcode", barcode="x")
+    with pytest.raises(ValueError, match="must differ"):
+        lft.plan_beaker_train(
+            job, projects_root="/proj", zoo_root="/zoo", projects_mount="/shared", zoo_mount="/shared"
+        )
+
+
+# --- run_beaker orchestration ---
+
+
+def _beaker_args(tmp_path, **overrides):
+    from types import SimpleNamespace
+
+    args = SimpleNamespace(
+        output_dir=str(tmp_path / "out"),
+        beaker_projects_root="/proj",
+        beaker_zoo_root="/zoo",
+        beaker_spec_dir="",
+        beaker_projects_source="ai2/projects",
+        beaker_projects_mount="/projects",
+        beaker_zoo_source="ai2/zoo",
+        beaker_zoo_mount="/zoo",
+        beaker_output_mount="/results",
+        fl_source="preprocessed",
+        n_epochs=5,
+        test_split=0.1,
+        seg_eval=True,
+        seg_eval_out_max_percentile=99.5,
+        beaker_docker_image="img:latest",
+        beaker_cluster="ai2/c",
+        beaker_budget="ai2/b",
+        beaker_gpu_count=1,
+        beaker_gpu_type="h100",
+        beaker_submit=False,
+        dry_run=False,
+        beaker_workspace="",
+    )
+    for k, v in overrides.items():
+        setattr(args, k, v)
+    return args
+
+
+def _one_job():
+    return lft.TrainJob(
+        compartment="nuclei",
+        project_dirs=["/proj/3500008771"],
+        ckpts=["/zoo/case1/nuclei/e.ckpt"],
+        model_name="lf_select_nuclei_x",
+        scope="per-barcode",
+        barcode="x",
+    )
+
+
+def test_run_beaker_writes_spec_no_submit(tmp_path, capsys):
+    pytest.importorskip("yaml")
+    rc = lft.run_beaker([_one_job()], _beaker_args(tmp_path))
+    assert rc == 0
+    specs = list((tmp_path / "out" / "beaker").glob("*.yaml"))
+    assert len(specs) == 1
+    assert "Wrote 1 Beaker spec" in capsys.readouterr().out
+
+
+def test_run_beaker_submits_when_requested(tmp_path, monkeypatch):
+    pytest.importorskip("yaml")
+    import bfs2.beaker.submit as submit_mod
+
+    calls = []
+    monkeypatch.setattr(submit_mod, "submit_spec", lambda spec, workspace=None: calls.append((spec, workspace)))
+    args = _beaker_args(tmp_path, beaker_submit=True, beaker_workspace="ai2/ws")
+    rc = lft.run_beaker([_one_job()], args)
+    assert rc == 0
+    assert len(calls) == 1 and calls[0][1] == "ai2/ws"
+
+
+def test_run_beaker_submit_without_workspace_errors(tmp_path):
+    pytest.importorskip("yaml")
+    args = _beaker_args(tmp_path, beaker_submit=True, beaker_workspace="")
+    assert lft.run_beaker([_one_job()], args) == 1
