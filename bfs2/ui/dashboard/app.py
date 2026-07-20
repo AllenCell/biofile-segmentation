@@ -5842,8 +5842,24 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         paths = lineage_qc.write_lineage_qc_report(report, Path(cfg.project_root) / "lineage_qc", svg=svg)
         return "Wrote " + "; ".join(str(p) for p in paths)
 
+    # The export is synchronous and slow (per-instance diagnostics over tens of
+    # thousands of frame rows + a full lineage SVG render), so the server callback
+    # returns nothing until it finishes and a successful-but-slow run reads as
+    # broken. This clientside callback fires the instant the button is clicked to
+    # show progress text + a button spinner immediately; the server callback below
+    # overwrites both once the work completes.
+    clientside_callback(
+        "(n) => (n && n > 0) ? ['Generating QC report…', true] : "
+        "[window.dash_clientside.no_update, window.dash_clientside.no_update]",
+        Output("dv-lineage-qc-status", "children", allow_duplicate=True),
+        Output("dv-lineage-qc-export-btn", "loading", allow_duplicate=True),
+        Input("dv-lineage-qc-export-btn", "n_clicks"),
+        prevent_initial_call=True,
+    )
+
     @callback(
         Output("dv-lineage-qc-status", "children"),
+        Output("dv-lineage-qc-export-btn", "loading"),
         Input("dv-lineage-qc-export-btn", "n_clicks"),
         State("dv-scene", "value"),
         State("dv-lineage-qc-trueiou", "checked"),
@@ -5853,13 +5869,15 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         # Surface ANY failure to the status text (and the log) instead of silently
         # doing nothing — the export used to fail with no message when something
         # downstream raised. The actual traceback lands in the JSONL via log.exception.
+        # The second return value clears the button spinner set by the clientside
+        # callback above, whether the export succeeds or raises.
         if not cfg.project_root:
-            return "Open a project first."
+            return "Open a project first.", False
         try:
-            return _lineage_qc_export(scene, trueiou)
+            return _lineage_qc_export(scene, trueiou), False
         except Exception as exc:  # noqa: BLE001 - report to the user, never silently fail
             log.exception("[DV] lineage QC export failed")
-            return f"Export failed: {type(exc).__name__}: {exc}"
+            return f"Export failed: {type(exc).__name__}: {exc}", False
 
     # F17: the Play toggle enables/disables the playback Interval; each enabled tick
     # advances the 3D timepoint slider one frame (wrapping at the end). Pausing stops
