@@ -77,8 +77,9 @@ def test_labelfree_request_edge_loss_and_efficiency_defaults(tmp_path):
     request = _request(tmp_path)
 
     assert request.dice_weight == 0.0
-    assert request.tversky_alpha == 0.5
-    assert request.tversky_beta == 0.5
+    # Default alpha<beta tightens the footprint to the gold-mask edge (punishes missed foreground).
+    assert request.tversky_alpha == 0.3
+    assert request.tversky_beta == 0.7
     assert request.dice_foreground_pctl == 70.0
     assert request.deep_supervision is False
     assert request.deep_supr_num == 2
@@ -308,3 +309,21 @@ def test_labelfree_request_predictions_csv_str_coerced_to_path(tmp_path):
     request = _request(tmp_path, predictions_csv=str(csv))
     assert isinstance(request.predictions_csv, Path)
     assert request.predictions_csv == csv
+
+
+@pytest.mark.unit
+def test_labelfree_request_has_eval_skip_classes_field(tmp_path):
+    """Regression: seg-eval reads request.eval_skip_classes; a missing field silently disabled ALL
+    label-free seg-eval (AttributeError swallowed by the eval's try/except). It must exist here,
+    default empty, and normalize blank tokens."""
+    assert _request(tmp_path).eval_skip_classes == []
+    r = _request(tmp_path, eval_skip_classes=["apoptotic", "", "  "])
+    assert r.eval_skip_classes == ["apoptotic"]
+
+
+@pytest.mark.unit
+def test_labelfree_request_normalizes_stem_filters(tmp_path):
+    """holdout_stems / include_stems drop blank tokens so a stray comma never matches every pair."""
+    r = _request(tmp_path, holdout_stems=["003_A", "", " 004_B "], include_stems=["", "005_C"])
+    assert r.holdout_stems == ["003_A", "004_B"]
+    assert r.include_stems == ["005_C"]
