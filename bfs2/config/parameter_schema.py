@@ -140,7 +140,10 @@ class DenoiseParameters:
     # priority over denoise_compile_model and, unlike torch.compile, needs no
     # Triton — so it is the accelerator that actually works on Windows.
     denoise_use_tensorrt: bool = False
-    # Optional override for the .plan cache location (default: <preprocessed>/trt_cache).
+    # Optional override for the .plan cache location. Default (empty): the
+    # Cellpose model dir (<cellpose_models>/<model>_trt), shared across datasets.
+    # That model dir honors the CELLPOSE_LOCAL_MODELS_PATH env var (it is not
+    # always a fixed ~/.cellpose/models).
     denoise_trt_cache_dir: str = ""
 
 

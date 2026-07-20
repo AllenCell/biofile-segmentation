@@ -624,9 +624,12 @@ def denoise_all_channels_task(
         elif "CUDA_VISIBLE_DEVICES" in env:
             del env["CUDA_VISIBLE_DEVICES"]
 
-        # Workaround for Blackwell GPU + CUDA 13.0: force eager module loading.
-        # Lazy loading (default on CUDA 12+) can segfault on new architectures.
-        env["CUDA_MODULE_LOADING"] = "EAGER"
+        # CUDA module loading mode. EAGER is the Blackwell + CUDA 13.0 workaround
+        # for the cellpose eager-inference path (lazy loading can segfault on new
+        # architectures there). On the TensorRT path the net is a TRT engine, not
+        # that eager path, and TensorRT recommends LAZY for faster init + lower
+        # VRAM — so use LAZY only when TensorRT is enabled.
+        env["CUDA_MODULE_LOADING"] = "LAZY" if use_tensorrt else "EAGER"
         # Disable CUDA cache to avoid stale PTX compilations for new SM
         env["CUDA_CACHE_DISABLE"] = "1"
         # Remove system CUDA_PATH to prevent runtime from loading mismatched toolkit
@@ -1112,12 +1115,11 @@ def denoise_cp3_parallel(
     use_bfloat16 = str(params.get("denoise_use_bfloat16", "false")).lower() in ("true", "1", "yes")
     compile_model = str(params.get("denoise_compile_model", "false")).lower() in ("true", "1", "yes")
     use_tensorrt = str(params.get("denoise_use_tensorrt", "false")).lower() in ("true", "1", "yes")
-    # TRT engines are GPU/model-specific, not scene-specific, so cache them above
-    # the per-scene output dir (shared across scenes/files/runs). An explicit
-    # denoise_trt_cache_dir param overrides this default.
+    # TRT engines are GPU/model-specific, not scene-specific. When no explicit
+    # denoise_trt_cache_dir is set, leave this empty so the runner defaults the
+    # cache to the Cellpose model directory (<MODEL_DIR>/<model>_trt) — built
+    # once and reused across datasets/runs, alongside the model itself.
     trt_cache_dir = str(params.get("denoise_trt_cache_dir", "") or "")
-    if use_tensorrt and not trt_cache_dir:  # pragma: no cover - GPU-only TRT default path
-        trt_cache_dir = str(Path(output_dir).parent / "trt_cache")
     # Watchdog knobs: kill a subprocess only after this many seconds of zero
     # new completions (a hang), never just because a large 3D volume is slow.
     # `denoise_max_runtime_s` is an optional absolute ceiling (0 = disabled).

@@ -372,6 +372,32 @@ def _worker_thread_cublaslt_works() -> bool:
         return False
 
 
+def _resolve_denoise_trt_cache_dir(model_name: str) -> Path | None:
+    """Derive the default TensorRT cache dir from the Cellpose model directory.
+
+    Returns ``<cellpose MODEL_DIR>/<model_name>_trt`` so the denoise engine
+    caches alongside the Cellpose model itself (mirroring how segmentation and
+    label-free engines cache next to their weights), shared across datasets and
+    runs instead of in the per-dataset output folder. ``compile_model_trt``
+    nests its GPU-arch subdir + ``.plan`` underneath. The ``_trt`` suffix avoids
+    colliding with the ``<model_name>`` weights file in the same directory.
+    Reading cellpose's own ``MODEL_DIR`` honors ``CELLPOSE_LOCAL_MODELS_PATH``.
+
+    Returns None if cellpose's model dir cannot be resolved (e.g. cellpose not
+    importable), so the caller can decline TensorRT gracefully.
+    """
+    try:
+        from cellpose.models import MODEL_DIR
+
+        return Path(MODEL_DIR) / f"{model_name}_trt"
+    except Exception as exc:
+        print(
+            f"[CP3 Runner] Could not resolve Cellpose model dir for TRT cache ({type(exc).__name__}: {exc})",
+            flush=True,
+        )
+        return None
+
+
 def _apply_tensorrt(
     model,
     device_id: int,
@@ -391,16 +417,28 @@ def _apply_tensorrt(
     engine is cached as a ``.plan`` keyed by GPU arch + model + precision, so it
     builds once (~2 min) and loads instantly on every subsequent run.
 
+    When ``cache_dir`` is not provided, the cache defaults to the Cellpose model
+    directory (``<MODEL_DIR>/<model_name>_trt``) so the engine is reused across
+    datasets rather than rebuilt per output folder.
+
     Returns True if ``model.net`` was replaced by a TRT engine, else False so
     the caller can fall back to torch.compile / eager.
     """
     if not cache_dir:
+        derived = _resolve_denoise_trt_cache_dir(model_name)
+        if derived is None:
+            print(
+                f"[CP3 Runner] GPU {device_id} slot {slot}: --use_tensorrt set but no "
+                f"--trt_cache_dir provided and Cellpose model dir is unavailable; skipping TensorRT",
+                flush=True,
+            )
+            return False
+        cache_dir = str(derived)
         print(
-            f"[CP3 Runner] GPU {device_id} slot {slot}: --use_tensorrt set but no "
-            f"--trt_cache_dir provided; skipping TensorRT",
+            f"[CP3 Runner] GPU {device_id} slot {slot}: no --trt_cache_dir provided; "
+            f"caching denoise TRT engine in Cellpose model dir: {cache_dir}",
             flush=True,
         )
-        return False
     try:
         import sys
         from pathlib import Path
@@ -1362,7 +1400,8 @@ def main():
         "--trt_cache_dir",
         type=str,
         default=None,
-        help="Directory for cached TensorRT .plan engines (required when --use_tensorrt is set).",
+        help="Directory for cached TensorRT .plan engines (optional; defaults to the Cellpose "
+        "model dir, honoring CELLPOSE_LOCAL_MODELS_PATH, when omitted).",
     )
     ap.add_argument(
         "--trt_batch_size",
