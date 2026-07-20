@@ -222,7 +222,7 @@ tensorrt = [
 # cp314t-retagged wheel is pre-installed for 3.14t (_preinstall_triton_py314).
 # Also directly installable via `uv pip install bfs2[compile]` on 3.13/3.14.
 compile = [
-    "triton-windows==3.7.0.post26; platform_system == 'Windows'",
+    "triton-windows==3.7.1.post27; platform_system == 'Windows'",
 ]
 
 # Analytics (DuckDB + Arrow)
