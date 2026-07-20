@@ -303,6 +303,25 @@ The installer uses `uv` which automatically downloads and manages Python version
 - Includes zarr files, feature parquets, classification outputs, and tracking CSVs
 - Network path rewriting for shared storage access
 
+### Data Viewer (Interactive Analysis)
+
+Interactive, general-purpose exploration of tracking/feature/classification results,
+fused with the image data in napari. Open it from **Visualize → Napari Viewer →
+"Data Viewer"** (requires the `analytics` extra: `pip install -e ".[analytics]"`).
+
+- Runs as a **Plotly Dash app in its own native window** (via pywebview), beside napari
+- Graph **any** numeric feature (e.g. object volume) vs time, color-coded by **any**
+  categorical column (e.g. `predicted_class`); overlay, **trellis** small-multiples,
+  histogram/box/violin/bar, and **stacked-area** class-proportion charts
+- Click / box / lasso-select tracks → **Visualize in napari** filters the **same**
+  persistent viewer to the selection (no relaunch)
+- **DuckDB** backend merges `features` + `tracked` + `classification` tables (parquet,
+  CSV, or a mix); works for both legacy **TIF** and **OME-Zarr** projects
+- Export an **interactive HTML** chart or a **per-track MP4** (cropped orthogonal movie
+  following the track, with a synced feature-vs-time playhead)
+
+See the **[Data Viewer guide](docs/data-viewer.md)** for the full walkthrough and API reference.
+
 ---
 
 ## Documentation
@@ -314,6 +333,7 @@ The installer uses `uv` which automatically downloads and manages Python version
 - **[Installation Guide](docs/installation.md)** - Detailed setup for all platforms
 - **[Quick Start Tutorial](docs/quickstart.md)** - 5-minute walkthrough
 - **[Plugin System](docs/PLUGINS.md)** - Write custom postprocessing plugins (6 built-in examples)
+- **[Data Viewer Guide](docs/data-viewer.md)** - Interactive track analysis + napari fusion dashboard
 - **[Testing Guide](docs/TESTING.md)** - For contributors and developers
 - **[Environment Setup](docs/environment-setup.md)** - Dual environment configuration
 

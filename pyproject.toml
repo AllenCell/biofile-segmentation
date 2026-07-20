@@ -211,6 +211,12 @@ tensorrt = [
 analytics = [
     "duckdb>=1.4",
     "pyarrow>=23.0",
+    # Interactive Data Viewer (Dash app in a native pywebview window). Plotly is
+    # imported directly (track_plots.py, dashboard/app.py), so declare it
+    # explicitly rather than relying on Dash's transitive dependency.
+    "plotly>=5.0",
+    "dash>=2.18",
+    "pywebview>=5.3",
 ]
 
 # Development dependencies

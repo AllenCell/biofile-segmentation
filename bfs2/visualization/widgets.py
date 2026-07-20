@@ -12,7 +12,6 @@ import time
 from typing import Any
 
 import numpy as np
-from magicgui import magicgui
 
 from .lineage_tree import LineageTreeWidget
 from .napari_viewer import (
@@ -138,6 +137,7 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
     >>> widget = create_position_selector_widget(state, scene_ids)
     >>> viewer.window.add_dock_widget(widget, area='left')
     """
+    from magicgui import magicgui
 
     @magicgui(
         scene_id={"widget_type": "ComboBox", "choices": available_scene_ids, "label": "Scene ID"},
@@ -637,6 +637,7 @@ def create_track_filter_widget(state: VisualizationState):
     >>> widget = create_track_filter_widget(state)
     >>> viewer.window.add_dock_widget(widget, area='left')
     """
+    from magicgui import magicgui
 
     @magicgui(
         show_selected={"widget_type": "CheckBox", "text": "Show Selected Track Only"},
@@ -816,6 +817,78 @@ def create_track_filter_widget(state: VisualizationState):
             traceback.print_exc()
 
     return track_filter_widget
+
+
+def apply_track_filter(state: VisualizationState, track_ids: list[int], mode: str = "overlay") -> int:
+    """Filter the tracks layer to one or more track ids (multi-track).
+
+    Generalizes the single-track filter branch of ``create_track_filter_widget``
+    so an external caller (the Data Viewer over IPC) can highlight an arbitrary
+    set of tracks. Passing an empty ``track_ids`` restores all tracks.
+
+    Parameters
+    ----------
+    state : VisualizationState
+        Holds ``current_track_data`` (N×5: track_id, t, z, y, x),
+        ``current_tracks_layer`` and ``original_track_graph``.
+    track_ids : list[int]
+        Track ids to display. Empty -> show all tracks.
+    mode : str
+        ``"overlay"`` (default) shows the selected tracks together with the
+        subset of the lineage graph connecting them; any other value behaves
+        the same for now (reserved for future modes).
+
+    Returns
+    -------
+    int
+        Number of track points displayed after filtering (0 if no layer/data).
+    """
+    if state.current_track_data is None or state.current_tracks_layer is None:
+        return 0
+
+    layer = state.current_tracks_layer
+    data = state.current_track_data
+
+    wanted = {int(t) for t in track_ids}
+    if not wanted:
+        # Restore all tracks.
+        layer.data = data
+        layer.properties = {
+            "z_position": data[:, 2].copy(),
+            "track_id": data[:, 0].astype(int),
+            "time": data[:, 1].copy(),
+        }
+        layer.graph = {}
+        layer.refresh()
+        return int(len(data))
+
+    mask = np.isin(data[:, 0].astype(int), list(wanted))
+    filtered = data[mask]
+    if len(filtered) == 0:
+        return 0
+
+    layer.data = filtered
+    layer.properties = {
+        "z_position": filtered[:, 2].copy(),
+        "track_id": filtered[:, 0].astype(int),
+        "time": filtered[:, 1].copy(),
+    }
+
+    # Restrict the lineage graph to edges fully inside the selected set.
+    # Parent values may be stored as a scalar or a list; normalize to a list
+    # first (same pattern as _get_subtree_track_ids) before filtering edges.
+    orig_graph = getattr(state, "original_track_graph", {}) or {}
+
+    def _parents_list(parents):
+        return parents if isinstance(parents, (list, tuple)) else [parents]
+
+    layer.graph = {
+        int(child): [int(p) for p in _parents_list(parents) if int(p) in wanted]
+        for child, parents in orig_graph.items()
+        if int(child) in wanted and any(int(p) in wanted for p in _parents_list(parents))
+    }
+    layer.refresh()
+    return int(len(filtered))
 
 
 def update_track_filter_choices(state: VisualizationState):
