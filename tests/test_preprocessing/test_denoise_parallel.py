@@ -1039,3 +1039,142 @@ def test_denoise_cp3_parallel_forwards_watchdog_params(tmp_path, monkeypatch):
     assert exit_code == 0
     assert captured["stall_timeout_s"] == 1234.0
     assert captured["max_runtime_s"] == 9999.0
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_single_gpu_pins_and_remaps():
+    """A single physical GPU id pins via CUDA_VISIBLE_DEVICES and remaps --device to 0."""
+    device_arg, visible = denoise_parallel.resolve_device_isolation("1")
+    assert device_arg == "0"
+    assert visible == "1"
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_single_gpu_zero():
+    """GPU 0 still gets isolated (visible='0', remapped to 0)."""
+    device_arg, visible = denoise_parallel.resolve_device_isolation("0")
+    assert device_arg == "0"
+    assert visible == "0"
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_multi_gpu_passes_through():
+    """A multi-GPU list keeps legacy behavior: no isolation, list passed through."""
+    device_arg, visible = denoise_parallel.resolve_device_isolation("0,1")
+    assert device_arg == "0,1"
+    assert visible is None
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_none_is_noop():
+    """Unset device leaves both unset."""
+    assert denoise_parallel.resolve_device_isolation(None) == (None, None)
+
+
+@pytest.mark.unit
+def test_resolve_device_isolation_strips_whitespace():
+    """Whitespace around a single id is tolerated."""
+    assert denoise_parallel.resolve_device_isolation(" 1 ") == ("0", "1")
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_pins_single_gpu_via_cuda_visible_devices(tmp_path, monkeypatch):
+    """Sharded single-GPU launch sets CUDA_VISIBLE_DEVICES and remaps --device to 0."""
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            captured["env"] = kwargs.get("env")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(tmp_path / "out"),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        gpu_device="1",
+    )
+
+    argv = captured["args"]
+    assert "--device" in argv
+    assert argv[argv.index("--device") + 1] == "0"
+    assert captured["env"].get("CUDA_VISIBLE_DEVICES") == "1"
+
+
+@pytest.mark.unit
+def test_denoise_all_channels_task_multi_gpu_does_not_pin(tmp_path, monkeypatch):
+    """Non-sharded multi-GPU launch passes the list through and leaves CUDA_VISIBLE_DEVICES unset."""
+    captured: dict = {}
+
+    class _FakeStdout:
+        def __init__(self) -> None:
+            self._done = False
+
+        def readline(self) -> str:
+            if self._done:
+                return ""
+            self._done = True
+            return "ok\n"
+
+        def close(self) -> None:
+            return None
+
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            captured["args"] = kwargs.get("args")
+            captured["env"] = kwargs.get("env")
+            self.stdout = _FakeStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._done else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0,1,2,3")
+
+    denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(tmp_path / "out"),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+        gpu_device="0,1",
+    )
+
+    argv = captured["args"]
+    assert argv[argv.index("--device") + 1] == "0,1"
+    # Legacy behavior: inherited CUDA_VISIBLE_DEVICES is stripped (not pinned).
+    assert "CUDA_VISIBLE_DEVICES" not in captured["env"]
