@@ -5,7 +5,10 @@ from __future__ import annotations
 import pytest
 
 from bfs2.preprocessing.orchestrator import _batch_success, _skipped_enabled_stages
-from bfs2.ui.streamlit_app.pages.preprocessing import build_label_free_request_kwargs
+from bfs2.ui.streamlit_app.pages.preprocessing import (
+    _resolve_local_raw_tif,
+    build_label_free_request_kwargs,
+)
 
 
 @pytest.mark.unit
@@ -75,3 +78,64 @@ def test_batch_success_true_when_all_enabled_stages_ran():
 
     assert success is True
     assert skipped == []
+
+
+# ---------------------------------------------------------------------------
+# Tests for _resolve_local_raw_tif (Generate Float Stats Raw-folder resolution)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_resolve_local_raw_tif_finds_in_raw_crop(tmp_path):
+    """Cropped projects write to Raw_Crop; the resolver must find it there."""
+    stem = "exp_20260501_5"
+    scene_dir = tmp_path / "Raw_Crop" / f"{stem}_S0"
+    scene_dir.mkdir(parents=True)
+    tif = scene_dir / f"{stem}_S0_C3_T0001.tif"
+    tif.write_bytes(b"x")
+
+    result = _resolve_local_raw_tif(tmp_path, "_Crop", stem, scene=0, bf_channel=3, timepoint=1)
+    assert result == tif
+
+
+@pytest.mark.unit
+def test_resolve_local_raw_tif_finds_plain_raw(tmp_path):
+    stem = "exp"
+    scene_dir = tmp_path / "Raw" / f"{stem}_S2"
+    scene_dir.mkdir(parents=True)
+    tif = scene_dir / f"{stem}_S2_C0_T0005.tif"
+    tif.write_bytes(b"x")
+
+    result = _resolve_local_raw_tif(tmp_path, "", stem, scene=2, bf_channel=0, timepoint=5)
+    assert result == tif
+
+
+@pytest.mark.unit
+def test_resolve_local_raw_tif_tolerates_ome_tif(tmp_path):
+    stem = "exp"
+    scene_dir = tmp_path / "Raw" / f"{stem}_S0"
+    scene_dir.mkdir(parents=True)
+    tif = scene_dir / f"{stem}_S0_C1_T0001.ome.tif"
+    tif.write_bytes(b"x")
+
+    result = _resolve_local_raw_tif(tmp_path, "", stem, scene=0, bf_channel=1, timepoint=1)
+    assert result == tif
+
+
+@pytest.mark.unit
+def test_resolve_local_raw_tif_returns_none_when_absent(tmp_path):
+    (tmp_path / "Raw").mkdir()
+    result = _resolve_local_raw_tif(tmp_path, "", "exp", scene=0, bf_channel=3, timepoint=1)
+    assert result is None
+
+
+@pytest.mark.unit
+def test_resolve_local_raw_tif_ignores_other_channel(tmp_path):
+    """A tif for a different channel must not be returned."""
+    stem = "exp"
+    scene_dir = tmp_path / "Raw" / f"{stem}_S0"
+    scene_dir.mkdir(parents=True)
+    (scene_dir / f"{stem}_S0_C0_T0001.tif").write_bytes(b"x")
+
+    result = _resolve_local_raw_tif(tmp_path, "", stem, scene=0, bf_channel=3, timepoint=1)
+    assert result is None

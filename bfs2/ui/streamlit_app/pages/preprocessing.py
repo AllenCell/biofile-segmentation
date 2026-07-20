@@ -141,6 +141,7 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "lf_roi_size",
     "lf_sw_batch_size",
     "lf_overlap",
+    "lf_models_to_run",
     "lf_rescale_mode",
     "lf_ch0_out_min",
     "lf_ch0_out_max",
@@ -307,6 +308,49 @@ def _cached_discover_lf_models(model_dir_str: str, variant: str, fingerprint: st
     from bfs2.preprocessing.label_free_prediction import discover_models
 
     return discover_models(Path(model_dir_str), variant=variant)
+
+
+def _resolve_local_raw_tif(
+    preprocessed_dir: Path,
+    crop_suffix: str,
+    raw_stem: str,
+    scene: int,
+    bf_channel: int,
+    timepoint: int,
+) -> Path | None:
+    """Locate the extracted brightfield Raw TIF for a (scene, channel, timepoint).
+
+    Mirrors the orchestrator's Raw-folder resolution (``Raw{suffix}`` → ``Raw_Crop``
+    → ``Raw``) and globs for the channel/timepoint TIF, tolerating ``.tif``,
+    ``.tiff`` and ``.ome.tif`` extensions. Returns ``None`` when no local Raw tif
+    exists so the caller can fall back to reading the source file.
+    """
+    scene_folder = f"{raw_stem}_S{scene}"
+    # A literal dot right after the zero-padded timepoint anchors the extension,
+    # so we match ``.tif`` / ``.tiff`` / ``.ome.tif`` but never a longer
+    # timepoint like ``T00010``. Results are filtered to tif extensions.
+    ct_token = f"_C{bf_channel}_T{timepoint:04d}."
+
+    def _first_tif(directory: Path, pattern: str) -> Path | None:
+        hits = sorted(h for h in directory.glob(pattern) if h.name.lower().endswith((".tif", ".tiff")))
+        return hits[0] if hits else None
+
+    raw_dir_candidates = [
+        preprocessed_dir / f"Raw{crop_suffix}",
+        preprocessed_dir / "Raw_Crop",
+        preprocessed_dir / "Raw",
+    ]
+    for raw_dir in raw_dir_candidates:
+        scene_dir = raw_dir / scene_folder
+        if scene_dir.exists():
+            hit = _first_tif(scene_dir, f"*{ct_token}*")
+            if hit:
+                return hit
+        if raw_dir.exists():
+            hit = _first_tif(raw_dir, f"*_S{scene}{ct_token}*")
+            if hit:
+                return hit
+    return None
 
 
 def _parse_gpu_ids(value: str | int | None) -> list[int]:
@@ -2057,6 +2101,21 @@ def render_label_free_tab(params: dict):
 
     st.success(f"Found models: {', '.join(available.keys())}")
 
+    # Let the user choose which compartments to run inference for.
+    LF_MODELS_DISPLAY = {"both": "Both (nuclei + cell)", "nuclei": "Nuclei only", "cell": "Cell only"}
+    lf_run_options = ["both"] if ("nuclei" in available and "cell" in available) else []
+    lf_run_options += [name for name in ("nuclei", "cell") if name in available]
+    _lf_run_cur = get_param(params, "lf_models_to_run", "both")
+    sm.radio(
+        "Run inference for",
+        "lf_models_to_run",
+        options=lf_run_options,
+        default=_lf_run_cur if _lf_run_cur in lf_run_options else lf_run_options[0],
+        format_func=lambda x: LF_MODELS_DISPLAY[x],
+        horizontal=True,
+        help="Choose which synthetic channels to generate. Selecting one skips the other model entirely.",
+    )
+
     # Populate checkpoint paths for provenance tracking
     for _model_name, _lf_config in available.items():
         if _model_name in ("nuclei", "cell") and hasattr(_lf_config, "ckpt_path"):
@@ -2196,10 +2255,18 @@ def render_label_free_tab(params: dict):
         except (ValueError, IndexError):
             pass
 
-    # Look for existing stats in LabelFree output (for Load button)
+    # Look for existing stats in LabelFree output (for Load button).
+    # Mirror the orchestrator, which writes to LabelFree{crop_suffix}; fall back
+    # to the plain folder so older non-crop output still loads.
+    from bfs2.preprocessing.crop import get_crop_suffix
     from bfs2.preprocessing.intensity_analysis import get_scene_directories
 
-    lf_output_base = project_root / "preprocessed" / "LabelFree"
+    _lf_out_suffix = get_crop_suffix(params)
+    lf_output_base = project_root / "preprocessed" / f"LabelFree{_lf_out_suffix}"
+    if _lf_out_suffix and not lf_output_base.exists():
+        _lf_plain = project_root / "preprocessed" / "LabelFree"
+        if _lf_plain.exists():
+            lf_output_base = _lf_plain
     lf_scene_dirs = get_scene_directories(lf_output_base) if lf_output_base.exists() else []
 
     ctrl1, ctrl2 = st.columns(2)
@@ -2258,8 +2325,9 @@ def render_label_free_tab(params: dict):
     if generate_btn and raw_path:
         import json
 
+        from bfs2.preprocessing.crop import get_crop_suffix
         from bfs2.preprocessing.intensity_analysis import compute_float_stats
-        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor, select_models_to_run
         from bfs2.ui.streamlit_app.pages.load_data import get_cached_zstack_for_crop
 
         bf_ch = int(get_param(params, "bf_channel_index", 0))
@@ -2278,22 +2346,31 @@ def render_label_free_tab(params: dict):
         variant = get_param(params, "lf_model_variant", "")
         _fp2 = _lf_model_dir_fingerprint(str(model_dir.resolve()))
         lf_available = _cached_discover_lf_models(str(model_dir.resolve()), variant, _fp2)
+        # Respect the compartment selection so stats are only computed for models
+        # that will actually run (drives the constant-rescaling thresholds).
+        lf_selection = get_param(params, "lf_models_to_run", "both")
+        lf_available = select_models_to_run(lf_available, lf_selection)
 
         if not lf_available:
             st.error("No label-free models found")
         else:
             bf_load_path = resolved_paths_by_scene.get(selected_scene, raw_path)
             raw_stem = Path(bf_load_path).stem
-            local_raw_tif = (
-                project_root
-                / "preprocessed"
-                / "Raw"
-                / f"{raw_stem}_S{selected_scene}"
-                / f"{raw_stem}_S{selected_scene}_C{bf_ch}_T{first_tp:04d}.tif"
+            # Mirror the orchestrator's Raw-folder resolution (Raw{suffix} →
+            # Raw_Crop → Raw) and glob for the brightfield TIF, so cropped
+            # projects and .ome.tif outputs resolve instead of silently falling
+            # back to a network re-read of the source file.
+            local_raw_tif = _resolve_local_raw_tif(
+                project_root / "preprocessed",
+                get_crop_suffix(params),
+                raw_stem,
+                selected_scene,
+                bf_ch,
+                first_tp,
             )
             with st.spinner(f"Loading BF (C{bf_ch}, T{first_tp}, S{selected_scene}) and running prediction..."):
                 bf_vol = None
-                if local_raw_tif.exists():
+                if local_raw_tif is not None:
                     try:
                         import tifffile
 
@@ -2303,7 +2380,9 @@ def render_label_free_tab(params: dict):
                         st.warning(f"Local Raw read failed ({_e}); falling back to source file")
                         bf_vol = None
                 if bf_vol is None:
-                    bf_vol = get_cached_zstack_for_crop(bf_load_path, first_tp, bf_ch, selected_scene)
+                    # get_cached_zstack_for_crop indexes timepoints 0-based, but
+                    # first_tp is the 1-based tp_range start.
+                    bf_vol = get_cached_zstack_for_crop(bf_load_path, max(first_tp - 1, 0), bf_ch, selected_scene)
                 if bf_vol is None:
                     st.error(
                         f"Failed to load brightfield (C{bf_ch}, T{first_tp}, S{selected_scene}) from {bf_load_path}"
@@ -2312,8 +2391,10 @@ def render_label_free_tab(params: dict):
                     lf_backend = get_param(params, "label_free_backend", "pytorch")
                     all_stats: dict[int, dict] = {}
 
-                    # Reuse predictor cache (same pattern as _run_lf_prediction_cached in load_data)
-                    _pred_cache_key = f"_lf_predictors_{model_dir}_{variant}_{lf_backend}"
+                    # Reuse predictor cache (same pattern as _run_lf_prediction_cached in load_data).
+                    # Key by selection so switching nuclei/cell/both does not reuse a
+                    # predictor for a now-deselected model.
+                    _pred_cache_key = f"_lf_predictors_{model_dir}_{variant}_{lf_backend}_{lf_selection}"
                     predictors = get_state(_pred_cache_key)
                     if predictors is None:
                         import torch
@@ -2330,6 +2411,9 @@ def render_label_free_tab(params: dict):
                                 backend=lf_backend,
                             )
                         set_state(_pred_cache_key, predictors)
+                    else:
+                        # Drop any cached predictor for a model not in the current selection.
+                        predictors = {n: p for n, p in predictors.items() if n in lf_available}
 
                     from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -2340,7 +2424,9 @@ def render_label_free_tab(params: dict):
                         stats["channel"] = model_idx
                         return model_idx, stats
 
-                    models_to_run = [(n, i) for n, i in [("nuclei", 0), ("cell", 1)] if n in predictors]
+                    models_to_run = [
+                        (n, i) for n, i in [("nuclei", 0), ("cell", 1)] if n in lf_available and n in predictors
+                    ]
                     with ThreadPoolExecutor(max_workers=len(models_to_run)) as executor:
                         futures = {executor.submit(_predict_and_stats, n, i): n for n, i in models_to_run}
                         for future in as_completed(futures):

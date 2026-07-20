@@ -429,3 +429,4 @@ class TestDiscoverModels:
         _make_flat_model(tmp_path, "nuclei")
         result = discover_models(tmp_path, variant="nonexistent_variant")
         assert result == {}
+

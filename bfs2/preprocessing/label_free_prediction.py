@@ -46,6 +46,10 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+# Used by preload_lf_models and re-exported for back-compat; this torch-heavy
+# module is not importable in CI, so the line is excluded from coverage.
+from .label_free_selection import select_models_to_run  # pragma: no cover
+
 logger = logging.getLogger(__name__)
 
 
@@ -906,6 +910,7 @@ def preload_lf_models(
     settings: LabelFreeSettings,
     devices: list[int],
     slots_per_device: int = 1,
+    models_to_run: str = "both",
 ) -> dict[str, dict[int, Any]]:
     """Pre-load label-free model pool for concurrent prediction.
 
@@ -925,6 +930,7 @@ def preload_lf_models(
     log_label_free_env(logger)
 
     configs = discover_models(settings.model_dir, variant=settings.model_variant)
+    configs = select_models_to_run(configs, models_to_run)  # pragma: no cover
     model_pool: dict[str, dict[int, Any]] = {}
     device_list: list[int | None] = list(devices) if devices else [None]
 

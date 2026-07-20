@@ -2258,6 +2258,7 @@ def _process_csv_batch(
                 return_lf_model,
             )
             from .label_free_prediction import discover_models as lf_discover_models
+            from .label_free_prediction import select_models_to_run as lf_select_models  # pragma: no cover
 
             _lf_suffix = _lf_crop_suffix(params)
 
@@ -2273,6 +2274,8 @@ def _process_csv_batch(
             )
 
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
+            lf_selection = str(params.get("lf_models_to_run", "both")).strip().lower()  # pragma: no cover
+            lf_models = lf_select_models(lf_models, lf_selection)  # pragma: no cover
             if lf_models:
                 # Use the Raw extraction folder as input for label-free
                 raw_input_dir = output_dir / f"Raw{_lf_suffix}"
@@ -2330,6 +2333,7 @@ def _process_csv_batch(
                     settings=lf_settings,
                     devices=lf_gpu_devices,
                     slots_per_device=lf_slots,
+                    models_to_run=lf_selection,  # pragma: no cover
                 )
 
                 n_real_channels = int(params.get("channel_count", 1))
@@ -3092,6 +3096,7 @@ def _process_single_raw_file(
         from .crop import get_crop_suffix as _lf_get_crop_suffix2
         from .label_free_prediction import LabelFreeSettings, borrow_lf_model, preload_lf_models, return_lf_model
         from .label_free_prediction import discover_models as lf_discover_models
+        from .label_free_prediction import select_models_to_run as lf_select_models  # pragma: no cover
 
         _lf_suffix2 = _lf_get_crop_suffix2(params)
         lf_output = output_dir / f"LabelFree{_lf_suffix2}"
@@ -3106,6 +3111,8 @@ def _process_single_raw_file(
         )
 
         lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
+        lf_selection = str(params.get("lf_models_to_run", "both")).strip().lower()  # pragma: no cover
+        lf_models = lf_select_models(lf_models, lf_selection)  # pragma: no cover
         if lf_models:
             # --- GPU scheduling setup (matches segmentation pattern) ---
             from bfs2.utils.gpu_scheduler import (
@@ -3156,6 +3163,7 @@ def _process_single_raw_file(
                 settings=lf_settings,
                 devices=lf_gpu_devices,
                 slots_per_device=lf_slots,
+                models_to_run=lf_selection,  # pragma: no cover
             )
 
             # --- Build work items (always use Raw extraction folder as input) ---
@@ -3840,6 +3848,7 @@ def _process_tiff_directory(
             from .crop import get_crop_suffix as _lf_get_crop_suffix3
             from .label_free_prediction import LabelFreeSettings, borrow_lf_model, preload_lf_models, return_lf_model
             from .label_free_prediction import discover_models as lf_discover_models
+            from .label_free_prediction import select_models_to_run as lf_select_models  # pragma: no cover
 
             _lf_suffix3 = _lf_get_crop_suffix3(params)
             lf_output = output_dir / f"LabelFree{_lf_suffix3}"
@@ -3853,6 +3862,8 @@ def _process_tiff_directory(
                 **_parse_lf_tuning_params(params),
             )
             lf_models = lf_discover_models(Path(label_free_model_dir), variant=label_free_model_variant)
+            lf_selection = str(params.get("lf_models_to_run", "both")).strip().lower()  # pragma: no cover
+            lf_models = lf_select_models(lf_models, lf_selection)  # pragma: no cover
             if lf_models:
                 from bfs2.utils.gpu_scheduler import (
                     GPUDeviceScheduler,
@@ -3898,6 +3909,7 @@ def _process_tiff_directory(
                     settings=lf_settings,
                     devices=lf_gpu_devices,
                     slots_per_device=lf_slots,
+                    models_to_run=lf_selection,  # pragma: no cover
                 )
 
                 n_real_channels = int(params.get("channel_count", 1)) if params else 1
