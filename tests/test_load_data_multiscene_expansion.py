@@ -126,6 +126,50 @@ class TestExpandPathsToPerSceneRows:
         assert (result["tp_end"] == 10).all()
         assert (result["channels"] == "0,1").all()
 
+    def test_skeleton_preserves_bead_path_across_scenes(self):
+        """bead_path carries over from skeleton to every scene row (fixed-shape row-drop gotcha)."""
+        from bfs2.ui.streamlit_app.pages import load_data
+
+        fake_meta = {"num_scenes": 2, "scene_names": ["S0", "S1"], "estimated_well_ids": []}
+        skeleton = pd.DataFrame(
+            [
+                {
+                    "path": "/x.nd2",
+                    "selected": True,
+                    "br_path": "/br.tif",
+                    "bead_path": "/beads.nd2",
+                },
+            ]
+        )
+        with (
+            patch.object(load_data, "safe_path_exists", return_value=True),
+            patch.object(load_data, "is_url_path", return_value=False),
+            patch.object(load_data, "get_cached_metadata", return_value=fake_meta),
+            patch.object(load_data, "get_state", return_value="nd2_direct"),
+        ):
+            result = load_data._expand_paths_to_per_scene_rows(skeleton)
+
+        assert len(result) == 2
+        assert "bead_path" in result.columns
+        assert (result["bead_path"] == "/beads.nd2").all()
+
+    def test_skeleton_without_bead_path_column_yields_blank(self):
+        """A skeleton lacking bead_path still emits the column (blank), not a KeyError."""
+        from bfs2.ui.streamlit_app.pages import load_data
+
+        fake_meta = {"num_scenes": 1, "scene_names": ["S0"], "estimated_well_ids": []}
+        skeleton = pd.DataFrame([{"path": "/x.nd2", "selected": True, "br_path": ""}])
+        with (
+            patch.object(load_data, "safe_path_exists", return_value=True),
+            patch.object(load_data, "is_url_path", return_value=False),
+            patch.object(load_data, "get_cached_metadata", return_value=fake_meta),
+            patch.object(load_data, "get_state", return_value="nd2_direct"),
+        ):
+            result = load_data._expand_paths_to_per_scene_rows(skeleton)
+
+        assert "bead_path" in result.columns
+        assert (result["bead_path"] == "").all()
+
     def test_skeleton_missing_file_falls_back_to_single_scene_row(self):
         """If metadata can't be read, helper still emits one row (scene 0) — never zero."""
         from bfs2.ui.streamlit_app.pages import load_data

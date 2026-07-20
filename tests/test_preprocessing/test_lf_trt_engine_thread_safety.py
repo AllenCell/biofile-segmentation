@@ -14,8 +14,10 @@ These tests verify:
 3. Calls are observably serialized (only one thread inside the critical
    section at a time).
 
-The TRT engine itself isn't loaded — we monkey-patch the inner ``_context``
-and ``_stream`` with stand-ins so we can run the test without GPUs.
+The TRT engine itself isn't loaded — we monkey-patch the inner ``_context`` and ``_stream`` with
+stand-ins (they are what the lock protects). The attribute test is CPU-only; the concurrent-forward
+test is marked ``@pytest.mark.gpu`` because ``forward()`` runs ``torch.cuda.set_device`` and
+allocates the output on the engine's CUDA device.
 """
 
 from __future__ import annotations
@@ -86,11 +88,13 @@ class _FakeStream:
         pass
 
 
-def _build_module_without_engine(input_dtype: torch.dtype = torch.float32) -> LFTRTEngineModule:
-    """Construct an LFTRTEngineModule shell without loading a real engine."""
+def _build_module_without_engine(input_dtype: torch.dtype = torch.float32, device: str = "cpu") -> LFTRTEngineModule:
+    """Construct an LFTRTEngineModule shell without loading a real engine. ``device`` must be a CUDA
+    device for tests that call ``forward()`` (it runs ``torch.cuda.set_device`` + allocates on the
+    device); ``cpu`` is fine for tests that only inspect attributes."""
     mod = LFTRTEngineModule.__new__(LFTRTEngineModule)
     torch.nn.Module.__init__(mod)
-    mod._device = torch.device("cpu")
+    mod._device = torch.device(device)
     mod._input_name = "input"
     mod._output_name = "output"
     mod._input_dtype = input_dtype
@@ -108,18 +112,24 @@ def test_inference_lock_attribute_exists() -> None:
     assert a._inference_lock is not b._inference_lock
 
 
-@pytest.mark.unit
+@pytest.mark.gpu
 def test_concurrent_forward_calls_are_serialized() -> None:
-    """8 threads racing forward() must never overlap in the critical section."""
+    """8 threads racing forward() must never overlap in the critical section.
+
+    Requires a real CUDA device: forward() runs torch.cuda.set_device() and allocates the output on
+    the engine's device. Only the TRT execution context/stream are faked (they are what the lock
+    protects); the device ops are real."""
+    if not torch.cuda.is_available():
+        pytest.skip("LFTRTEngineModule.forward() executes on a CUDA device")
     output_shape = (1, 1, 4, 8, 8)
     fake_ctx = _FakeContext(output_shape)
     fake_stream = _FakeStream()
 
-    mod = _build_module_without_engine()
+    mod = _build_module_without_engine(device="cuda:0")
     mod._context = fake_ctx
     mod._stream = fake_stream
 
-    inputs = [torch.zeros(1, 1, 4, 8, 8) for _ in range(8)]
+    inputs = [torch.zeros(1, 1, 4, 8, 8, device="cuda:0") for _ in range(8)]
 
     with ThreadPoolExecutor(max_workers=8) as ex:
         outputs = list(ex.map(mod.forward, inputs))

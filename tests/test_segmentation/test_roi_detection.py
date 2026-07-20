@@ -222,6 +222,68 @@ def test_select_br_subtracted_z_bounds_caps_extra_channel_haze():
 
 
 @pytest.mark.unit
+def test_dominant_signal_run_drops_detached_debris():
+    """A narrow high-amplitude debris run must lose to the wider real-object run."""
+    from bfs2.segmentation.roi_detection import _dominant_signal_run
+
+    above = np.zeros(300, dtype=bool)
+    above[100:201] = True  # real object run (wide -> large integrated signal)
+    above[268:271] = True  # detached bright-debris speck near the top
+
+    weights = np.zeros(300, dtype=float)
+    weights[100:201] = 0.30  # dim but wide object
+    weights[268:271] = 0.60  # bright but narrow debris (higher peak, small area)
+
+    z0, z1 = _dominant_signal_run(above, weights, max_gap=7)
+
+    assert (z0, z1) == (100, 201)
+
+
+@pytest.mark.unit
+def test_dominant_signal_run_bridges_short_dropout():
+    """A short below-cutoff dropout (dim interphase slices) must not split the run."""
+    from bfs2.segmentation.roi_detection import _dominant_signal_run
+
+    above = np.ones(120, dtype=bool)
+    above[60:63] = False  # 3-slice dim dropout inside the object
+
+    z0, z1 = _dominant_signal_run(above, np.ones(120, dtype=float), max_gap=7)
+
+    assert (z0, z1) == (0, 120)
+
+
+@pytest.mark.unit
+def test_find_z_bounds_from_signal_profile_ignores_top_debris_speck():
+    """Mid-stack object + a bright debris speck near the top must NOT extend z1 to the debris.
+
+    Emulates a 2-channel (nuclei + membrane) BR-subtracted Z-profile: the two
+    channels' per-slice above-threshold occupancy is unioned (as in
+    detect_roi_gpu), producing a mid-stack object plus a detached debris spike
+    near the top of the stack. The detected upper bound must track the real
+    object top, not the debris.
+    """
+    from bfs2.segmentation.roi_detection import _find_z_bounds_from_signal_profile
+
+    nz = 300
+    nuclei = np.zeros(nz, dtype=float)
+    membrane = np.zeros(nz, dtype=float)
+    # Real object mid-stack (z=100..200), present in both channels.
+    nuclei[100:201] = 0.30
+    membrane[105:196] = 0.24
+    # Bright apoptotic debris speck near the top, only in one channel, with a
+    # large empty gap (z=201..267) between it and the object.
+    membrane[268:271] = 0.60
+
+    # Union of per-channel above-threshold occupancy (matches the code's combine).
+    combined = np.maximum(nuclei, membrane)
+
+    z0, z1 = _find_z_bounds_from_signal_profile(combined, dropoff_fraction=0.05)
+
+    assert z0 >= 95
+    assert z1 <= 215, f"z1={z1} should track the object top (~200), not the debris (~270)"
+
+
+@pytest.mark.unit
 def test_multi_roi_detection_returns_list():
     """Test multi-ROI detection returns list of ROIs."""
     from bfs2.segmentation.roi_detection import detect_multi_roi_connected_components
@@ -838,3 +900,104 @@ def test_load_volume_3d_reads_tiff(tmp_path):
     loaded = _load_volume_3d(path)
     assert loaded.shape == (2, 4, 4)
     assert np.array_equal(loaded, vol)
+
+
+@pytest.mark.unit
+def test_object_count_per_slice_area_filter():
+    """Counts compact objects per slice; excludes sub-min specks and over-max blobs."""
+    from bfs2.segmentation.roi_detection import _object_count_per_slice
+
+    vol = np.full((12, 64, 64), 100.0, np.float32)
+    for z in range(2, 6):
+        vol[z, 20:30, 20:30] = 2000.0  # 10x10 = 100 px object (in [30, 4000])
+    vol[8, 40:43, 40:43] = 2000.0  # 3x3 = 9 px speck (< 30)
+    vol[10, :, :] = 2000.0  # 64x64 = 4096 px blob (> 4000)
+    counts = _object_count_per_slice(vol, thr=1000.0, min_area=30, max_area=4000, use_gpu=False)
+    assert list(counts[2:6]) == [1, 1, 1, 1]
+    assert counts[8] == 0  # speck too small
+    assert counts[10] == 0  # blob too big
+    assert counts[0] == 0
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_combines_channels_and_pads():
+    """Z-extent = last slice with any object, combined (max) across volumes; pad extends."""
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    a = np.full((12, 64, 64), 100.0, np.float32)
+    b = np.full((12, 64, 64), 100.0, np.float32)
+    for z in range(3, 7):
+        a[z, 20:30, 20:30] = 2000.0  # channel a: slices 3-6
+    for z in range(5, 9):
+        b[z, 20:30, 20:30] = 2000.0  # channel b: slices 5-8
+    assert _object_count_z_bounds([a, b], 30, 4000, 1, use_gpu=False, pad=0) == (3, 9)  # union 3..8
+    assert _object_count_z_bounds([a, b], 30, 4000, 1, use_gpu=False, pad=2) == (1, 11)
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_none_when_no_objects():
+    """Returns None when no slice has a countable object."""
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    vol = np.full((10, 64, 64), 100.0, np.float32)
+    assert _object_count_z_bounds([vol], 30, 4000, 1, use_gpu=False) is None
+
+
+@pytest.mark.unit
+def test_object_count_z_bounds_combines_channels_for_z_extent():
+    """The Z-extent is the union (max count per slice) across channels, so an object present in
+    only the second channel still extends the bound — the multi-channel behaviour the batch path
+    was missing."""
+    from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+    a = np.full((12, 64, 64), 100.0, np.float32)
+    b = np.full((12, 64, 64), 100.0, np.float32)
+    for z in range(2, 5):
+        a[z, 20:32, 20:32] = 3000.0  # channel a: slices 2-4
+    for z in range(7, 10):
+        b[z, 20:32, 20:32] = 3000.0  # channel b: slices 7-9 (deeper)
+    # channel a alone stops at ~4; both channels reach ~9
+    assert _object_count_z_bounds([a], 30, 4000, 1, use_gpu=False, pad=0)[1] <= 6
+    assert _object_count_z_bounds([a, b], 30, 4000, 1, use_gpu=False, pad=0)[1] >= 10
+
+
+@pytest.mark.unit
+def test_detect_xy_bbox_mip_otsu_bounds_tissue_ignoring_scatter():
+    """The MIP-Otsu XY detector bounds the compact tissue region and ignores sparse bright
+    scatter specks (the 8806 failure mode) — so the box is NOT blown up to the full frame."""
+    from bfs2.segmentation.roi_detection import detect_xy_bbox_mip_otsu
+
+    vol = np.full((20, 400, 400), 30.0, np.float32)  # background
+    vol[:, 100:300, 120:280] = 400.0  # compact "tissue" block, dim-ish, spans all Z
+    # sparse bright scatter specks near the frame corners (brighter than tissue, but tiny)
+    for yy, xx in [(8, 8), (10, 388), (390, 12), (388, 390)]:
+        vol[:, yy : yy + 2, xx : xx + 2] = 2500.0
+
+    box = detect_xy_bbox_mip_otsu(vol, use_gpu=False)
+    assert box is not None
+    y0, y1, x0, x1 = box
+    # tightly bounds the tissue block (within a small morphology tolerance), NOT the corners
+    assert 88 <= y0 <= 112 and 288 <= y1 <= 312
+    assert 108 <= x0 <= 132 and 268 <= x1 <= 292
+    # corner specks were excluded (box does not reach the frame edges)
+    assert y0 > 50 and x0 > 50 and y1 < 350 and x1 < 350
+
+
+@pytest.mark.unit
+def test_detect_xy_bbox_mip_otsu_returns_none_on_blank():
+    """A flat (no-signal) volume yields no stretch range, so the detector returns None."""
+    from bfs2.segmentation.roi_detection import detect_xy_bbox_mip_otsu
+
+    assert detect_xy_bbox_mip_otsu(np.zeros((10, 64, 64), np.float32), use_gpu=False) is None
+
+
+@pytest.mark.unit
+def test_otsu_threshold_stretched_separates_bimodal():
+    """Otsu on a 0..255 bimodal image lands between the two modes."""
+    from bfs2.segmentation.roi_detection import _otsu_threshold_stretched
+
+    s = np.concatenate([np.full(5000, 20.0), np.full(5000, 200.0)]).reshape(100, 100)
+    thr = _otsu_threshold_stretched(s, np)
+    # thr in [20, 200): `s > thr` then keeps only the high mode (correct separation)
+    assert 20 <= thr < 200
+    assert (s > thr).sum() == 5000

@@ -12,6 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from bfs2.adapters import params_to_preprocess_request
+from bfs2.preprocessing.channel_alignment import classify_channel, generate_channel_alignment
 from bfs2.utils.folder_naming import (
     get_input_source_display_name,
     get_preproc_folder_name,
@@ -100,6 +101,7 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "zatt_save_fits",
     "zatt_use_gpu",
     "denoise_enabled",
+    "align_enabled",
     "denoise_skip_if_exists",
     "denoise_model",
     "denoise_method",
@@ -1632,6 +1634,89 @@ def render_z_attenuation_tab(params: dict):
             )
 
 
+# Channel roles (from CHANNEL_ROLE_SETS) that are moving fluorescence channels
+# warped onto the brightfield reference (488=cyto, 640=nuclei).
+_FL_MOVING_ROLES = ("nuclei", "cyto")
+
+
+def _resolve_bead_path(project_root: Path, params: dict) -> str:
+    """Resolve the bead calibration image path for the current project (fail loud).
+
+    Prefers the ``bead_path`` filelist param, else reads the per-barcode
+    ``<barcode>.beads_source.json`` sidecar under ``project_root`` (mirroring
+    ``scripts/align_channels._beads_path``). Raises ``ValueError`` if neither resolves.
+    """
+    bead_path = str(get_param(params, "bead_path", "") or "").strip()
+    if bead_path:
+        return bead_path
+
+    import json
+    import sys
+
+    src = project_root / f"{project_root.name}.beads_source.json"
+    if not src.exists():
+        for cand in (
+            project_root / "beads_source.json",
+            project_root.parent / f"{project_root.name}.beads_source.json",
+        ):
+            if cand.exists():
+                src = cand
+                break
+    if not src.exists():
+        raise ValueError(
+            f"No bead stack path found: set the 'bead_path' filelist column or add "
+            f"{project_root.name}.beads_source.json under {project_root}."
+        )
+    data = json.loads(src.read_text())
+    for key in ("windows" if sys.platform.startswith("win") else "linux", "linux", "windows", "s3", "vast_path_raw"):
+        if data.get(key):
+            return str(data[key])
+    raise ValueError(f"Bead source sidecar {src} has no usable path key (windows/linux/s3/vast_path_raw).")
+
+
+def run_generate_alignment(project_root: Path, params: dict) -> dict:
+    """Resolve inputs from ``params`` and generate ``configs/channel_alignment.json`` (pure, no Streamlit).
+
+    Resolves the bead stack path (``bead_path`` param or ``<barcode>.beads_source.json``), the moving
+    fluorescence channel names + full channel-name list from the ``ch{i}_name`` params (via
+    :func:`classify_channel`), the transform kind (``translation``), and the voxel spacing from the
+    canonical ``voxel_z_um``/``voxel_xy_um`` params, then calls
+    :func:`generate_channel_alignment`. Fails loud (``ValueError``) when the bead path or moving FL
+    channels can't be resolved; returns the ``generate_channel_alignment`` summary dict.
+    """
+    project_root = Path(project_root)
+    bead_path = _resolve_bead_path(project_root, params)
+
+    # Ordered channel names from the ch{i}_name params (mirrors _channel_name_to_index_map).
+    indexed: list[tuple[int, str]] = []
+    for key, val in params.items():
+        m = re.fullmatch(r"ch(\d+)_name", str(key))
+        if m and str(val).strip():
+            indexed.append((int(m.group(1)), str(val).strip()))
+    indexed.sort()
+    channel_names = [name for _, name in indexed]
+    moving_channels = [name for name in channel_names if classify_channel(name) in _FL_MOVING_ROLES]
+    if not moving_channels:
+        raise ValueError(
+            f"No moving fluorescence channels resolved from ch{{i}}_name params (channels: {channel_names}). "
+            f"Expected at least one 488/640 channel."
+        )
+
+    transform_kind = "translation"
+    voxel_z = float(get_param(params, "voxel_z_um", 1.0))
+    voxel_xy = float(get_param(params, "voxel_xy_um", 1.0))
+    out_json_path = project_root / "configs" / "channel_alignment.json"
+
+    return generate_channel_alignment(
+        bead_path,
+        out_json_path,
+        moving_channels=moving_channels,
+        channel_names=channel_names,
+        transform_kind=transform_kind,
+        voxel_um=(voxel_z, voxel_xy, voxel_xy),
+    )
+
+
 def render_denoise_tab(params: dict):
     """Render Cellpose 3 Denoising settings."""
     st.markdown("### Cellpose 3 Denoising")
@@ -1651,6 +1736,36 @@ def render_denoise_tab(params: dict):
             "denoise_skip_if_exists",
             default=True,
         )
+
+    sm.checkbox(
+        "Apply bead channel alignment (488->TL) after denoise",
+        "align_enabled",
+        default=False,
+        help=(
+            "Warp the moving FL channels onto the shared reference/brightfield using the "
+            "per-barcode transforms in configs/channel_alignment.json (post-denoise stage)."
+        ),
+    )
+
+    if sm.get("align_enabled"):
+        if st.button(
+            "Generate alignment matrix from bead stack",
+            key="generate_alignment_btn",
+            help=(
+                "Register the FL channels of the bead calibration stack onto brightfield and write "
+                "configs/channel_alignment.json for this project."
+            ),
+        ):
+            project_root = Path(get_state("project_root", "project"))
+            with st.spinner("Generating channel alignment from bead stack..."):
+                try:
+                    summary = run_generate_alignment(project_root, params)
+                except Exception as exc:  # noqa: BLE001 - fail loud in the UI
+                    st.error(f"Failed to generate alignment matrix: {exc}")
+                else:
+                    st.success(
+                        f"Aligned channels {summary['channels']} (ref {summary['bf_channel']}) -> {summary['out_path']}"
+                    )
 
     if not sm.get("denoise_enabled"):
         return

@@ -321,9 +321,18 @@ def _compute_float_stats_from_flats(
         trimmed = full[full <= trim_hi]
     else:
         trimmed = full
-    hist_counts, hist_edges = np.histogram(trimmed, bins=400)
+    # 2048 bins (was 400): the recast's out_min = percentile-above-mode needs
+    # fine resolution near the modal background, and out_max reads a high
+    # percentile off this histogram downstream (batch_norm).
+    hist_counts, hist_edges = np.histogram(trimmed, bins=2048)
     bin_centers = [(hist_edges[i] + hist_edges[i + 1]) / 2 for i in range(len(hist_counts))]
-    mode_idx = int(np.argmax(hist_counts))
+    # Mode via a FINE histogram over the background lobe (< p90). A coarse
+    # full-range histogram lumps the near-zero clean background (e.g. cyto after
+    # denoise) into one wide bin and mis-places the mode; restricting to < p90
+    # also avoids a peak-at-the-edge artifact for channels whose modal
+    # (biliverdin) background sits just below the median. See the label-free
+    # recast spec — this mode feeds out_min = mode + P65.
+    mode = _fine_mode_below_p90(full)
     return {
         "channel": ch,
         "min": min(mins) if mins else float(full.min()),
@@ -333,7 +342,8 @@ def _compute_float_stats_from_flats(
         "p95": float(np.percentile(trimmed, 95)),
         "p99": float(np.percentile(trimmed, 99)),
         "p99.9": float(np.percentile(trimmed, 99.9)),
-        "mode": float(bin_centers[mode_idx]),
+        "p99.99": float(np.percentile(full, 99.99)),
+        "mode": float(mode),
         "samples_used": int(full.size),
         "samples_trimmed": int(full.size - trimmed.size),
         "trim_hi": trim_hi,
@@ -344,6 +354,46 @@ def _compute_float_stats_from_flats(
             "bin_centers": [float(c) for c in bin_centers],
         },
     }
+
+
+def _fine_mode_below_p90(values: np.ndarray, bins: int = 1500) -> float:
+    """Modal (most common) value of the background lobe, from a fine histogram
+    over the sub-p90 range. Robust to a near-zero clean background (which a
+    coarse full-range histogram would smear) and to a modal background that sits
+    just under the median (a narrow < p60 window would edge-artifact it)."""
+    v = np.asarray(values, dtype=np.float64)
+    v = v[v > 0]
+    if v.size == 0:
+        return 0.0
+    hi = float(np.percentile(v, 90))
+    lo = v[v < hi] if hi > float(v.min()) else v
+    if lo.size == 0:
+        lo = v
+    counts, edges = np.histogram(lo, bins=bins)
+    centers = 0.5 * (edges[:-1] + edges[1:])
+    return float(centers[int(np.argmax(counts))])
+
+
+def _median_per_slice_p99(vol: np.ndarray, z_stride: int = 1) -> float:
+    """Median over z-slices of the per-slice 99th percentile — a debris-robust raw_max base.
+
+    A few apoptotic/mitotic bright-outlier slices inflate a whole-volume p99.9 (and thus a
+    percentile-based raw_max), which then input-clips the dim interphase nuclei so denoise
+    loses them. The median of per-slice p99s is unaffected by those sparse debris slices.
+    ``vol`` is ZYX; ``z_stride`` subsamples z for speed while staying representative.
+    Falls back to a flat p99 when the volume isn't 3D.
+    """
+    a = np.asarray(vol, dtype=np.float32)
+    if a.ndim == 2:
+        a = a[None, ...]
+    elif a.ndim != 3:
+        a = np.squeeze(a)
+    if a.ndim != 3:
+        return float(np.percentile(a, 99)) if a.size else 0.0
+    if z_stride > 1:
+        a = a[::z_stride]
+    per_slice = np.percentile(a, 99, axis=(1, 2))
+    return float(np.median(per_slice))
 
 
 def _worker_thread_cublaslt_works() -> bool:
@@ -701,8 +751,11 @@ class ThreadedDenoiser:
                 if slot_offset < len(slots):
                     self._slot_queue.put(slots[slot_offset])
 
-        # Float statistics collection
+        # Float statistics collection (output = post-denoise CP3 float; input = pre-denoise
+        # attenuation-corrected raw fed into the model, captured before the [0,1] rescale so
+        # its p99.9 is a raw_max candidate).
         self.channel_float_stats: dict[int, dict] = {}
+        self.channel_input_stats: dict[int, dict] = {}
         self._stats_lock = Lock()
 
         # Progress tracking
@@ -975,6 +1028,29 @@ class ThreadedDenoiser:
             entry["maxs"].append(float(out.max()))
             entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], out, entry["seen"])
 
+    def _update_input_stats(self, ch: int, vol: np.ndarray) -> None:
+        """Collect the pre-denoise INPUT distribution (attenuation-corrected raw fed to CP3,
+        before the [0,1] rescale) so its p99.9 can inform raw_max. Same bounded accumulation as
+        the output stats."""
+        with self._stats_lock:
+            if ch not in self.channel_input_stats:
+                self.channel_input_stats[ch] = {
+                    "flats": [],
+                    "bytes": 0,
+                    "seen": 0,
+                    "mins": [],
+                    "maxs": [],
+                    "slice_p99": [],
+                }
+            entry = self.channel_input_stats[ch]
+            entry["mins"].append(float(vol.min()))
+            entry["maxs"].append(float(vol.max()))
+            # Per-slice p99 accumulated at capture time (cannot be recovered from the
+            # reservoir-subsampled flats); median across all z feeds the robust raw_max base.
+            if vol.ndim == 3:
+                entry["slice_p99"].extend(np.percentile(vol, 99, axis=(1, 2)).tolist())
+            entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], vol, entry["seen"])
+
     def process_task(
         self,
         task: DenoiseTask,
@@ -1010,10 +1086,28 @@ class ThreadedDenoiser:
                         raise ValueError(f"Unsupported TIFF shape: {vol.shape} ({task.input_path})")
                 vol = vol.astype(np.float32, copy=False)
 
-            # Get per-channel rescaling parameters
+            # Get per-channel rescaling parameters. In constant mode these must come from the
+            # params CSV (const_ch{ch}_*): warn loudly if any is missing so a silent default
+            # never masks an un-tuned channel (the recast contract is CSV-driven).
+            if mode == "constant":
+                missing = [k for k in ("raw_max", "out_min", "out_max") if k not in params]
+                if missing:
+                    print(
+                        f"[CP3 Runner] WARNING: Ch{ch} constant-recast param(s) {missing} missing from the "
+                        f"params CSV (const_ch{ch}_*); falling back to defaults. Set them to avoid unstretched "
+                        f"or inconsistent output.",
+                        flush=True,
+                    )
             ch_raw_max = params.get("raw_max", 2000)
             ch_out_min = params.get("out_min", 0.0)
             ch_out_max = params.get("out_max", 65535.0)
+            # Dynamic mode carries per-stack self-calibration params instead of fixed recast.
+            dyn_mult = float(params.get("raw_max_mult", 3.13))
+            dyn_out_min_pct = float(params.get("out_min_pct", 0.0))
+            dyn_out_max_pct = float(params.get("out_max_pct", 99.99))
+
+            # Capture the INPUT distribution (pre-rescale) for raw_max guidance.
+            self._update_input_stats(ch, vol)
 
             # Save raw if requested
             if task.raw_output_path:
@@ -1023,9 +1117,13 @@ class ThreadedDenoiser:
             # several tasks in flight, each multi-GB copy held through the long
             # GPU eval multiplies into tens of GB of host RAM.
             if mode == "dynamic":
-                rescaled_f32, scale = self._rescale_input_dynamic(vol, p_low, p_high)
-                use_out_min, use_out_max = None, None
-                pre_normalized = False
+                # Per-stack self-calibrating recast: raw_max = mult x median-per-slice-p99 of
+                # THIS volume (debris-robust), rescaled constant-style; out_min/out_max are set
+                # from the denoised float below (mirrors the constant/batch_norm recast math).
+                raw_max = dyn_mult * _median_per_slice_p99(vol)
+                rescaled_f32, scale = self._rescale_input_constant(vol, raw_max)
+                use_out_min, use_out_max = None, None  # computed post-denoise
+                pre_normalized = True
             else:
                 # Constant mode: fixed raw_max scaling to [0, 1]. No black-offset
                 # subtraction here — offset correction belongs solely to the
@@ -1047,6 +1145,15 @@ class ThreadedDenoiser:
 
             # Collect float statistics (subsamples internally — no full copy)
             self._update_float_stats(ch, out)
+
+            # Dynamic mode: derive out_min/out_max from the denoised float now that we have it.
+            # out_min = P{out_min_pct} of voxels above the modal background; out_max = P{out_max_pct}
+            # of the full output — same math as the constant/batch_norm recast for parity.
+            if mode == "dynamic":
+                bg_mode = _fine_mode_below_p90(out)
+                above = out[out > bg_mode]
+                use_out_min = float(np.percentile(above, dyn_out_min_pct)) if above.size else float(bg_mode)
+                use_out_max = float(np.percentile(out, dyn_out_max_pct))
 
             # Convert to uint16
             dn_out = self._convert_float_to_uint16(out, use_out_min, use_out_max)
@@ -1181,6 +1288,7 @@ class ThreadedDenoiser:
         """Reset per-scene statistics so they don't accumulate across scenes."""
         with self._stats_lock:
             self.channel_float_stats.clear()
+            self.channel_input_stats.clear()
         with self._progress_lock:
             self._completed = 0
             self._total = 0
@@ -1197,6 +1305,17 @@ class ThreadedDenoiser:
                     data.get("flats", []), ch, data.get("mins", []), data.get("maxs", [])
                 )
                 if stats is not None:
+                    in_data = self.channel_input_stats.get(ch)
+                    if in_data:
+                        in_stats = _compute_float_stats_from_flats(
+                            in_data.get("flats", []), ch, in_data.get("mins", []), in_data.get("maxs", [])
+                        )
+                        if in_stats is not None:
+                            in_stats.pop("histogram", None)  # keep the input block compact
+                            slice_p99 = in_data.get("slice_p99") or []
+                            if slice_p99:
+                                in_stats["median_slice_p99"] = float(np.median(slice_p99))
+                            stats["input_stats"] = in_stats
                     final_stats[ch] = stats
 
         return final_stats
@@ -1360,6 +1479,10 @@ def main():
         ap.add_argument(f"--ch{ch}_raw_max", type=int, default=2000)
         ap.add_argument(f"--ch{ch}_out_min", type=float, default=0.0)
         ap.add_argument(f"--ch{ch}_out_max", type=float, default=65535.0)
+        # per-channel dynamic (per-stack self-calibrating) recast parameters
+        ap.add_argument(f"--ch{ch}_raw_max_mult", type=float, default=3.13)
+        ap.add_argument(f"--ch{ch}_out_min_pct", type=float, default=0.0)
+        ap.add_argument(f"--ch{ch}_out_max_pct", type=float, default=99.99)
     # performance
     ap.add_argument("--eval_mode", choices=["slice", "3d"], default="3d")
     ap.add_argument("--scene", type=int, default=None)
@@ -1530,6 +1653,15 @@ def main():
         out_min = getattr(args, f"ch{ch}_out_min", args.out_min)
         out_max = getattr(args, f"ch{ch}_out_max", args.out_max)
         return raw_max, out_min, out_max
+
+    def get_channel_dynamic_params(ch: int):
+        """Per-channel dynamic (per-stack self-calibrating) recast params: raw_max = mult x
+        median-per-slice-p99; out_min = P{out_min_pct} above the mode (0 = out_min AT the mode);
+        out_max = P{out_max_pct}."""
+        mult = getattr(args, f"ch{ch}_raw_max_mult", 3.13)
+        out_min_pct = getattr(args, f"ch{ch}_out_min_pct", 0.0)
+        out_max_pct = getattr(args, f"ch{ch}_out_max_pct", 99.99)
+        return mult, out_min_pct, out_max_pct
 
     try:
         from bioio import BioImage
@@ -2192,6 +2324,7 @@ def main():
                             scene_idx = None
 
                         ch_raw_max, ch_out_min, ch_out_max = get_channel_params(ch)
+                        ch_mult, ch_out_min_pct, ch_out_max_pct = get_channel_dynamic_params(ch)
 
                         if _is_tiff_dir:
                             tp_iter = _iter_timepoints_tiff_dir_paths(scene_raw, ch, tp_range)
@@ -2215,6 +2348,9 @@ def main():
                                     "raw_max": ch_raw_max,
                                     "out_min": ch_out_min,
                                     "out_max": ch_out_max,
+                                    "raw_max_mult": ch_mult,
+                                    "out_min_pct": ch_out_min_pct,
+                                    "out_max_pct": ch_out_max_pct,
                                 },
                                 input_path=vol_or_path if _is_tiff_dir else None,
                             )
@@ -2368,6 +2504,14 @@ def main():
                 ch_float_bytes = 0
                 ch_float_mins: list[float] = []
                 ch_float_maxs: list[float] = []
+                # Pre-denoise INPUT distribution (attenuation-corrected raw), for raw_max guidance.
+                ch_input_flats: list[np.ndarray] = []
+                ch_input_bytes = 0
+                ch_input_mins: list[float] = []
+                ch_input_maxs: list[float] = []
+                # Per-slice p99 accumulated at capture time (cannot be recovered from the
+                # subsampled flats); median across all z is the debris-robust raw_max base.
+                ch_input_slice_p99: list[float] = []
 
                 # Choose appropriate iterator based on input type
                 if is_tiff_dir:
@@ -2382,6 +2526,13 @@ def main():
                         flush=True,
                     )
                     _log_mem(f"after load T={t_idx} C={ch}")
+
+                    # Capture the INPUT distribution (pre-rescale) for raw_max guidance.
+                    ch_input_mins.append(float(vol.min()))
+                    ch_input_maxs.append(float(vol.max()))
+                    if vol.ndim == 3:
+                        ch_input_slice_p99.extend(np.percentile(vol, 99, axis=(1, 2)).tolist())
+                    ch_input_bytes = _accumulate_for_stats(ch_input_flats, ch_input_bytes, vol)
 
                     # Generate output filename (per timepoint)
                     scene_suffix = f"_S{scene_idx}" if scene_idx is not None else ""
@@ -2401,16 +2552,22 @@ def main():
 
                     # Get per-channel rescaling parameters
                     ch_raw_max, ch_out_min, ch_out_max = get_channel_params(ch)
+                    ch_mult, ch_out_min_pct, ch_out_max_pct = get_channel_dynamic_params(ch)
 
                     # Whole-volume rescale to [0, 1] float32 (BFS_v1 style)
                     if args.mode == "dynamic":
-                        # Dynamic: per-timepoint percentile normalization to [0, 1]
-                        rescaled_f32, scale = rescale_input_dynamic(vol, args.p_low, args.p_high)
+                        # Dynamic (per-stack self-calibrating): raw_max = mult x median-per-slice-p99
+                        # of THIS volume (debris-robust), rescaled constant-style. out_min/out_max are
+                        # set from the denoised float below — same math as the constant recast.
+                        msp99 = _median_per_slice_p99(vol)
+                        dyn_raw_max = ch_mult * msp99
+                        rescaled_f32, scale = rescale_input_constant(vol, dyn_raw_max)
                         print(
-                            f"[CP3 Runner] dynamic rescale scale={scale:.6f} p_low={args.p_low} p_high={args.p_high}",
+                            f"[CP3 Runner] dynamic rescale scale={scale:.6f} mult={ch_mult} "
+                            f"median_slice_p99={msp99:.1f} raw_max={dyn_raw_max:.1f}",
                             flush=True,
                         )
-                        # For dynamic mode, output conversion uses image statistics
+                        # out_min/out_max are computed after denoise from the output distribution.
                         use_out_min, use_out_max = None, None
                     else:
                         # Constant: fixed raw_max scaling to [0, 1]. No black-offset
@@ -2430,9 +2587,13 @@ def main():
                         # One eval per 3D stack - input is already [0, 1] float32
                         # Cellpose denoise expects float32 input in [0, 1] range
                         # Use lowhigh to tell Cellpose the intensity range for internal normalization
-                        if args.mode == "constant":
+                        if args.mode in ("constant", "dynamic"):
+                            # Both now feed pre-normalized [0,1] input (dynamic = per-stack
+                            # constant-style rescale), so skip Cellpose's internal normalization.
                             local_norm = {"normalize": False}
-                            print("[CP3 Runner] eval 3D: pre-normalized constant mode (normalize=False)", flush=True)
+                            print(
+                                f"[CP3 Runner] eval 3D: pre-normalized {args.mode} mode (normalize=False)", flush=True
+                            )
                         else:
                             local_p1 = float(np.percentile(rescaled_f32, 1))
                             local_p99 = float(np.percentile(rescaled_f32, 99))
@@ -2491,6 +2652,15 @@ def main():
                     ch_float_maxs.append(float(out.max()))
                     ch_float_bytes = _accumulate_for_stats(ch_float_flats, ch_float_bytes, out)
 
+                    # Dynamic mode: derive out_min/out_max from the denoised float now (parity with
+                    # the constant/batch_norm recast) — out_min = P{out_min_pct} above the modal
+                    # background, out_max = P{out_max_pct} of the full output.
+                    if args.mode == "dynamic":
+                        bg_mode = _fine_mode_below_p90(out)
+                        above = out[out > bg_mode]
+                        use_out_min = float(np.percentile(above, ch_out_min_pct)) if above.size else float(bg_mode)
+                        use_out_max = float(np.percentile(out, ch_out_max_pct))
+
                     # Convert denoised float output to uint16
                     print(f"[CP3 Runner] Denoised output range: min={out.min():.4f}, max={out.max():.4f}", flush=True)
                     print(f"[CP3 Runner] Using out_min={use_out_min}, out_max={use_out_max}", flush=True)
@@ -2521,6 +2691,12 @@ def main():
                 # and save float stats from the accumulated full arrays.
                 float_stats = _compute_float_stats_from_flats(ch_float_flats, ch, ch_float_mins, ch_float_maxs)
                 if float_stats is not None:
+                    in_stats = _compute_float_stats_from_flats(ch_input_flats, ch, ch_input_mins, ch_input_maxs)
+                    if in_stats is not None:
+                        in_stats.pop("histogram", None)  # keep the input block compact
+                        if ch_input_slice_p99:
+                            in_stats["median_slice_p99"] = float(np.median(ch_input_slice_p99))
+                        float_stats["input_stats"] = in_stats
                     channel_float_stats[ch] = float_stats
                     print(
                         f"[CP3 Runner] Ch{ch} float stats: min={float_stats['min']:.4f}, max={float_stats['max']:.4f}, "

@@ -5,6 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from bfs2.preprocessing.orchestrator import (
+    _build_preprocess_stage_list,
+    _channel_name_to_index_map,
     _check_preprocess_stop,
     _denoise_scene_complete,
     _evaluate_scene_skip,
@@ -38,6 +40,45 @@ def test_check_preprocess_stop_noop_when_not_requested(monkeypatch):
     """Issue #242: helper does nothing when no stop is requested."""
     monkeypatch.setattr("bfs2.utils.stop_flag.is_stop_requested", lambda project_root: False)
     _check_preprocess_stop({"_project_root": "/tmp/proj"})  # must not raise
+
+
+@pytest.mark.unit
+def test_build_preprocess_stage_list_appends_align_after_denoise_when_enabled():
+    """The post-denoise align stage is appended LAST, after denoise, when enabled."""
+    stages = _build_preprocess_stage_list(
+        save_raw=False,
+        black_reference=True,
+        z_attenuation=True,
+        denoise=True,
+        align=True,
+    )
+    assert stages == ["black_reference", "z_attenuation", "denoise", "align"]
+
+
+@pytest.mark.unit
+def test_build_preprocess_stage_list_omits_align_when_disabled():
+    """No 'align' stage is scheduled when align is off; extraction replaces black_reference."""
+    stages = _build_preprocess_stage_list(
+        save_raw=True,
+        black_reference=False,
+        z_attenuation=False,
+        denoise=True,
+        align=False,
+    )
+    assert "align" not in stages
+    assert stages == ["save_raw", "extraction", "denoise"]
+
+
+@pytest.mark.unit
+def test_channel_name_to_index_map_resolves_ch_name_rows():
+    """ch{i}_name params rows map lower-cased channel names to their _C{idx}_ TIFF index."""
+    params = {
+        "ch0_name": "TL",
+        "ch1_name": "488",
+        "ch2_name": "",  # blank names are ignored
+        "denoise_enabled": "True",
+    }
+    assert _channel_name_to_index_map(params) == {"tl": 0, "488": 1}
 
 
 @pytest.mark.unit
@@ -620,22 +661,63 @@ def test_get_scene_crop_region_valid_params_returns_region():
     assert region == {"crop_y_min": 0, "crop_y_max": 556, "crop_x_min": 10, "crop_x_max": 621}
 
 
-def test_record_detected_crop_writes_and_dedupes(tmp_path):
-    """Auto-detected crop is recorded per position (provenance) and re-runs don't dup."""
+def test_get_scene_crop_region_recovers_from_detected_crops_csv(tmp_path):
+    """Batch re-run gap: file list + params carry no crop coords, but the auto-detected
+    box was persisted to <project>/configs/detected_crops.csv on the first run. The BR
+    crop must be recovered from that record so it matches the already-cropped raw."""
+    import logging
+
+    from bfs2.preprocessing.orchestrator import _get_scene_crop_region
+
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "detected_crops.csv").write_text(
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nimg,0,151,208,764,201,822\n"
+    )
+    preprocessed = tmp_path / "preprocessed"
+    preprocessed.mkdir()
+
+    # No file_list_csv and blank params -> must fall through to the detected_crops.csv record.
+    region = _get_scene_crop_region(0, {}, "/data/img.nd2", logging.getLogger("t"), output_dir=preprocessed)
+    assert region == {"crop_y_min": 208, "crop_y_max": 764, "crop_x_min": 201, "crop_x_max": 822}
+
+
+def test_get_scene_crop_region_detected_crops_no_match_returns_none(tmp_path):
+    """A detected_crops.csv without a row for this file yields None (no false crop)."""
+    import logging
+
+    from bfs2.preprocessing.orchestrator import _get_scene_crop_region
+
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "detected_crops.csv").write_text(
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nother,0,151,208,764,201,822\n"
+    )
+    region = _get_scene_crop_region(0, {}, "/data/img.nd2", logging.getLogger("t"), output_dir=tmp_path)
+    assert region is None
+
+
+def test_record_detected_crop_appends_latest_wins(tmp_path):
+    """A re-run with a CHANGED crop appends a fresh row so the record reflects the ACTUAL applied
+    box (readers take the last row per file_stem), instead of freezing at a stale first-run value.
+    Appending (not rewriting) keeps it race-free across parallel scene workers."""
     import csv
 
     from bfs2.preprocessing.orchestrator import _record_detected_crop
 
     params = {
-        "crop_z_min": 0, "crop_z_max": 151, "crop_y_min": 208,
-        "crop_y_max": 764, "crop_x_min": 201, "crop_x_max": 822,
+        "crop_z_min": 0,
+        "crop_z_max": 151,
+        "crop_y_min": 208,
+        "crop_y_max": 764,
+        "crop_x_min": 201,
+        "crop_x_max": 822,
     }
     _record_detected_crop(tmp_path, "E9-124_S0", params)
-    _record_detected_crop(tmp_path, "E9-124_S0", params)  # dedupe
+    _record_detected_crop(tmp_path, "E9-124_S0", {**params, "crop_z_max": 305})  # re-run, updated crop
     _record_detected_crop(tmp_path, "E9-125_S0", {**params, "crop_y_min": 210})
     rows = list(csv.DictReader(open(tmp_path / "configs" / "detected_crops.csv")))
-    assert [r["file_stem"] for r in rows] == ["E9-124_S0", "E9-125_S0"]  # deduped
-    assert rows[0]["crop_y_min"] == "208" and rows[1]["crop_y_min"] == "210"
+    latest = {r["file_stem"]: r for r in rows}  # last-wins, as the readers do
+    assert latest["E9-124_S0"]["crop_z_max"] == "305"  # updated, not the stale 151
+    assert latest["E9-125_S0"]["crop_y_min"] == "210"
 
 
 def test_record_detected_crop_skips_when_no_crop(tmp_path):
@@ -651,7 +733,14 @@ def test_record_detected_crop_writes_to_project_root_not_preprocessed(tmp_path):
 
     preprocessed = tmp_path / "preprocessed"
     preprocessed.mkdir()
-    params = {"crop_z_min": 0, "crop_z_max": 151, "crop_y_min": 208, "crop_y_max": 764, "crop_x_min": 201, "crop_x_max": 822}
+    params = {
+        "crop_z_min": 0,
+        "crop_z_max": 151,
+        "crop_y_min": 208,
+        "crop_y_max": 764,
+        "crop_x_min": 201,
+        "crop_x_max": 822,
+    }
     _record_detected_crop(preprocessed, "E9-124_S0", params)
     assert (tmp_path / "configs" / "detected_crops.csv").exists()
     assert not (preprocessed / "configs" / "detected_crops.csv").exists()

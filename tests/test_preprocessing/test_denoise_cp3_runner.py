@@ -608,7 +608,7 @@ def test_compute_float_stats_from_flats_empty_returns_none():
 
 @pytest.mark.unit
 def test_compute_float_stats_from_flats_single_array_basic_fields():
-    """Stats dict carries the expected schema and 400-bin histogram."""
+    """Stats dict carries the expected schema and 2048-bin histogram."""
     rng = np.random.default_rng(seed=42)
     arr = rng.normal(loc=0.5, scale=0.1, size=10_000).astype(np.float32)
     stats = runner._compute_float_stats_from_flats([arr], ch=1, mins=[], maxs=[])
@@ -619,9 +619,9 @@ def test_compute_float_stats_from_flats_single_array_basic_fields():
     # P50 close to the loc of the normal distribution
     assert abs(stats["p50"] - 0.5) < 0.02
     # Histogram has the expected resolution
-    assert len(stats["histogram"]["counts"]) == 400
-    assert len(stats["histogram"]["bin_edges"]) == 401
-    assert len(stats["histogram"]["bin_centers"]) == 400
+    assert len(stats["histogram"]["counts"]) == 2048
+    assert len(stats["histogram"]["bin_edges"]) == 2049
+    assert len(stats["histogram"]["bin_centers"]) == 2048
     # Trim metadata included
     assert stats["trim_hi_percentile"] == 99.99
     assert stats["samples_trimmed"] >= 0
@@ -811,8 +811,8 @@ def test_threaded_denoiser_get_float_stats_emits_per_channel_dicts():
         # Min/max come from the running per-volume extrema (not the trimmed pass)
         assert all_stats[1]["min"] == pytest.approx(float(denoiser.channel_float_stats[1]["mins"][0]))
         assert all_stats[1]["max"] == pytest.approx(float(denoiser.channel_float_stats[1]["maxs"][0]))
-        # Histogram has the documented 400-bin resolution
-        assert len(all_stats[1]["histogram"]["counts"]) == 400
+        # Histogram has the documented 2048-bin resolution
+        assert len(all_stats[1]["histogram"]["counts"]) == 2048
     finally:
         denoiser.shutdown()
 
@@ -929,3 +929,86 @@ def test_load_allowed_tasks_empty_tasks_returns_empty_set(tmp_path):
 
     allowed = runner._load_allowed_tasks(str(sidecar))
     assert allowed == set()
+
+
+# ---------------------------------------------------------------------------
+# _fine_mode_below_p90 + _compute_float_stats_from_flats mode (label-free recast)
+# ---------------------------------------------------------------------------
+@pytest.mark.unit
+def test_fine_mode_below_p90_finds_near_zero_background():
+    """A clean channel whose background denoises to ~0 must report a near-zero
+    mode, not a coarse-bin artifact well above it."""
+    rng = np.random.RandomState(0)
+    # dense near-zero background + a sparse bright signal tail
+    bg = np.abs(rng.normal(0.0, 0.001, 200_000))
+    sig = rng.uniform(0.2, 1.5, 5_000)
+    mode = runner._fine_mode_below_p90(np.concatenate([bg, sig]))
+    assert 0.0 <= mode < 0.02  # near the true ~0 background, not lifted to the signal
+
+
+@pytest.mark.unit
+def test_fine_mode_below_p90_finds_offset_background_lobe():
+    """A channel whose modal background sits at a nonzero level (e.g. biliverdin)
+    reports that level, not an edge artifact."""
+    rng = np.random.RandomState(1)
+    bg = rng.normal(0.03, 0.003, 200_000)  # modal background at ~0.03
+    sig = rng.uniform(0.2, 1.5, 8_000)
+    mode = runner._fine_mode_below_p90(np.concatenate([bg, sig]))
+    assert 0.02 < mode < 0.04  # tracks the offset background peak
+
+
+@pytest.mark.unit
+def test_compute_float_stats_uses_fine_mode_and_reports_p99_99():
+    """The sidecar stats carry the fine mode and an exact p99.99 for out_max."""
+    rng = np.random.RandomState(2)
+    flat = np.concatenate([np.abs(rng.normal(0.0, 0.001, 100_000)), rng.uniform(0.2, 1.0, 3_000)]).astype(np.float32)
+    stats = runner._compute_float_stats_from_flats([flat], ch=0, mins=[0.0], maxs=[1.0])
+    assert stats is not None
+    assert 0.0 <= stats["mode"] < 0.02
+    assert "p99.99" in stats and stats["p99.99"] >= stats["p99.9"]
+
+
+# ---------------------------------------------------------------------------
+# _median_per_slice_p99 (debris-robust raw_max base)
+# ---------------------------------------------------------------------------
+@pytest.mark.unit
+def test_median_per_slice_p99_robust_to_bright_debris_slices():
+    """A few apoptotic/mitotic bright-outlier slices must NOT move the median-per-slice-p99
+    base (the whole reason it replaces the debris-inflated whole-volume p99.9)."""
+    rng = np.random.default_rng(3)
+    clean = rng.uniform(50, 150, size=(24, 40, 40)).astype(np.float32)
+    debris = clean.copy()
+    for zi in (0, 5, 23):  # sparse bright debris slices
+        debris[zi] = 60000.0
+    base_clean = runner._median_per_slice_p99(clean)
+    base_debris = runner._median_per_slice_p99(debris)
+    assert base_debris == pytest.approx(base_clean, rel=0.05)
+    # sanity: a whole-volume p99.9 IS inflated by the same debris (contrast the robust base)
+    assert float(np.percentile(debris, 99.9)) > 10 * float(np.percentile(clean, 99.9))
+
+
+@pytest.mark.unit
+def test_median_per_slice_p99_matches_manual_median_of_slice_p99s():
+    """It is exactly the median over z of each slice's 99th percentile."""
+    rng = np.random.default_rng(4)
+    vol = rng.uniform(0, 1000, size=(10, 16, 16)).astype(np.float32)
+    expected = float(np.median(np.percentile(vol, 99, axis=(1, 2))))
+    assert runner._median_per_slice_p99(vol) == pytest.approx(expected)
+
+
+@pytest.mark.unit
+def test_median_per_slice_p99_z_stride_stays_representative():
+    """A z-stride subsample stays close to the full-Z base on a smooth stack."""
+    rng = np.random.default_rng(5)
+    vol = rng.uniform(50, 150, size=(40, 24, 24)).astype(np.float32)
+    full = runner._median_per_slice_p99(vol, z_stride=1)
+    strided = runner._median_per_slice_p99(vol, z_stride=4)
+    assert strided == pytest.approx(full, rel=0.1)
+
+
+@pytest.mark.unit
+def test_median_per_slice_p99_handles_2d_input():
+    """A 2D (single-slice) input falls back to a flat p99 rather than raising."""
+    rng = np.random.default_rng(6)
+    plane = rng.uniform(0, 100, size=(32, 32)).astype(np.float32)
+    assert runner._median_per_slice_p99(plane) == pytest.approx(float(np.percentile(plane, 99)))

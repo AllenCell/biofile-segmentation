@@ -122,6 +122,7 @@ def build_select_command(
     *,
     output_dir: str,
     fl_source: str = "preprocessed",
+    use_aligned: str = "auto",
     gpu_devices: str = "",
     n_epochs: int = 50,
     test_split: float = 0.1,
@@ -147,6 +148,8 @@ def build_select_command(
         job.compartment,
         "--fl-source",
         fl_source,
+        "--use-aligned",
+        use_aligned,
         "--output-dir",
         output_dir,
         "--model-name",
@@ -372,6 +375,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Actually submit each spec (needs --beaker-workspace + beaker-py + cluster auth). Otherwise just write the specs.",
     )
     p.add_argument("--fl-source", default="preprocessed", help="preprocessed | raw | explicit folder name.")
+    p.add_argument(
+        "--use-aligned",
+        default="auto",
+        choices=["auto", "aligned", "unaligned"],
+        help="Bead-alignment gate on the FL target folder: auto (whatever it is) | aligned | unaligned.",
+    )
     p.add_argument("--gpu-devices", default="", help="Comma list of GPU ids (round-robin across candidates).")
     p.add_argument("--n-epochs", type=int, default=50)
     p.add_argument(
@@ -441,6 +450,7 @@ def run_beaker(jobs: list[TrainJob], args: argparse.Namespace) -> int:
             zoo_mount=args.beaker_zoo_mount,
             output_mount=args.beaker_output_mount,
             fl_source=args.fl_source,
+            use_aligned=args.use_aligned,
             n_epochs=args.n_epochs,
             test_split=args.test_split,
             seg_eval=args.seg_eval,
@@ -482,6 +492,19 @@ def run_beaker(jobs: list[TrainJob], args: argparse.Namespace) -> int:
     return rc_all
 
 
+def training_device_plan(gpu_devices: str, n_jobs: int) -> tuple[bool, list[str]]:
+    """Decide how to spread compartment jobs (nuclei, cell, ...) over GPUs.
+
+    Dual+ GPU and >1 job -> parallel: each job pinned to one device (round-robin), so
+    nuclei runs on GPU 0 while cell runs on GPU 1. Single GPU (or 1 job) -> sequential:
+    each job gets the full ``gpu_devices`` list (candidates round-robin within the job).
+    Returns ``(parallel, per_job_gpu_devices)``."""
+    devices = [d.strip() for d in gpu_devices.split(",") if d.strip()]
+    if len(devices) >= 2 and n_jobs > 1:
+        return True, [devices[i % len(devices)] for i in range(n_jobs)]
+    return False, [gpu_devices] * n_jobs
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     projects = _parse_projects(args.projects)
@@ -498,14 +521,16 @@ def main(argv: list[str] | None = None) -> int:
         if cfg is None:
             print(f"  WARNING: {proj} has no configs/processing_parameters.csv (training needs it).")
 
+    parallel, job_devices = training_device_plan(args.gpu_devices, len(jobs))
     print(f"Planned {len(jobs)} training job(s) [target={args.target}, scope={args.scope}]:")
     results: list[RunResult] = []
-    for job in jobs:
+    for job, devs in zip(jobs, job_devices):
         cmd = build_select_command(
             job,
             output_dir=args.output_dir,
             fl_source=args.fl_source,
-            gpu_devices=args.gpu_devices,
+            use_aligned=args.use_aligned,
+            gpu_devices=devs,
             n_epochs=args.n_epochs,
             test_split=args.test_split,
             seg_eval=args.seg_eval,
@@ -513,7 +538,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         sel = selection_csv_path(args.output_dir, job)
         tag = job.barcode or "pooled"
-        print(f"  [{job.compartment}/{tag}] {' '.join(cmd)}")
+        print(f"  [{job.compartment}/{tag}] gpu={devs or 'default'}  {' '.join(cmd)}")
         results.append(RunResult(job=job, command=cmd, selection_csv=sel))
 
     if args.target == "beaker":
@@ -523,19 +548,39 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         return 0
 
-    # Local run: one job at a time (each candidate already round-robins over --gpu-devices).
-    rc_all = 0
-    for res in results:
-        tag = res.job.barcode or "pooled"
-        print(f"\n=== running [{res.job.compartment}/{tag}] ===")
-        proc = subprocess.run(res.command)  # noqa: S603 — argv list, no shell
-        res.started = True
-        res.returncode = proc.returncode
-        rc_all = rc_all or proc.returncode
+    def _report(res: RunResult) -> None:
         if res.selection_csv and res.selection_csv.exists():
             print(f"  ranked models -> {res.selection_csv}")
-        elif proc.returncode == 0:
+        elif res.returncode == 0:
             print("  (no model_selection.csv found — check the training output)")
+
+    rc_all = 0
+    if parallel:
+        # Dual+ GPU: run each wave of device-distinct jobs concurrently (nuclei || cell).
+        ndev = len(set(job_devices))
+        print(f"\n(multi-GPU) running compartment jobs in parallel across GPUs {sorted(set(job_devices))}")
+        for k in range(0, len(results), ndev):
+            wave = results[k : k + ndev]
+            procs = []
+            for res in wave:
+                tag = res.job.barcode or "pooled"
+                print(f"=== launching [{res.job.compartment}/{tag}] on GPU {job_devices[k + wave.index(res)]} ===")
+                procs.append((res, subprocess.Popen(res.command)))  # noqa: S603
+            for res, proc in procs:
+                res.started = True
+                res.returncode = proc.wait()
+                rc_all = rc_all or res.returncode
+                _report(res)
+    else:
+        # Single GPU (or 1 job): sequential (candidates round-robin within each job).
+        for res in results:
+            tag = res.job.barcode or "pooled"
+            print(f"\n=== running [{res.job.compartment}/{tag}] ===")
+            proc = subprocess.run(res.command)  # noqa: S603 — argv list, no shell
+            res.started = True
+            res.returncode = proc.returncode
+            rc_all = rc_all or proc.returncode
+            _report(res)
     return rc_all
 
 

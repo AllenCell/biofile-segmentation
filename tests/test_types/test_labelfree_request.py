@@ -47,9 +47,131 @@ def test_labelfree_request_loss_default_is_l1(tmp_path):
 
 
 @pytest.mark.unit
+def test_labelfree_request_use_aligned_default_is_auto(tmp_path):
+    """The bead-alignment target gate defaults to 'auto' (train on whatever resolves)."""
+    assert _request(tmp_path).use_aligned == "auto"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", ["auto", "aligned", "unaligned"])
+def test_labelfree_request_use_aligned_stores_value(tmp_path, value):
+    """Each valid use_aligned selector round-trips onto the request."""
+    assert _request(tmp_path, use_aligned=value).use_aligned == value
+
+
+@pytest.mark.unit
 def test_labelfree_request_accepts_l1_msssim_loss(tmp_path):
     """The new l1_msssim loss is a valid choice."""
     assert _request(tmp_path, loss="l1_msssim").loss == "l1_msssim"
+
+
+@pytest.mark.unit
+def test_labelfree_request_accepts_l1grad_boundary_loss(tmp_path):
+    """The composable rim-weighted L1+gradient loss is a valid choice."""
+    assert _request(tmp_path, loss="l1grad_boundary").loss == "l1grad_boundary"
+
+
+@pytest.mark.unit
+def test_labelfree_request_edge_loss_and_efficiency_defaults(tmp_path):
+    """The new footprint / deep-supervision / efficiency fields default per spec."""
+    request = _request(tmp_path)
+
+    assert request.dice_weight == 0.0
+    assert request.tversky_alpha == 0.5
+    assert request.tversky_beta == 0.5
+    assert request.dice_foreground_pctl == 70.0
+    assert request.deep_supervision is False
+    assert request.deep_supr_num == 2
+    assert request.torch_compile is True
+    assert request.channels_last is True
+    assert request.cache_normalized_stacks is True
+
+
+@pytest.mark.unit
+def test_labelfree_request_bad_dice_weight_raises(tmp_path):
+    """A negative dice_weight is rejected."""
+    with pytest.raises(ValueError, match="dice_weight"):
+        _request(tmp_path, dice_weight=-0.1)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["tversky_alpha", "tversky_beta"])
+def test_labelfree_request_bad_tversky_raises(tmp_path, field):
+    """Negative Tversky alpha/beta are rejected."""
+    with pytest.raises(ValueError, match="tversky_alpha/tversky_beta"):
+        _request(tmp_path, **{field: -0.5})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("pctl", [0.0, 100.0, 150.0])
+def test_labelfree_request_bad_dice_foreground_pctl_raises(tmp_path, pctl):
+    """dice_foreground_pctl outside (0, 100) is rejected."""
+    with pytest.raises(ValueError, match="dice_foreground_pctl"):
+        _request(tmp_path, dice_foreground_pctl=pctl)
+
+
+@pytest.mark.unit
+def test_labelfree_request_bad_deep_supr_num_raises(tmp_path):
+    """deep_supr_num below 1 is rejected."""
+    with pytest.raises(ValueError, match="deep_supr_num"):
+        _request(tmp_path, deep_supr_num=0)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("loss", ["l1_boundary", "l1grad_boundary"])
+def test_labelfree_request_boundary_loss_with_random_sampling_raises(tmp_path, loss):
+    """Boundary losses need rim-weight tiles, which the legacy random sampler cannot produce."""
+    with pytest.raises(ValueError, match="requires patch_sampling='tile'"):
+        _request(tmp_path, loss=loss, patch_sampling="random")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("loss", ["l1_boundary", "l1grad_boundary"])
+def test_labelfree_request_boundary_loss_with_tile_sampling_ok(tmp_path, loss):
+    """Boundary losses are accepted with the default tile sampler."""
+    assert _request(tmp_path, loss=loss, patch_sampling="tile").loss == loss
+
+
+@pytest.mark.unit
+def test_labelfree_request_zero_sum_tversky_with_dice_raises(tmp_path):
+    """dice_weight>0 with alpha+beta==0 degenerates Tversky to 1 and is rejected."""
+    with pytest.raises(ValueError, match="tversky_alpha \\+ tversky_beta must be > 0"):
+        _request(tmp_path, dice_weight=0.5, tversky_alpha=0.0, tversky_beta=0.0)
+
+
+@pytest.mark.unit
+def test_labelfree_request_zero_sum_tversky_without_dice_ok(tmp_path):
+    """alpha+beta==0 is harmless when dice_weight is off (term unused)."""
+    request = _request(tmp_path, dice_weight=0.0, tversky_alpha=0.0, tversky_beta=0.0)
+    assert request.dice_weight == 0.0
+
+
+@pytest.mark.unit
+def test_labelfree_request_tversky_gate_default_and_accepts_mask(tmp_path):
+    """tversky_gate defaults to intensity and accepts the mask gate."""
+    assert _request(tmp_path).tversky_gate == "intensity"
+    assert _request(tmp_path, tversky_gate="mask").tversky_gate == "mask"
+
+
+@pytest.mark.unit
+def test_labelfree_request_bad_tversky_gate_raises(tmp_path):
+    """An unknown tversky_gate value is rejected."""
+    with pytest.raises(ValueError, match="tversky_gate"):
+        _request(tmp_path, tversky_gate="bogus")
+
+
+@pytest.mark.unit
+def test_labelfree_request_gold_fl_source_default_and_set(tmp_path):
+    """gold_fl_source defaults to empty (use training target) and accepts an fl_source."""
+    assert _request(tmp_path).gold_fl_source == ""
+    assert _request(tmp_path, gold_fl_source="preprocessed").gold_fl_source == "preprocessed"
+
+
+@pytest.mark.unit
+def test_labelfree_request_require_gold_masks_default_false(tmp_path):
+    """require_gold_masks defaults off (per-stack fallback) and can be turned on."""
+    assert _request(tmp_path).require_gold_masks is False
+    assert _request(tmp_path, require_gold_masks=True).require_gold_masks is True
 
 
 @pytest.mark.unit

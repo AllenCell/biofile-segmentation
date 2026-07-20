@@ -92,6 +92,105 @@ def test_build_train_labelfree_command_emits_tiling_and_schedule_flags(tmp_path)
 
 
 @pytest.mark.unit
+def test_build_train_labelfree_command_emits_l1grad_boundary_flags(tmp_path):
+    """l1grad_boundary emits its gradient + boundary tuning flags for reproducibility."""
+    request = _project_request(tmp_path, loss="l1grad_boundary")
+    cmd = build_train_labelfree_command(request)
+
+    assert "--loss l1grad_boundary" in cmd
+    assert "--grad-weight 0.5" in cmd
+    assert "--grad-z-weight 0.5" in cmd
+    assert "--boundary-weight-alpha 3.0" in cmd
+    assert "--boundary-weight-sigma 2.0" in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_dice_and_deep_supervision_flags(tmp_path):
+    """The soft-Tversky footprint + deep-supervision flags are reproduced when set."""
+    request = _project_request(tmp_path, dice_weight=0.3, tversky_beta=0.7, deep_supervision=True, deep_supr_num=3)
+    cmd = build_train_labelfree_command(request)
+
+    assert "--dice-weight 0.3" in cmd
+    assert "--tversky-alpha 0.5" in cmd
+    assert "--tversky-beta 0.7" in cmd
+    assert "--dice-foreground-pctl 70.0" in cmd
+    assert "--tversky-gate intensity" in cmd
+    assert "--deep-supervision True" in cmd
+    assert "--deep-supr-num 3" in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_mask_gate(tmp_path):
+    """The mask gate is captured in the recipe when the footprint is enabled."""
+    request = _project_request(tmp_path, dice_weight=0.3, tversky_gate="mask")
+    cmd = build_train_labelfree_command(request)
+
+    assert "--tversky-gate mask" in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_gold_fl_source_when_set(tmp_path):
+    """A fixed gold fl_source (fair raw-vs-preprocessed comparison) is captured."""
+    request = _project_request(tmp_path, fl_source="raw", gold_fl_source="preprocessed")
+    cmd = build_train_labelfree_command(request)
+
+    assert "--gold-fl-source preprocessed" in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_omits_gold_fl_source_by_default(tmp_path):
+    """With no gold override, the flag stays out of the recipe."""
+    cmd = build_train_labelfree_command(_project_request(tmp_path))
+
+    assert "--gold-fl-source" not in cmd
+    assert "--require-gold-masks" not in cmd  # off by default
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_require_gold_masks(tmp_path):
+    """The strict gold-mask preflight flag is captured when enabled."""
+    request = _project_request(tmp_path, loss="l1grad_boundary", require_gold_masks=True)
+    cmd = build_train_labelfree_command(request)
+
+    assert "--require-gold-masks True" in cmd
+
+
+@pytest.mark.unit
+def test_recipe_run_sh_initializes_conda(tmp_path):
+    """Generated run.sh sources the Conda hook before `conda activate` (non-interactive safe)."""
+    from bfs2.training.labelfree_recipe import export_training_recipe
+
+    export_training_recipe(_project_request(tmp_path), tmp_path / "out")
+    run_sh = (tmp_path / "out" / "run.sh").read_text()
+    assert 'source "$(conda info --base)/etc/profile.d/conda.sh"' in run_sh
+    assert run_sh.index("conda info --base") < run_sh.index("conda activate")  # hook before activate
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_omits_dice_and_efficiency_defaults(tmp_path):
+    """Off-by-default footprint and on-by-default efficiency flags stay out of the recipe."""
+    cmd = build_train_labelfree_command(_project_request(tmp_path))
+
+    assert "--dice-weight" not in cmd  # dice_weight=0 -> omitted
+    assert "--deep-supervision" not in cmd  # deep_supervision=False -> omitted
+    # efficiency knobs default on and are only emitted when disabled
+    assert "--torch-compile" not in cmd
+    assert "--channels-last" not in cmd
+    assert "--cache-normalized-stacks" not in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_disabled_efficiency_flags(tmp_path):
+    """Disabling an efficiency knob is captured so the run reproduces exactly."""
+    request = _project_request(tmp_path, torch_compile=False, channels_last=False, cache_normalized_stacks=False)
+    cmd = build_train_labelfree_command(request)
+
+    assert "--torch-compile False" in cmd
+    assert "--channels-last False" in cmd
+    assert "--cache-normalized-stacks False" in cmd
+
+
+@pytest.mark.unit
 def test_build_train_labelfree_command_emits_l1_loss_default(tmp_path):
     """The loss default (l1) is emitted in the command."""
     cmd = build_train_labelfree_command(_project_request(tmp_path))

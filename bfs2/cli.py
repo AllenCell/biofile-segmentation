@@ -338,6 +338,73 @@ def _write_processed_filelist(
         return None
 
 
+def _write_crops_to_source_filelist(output_dir: str | Path, path_column: str) -> Path | None:
+    """Merge the per-position APPLIED crop box (``configs/detected_crops.csv``) back into the
+    SOURCE ``paths_csv/file_list.csv``, filling only blank ``crop_*`` cells.
+
+    Freezes the auto-detected box into the file list the GUI/pipeline reloads, so a rerun reuses
+    the exact same crop (the apply path already PREFERS saved per-scene coords over recomputing).
+    Without this the source list stays blank and every run re-detects — which lets the Z-extent
+    drift run-to-run. Edits at the CSV-cell level (only the six crop columns) to preserve every
+    other field verbatim, LF line endings, and only fills blanks (an explicit crop wins).
+    Best-effort — never fails the batch run. Returns the source path if any cell was filled.
+    """
+    import csv as _csv
+
+    try:
+        d = Path(output_dir)
+        project = d.parent if d.name == "preprocessed" else d
+        src = project / "paths_csv" / "file_list.csv"
+        crops_csv = project / "configs" / "detected_crops.csv"
+        if not src.exists() or not crops_csv.exists():
+            return None
+
+        crop_keys = ("crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max")
+        detected: dict[str, dict[str, str]] = {}
+        with open(crops_csv, newline="") as fh:
+            for rec in _csv.DictReader(fh):
+                stem = rec.get("file_stem")
+                if stem:
+                    detected[stem] = rec  # last row per stem wins (latest run)
+        if not detected:
+            return None
+
+        with open(src, newline="") as fh:
+            rows = list(_csv.reader(fh))
+        if not rows:
+            return None
+        hdr = rows[0]
+        pcol = hdr.index(path_column) if path_column in hdr else (hdr.index("path") if "path" in hdr else None)
+        if pcol is None:
+            return None
+        for k in crop_keys:  # ensure the crop columns exist
+            if k not in hdr:
+                hdr.append(k)
+                for r in rows[1:]:
+                    r.append("")
+        cidx = {k: hdr.index(k) for k in crop_keys}
+
+        filled = 0
+        for r in rows[1:]:
+            if pcol >= len(r):
+                continue
+            rec = detected.get(_scene_file_stem(r[pcol]))
+            if not rec:
+                continue
+            for k, ci in cidx.items():
+                if not str(r[ci]).strip() and rec.get(k) not in (None, ""):
+                    r[ci] = str(rec[k])
+                    filled += 1
+        if not filled:
+            return None
+        with open(src, "w", newline="") as fh:
+            _csv.writer(fh, lineterminator="\n").writerows(rows)
+        return src
+    except Exception as exc:  # noqa: BLE001 — freezing the crop box is best-effort
+        print(f"  Note: could not write crops to source file list: {exc}")
+        return None
+
+
 def _resolve_tracking_masks_dir(
     project_root: Path,
     params: dict[str, Any],
@@ -1133,6 +1200,7 @@ class BFS2CLI:
         from_scratch: bool = False,
         compartment: str = "nuclei",
         fl_source: str = "preprocessed",
+        use_aligned: str = "auto",
         dataset_dirs: str = "",
         output_dir: str = "project",
         model_name: str = "",
@@ -1169,6 +1237,16 @@ class BFS2CLI:
         grad_clip_norm: float = 0.0,
         boundary_weight_alpha: float = 3.0,
         boundary_weight_sigma: float = 2.0,
+        dice_weight: float = 0.0,
+        tversky_alpha: float = 0.5,
+        tversky_beta: float = 0.5,
+        dice_foreground_pctl: float = 70.0,
+        tversky_gate: str = "intensity",
+        deep_supervision: bool = False,
+        deep_supr_num: int = 2,
+        torch_compile: bool = True,
+        channels_last: bool = True,
+        cache_normalized_stacks: bool = True,
         test_split: float = 0.1,
         recursive: bool = True,
         gpu: bool = True,
@@ -1176,6 +1254,8 @@ class BFS2CLI:
         gpu_devices: str = "",
         seed: int = 0,
         seg_eval: bool = True,
+        gold_fl_source: str = "",
+        require_gold_masks: bool = False,
         seg_eval_save_float32: bool = False,
         seg_eval_out_min: float | None = None,
         seg_eval_out_max: float | None = None,
@@ -1213,6 +1293,9 @@ class BFS2CLI:
             compartment: Target fluorescence compartment: "nuclei" or "cell".
             fl_source: Target channel version: "raw", "preprocessed" (deepest correction),
                 or an explicit preprocessed folder name.
+            use_aligned: Bead-alignment gate on the fluorescence target folder: "auto" trains on
+                whatever it resolves to (logging its alignment state); "aligned"/"unaligned" assert
+                the target IS / IS NOT bead-aligned before training (for aligned-vs-unaligned A/B).
             dataset_dirs: Suffix mode alternative — dirs of paired input/target TIFFs.
             output_dir: Output directory (default: project).
             model_name: Trained model directory name (default: lf_<compartment>_<fl_source>).
@@ -1242,9 +1325,24 @@ class BFS2CLI:
             weight_decay: Weight decay.
             batch_size: Training batch size (patches per step).
             patches_per_volume: Random patches drawn per source volume each epoch.
-            loss: Regression loss, "l1", "mse", "l1_msssim", "l1_grad", or "l1_boundary".
-            boundary_weight_alpha: l1_boundary rim up-weight strength (weight = 1 + alpha*blur).
-            boundary_weight_sigma: l1_boundary Gaussian boundary-falloff sigma in voxels.
+            loss: Regression loss: "l1", "mse", "l1_msssim", "l1_grad", "l1_boundary", or
+                "l1grad_boundary" (rim-weighted L1 + gradient — best edge fidelity; needs masks).
+            boundary_weight_alpha: boundary-loss rim up-weight strength (weight = 1 + alpha*blur).
+            boundary_weight_sigma: boundary-loss Gaussian boundary-falloff sigma in voxels.
+            dice_weight: Weight on an additive soft-Tversky footprint term (0 = off) wrapped
+                around ANY base loss — aligns training with downstream segmentation. Needs masks.
+            tversky_alpha: Tversky false-positive weight (alpha==beta==0.5 => soft Dice).
+            tversky_beta: Tversky false-negative weight; raise above alpha to punish missed rim.
+            dice_foreground_pctl: Target percentile defining the soft-foreground gate (0-100).
+            tversky_gate: Footprint target gate: "intensity" (threshold the target) or "mask"
+                (use the gold instance masks). "mask" needs gold masks and degrades to intensity
+                per stack when one is missing. A/B the two on held-out AP.
+            deep_supervision: Add DynUNet multi-scale training heads for sharper boundaries
+                (training-only; stripped from the saved inference model).
+            deep_supr_num: Number of deep-supervision heads (clamped to len(strides)-2).
+            torch_compile: torch.compile the training forward (CUDA single-device; eager fallback).
+            channels_last: Use channels_last_3d memory format for faster cuDNN 3D convs.
+            cache_normalized_stacks: Cache z-scored stacks as fp16 to skip re-decode+zscore.
             msssim_weight: Weight on the (1 - SSIM) term when loss="l1_msssim" (default 0.1).
             msssim_warmup_epochs: Ramp the SSIM weight 0->target over N epochs (0 = constant).
                 Use ~1.0 to stably train a larger weight (constant large weights diverge).
@@ -1259,6 +1357,14 @@ class BFS2CLI:
             seed: RNG seed for splitting/cropping reproducibility.
             seg_eval: After training, segment the predicted channel with the project's
                 Cellpose model and benchmark vs ground-truth masks (accuracy vs IoU/depth/CNR).
+            gold_fl_source: Resolve ALL gold masks from this fl_source (e.g. "preprocessed")
+                instead of the training target: the training boundary/footprint masks AND the
+                seg-eval gold + intensity reference. Lets a raw-target model be trained and scored
+                against the SAME fully-denoised segmentation as the preprocessed model, so
+                raw-vs-preprocessed isolates the target. Empty = use the training fl_source.
+            require_gold_masks: For a gold-dependent loss (boundary or mask-gate), fail up front if
+                any training stack lacks a resolvable gold mask instead of silently falling back to
+                uniform/intensity per stack. Use for controlled sweeps.
             seg_eval_save_float32: Also save the raw float32 predicted stacks (for tuning
                 the contrast clip from their histograms), in addition to the uint16 stacks.
             seg_eval_out_min: Constant float lower clip (noise floor) for float32->uint16.
@@ -1343,6 +1449,7 @@ class BFS2CLI:
             training_csv=Path(training_csv) if training_csv else None,
             compartment=compartment,
             fl_source=fl_source,
+            use_aligned=use_aligned,
             dataset_dirs=dirs,
             base_ckpt=ckpt_path,
             from_scratch=from_scratch,
@@ -1382,6 +1489,16 @@ class BFS2CLI:
             grad_clip_norm=grad_clip_norm,
             boundary_weight_alpha=boundary_weight_alpha,
             boundary_weight_sigma=boundary_weight_sigma,
+            dice_weight=dice_weight,
+            tversky_alpha=tversky_alpha,
+            tversky_beta=tversky_beta,
+            dice_foreground_pctl=dice_foreground_pctl,
+            tversky_gate=tversky_gate,
+            deep_supervision=deep_supervision,
+            deep_supr_num=deep_supr_num,
+            torch_compile=torch_compile,
+            channels_last=channels_last,
+            cache_normalized_stacks=cache_normalized_stacks,
             test_split=test_split,
             recursive=recursive,
             use_gpu=gpu,
@@ -1389,6 +1506,8 @@ class BFS2CLI:
             gpu_devices=_parse_gpu_devices_param_raw(gpu_devices),
             seed=seed,
             seg_eval=seg_eval,
+            gold_fl_source=gold_fl_source,
+            require_gold_masks=require_gold_masks,
             seg_eval_save_float32=seg_eval_save_float32,
             seg_eval_out_min=seg_eval_out_min,
             seg_eval_out_max=seg_eval_out_max,
@@ -1422,6 +1541,7 @@ class BFS2CLI:
         ckpts: str = "",
         compartment: str = "nuclei",
         fl_source: str = "preprocessed",
+        use_aligned: str = "auto",
         training_csv: str = "",
         include_scratch: bool = True,
         gpu_devices: str = "",
@@ -1449,6 +1569,16 @@ class BFS2CLI:
         batch_size: int = 1,
         patches_per_volume: int = 4,
         loss: str = "l1",
+        dice_weight: float = 0.0,
+        tversky_alpha: float = 0.5,
+        tversky_beta: float = 0.5,
+        dice_foreground_pctl: float = 70.0,
+        tversky_gate: str = "intensity",
+        deep_supervision: bool = False,
+        deep_supr_num: int = 2,
+        torch_compile: bool = True,
+        channels_last: bool = True,
+        cache_normalized_stacks: bool = True,
         test_split: float = 0.1,
         oversample_fraction: float = 0.0,
         interphase_class: str = "interphase",
@@ -1460,6 +1590,8 @@ class BFS2CLI:
         snapshot_every_n_epochs: int = 0,
         criterion: str = "pearson",
         seg_eval: bool = True,
+        gold_fl_source: str = "",
+        require_gold_masks: bool = False,
         seg_eval_save_float32: bool = False,
         seg_eval_out_min: float | None = None,
         seg_eval_out_max: float | None = None,
@@ -1483,6 +1615,9 @@ class BFS2CLI:
                 (e.g. acm_v2.ckpt,acm_v3.ckpt for cell; anm.ckpt for nuclei).
             compartment: Target fluorescence compartment: "nuclei" or "cell".
             fl_source: Target channel version: "raw", "preprocessed", or a folder name.
+            use_aligned: Bead-alignment gate on the fluorescence target folder ("auto" |
+                "aligned" | "unaligned"); asserts the target's alignment provenance before training
+                so every candidate is compared on the same (aligned or unaligned) target.
             training_csv: CSV of project paths (pooled with project_dirs).
             include_scratch: Also train a from-scratch model as a candidate.
             gpu_devices: Comma-separated GPU indices (e.g. "0,1"); empty = single device.
@@ -1497,12 +1632,20 @@ class BFS2CLI:
                 Shared LR schedule + grad-accumulation recipe applied to every candidate.
             n_epochs/learning_rate/weight_decay/batch_size/patches_per_volume/loss/test_split:
                 Shared training recipe applied to every candidate.
+            dice_weight/tversky_alpha/tversky_beta/dice_foreground_pctl/tversky_gate: Optional
+                soft-Tversky footprint term (edge/segmentation alignment) applied to every
+                candidate; tversky_gate selects the intensity or gold-mask target foreground.
+            deep_supervision/deep_supr_num: DynUNet multi-scale training heads (sharper edges).
+            torch_compile/channels_last/cache_normalized_stacks: Shared throughput options.
             oversample_fraction/interphase_class/class_fraction_rules/class_min_confidence/predictions_csv:
                 Shared phenotype-oversampling config applied to every candidate (see
                 `bfs train_labelfree`); class_fraction_rules is a comma/semicolon-separated string.
             early_stop_patience/early_stop_min_delta/snapshot_every_n_epochs: Shared early-stop +
                 snapshot config applied to every candidate.
             criterion: Primary ranking metric (default "pearson").
+            gold_fl_source: Source ALL gold masks (training boundary/footprint + seg-eval gold +
+                intensity reference) from this fl_source (e.g. "preprocessed") instead of the
+                training target, for a fair raw-vs-preprocessed comparison. Empty = training fl_source.
             seg_eval/seg_eval_save_float32/seg_eval_out_min/seg_eval_out_max/seg_eval_out_max_percentile/
                 seg_eval_out_min_mode_offset_bins: Held-out segmentation-eval bundle written per candidate
                 (accuracy-vs-IoU, volumetric object eval, depth/CNR, predicted stacks) — same as
@@ -1561,6 +1704,7 @@ class BFS2CLI:
             training_csv=Path(training_csv) if training_csv else None,
             compartment=compartment,
             fl_source=fl_source,
+            use_aligned=use_aligned,
             from_scratch=True,  # placeholder so construction validates; overridden per candidate
             output_dir=_resolve_labelfree_output_dir(output_dir, projects, [], training_csv=training_csv),
             model_name=model_name,
@@ -1586,6 +1730,16 @@ class BFS2CLI:
             batch_size=batch_size,
             patches_per_volume=patches_per_volume,
             loss=loss,
+            dice_weight=dice_weight,
+            tversky_alpha=tversky_alpha,
+            tversky_beta=tversky_beta,
+            dice_foreground_pctl=dice_foreground_pctl,
+            tversky_gate=tversky_gate,
+            deep_supervision=deep_supervision,
+            deep_supr_num=deep_supr_num,
+            torch_compile=torch_compile,
+            channels_last=channels_last,
+            cache_normalized_stacks=cache_normalized_stacks,
             test_split=test_split,
             oversample_fraction=oversample_fraction,
             interphase_class=interphase_class,
@@ -1596,6 +1750,8 @@ class BFS2CLI:
             early_stop_min_delta=early_stop_min_delta,
             snapshot_every_n_epochs=snapshot_every_n_epochs,
             seg_eval=seg_eval,
+            gold_fl_source=gold_fl_source,
+            require_gold_masks=require_gold_masks,
             seg_eval_save_float32=seg_eval_save_float32,
             seg_eval_out_min=seg_eval_out_min,
             seg_eval_out_max=seg_eval_out_max,
@@ -3327,6 +3483,12 @@ class BFS2CLI:
         processed_fl = _write_processed_filelist(output_dir, dataset_path, dataset_df, path_column)
         if processed_fl is not None:
             print(f"  Processed file list: {processed_fl}")
+
+        # Freeze the applied crop box into the SOURCE file list so a GUI/pipeline rerun reuses
+        # it (the apply path prefers saved coords) instead of re-detecting and drifting.
+        frozen_fl = _write_crops_to_source_filelist(output_dir, path_column)
+        if frozen_fl is not None:
+            print(f"  Froze crop box into source file list: {frozen_fl}")
 
         return 0 if fail_count == 0 and stopped_count == 0 else 1
 

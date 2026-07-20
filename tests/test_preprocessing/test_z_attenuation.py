@@ -952,3 +952,243 @@ def test_release_gpu_pools_swallows_cupy_errors():
         patch.object(zatt, "cp", fake_cp),
     ):
         zatt._release_gpu_pools([0])  # must not raise
+
+
+# ---------------------------------------------------------------------------
+# z_fit_end auto-detection + SNR taper (stop boosting out-of-focus upper slices)
+# ---------------------------------------------------------------------------
+@pytest.mark.unit
+def test_compute_z_fit_end_occupancy_tracks_object_extent():
+    """z_fit_end lands at the object boundary; dim (low-signal) but populated
+    slices are kept, unlike an SNR/percentile level which trips early."""
+    from bfs2.preprocessing.z_attenuation import compute_z_fit_end
+
+    Z = 100
+    occ = np.zeros(Z, np.float32)
+    occ[:80] = 0.02  # objects present (even if dim) through z=79
+    occ[70:80] = 0.001  # dim, sparsely populated but still above the floor
+    occ[80:] = 0.0  # truly empty above
+    stat = occ * 1000.0
+    snr = np.ones(Z, np.float32)  # deliberately flat: occupancy must decide, not SNR
+    end = compute_z_fit_end(
+        stat, snr, z_fit_start=0, z_peak=0, method="occupancy", occupancy=occ, occ_floor=0.0005, debounce=3
+    )
+    assert 78 <= end <= 82  # cut at the object boundary, keeping the dim populated slices
+
+
+@pytest.mark.unit
+def test_compute_z_fit_end_snr_stops_at_noise_tail():
+    """The 'snr' method still stops at the start of the noise tail."""
+    from bfs2.preprocessing.z_attenuation import compute_z_fit_end
+
+    Z = 100
+    z = np.arange(Z)
+    # gentle decay that stays well above the floor until z=70, then a noise tail
+    stat = (200.0 * np.exp(-0.01 * z)).astype(np.float32)
+    stat[70:] = 3.0  # noise floor plateau
+    snr = stat / 5.0  # SNR proportional to signal here (>=20 before the tail, 0.6 after)
+    end = compute_z_fit_end(stat, snr, z_fit_start=0, z_peak=0, method="snr", snr_end=2.0, debounce=3)
+    assert 68 <= end <= 74  # stopped at the tail onset, not extrapolating to the end
+
+
+@pytest.mark.unit
+def test_compute_z_fit_end_none_returns_last_index():
+    """method='none' disables the cutoff (fit spans the whole stack)."""
+    from bfs2.preprocessing.z_attenuation import compute_z_fit_end
+
+    stat = np.linspace(100, 10, 50).astype(np.float32)
+    snr = stat / 5.0
+    assert compute_z_fit_end(stat, snr, 0, 0, method="none") == 49
+
+
+@pytest.mark.unit
+def test_compute_z_fit_end_all_signal_returns_last_index():
+    """When SNR never falls below the floor, nothing is cut (z_fit_end = Z-1)."""
+    from bfs2.preprocessing.z_attenuation import compute_z_fit_end
+
+    stat = np.full(40, 100.0, np.float32)
+    snr = np.full(40, 10.0, np.float32)
+    assert compute_z_fit_end(stat, snr, 0, 0, method="snr", snr_end=2.0) == 39
+
+
+@pytest.mark.unit
+def test_apply_boundary_taper_keeps_object_range_eases_boundary():
+    """Full gain through the object range; only the last `width` slices below
+    z_fit_end ease to 1, and everything above z_fit_end is 1."""
+    from bfs2.preprocessing.z_attenuation import apply_boundary_taper
+
+    gain = np.full(20, 3.0, np.float32)
+    out, w = apply_boundary_taper(gain, z_fit_end=15, width=4)
+    assert np.all(out[:11] == pytest.approx(3.0, abs=1e-3))  # deep in the object range: untouched
+    assert out[15] == pytest.approx(1.0, abs=1e-3)  # at the boundary: eased to 1
+    assert np.all(out[16:] == pytest.approx(1.0, abs=1e-3))  # above the boundary: identity
+    assert 1.0 < out[13] < 3.0  # inside the taper band: rolling
+    assert w[10] == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+def test_apply_boundary_taper_never_below_one():
+    """Boost-only safety: tapered gain stays >= 1 everywhere."""
+    from bfs2.preprocessing.z_attenuation import apply_boundary_taper
+
+    gain = np.array([1.0, 2.5, 5.0, 3.0, 2.0], np.float32)
+    out, _ = apply_boundary_taper(gain, z_fit_end=3, width=2)
+    assert np.all(out >= 1.0 - 1e-6)
+
+
+@pytest.mark.unit
+def test_trust_crop_z_fit_end_object_z_cropped_returns_last_index():
+    """Object-count Z-cropped input trusts the crop extent -> z_fit_end = Z-1."""
+    from bfs2.preprocessing.z_attenuation import _trust_crop_z_fit_end
+
+    params = {"crop_enabled": "true", "crop_xy_only": "false", "crop_z_obj_count": "true"}
+    assert _trust_crop_z_fit_end(params, z_len=305, manual_index=None, nuclei_z_hi=None) == 304
+
+
+@pytest.mark.unit
+def test_trust_crop_z_fit_end_crop_disabled_returns_none():
+    """Default uncropped run (crop_enabled=False) must NOT force Z-1 -- occupancy
+    detection stays on so the out-of-focus top is not boosted."""
+    from bfs2.preprocessing.z_attenuation import _trust_crop_z_fit_end
+
+    # crop_z_obj_count defaults True, so gating on it alone would wrongly fire here.
+    params = {"crop_enabled": "false", "crop_z_obj_count": "true"}
+    assert _trust_crop_z_fit_end(params, z_len=305, manual_index=None, nuclei_z_hi=None) is None
+    # Empty params (no crop keys) is the same uncropped case.
+    assert _trust_crop_z_fit_end({}, z_len=305, manual_index=None, nuclei_z_hi=None) is None
+
+
+@pytest.mark.unit
+def test_trust_crop_z_fit_end_xy_only_crop_returns_none():
+    """crop_xy_only leaves Z uncropped -> not the object extent, defer to auto."""
+    from bfs2.preprocessing.z_attenuation import _trust_crop_z_fit_end
+
+    params = {"crop_enabled": "true", "crop_xy_only": "true", "crop_z_obj_count": "true"}
+    assert _trust_crop_z_fit_end(params, z_len=305, manual_index=None, nuclei_z_hi=None) is None
+
+
+@pytest.mark.unit
+def test_trust_crop_z_fit_end_non_object_count_method_returns_none():
+    """A Z-crop that did not use the object-count method is not trusted."""
+    from bfs2.preprocessing.z_attenuation import _trust_crop_z_fit_end
+
+    params = {"crop_enabled": "true", "crop_xy_only": "false", "crop_z_obj_count": "false"}
+    assert _trust_crop_z_fit_end(params, z_len=200, manual_index=None, nuclei_z_hi=None) is None
+
+
+@pytest.mark.unit
+def test_trust_crop_z_fit_end_disabled_flag_returns_none():
+    """zatt_trust_crop_extent=False keeps occupancy auto-detection (returns None)."""
+    from bfs2.preprocessing.z_attenuation import _trust_crop_z_fit_end
+
+    params = {
+        "crop_enabled": "true",
+        "crop_xy_only": "false",
+        "crop_z_obj_count": "true",
+        "zatt_trust_crop_extent": "false",
+    }
+    assert _trust_crop_z_fit_end(params, z_len=305, manual_index=None, nuclei_z_hi=None) is None
+
+
+@pytest.mark.unit
+def test_trust_crop_z_fit_end_defers_to_manual_or_lls_overrides():
+    """A manual z_fit_end index or a nuclei z-range (LLS) takes precedence."""
+    from bfs2.preprocessing.z_attenuation import _trust_crop_z_fit_end
+
+    params = {"crop_enabled": "true", "crop_xy_only": "false", "crop_z_obj_count": "true"}
+    assert _trust_crop_z_fit_end(params, 305, manual_index=180, nuclei_z_hi=None) is None
+    assert _trust_crop_z_fit_end(params, 305, manual_index=None, nuclei_z_hi=150) is None
+
+
+# ---------------------------------------------------------------------------
+# Per-slice apoptotic/mitotic OBJECT masking from the exp-fit signal
+# ---------------------------------------------------------------------------
+def _put_square(img, cy, cx, half, val):
+    img[max(0, cy - half) : cy + half, max(0, cx - half) : cx + half] = val
+
+
+def _blob_volume(Z=60, YX=96, base=600.0, decay=0.03, bg=100.0, seed=0, apopt_slices=(), n_apopt=6, apopt_val=6000.0):
+    """Exp-attenuating stack of LARGE interphase nuclei (12x12 blobs) plus optional
+    SMALL very-bright apoptotic/mitotic blobs (4x4) in ``apopt_slices``. The large
+    interphase blobs exceed the compact-area cutoff (kept); the small apoptotic blobs
+    fall under it (masked)."""
+    rng = np.random.default_rng(seed)
+    vol = np.full((Z, YX, YX), bg, np.float32)
+    for z in range(Z):
+        sig = bg + base * float(np.exp(-decay * z))
+        for _ in range(6):  # interphase nuclei: 12x12 = 144 px (> area_max)
+            cy, cx = rng.integers(8, YX - 8, 2)
+            _put_square(vol[z], int(cy), int(cx), 6, sig)
+        if z in set(apopt_slices):
+            for _ in range(n_apopt):  # apoptotic/mitotic: 4x4 = 16 px (<= area_max), very bright
+                cy, cx = rng.integers(3, YX - 3, 2)
+                _put_square(vol[z], int(cy), int(cx), 2, apopt_val)
+    return vol
+
+
+@pytest.mark.unit
+def test_apoptotic_masked_hi_drops_compact_bright_keeps_interphase():
+    """Compact very-bright blobs are masked (signal drops to the interphase level);
+    large interphase blobs are kept."""
+    from bfs2.preprocessing.z_attenuation import _apoptotic_masked_hi
+
+    vol = _blob_volume(Z=3, apopt_slices=(1,))  # apoptotic only on slice 1
+    flat = vol.reshape(3, -1)
+    bg = np.percentile(flat, 10, axis=1)
+    p90 = np.percentile(flat, 90, axis=1)
+    hi_plain = np.percentile(flat, 99.5, axis=1)
+    hi = _apoptotic_masked_hi(vol, bg, p90, 99.5, bright_k=2.0, area_max=60, hi_fallback=hi_plain)
+
+    # slice 1 carried apoptotic blobs -> plain p99.5 catches them; masked drops well below.
+    assert hi_plain[1] > 2000
+    assert hi[1] < 0.5 * hi_plain[1]
+    # slices 0/2 (no apoptotic) are unchanged.
+    assert hi[0] == pytest.approx(hi_plain[0])
+    assert hi[2] == pytest.approx(hi_plain[2])
+
+
+@pytest.mark.unit
+def test_apoptotic_masked_hi_keeps_large_bright_objects():
+    """A large bright object (interphase nucleus) exceeds the compact-area cutoff and
+    is NOT masked."""
+    from bfs2.preprocessing.z_attenuation import _apoptotic_masked_hi
+
+    vol = _blob_volume(Z=2, apopt_slices=())  # no apoptotic anywhere
+    flat = vol.reshape(2, -1)
+    bg = np.percentile(flat, 10, axis=1)
+    p90 = np.percentile(flat, 90, axis=1)
+    hi_plain = np.percentile(flat, 99.5, axis=1)
+    hi = _apoptotic_masked_hi(vol, bg, p90, 99.5, bright_k=2.0, area_max=60, hi_fallback=hi_plain)
+    assert np.allclose(hi, hi_plain)
+
+
+@pytest.mark.unit
+def test_debris_mask_recovers_fit_slope_on_deep_apoptotic():
+    """Small bright apoptotic blobs in the deep (dim) slices flatten the OLS tail
+    (under-boosting the deep slices); object masking pulls the slope back toward the
+    clean (apoptotic-free) fit."""
+    from bfs2.preprocessing.z_attenuation import compute_z_gain
+
+    clean = _blob_volume(apopt_slices=())
+    debris = _blob_volume(apopt_slices=range(40, 55))  # apoptotic in the deep, dim slices
+
+    kw = {"q_bg": 10.0, "q_hi": 99.5, "z_model": "exp", "max_gain": 8.0, "use_gpu": False}
+    b_clean = compute_z_gain(clean, **kw, debris_mask=False)[0]["z_exp_b"]
+    b_off = compute_z_gain(debris, **kw, debris_mask=False)[0]["z_exp_b"]
+    b_on = compute_z_gain(debris, **kw, debris_mask=True)[0]["z_exp_b"]
+
+    # deep apoptotic flattens the decay (slope less negative); masking steepens it back.
+    assert b_off > b_clean  # flattened
+    assert abs(b_on - b_clean) < abs(b_off - b_clean)  # masking recovers toward clean
+
+
+@pytest.mark.unit
+def test_debris_mask_noop_on_clean_signal():
+    """With no apoptotic objects the mask must not change the fit."""
+    from bfs2.preprocessing.z_attenuation import compute_z_gain
+
+    clean = _blob_volume(apopt_slices=())
+    kw = {"q_bg": 10.0, "q_hi": 99.5, "z_model": "exp", "max_gain": 8.0, "use_gpu": False}
+    off = compute_z_gain(clean, **kw, debris_mask=False)[0]
+    on = compute_z_gain(clean, **kw, debris_mask=True)[0]
+    assert on["z_exp_b"] == pytest.approx(off["z_exp_b"], rel=1e-5)

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(conda info --base)/etc/profile.d/conda.sh"
+conda activate bfs2
+bfs train_labelfree --project-dirs /ABS/PATH/TO/single_plate_project --init /ABS/PATH/TO/models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt --compartment nuclei --fl-source raw --input-suffix _input.tif --target-suffix _target.tif --output-dir /ABS/PATH/TO/lf_loss_experiment --model-name p2_raw_l1 --overlap 0.25 --sw-batch-size 4 --patch-sampling tile --tile-overlap 0.5 --gpu-resident-stacks True --prefetch True --augment True --aug-gamma 0.9,1.5 --aug-flip True --aug-rot90 True --aug-noise-std 0.0 --lr-schedule cosine --warmup-frac 0.04 --lr-peak 0.0002 --min-lr-ratio 0.005 --exponential-gamma 0.995 --grad-accum-steps 1 --n-epochs 20 --learning-rate 0.0001 --weight-decay 0.0001 --batch-size 8 --loss l1 --test-split 0.1 --recursive True --gpu True --gpu-device 0 --seed 0 --seg-eval True --gold-fl-source preprocessed --seg-eval-out-max-percentile 99.5 --early-stop-patience 5

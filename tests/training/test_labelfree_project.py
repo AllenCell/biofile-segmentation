@@ -81,6 +81,59 @@ def test_select_target_folder_explicit_missing_raises(tmp_path):
         select_target_folder(proj, "NoSuchFolder")
 
 
+def _mark_aligned(folder):
+    """Write the dir-level bead-alignment provenance marker into a preprocessed folder."""
+    from bfs2.preprocessing.channel_alignment import write_alignment_manifest
+
+    write_alignment_manifest(folder, channels=["640"], crop_applied=False)
+
+
+@pytest.mark.unit
+def test_select_target_folder_use_aligned_auto_ignores_provenance(tmp_path):
+    """use_aligned='auto' resolves the folder regardless of alignment state."""
+    proj = _make_project(tmp_path / "proj")
+    # Unaligned target still resolves under auto.
+    assert select_target_folder(proj, "preprocessed", "auto").name.endswith("_Crop")
+
+
+@pytest.mark.unit
+def test_select_target_folder_use_aligned_requires_marker(tmp_path):
+    """use_aligned='aligned' fails on an unaligned target and passes once marked aligned."""
+    proj = _make_project(tmp_path / "proj")
+    with pytest.raises(ValueError, match="no bead-alignment provenance"):
+        select_target_folder(proj, "preprocessed", "aligned")
+    target = proj / "preprocessed" / "BROffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    _mark_aligned(target)
+    assert select_target_folder(proj, "preprocessed", "aligned") == target
+
+
+@pytest.mark.unit
+def test_select_target_folder_use_aligned_unaligned_rejects_marker(tmp_path):
+    """use_aligned='unaligned' passes on an unaligned target and fails once it is aligned."""
+    proj = _make_project(tmp_path / "proj")
+    target = proj / "preprocessed" / "BROffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    assert select_target_folder(proj, "preprocessed", "unaligned") == target
+    _mark_aligned(target)
+    with pytest.raises(ValueError, match="is bead-aligned"):
+        select_target_folder(proj, "preprocessed", "unaligned")
+
+
+@pytest.mark.unit
+def test_select_target_folder_use_aligned_invalid_raises(tmp_path):
+    """An unknown use_aligned token is rejected with an actionable error."""
+    proj = _make_project(tmp_path / "proj")
+    with pytest.raises(ValueError, match="use_aligned must be"):
+        select_target_folder(proj, "preprocessed", "bogus")
+
+
+@pytest.mark.unit
+def test_discover_project_pairs_honors_use_aligned(tmp_path):
+    """discover_project_pairs propagates the use_aligned gate to target selection."""
+    proj = _make_project(tmp_path / "proj")
+    with pytest.raises(ValueError, match="no bead-alignment provenance"):
+        discover_project_pairs(proj, compartment="cell", fl_source="preprocessed", use_aligned="aligned")
+
+
 @pytest.mark.unit
 def test_discover_pairs_pools_multiple_projects(tmp_path):
     """discover_pairs pools across multiple project dirs."""

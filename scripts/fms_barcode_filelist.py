@@ -49,12 +49,17 @@ Example::
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pandas as pd
+
+# Channel-role classification is the canonical registration-alignment vocabulary; it lives in
+# bfs2 (single source of truth) and is re-imported here so this tool and the pipeline never diverge.
+from bfs2.preprocessing.channel_alignment import CHANNEL_ROLE_SETS, classify_channel
 
 # ---------------------------------------------------------------------------
 # Filelist schema -- must stay in sync with
@@ -78,6 +83,7 @@ CSV_COLUMN_ORDER: list[str] = [
     "crop_x_min",
     "crop_x_max",
     "tiff_layout_json",
+    "bead_path",
 ]
 
 VARIANTS: tuple[str, ...] = ("windows", "linux", "beaker")
@@ -105,6 +111,8 @@ class IssueDataset:
     barcode: str
     br_vast_path_raw: str
     br_fms_id: str | None = None
+    beads_vast_path_raw: str | None = None
+    beads_fms_id: str | None = None
 
 
 @dataclass
@@ -219,29 +227,72 @@ def looks_like_vast_path(path: str) -> bool:
     return bool(re.match(r"^[\\/]{1,2}allen[\\/]", (path or "").strip(), re.IGNORECASE))
 
 
-def extract_black_reference(body: str) -> tuple[str, str | None]:
-    """Extract ``(raw_vast_path, fms_id)`` from an issue body.
+# Section headers in the issue body. The FMS-id / VAST-path regexes are section-agnostic
+# (grab the first match), so when a body has BOTH a "Black reference" and a "Beads image"
+# block we scope each parser to its own section to avoid cross-contamination.
+_SECTION_RE = re.compile(r"^\s*(black\s*reference|beads?\s*image)\b", re.IGNORECASE | re.MULTILINE)
 
-    Raises ``ValueError`` when no ``VAST file path:`` line is present -- the
-    black reference is required to fill the ``br_path`` column.
+
+def _section_text(body: str, header_re: re.Pattern[str]) -> str | None:
+    """The text of the section whose heading matches ``header_re``, up to the next known
+    section heading (or end). Returns None if the heading is absent."""
+    m = header_re.search(body or "")
+    if not m:
+        return None
+    rest = (body or "")[m.end() :]
+    nxt = _SECTION_RE.search(rest)
+    return rest[: nxt.start()] if nxt else rest
+
+
+_BLACKREF_HDR = re.compile(r"^\s*black\s*reference\b", re.IGNORECASE | re.MULTILINE)
+_BEADS_HDR = re.compile(r"^\s*beads?\s*image\b", re.IGNORECASE | re.MULTILINE)
+
+
+def _extract_fms_and_path(text: str) -> tuple[str | None, str | None]:
+    """``(raw_vast_path, fms_id)`` from a chunk of text (either may be None)."""
+    pm = _VAST_PATH_RE.search(text or "")
+    im = _FMS_ID_RE.search(text or "")
+    return (pm.group(1).strip() if pm else None, im.group(1).strip() if im else None)
+
+
+def extract_black_reference(body: str) -> tuple[str, str | None]:
+    """Extract ``(raw_vast_path, fms_id)`` for the black reference.
+
+    Scoped to the ``Black reference`` section when present (so a ``Beads image`` block in
+    the same body isn't mistaken for it); falls back to the whole body for older issues
+    without the heading. Raises ``ValueError`` when no ``VAST file path:`` is found.
     """
-    path_match = _VAST_PATH_RE.search(body or "")
-    if not path_match:
+    scope = _section_text(body, _BLACKREF_HDR)
+    raw_path, fms_id = _extract_fms_and_path(scope if scope is not None else body)
+    if not raw_path:
         raise ValueError(
-            "No 'VAST file path:' line found in issue body. The black-reference "
+            "No 'VAST file path:' line found for the black reference. The black-reference "
             "path is required to fill the filelist's br_path column."
         )
-    raw_path = path_match.group(1).strip()
-    id_match = _FMS_ID_RE.search(body or "")
-    fms_id = id_match.group(1).strip() if id_match else None
     return raw_path, fms_id
 
 
+def extract_beads(body: str) -> tuple[str | None, str | None]:
+    """``(raw_vast_path, fms_id)`` for the beads calibration image, scoped to the
+    ``Beads image`` section. Returns ``(None, None)`` when the issue has no beads block."""
+    scope = _section_text(body, _BEADS_HDR)
+    if scope is None:
+        return None, None
+    return _extract_fms_and_path(scope)
+
+
 def parse_issue(title: str, body: str) -> IssueDataset:
-    """Parse an issue's title + body into an :class:`IssueDataset`."""
+    """Parse an issue's title + body into an :class:`IssueDataset` (with optional beads)."""
     barcode = extract_barcode(title)
     raw_path, fms_id = extract_black_reference(body)
-    return IssueDataset(barcode=barcode, br_vast_path_raw=raw_path, br_fms_id=fms_id)
+    beads_path, beads_id = extract_beads(body)
+    return IssueDataset(
+        barcode=barcode,
+        br_vast_path_raw=raw_path,
+        br_fms_id=fms_id,
+        beads_vast_path_raw=beads_path,
+        beads_fms_id=beads_id,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -304,33 +355,10 @@ def list_channels(pos: PositionFile) -> list[str]:
 # Per-barcode params CSV (remap channel-index params to the barcode's layout)
 # ---------------------------------------------------------------------------
 
-# Roles keyed by the channel names that fill them (case-insensitive). Empty
-# channels share the "empty" role so they map onto whatever the target plate's
-# empty channel is called ("Dummy" here, "EM B525/50" there).
-CHANNEL_ROLE_SETS: dict[str, set[str]] = {
-    "nuclei": {"640"},
-    "cyto": {"488"},
-    "brightfield": {"tl", "cam1 left"},
-    "empty": {"dummy", "em b525/50", "cam2 back"},
-}
-
 
 def default_empty_channel_names() -> str:
     """Comma list of channel names classified as empty (the default exclusion set)."""
     return ",".join(sorted(CHANNEL_ROLE_SETS["empty"]))
-
-
-def classify_channel(name: str, role_sets: dict[str, set[str]] = CHANNEL_ROLE_SETS) -> str:
-    """Map a channel name to a canonical role, or ``other:<name>`` if unrecognized.
-
-    ``other:*`` roles only ever map onto an identical name (so unknown channels
-    like a dual-camera ``Cam1 left`` never silently absorb another channel's index).
-    """
-    n = (name or "").strip().lower()
-    for role, names in role_sets.items():
-        if n in names:
-            return role
-    return f"other:{n}"
 
 
 def build_channel_index_remap(
@@ -406,22 +434,125 @@ def _remap_list_value(value: str, remap: dict[int, int]) -> str:
     return ",".join(sorted(out, key=lambda s: (not s.lstrip("-").isdigit(), int(s) if s.lstrip("-").isdigit() else s)))
 
 
-def remap_params_rows(
-    rows: list[list[str]], target_names: list[str], role_sets: dict[str, set[str]] = CHANNEL_ROLE_SETS
-) -> list[list[str]]:
-    """Return a copy of parsed params rows (``[Parameter, Value, Stage, Description]``)
-    with channel-index params remapped to ``target_names`` and ``ch*_name`` / ``channel_count`` refreshed.
+# channels_to_process policies: which roles get processed downstream (seg/features).
+# 'fl+bf' = every non-empty channel; 'fl' = fluorescent only (nuclei+cyto), so a
+# label-free run segments/measures only the fluorescence while the brightfield stays
+# available via Raw_Crop + bf_channel_index as the label-free input.
+CHANNELS_SCOPE_ROLES: dict[str, tuple[str, ...]] = {
+    "fl+bf": ("nuclei", "cyto", "brightfield"),
+    "fl": ("nuclei", "cyto"),
+}
 
-    Base channel names are read from the config's own ``ch{i}_name`` rows, so the
-    remap is name-preserving. Non-channel rows are returned byte-identical.
+
+def channels_to_process_by_role(
+    target_names: list[str], channels_scope: str = "fl+bf", role_sets: dict[str, set[str]] = CHANNEL_ROLE_SETS
+) -> str:
+    """The ``channels_to_process`` value for a plate: target indices whose role is in the scope."""
+    roles = CHANNELS_SCOPE_ROLES.get(channels_scope, CHANNELS_SCOPE_ROLES["fl+bf"])
+    keep = [i for i, name in enumerate(target_names) if classify_channel(name, role_sets) in roles]
+    return ",".join(str(i) for i in keep)
+
+
+# Per-step preprocessing corrections that apply to the FLUORESCENT channels only
+# (never the brightfield/empty), so they are always set from the target layout's FL set.
+_FL_CORRECTION_CHANNEL_KEYS = ("blackref_channels", "zatt_channels", "denoise_channels")
+
+
+def channel_name_map_json(target_names: list[str]) -> str:
+    """The ``channel_name_map`` blob for this plate: ``{"C0": name0, "C1": name1, ...}``.
+
+    bfs uses this map for black-reference channel matching, so it must track the
+    target layout — a stale map (from a differently-named base plate) mis-matches BR.
     """
+    return json.dumps({f"C{i}": name for i, name in enumerate(target_names)})
+
+
+def assign_channel_params_from_target(
+    rows: list[list[str]],
+    target_names: list[str],
+    role_sets: dict[str, set[str]] = CHANNEL_ROLE_SETS,
+    channels_scope: str = "fl+bf",
+) -> list[list[str]]:
+    """Set channel params directly from the target plate's layout, by role.
+
+    Used when the base params CSV has no usable channel layout to remap *from*
+    (e.g. the stock template with blank ``ch*_name``): the plate's own channel
+    names determine ``nuclei/cyto/bf_channel_index``, ``channels_to_process``
+    (``channels_scope`` roles, ``fl+bf`` default), ``crop_roi_channel``, ``ch*_name``
+    and ``channel_count``. The per-step preprocessing channel lists
+    (``blackref_channels`` / ``zatt_channels`` / ``denoise_channels``) are set to the
+    **fluorescent** channels only — those corrections apply to FL, not brightfield.
+    Every other row is returned unchanged (the base's defaults, ready for GUI tuning).
+    """
+    role_idx: dict[str, int] = {}
+    for i, name in enumerate(target_names):
+        role_idx.setdefault(classify_channel(name, role_sets), i)
+    non_empty = [i for i, name in enumerate(target_names) if classify_channel(name, role_sets) != "empty"]
+    nuclei, cyto, bf = role_idx.get("nuclei"), role_idx.get("cyto"), role_idx.get("brightfield")
+    roi = nuclei if nuclei is not None else (non_empty[0] if non_empty else 0)
+    fl = channels_to_process_by_role(target_names, "fl", role_sets)  # black ref / z-att / denoise = FL only
+    assigned: dict[str, str] = {
+        "channel_count": str(len(target_names)),
+        "channels_to_process": channels_to_process_by_role(target_names, channels_scope, role_sets),
+        "nuclei_channel_index": "" if nuclei is None else str(nuclei),
+        "cyto_channel_index": "" if cyto is None else str(cyto),
+        "bf_channel_index": "" if bf is None else str(bf),
+        "crop_roi_channel": str(roi),
+        "blackref_channels": fl,
+        "zatt_channels": fl,
+        "denoise_channels": fl,
+    }
+
+    out_rows: list[list[str]] = []
+    for r in rows:
+        if len(r) < 2:
+            out_rows.append(r)
+            continue
+        key = r[0].strip()
+        new = list(r)
+        m = re.fullmatch(r"ch(\d+)_name", key)
+        if m:
+            i = int(m.group(1))
+            new[1] = target_names[i] if i < len(target_names) else ""
+        elif key == "channel_name_map":
+            new[1] = channel_name_map_json(target_names)
+        elif key in assigned:
+            new[1] = assigned[key]
+        out_rows.append(new)
+    return out_rows
+
+
+def _base_channel_layout(rows: list[list[str]]) -> list[str]:
+    """The base CSV's own channel names from its ``ch{i}_name`` rows (ordered by index)."""
     base_by_index: dict[int, str] = {}
     for r in rows:
         if len(r) >= 2 and re.fullmatch(r"ch(\d+)_name", r[0].strip()):
             base_by_index[int(re.findall(r"ch(\d+)_name", r[0].strip())[0])] = r[1].strip()
-    if not base_by_index:
-        raise ValueError("Base params CSV has no ch<N>_name rows; cannot determine its channel layout to remap.")
-    base_names = [base_by_index[i] for i in sorted(base_by_index)]
+    return [base_by_index[i] for i in sorted(base_by_index)]
+
+
+def remap_params_rows(
+    rows: list[list[str]],
+    target_names: list[str],
+    role_sets: dict[str, set[str]] = CHANNEL_ROLE_SETS,
+    channels_scope: str = "fl+bf",
+) -> list[list[str]]:
+    """Return a copy of parsed params rows (``[Parameter, Value, Stage, Description]``)
+    with channel-index params matched to ``target_names`` and ``ch*_name`` / ``channel_count`` refreshed.
+
+    If the base config carries a real channel layout (its ``ch{i}_name`` rows name
+    recognizable roles), each channel-index param is **remapped** from the base's
+    layout to the target's, name-preserving. If the base has **no usable layout**
+    (e.g. the stock template with blank ``ch*_name``), the channel params are
+    **assigned** straight from the target plate's own layout by role. ``channels_scope``
+    (``fl+bf`` default, or ``fl``) picks which roles are kept in ``channels_to_process``.
+    Non-channel rows are returned byte-identical either way.
+    """
+    base_names = _base_channel_layout(rows)
+    known = ("nuclei", "cyto", "brightfield")
+    if not any(classify_channel(n, role_sets) in known for n in base_names):
+        # Nothing to remap FROM — derive the channel params from the target layout.
+        return assign_channel_params_from_target(rows, target_names, role_sets, channels_scope)
     remap = build_channel_index_remap(base_names, target_names, role_sets)
 
     out_rows: list[list[str]] = []
@@ -437,6 +568,16 @@ def remap_params_rows(
             new[1] = target_names[i] if i < len(target_names) else ""
         elif key == "channel_count":
             new[1] = str(len(target_names))
+        elif key == "channel_name_map":
+            new[1] = channel_name_map_json(target_names)
+        elif key in _FL_CORRECTION_CHANNEL_KEYS:
+            # Black ref / z-att / denoise correct the FLUORESCENT channels of THIS plate,
+            # regardless of what the base CSV listed (a same-layout base would otherwise
+            # keep a mis-set value like Dummy+TL under an identity remap).
+            new[1] = channels_to_process_by_role(target_names, "fl", role_sets)
+        elif key == "channels_to_process" and channels_scope != "fl+bf":
+            # Restrict downstream processing to the scoped roles (e.g. FL-only for label-free).
+            new[1] = channels_to_process_by_role(target_names, channels_scope, role_sets)
         elif _is_single_channel_index_key(key):
             new[1] = _remap_index_value(val, remap)
         elif _is_channel_list_key(key):
@@ -445,17 +586,38 @@ def remap_params_rows(
     return out_rows
 
 
-def write_barcode_params_csv(base_csv: str | Path, target_names: list[str], out_path: str | Path) -> Path:
+def write_channel_map_csv(
+    channel_names: list[str], out_path: str | Path, role_sets: dict[str, set[str]] = CHANNEL_ROLE_SETS
+) -> Path:
+    """Write a per-barcode ``index,name,role`` CSV so the channel name resolution can be
+    double-checked against the raw files. ``role`` is the classified role (nuclei/cyto/
+    brightfield/empty, or ``other:<name>``)."""
+    import csv
+
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["index", "name", "role"])
+        for i, name in enumerate(channel_names):
+            w.writerow([i, name, classify_channel(name, role_sets)])
+    return out
+
+
+def write_barcode_params_csv(
+    base_csv: str | Path, target_names: list[str], out_path: str | Path, channels_scope: str = "fl+bf"
+) -> Path:
     """Read a base params CSV, remap its channel params to ``target_names``, write it.
 
     Preserves row order / descriptions; only channel-index and ``ch*_name`` /
-    ``channel_count`` values change. Raises ``ValueError`` if a role can't be mapped.
+    ``channel_count`` values change. ``channels_scope`` (``fl+bf`` or ``fl``) picks
+    which roles stay in ``channels_to_process``. Raises ``ValueError`` if a role can't be mapped.
     """
     import csv
 
     with open(base_csv, newline="") as fh:
         rows = list(csv.reader(fh))
-    remapped = remap_params_rows(rows, target_names)
+    remapped = remap_params_rows(rows, target_names, channels_scope=channels_scope)
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     with open(out, "w", newline="") as fh:
@@ -516,6 +678,43 @@ def render_br_path(issue: IssueDataset, variant: str, br_s3: str | None) -> str:
     return normalize_vast_path(issue.br_vast_path_raw, style)
 
 
+def render_bead_path(issue: IssueDataset, variant: str, beads_s3: str | None) -> str:
+    """Render the bead calibration stack path for a run target.
+
+    For ``beaker`` this needs the S3 path (``beads_s3``, resolved from the FMS id);
+    if the dataset has no beads block (or S3 could not be resolved), returns ``""``.
+    Mirrors :func:`render_br_path` but the beads block is optional, so an absent
+    ``beads_vast_path_raw`` yields ``""`` for the windows/linux variants too.
+    """
+    raw = issue.beads_vast_path_raw or ""
+    if variant == "beaker":
+        return beads_s3 or ""
+    if not raw:
+        return ""
+    style = "unc" if variant == "windows" else "posix"
+    return normalize_vast_path(raw, style)
+
+
+def write_beads_source_json(dataset: IssueDataset, out_path: str | Path, beads_s3: str | None = None) -> Path | None:
+    """Write ``<barcode>.beads_source.json`` (fms id + windows/linux/s3 paths) so the
+    channel-alignment tool can load this barcode's bead calibration image. Returns None
+    if the issue had no beads block."""
+    if not (dataset.beads_vast_path_raw or dataset.beads_fms_id):
+        return None
+    raw = dataset.beads_vast_path_raw or ""
+    data = {
+        "fms_id": dataset.beads_fms_id,
+        "vast_path_raw": raw,
+        "windows": normalize_vast_path(raw, "unc") if raw else "",
+        "linux": normalize_vast_path(raw, "posix") if raw else "",
+        "s3": beads_s3 or "",
+    }
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(data, indent=2))
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Filelist CSV (full CSV_COLUMN_ORDER schema)
 # ---------------------------------------------------------------------------
@@ -526,6 +725,7 @@ def build_filelist_dataframe(
     *,
     variant: str,
     br_path: str,
+    bead_path: str = "",
     channels: str = "all",
     tp_start: int = 1,
     tp_end: int = 1,
@@ -551,6 +751,7 @@ def build_filelist_dataframe(
         row = dict.fromkeys(CSV_COLUMN_ORDER, "")
         row["path"] = render_position_path(pos, variant)
         row["br_path"] = br_path
+        row["bead_path"] = bead_path
         row["scene_index"] = 0  # single-scene files; physical read index
         row["valid"] = True
         row["selected"] = True if n_selected is None else (i < n_selected)
@@ -567,6 +768,7 @@ def write_filelist_csv(
     *,
     variant: str,
     br_path: str,
+    bead_path: str = "",
     out_path: str | Path,
     channels: str = "all",
     tp_start: int = 1,
@@ -578,6 +780,7 @@ def write_filelist_csv(
         positions,
         variant=variant,
         br_path=br_path,
+        bead_path=bead_path,
         channels=channels,
         tp_start=tp_start,
         tp_end=tp_end,
@@ -750,10 +953,23 @@ def _build_parser() -> argparse.ArgumentParser:
         "(nuclei=640/cyto=488/bf=TL by name); writes <output-dir>/<barcode>.processing_parameters.csv. "
         "This is what bfs batch actually reads (the filelist 'channels' column is ignored headlessly).",
     )
+    ch.add_argument(
+        "--channels-scope",
+        default="fl+bf",
+        choices=["fl+bf", "fl"],
+        help="Which roles land in the params CSV's channels_to_process: 'fl+bf' (all non-empty) or "
+        "'fl' (fluorescent only — label-free segments/measures only FL; brightfield stays in Raw_Crop).",
+    )
     p.add_argument(
         "--dry-run-count",
         action="store_true",
         help="Query FMS and print the position count + sample paths without writing CSVs.",
+    )
+    p.add_argument(
+        "--python",
+        default="",
+        help="Re-run under this external Python (Windows/pyenv with FMS + \\allen access) — for WSL2. "
+        "Also read from $BFS_WIN_PYTHON.",
     )
     return p
 
@@ -782,6 +998,9 @@ def _selected_variants(spec: str) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
+    from _winpy import maybe_reexec
+
+    maybe_reexec(__file__, args.python)  # hand off to the FMS-capable Python if configured
     dataset = _resolve_dataset(args)
     variants = _selected_variants(args.variants)
 
@@ -838,13 +1057,29 @@ def main(argv: list[str] | None = None) -> int:
             "  WARNING: could not resolve the black reference to an S3 path (missing/!found FMS id); beaker br_path will be blank."
         )
 
+    # Resolve the bead calibration S3 path once, only if a beaker variant is requested.
+    beads_s3 = (
+        resolve_black_reference_s3(dataset.beads_fms_id, fms)
+        if ("beaker" in variants and dataset.beads_fms_id)
+        else None
+    )
+
     base = Path(args.output_dir)
+    if channel_names:
+        cmap = write_channel_map_csv(channel_names, base / f"{dataset.barcode}.channel_map.csv")
+        print(f"  [channels] wrote {cmap}  (index,name,role — verify against the raw files)")
+    if dataset.beads_vast_path_raw or dataset.beads_fms_id:
+        bj = write_beads_source_json(dataset, base / f"{dataset.barcode}.beads_source.json", beads_s3)
+        if bj:
+            print(f"  [beads] wrote {bj}  (channel-alignment calibration source)")
     for variant in variants:
         br_path = render_br_path(dataset, variant, br_s3)
+        bead_path = render_bead_path(dataset, variant, beads_s3)
         out = write_filelist_csv(
             positions,
             variant=variant,
             br_path=br_path,
+            bead_path=bead_path,
             out_path=base / variant / f"{dataset.barcode}.csv",
             channels=channels,
             tp_start=args.tp_start,
@@ -861,9 +1096,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             try:
                 out = write_barcode_params_csv(
-                    args.base_params, channel_names, base / f"{dataset.barcode}.processing_parameters.csv"
+                    args.base_params,
+                    channel_names,
+                    base / f"{dataset.barcode}.processing_parameters.csv",
+                    channels_scope=args.channels_scope,
                 )
-                print(f"  [params] wrote {out}  (channel indices remapped for {channel_names})")
+                print(f"  [params] wrote {out}  (channels set for {channel_names}, scope={args.channels_scope})")
             except ValueError as exc:
                 print(f"  WARNING: could not remap params for this layout -> needs a manual config: {exc}")
     return 0

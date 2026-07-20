@@ -11,6 +11,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"
 
 import labelfree_train as lft  # noqa: E402
 
+
+def test_training_device_plan_dual_gpu_parallel():
+    parallel, devs = lft.training_device_plan("0,1", 2)
+    assert parallel is True and devs == ["0", "1"]  # nuclei->0, cell->1 in parallel
+
+
+def test_training_device_plan_single_gpu_sequential():
+    parallel, devs = lft.training_device_plan("0", 2)
+    assert parallel is False and devs == ["0", "0"]  # both jobs on GPU 0, sequential
+
+
+def test_training_device_plan_one_job_not_parallel():
+    parallel, devs = lft.training_device_plan("0,1", 1)
+    assert parallel is False and devs == ["0,1"]  # single job keeps the full list
+
+
+def test_training_device_plan_three_gpus_three_jobs():
+    parallel, devs = lft.training_device_plan("0,1,2", 3)
+    assert parallel is True and devs == ["0", "1", "2"]
+
+
 pytestmark = pytest.mark.unit
 
 
@@ -237,6 +258,7 @@ def _beaker_args(tmp_path, **overrides):
         beaker_zoo_mount="/zoo",
         beaker_output_mount="/results",
         fl_source="preprocessed",
+        use_aligned="auto",
         n_epochs=5,
         test_split=0.1,
         seg_eval=True,

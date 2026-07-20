@@ -291,6 +291,32 @@ def resolve_device_isolation(gpu_device: str | None) -> tuple[str | None, str | 
     return str(gpu_device), None
 
 
+def plan_gpu_slots_for_workload(requested_slots: int, n_gpus: int, effective_tasks: int) -> int:
+    """Scale concurrent GPU model slots down to match the available work.
+
+    A "slot" is a model instance a GPU can run concurrently; a second slot lets
+    one slot's eval overlap the other slot's imread/rescale so the GPU doesn't
+    drop to 0% between timepoints. That overlap only needs each slot to be fed
+    once, so we keep up to ``requested_slots`` as long as every slot on a GPU
+    has at least one task (``tasks_per_gpu >= slots``); below that we shrink to
+    the number of slots we can actually keep busy (``tasks_per_gpu``).
+
+    ``effective_tasks`` is the whole-batch task count (channels x timepoints x
+    scenes in the subprocess), NOT a single scene — a plate with few timepoints
+    but several scenes still fills the slots. Never returns below 1.
+
+    This deliberately loosens the earlier ``tasks_per_gpu >= slots * 2`` rule,
+    which collapsed the common 2-FL-channel / few-timepoint workload to a single
+    slot and left the GPU idling between evals. Slots are still bounded upstream
+    by the VRAM-aware autotuner and the worker count, so this does not add OOM
+    risk — it only stops the small-batch heuristic from over-shrinking.
+    """
+    slots = max(1, int(requested_slots))
+    n_gpus = max(1, int(n_gpus))
+    tasks_per_gpu = max(1, int(effective_tasks) // n_gpus)
+    return max(1, min(slots, tasks_per_gpu))
+
+
 def denoise_all_channels_task(
     raw_path: str,
     output_dir: str,
@@ -301,7 +327,7 @@ def denoise_all_channels_task(
     norm: str,
     p_low: float,
     p_high: float,
-    channel_params: dict,  # {ch: (raw_max, out_min, out_max)}
+    channel_params: dict,  # constant: {ch:(raw_max,out_min,out_max)}; dynamic: {ch:(mult,out_min_pct,out_max_pct)}
     eval_mode: str = "slice",
     save_raw: bool = False,
     scene_idx: int | None = None,
@@ -354,7 +380,9 @@ def denoise_all_channels_task(
     p_low, p_high : float
         Percentile bounds for dynamic mode
     channel_params : dict
-        Per-channel parameters: {ch: (raw_max, out_min, out_max)}
+        Per-channel parameters. Constant mode: {ch: (raw_max, out_min, out_max)}.
+        Dynamic mode: {ch: (raw_max_mult, out_min_pct, out_max_pct)} — the runner resolves
+        raw_max = mult x median-per-slice-p99 and out_min/out_max from the denoised float at runtime.
     eval_mode : str
         "slice" or "3d"
     save_raw : bool
@@ -504,6 +532,18 @@ def denoise_all_channels_task(
                 str(p_high),
             ]
         )
+        # Per-channel dynamic (per-stack self-calibrating) recast params.
+        for ch, (raw_max_mult, out_min_pct, out_max_pct) in channel_params.items():
+            base_args.extend(
+                [
+                    f"--ch{ch}_raw_max_mult",
+                    str(raw_max_mult if raw_max_mult else 3.13),
+                    f"--ch{ch}_out_min_pct",
+                    str(out_min_pct if out_min_pct is not None else 0.0),
+                    f"--ch{ch}_out_max_pct",
+                    str(out_max_pct if out_max_pct is not None else 99.99),
+                ]
+            )
 
     if scene_idx is not None:
         base_args.extend(["--scene", str(scene_idx)])
@@ -1097,7 +1137,9 @@ def denoise_cp3_parallel(
             output_callback("[Parallel Denoise] All tasks complete - skipping denoising")
         return 0, Path(output_dir)
 
-    # Build per-channel parameters for constant mode
+    # Build per-channel parameters. Constant mode carries the fixed (raw_max, out_min, out_max)
+    # recast; dynamic mode carries per-stack self-calibration (mult, out_min_pct, out_max_pct)
+    # that the runner resolves at runtime (raw_max = mult x median-per-slice-p99 of each volume).
     channel_params = {}
     for ch in channel_tasks.keys():
         if is_constant:
@@ -1106,6 +1148,15 @@ def denoise_cp3_parallel(
             ch_out_max = float(params.get(f"const_ch{ch}_out_max", 65535.0))
             channel_params[ch] = (ch_raw_max, ch_out_min, ch_out_max)
             logger.info(f"[Parallel Denoise] Ch{ch}: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}")
+        else:
+            ch_mult = float(params.get(f"dyn_ch{ch}_raw_max_mult", 3.13))
+            ch_out_min_pct = float(params.get(f"dyn_ch{ch}_out_min_pct", 0.0))
+            ch_out_max_pct = float(params.get(f"dyn_ch{ch}_out_max_pct", 99.99))
+            channel_params[ch] = (ch_mult, ch_out_min_pct, ch_out_max_pct)
+            logger.info(
+                f"[Parallel Denoise] Ch{ch} (dynamic): raw_max_mult={ch_mult}, "
+                f"out_min_pct={ch_out_min_pct}, out_max_pct={ch_out_max_pct}"
+            )
 
     # gpu_workers controls thread pool size inside the subprocess
     threaded_workers = int(params.get("gpu_workers", 2))
@@ -1226,14 +1277,16 @@ def denoise_cp3_parallel(
     n_scenes_in_batch = max(1, len(scene_manifest)) if scene_manifest else 1
     effective_tasks = to_process_count * n_scenes_in_batch
     tp_per_gpu = max(1, effective_tasks // n_gpus) if n_gpus else effective_tasks
-    if gpu_slots > 1 and tp_per_gpu < gpu_slots * 2:
-        old_slots = gpu_slots
-        gpu_slots = max(1, (tp_per_gpu + 1) // 2)
-        common_kwargs["gpu_slots"] = gpu_slots
-        logger.info(
-            f"[Denoise] Reduced gpu_slots {old_slots} -> {gpu_slots} "
-            f"(only {tp_per_gpu} tasks per GPU across {n_scenes_in_batch} scene(s))"
-        )
+    if gpu_slots > 1:
+        planned_slots = plan_gpu_slots_for_workload(gpu_slots, n_gpus, effective_tasks)
+        if planned_slots != gpu_slots:
+            old_slots = gpu_slots
+            gpu_slots = planned_slots
+            common_kwargs["gpu_slots"] = gpu_slots
+            logger.info(
+                f"[Denoise] Reduced gpu_slots {old_slots} -> {gpu_slots} "
+                f"(only {tp_per_gpu} tasks per GPU across {n_scenes_in_batch} scene(s))"
+            )
 
     force_device_sharding = str(params.get("denoise_force_device_sharding") or "true").lower() in ("true", "1", "yes")
     efficiency_msg = (

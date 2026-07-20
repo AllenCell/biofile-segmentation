@@ -22,6 +22,7 @@ from typing import Any
 import pandas as pd
 
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
+from bfs2.preprocessing.black_reference import plan_inner_workers
 from bfs2.utils.gpu_scheduler import (
     GPUDeviceScheduler,
     autotune_gpu_slots_per_device,
@@ -196,6 +197,46 @@ def _batch_success(stages_to_run: list[str], label_free_enabled: bool, stages_ru
     return (not skipped), skipped
 
 
+def _build_preprocess_stage_list(
+    *,
+    save_raw: bool,
+    black_reference: bool,
+    z_attenuation: bool,
+    denoise: bool,
+    align: bool,
+) -> list[str]:
+    """Ordered preprocessing stages for the stage-by-stage multi-scene path.
+
+    ``align`` (post-denoise bead channel alignment) runs LAST so it warps the
+    denoised FL TIFFs that both segmentation and features later read.
+    """
+    stages: list[str] = []
+    if save_raw:
+        stages.append("save_raw")
+    stages.append("black_reference" if black_reference else "extraction")
+    if z_attenuation:
+        stages.append("z_attenuation")
+    if denoise:
+        stages.append("denoise")
+    if align:
+        stages.append("align")
+    return stages
+
+
+def _channel_name_to_index_map(params: dict) -> dict[str, int]:
+    """Lower-cased channel-name -> ``_C{idx}_`` TIFF index, from the ``ch{i}_name`` params rows.
+
+    Mirrors ``scripts/align_channels.read_roles_and_names`` so the post-denoise ``align`` stage
+    resolves each moving channel in ``configs/channel_alignment.json`` to its TIFF index.
+    """
+    out: dict[str, int] = {}
+    for key, val in params.items():
+        m = re.fullmatch(r"ch(\d+)_name", str(key))
+        if m and str(val).strip():
+            out[str(val).strip().lower()] = int(m.group(1))
+    return out
+
+
 def is_raw_format(path: Path | str) -> bool:
     """Check if path is a raw image format that needs BioIO extraction."""
     path_str = str(path).lower()
@@ -306,12 +347,22 @@ def _get_scene_crop_region(
     params: dict[str, Any],
     file_path: str | Path,
     log: logging.Logger,
+    output_dir: Path | None = None,
 ) -> dict[str, int] | None:
     """Return the crop_region dict for *one* scene, suitable for BR cropping.
 
     Tries per-scene crop coordinates from the file list CSV first (each scene
     occupies a different sensor region, so BR must be cropped to match).
-    Falls back to the per-file coords in *params*.
+    Falls back to the per-file coords in *params*, then to the auto-detected crop
+    recorded in ``<project>/configs/detected_crops.csv``.
+
+    The recorded-crop fallback closes a batch-mode gap: headless auto-crop leaves
+    ``crop_*`` blank in the file list and only injects the computed coords into the
+    in-memory ``params`` during extraction. On a re-run (extraction skipped because
+    the cropped TIFFs already exist) that injection never happens, so ``params`` is
+    empty even though the raw on disk was cropped. ``_record_detected_crop`` persists
+    those exact coords on the first run, so reading them back keeps the BR cropped to
+    the same region as the raw — the same coords the GUI path threads via the file list.
     """
     crop_keys = ["crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
 
@@ -384,6 +435,32 @@ def _get_scene_crop_region(
             )
             return region
 
+    # --- Fallback: auto-detected crop persisted to detected_crops.csv ---
+    # Batch re-runs skip extraction (cropped TIFFs already exist), so the coords
+    # were never re-injected into params. Recover them from the durable record so
+    # the BR is cropped to the exact same box the raw was.
+    if output_dir is not None:
+        d = Path(output_dir)
+        project = d.parent if d.name == "preprocessed" else d
+        detected_path = project / "configs" / "detected_crops.csv"
+        if detected_path.exists():
+            try:
+                stem = Path(str(file_path)).stem.replace(".ome", "")
+                ddf = pd.read_csv(detected_path)
+                rows = ddf[ddf["file_stem"].astype(str) == stem]
+                if len(rows) > 0 and all(k in rows.columns for k in crop_keys):
+                    row = rows.iloc[0]
+                    if all(pd.notna(row.get(k)) for k in crop_keys):
+                        region = {k: int(row[k]) for k in crop_keys}
+                        log.info(
+                            f"Scene S{scene_idx} BR crop region from {detected_path.name}: "
+                            f"Y[{region['crop_y_min']}:{region['crop_y_max']}], "
+                            f"X[{region['crop_x_min']}:{region['crop_x_max']}]"
+                        )
+                        return region
+            except Exception as exc:
+                log.warning(f"Failed to read crop coords from {detected_path}: {exc}")
+
     return None
 
 
@@ -391,9 +468,11 @@ def _record_detected_crop(output_dir: Path, file_stem: str, params: dict[str, An
     """Append the auto-detected crop for one position to ``<project>/configs/detected_crops.csv``.
 
     Provenance record of the FL-processing settings: the input file list leaves
-    ``crop_*`` blank (batch auto-computes), so this captures the box actually used
-    per position (one row per file_stem). Idempotent — skips a file_stem already
-    recorded so re-runs don't duplicate.
+    ``crop_*`` blank (batch auto-computes), so this captures the box ACTUALLY used
+    per position (one row per file_stem). Appends a fresh row each run (readers take
+    the LAST row per file_stem), so a re-run with a changed crop algorithm updates the
+    record instead of leaving a stale first-run value. Appending (not rewriting) keeps
+    it race-free across the parallel scene workers that call this.
 
     ``output_dir`` is the preprocessing output dir (``<project>/preprocessed``); the
     record belongs at the project root so ``bfs train_labelfree`` finds it next to
@@ -410,13 +489,6 @@ def _record_detected_crop(output_dir: Path, file_stem: str, params: dict[str, An
     cfg = project / "configs"
     cfg.mkdir(parents=True, exist_ok=True)
     path = cfg / "detected_crops.csv"
-    if path.exists():
-        try:
-            with open(path, newline="") as fh:
-                if any(row.get("file_stem") == file_stem for row in _csv.DictReader(fh)):
-                    return
-        except OSError:
-            pass
     write_header = not path.exists()
     try:
         with open(path, "a", newline="") as fh:
@@ -726,6 +798,15 @@ def _run_z_attenuation_or_passthrough(  # pragma: no cover — requires full pre
 
     skip_if_exists = str(file_params.get("zatt_skip_if_exists", "True")).lower() in ("true", "1", "yes")
 
+    # Inner (per-timepoint) worker count. This stage runs inside the stage-by-stage
+    # executor whose outer width is ``parallel_scenes``, so split the cpu_workers
+    # budget across it to keep total live threads ~= cpu_workers (matching the GUI
+    # and avoiding the workers=2 default that made z-attenuation near-serial).
+    zatt_workers = plan_inner_workers(
+        int(file_params.get("parallel_scenes", 4)),
+        int(file_params.get("cpu_workers", 8)),
+    )
+
     for scene_dir in scene_subdirs:
         scene_out = za_output / scene_dir.name
         scene_out.mkdir(parents=True, exist_ok=True)
@@ -749,6 +830,7 @@ def _run_z_attenuation_or_passthrough(  # pragma: no cover — requires full pre
                     output_dir=str(scene_out),
                     z_model=z_attenuation_model,
                     use_gpu=str(file_params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes"),
+                    workers=zatt_workers,
                     max_gain=float(file_params.get("zatt_max_gain", 10.0)),
                     skip_if_exists=skip_if_exists,
                     channels_to_process=zatt_channels_to_process,
@@ -1527,7 +1609,7 @@ def _process_single_stage(
                     # Build per-scene crop_region.
                     # The BR image must be cropped to the SAME sensor region as the
                     # raw data because camera noise is position-dependent.
-                    crop_region = _get_scene_crop_region(scene_idx, file_params, file_path, logger)
+                    crop_region = _get_scene_crop_region(scene_idx, file_params, file_path, logger, output_dir)
 
                     # Parse channel_name_map for BR channel matching
                     channel_name_map = None
@@ -1559,7 +1641,13 @@ def _process_single_stage(
                         in ("true", "1", "yes")
                         if file_params
                         else False,
-                        workers=int(file_params.get("cpu_workers", 8)) if file_params else 8,
+                        # Stage-by-stage runs up to ``parallel_scenes`` scenes concurrently;
+                        # split the cpu_workers budget so total live threads stay ~= cpu_workers
+                        # instead of exploding to parallel_scenes * cpu_workers.
+                        workers=plan_inner_workers(
+                            int(file_params.get("parallel_scenes", 4)) if file_params else 1,
+                            int(file_params.get("cpu_workers", 8)) if file_params else 8,
+                        ),
                         scene_index=scene_idx,
                         crop_region=crop_region,
                         channel_name_map=channel_name_map,
@@ -1768,6 +1856,75 @@ def _process_single_stage(
 
             return {"success": True, "stage": stage}
 
+        # === STAGE: align (post-denoise bead channel alignment) ===
+        elif stage == "align":
+            from bfs2.preprocessing.channel_alignment import apply_channel_alignment_to_denoise_dir
+
+            # Resolve the denoise OUTPUT folder (same naming the denoise branch produces): the
+            # align stage warps the DENOISED FL TIFFs in place. We persist to the denoise dir
+            # (NOT a transient seg-time warp) so BOTH segmentation and feature extraction read
+            # the co-registered (bead-aligned) FL stacks off disk — a seg-only warp would leave
+            # the features stage measuring the un-aligned TIFFs.
+            if z_attenuation:
+                if black_reference and black_reference_mode == "offset":
+                    align_input_base = "FixedOffsetCorrected_AttenuationCorrected"
+                elif black_reference and black_reference_mode == "image":
+                    align_input_base = "BROffsetCorrected_AttenuationCorrected"
+                else:
+                    align_input_base = "Raw_AttenuationCorrected"
+            else:
+                if black_reference and black_reference_mode == "offset":
+                    align_input_base = "FixedOffsetCorrected"
+                elif black_reference and black_reference_mode == "image":
+                    align_input_base = "BROffsetCorrected"
+                else:
+                    align_input_base = "Raw"
+            dn_folder = get_output_folder_name_with_crop(f"{align_input_base}_Denoised", file_params)
+            dn_output = output_dir / dn_folder
+
+            # Per-barcode transforms JSON (canonical configs/channel_alignment.json). A relative
+            # path is resolved against the project root (output_dir == <project_root>/preprocessed).
+            transform_path = Path(file_params.get("align_transform_path", "configs/channel_alignment.json"))
+            if not transform_path.is_absolute():
+                transform_path = output_dir.parent / transform_path
+            if not transform_path.exists():
+                logger.warning(f"[{stage}] Transform file not found: {transform_path}; skipping alignment")
+                return {"success": True, "stage": stage}
+            transforms = json.loads(transform_path.read_text())
+
+            # channel-name -> _C{idx}_ TIFF index, from the ch{i}_name params rows. Every
+            # non-brightfield channel present in the JSON is warped onto the reference/TL frame
+            # (e.g. 488->TL and 640->TL), so both the membrane and the nuclei stacks are
+            # co-registered for downstream segmentation/features; only the reference/brightfield
+            # channel is left untouched (the helper skips classify_channel=="brightfield").
+            name_to_idx = _channel_name_to_index_map(file_params)
+            interp_order = int(file_params.get("align_interp_order", 1))
+            edge_crop = str(file_params.get("align_edge_crop", "True")).lower() in ("true", "1", "yes")
+
+            # Propagate the bead-aligned edge-crop to the other preprocessing crop dirs (Raw_Crop,
+            # BROffsetCorrected_Crop, AttenuationCorrected_Crop, ...) so every preprocessing output
+            # shares the same Z/XY dims. The sibling dirs are the other *_Crop folders next to the
+            # denoise output; the denoise dir itself is excluded (it is cropped in place).
+            crop_siblings = str(file_params.get("align_crop_siblings", "True")).lower() in ("true", "1", "yes")
+            sibling_crop_dirs: list[Path] = []
+            if crop_siblings and edge_crop and output_dir.is_dir():
+                sibling_crop_dirs = [
+                    d
+                    for d in sorted(output_dir.iterdir())
+                    if d.is_dir() and d.name.endswith("_Crop") and d != dn_output
+                ]
+
+            summary = apply_channel_alignment_to_denoise_dir(
+                dn_output,
+                transforms,
+                name_to_idx,
+                interp_order=interp_order,
+                edge_crop=edge_crop,
+                also_crop_dirs=sibling_crop_dirs,
+            )
+            logger.info(f"[{stage}] Channel alignment applied to {dn_output}: {summary}")
+            return {"success": True, "stage": stage}
+
         else:
             return {"success": False, "error": f"Unknown stage: {stage}"}
 
@@ -1791,7 +1948,7 @@ def _precalculate_crop_coords(
 
     Returns the (potentially updated) DataFrame.
     """
-    from .crop import calculate_test_crop_coords
+    from .crop import br_subtract_and_crop
     from .raw_extraction import RemoteND2Reader, get_bioimage_kwargs
 
     crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
@@ -1813,10 +1970,21 @@ def _precalculate_crop_coords(
     use_specific_tp = str(params.get("crop_use_specific_timepoint", "false")).lower() in ("true", "1", "yes")
     crop_tp = int(params.get("crop_timepoint", 0)) if use_specific_tp else 0
 
+    # Extra channels combined with the ROI channel for Z-extent detection
+    # (e.g. nuclei + membrane). Mirrors the UI crop path so batch runs also use
+    # BOTH channels for the Z bounds. Empty (default) -> ROI channel only.
+    z_detect_str = str(params.get("crop_z_detect_channels", "") or "").strip()
+    if z_detect_str:
+        z_detect_channels = [int(c.strip()) for c in z_detect_str.split(",") if c.strip()]
+    else:
+        z_detect_channels = [roi_channel]
+    z_extra_channels = [c for c in z_detect_channels if c != roi_channel]
+
     rows_to_calc = df[needs_calc]
     logger.info(
         f"Pre-calculating crop coordinates for {len(rows_to_calc)}/{len(df)} rows "
-        f"(percentage={crop_percentage}%, xy_only={crop_xy_only}, ch={roi_channel}, tp={crop_tp})"
+        f"(percentage={crop_percentage}%, xy_only={crop_xy_only}, ch={roi_channel}, "
+        f"z_detect_channels={z_detect_channels}, tp={crop_tp})"
     )
 
     success = 0
@@ -1830,14 +1998,33 @@ def _precalculate_crop_coords(
             is_nd2 = file_path.lower().endswith(".nd2")
             is_czi = file_path.lower().endswith(".czi")
 
+            # Read extra Z-detect channels (nuclei + membrane etc.); skip any
+            # that fail so a bad extra channel never drops the primary crop. Track the channel IDs
+            # that actually loaded PAIRED with their volumes — a failed earlier read must not shift
+            # z_extra_vols out of sync with z_extra_channels (which would apply the wrong channel's
+            # BR image to a later volume inside br_subtract_and_crop).
+            z_extra_vols = []
+            loaded_z_extra_channels: list[int] = []
             if is_nd2:
                 with RemoteND2Reader(file_path) as reader:
                     ref_volume = reader.read_zstack(t=crop_tp, c=roi_channel, s=scene_idx)
+                    for zc in z_extra_channels:
+                        try:
+                            z_extra_vols.append(reader.read_zstack(t=crop_tp, c=zc, s=scene_idx))
+                            loaded_z_extra_channels.append(zc)
+                        except Exception as ze:
+                            logger.warning(f"  [{file_stem} S{scene_idx}] extra Z-channel {zc} read failed: {ze}")
             elif is_czi:
                 from .raw_extraction import CZIReader
 
                 with CZIReader(file_path) as reader:
                     ref_volume = reader.read_zstack(t=crop_tp, c=roi_channel, s=scene_idx)
+                    for zc in z_extra_channels:
+                        try:
+                            z_extra_vols.append(reader.read_zstack(t=crop_tp, c=zc, s=scene_idx))
+                            loaded_z_extra_channels.append(zc)
+                        except Exception as ze:
+                            logger.warning(f"  [{file_stem} S{scene_idx}] extra Z-channel {zc} read failed: {ze}")
             else:
                 from bioio import BioImage
 
@@ -1846,12 +2033,33 @@ def _precalculate_crop_coords(
                     if scene_idx > 0:
                         img.set_scene(scene_idx)
                     ref_volume = img.get_image_dask_data("ZYX", C=roi_channel, T=crop_tp).compute()
+                    for zc in z_extra_channels:
+                        try:
+                            z_extra_vols.append(img.get_image_dask_data("ZYX", C=zc, T=crop_tp).compute())
+                            loaded_z_extra_channels.append(zc)
+                        except Exception as ze:
+                            logger.warning(f"  [{file_stem} S{scene_idx}] extra Z-channel {zc} read failed: {ze}")
 
-            crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
+            # BR-subtract the ROI + Z-detect channels and detect on ALL of them (shared with the
+            # extraction path so GUI and headless produce identical crops).
+            _row_br = row.get("br_path") if "br_path" in row.index else None
+            _br_path = str(_row_br).strip() if _row_br is not None and pd.notna(_row_br) else None
+            if not _br_path:
+                _bp = params.get("black_reference_path") or params.get("br_path")
+                _br_path = str(_bp).strip() if _bp else None
+            _max_ch = max([roi_channel, *z_detect_channels])
+            _meta_channels = [str(params.get(f"ch{i}_name", f"C{i}")) for i in range(_max_ch + 1)]
+            crop_coords, orig_dims, crop_dims = br_subtract_and_crop(
                 ref_volume,
-                crop_percentage=crop_percentage,
-                crop_xy_only=crop_xy_only,
-                params=params,
+                z_extra_vols,
+                roi_channel,
+                loaded_z_extra_channels,
+                _br_path,
+                _meta_channels,
+                params,
+                crop_percentage,
+                crop_xy_only,
+                cache_dir=(Path(csv_path).parent.parent / "cache") if csv_path else None,
             )
 
             z_min, z_max, y_min, y_max, x_min, x_max = crop_coords
@@ -2003,18 +2211,15 @@ def _process_csv_batch(
         all_rows = [(idx, row) for idx, row in df.iterrows()]
 
         # Define the stages to run
-        stages_to_run = []
         save_raw = str(params.get("save_raw", "false")).lower() in ("true", "1", "yes")
-        if save_raw:
-            stages_to_run.append("save_raw")
-        if black_reference:
-            stages_to_run.append("black_reference")
-        else:
-            stages_to_run.append("extraction")
-        if z_attenuation:
-            stages_to_run.append("z_attenuation")
-        if denoise:
-            stages_to_run.append("denoise")
+        align_enabled = str(params.get("align_enabled", "False")).lower() in ("true", "1", "yes")
+        stages_to_run = _build_preprocess_stage_list(
+            save_raw=save_raw,
+            black_reference=black_reference,
+            z_attenuation=z_attenuation,
+            denoise=denoise,
+            align=align_enabled,
+        )
 
         logger.info(f"  Stages to run: {stages_to_run}")
 
@@ -3066,7 +3271,7 @@ def _process_single_raw_file(
                 scene_idx = int(scene_match.group(1)) if scene_match else 0
 
                 # Build per-scene crop_region from CSV or params
-                crop_region = _get_scene_crop_region(scene_idx, params or {}, raw_path, logger)
+                crop_region = _get_scene_crop_region(scene_idx, params or {}, raw_path, logger, output_dir)
 
                 # Parse channel_name_map for BR channel matching
                 channel_name_map = None
@@ -3551,6 +3756,10 @@ def _process_single_raw_file(
                     output_dir=str(scene_out),
                     z_model=z_attenuation_model,
                     use_gpu=str(params.get("zatt_use_gpu", "True")).lower() in ("true", "1", "yes") if params else True,
+                    # Sequential per-file path (outer pool = 1): give the inner
+                    # per-timepoint loop the full cpu_workers budget instead of the
+                    # workers=2 default that made z-attenuation near-serial.
+                    workers=int(params.get("cpu_workers", 8)) if params else 8,
                     max_gain=float(params.get("zatt_max_gain", 10.0)) if params else 10.0,
                     skip_if_exists=skip_if_exists,
                     save_plots=str(params.get("zatt_save_plots", "False")).lower() in ("true", "1", "yes")

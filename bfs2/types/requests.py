@@ -610,6 +610,20 @@ class LabelFreeTrainingRequest(BaseRequest):
     # "raw" | "preprocessed" (deepest-correction folder) | an explicit folder name.
     # Train one model per source and compare to test whether z-attenuation is data-driven.
     fl_source: str = "preprocessed"
+    # Bead channel-alignment provenance gate for the fluorescence TARGET folder.
+    # "auto" trains on whatever the fl_source folder resolves to (logging its alignment state);
+    # "aligned"/"unaligned" assert the target IS / IS NOT bead-aligned (dir-level provenance
+    # marker) before training, so aligned-vs-unaligned A/B runs can't silently mix.
+    use_aligned: Literal["auto", "aligned", "unaligned"] = "auto"
+    # If set, resolve ALL gold masks from THIS fl_source instead of the training target: the
+    # training boundary/footprint masks AND the seg-eval gold + intensity reference. Lets a
+    # raw-target model be trained and scored against the SAME fully-denoised segmentation as the
+    # preprocessed model, so raw-vs-preprocessed isolates the target (empty = use fl_source).
+    gold_fl_source: str = ""
+    # Fail up front if a gold-dependent loss (boundary loss or mask-gate footprint) can't resolve a
+    # gold mask for every training stack, instead of silently falling back to uniform/intensity per
+    # stack. Use for controlled sweeps where mixed gating would skew the comparison.
+    require_gold_masks: bool = False
 
     # --- Suffix mode: directories of paired input/target TIFF volumes. ---
     dataset_dirs: list[Path] = field(default_factory=list)
@@ -636,15 +650,35 @@ class LabelFreeTrainingRequest(BaseRequest):
     weight_decay: float = 1e-4
     batch_size: int = 1
     patches_per_volume: int = 4  # random patches drawn per source volume each epoch
-    loss: Literal["l1", "mse", "l1_msssim", "l1_grad", "l1_boundary"] = "l1"  # L1/MAE matches cyto-dl convention
+    # L1/MAE matches cyto-dl convention; l1grad_boundary = rim-weighted (L1 + gradient) for edges.
+    loss: Literal["l1", "mse", "l1_msssim", "l1_grad", "l1_boundary", "l1grad_boundary"] = "l1"
     msssim_weight: float = 0.1  # weight on the (1 - SSIM) term when loss="l1_msssim"
     msssim_warmup_epochs: float = 0.0  # ramp SSIM weight 0->target over N epochs (0 = constant)
-    grad_weight: float = 0.5  # weight on the gradient-difference term when loss="l1_grad"
-    grad_z_weight: float = 0.5  # relative weight of the z-axis gradient term when loss="l1_grad"
+    grad_weight: float = 0.5  # weight on the gradient-difference term when loss="l1_grad"/"l1grad_boundary"
+    grad_z_weight: float = 0.5  # relative weight of the z-axis gradient term when loss uses gradients
     grad_clip_norm: float = 0.0  # clip global grad-norm before optimizer.step (0 = off)
-    boundary_weight_alpha: float = 3.0  # l1_boundary: rim up-weight strength (weight = 1 + alpha*blur)
-    boundary_weight_sigma: float = 2.0  # l1_boundary: Gaussian sigma (voxels) of the boundary falloff
+    boundary_weight_alpha: float = 3.0  # boundary losses: rim up-weight strength (weight = 1 + alpha*blur)
+    boundary_weight_sigma: float = 2.0  # boundary losses: Gaussian sigma (voxels) of the boundary falloff
+    # Optional additive soft-Tversky footprint term (dice_weight>0) wrapped around ANY base loss:
+    # pulls training toward the downstream segmentation objective. alpha<beta tightens rims.
+    dice_weight: float = 0.0  # weight on the (1 - Tversky) footprint term; 0 = off
+    tversky_alpha: float = 0.5  # false-positive weight (alpha==beta==0.5 => soft Dice)
+    tversky_beta: float = 0.5  # false-negative weight; raise above alpha to punish missed rim
+    dice_foreground_pctl: float = 70.0  # target percentile that defines the soft foreground gate
+    # Footprint target gate: "intensity" thresholds the target; "mask" uses the gold instance
+    # masks (the annotated footprint). "mask" needs gold masks and degrades to intensity per
+    # stack when a mask is missing. Kept a knob so intensity vs mask can be A/B'd on held-out AP.
+    tversky_gate: Literal["intensity", "mask"] = "intensity"
     test_split: float = 0.1  # fraction of source volumes held out for evaluation
+
+    # --- Deep supervision (DynUNet backbones): multi-scale training heads for sharper edges. ---
+    deep_supervision: bool = False  # add DynUNet deep-supervision heads during training only
+    deep_supr_num: int = 2  # number of extra heads (clamped to len(strides)-2 at train time)
+
+    # --- Efficiency: free throughput wins (no effect on the trained model). ---
+    torch_compile: bool = True  # torch.compile the training forward (CUDA, single-device)
+    channels_last: bool = True  # channels_last_3d memory format for faster cuDNN 3D convs
+    cache_normalized_stacks: bool = True  # cache z-scored stacks as fp16 to skip re-decode+zscore
 
     # --- High-performance tiled training (GPU-resident full-coverage z-stack tiling). ---
     # "tile" tiles each stack to full coverage and trains on batches of its tiles;
@@ -733,6 +767,11 @@ class LabelFreeTrainingRequest(BaseRequest):
             )
         if self.patch_sampling not in ("tile", "random"):
             raise ValueError(f"patch_sampling must be 'tile' or 'random', got {self.patch_sampling!r}.")
+        if self.loss in ("l1_boundary", "l1grad_boundary") and self.patch_sampling == "random":
+            raise ValueError(
+                f"loss={self.loss!r} requires patch_sampling='tile'; the legacy random sampler does "
+                f"not produce the per-voxel rim-weight tiles these boundary losses need."
+            )
         if not (0.0 <= self.tile_overlap < 1.0):
             raise ValueError(f"tile_overlap must be in [0, 1), got {self.tile_overlap}.")
         if self.lr_schedule not in ("cosine", "plateau", "constant", "exponential"):
@@ -745,6 +784,21 @@ class LabelFreeTrainingRequest(BaseRequest):
             raise ValueError(f"min_lr_ratio must be in [0, 1], got {self.min_lr_ratio}.")
         if self.grad_accum_steps < 1:
             raise ValueError(f"grad_accum_steps must be >= 1, got {self.grad_accum_steps}.")
+        if self.dice_weight < 0.0:
+            raise ValueError(f"dice_weight must be >= 0 (0 = off), got {self.dice_weight}.")
+        if self.tversky_alpha < 0.0 or self.tversky_beta < 0.0:
+            raise ValueError(f"tversky_alpha/tversky_beta must be >= 0, got {self.tversky_alpha}/{self.tversky_beta}.")
+        if self.dice_weight > 0.0 and self.tversky_alpha + self.tversky_beta == 0.0:
+            raise ValueError(
+                "tversky_alpha + tversky_beta must be > 0 when dice_weight is enabled "
+                "(both zero makes Tversky degenerate to 1, silently disabling the footprint term)."
+            )
+        if not (0.0 < self.dice_foreground_pctl < 100.0):
+            raise ValueError(f"dice_foreground_pctl must be in (0, 100), got {self.dice_foreground_pctl}.")
+        if self.tversky_gate not in ("intensity", "mask"):
+            raise ValueError(f"tversky_gate must be 'intensity' or 'mask', got {self.tversky_gate!r}.")
+        if self.deep_supr_num < 1:
+            raise ValueError(f"deep_supr_num must be >= 1, got {self.deep_supr_num}.")
         if self.aug_gamma is not None:
             self.aug_gamma = (float(self.aug_gamma[0]), float(self.aug_gamma[1]))
         # Multi-GPU (DataParallel) training: dedupe, keep order, anchor gpu_device to the primary.

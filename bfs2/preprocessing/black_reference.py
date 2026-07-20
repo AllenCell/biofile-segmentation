@@ -57,6 +57,29 @@ from bfs2.utils.path_utils import win_safe_path
 
 logger = logging.getLogger(__name__)
 
+
+def plan_inner_workers(batch_workers: int, cpu_workers: int) -> int:
+    """Split ``cpu_workers`` across an outer pool of ``batch_workers`` threads.
+
+    Preprocessing runs an *outer* pool (files/scenes) and an *inner* pool
+    (timepoints within a file). To use the machine fully without a thread
+    explosion, keep the product ``batch_workers * inner`` close to the user's
+    ``cpu_workers`` budget:
+
+    - ``batch_workers == 1`` (sequential per-file, or a single active scene):
+      inner = ``cpu_workers`` (the full budget goes to the inner loop).
+    - ``batch_workers > 1``: inner = ``cpu_workers // batch_workers``, so the
+      total stays ~= ``cpu_workers`` instead of collapsing to 1 (the old guard,
+      which starved the inner loop whenever any outer parallelism existed) or
+      exploding to ``batch_workers * cpu_workers``.
+
+    Always returns at least 1.
+    """
+    batch_workers = max(1, int(batch_workers))
+    cpu_workers = max(1, int(cpu_workers))
+    return max(1, cpu_workers // batch_workers)
+
+
 # =============================================================================
 # MODULE-LEVEL BR IMAGE CACHE
 # =============================================================================
@@ -1329,6 +1352,42 @@ def subtract_black_reference(raw_stack: np.ndarray, br_image: np.ndarray) -> np.
     br_same = br_image.astype(raw_stack.dtype, copy=False)
     out = np.empty_like(raw_stack)
     return subtract_black_reference_inplace(raw_stack, br_same, out=out)
+
+
+def get_br_for_channel(
+    br_channel_map: dict[str, np.ndarray],
+    channel_idx: int,
+    meta_channels: list[str],
+    vol_shape: tuple[int, int],
+) -> np.ndarray | None:
+    """Match a channel index to its 2D BR image from the name-keyed map, center-cropped to
+    ``vol_shape``. Tries the channel NAME (e.g. "488"), then a partial match, then ``C{idx}``,
+    then the sole image for a single-channel BR file. Returns ``None`` when nothing matches.
+
+    Shared by the GUI crop preview and the headless batch crop so both subtract the identical
+    per-channel dark frame."""
+    ch_name = meta_channels[channel_idx] if 0 <= channel_idx < len(meta_channels) else f"C{channel_idx}"
+    br_image = br_channel_map.get(ch_name)
+    if br_image is None:
+        for br_key, br_val in br_channel_map.items():
+            if ch_name in br_key or br_key in ch_name:
+                br_image = br_val
+                break
+    if br_image is None:
+        idx_key = f"C{channel_idx}"
+        if idx_key in br_channel_map:
+            br_image = br_channel_map[idx_key]
+        elif len(br_channel_map) == 1:
+            br_image = next(iter(br_channel_map.values()))
+    if br_image is None:
+        return None
+    vol_y, vol_x = vol_shape
+    br_y, br_x = br_image.shape[0], br_image.shape[1]
+    if br_y != vol_y or br_x != vol_x:
+        y_off = (br_y - vol_y) // 2
+        x_off = (br_x - vol_x) // 2
+        br_image = br_image[y_off : y_off + vol_y, x_off : x_off + vol_x]
+    return br_image
 
 
 def process_single_file(
@@ -2612,14 +2671,15 @@ def black_ref_batch_from_csv(
     # Use same worker count as denoise batch processing
     batch_workers = int(params.get("gpu_workers", 1))
 
-    # Prevent nested parallelism: when batch_workers > 1, reduce inner workers to 1
-    # to avoid thread explosion (batch_workers * cpu_workers threads)
-    inner_workers = 1 if batch_workers > 1 else int(params.get("cpu_workers", 8))
+    # Split the cpu_workers budget across the outer pool so total live threads
+    # stay ~= cpu_workers: full budget when batch_workers==1, otherwise
+    # cpu_workers // batch_workers (never collapsing to a single inner thread).
+    inner_workers = plan_inner_workers(batch_workers, int(params.get("cpu_workers", 8)))
 
     if output_callback:
         output_callback(f"[Batch BR] Using {batch_workers} parallel workers")
         if batch_workers > 1:
-            output_callback(f"[Batch BR] Inner workers reduced to {inner_workers} to prevent thread explosion")
+            output_callback(f"[Batch BR] Inner workers set to {inner_workers} (cpu_workers / batch_workers)")
 
     # Helper function to process a single file
     def _process_single_file(idx: int, row) -> tuple[int, str, bool, str, str | None]:

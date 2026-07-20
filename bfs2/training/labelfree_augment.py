@@ -26,15 +26,18 @@ def augment_batch(
     noise_std: float = 0.0,
     intensity_shift: float = 0.0,
     weight: Tensor | None = None,
-) -> tuple[Tensor, Tensor] | tuple[Tensor, Tensor, Tensor]:
+    mask: Tensor | None = None,
+) -> tuple[Tensor, ...]:
     """Augment a ``(B, 1, Z, Y, X)`` input/target batch on-device.
 
     Spatial augs (random flips over Z/Y/X, in-plane rot90 over Y,X) apply
-    IDENTICALLY to ``x``, ``y`` and (when given) the per-voxel ``weight`` tile, so the
-    boundary-weight stays aligned with the target. Intensity augs (``gamma``,
-    ``noise_std`` gaussian noise, ``intensity_shift``) apply to ``x`` ONLY.
+    IDENTICALLY to ``x``, ``y`` and (when given) the per-voxel ``weight`` (boundary rim weight)
+    and ``mask`` (gold-mask foreground) tiles, so both stay aligned with the target. Intensity
+    augs (``gamma``, ``noise_std`` gaussian noise, ``intensity_shift``) apply to ``x`` ONLY.
 
-    Returns ``(x, y)`` when ``weight`` is None, else ``(x, y, weight)``.
+    Returns ``(x, y)`` when ``weight`` and ``mask`` are both None, ``(x, y, weight)`` when only
+    ``weight`` is given, and ``(x, y, weight, mask)`` when ``mask`` is given (``weight`` may be
+    None in that 4-tuple).
 
     Determinism comes entirely from ``gen``; the random draws live on the same
     device as ``x``.
@@ -70,8 +73,10 @@ def augment_batch(
             y = torch.flip(y, dims=flip_dims)
             if weight is not None:
                 weight = torch.flip(weight, dims=flip_dims)
+            if mask is not None:
+                mask = torch.flip(mask, dims=flip_dims)
 
-    # --- Spatial: in-plane rot90 over (Y, X) = dims (3, 4) -- applied to x, y AND weight. ---
+    # --- Spatial: in-plane rot90 over (Y, X) = dims (3, 4) -- applied to x, y AND weight/mask. ---
     if rot90:
         k = int(torch.randint(0, 4, (), generator=gen, device=device).item())
         if k:
@@ -79,6 +84,8 @@ def augment_batch(
             y = torch.rot90(y, k=k, dims=(3, 4))
             if weight is not None:
                 weight = torch.rot90(weight, k=k, dims=(3, 4))
+            if mask is not None:
+                mask = torch.rot90(mask, k=k, dims=(3, 4))
 
     # --- Intensity: x ONLY (y is clean GT, weight is a geometric mask). ---
     if gamma is not None:
@@ -93,6 +100,8 @@ def augment_batch(
         shift = (2.0 * torch.rand((), generator=gen, device=device) - 1.0) * intensity_shift
         x = x + shift
 
+    if mask is not None:
+        return x, y, weight, mask
     if weight is None:
         return x, y
     return x, y, weight

@@ -158,6 +158,60 @@ def remove_zero_padded_borders(volume: np.ndarray) -> tuple[np.ndarray, tuple[in
     return trimmed, offset, removed_dims
 
 
+def br_subtract_and_crop(
+    roi_volume,
+    z_extra_volumes,
+    roi_channel: int,
+    z_extra_channels: list[int],
+    br_path,
+    meta_channels: list[str] | None,
+    params: dict[str, Any] | None,
+    crop_percentage: float,
+    crop_xy_only: bool,
+    cache_dir=None,
+    obj_diag_tag: str | None = None,
+) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
+    """Single crop computation shared by the headless batch AND the GUI so both produce identical
+    coords. Per-channel black-reference-subtracts the ROI + every ``crop_z_detect_channels`` extra
+    (when ``crop_apply_br``), then runs :func:`calculate_test_crop_coords` — whose object-count
+    Z-extent then sees ALL the BR-subtracted channels, not one raw channel. This is the piece the
+    headless path was missing (it detected on a single raw channel). BR failures degrade to a
+    no-BR crop with a warning rather than failing the run.
+    """
+    p = params or {}
+    z_extra_volumes = list(z_extra_volumes or [])
+    apply_br = str(p.get("crop_apply_br", "false")).lower() in ("true", "1", "yes")
+    if apply_br and br_path:
+        try:
+            from bfs2.preprocessing.black_reference import (
+                get_br_for_channel,
+                load_br_all_channels,
+                subtract_black_reference_inplace,
+            )
+
+            br_map = load_br_all_channels(br_path, cache_dir=cache_dir)
+            vs = (int(roi_volume.shape[1]), int(roi_volume.shape[2]))
+            br = get_br_for_channel(br_map, int(roi_channel), meta_channels or [], vs)
+            if br is not None:
+                roi_volume = subtract_black_reference_inplace(roi_volume, br)
+            for i, zc in enumerate(z_extra_channels):
+                if i < len(z_extra_volumes):
+                    brz = get_br_for_channel(br_map, int(zc), meta_channels or [], vs)
+                    if brz is not None:
+                        z_extra_volumes[i] = subtract_black_reference_inplace(z_extra_volumes[i], brz)
+            logger.info(f"[crop] per-channel BR subtracted for Z-detect (BR channels: {list(br_map.keys())})")
+        except Exception as exc:  # noqa: BLE001 — degrade to no-BR rather than fail the crop
+            logger.warning(f"[crop] BR subtraction failed ({exc}); computing crop without BR")
+    return calculate_test_crop_coords(
+        roi_volume,
+        crop_percentage=crop_percentage,
+        crop_xy_only=crop_xy_only,
+        params=params,
+        z_extra_volumes=z_extra_volumes or None,
+        obj_diag_tag=obj_diag_tag,
+    )
+
+
 def calculate_test_crop_coords(
     volume: np.ndarray,
     crop_percentage: float,
@@ -165,6 +219,7 @@ def calculate_test_crop_coords(
     params: dict[str, Any] | None = None,
     min_roi_size: tuple[int, int, int] | None = None,
     z_extra_volumes: list[np.ndarray] | None = None,
+    obj_diag_tag: str | None = None,
 ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
     """
     Calculate crop coordinates using GPU bounding box detection.
@@ -213,7 +268,11 @@ def calculate_test_crop_coords(
     """
     # Import ROI detection functions
     try:
-        from bfs2.segmentation.roi_detection import detect_roi_connected_components, detect_roi_gpu
+        from bfs2.segmentation.roi_detection import (
+            detect_roi_connected_components,
+            detect_roi_gpu,
+            detect_xy_bbox_mip_otsu,
+        )
     except ImportError:
         logger.error("Failed to import ROI detection functions from bfs2.segmentation.roi_detection")
         raise
@@ -275,6 +334,30 @@ def calculate_test_crop_coords(
 
     # Pass BR-subtracted flag so GPU ROI skips dim-slice extension and uses adaptive threshold
     br_subtracted = str(roi_params.get("crop_apply_br", "false")).lower() in ("true", "1", "yes")
+
+    # Object-count Z-extent on the ORIGINAL (un-rescaled) volumes: count compact bright
+    # objects per slice; the Z end is the last slice with any. Robust to autofluorescence /
+    # out-of-focus haze (which forms no compact objects), where the pixel-fraction bounds
+    # over-extend. Computed BEFORE the BR rescale/clip so bright-object saturation doesn't
+    # shift the robust threshold and drop dim deep objects. Overrides the detector Z bounds.
+    obj_z_bounds = None
+    if str(roi_params.get("crop_z_obj_count", "true")).lower() in ("true", "1", "yes"):
+        from bfs2.segmentation.roi_detection import _object_count_z_bounds
+
+        obj_z_bounds = _object_count_z_bounds(
+            [roi_volume] + list(z_extra_volumes or []),
+            int(roi_params.get("crop_z_obj_min_area", 30)),
+            int(roi_params.get("crop_z_obj_max_area", 4000)),
+            int(roi_params.get("crop_z_obj_min_count", 1)),
+            use_gpu,
+            int(roi_params.get("crop_z_obj_pad", 4)),
+            diag_tag=obj_diag_tag,
+        )
+
+    # Keep the un-rescaled volume: the p99.9->65535 rescale below amplifies diffuse scattering,
+    # which can blow the percentile XY ROI up to the full frame (8806-type). The full-frame retry
+    # after detect_roi re-detects on this original with the robust threshold.
+    roi_volume_orig = roi_volume
 
     # Rescale BR-subtracted values to full dynamic range for better XY ROI detection.
     # After BR subtraction, signal range is very narrow (e.g., 0-73 in uint16),
@@ -363,6 +446,39 @@ def calculate_test_crop_coords(
         raise RuntimeError("ROI detection returned None - no signal detected in volume")
 
     # roi format: (z_min, z_max, y_min, y_max, x_min, x_max)
+
+    # XY bounding box from the contrast-stretched Z-MIP of the ROI (membrane) channel — the PRIMARY
+    # XY-crop method (issue #540). The percentile/robust detector above blows the XY box up to the
+    # full frame on plates with granular out-of-focus scatter (bright compact specks across the
+    # whole frame at every Z, e.g. 8806); the MIP + p{stretch}-stretch + low-Otsu + morphology
+    # method isolates the tissue footprint from that scatter. It OVERRIDES the detector's XY box;
+    # the object-count Z-extent below still sets Z, and the crop-% step downstream adds the margin.
+    # Runs on the un-rescaled ROI volume (the rescale amplifies scatter). Detector XY is the
+    # fallback if this returns nothing.
+    try:
+        xy_box = detect_xy_bbox_mip_otsu(
+            roi_volume_orig,
+            stretch_hi_pct=float(roi_params.get("crop_xy_mip_stretch_pct", 98.5)),
+            close_iter=int(roi_params.get("crop_xy_mip_close_iter", 10)),
+            open_iter=int(roi_params.get("crop_xy_mip_open_iter", 3)),
+            use_gpu=use_gpu,
+        )
+    except Exception as exc:  # noqa: BLE001 — best-effort; keep detector XY on failure
+        logger.warning(f"XY MIP-Otsu detection failed ({exc}); keeping detector XY box")
+        xy_box = None
+    if xy_box is not None:
+        logger.info(
+            f"XY (MIP p{roi_params.get('crop_xy_mip_stretch_pct', 98.5)}+Otsu): "
+            f"Y[{xy_box[0]}:{xy_box[1]}] X[{xy_box[2]}:{xy_box[3]}] "
+            f"(detector had Y[{roi[2]}:{roi[3]}] X[{roi[4]}:{roi[5]}])"
+        )
+        roi = (roi[0], roi[1], xy_box[0], xy_box[1], xy_box[2], xy_box[3])
+
+    # Override the detector's Z bounds with the object-count Z-extent (computed on the
+    # original volumes, before the rescale). Keeps the detector's XY bounds.
+    if obj_z_bounds is not None:
+        logger.info(f"Object-count Z-extent override: Z[{roi[0]}:{roi[1]}] -> Z[{obj_z_bounds[0]}:{obj_z_bounds[1]}]")
+        roi = (int(obj_z_bounds[0]), int(obj_z_bounds[1]), roi[2], roi[3], roi[4], roi[5])
 
     # 2. Enforce minimum ROI size to prevent small objects from creating tiny crops
     # Default minimum: 10 Z-planes, 256x256 XY

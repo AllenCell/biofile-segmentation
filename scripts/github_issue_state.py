@@ -179,6 +179,55 @@ def list_open_issues(
     return issues
 
 
+def list_issue_comments(
+    repo: str,
+    number: int,
+    *,
+    token: str | None = None,
+    session: Any = None,
+    per_page: int = 100,
+) -> list[str]:
+    """Return every comment body on an issue (paginated), oldest first."""
+    sess = session or _default_session()
+    headers = _headers(token)
+    bodies: list[str] = []
+    page = 1
+    while True:
+        params = {"per_page": per_page, "page": page}
+        resp = sess.get(
+            f"{API_ROOT}/repos/{repo}/issues/{number}/comments",
+            headers=headers,
+            params=params,
+            timeout=_TIMEOUT,
+        )
+        _raise_for_status(resp, f"list comments on {repo}#{number}")
+        raw = resp.json()
+        bodies.extend((c.get("body") or "") for c in raw)
+        if len(raw) < per_page:
+            break
+        page += 1
+    return bodies
+
+
+def issue_full_text(
+    repo: str,
+    issue: dict[str, Any],
+    *,
+    token: str | None = None,
+    session: Any = None,
+) -> str:
+    """Issue body followed by every comment body — bead/black-ref blocks are often
+    posted in a later comment (per barcode), not the opening body, so callers that
+    parse those blocks must scan the whole thread, not just ``issue['body']``."""
+    body = issue.get("body", "") or ""
+    number = issue.get("number")
+    if number is None:
+        return body
+    comments = list_issue_comments(repo, number, token=token, session=session)
+    parts = [body, *comments]
+    return "\n\n".join(p for p in parts if p.strip())
+
+
 def apply_labels(
     repo: str,
     number: int,

@@ -41,6 +41,8 @@ nav:
       - Python API and FastAPI Service: workflows/python-api-and-service.md
       - Analytics (Cross-Run Training): workflows/analytics.md
       - Process Datasets from Issues: process-datasets.md
+      - "Runbook: Issues → Plates → Label-free Model": labelfree-from-issues-runbook.md
+      - "Quickstart (Windows): 5-stack label-free (issue #69)": labelfree-quickstart-5stack.md
       - Running Loops (Automation): running-loops.md
       - Training Recipes:
           - Overview: workflows/training/index.md

@@ -320,6 +320,228 @@ def test_build_loss_unknown_name_raises():
         _build_loss(_loss_request("bogus_loss"))
 
 
+@pytest.mark.unit
+def test_build_loss_l1grad_boundary_uniform_equals_l1_grad():
+    """With a uniform rim weight, l1grad_boundary reduces exactly to l1_grad."""
+    torch = pytest.importorskip("torch")
+    gen = torch.Generator().manual_seed(0)
+    target = torch.randn(1, 1, 8, 16, 16, generator=gen)
+    pred = target + 0.3 * torch.randn(1, 1, 8, 16, 16, generator=gen)
+    w = torch.ones_like(target)
+
+    grad = _build_loss(_loss_request("l1_grad", grad_weight=0.5, grad_z_weight=0.5))(pred, target)
+    gradb = _build_loss(_loss_request("l1grad_boundary", grad_weight=0.5, grad_z_weight=0.5))(pred, target, w)
+    assert float(gradb) == pytest.approx(float(grad), rel=1e-5)
+
+
+@pytest.mark.unit
+def test_build_loss_l1grad_boundary_weights_rim():
+    """A rim-weighted voxel error raises l1grad_boundary above its uniform-weight value."""
+    torch = pytest.importorskip("torch")
+    loss = _build_loss(_loss_request("l1grad_boundary"))
+    t = torch.zeros(1, 1, 4, 8, 8)
+    pred = t.clone()
+    pred[0, 0, 2, 4, 4] = 2.0  # one interior voxel off
+    uniform = float(loss(pred, t, torch.ones_like(t)))
+    w = torch.ones_like(t)
+    w[0, 0, 2, 4, 4] = 10.0  # up-weight that rim voxel
+    assert float(loss(pred, t, w)) > uniform
+
+
+@pytest.mark.unit
+def test_build_loss_dice_weight_wraps_base_with_tversky():
+    """dice_weight=0 leaves the base loss untouched; >0 adds a positive footprint penalty."""
+    torch = pytest.importorskip("torch")
+    from bfs2.training.labelfree_trainer import _make_tversky_footprint
+
+    gen = torch.Generator().manual_seed(0)
+    target = torch.randn(1, 1, 8, 16, 16, generator=gen)
+    pred = target + 0.5 * torch.randn(1, 1, 8, 16, 16, generator=gen)
+
+    base = float(_build_loss(_loss_request("l1", dice_weight=0.0))(pred, target))
+    composite = float(_build_loss(_loss_request("l1", dice_weight=0.5))(pred, target))
+    assert composite > base  # additive Tversky footprint penalty (> 0)
+    fp = _make_tversky_footprint(0.5)(pred, target)
+    assert torch.isfinite(fp) and float(fp) >= 0.0
+
+
+@pytest.mark.unit
+def test_tversky_footprint_rewards_better_overlap():
+    """A prediction matching the target footprint scores a lower Tversky penalty than a mismatch."""
+    torch = pytest.importorskip("torch")
+    from bfs2.training.labelfree_trainer import _make_tversky_footprint
+
+    fp = _make_tversky_footprint(1.0, alpha=0.5, beta=0.5, foreground_pctl=50.0)
+    target = torch.zeros(1, 1, 4, 8, 8)
+    target[0, 0, :, :4, :] = 10.0  # half the volume is foreground
+    good = target.clone()  # exact footprint match
+    bad = torch.zeros_like(target)  # predicts all background
+    assert float(fp(good, target)) < float(fp(bad, target))
+
+
+@pytest.mark.unit
+def test_tversky_footprint_mask_gate_uses_supplied_foreground():
+    """With fg supplied, the target foreground comes from the mask, not the target intensity."""
+    torch = pytest.importorskip("torch")
+    from bfs2.training.labelfree_trainer import _make_tversky_footprint
+
+    fp = _make_tversky_footprint(1.0, alpha=0.5, beta=0.5, foreground_pctl=50.0)
+    # Target intensity says the LEFT half is foreground; the gold mask says the RIGHT half is.
+    target = torch.zeros(1, 1, 4, 8, 8)
+    target[0, 0, :, :, :4] = 10.0
+    fg = torch.zeros(1, 1, 4, 8, 8)
+    fg[0, 0, :, :, 4:] = 1.0
+    pred_right = torch.zeros(1, 1, 4, 8, 8)
+    pred_right[0, 0, :, :, 4:] = 10.0  # matches the MASK, not the intensity
+    # Against the mask gate, the right-matching prediction beats the intensity-matching target.
+    assert float(fp(pred_right, target, fg)) < float(fp(target, target, fg))
+
+
+@pytest.mark.unit
+def test_composite_loss_routes_weight_and_fg():
+    """_make_composite_loss sends weight to the base and fg to the footprint."""
+    torch = pytest.importorskip("torch")
+
+    from bfs2.training.labelfree_trainer import _make_composite_loss, _make_l1_boundary_loss, _make_tversky_footprint
+
+    base = _make_l1_boundary_loss()  # needs a weight arg
+    fp = _make_tversky_footprint(0.5, foreground_pctl=50.0)
+    composite = _make_composite_loss(base, fp)
+    # Non-degenerate case where the intensity gate and mask gate disagree: target intensity marks
+    # the LEFT half as foreground, the gold mask marks the RIGHT half.
+    target = torch.zeros(1, 1, 4, 8, 8)
+    target[0, 0, :, :, :4] = 10.0
+    fg = torch.zeros(1, 1, 4, 8, 8)
+    fg[0, 0, :, :, 4:] = 1.0
+    pred = torch.zeros(1, 1, 4, 8, 8)
+    pred[0, 0, :, :, 4:] = 10.0
+    w = torch.ones(1, 1, 4, 8, 8)
+
+    out = composite(pred, target, w, fg)
+    assert torch.isfinite(out)
+    # The base boundary L1 is identical for both calls (it ignores fg), so any difference is the
+    # footprint switching from the mask gate (fg) to the intensity gate (no fg).
+    assert float(composite(pred, target, w, fg)) != float(composite(pred, target, w))
+
+
+@pytest.mark.unit
+def test_deep_supervision_weights_normalized_and_decreasing():
+    """Weights sum to 1, main head largest, geometric 0.5 decay (4/7, 2/7, 1/7)."""
+    from bfs2.training.labelfree_trainer import _deep_supervision_weights
+
+    w = _deep_supervision_weights(3)
+    assert sum(w) == pytest.approx(1.0)
+    assert w == sorted(w, reverse=True)
+    assert w[0] == pytest.approx(4 / 7)
+    assert w[1] == pytest.approx(2 / 7)
+    assert w[2] == pytest.approx(1 / 7)
+
+
+@pytest.mark.unit
+def test_deep_supervision_weights_invalid_raises():
+    """A non-positive head count is rejected."""
+    from bfs2.training.labelfree_trainer import _deep_supervision_weights
+
+    with pytest.raises(ValueError, match=">= 1"):
+        _deep_supervision_weights(0)
+
+
+@pytest.mark.unit
+def test_deep_supervision_loss_single_head_equals_base_and_weights_multi():
+    """A 1-head stack equals the base loss; a 2-head stack is the 2/3,1/3 weighted sum."""
+    torch = pytest.importorskip("torch")
+    from torch import nn
+
+    from bfs2.training.labelfree_trainer import _deep_supervision_loss
+
+    loss_fn = nn.L1Loss()
+    y = torch.zeros(2, 1, 4, 4, 4)
+    p0 = torch.full((2, 1, 4, 4, 4), 1.0)
+    single = _deep_supervision_loss(torch.stack([p0], dim=1), y, None, loss_fn)
+    assert float(single) == pytest.approx(float(loss_fn(p0, y)))
+    p1 = torch.full((2, 1, 4, 4, 4), 4.0)
+    two = _deep_supervision_loss(torch.stack([p0, p1], dim=1), y, None, loss_fn)
+    assert float(two) == pytest.approx((2 / 3) * 1.0 + (1 / 3) * 4.0)
+
+
+@pytest.mark.unit
+def test_deep_supervision_loss_passes_weight_to_boundary_loss():
+    """A per-voxel weight flows to a boundary loss_fn at every deep-supervision scale."""
+    torch = pytest.importorskip("torch")
+
+    from bfs2.training.labelfree_trainer import _deep_supervision_loss, _make_l1_boundary_loss
+
+    loss_fn = _make_l1_boundary_loss()
+    y = torch.zeros(1, 1, 4, 4, 4)
+    p = torch.ones(1, 1, 4, 4, 4)
+    w = torch.ones(1, 1, 4, 4, 4)
+    out = _deep_supervision_loss(torch.stack([p, p], dim=1), y, w, loss_fn)
+    assert float(out) == pytest.approx(1.0)  # |1-0| weighted uniformly = 1 at both scales
+
+
+@pytest.mark.unit
+def test_loss_needs_weight_only_boundary_losses():
+    """Only the boundary-weighted losses request a per-voxel weight tile."""
+    from bfs2.training.labelfree_trainer import _loss_needs_weight
+
+    assert _loss_needs_weight("l1_boundary")
+    assert _loss_needs_weight("l1grad_boundary")
+    for name in ("l1", "mse", "l1_grad", "l1_msssim"):
+        assert not _loss_needs_weight(name)
+
+
+@pytest.mark.unit
+def test_missing_gold_stems_lists_unresolved_pairs():
+    """missing_gold_stems returns stems whose resolve(pair) is None (the strict-preflight input)."""
+    from pathlib import Path
+
+    from bfs2.training.labelfree_trainer import missing_gold_stems
+
+    pairs = [
+        LFSourcePair(stem="A", input_path=Path("/i"), target_path=Path("/a")),
+        LFSourcePair(stem="B", input_path=Path("/i"), target_path=Path("/b")),
+    ]
+    assert missing_gold_stems(pairs, lambda p: Path("/g") if p.stem == "A" else None) == ["B"]
+    assert missing_gold_stems(pairs, lambda p: Path("/g")) == []  # all resolve -> none missing
+
+
+@pytest.mark.unit
+def test_gold_target_for_pair_redirects_and_falls_back():
+    """gold_target_for_pair returns the gold-source target by (dataset_dir, stem), else the own target."""
+    from pathlib import Path
+
+    from bfs2.training.labelfree_trainer import gold_target_for_pair
+
+    proj = Path("/proj")
+    p = LFSourcePair(stem="S0_T0", input_path=Path("/raw/bf.tif"), target_path=Path("/raw/fl.tif"), dataset_dir=proj)
+    lookup = {(proj, "S0_T0"): Path("/denoised/fl.tif")}
+    assert gold_target_for_pair(p, lookup) == Path("/denoised/fl.tif")  # redirected to denoised gold
+    assert gold_target_for_pair(p, {}) == Path("/raw/fl.tif")  # no override -> own target
+    other = LFSourcePair(stem="S9_T0", input_path=Path("/raw/b.tif"), target_path=Path("/raw/t.tif"), dataset_dir=proj)
+    assert gold_target_for_pair(other, lookup) == Path("/raw/t.tif")  # no match -> own target
+
+
+@pytest.mark.unit
+def test_zscore_cache_key_unique_stable_and_content_sensitive(tmp_path):
+    """Distinct paths -> distinct keys; deterministic per file; changes when the bytes change."""
+    from bfs2.training.labelfree_trainer import _zscore_cache_key
+
+    a = tmp_path / "sub_a" / "fov1.tif"
+    b = tmp_path / "sub_b" / "fov1.tif"
+    a.parent.mkdir()
+    b.parent.mkdir()
+    a.write_bytes(b"aaaa")
+    b.write_bytes(b"aaaa")
+
+    assert _zscore_cache_key(a) != _zscore_cache_key(b)  # same stem, different path
+    assert _zscore_cache_key(a) == _zscore_cache_key(a)  # deterministic for one file
+    assert _zscore_cache_key(a).startswith("fov1_")
+
+    before = _zscore_cache_key(a)
+    a.write_bytes(b"bbbbbbbb")  # replace in place with different size -> stale cache invalidated
+    assert _zscore_cache_key(a) != before
+
+
 def _sched_request(schedule: str, **kw):
     return LabelFreeTrainingRequest(
         dataset_dirs=["/tmp/lf"],

@@ -16,7 +16,12 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from bfs2.cli import _batch_scene_selection, _needs_cublas_warmup, _write_processed_filelist
+from bfs2.cli import (
+    _batch_scene_selection,
+    _needs_cublas_warmup,
+    _write_crops_to_source_filelist,
+    _write_processed_filelist,
+)
 
 
 @pytest.mark.unit
@@ -131,3 +136,57 @@ def test_write_processed_filelist_keeps_explicit_row_crop(tmp_path):
     written = pd.read_csv(out)
     assert int(written.loc[0, "crop_z_min"]) == 7  # explicit wins
     assert int(written.loc[0, "crop_z_max"]) == 40  # blank filled from detected
+
+
+def _make_source_project(tmp_path, detected_body: str, filelist_rows: str) -> None:
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "detected_crops.csv").write_text(detected_body)
+    (tmp_path / "paths_csv").mkdir()
+    (tmp_path / "paths_csv" / "file_list.csv").write_text(filelist_rows)
+
+
+@pytest.mark.unit
+def test_write_crops_to_source_filelist_fills_blank_cells(tmp_path):
+    """The applied crop box is frozen into the SOURCE paths_csv/file_list.csv so a GUI rerun
+    reuses it; only blank crop_* cells are filled and every other field is preserved verbatim."""
+    _make_source_project(
+        tmp_path,
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nimg,0,305,10,900,20,880\n",
+        "path,scene_index,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\n/data/img.nd2,0,,,,,,\n",
+    )
+    out = _write_crops_to_source_filelist(tmp_path / "preprocessed", "path")
+    assert out == tmp_path / "paths_csv" / "file_list.csv"
+    written = pd.read_csv(out)
+    assert int(written.loc[0, "crop_z_max"]) == 305
+    assert int(written.loc[0, "crop_x_max"]) == 880
+    assert written.loc[0, "path"] == "/data/img.nd2"
+    assert "\r" not in out.read_text()  # LF preserved
+
+
+@pytest.mark.unit
+def test_write_crops_to_source_filelist_keeps_explicit_crop(tmp_path):
+    """An explicit crop already in the source file list is NOT overwritten (saved coords win)."""
+    _make_source_project(
+        tmp_path,
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nimg,0,305,10,900,20,880\n",
+        "path,scene_index,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\n/data/img.nd2,0,0,270,,,,\n",
+    )
+    _write_crops_to_source_filelist(tmp_path / "preprocessed", "path")
+    written = pd.read_csv(tmp_path / "paths_csv" / "file_list.csv")
+    assert int(written.loc[0, "crop_z_max"]) == 270  # explicit preserved, not 305
+    assert int(written.loc[0, "crop_y_max"]) == 900  # blank still filled
+
+
+@pytest.mark.unit
+def test_write_crops_to_source_filelist_last_detected_row_wins(tmp_path):
+    """detected_crops.csv appends a fresh row per run; the SOURCE gets the LAST (latest) box."""
+    _make_source_project(
+        tmp_path,
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\n"
+        "img,0,201,10,900,20,880\n"  # stale first run
+        "img,0,305,10,900,20,880\n",  # latest run
+        "path,scene_index,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\n/data/img.nd2,0,,,,,,\n",
+    )
+    _write_crops_to_source_filelist(tmp_path / "preprocessed", "path")
+    written = pd.read_csv(tmp_path / "paths_csv" / "file_list.csv")
+    assert int(written.loc[0, "crop_z_max"]) == 305  # latest, not the stale 201

@@ -11,6 +11,7 @@ Tests cover:
 import pytest
 
 from bfs2.config.parameter_schema import (
+    AlignParameters,
     AttenuationParameters,
     BFS2Configuration,
     BlackReferenceParameters,
@@ -184,6 +185,40 @@ class TestCropParameters:
             "crop_threshold_manual",
         ):
             assert key in d
+
+
+# ============================================================================
+# AlignParameters Tests
+# ============================================================================
+
+
+class TestAlignParameters:
+    """Tests for AlignParameters dataclass (post-denoise bead channel alignment)."""
+
+    @pytest.mark.unit
+    def test_default_values(self):
+        params = AlignParameters()
+        assert params.align_enabled is False
+        assert params.align_transform_path == "configs/channel_alignment.json"
+        assert params.align_interp_order == 1
+        assert params.align_edge_crop is True
+
+    @pytest.mark.unit
+    def test_registered_on_bfs2_configuration(self):
+        config = BFS2Configuration()
+        assert isinstance(config.align, AlignParameters)
+        assert config.align.align_enabled is False
+
+    @pytest.mark.unit
+    def test_default_params_carries_align_rows(self):
+        """Headless bfs batch reads DEFAULT_PARAMS, so the align rows must be present."""
+        from bfs2.config._default_params import DEFAULT_PARAMS
+
+        rows = {row["Parameter"]: row["Value"] for row in DEFAULT_PARAMS}
+        assert rows["align_enabled"] == "False"
+        assert rows["align_transform_path"] == "configs/channel_alignment.json"
+        assert rows["align_interp_order"] == "1"
+        assert rows["align_edge_crop"] == "True"
 
 
 # ============================================================================
