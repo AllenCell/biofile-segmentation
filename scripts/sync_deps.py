@@ -424,11 +424,13 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
       - defaults
 
     dependencies:
-      # Python (same version as main env)
-      - python=3.13
+      # Python 3.12 (NOT 3.13): Cellpose 3 caps numpy<2.1, which has no cp313
+      # wheel (numpy 2.0.2 stops at cp312), so 3.13 forces a from-source numpy
+      # build that fails on Windows. Matches requirements-cp3.txt / the installer.
+      - python=3.12
 
       # Core scientific computing
-      - numpy>=2.0
+      - numpy>=2.0,<2.1
       - scipy{core.get("scipy", "")}
       - scikit-image{core.get("scikit-image", "")}
 
@@ -680,19 +682,32 @@ def generate_requirements_txt(default_lock_content: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def _normalize_lf(content: str) -> bytes:
+    """Normalize content to LF-only newlines and encode as UTF-8 bytes."""
+    return content.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8")
+
+
 def would_change(path: Path, content: str) -> bool:
-    """Check if file content differs without writing. Returns True if changed."""
+    """Check if file content differs without writing. Returns True if changed.
+
+    Compares raw bytes with LF-normalized content so CRLF drift is detected
+    (``Path.read_text`` would silently normalize newlines and hide it).
+    """
     if not path.exists():
         return True
-    return path.read_text() != content
+    return path.read_bytes() != _normalize_lf(content)
 
 
 def write_if_changed(path: Path, content: str) -> bool:
-    """Write file only if content changed. Returns True if changed."""
+    """Write file only if content changed. Returns True if changed.
+
+    Writes bytes with LF-normalized content so generated files keep LF endings
+    even on Windows (``Path.write_text`` would translate to CRLF).
+    """
     if not would_change(path, content):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content)
+    path.write_bytes(_normalize_lf(content))
     return True
 
 

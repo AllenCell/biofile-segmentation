@@ -111,6 +111,23 @@ class TestFileOps:
         assert result is True
         assert path.read_text() == "new"
 
+    @pytest.mark.unit
+    def test_would_change_detects_crlf_drift(self, tmp_path):
+        # A file written with CRLF must be reported as changed against LF content
+        # (read_text would normalize newlines and hide the drift).
+        path = tmp_path / "crlf.txt"
+        path.write_bytes(b"a\r\nb\r\n")
+        assert sync_deps.would_change(path, "a\nb\n") is True
+
+    @pytest.mark.unit
+    def test_write_if_changed_writes_lf_bytes(self, tmp_path):
+        # Generated files must keep LF endings even when content carries CRLF.
+        path = tmp_path / "out.txt"
+        sync_deps.write_if_changed(path, "x\r\ny\r\n")
+        assert path.read_bytes() == b"x\ny\n"
+        # Re-writing the LF-equivalent content is a no-op.
+        assert sync_deps.write_if_changed(path, "x\ny\n") is False
+
 
 # ---------------------------------------------------------------------------
 # Generator output validation
@@ -263,6 +280,16 @@ class TestGenerators:
     def test_cp3_env_pins_cellpose3(self):
         output = sync_deps.generate_env_cp3(SAMPLE_CORE, SAMPLE_OPT)
         assert "cellpose>=3.1,<4.0" in output
+
+    @pytest.mark.unit
+    def test_cp3_env_pins_python312_and_caps_numpy(self):
+        # Cellpose 3 caps numpy<2.1, which has no cp313 wheel, so the CP3 env
+        # must stay on Python 3.12 with a numpy<2.1 floor to avoid a from-source
+        # numpy build on Windows.
+        output = sync_deps.generate_env_cp3(SAMPLE_CORE, SAMPLE_OPT)
+        assert "- python=3.12" in output
+        assert "python=3.13" not in output
+        assert "numpy>=2.0,<2.1" in output
 
     @pytest.mark.unit
     def test_requirements_dev_has_pytest(self):

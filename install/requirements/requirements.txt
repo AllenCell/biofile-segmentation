@@ -91,7 +91,7 @@ cachetools==7.1.4
     # via streamlit
 cachey==0.2.1
     # via napari
-cellpose==4.1.1
+cellpose==4.2.0
     # via bfs2 (pyproject.toml)
 centrosome==1.3.3
     # via
@@ -134,7 +134,7 @@ cupy-cuda13x==14.1.1
     # via bfs2 (pyproject.toml)
 cycler==0.12.1
     # via matplotlib
-dask==2026.3.0
+dask==2026.6.0
     # via
     #   bfs2 (pyproject.toml)
     #   bioio
@@ -157,7 +157,7 @@ deprecated==1.3.1
     # via ome-zarr
 deprecation==2.1.0
     # via centrosome
-distributed==2026.3.0
+distributed==2026.6.0
     # via dask
 docstring-parser==0.18.0
     # via magicgui
@@ -171,11 +171,11 @@ executing==2.2.1
     # via stack-data
 fastapi==0.136.3
     # via bfs2 (pyproject.toml)
-fastremap==1.19.0
+fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.29.1
+filelock==3.29.3
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -222,7 +222,7 @@ hsluv==5.0.4
     # via vispy
 httptools==0.8.0
     # via streamlit
-hydra-core==1.3.2
+hydra-core==1.3.3
     # via bfs2 (pyproject.toml)
 idna==3.18
     # via
@@ -339,7 +339,7 @@ monai==1.5.2
     # via bfs2 (pyproject.toml)
 mpmath==1.3.0
     # via sympy
-msgpack==1.1.2
+msgpack==1.2.0
     # via distributed
 multidict==6.7.1
     # via
@@ -505,7 +505,7 @@ ome-types==0.6.3
     #   nellie
 ome-zarr==0.17.0
     # via bfs2 (pyproject.toml)
-omegaconf==2.3.0
+omegaconf==2.3.1
     # via
     #   bfs2 (pyproject.toml)
     #   hydra-core
@@ -762,7 +762,7 @@ sortedcontainers==2.4.0
     # via distributed
 stack-data==0.6.3
     # via ipython
-starlette==1.2.1
+starlette==1.3.0
     # via
     #   fastapi
     #   streamlit
@@ -875,7 +875,6 @@ ujson==5.12.1
 urllib3==2.7.0
     # via
     #   botocore
-    #   distributed
     #   requests
 uvicorn==0.49.0
     # via
