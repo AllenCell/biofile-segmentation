@@ -119,6 +119,7 @@ def main(  # pragma: no cover
     raw_dir: str,
     mask_dir: str,
     annotations_file: str,
+    tracking_dir: str | None = None,
     template_file: str | None = None,
     classes: str | None = None,
     class_colors: dict[str, str] | None = None,
@@ -259,6 +260,10 @@ def main(  # pragma: no cover
     state = VisualizationState(voxel_size=voxel_size)
     state.raw_dir = raw_dir
     state.mask_dir = mask_dir
+    # Explicit Track ID LUT dir (object_id_to_track_id.csv lives in the tracking
+    # output, which is usually separate from the segmentation mask_dir). When
+    # None, the annotator auto-discovers it from the project's tracked/ folder.
+    state.tracking_dir = tracking_dir
     state.image_channels = image_channels
     state.mask_channels = mask_channels
     state.additional_mask_dirs = additional_mask_dirs or []
@@ -448,6 +453,12 @@ Examples:
     ap.add_argument("--raw_dir", required=True, help="Directory containing raw TIFF files")
     ap.add_argument("--mask_dir", required=True, help="Directory containing tracked mask files")
     ap.add_argument("--annotations_file", required=True, help="Path to save annotations JSON")
+    ap.add_argument(
+        "--tracking_dir",
+        default=None,
+        help="Tracking output dir holding {scene}/object_id_to_track_id.csv for the Track ID column. "
+        "If omitted, auto-discovered from the project's tracked/ folder.",
+    )
     ap.add_argument("--template_file", default=None, help="Path to annotation template JSON")
     ap.add_argument("--classes", default=None, help="Comma-separated list of class names")
     ap.add_argument(
@@ -532,6 +543,7 @@ Examples:
             raw_dir=args.raw_dir,
             mask_dir=args.mask_dir,
             annotations_file=args.annotations_file,
+            tracking_dir=args.tracking_dir,
             template_file=args.template_file,
             classes=args.classes,
             class_colors=parsed_class_colors,

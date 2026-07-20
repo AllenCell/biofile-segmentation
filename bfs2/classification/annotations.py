@@ -463,6 +463,38 @@ class AnnotationManager:
         """Get all annotations for a timepoint."""
         return {oid: ann.label for (_sid, oid, tp), ann in self._annotations.items() if tp == timepoint}
 
+    def get_annotations_for_scene_timepoint(self, scene_id: str | None, timepoint: int) -> dict[int, str]:
+        """Get {object_id: label} for a given scene and timepoint.
+
+        Unlike get_annotations_for_timepoint, this filters by scene_id so the
+        same object_id in different scenes does not collide. When scene_id is
+        empty or None, falls back to all scenes (single-scene behavior).
+        """
+        if scene_id is None or scene_id == "":
+            return {oid: ann.label for (_sid, oid, tp), ann in self._annotations.items() if tp == timepoint}
+        scene_key = str(scene_id)
+        return {
+            oid: ann.label
+            for (sid, oid, tp), ann in self._annotations.items()
+            if tp == timepoint and str(sid) == scene_key
+        }
+
+    def backfill_track_ids(self, lut: dict[tuple[str, int, int], int]) -> int:
+        """Auto-fill missing track_id from a (scene_id, timepoint, object_id) LUT.
+
+        Populates the Track ID for existing/loaded annotations whose ``track_id``
+        is currently ``None`` when the LUT has a matching record. Annotations that
+        already have a track_id are left untouched. Returns the number filled.
+        """
+        n = 0
+        for ann in self._annotations.values():
+            if ann.track_id is None:
+                tid = lut.get((ann.scene_id, ann.timepoint, ann.object_id))
+                if tid is not None:
+                    ann.track_id = tid
+                    n += 1
+        return n
+
     def get_all_annotations(self) -> list[dict[str, Any]]:
         """Get all annotations as list of dicts."""
         return [ann.to_dict() for ann in self._annotations.values()]

@@ -792,6 +792,27 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
             mask_dirs = []
             st.warning("No mask directories found. Run segmentation or tracking first.")
 
+    # Tracking results selector — supplies the object_id_to_track_id.csv LUT so
+    # the annotation table's Track ID column populates. The LUT lives in the
+    # tracking output, which is usually a different folder than the segmentation
+    # masks selected above. "Auto-detect" lets the annotator find it in the
+    # project's tracked/ folder.
+    tracking_options = {"Auto-detect (search tracked/ folder)": None}
+    for label, rel in available_mask_dirs:
+        if rel.startswith("tracked/"):
+            tracking_options[label] = rel
+    tracking_keys = list(tracking_options.keys())
+    sm.selectbox(
+        "Tracking results (Track ID LUT)",
+        "cls_annotation_tracking_dir",
+        options=tracking_keys,
+        default=tracking_keys[0],
+        help="Folder containing {scene}/object_id_to_track_id.csv. Auto-detect searches the project's tracked/ folder.",
+    )
+    selected_tracking_key = sm.get("cls_annotation_tracking_dir")
+    tracking_rel = tracking_options.get(selected_tracking_key)
+    tracking_dir = (project_root / tracking_rel) if tracking_rel else None
+
     # Annotation file settings
     st.markdown("**Annotation Settings**")
 
@@ -941,6 +962,11 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
                         "--voxel_xy",
                         str(voxel_xy),
                     ]
+
+                    # Pass explicit tracking dir (Track ID LUT) when chosen;
+                    # otherwise the annotator auto-discovers it.
+                    if tracking_dir is not None:
+                        cmd.extend(["--tracking_dir", str(tracking_dir)])
 
                     # Pass additional dirs for multi-source layers
                     additional_mask = [str(d) for d in mask_dirs[1:]]
