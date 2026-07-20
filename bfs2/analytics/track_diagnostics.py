@@ -470,8 +470,69 @@ def build_instance_diagnostics(
     # continuation. Short-lived tracks (span <= 2) used for the split heuristic.
     short_tracks = {tid for tid, span in _as_spans(time_spans).items() if (span[1] - span[0]) <= 1}
 
-    diags: list[InstanceDiagnostics] = []
+    # Precompute each instance's (x, y, z) ONCE — it was previously recomputed for
+    # every previous-frame neighbor of every instance (~O(instances x frame size),
+    # ~39M _xyz calls on a 78k-instance scene). Stored on the private record copy.
+    for recs in by_track.values():
+        for rec in recs:
+            rec["_xyz"] = _xyz(rec)
+
+    # Per-timepoint spatial index built ONCE per timepoint (not per instance): all
+    # instances at time t query the SAME previous-frame KD-tree + centroid arrays,
+    # so building it inside the loop rebuilt the identical scipy cKDTree ~157k times
+    # (once in the main body + once in the prev-candidate-count) instead of ~300.
+    # Each entry is (tree, scaled_pts, track_ids, object_ids, {track_id: volume}).
+    import numpy as np
+    from scipy.spatial import cKDTree
+
     radius = float(cfg.search_radius)
+    scale = np.asarray([1.0, 1.0, float(cfg.z_scale)], dtype=float)
+    frame_index: dict[int, tuple] = {}
+    for t, recs_t in by_timepoint.items():
+        pts, tids, oids, vols = [], [], [], []
+        for r in recs_t:
+            p = r["_xyz"]
+            if p is None:
+                continue
+            pts.append(p)
+            tids.append(r["track_id"])
+            oids.append(r.get("object_id"))
+            vols.append(_as_float(r.get("volume_um3")))
+        if pts:
+            arr = np.asarray(pts, dtype=float) * scale
+            # Look-ups by track id. object-id: last wins (matches the original
+            # per-frame dict-comprehension). volume: first wins (matches the
+            # original loop-with-break) — differs only on a duplicate track id in
+            # one frame, which real tracks never have (one instance per timepoint).
+            vol_by_track: dict[int, float | None] = {}
+            for k, v in zip(tids, vols):
+                vol_by_track.setdefault(k, v)
+            frame_index[t] = (cKDTree(arr), arr, tids, vol_by_track, dict(zip(tids, oids)))
+
+    def _candidates_at(t_prev: int, curr_xyz, exclude_tid: int):
+        """Neighbors within ``radius`` at ``t_prev``, excluding ``exclude_tid``.
+
+        Returns distance-sorted ``(ids, distances, obj_ids)`` from the precomputed
+        per-timepoint index — the same metric as :func:`enumerate_candidates`
+        (z-anisotropy corrected), with the chosen link's own track filtered out.
+        """
+        fi = frame_index.get(t_prev)
+        if curr_xyz is None or fi is None or radius <= 0:
+            return [], [], []
+        tree, arr, tids, _vols, obj_by_track = fi
+        query = np.asarray(curr_xyz, dtype=float) * scale
+        hit = [i for i in tree.query_ball_point(query, r=radius) if tids[i] != exclude_tid]
+        if not hit:
+            return [], [], []
+        diffs = arr[hit] - query
+        dists = np.sqrt((diffs * diffs).sum(axis=1))
+        order = np.argsort(dists)
+        ids = [int(tids[hit[o]]) for o in order]
+        distances = [float(dists[o]) for o in order]
+        obj_ids = [_as_int(obj_by_track.get(i_id)) for i_id in ids]
+        return ids, distances, obj_ids
+
+    diags: list[InstanceDiagnostics] = []
     for tid in sorted(by_track):
         recs = by_track[tid]
         for i, rec in enumerate(recs):
@@ -482,26 +543,12 @@ def build_instance_diagnostics(
             displacement = _as_float(rec.get("trk_displacement"))
             velocity = compute_velocity(displacement, cfg.frame_interval_min)
 
-            curr_xyz = _xyz(rec)
-            prev_frame = [r for r in by_timepoint.get(t - 1, []) if r["track_id"] != tid]
-            cand_ids: list[int] = []
-            cand_obj_ids: list[int] = []
-            cand_distances: list[float] = []
-            if curr_xyz is not None and prev_frame:
-                pts = [_xyz(r) for r in prev_frame]
-                valid = [(r, p) for r, p in zip(prev_frame, pts) if p is not None]
-                if valid:
-                    pts_valid = [p for _, p in valid]
-                    track_ids_valid = [r["track_id"] for r, _ in valid]
-                    cand_ids, cand_distances = enumerate_candidates(
-                        curr_xyz, pts_valid, track_ids_valid, radius, cfg.z_scale
-                    )
-                    obj_by_track = {r["track_id"]: r.get("object_id") for r, _ in valid}
-                    cand_obj_ids = [_as_int(obj_by_track.get(tid_c)) for tid_c in cand_ids]
+            curr_xyz = rec["_xyz"]
+            cand_ids, cand_distances, cand_obj_ids = _candidates_at(t - 1, curr_xyz, tid)
 
             # Chosen-link distance is to the track's OWN previous-timepoint instance
             # (the actual predecessor), not the nearest other-track neighbor.
-            link_distance = _link_distance(curr_xyz, _xyz(prev_rec), cfg.z_scale) if prev_rec else None
+            link_distance = _link_distance(curr_xyz, prev_rec["_xyz"], cfg.z_scale) if prev_rec else None
 
             # IoU: dump > injected mask IoU > proxy.
             iou, iou_source = _resolve_iou(tid, t, rec, prev_rec, link_distance, cfg, dump, iou_fn)
@@ -514,7 +561,8 @@ def build_instance_diagnostics(
                 motion_distance=None,
                 cfg=cfg,
             )
-            best_alt_cost = _best_alt_cost(cand_distances, rec, prev_frame, cand_ids, cfg)
+            prev_vol_lookup = frame_index[t - 1][3] if (t - 1) in frame_index else {}
+            best_alt_cost = _best_alt_cost(cand_distances, rec, prev_vol_lookup, cand_ids, cfg)
 
             inst = InstanceDiagnostics(
                 track_id=tid,
@@ -538,10 +586,19 @@ def build_instance_diagnostics(
                 cost=cost,
             )
 
+            # Candidate count one frame earlier (merge signal: >=2 prev -> 1
+            # survivor); None when there is no predecessor or it lacks a centroid.
+            if prev_rec is not None and prev_rec["_xyz"] is not None:
+                prev_n_candidates = len(
+                    _candidates_at(prev_rec["timepoint"] - 1, prev_rec["_xyz"], prev_rec["track_id"])[0]
+                )
+            else:
+                prev_n_candidates = None
+
             ctx = {
                 "volume": _as_float(rec.get("volume_um3")),
                 "track_median_volume": track_median_volume.get(tid),
-                "prev_n_candidates": _prev_candidate_count(prev_rec, by_timepoint, cfg),
+                "prev_n_candidates": prev_n_candidates,
                 "is_continuation": (tid in continuation_children and i == 0),
                 "conservation_direction": rec.get("conservation_direction"),
                 "new_short_track_nearby": any(c in short_tracks and c != tid for c in cand_ids),
@@ -667,7 +724,7 @@ def _mean_sphere_radius(vol_a: float | None, vol_b: float | None) -> float:
 def _best_alt_cost(
     cand_distances: Sequence[float],
     rec: Mapping[str, Any],
-    prev_frame: Sequence[Mapping[str, Any]],
+    vol_by_track: Mapping[int, float | None],
     cand_ids: Sequence[int],
     cfg: TrackingConfigSnapshot,
 ) -> float | None:
@@ -675,50 +732,19 @@ def _best_alt_cost(
 
     Candidates here are OTHER tracks in the previous frame (the chosen link's own
     predecessor is excluded upstream), distance-sorted; index 0 is the nearest
-    alternative. Returns ``None`` with no candidates. Uses a proxy IoU for the
-    alternative (no per-pair mask IoU available here).
+    alternative. ``vol_by_track`` maps each previous-frame track id to its volume.
+    Returns ``None`` with no candidates. Uses a proxy IoU for the alternative (no
+    per-pair mask IoU available here).
     """
     if len(cand_distances) < 1:
         return None
     vol_curr = _as_float(rec.get("volume_um3"))
     # The nearest alternative's volume, matched back through the candidate track id.
-    alt_track = cand_ids[0]
-    vol_alt = None
-    for r in prev_frame:
-        if r["track_id"] == alt_track:
-            vol_alt = _as_float(r.get("volume_um3"))
-            break
+    vol_alt = vol_by_track.get(cand_ids[0])
     alt_dist = cand_distances[0]
     mean_radius = _mean_sphere_radius(vol_alt, vol_curr)
     alt_iou = proxy_iou(vol_alt, vol_curr, alt_dist, mean_radius)
     return reconstruct_cost_terms(alt_dist, alt_iou, vol_alt, vol_curr, None, cfg).total_cost
-
-
-def _prev_candidate_count(
-    prev_rec: Mapping[str, Any] | None,
-    by_timepoint: Mapping[int, list[dict[str, Any]]],
-    cfg: TrackingConfigSnapshot,
-) -> int | None:
-    """Candidate count one frame earlier (merge signal: ≥2 prev → 1 survivor)."""
-    if prev_rec is None:
-        return None
-    t_prev = int(prev_rec["timepoint"])
-    curr_xyz = _xyz(prev_rec)
-    if curr_xyz is None:
-        return None
-    frame = [r for r in by_timepoint.get(t_prev - 1, []) if r["track_id"] != prev_rec["track_id"]]
-    pts = [(_xyz(r), r["track_id"]) for r in frame]
-    valid = [(p, tid) for p, tid in pts if p is not None]
-    if not valid:
-        return 0
-    ids, _ = enumerate_candidates(
-        curr_xyz,
-        [p for p, _ in valid],
-        [tid for _, tid in valid],
-        float(cfg.search_radius),
-        cfg.z_scale,
-    )
-    return len(ids)
 
 
 def _delta_z(rec: Mapping[str, Any], prev_rec: Mapping[str, Any] | None) -> float | None:
