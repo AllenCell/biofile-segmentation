@@ -591,8 +591,18 @@ class NucleusTracker:
         t0 = t_list[0]
         t1 = t_list[1]
 
-        # Fallback to local overlap if OR-Tools unavailable
-        if not HAS_ORTOOLS:
+        # OR-Tools CP-SAT optimization is not implemented; the oldest frame pair
+        # is always linked with local overlap matching.
+
+        # A single frame's linking failure must never wedge the sliding window.
+        # ``window_timepoints`` is only advanced by the ``popleft`` below, so if
+        # ``_track_overlap`` raises (e.g. the cached mask for ``t0`` was pruned
+        # after an earlier frame already failed and left the window unadvanced),
+        # the frame would otherwise stay at the head forever and every subsequent
+        # timepoint would re-fail with the same error — classically ``KeyError``
+        # on ``timepoint_masks[t0]``. Commit ``t0`` regardless so the window
+        # always moves forward; the next frame links normally.
+        try:
             prev = self.timepoint_nuclei[t0]
             curr = self.timepoint_nuclei[t1]
             self._track_overlap(t0, t1, prev, curr)
@@ -601,21 +611,28 @@ class NucleusTracker:
             if len(self.window_timepoints) >= 3 and self.enable_gap_closing and self.max_gap_length >= 2:
                 t2 = t_list[2]
                 self._gap_close_across_skip(t0, t2)
-
+        except Exception as exc:
+            logger.warning(
+                f"Tracking failed for window frame t={t0} "
+                f"(committing without re-linking to keep the window advancing): "
+                f"{type(exc).__name__}: {exc}"
+            )
+        finally:
+            # Guarantee the committed frame is fully represented in the output.
+            # A caught linking failure (or a previous nucleus that never matched
+            # forward) can leave some of ``t0``'s nuclei with ``track_id is None``,
+            # and ``build_tracked_mask`` maps those to background — so they would
+            # silently vanish from the tracked mask. Degrade them to fresh
+            # singleton tracks instead. This is a no-op in the normal path, where
+            # ``t0``'s nuclei were already assigned when ``t0`` was the current
+            # frame of the prior commit.
+            for n in self.timepoint_nuclei.get(t0, []):
+                if n.track_id is None:
+                    n.track_id = self.next_track_id
+                    self.tracks[self.next_track_id] = [n]
+                    self.next_track_id += 1
             self.window_timepoints.popleft()
-            return [t0]
 
-        # OR-Tools CP-SAT optimization not fully implemented; fall back to local overlap.
-        logger.debug("OR-Tools optimization not fully implemented, using local overlap")
-        prev = self.timepoint_nuclei[t0]
-        curr = self.timepoint_nuclei[t1]
-        self._track_overlap(t0, t1, prev, curr)
-
-        if len(self.window_timepoints) >= 3 and self.enable_gap_closing and self.max_gap_length >= 2:
-            t2 = t_list[2]
-            self._gap_close_across_skip(t0, t2)
-
-        self.window_timepoints.popleft()
         return [t0]
 
     def _gap_close_across_skip(self, t_prev: int, t_next: int) -> None:
