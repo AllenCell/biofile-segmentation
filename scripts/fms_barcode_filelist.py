@@ -360,14 +360,19 @@ def build_channel_index_remap(
 def _is_single_channel_index_key(key: str) -> bool:
     # ``*_channel_index`` and ``*_channel_index_secondary`` (real params, e.g. the
     # dual-nuclei ``nuclei_channel_index_secondary``) are channel indices and must be
-    # remapped by the plate's layout. ``*_channel_index_axis`` is a dim axis, not a channel.
+    # remapped by the plate's layout. ``crop_roi_channel`` / ``preview_channel`` are
+    # single channel indices too. ``*_channel_index_axis`` is a dim axis, not a channel.
     return (
-        key.endswith("_channel_index") or key.endswith("_channel_index_secondary") or key == "crop_roi_channel"
+        key.endswith("_channel_index")
+        or key.endswith("_channel_index_secondary")
+        or key in ("crop_roi_channel", "preview_channel")
     ) and not key.endswith("_axis")
 
 
 def _is_channel_list_key(key: str) -> bool:
-    return key.endswith("_channels") or key == "channels_to_process"
+    # ``*_channels`` and ``*_channel_indices`` (e.g. ``feat_selected_channel_indices``,
+    # ``post_selected_channel_indices``) are comma index lists that must track the layout.
+    return key.endswith("_channels") or key.endswith("_channel_indices") or key == "channels_to_process"
 
 
 def _remap_index_value(value: str, remap: dict[int, int]) -> str:

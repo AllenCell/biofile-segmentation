@@ -514,6 +514,47 @@ def test_remap_secondary_nuclei_index_is_remapped():
     assert out["nuclei_channel_index_secondary"] == "3"  # 640 (base idx 1) now at idx 3
 
 
+def test_channel_key_matchers_cover_indices_lists_and_preview():
+    # single-index keys: *_channel_index(_secondary), crop_roi_channel, preview_channel
+    for key in (
+        "nuclei_channel_index",
+        "nuclei_channel_index_secondary",
+        "crop_roi_channel",
+        "preview_channel",
+    ):
+        assert fbf._is_single_channel_index_key(key), key
+    assert not fbf._is_single_channel_index_key("seg_input_channel_axis")  # axis, not a channel
+    # list keys: *_channels, *_channel_indices, channels_to_process
+    for key in (
+        "crop_z_detect_channels",
+        "feat_selected_channel_indices",
+        "post_selected_channel_indices",
+        "channels_to_process",
+    ):
+        assert fbf._is_channel_list_key(key), key
+
+
+def test_remap_params_rows_index_lists_and_preview_channel():
+    # feat_/post_ *_channel_indices lists and preview_channel are real channel
+    # indices consumed by the GUI features/postprocess/visualize pages and must
+    # be remapped to the plate's layout, not left at the base-config indices.
+    rows = [
+        ["Parameter", "Value", "Stage", "Description"],
+        ["preview_channel", "0", "visualization", "Preview channel"],
+        ["feat_selected_channel_indices", "0,1", "features", "Selected channel indices"],
+        ["post_selected_channel_indices", "0,1,3", "postprocess", "Selected channel indices"],
+        ["ch0_name", "Dummy", "io", "n"],
+        ["ch1_name", "TL", "io", "n"],
+        ["ch2_name", "488", "io", "n"],
+        ["ch3_name", "640", "io", "n"],
+    ]
+    # target 488,640,EM B525/50,TL: Dummy(empty)->2, TL(bf)->3, 488(cyto)->0, 640(nuclei)->1
+    out = {r[0]: r[1] for r in fbf.remap_params_rows(rows, ["488", "640", "EM B525/50", "TL"])}
+    assert out["preview_channel"] == "2"  # base 0 (Dummy/empty) -> 2 (EM/empty)
+    assert out["feat_selected_channel_indices"] == "2,3"  # 0->2, 1->3
+    assert out["post_selected_channel_indices"] == "1,2,3"  # 0->2, 1->3, 3->1 (sorted)
+
+
 def test_write_barcode_params_csv_roundtrip(tmp_path):
     base = tmp_path / "base.csv"
     base.write_text(
