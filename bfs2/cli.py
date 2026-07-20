@@ -3833,6 +3833,7 @@ class BeakerCommands:
     dataset sharding via replicas.
 
     Examples:
+        bfs beaker hello --cluster ai1/octo-hub-aws-l40s --budget ai1/my-budget
         bfs beaker spec params.csv dataset.csv --gpu-count 8 --num-nodes 4
         bfs beaker submit beaker-spec.yaml --workspace ai2/bfs2
         bfs beaker status 01HXYZ123
@@ -3938,64 +3939,82 @@ class BeakerCommands:
             print(f"\n  ({num_nodes} replicas — dataset will be auto-sharded across nodes)")
 
     @staticmethod
+    def hello(
+        cluster: str = "",
+        budget: str = "",
+        workspace: str = "",
+        beaker_image: str = "petew/hello-world",
+        priority: str = "low",
+        preemptible: bool = True,
+        follow_logs: bool = True,
+        job_wait_timeout: float = 300.0,
+    ) -> None:
+        """Submit a hello-world experiment to verify Beaker connectivity.
+
+        A zero-cost smoke test that confirms Beaker auth, workspace, and
+        cluster access work *before* launching a real ``bfs batch`` run. Uses
+        the beaker-py Python client directly (no Go ``beaker`` CLI, no YAML).
+
+        Args:
+            cluster: Beaker cluster to target (e.g. "ai1/octo-hub-aws-l40s").
+                Leave empty to let Beaker pick any eligible cluster.
+            budget: Beaker budget account (e.g. "ai1/your-budget").
+            workspace: Beaker workspace (sets BEAKER_WORKSPACE). Falls back to
+                your Beaker config / BEAKER_WORKSPACE env var when empty.
+            beaker_image: Beaker image to run (default: petew/hello-world).
+            priority: Task priority: low, normal, high, or urgent.
+            preemptible: Whether the job may be preempted (rescheduled on
+                interruption). The server still accepts this in the spec.
+            follow_logs: Stream job logs until the job finishes.
+            job_wait_timeout: Seconds to wait for a job to attach before
+                failing fast (default: 300). Raise it on a busy cluster.
+        """
+        from .beaker import run_hello_experiment
+
+        workload_id = run_hello_experiment(
+            beaker_image=beaker_image,
+            priority=priority,
+            preemptible=preemptible,
+            cluster=cluster,
+            budget=budget,
+            workspace=workspace,
+            follow_logs=follow_logs,
+            job_wait_timeout=job_wait_timeout,
+        )
+        print(f"\nSubmitted hello-world workload: {workload_id}")
+
+    @staticmethod
     def submit(
         spec_yaml: str,
         workspace: str = "",
         dry_run: bool = False,
     ) -> None:
-        """Submit a Beaker experiment from a YAML spec.
+        """Submit a Beaker experiment from a YAML spec via the beaker-py client.
+
+        Loads the spec with the Python client and creates the experiment
+        workload — no Go ``beaker`` CLI required. Use ``beaker experiment
+        create <spec_yaml>`` directly if you prefer the Go CLI.
 
         Args:
             spec_yaml: Path to the Beaker experiment YAML spec.
-            workspace: Beaker workspace (overrides default).
-            dry_run: Print the command without executing.
+            workspace: Beaker workspace (overrides the default).
+            dry_run: Parse and validate the spec without submitting it.
         """
-        import subprocess
+        from .beaker import submit_spec
 
-        cmd = ["beaker", "experiment", "create", spec_yaml]
-        if workspace:
-            cmd.extend(["--workspace", workspace])
-
-        print(f"Command: {' '.join(cmd)}")
-
-        if dry_run:
-            print("(dry run — not submitting)")
-            return
-
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            print(f"Error: {result.stderr.strip()}")
-        else:
-            print(result.stdout.strip())
+        submit_spec(spec_yaml, workspace=workspace, dry_run=dry_run)
 
     @staticmethod
-    def status(experiment_id: str) -> None:
-        """Check the status of a Beaker experiment.
+    def status(experiment_id: str, workspace: str = "") -> None:
+        """Check the status of a Beaker workload via the beaker-py client.
 
         Args:
-            experiment_id: Beaker experiment ID.
+            experiment_id: Beaker workload/experiment ID.
+            workspace: Beaker workspace (overrides the default).
         """
-        import subprocess
+        from .beaker import get_workload_status
 
-        cmd = ["beaker", "experiment", "get", experiment_id, "--format", "json"]
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode != 0:
-            print(f"Error: {result.stderr.strip()}")
-        else:
-            import json
-
-            try:
-                data = json.loads(result.stdout)
-                if isinstance(data, list):
-                    data = data[0]
-                status = data.get("status", {})
-                print(f"Experiment: {experiment_id}")
-                print(f"  Status: {status.get('current', 'unknown')}")
-                print(f"  Created: {data.get('created', 'unknown')}")
-                if "completed" in status:
-                    print(f"  Completed: {status['completed']}")
-            except (json.JSONDecodeError, KeyError):
-                print(result.stdout)
+        get_workload_status(experiment_id, workspace=workspace)
 
 
 class TuneCommands:
