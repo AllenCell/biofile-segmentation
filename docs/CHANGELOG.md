@@ -5,6 +5,25 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.28.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.27.0...v2.28.0) (2026-07-20)
+
+
+### Added
+
+* **training:** add low-CNR crop rejection gate for label-free training ([#551](https://github.com/AllenCell/biofile-segmentation/issues/551)) ([a7d522c](https://github.com/AllenCell/biofile-segmentation/commit/a7d522c1e6caddaac9eda8b814b24797cac7e857))
+* **training:** aggregate fine-grained mitotic phases into a rolled-up "mitotic" recall ([#547](https://github.com/AllenCell/biofile-segmentation/issues/547)) ([61a70bf](https://github.com/AllenCell/biofile-segmentation/commit/61a70bf0c5a4d293833cca9007059cdb1f53a6f2))
+* **training:** eval-every-N-epochs knob + drop partial batches so torch.compile stays warm ([#550](https://github.com/AllenCell/biofile-segmentation/issues/550)) ([e089f65](https://github.com/AllenCell/biofile-segmentation/commit/e089f65ebd1cd9157e10c9ee0299b1c4e2586af0))
+
+
+### Fixed
+
+* **ui:** pin BFS2_MODELS_DIR so bundled models survive a launch from any CWD ([#549](https://github.com/AllenCell/biofile-segmentation/issues/549)) ([ccdf3e0](https://github.com/AllenCell/biofile-segmentation/commit/ccdf3e0359889c8dbb84060029dd3d88b1da6718))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([08c86f9](https://github.com/AllenCell/biofile-segmentation/commit/08c86f93c6c53115b0f6b1847b3076bc3a0b1fc5))
+
 ## [2.27.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.26.1...v2.27.0) (2026-07-18)
 
 
