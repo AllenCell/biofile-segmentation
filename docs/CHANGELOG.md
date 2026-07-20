@@ -5,6 +5,45 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.24.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.23.0...v2.24.0) (2026-07-08)
+
+
+### Added
+
+* **analytics:** phenotype validation of divisions in lineage QC (WS1 Tier 2) ([#511](https://github.com/AllenCell/biofile-segmentation/issues/511)) ([848b444](https://github.com/AllenCell/biofile-segmentation/commit/848b44445309962f87eaa2e862280e4d5d10b5f3))
+* **cli:** CellProfiler flags + GPU-slot parity for `bfs features` ([#508](https://github.com/AllenCell/biofile-segmentation/issues/508)) ([75bfc49](https://github.com/AllenCell/biofile-segmentation/commit/75bfc4912397ccbcb34e6012840c65e2f219cfa3))
+* **docs:** add demo-gui skill + narrated-video tooling ([#499](https://github.com/AllenCell/biofile-segmentation/issues/499)) ([afebf39](https://github.com/AllenCell/biofile-segmentation/commit/afebf391cef6de0cca3c3fa256ed520ff0a46528))
+* **plugins:** add ABP-on-sphere migration null model ([#505](https://github.com/AllenCell/biofile-segmentation/issues/505)) ([fc9f66a](https://github.com/AllenCell/biofile-segmentation/commit/fc9f66a7ecc0244f04803d960804f89c0de5f694))
+* process-datasets skill — FMS barcode issues → filelists + params → bfs batch ([#509](https://github.com/AllenCell/biofile-segmentation/issues/509)) ([4199bf1](https://github.com/AllenCell/biofile-segmentation/commit/4199bf1ee778878b5b5bc42853172e3a5df421b0))
+* **segmentation:** tracker-driven merge re-segmentation (WS3) ([#504](https://github.com/AllenCell/biofile-segmentation/issues/504)) ([c6f77b9](https://github.com/AllenCell/biofile-segmentation/commit/c6f77b9fac87b6860d4cd76ff7c8b2cdb1f4fd53))
+* **tracking:** continuation-relabel merge post-pass ([#507](https://github.com/AllenCell/biofile-segmentation/issues/507)) ([e8f6816](https://github.com/AllenCell/biofile-segmentation/commit/e8f6816688b379a5d781d3b98bc27ebfb6d4b14d))
+* **tracking:** phenotype-modulated mitosis gates (WS1 Tier 1) ([#500](https://github.com/AllenCell/biofile-segmentation/issues/500)) ([afee384](https://github.com/AllenCell/biofile-segmentation/commit/afee38424652f79b1d815c53428e8c3e4d622f5c))
+* **tracking:** tracked-mask output toggle + geff export on by default ([#501](https://github.com/AllenCell/biofile-segmentation/issues/501)) ([b3d73f6](https://github.com/AllenCell/biofile-segmentation/commit/b3d73f615a35510e5bae6006451da4b4da297801))
+* **tracking:** tune lattice defaults (r80), expose mitosis params, add track-accounting QC ([#496](https://github.com/AllenCell/biofile-segmentation/issues/496)) ([389062c](https://github.com/AllenCell/biofile-segmentation/commit/389062c3ddb2ac3ec8c454af5f2d45b79c807f38))
+* **utils:** shared async + compressed TIFF writer ([#502](https://github.com/AllenCell/biofile-segmentation/issues/502)) ([3c3daf1](https://github.com/AllenCell/biofile-segmentation/commit/3c3daf151353144c6940d6f71d1aa8bb650db2bf))
+
+
+### Fixed
+
+* **ci:** run Tests on main so the README badge reflects real status ([#492](https://github.com/AllenCell/biofile-segmentation/issues/492)) ([dd7e6fc](https://github.com/AllenCell/biofile-segmentation/commit/dd7e6fc45f17f9c64cde3b05bad06d4bfe8a8a53))
+* **cli:** four bfs batch bugs surfaced by a full training-recipe run ([#506](https://github.com/AllenCell/biofile-segmentation/issues/506)) ([c753630](https://github.com/AllenCell/biofile-segmentation/commit/c75363097d6a3cce1b40c6c985ce20b7b3137dd4))
+* **preprocessing:** save BR SensorQC per position, not just per scene index ([8ade0e1](https://github.com/AllenCell/biofile-segmentation/commit/8ade0e1df0cc4134e6416714a457fc0b3e0a9429))
+* **preprocessing:** save BR SensorQC per position, not just per scene index ([9e1318d](https://github.com/AllenCell/biofile-segmentation/commit/9e1318d60380be680e16809b9e74b28674c6d114))
+* **ui:** discover zarr stores in single-path directory scan ([#497](https://github.com/AllenCell/biofile-segmentation/issues/497)) ([8148859](https://github.com/AllenCell/biofile-segmentation/commit/814885999383ba4d28843910d22f1570f39d9608))
+* **ui:** show progress indicator during lineage QC export ([#493](https://github.com/AllenCell/biofile-segmentation/issues/493)) ([aa0091a](https://github.com/AllenCell/biofile-segmentation/commit/aa0091a13d4f5d87041be10afe7d881a981af3a1))
+
+
+### Performance
+
+* **analytics:** build per-timepoint candidate index once, not per instance ([#494](https://github.com/AllenCell/biofile-segmentation/issues/494)) ([81c5724](https://github.com/AllenCell/biofile-segmentation/commit/81c572417d946ae4e9cae032645f5d07b60cdef2))
+* **tracking:** write per-timepoint masks via AsyncTiffWriter (zstd, overlapped) ([#503](https://github.com/AllenCell/biofile-segmentation/issues/503)) ([32751b1](https://github.com/AllenCell/biofile-segmentation/commit/32751b108bc63d50e9573ec32894febe854b70bb))
+
+
+### Documentation
+
+* update CLAUDE.md - importorskip heavy/optional deps in CI tests ([77c97cd](https://github.com/AllenCell/biofile-segmentation/commit/77c97cdb2435ae84a1e893b49df6d017b7aaf50c))
+* **workflows:** regenerate HTML [skip ci] ([7c7aed4](https://github.com/AllenCell/biofile-segmentation/commit/7c7aed4c2fd869c90b0c7328aecc28726cab3b91))
+
 ## [2.23.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.22.3...v2.23.0) (2026-07-01)
 
 
