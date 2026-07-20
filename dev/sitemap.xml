@@ -17,6 +17,10 @@
          <lastmod>2026-07-20</lastmod>
     </url>
     <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/CODE_REVIEW_MAIN_2026-06-10_REMEDIATION_PLAN/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/DEPLOY/</loc>
          <lastmod>2026-07-20</lastmod>
     </url>
@@ -94,6 +98,74 @@
     </url>
     <url>
          <loc>https://allencell.github.io/biofile-segmentation/dev/plugins/spheroid_thickness_metrics/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase1_1A_tracking/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase1_1B_preprocessing/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase1_1C_io/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase1_1D_features_spheroid_ui/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase2_2A_segmentation/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase2_2B_tracking/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase2_2C_features/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase2_2D_io/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase2_2E_preproc_ui/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase3_3A_features/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase3_3B_seg_tracking/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase3_3C_preprocessing/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase3_3D_spheroid/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase3_3E_postprocessing/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase4_4A_io_leaks/</loc>
+         <lastmod>2026-07-20</lastmod>
+    </url>
+    <url>
+         <loc>https://allencell.github.io/biofile-segmentation/dev/remediation/phase4_4B_ui_perf/</loc>
          <lastmod>2026-07-20</lastmod>
     </url>
     <url>
