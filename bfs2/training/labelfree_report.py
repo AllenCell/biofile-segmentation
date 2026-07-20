@@ -63,7 +63,13 @@ def _loss_table(train_losses: list[float], test_losses: list[float]) -> list[str
     lines = ["| epoch | train loss | test loss |", "| --- | --- | --- |"]
     for i in range(n):
         train = f"{train_losses[i]:.4f}" if i < len(train_losses) else ""
-        test = f"{test_losses[i]:.4f}" if i < len(test_losses) else ""
+        # NaN test loss marks an epoch skipped by eval_every_n_epochs; show a dash, not "nan".
+        if i < len(test_losses) and test_losses[i] == test_losses[i]:
+            test = f"{test_losses[i]:.4f}"
+        elif i < len(test_losses):
+            test = "—"
+        else:
+            test = ""
         lines.append(f"| {i + 1} | {train} | {test} |")
     return lines
 

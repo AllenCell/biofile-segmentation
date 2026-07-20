@@ -147,3 +147,15 @@ def test_write_run_report_uses_lf_line_endings(tmp_path):
     assert b"\r\n" not in md_bytes
     assert b"\r\n" not in json_bytes
     assert b"\n" in md_bytes
+
+
+@pytest.mark.unit
+def test_loss_table_shows_dash_for_skipped_eval_epochs():
+    """A NaN test loss (epoch skipped by eval_every_n_epochs) renders as an em-dash, not 'nan'."""
+    from bfs2.training.labelfree_report import _loss_table
+
+    lines = _loss_table([0.5, 0.4, 0.3], [0.6, float("nan"), 0.5])
+    body = "\n".join(lines)
+    assert "nan" not in body.lower()
+    assert "—" in body  # the skipped epoch's test cell
+    assert "0.6000" in body and "0.5000" in body  # evaluated epochs keep their values

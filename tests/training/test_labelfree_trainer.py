@@ -241,6 +241,35 @@ def test_chunk_coords_empty_is_empty():
     assert _chunk_coords([], 4) == []
 
 
+@pytest.mark.unit
+def test_chunk_coords_drop_last_drops_trailing_partial():
+    """drop_last drops a short final batch so every batch is a fixed shape (compile stability)."""
+    coords = [(i,) for i in range(7)]
+    # default keeps the partial [6]; drop_last removes it -> only full batches of 3 remain
+    assert _chunk_coords(coords, 3, drop_last=True) == [[(0,), (1,), (2,)], [(3,), (4,), (5,)]]
+    # exact multiple: nothing dropped
+    assert _chunk_coords([(i,) for i in range(6)], 3, drop_last=True) == [
+        [(0,), (1,), (2,)],
+        [(3,), (4,), (5,)],
+    ]
+
+
+@pytest.mark.unit
+def test_chunk_coords_drop_last_keeps_the_only_partial_batch():
+    """A stack with fewer than batch_size tiles must still train -- never drop the only batch."""
+    assert _chunk_coords([(0,), (1,)], 8, drop_last=True) == [[(0,), (1,)]]
+
+
+@pytest.mark.unit
+def test_should_early_stop_ignores_skipped_eval_nans():
+    """NaN entries (epochs skipped by eval_every_n_epochs) are dropped; patience counts evals."""
+    nan = float("nan")
+    # evaluated losses [0.5, 0.4, 0.41, 0.42] with NaN gaps: last 2 evals didn't beat 0.4 -> stop
+    assert _should_early_stop([0.5, nan, 0.4, nan, 0.41, nan, 0.42], patience=2, min_delta=0.0) is True
+    # still improving across evals -> no stop
+    assert _should_early_stop([0.5, nan, 0.4, nan, 0.3, nan, 0.2], patience=2, min_delta=0.0) is False
+
+
 def _loss_request(loss: str, **kw):
     return LabelFreeTrainingRequest(
         dataset_dirs=["/tmp/lf"], base_ckpt="/tmp/acm_v2.ckpt", output_dir="/tmp/proj", loss=loss, **kw
