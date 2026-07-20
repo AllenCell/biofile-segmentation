@@ -137,9 +137,32 @@ nvidia-smi.exe --query-gpu=driver_version --format=csv,noheader
 
 ### For Beaker
 
-1. **Beaker CLI**: `pip install beaker-py`
-2. **Beaker token**: Set `BEAKER_TOKEN` environment variable or run `beaker configure`
-3. **Workspace access**: Contact your AI2 team for workspace permissions
+1. **Python client** (`beaker-py`): bundled with BFS2 — powers all the
+   `bfs beaker` commands (`hello`, `submit`, `status`) directly from Python,
+   no extra install.
+2. **Go `beaker` CLI** (optional): not required by any `bfs beaker` command
+   anymore. Only install it if you prefer to run `beaker experiment create`
+   yourself on a generated YAML spec. It is a **separate** binary —
+   `pip install beaker-py` does *not* provide it (see the
+   [Beaker CLI install docs](https://beaker-docs.allen.ai/start/install.html)).
+3. **Beaker token**: set `BEAKER_TOKEN` or run `beaker configure`. Both the
+   Python client and the Go CLI read the same `~/.beaker/config.yml`.
+4. **Workspace access**: contact your AI2 team for workspace permissions.
+
+#### Verify connectivity first
+
+Before launching a real pipeline, run the zero-cost hello-world smoke test. It
+submits a tiny `petew/hello-world` experiment via the Python client and streams
+its logs, confirming your token, workspace, and cluster access all work:
+
+```bash
+bfs beaker hello --cluster ai1/octo-hub-aws-l40s --budget ai1/my-budget
+```
+
+Pick a cluster with free slots (run `beaker cluster list ai1`); the command
+waits up to `--job-wait-timeout` seconds (default 300) for a job to attach and
+fails fast instead of hanging if the cluster is full. See the README's
+"Available clusters (`ai1/`)" table for the cluster names.
 
 ---
 

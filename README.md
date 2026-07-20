@@ -571,14 +571,40 @@ docker run --gpus all \
 ### Quick Start (Beaker H100 Cluster)
 
 ```bash
+# Verify Beaker auth + cluster access first (zero-cost hello-world smoke test)
+bfs beaker hello --cluster ai1/octo-hub-aws-l40s --budget ai1/my-budget
+
 # Generate experiment spec (4 nodes × 8 H100 GPUs)
 bfs beaker spec my-workspace/config my-workspace/config \
   --gpu-count 8 --gpu-type h100 --num-nodes 4 \
-  --preemptible --cluster ai2/jupiter-cirrascale-2
+  --preemptible --cluster ai1/aibpd-aws-h100
 
 # Submit to Beaker
 bfs beaker submit beaker-spec.yaml --workspace ai2/my-workspace
 ```
+
+#### Available clusters (`ai1/`)
+
+Pass one of these to `--cluster` on `bfs beaker hello` / `bfs beaker spec`.
+GPU type is inferred from the cluster name; run `beaker cluster list ai1` for
+live free-slot counts.
+
+| Cluster | GPU | Max task timeout | Notes |
+|---------|-----|------------------|-------|
+| `ai1/octo-hub-aws-h200` | H200 | — | 4 nodes |
+| `ai1/octo-hub-onprem-h200` | H200 | — | on-prem, 2 nodes |
+| `ai1/octo.hub-gcp-h200` | H200 | — | GCP, 1 node |
+| `ai1/aibpd-aws-h100` | H100 (8/node) | — | 192 CPU / 2 TiB RAM per node |
+| `ai1/octo.ai-aws-p5en` | H100 (p5en) | — | 3 nodes |
+| `ai1/octo-hub-aws-l40s` | L40S | 24h | 2 nodes — good for smoke tests |
+| `ai1/octo-hub-aws-l40s-dev` | L40S | 24h | dev |
+| `ai1/octo.ai-aws-g6e` | L40S (g6e) | — | 2 nodes |
+| `ai1/dev-g6` | L4 (g6) | — | dev |
+| `ai1/aihub-dev-aws` | T4 (1 GPU) | — | dev |
+| `ai1/siti-aws-t4-dev` | T4 | — | dev |
+
+For a real run, target a cluster with **free slots** and request only the GPUs
+you need (`--gpu-count 1` for a smoke test) so the job runs instead of queuing.
 
 **Key features:**
 - Same `bfs batch` pipeline runs locally and in containers
