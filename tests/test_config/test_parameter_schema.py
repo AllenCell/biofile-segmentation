@@ -223,7 +223,6 @@ class TestSegmentationParameters:
         params = SegmentationParameters()
         assert params.seg_roi_enable is True
         assert params.seg_gpu_roi is True
-        assert params.seg_roi_timeout == 120
         assert params.seg_roi_padding == (1, 1, 1)
 
     @pytest.mark.unit

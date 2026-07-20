@@ -569,9 +569,7 @@ class FirstPassTracker:
                 first = track_nuclei[0].centroid
                 last = track_nuclei[-1].centroid
                 axis_weights = (self.anisotropy_ratio, 1.0, 1.0)
-                total_disp = np.sqrt(
-                    sum((w * (a - b)) ** 2 for w, a, b in zip(axis_weights, first, last))
-                )
+                total_disp = np.sqrt(sum((w * (a - b)) ** 2 for w, a, b in zip(axis_weights, first, last)))
                 self._total_displacements.append(total_disp)
 
         logger.info(
@@ -1610,9 +1608,7 @@ class TrackingResultsAnalyzer:
                 # LOWER minimum overlap fraction. The previous code suggested
                 # 0.10 (a higher value than the 0.05 default), which rejected
                 # more matches and contradicted its own reason string.
-                current_min_overlap = (
-                    current_params.get("track_min_overlap_fraction", 0.05) if current_params else 0.05
-                )
+                current_min_overlap = current_params.get("track_min_overlap_fraction", 0.05) if current_params else 0.05
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_min_overlap_fraction",

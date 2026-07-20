@@ -1171,6 +1171,12 @@ def render_napari_tab(params: dict, project_root: Path):
             image_dirs=image_dirs,
             mask_dirs=mask_dirs,
             source_type="zarr" if is_zarr_mode else "tif",
+            viz_colormap=sm.get("viz_colormap") or "gray",
+            viz_auto_contrast=bool(sm.get("viz_auto_contrast")),
+            viz_3d=bool(sm.get("viz_3d")),
+            viz_label_colormap=sm.get("viz_label_colormap") or "default",
+            viz_tracks_display=sm.get("viz_tracks_display") or "both",
+            viz_outlines=bool(sm.get("viz_outlines")),
         )
 
 
@@ -1937,6 +1943,12 @@ def launch_napari_subprocess(
     image_dirs: list[Path] | None = None,
     mask_dirs: list[Path] | None = None,
     source_type: str = "tif",
+    viz_colormap: str = "gray",
+    viz_auto_contrast: bool = True,
+    viz_3d: bool = False,
+    viz_label_colormap: str = "default",
+    viz_tracks_display: str = "both",
+    viz_outlines: bool = False,
 ):
     """Launch Napari in a separate process using the BFS2 visualization module.
 
@@ -1963,6 +1975,19 @@ def launch_napari_subprocess(
         List of image directories to load
     mask_dirs : list[Path], optional
         List of mask directories to load
+    viz_colormap : str
+        Image layer colormap. Default "gray" reproduces current behavior.
+    viz_auto_contrast : bool
+        If True (default), image contrast limits are auto-reset on load.
+    viz_3d : bool
+        If True, switch the viewer to 3D (ndisplay=3) after the initial load.
+    viz_label_colormap : str
+        Labels colormap mode for NON-TRACKED mask layers only. One of
+        "default" (no override), "random", "glasbey", "direct".
+    viz_tracks_display : str
+        Tracks display mode: "both" (default), "points", or "lines".
+    viz_outlines : bool
+        If True, render Labels layers as outlines only (contour=1).
     """
     import subprocess
     import sys
@@ -2080,6 +2105,26 @@ def launch_napari_subprocess(
     # Safe annotation classes string
     safe_annotation_classes = annotation_classes.replace('"', '\\"') if annotation_classes else ""
 
+    # Coerce Display-Options against fixed allow-lists before embedding into the
+    # generated script (defensive injection guard; values come from selectboxes).
+    _colormap_allowed = {
+        "gray",
+        "viridis",
+        "plasma",
+        "magma",
+        "inferno",
+        "green",
+        "red",
+        "blue",
+        "cyan",
+        "magenta",
+    }
+    safe_viz_colormap = viz_colormap if viz_colormap in _colormap_allowed else "gray"
+    safe_viz_label_colormap = (
+        viz_label_colormap if viz_label_colormap in {"default", "random", "glasbey", "direct"} else "default"
+    )
+    safe_viz_tracks_display = viz_tracks_display if viz_tracks_display in {"both", "points", "lines"} else "both"
+
     # Build the script - supports multiple image and mask directories
     script = rf'''#!/usr/bin/env python
 """
@@ -2116,6 +2161,15 @@ enable_annotations = {str(enable_annotations)}
 annotations_file = r"{annotations_file}"
 annotation_classes_str = "{safe_annotation_classes}"
 source_type = "{source_type}"
+
+# Display options forwarded from the BFS2 Streamlit Display-Options panel.
+# All values are NO-OP at their registered defaults (reproduce current behavior).
+viz_colormap = "{safe_viz_colormap}"
+viz_auto_contrast = {str(bool(viz_auto_contrast))}
+viz_3d = {str(bool(viz_3d))}
+viz_label_colormap = "{safe_viz_label_colormap}"
+viz_tracks_display = "{safe_viz_tracks_display}"
+viz_outlines = {str(bool(viz_outlines))}
 
 # Additional directories to load as extra layers
 additional_raw_dirs = {safe_additional_raw_dirs}
@@ -2202,6 +2256,68 @@ apply_dock_features_to_all_viewer_docks(state.viewer)
 print(f"[INFO] Creating position selector widget with {{len(state.available_positions)}} positions")
 position_selector_widget = create_position_selector_widget(state, state.available_positions)
 
+
+def _apply_display_options(state):
+    """Apply BFS2 Streamlit Display-Options to the current viewer layers.
+
+    NO-OP at defaults (gray / auto-contrast / 2D / default cmap / both / no
+    outline) so the default scientific view is unchanged. ``viz_label_colormap``
+    is applied ONLY to NON-TRACKED ("masks") labels layers so the tracked
+    label<->track color synchronization is preserved.
+    """
+    import napari.layers
+
+    v = state.viewer
+    for layer in list(v.layers):
+        try:
+            if isinstance(layer, napari.layers.Image):
+                if viz_colormap and viz_colormap != "gray":
+                    layer.colormap = viz_colormap  # add_image_layer set gray/green
+                # viz_auto_contrast=True re-derives contrast limits from the data;
+                # False leaves the post-load limits untouched.
+                if viz_auto_contrast:
+                    try:
+                        layer.reset_contrast_limits()
+                    except Exception as e:
+                        print(f"[WARN] reset_contrast_limits: {{e}}")
+            elif isinstance(layer, napari.layers.Labels):
+                if viz_outlines:
+                    layer.contour = 1  # outline-only
+                # Only override colormap on NON-TRACKED masks layers so the
+                # tracked-label<->track color sync (set in widgets.py) survives.
+                is_tracked_layer = "tracked" in layer.name.lower()
+                if not is_tracked_layer and viz_label_colormap != "default":
+                    if viz_label_colormap == "random":
+                        try:
+                            layer.colormap = napari.utils.colormaps.label_colormap(49)
+                        except Exception as e:
+                            print(f"[WARN] label colormap: {{e}}")
+                    elif viz_label_colormap == "glasbey":
+                        try:
+                            layer.colormap = "glasbey"
+                        except Exception as e:
+                            print(f"[WARN] glasbey: {{e}}")
+                    elif viz_label_colormap == "direct":
+                        try:
+                            layer.show_selected_label = True
+                        except Exception as e:
+                            print(f"[WARN] direct: {{e}}")
+            elif isinstance(layer, napari.layers.Tracks):
+                if viz_tracks_display == "points":
+                    layer.tail_length = 0
+                elif viz_tracks_display == "lines":
+                    layer.head_length = 0
+                # "both" -> leave add_tracks_layer defaults (tail_length=10, head_length=0)
+        except Exception as e:
+            print(f"[WARN] Could not apply display options to {{layer.name}}: {{e}}")
+    if viz_3d:
+        try:
+            v.dims.ndisplay = 3
+            print("[INFO] 3D view enabled from Display Options")
+        except Exception as e:
+            print(f"[WARN] Could not set 3D view: {{e}}")
+
+
 # Create the track filter widget (line 252 of launch_annotator.py)
 print("[INFO] Creating track filter widget")
 track_filter_widget = create_track_filter_widget(state)
@@ -2244,6 +2360,12 @@ if state.available_positions:
         print(f"[ERROR] Failed to load default position: {{e}}")
         import traceback
         traceback.print_exc()
+
+# Apply the forwarded Display-Options to the freshly loaded layers, then re-apply
+# on every scene switch (layers are recreated by the scene selector each load).
+# The lambda drops the scene_id arg passed by on_scene_loaded_callbacks.
+_apply_display_options(state)
+state.on_scene_loaded_callbacks.append(lambda _sid: _apply_display_options(state))
 
 # Additional mask/image layers are now loaded automatically by the scene selector
 # via load_additional_layers when state.additional_mask_dirs / additional_raw_dirs are set.

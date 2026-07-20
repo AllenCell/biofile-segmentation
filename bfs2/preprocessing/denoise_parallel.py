@@ -974,10 +974,10 @@ def denoise_cp3_parallel(
     # gpu_slots_per_device controls model instances per GPU (concurrent inference)
     gpu_slots = int(params.get("gpu_slots_per_device", 1))
     eval_mode = str(params.get("denoise_eval_mode", "3d")).lower()
-    compression = str(params.get("denoise_compression", "zstd"))
+    compression = str(params.get("denoise_compression") or "zstd").strip() or "zstd"
     max_inflight = int(params.get("denoise_max_inflight", 0) or 0)
     save_queue_depth = int(params.get("denoise_save_queue_depth", 0) or 0)
-    cudnn_benchmark = str(params.get("denoise_cudnn_benchmark", "true")).lower() in ("true", "1", "yes")
+    cudnn_benchmark = str(params.get("denoise_cudnn_benchmark") or "true").lower() in ("true", "1", "yes")
     use_bfloat16 = str(params.get("denoise_use_bfloat16", "false")).lower() in ("true", "1", "yes")
     compile_model = str(params.get("denoise_compile_model", "false")).lower() in ("true", "1", "yes")
     use_tensorrt = str(params.get("denoise_use_tensorrt", "false")).lower() in ("true", "1", "yes")
@@ -1025,7 +1025,7 @@ def denoise_cp3_parallel(
         "p_low": p_low,
         "p_high": p_high,
         "channel_params": channel_params,
-        "black_offset": int(params.get("denoise_black_offset", 100)),
+        "black_offset": int(params.get("denoise_black_offset") or 100),
         "eval_mode": eval_mode,
         "save_raw": False,
         "scene_idx": scene_idx,
@@ -1064,7 +1064,7 @@ def denoise_cp3_parallel(
             f"(only {tp_per_gpu} tasks per GPU across {n_scenes_in_batch} scene(s))"
         )
 
-    force_device_sharding = str(params.get("denoise_force_device_sharding", "true")).lower() in ("true", "1", "yes")
+    force_device_sharding = str(params.get("denoise_force_device_sharding") or "true").lower() in ("true", "1", "yes")
     efficiency_msg = (
         f"[Denoise] {n_gpus} GPU(s) x {gpu_slots} slot(s), "
         f"{threaded_workers} workers, "

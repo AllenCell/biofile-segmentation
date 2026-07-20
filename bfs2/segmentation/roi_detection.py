@@ -1553,11 +1553,7 @@ def detect_roi_gpu(
     br_subtracted: bool = False,
     roi_percentile_value: float | None = None,
     return_mask: bool = False,
-) -> (
-    tuple[int, int, int, int, int, int]
-    | None
-    | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]
-):
+) -> tuple[int, int, int, int, int, int] | None | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]:
     """
     GPU-accelerated ROI detection using CuPy with 3D connected components.
 
@@ -2531,11 +2527,7 @@ def detect_roi_smart(
     z_extra_volumes: list[np.ndarray] | None = None,
     br_subtracted: bool = False,
     return_mask: bool = False,
-) -> (
-    tuple[int, int, int, int, int, int]
-    | None
-    | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]
-):
+) -> tuple[int, int, int, int, int, int] | None | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]:
     """
     Smart ROI detection that automatically chooses between GPU and CPU.
 

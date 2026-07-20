@@ -329,6 +329,176 @@ def run_post_filter(
     )
 
 
+def filter_tracks_by_rules(
+    tracks: dict,
+    *,
+    image_shape: tuple,
+    min_track_length: int,
+    max_track_length: int,
+    min_displacement: float,
+    max_displacement: float,
+    must_start_before: int,
+    must_end_after: int,
+    max_gap_fraction: float,
+    remove_edge: bool,
+    remove_incomplete: bool,
+    remove_division_artifacts: bool,
+    n_timepoints: int,
+    edge_margin_vox: float = 0.0,
+) -> tuple[dict, dict]:
+    """Quality-filter tracks in-memory. Returns ``(kept_tracks, removed_counts)``.
+
+    Pure CPU/numpy filtering over the in-memory ``dict[int, list[Nucleus]]``.
+    Each gate is a NO-OP at its DISABLED sentinel so the function is safe to call
+    unconditionally:
+
+    - ``min_track_length``          : ``<= 1``  -> disabled (keep all lengths)
+    - ``max_track_length``          : ``<= 0``  -> disabled (no upper bound)
+    - ``min_displacement``          : ``<= 0.0`` -> disabled
+    - ``max_displacement``          : ``<= 0.0`` -> disabled
+    - ``must_start_before``         : ``<= 0``  -> disabled
+    - ``must_end_after``            : ``<= 0``  -> disabled
+    - ``max_gap_fraction``          : ``>= 1.0`` (or ``< 0``) -> disabled; ``0.2`` = strict
+    - ``remove_edge``               : ``False`` -> disabled
+    - ``remove_incomplete``         : ``False`` -> disabled
+    - ``remove_division_artifacts`` : ``False`` -> disabled
+
+    ``Nucleus.bbox`` is never populated, so the edge gate uses the centroid
+    ``(z, y, x)`` vs the image border with ``edge_margin_vox`` (default 0.0).
+
+    This is distinct from :func:`run_post_filter` (the legacy JSON-on-disk filter
+    keyed on ``post_filter_*`` params); the two do not share state.
+
+    Parameters
+    ----------
+    tracks : dict
+        Mapping of track_id -> list of ``Nucleus`` objects.
+    image_shape : tuple
+        Shape of one mask frame; 2D ``(Y, X)`` is promoted to ``(1, Y, X)``.
+    n_timepoints : int
+        Count of distinct frames in this group (for the incomplete gate).
+    edge_margin_vox : float, optional
+        Voxel band from any border that counts as edge, by default 0.0.
+
+    Returns
+    -------
+    tuple[dict, dict]
+        ``(kept_tracks, removed_counts)`` where ``removed_counts`` tags each
+        removal reason.
+    """
+    counts = {
+        "short": 0,
+        "long": 0,
+        "low_displacement": 0,
+        "high_displacement": 0,
+        "late_start": 0,
+        "early_end": 0,
+        "gappy": 0,
+        "edge": 0,
+        "incomplete": 0,
+        "division_artifact": 0,
+    }
+    if not tracks:
+        return tracks, counts
+
+    shape = tuple(image_shape)
+    if len(shape) >= 3:
+        z_max, y_max, x_max = shape[0], shape[1], shape[2]
+    elif len(shape) == 2:
+        z_max, y_max, x_max = 1, shape[0], shape[1]  # promote 2D (Y, X) -> (1, Y, X)
+    else:
+        z_max = y_max = x_max = 1
+
+    kept: dict = {}
+    for tid, nuclei in tracks.items():
+        if not nuclei:
+            continue
+        pts = sorted(nuclei, key=lambda n: n.timepoint)
+        tps = [int(p.timepoint) for p in pts]
+        start_tp, end_tp = tps[0], tps[-1]
+        length = len(pts)  # observed (non-gap) frames
+        span = end_tp - start_tp + 1  # frames covered including gaps
+
+        # --- length gates ---
+        if min_track_length > 1 and length < min_track_length:
+            counts["short"] += 1
+            continue
+        if max_track_length > 0 and length > max_track_length:
+            counts["long"] += 1
+            continue
+
+        # --- displacement = net start->end euclidean dist of centroids (voxels) ---
+        if min_displacement > 0.0 or max_displacement > 0.0:
+            c0 = pts[0].centroid
+            c1 = pts[-1].centroid
+            if c0 is not None and c1 is not None:
+                disp = float(np.linalg.norm(np.asarray(c1, float) - np.asarray(c0, float)))
+                if min_displacement > 0.0 and disp < min_displacement:
+                    counts["low_displacement"] += 1
+                    continue
+                if max_displacement > 0.0 and disp > max_displacement:
+                    counts["high_displacement"] += 1
+                    continue
+
+        # --- temporal-window gates (frame indices) ---
+        if must_start_before > 0 and start_tp > must_start_before:
+            counts["late_start"] += 1
+            continue
+        if must_end_after > 0 and end_tp < must_end_after:
+            counts["early_end"] += 1
+            continue
+
+        # --- gap fraction: (span - observed) / span ---
+        if 0.0 <= max_gap_fraction < 1.0 and span > 0:
+            gap_frac = (span - length) / span
+            if gap_frac > max_gap_fraction:
+                counts["gappy"] += 1
+                continue
+
+        # --- incomplete: track must span every frame in the group, gapless ---
+        if remove_incomplete and n_timepoints > 0:
+            if span < n_timepoints or length < n_timepoints:
+                counts["incomplete"] += 1
+                continue
+
+        # --- edge: ANY centroid within edge_margin_vox of an image border ---
+        if remove_edge:
+            on_edge = False
+            for p in pts:
+                c = p.centroid
+                if c is None:
+                    continue
+                z, y, x = c
+                # Only apply the z-edge check for true 3D volumes. For 2D
+                # frames z_max==1, so (z_max-1)-margin == -margin and the
+                # z>= test would be true for every centroid, wrongly flagging
+                # all tracks as on-edge.
+                z_is_edge = z_max > 1 and (z <= edge_margin_vox or z >= (z_max - 1) - edge_margin_vox)
+                if (
+                    z_is_edge
+                    or y <= edge_margin_vox
+                    or y >= (y_max - 1) - edge_margin_vox
+                    or x <= edge_margin_vox
+                    or x >= (x_max - 1) - edge_margin_vox
+                ):
+                    on_edge = True
+                    break
+            if on_edge:
+                counts["edge"] += 1
+                continue
+
+        # --- division artifact: short daughter track (first nucleus has parent_id) ---
+        if remove_division_artifacts:
+            is_daughter = pts[0].parent_id is not None
+            if is_daughter and length < max(2, min_track_length):
+                counts["division_artifact"] += 1
+                continue
+
+        kept[tid] = nuclei
+
+    return kept, counts
+
+
 def clean_mitotic_lineages(
     tracks_dict: dict,
     min_daughter_track_length: int = 2,

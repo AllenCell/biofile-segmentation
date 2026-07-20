@@ -35,7 +35,7 @@ def render_pipeline_page():
     project_root = Path(get_state("project_root", "project"))
 
     # Create tabs
-    tabs = st.tabs(["Data Selection", "Pipeline Steps", "Batch Processing", "Run Pipeline", "Progress"])
+    tabs = st.tabs(["Data Selection", "Pipeline Steps", "Run Pipeline", "Progress"])
 
     # ==================== DATA SELECTION ====================
     with tabs[0]:
@@ -45,16 +45,12 @@ def render_pipeline_page():
     with tabs[1]:
         render_steps_tab(params)
 
-    # ==================== BATCH PROCESSING ====================
-    with tabs[2]:
-        render_batch_tab(params, project_root)
-
     # ==================== RUN PIPELINE ====================
-    with tabs[3]:
+    with tabs[2]:
         render_run_tab(params, project_root)
 
     # ==================== PROGRESS ====================
-    with tabs[4]:
+    with tabs[3]:
         render_progress_tab(params, project_root)
 
 
@@ -234,7 +230,11 @@ def render_csv_path_selection(params: dict, project_root: Path):
 
             def _on_pipeline_scenes_change():
                 _sel = st.session_state.get("pipeline_scenes", [])
-                if _sel != unique_scenes:
+                # "All scenes selected" == "no filter": persist "" so a later
+                # stale-scene mismatch cannot strand the run on zero files.
+                if _sel == unique_scenes:
+                    set_param("pipeline_selected_scenes", "", save=True)
+                else:
                     set_param("pipeline_selected_scenes", ",".join(map(str, _sel)), save=True)
 
             scene_selection = st.multiselect(
@@ -349,7 +349,6 @@ def render_steps_tab(params: dict):
         ("pipeline_run_features", "Feature Extraction", "GPU-accelerated measurements"),
         ("pipeline_run_classify", "Classification", "ML-based cell state classification"),
         ("pipeline_run_track", "Tracking", "Cell linking across timepoints"),
-        ("pipeline_run_visualize", "Visualization", "Generate visualization outputs"),
         ("pipeline_run_plugins", "Plugins", "Run selected plugins (custom analyses)"),
         ("pipeline_run_postprocess", "Postprocessing", "OME-Zarr export, manifests"),
     ]
@@ -357,10 +356,9 @@ def render_steps_tab(params: dict):
     for param_name, step_name, description in steps:
         col1, col2 = st.columns([0.15, 0.85])
 
-        # Default disabled for classify, visualize, plugins; enabled for others
+        # Default disabled for classify, plugins; enabled for others
         default_disabled = param_name in (
             "pipeline_run_classify",
-            "pipeline_run_visualize",
             "pipeline_run_plugins",
         )
 
@@ -382,29 +380,11 @@ def render_steps_tab(params: dict):
                 st.markdown(f"~~{step_name}~~")
                 st.caption(f"_{description}_")
 
-        # Show postprocess sub-options when postprocessing is enabled
+        # Show postprocess pointer when postprocessing is enabled
         if param_name == "pipeline_run_postprocess" and enabled:
-            with st.container():
-                pp_col1, pp_col2, pp_col3 = st.columns(3)
-                with pp_col1:
-                    sm.checkbox(
-                        "Convert to OME-Zarr",
-                        "pipeline_postprocess_convert",
-                        default=True,
-                    )
-                with pp_col2:
-                    sm.checkbox(
-                        "Network Copy",
-                        "pipeline_postprocess_network_copy",
-                        default=False,
-                        help="Copy outputs to network location",
-                    )
-                with pp_col3:
-                    sm.checkbox(
-                        "Generate Manifest",
-                        "pipeline_postprocess_manifest",
-                        default=True,
-                    )
+            st.caption(
+                "OME-Zarr conversion, network copy, and manifest generation are configured on the Postprocessing page."
+            )
 
         st.divider()
 
@@ -438,86 +418,6 @@ def render_steps_tab(params: dict):
             set_param("pipeline_run_track", "false", save=True)
             set_param("pipeline_run_postprocess", "false", save=True)
             st.rerun()
-
-
-def render_batch_tab(params: dict, project_root: Path):
-    """Render batch processing configuration tab."""
-    st.markdown("### Batch Processing Configuration")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-        st.markdown("#### Parallelism")
-
-        sm.selectbox(
-            "Parallel Mode",
-            "batch_parallel_mode",
-            options=["sequential", "per_scene", "per_timepoint"],
-            default="sequential",
-            help="How to parallelize across data",
-        )
-
-        sm.number_input(
-            "Max Workers",
-            "batch_max_workers",
-            default=4,
-            min_value=1,
-            max_value=64,
-        )
-
-        sm.checkbox(
-            "GPU Per Worker",
-            "batch_gpu_per_worker",
-            default=False,
-            help="Assign each worker a different GPU",
-        )
-
-    with col2:
-        st.markdown("#### Error Handling")
-
-        sm.selectbox(
-            "On Error",
-            "batch_on_error",
-            options=["stop", "skip", "retry"],
-            default="skip",
-        )
-        on_error = sm.get("batch_on_error")
-
-        if on_error == "retry":
-            sm.number_input(
-                "Max Retries",
-                "batch_max_retries",
-                default=3,
-                min_value=1,
-                max_value=10,
-            )
-
-        sm.checkbox(
-            "Save Per-Item Logs",
-            "batch_save_logs",
-            default=True,
-        )
-
-    st.divider()
-    st.markdown("#### Output Organization")
-
-    col3, col4 = st.columns(2)
-
-    with col3:
-        sm.selectbox(
-            "Output Structure",
-            "batch_output_structure",
-            options=["flat", "per_file", "per_scene"],
-            default="per_file",
-            help="How to organize output directories",
-        )
-
-    with col4:
-        sm.checkbox(
-            "Consolidate Features to Single File",
-            "batch_consolidate_features",
-            default=True,
-        )
 
 
 def render_run_tab(params: dict, project_root: Path):
@@ -566,24 +466,38 @@ def render_run_tab(params: dict, project_root: Path):
     col1, col2 = st.columns(2)
 
     with col1:
-        dry_run = st.checkbox(
-            "Dry Run (validate only)", value=False, key="pipeline_dry_run", help="Check configuration without running"
+        sm.checkbox(
+            "Dry Run (validate only)",
+            "pipeline_dry_run",
+            default=False,
+            help="Check configuration without running",
         )
+        dry_run = sm.get("pipeline_dry_run", False)
 
-        continue_from = st.selectbox(
+        sm.selectbox(
             "Continue From",
+            "pipeline_continue_from",
             options=["beginning", "last_completed", "preprocessing", "segmentation", "features", "tracking"],
-            index=0,
-            key="pipeline_continue_from",
+            default="beginning",
             help="Resume from a specific stage",
         )
+        continue_from = sm.get("pipeline_continue_from", "beginning")
 
     with col2:
-        force_rerun = st.checkbox(
-            "Force Rerun All", value=False, key="pipeline_force_rerun", help="Ignore existing outputs"
+        sm.checkbox(
+            "Force Rerun All",
+            "pipeline_force_rerun",
+            default=False,
+            help="Ignore existing outputs",
         )
+        force_rerun = sm.get("pipeline_force_rerun", False)
 
-        st.checkbox("Save Checkpoints", value=True, key="pipeline_checkpoints", help="Save state after each stage")
+        sm.checkbox(
+            "Save Checkpoints",
+            "pipeline_checkpoints",
+            default=True,
+            help="Save state after each stage",
+        )
 
     st.divider()
 
@@ -773,6 +687,44 @@ def _compute_enabled_stages(params: dict) -> list[str]:
     return enabled
 
 
+def _detect_scene_column(dataset_paths: pd.DataFrame) -> str | None:
+    """Return the dataset_paths column that holds the scene/position id, if any.
+
+    Mirrors the column detection used in the Data Selection tab, but skips
+    path-like columns (e.g. ``scene_path`` contains "scene" yet holds a file
+    path, not a scene id).
+    """
+    for col in dataset_paths.columns:
+        col_lower = str(col).lower()
+        if "path" in col_lower or "file" in col_lower:
+            continue
+        if "scene" in col_lower or "position" in col_lower or "fov" in col_lower:
+            return col
+    return None
+
+
+def _filter_dataset_paths_by_scene(params: dict, dataset_paths: pd.DataFrame) -> pd.DataFrame:
+    """Restrict the file list to the persisted scene selection.
+
+    Reads the canonical ``pipeline_selected_scenes`` key (comma-separated,
+    persisted by the Data tab multiselect). An empty/absent value means "all
+    scenes" and the frame is returned unchanged. If the file list has no scene
+    column, the filter is a no-op.
+    """
+    raw = str(get_param(params, "pipeline_selected_scenes", "") or "")
+    selected = [s.strip() for s in raw.split(",") if s.strip()]
+    if not selected:
+        return dataset_paths
+
+    scene_col = _detect_scene_column(dataset_paths)
+    if scene_col is None:
+        return dataset_paths
+
+    # Compare as strings so a numeric scene column matches the CSV-persisted tokens.
+    mask = dataset_paths[scene_col].astype(str).isin(set(selected))
+    return dataset_paths[mask]
+
+
 def _build_file_infos(params: dict, dataset_paths: pd.DataFrame | None) -> list[dict]:
     """Build the per-file info list used to drive BFS2CLI._run_batch_pipeline.
 
@@ -794,6 +746,13 @@ def _build_file_infos(params: dict, dataset_paths: pd.DataFrame | None) -> list[
                 "File list is missing a path column. Expected one of: "
                 f"scene_path, path, file_path, input_path. Found: {list(dataset_paths.columns)}"
             )
+
+        # Apply the persisted scene filter so the Run tab only processes the
+        # scenes the user selected on the Data tab. Empty selection = all scenes.
+        # A stale selection that matches nothing yields an empty frame; fall back
+        # to the full dataset_paths so the run does not proceed with zero files.
+        filtered = _filter_dataset_paths_by_scene(params, dataset_paths)
+        dataset_paths = filtered if not filtered.empty else dataset_paths
 
         file_list_csv = str(get_param(params, "file_list_csv", "") or get_param(params, "raw", "") or "")
         base_params = dict(params)

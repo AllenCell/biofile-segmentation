@@ -7,6 +7,7 @@ parallelism controls, and comprehensive measurement options.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -30,6 +31,45 @@ def _detect_all_gpu_ids() -> list[int]:
     except Exception:
         pass
     return [0]
+
+
+def serialize_mask_sets(mask_sets: list[tuple[str, str, str]]) -> str:
+    """Serialize mask sets to the ``feat_mask_sets`` JSON blob.
+
+    Each tuple is ``(dir, pattern, label)``. Returns a JSON array of
+    ``{"dir": ..., "pattern": ..., "label": ...}`` objects (empty string for
+    an empty selection so the CSV stays empty-safe).
+    """
+    if not mask_sets:
+        return ""
+    return json.dumps([{"dir": d, "pattern": p, "label": label} for d, p, label in mask_sets])
+
+
+def deserialize_mask_sets(blob: str) -> list[tuple[str, str, str]]:
+    """Parse the ``feat_mask_sets`` JSON blob back into ``(dir, pattern, label)`` tuples.
+
+    Returns an empty list for an empty/blank/malformed blob so the indexed
+    fallback path can take over.
+    """
+    if not blob or not str(blob).strip():
+        return []
+    try:
+        data = json.loads(blob)
+    except (ValueError, TypeError):
+        return []
+    out: list[tuple[str, str, str]] = []
+    if isinstance(data, list):
+        for entry in data:
+            if isinstance(entry, dict):
+                d = str(entry.get("dir", ""))
+                if not d:
+                    continue
+                raw_pattern = entry.get("pattern")
+                pattern = str(raw_pattern).strip() if raw_pattern not in (None, "") else "*.tif"
+                raw_label = entry.get("label")
+                label = str(raw_label).strip() if raw_label not in (None, "") else "nuclei"
+                out.append((d, pattern, label))
+    return out
 
 
 def _parse_primary_gpu(gpu_device_param: str | int) -> int:
@@ -573,7 +613,7 @@ def render_features_page():
     with col4:
         sm.checkbox(
             "Skip if exists",
-            "feat_skip_existing",
+            "feat_skip_if_exists",
             default=False,
             help="Skip if feature output already exists",
         )
@@ -1036,7 +1076,7 @@ def render_channels_tab(params: dict):
     project_root = Path(get_state("project_root", "project"))
 
     # Check if crop is enabled
-    crop_enabled = get_param(params, "crop_enable", False)
+    crop_enabled = get_param(params, "crop_enabled", False)
     if crop_enabled:
         st.info("3D bounding box crop is enabled - showing cropped outputs")
 
@@ -1249,6 +1289,10 @@ def render_channels_tab(params: dict):
             set_param(f"feat_mask_dir_{idx}", dir_name, save=True)
             # Keep legacy key for backward compat
             set_param(f"feat_mask_pattern_{dir_name}", pattern, save=True)
+        # Serialize the full mask set into the registered JSON blob so the
+        # selection survives Save/reload even when the (unregistered) indexed
+        # feat_mask_dir_{i}/... rows are pruned on a fresh-defaults reload.
+        set_param("feat_mask_sets", serialize_mask_sets(selected_masks_info), save=True)
 
     # Show selected masks info
     if selected_masks_info:
@@ -1430,7 +1474,7 @@ def render_output_tab(params: dict):
             "Output Format",
             "feature_output_format",
             options=["parquet", "csv", "hdf5"],
-            default="csv",
+            default="parquet",
             help="Parquet is fastest, CSV is universal, HDF5 for large datasets",
         )
 
@@ -1446,7 +1490,7 @@ def render_output_tab(params: dict):
         sm.checkbox(
             "Split Output by Timepoint",
             "feat_split_tp",
-            default=True,
+            default=False,
             help="Create separate files for each timepoint",
         )
 
@@ -1788,7 +1832,23 @@ def run_features_action(params: dict):
     # Resolve mask directories — accept pending (non-existent) directories so
     # users can configure the pipeline before upstream stages have run.
     # When a pending hint dir is used but a real output exists, auto-resolve.
-    masks_count = int(get_param(params, "feat_masks_count", "0"))
+    # Rehydrate from the registered JSON blob first: the indexed
+    # feat_mask_dir_{i}/... rows are NOT in the registry, so a fresh-defaults
+    # reload prunes them while feat_mask_sets survives. Reconstruct the indexed
+    # view from the blob so the existing resolution logic below still applies.
+    mask_sets_blob = deserialize_mask_sets(get_param(params, "feat_mask_sets", ""))
+    indexed_dirs_present = any(
+        get_param(params, f"feat_mask_dir_{i}", "")
+        for i in range(max(0, int(get_param(params, "feat_masks_count", 0) or 0)))
+    )
+    if mask_sets_blob and not indexed_dirs_present:
+        params = dict(params)
+        params["feat_masks_count"] = str(len(mask_sets_blob))
+        for idx, (d, pattern, label) in enumerate(mask_sets_blob):
+            params[f"feat_mask_dir_{idx}"] = d
+            params[f"feat_mask_pattern_{idx}"] = pattern
+            params[f"feat_mask_label_{idx}"] = label
+    masks_count = max(0, int(get_param(params, "feat_masks_count", 0) or 0))
     valid_masks = []
     if masks_count > 0:
         for idx in range(masks_count):
@@ -1881,9 +1941,9 @@ def run_features_action(params: dict):
         return
 
     # Check skip existing (account for input source prefix in filename) per source
-    if get_param(params, "feat_skip_existing", False):
+    if get_param(params, "feat_skip_if_exists", False):
         features_dir = project_root / "features"
-        output_format = get_param(params, "feature_output_format", "csv")
+        output_format = get_param(params, "feature_output_format", "parquet")
         import glob as _glob
 
         remaining_jobs: list[tuple[str, Path]] = []
@@ -2116,11 +2176,15 @@ def run_features_action(params: dict):
                 prefetch=get_param(params, "feat_prefetch", 16),
                 memory_limit_gb=get_param(params, "feat_memory_limit", 16),
                 # Output options
-                output_format=get_param(params, "feature_output_format", "csv"),
+                output_format=get_param(params, "feature_output_format", "parquet"),
                 csv_compression=get_param(params, "feat_csv_compression", "none"),
-                split_by_timepoint=get_param(params, "feat_split_tp", True),
+                split_by_timepoint=get_param(params, "feat_split_tp", False),
                 split_by_scene=get_param(params, "feat_split_scene", False),
+                compartment_encoding=get_param(
+                    params, "feat_compartment_encoding", "Column prefix (nuclei_Area, cyto_Area)"
+                ),
                 include_metadata=get_param(params, "feat_include_meta", True),
+                skip_existing=get_param(params, "feat_skip_if_exists", False),
                 # Filename options
                 input_source=src_name,
                 add_timestamp=get_param(params, "feat_output_add_timestamp", False),

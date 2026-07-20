@@ -295,7 +295,6 @@ class SegmentationRequest(BaseRequest):
     edge_crop: int = 50
     multi_roi: bool = False
     max_rois: int = 5
-    roi_timeout: int = 15
     roi_threshold_method: str = "robust"
     roi_padding: str = "5,8,8"
 
@@ -423,7 +422,7 @@ class TrackingRequest(BaseRequest):
     search_radius: float = 50.0
     max_displacement: float = 100.0
     gap_frames: int = 2
-    min_track_length: int = 3
+    min_track_length: int = 1
     max_gap_distance: float = 100.0
     physical_units: bool = False
     search_radius_um: float = 10.0
@@ -477,10 +476,15 @@ class TrackingRequest(BaseRequest):
     max_displacement_filter: float = 0.0  # 0 = unlimited
     must_start_before: int = 0  # 0 = disabled
     must_end_after: int = 0  # 0 = disabled
-    max_gap_fraction: float = 0.2
-    remove_edge: bool = True
+    max_gap_fraction: float = 1.0  # >= 1.0 = disabled (no-op)
+    remove_edge: bool = False
     remove_incomplete: bool = False
-    remove_division_artifacts: bool = True
+    remove_division_artifacts: bool = False
+
+    # Post-processing (global linking + outlier-step splitting)
+    global_window: int = 6
+    split_on_outlier_step: bool = True
+    outlier_k_sigma: float = 3.0
 
     # Processing options
     use_gpu: bool = True
@@ -511,6 +515,9 @@ class TrackingRequest(BaseRequest):
     # Debug mask export
     save_merged_masks: bool = False  # Write isolated merged-object masks to subfolder
     save_mitosis_masks: bool = False  # Write isolated mitosis-detection masks to subfolder
+
+    # Debug logging (UI Debug toggle). Forwarded to the orchestrator's debug_mode read.
+    debug: bool = False
 
     # Phenotype-based track splitting (uses classification predictions)
     phenotype_split: bool = False
@@ -670,6 +677,7 @@ class FeatureRequest(BaseRequest):
     csv_compression: Literal["none", "gzip", "bz2"] = "none"
     split_by_timepoint: bool = False
     split_by_scene: bool = False
+    compartment_encoding: str = "Column prefix (nuclei_Area, cyto_Area)"
     include_metadata: bool = True
     include_tracking: bool = True
     tracks_path: Path | None = None

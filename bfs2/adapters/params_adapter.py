@@ -37,9 +37,7 @@ def _resolve_segmentation_anisotropy(params: dict[str, str]) -> float:
         try:
             value = float(explicit)
         except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"cellpose_anisotropy={explicit!r} is not a valid float."
-            ) from exc
+            raise ValueError(f"cellpose_anisotropy={explicit!r} is not a valid float.") from exc
         if value > 0.0:
             return value
 
@@ -91,6 +89,32 @@ def _parse_int_list(value: Any) -> list[int]:
         seen.add(val)
         out.append(val)
     return out
+
+
+def _resolve_search_radius_param(value: Any) -> float | str:
+    """Resolve ``track_search_radius`` preserving the canonical ``"auto"`` sentinel.
+
+    M-TRK2: ``track_search_radius`` accepts either the lowercase string sentinel
+    ``"auto"`` (the orchestrator estimates the radius from the masks) or a numeric
+    pixel value. A plain ``_get_param(..., 50.0)`` read silently coerced ``"auto"``
+    (and any blank legacy value) to the ``50.0`` default because ``float("auto")``
+    raised. Pass the sentinel through unchanged so the orchestrator's
+    ``_resolve_search_radius`` can auto-compute; coerce everything else to ``float``.
+    """
+    if value is None:
+        return "auto"
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped == "" or stripped.lower() == "auto":
+            return "auto"
+        try:
+            return float(stripped)
+        except ValueError:
+            return "auto"
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return "auto"
 
 
 def params_to_preprocess_request(
@@ -260,10 +284,11 @@ def params_to_tracking_request(
         masks_dir=masks_dir,
         output_dir=output_dir,
         channel=channel or None,
-        # Linking parameters
-        search_radius=_get_param(params, "track_search_radius", 50.0),
+        # Linking parameters. M-TRK2: preserve the "auto" sentinel (string) vs a
+        # numeric pixel value; a float-defaulted read would coerce "auto" to 50.0.
+        search_radius=_resolve_search_radius_param(_get_param(params, "track_search_radius", "auto")),
         gap_frames=_get_param(params, "track_gap_frames", 2),
-        min_track_length=_get_param(params, "track_min_length", 3),
+        min_track_length=_get_param(params, "track_min_length", 1),
         # Cost weights
         distance_weight=_get_param(params, "track_distance_weight", 1.0),
         size_weight=_get_param(params, "track_size_weight", 0.5),
@@ -275,12 +300,33 @@ def params_to_tracking_request(
         # Merge handling
         allow_merge=_get_param(params, "track_allow_merge", False),
         merge_penalty=_get_param(params, "track_merge_penalty", 20.0),
+        # Post-filtering (Post-Filtering tab). cli.py forwards these 10 keys into
+        # the TrackingRequest already; the adapter path (params_to_pipeline_request)
+        # previously dropped every filter except min_track_length, so a pipeline
+        # built via the adapter silently ignored the user's filter settings.
+        max_track_length=_get_param(params, "track_max_length", 0),
+        min_displacement=_get_param(params, "track_min_displacement", 0.0),
+        max_displacement_filter=_get_param(params, "track_max_displacement", 0.0),
+        must_start_before=_get_param(params, "track_start_before", 0),
+        must_end_after=_get_param(params, "track_end_after", 0),
+        max_gap_fraction=_get_param(params, "track_max_gap_frac", 1.0),
+        remove_edge=_get_param(params, "track_remove_edge", False),
+        remove_incomplete=_get_param(params, "track_remove_incomplete", False),
+        remove_division_artifacts=_get_param(params, "track_remove_div_artifacts", False),
+        # Post-processing (global linking + outlier-step splitting). Registry
+        # defaults: 6 / True / 3.0 — kept in sync with the orchestrator reads.
+        global_window=int(_get_param(params, "track_global_window", 6)),
+        split_on_outlier_step=bool(_get_param(params, "track_split_on_outlier_step", True)),
+        outlier_k_sigma=float(_get_param(params, "track_outlier_k_sigma", 3.0)),
         # GPU
         use_gpu=_get_param(params, "track_use_gpu", True),
         gpu_device=track_gpu_device,
         gpu_devices=track_gpu_devices,
         gpu_slots_per_device=int(_get_param(params, "track_gpu_slots_per_device", 1)),
         gpu_auto_tune=_get_param(params, "track_gpu_auto_tune", True),
+        # Debug logging (M-TRK3): UI persists `track_debug`; forwarded to the
+        # orchestrator's debug_mode read via api.run_tracking base_params.
+        debug=bool(_get_param(params, "track_debug", False)),
     )
 
 

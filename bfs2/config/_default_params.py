@@ -84,10 +84,22 @@ DEFAULT_PARAMS = [
     {"Parameter": "channel_count", "Value": "0", "Stage": "io", "Description": "Number of channels in raw data"},
     {"Parameter": "br_path", "Value": "", "Stage": "io", "Description": "Path to black reference file"},
     {
+        "Parameter": "channel_name_map",
+        "Value": "",
+        "Stage": "io",
+        "Description": "JSON blob mapping channel index -> name (used for BR channel matching)",
+    },
+    {
         "Parameter": "file_list_csv",
         "Value": "",
         "Stage": "io",
         "Description": "Path to file list CSV for multi-file mode",
+    },
+    {
+        "Parameter": "csv_filepath",
+        "Value": "",
+        "Stage": "io",
+        "Description": "Path to the input CSV-of-paths selected on the Pipeline tab (mirrors file_list_csv)",
     },
     # Crop - Settings
     {
@@ -217,12 +229,6 @@ DEFAULT_PARAMS = [
         "Description": "Fixed pixel offset value",
     },
     {
-        "Parameter": "blackref_auto_detect",
-        "Value": "True",
-        "Stage": "preprocessing",
-        "Description": "Auto-detect BR files",
-    },
-    {
         "Parameter": "blackref_nd2_pattern",
         "Value": "*_BR*",
         "Stage": "preprocessing",
@@ -267,12 +273,6 @@ DEFAULT_PARAMS = [
         "Value": "10.0",
         "Stage": "preprocessing",
         "Description": "Maximum allowed gain factor",
-    },
-    {
-        "Parameter": "zatt_boost_only",
-        "Value": "True",
-        "Stage": "preprocessing",
-        "Description": "Only boost (never attenuate)",
     },
     {"Parameter": "zatt_save_plots", "Value": "True", "Stage": "preprocessing", "Description": "Save diagnostic plots"},
     {"Parameter": "zatt_save_fits", "Value": "True", "Stage": "preprocessing", "Description": "Save fit data"},
@@ -378,44 +378,12 @@ DEFAULT_PARAMS = [
         "Stage": "preprocessing",
         "Description": "Save Z fit data separately",
     },
-    {
-        "Parameter": "zatt_nz_samples",
-        "Value": "5",
-        "Stage": "preprocessing",
-        "Description": "Number of Z samples for prepass",
-    },
-    {
-        "Parameter": "zatt_full_xy_stride",
-        "Value": "2",
-        "Stage": "preprocessing",
-        "Description": "XY stride for full pass stats",
-    },
-    {
-        "Parameter": "zatt_z_apply_chunk",
-        "Value": "16",
-        "Stage": "preprocessing",
-        "Description": "Z chunk size for apply step",
-    },
-    {
-        "Parameter": "zatt_safety_headroom",
-        "Value": "0.98",
-        "Stage": "preprocessing",
-        "Description": "Anti-clip safety headroom",
-    },
-    {"Parameter": "zatt_snr_lo_q", "Value": "16.0", "Stage": "preprocessing", "Description": "SNR low quantile"},
-    {"Parameter": "zatt_snr_hi_q", "Value": "84.0", "Stage": "preprocessing", "Description": "SNR high quantile"},
     {"Parameter": "zatt_stream_write", "Value": "True", "Stage": "preprocessing", "Description": "Stream write output"},
     {
-        "Parameter": "zatt_read_memmap",
-        "Value": "True",
+        "Parameter": "zatt_input_source",
+        "Value": "auto",
         "Stage": "preprocessing",
-        "Description": "Use memory mapping for reads",
-    },
-    {
-        "Parameter": "zatt_tiff_compress",
-        "Value": "True",
-        "Stage": "preprocessing",
-        "Description": "Compress output TIFFs",
+        "Description": "Z-attenuation input source override: auto, raw, blackref_corrected, denoised, custom",
     },
     # Label-Free Prediction
     {
@@ -565,12 +533,60 @@ DEFAULT_PARAMS = [
         "Stage": "denoise",
         "Description": "Custom input path (used when input_source=custom)",
     },
-    {"Parameter": "denoise_black_offset", "Value": "0", "Stage": "denoise", "Description": "Black offset value"},
+    {"Parameter": "denoise_black_offset", "Value": "100", "Stage": "denoise", "Description": "Black offset value"},
     {
-        "Parameter": "denoise_save_raw",
+        "Parameter": "denoise_compression",
+        "Value": "zstd",
+        "Stage": "denoise",
+        "Description": "TIFF compression codec for denoised output: zstd, zlib, none",
+    },
+    {
+        "Parameter": "denoise_save_queue_depth",
+        "Value": "0",
+        "Stage": "denoise",
+        "Description": "Save queue depth (0 = auto: file_workers * 2)",
+    },
+    {
+        "Parameter": "denoise_max_inflight",
+        "Value": "0",
+        "Stage": "denoise",
+        "Description": "Max in-flight GPU tasks (0 = auto: gpu_slots + 2)",
+    },
+    {
+        "Parameter": "denoise_force_device_sharding",
+        "Value": "true",
+        "Stage": "denoise",
+        "Description": "Use single subprocess with fair slot queue across GPUs",
+    },
+    {
+        "Parameter": "denoise_cudnn_benchmark",
+        "Value": "true",
+        "Stage": "denoise",
+        "Description": "Enable cuDNN benchmark autotune (one-time cost, faster subsequent inference)",
+    },
+    {
+        "Parameter": "denoise_use_bfloat16",
         "Value": "False",
         "Stage": "denoise",
-        "Description": "Save raw alongside denoised",
+        "Description": "Use bfloat16 precision for denoise inference",
+    },
+    {
+        "Parameter": "denoise_compile_model",
+        "Value": "False",
+        "Stage": "denoise",
+        "Description": "Use torch.compile for the denoise net",
+    },
+    {
+        "Parameter": "denoise_use_tensorrt",
+        "Value": "False",
+        "Stage": "denoise",
+        "Description": "Use ONNX->TensorRT engine for denoise net (cached .plan)",
+    },
+    {
+        "Parameter": "denoise_trt_cache_dir",
+        "Value": "",
+        "Stage": "denoise",
+        "Description": "Override TensorRT .plan cache location (default: <preprocessed>/trt_cache)",
     },
     {
         "Parameter": "cp3_python",
@@ -1359,18 +1375,11 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "seg_roi_min_size", "Value": "1000", "Stage": "segment", "Description": "Minimum ROI size (voxels)"},
     {
-        "Parameter": "seg_roi_timeout",
-        "Value": "300",
-        "Stage": "segment",
-        "Description": "ROI detection timeout (seconds)",
-    },
-    {
         "Parameter": "seg_roi_top_z_include_margin",
         "Value": "5",
         "Stage": "segment",
         "Description": "Include margin at top Z",
     },
-    {"Parameter": "seg_skip_roi_if_slow", "Value": "True", "Stage": "segment", "Description": "Skip ROI if too slow"},
     {"Parameter": "seg_gpu_roi", "Value": "True", "Stage": "segment", "Description": "Use GPU for ROI detection"},
     {
         "Parameter": "seg_save_roi_visualization",
@@ -1414,18 +1423,6 @@ DEFAULT_PARAMS = [
         "Value": "3",
         "Stage": "segment",
         "Description": "Morphological opening radius",
-    },
-    {
-        "Parameter": "seg_roi_temporal_smoothing",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Smooth ROI across time",
-    },
-    {
-        "Parameter": "seg_roi_smoothing_window",
-        "Value": "3",
-        "Stage": "segment",
-        "Description": "Temporal smoothing window size",
     },
     # Segmentation - 2D Stitched Method (legacy compatibility)
     {
@@ -1515,6 +1512,104 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "3D flows noise floor value",
     },
+    # Segmentation - Cell/Cyto 2D Stitched preprocessing (H4: cyto follows seg_cell_method)
+    {
+        "Parameter": "seg_cell_stitch_percentile_low",
+        "Value": "1.0",
+        "Stage": "segment",
+        "Description": "Cell stitched method percentile low",
+    },
+    {
+        "Parameter": "seg_cell_stitch_percentile_high",
+        "Value": "90.0",
+        "Stage": "segment",
+        "Description": "Cell stitched method percentile high",
+    },
+    {
+        "Parameter": "seg_cell_stitch_norm3d",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Cell stitched method normalize 3D",
+    },
+    {
+        "Parameter": "seg_cell_stitch_invert",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Cell stitched method invert intensity",
+    },
+    {
+        "Parameter": "seg_cell_stitch_stretch_method",
+        "Value": "Percentile Stretch",
+        "Stage": "segment",
+        "Description": "Cell stitched method stretch type",
+    },
+    {
+        "Parameter": "seg_cell_stitch_enable_percentile_stretch",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Cell stitched method enable stretch",
+    },
+    {
+        "Parameter": "seg_cell_stitch_noise_floor_enable",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Cell stitched method noise floor",
+    },
+    {
+        "Parameter": "seg_cell_stitch_noise_floor_value",
+        "Value": "0.0",
+        "Stage": "segment",
+        "Description": "Cell stitched method noise floor value",
+    },
+    # Segmentation - Cell/Cyto 3D Flows preprocessing (H4: cyto follows seg_cell_method)
+    {
+        "Parameter": "seg_cell_flow_percentile_low",
+        "Value": "1.0",
+        "Stage": "segment",
+        "Description": "Cell 3D flows percentile low",
+    },
+    {
+        "Parameter": "seg_cell_flow_percentile_high",
+        "Value": "90.0",
+        "Stage": "segment",
+        "Description": "Cell 3D flows percentile high",
+    },
+    {
+        "Parameter": "seg_cell_flow_norm3d",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Cell 3D flows normalize 3D",
+    },
+    {
+        "Parameter": "seg_cell_flow_invert",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Cell 3D flows invert intensity",
+    },
+    {
+        "Parameter": "seg_cell_flow_stretch_method",
+        "Value": "Percentile Stretch",
+        "Stage": "segment",
+        "Description": "Cell 3D flows stretch type",
+    },
+    {
+        "Parameter": "seg_cell_flow_enable_percentile_stretch",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Cell 3D flows enable stretch",
+    },
+    {
+        "Parameter": "seg_cell_flow_noise_floor_enable",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Cell 3D flows noise floor",
+    },
+    {
+        "Parameter": "seg_cell_flow_noise_floor_value",
+        "Value": "0.0",
+        "Stage": "segment",
+        "Description": "Cell 3D flows noise floor value",
+    },
     {"Parameter": "seg_flow3d_smooth", "Value": "2.0", "Stage": "segment", "Description": "3D flow smoothing factor"},
     # Segmentation - Merge Detection
     {
@@ -1522,30 +1617,6 @@ DEFAULT_PARAMS = [
         "Value": "False",
         "Stage": "segment",
         "Description": "Enable merged cell detection",
-    },
-    {
-        "Parameter": "seg_merged_threshold",
-        "Value": "2.0",
-        "Stage": "segment",
-        "Description": "Merged detection volume threshold",
-    },
-    {
-        "Parameter": "seg_merged_min_volume",
-        "Value": "5000",
-        "Stage": "segment",
-        "Description": "Minimum volume for merge check",
-    },
-    {
-        "Parameter": "seg_merged_max_volume",
-        "Value": "100000",
-        "Stage": "segment",
-        "Description": "Maximum volume for merge check",
-    },
-    {
-        "Parameter": "seg_merged_reseg_method",
-        "Value": "watershed",
-        "Stage": "segment",
-        "Description": "Re-segmentation method: watershed, cellpose",
     },
     {
         "Parameter": "seg_merged_volume_threshold",
@@ -1707,8 +1778,6 @@ DEFAULT_PARAMS = [
     },
     # Segmentation - I/O and Performance
     {"Parameter": "seg_workers", "Value": "4", "Stage": "segment", "Description": "Parallel workers for segmentation"},
-    {"Parameter": "seg_io_max_workers", "Value": "4", "Stage": "segment", "Description": "I/O worker threads"},
-    {"Parameter": "seg_write_async", "Value": "True", "Stage": "segment", "Description": "Async mask writing"},
     {
         "Parameter": "seg_save_individual_slices",
         "Value": "False",
@@ -1721,12 +1790,6 @@ DEFAULT_PARAMS = [
         "Value": "True",
         "Stage": "segment",
         "Description": "Use GPU for mask filtering",
-    },
-    {
-        "Parameter": "seg_resize_method",
-        "Value": "nearest",
-        "Stage": "segment",
-        "Description": "Mask resize method: nearest, linear",
     },
     {"Parameter": "seg_skip_if_exists", "Value": "False", "Stage": "segment", "Description": "Skip if output exists"},
     {"Parameter": "seg_verbose_logging", "Value": "False", "Stage": "segment", "Description": "Verbose logging"},
@@ -1742,6 +1805,30 @@ DEFAULT_PARAMS = [
         "Value": "False",
         "Stage": "segment",
         "Description": "Save segmentation masks at preprocessed crop resolution",
+    },
+    {
+        "Parameter": "seg_load_from_seg_crops",
+        "Value": "false",
+        "Stage": "segment",
+        "Description": "Load segmentation input from previously saved preprocessed crops",
+    },
+    {
+        "Parameter": "seg_fix_fragments_before",
+        "Value": "false",
+        "Stage": "segment",
+        "Description": "Fix fragmented masks before merge detection",
+    },
+    {
+        "Parameter": "seg_fix_fragments_after",
+        "Value": "false",
+        "Stage": "segment",
+        "Description": "Fix fragmented masks after merge detection",
+    },
+    {
+        "Parameter": "seg_fragment_max_pct",
+        "Value": "10",
+        "Stage": "segment",
+        "Description": "Maximum fragment size (percent of parent) to merge",
     },
     {"Parameter": "seg_output_folder", "Value": "", "Stage": "segment", "Description": "Custom output folder"},
     # Features - GPU Basic
@@ -2041,6 +2128,30 @@ DEFAULT_PARAMS = [
         "Stage": "features",
         "Description": "Add timestamp to output filename",
     },
+    {
+        "Parameter": "feat_csv_compression",
+        "Value": "none",
+        "Stage": "features",
+        "Description": "CSV output compression: none, gzip, bz2",
+    },
+    {
+        "Parameter": "feat_skip_if_exists",
+        "Value": "false",
+        "Stage": "features",
+        "Description": "Skip feature extraction if output already exists",
+    },
+    {
+        "Parameter": "feat_masks_count",
+        "Value": "0",
+        "Stage": "features",
+        "Description": "Number of configured mask sets (see feat_mask_sets)",
+    },
+    {
+        "Parameter": "feat_mask_sets",
+        "Value": "",
+        "Stage": "features",
+        "Description": 'JSON blob of mask sets: [{"dir":..., "pattern":..., "label":...}, ...]',
+    },
     {"Parameter": "feat_split_tp", "Value": "False", "Stage": "features", "Description": "Split output by timepoint"},
     {"Parameter": "feat_split_scene", "Value": "False", "Stage": "features", "Description": "Split output by scene"},
     {"Parameter": "feat_include_meta", "Value": "True", "Stage": "features", "Description": "Include metadata columns"},
@@ -2211,7 +2322,12 @@ DEFAULT_PARAMS = [
         "Description": "Enable tracking of dividing cells",
     },
     # Tracking - Track Filtering
-    {"Parameter": "track_min_length", "Value": "3", "Stage": "track", "Description": "Minimum track length (frames)"},
+    {
+        "Parameter": "track_min_length",
+        "Value": "1",
+        "Stage": "track",
+        "Description": "Minimum track length (frames); 1=disabled",
+    },
     {
         "Parameter": "track_max_length",
         "Value": "0",
@@ -2244,13 +2360,13 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "track_max_gap_frac",
-        "Value": "0.2",
+        "Value": "1.0",
         "Stage": "track",
         "Description": "Max fraction of track that can be gaps",
     },
     {
         "Parameter": "track_remove_edge",
-        "Value": "True",
+        "Value": "False",
         "Stage": "track",
         "Description": "Remove tracks touching image edges",
     },
@@ -2262,7 +2378,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "track_remove_div_artifacts",
-        "Value": "True",
+        "Value": "False",
         "Stage": "track",
         "Description": "Remove short daughter tracks",
     },
@@ -2310,17 +2426,23 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "track_save_data", "Value": "True", "Stage": "track", "Description": "Save tracking data files"},
     {"Parameter": "track_save_csv", "Value": "True", "Stage": "track", "Description": "Save tracking CSV output"},
+    {
+        "Parameter": "track_save_merged_masks",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection)",
+    },
+    {
+        "Parameter": "track_save_mitosis_masks",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection)",
+    },
     {"Parameter": "track_verbose_logging", "Value": "False", "Stage": "track", "Description": "Verbose logging"},
     {"Parameter": "track_debug_mode", "Value": "False", "Stage": "track", "Description": "Debug mode"},
     {"Parameter": "track_async_io", "Value": "True", "Stage": "track", "Description": "Async I/O operations"},
     {"Parameter": "track_io_workers", "Value": "4", "Stage": "track", "Description": "I/O worker threads"},
     # Classification - Core Settings
-    {
-        "Parameter": "classify_type",
-        "Value": "random_forest",
-        "Stage": "classification",
-        "Description": "Classifier type",
-    },
     {
         "Parameter": "classify_n_estimators",
         "Value": "100",
@@ -2386,6 +2508,102 @@ DEFAULT_PARAMS = [
         "Value": "False",
         "Stage": "visualization",
         "Description": "Show label outlines only",
+    },
+    {
+        "Parameter": "viz_image_sources",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Comma-separated napari image source picks",
+    },
+    {
+        "Parameter": "viz_mask_sources",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Comma-separated napari mask source picks",
+    },
+    {
+        "Parameter": "viz_data_source",
+        "Value": "Local TIFs",
+        "Stage": "visualization",
+        "Description": "Napari data source: Local TIFs, OME-Zarr (Postprocessed), Network OME-Zarr Path",
+    },
+    {
+        "Parameter": "viz_network_zarr_root",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Network ZarrOut root path for Network OME-Zarr data source",
+    },
+    {
+        "Parameter": "viz_network_image_sources",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Comma-separated network napari image source picks",
+    },
+    {
+        "Parameter": "viz_network_mask_sources",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Comma-separated network napari mask source picks",
+    },
+    {
+        "Parameter": "viz_enable_annotations",
+        "Value": "False",
+        "Stage": "visualization",
+        "Description": "Enable annotation mode in the napari launch",
+    },
+    {
+        "Parameter": "viz_template_source",
+        "Value": "Mitotic Stages (Default)",
+        "Stage": "visualization",
+        "Description": "Annotation template source for napari",
+    },
+    {
+        "Parameter": "viz_template_name",
+        "Value": "custom_annotation_template",
+        "Stage": "visualization",
+        "Description": "Custom annotation template name",
+    },
+    {
+        "Parameter": "viz_template_format",
+        "Value": "JSON",
+        "Stage": "visualization",
+        "Description": "Annotation template save format: JSON, CSV",
+    },
+    {
+        "Parameter": "viz_annotation_save_name",
+        "Value": "annotations",
+        "Stage": "visualization",
+        "Description": "Annotation output file name",
+    },
+    {
+        "Parameter": "viz_ann_add_timestamp",
+        "Value": "True",
+        "Stage": "visualization",
+        "Description": "Add timestamp to annotation output file",
+    },
+    {
+        "Parameter": "viz_custom_classes",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Comma-separated custom annotation class labels",
+    },
+    {
+        "Parameter": "viz_export_name",
+        "Value": "training_annotations",
+        "Stage": "visualization",
+        "Description": "Annotation training-export file name",
+    },
+    {
+        "Parameter": "viz_export_format",
+        "Value": "CSV",
+        "Stage": "visualization",
+        "Description": "Annotation training-export format: CSV, JSON",
+    },
+    {
+        "Parameter": "viz_export_add_timestamp",
+        "Value": "True",
+        "Stage": "visualization",
+        "Description": "Add timestamp to annotation training-export file",
     },
     # Visualization - Quick Preview
     {"Parameter": "preview_source", "Value": "", "Stage": "visualization", "Description": "Preview data source"},
@@ -2459,18 +2677,6 @@ DEFAULT_PARAMS = [
         "Description": "Annotation template source",
     },
     {
-        "Parameter": "cls_annotation_image_source",
-        "Value": "",
-        "Stage": "classification",
-        "Description": "Annotation image source",
-    },
-    {
-        "Parameter": "cls_annotation_mask_source",
-        "Value": "",
-        "Stage": "classification",
-        "Description": "Annotation mask source",
-    },
-    {
         "Parameter": "cls_annotation_save_name",
         "Value": "annotations",
         "Stage": "classification",
@@ -2481,6 +2687,24 @@ DEFAULT_PARAMS = [
         "Value": "True",
         "Stage": "classification",
         "Description": "Add timestamp to annotation file",
+    },
+    {
+        "Parameter": "cls_use_balanced_weights",
+        "Value": "False",
+        "Stage": "classification",
+        "Description": "Use class-balanced sample weights during training",
+    },
+    {
+        "Parameter": "cls_ann_file_mode",
+        "Value": "New annotation file",
+        "Stage": "classification",
+        "Description": "Annotation file mode: New annotation file or Existing annotation file",
+    },
+    {
+        "Parameter": "cls_ann_existing_file",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Path to existing annotation file (used when cls_ann_file_mode selects existing)",
     },
     # Plugins - selection (per-plugin widget values are stored as plugin_<id>_<key>)
     {
@@ -2576,6 +2800,12 @@ DEFAULT_PARAMS = [
         "Stage": "pipeline",
         "Description": "Run postprocessing",
     },
+    {
+        "Parameter": "pipeline_run_visualize",
+        "Value": "False",
+        "Stage": "pipeline",
+        "Description": "Run visualization stage",
+    },
     # Pipeline - Execution Control
     {
         "Parameter": "pipeline_dry_run",
@@ -2600,6 +2830,18 @@ DEFAULT_PARAMS = [
         "Value": "True",
         "Stage": "pipeline",
         "Description": "Save state after each stage",
+    },
+    {
+        "Parameter": "pipeline_selected_scenes",
+        "Value": "",
+        "Stage": "pipeline",
+        "Description": "Comma-separated scenes to process (empty = all)",
+    },
+    {
+        "Parameter": "pipeline_scenes",
+        "Value": "",
+        "Stage": "pipeline",
+        "Description": "Comma-separated scene multiselect state (mirrors pipeline_selected_scenes)",
     },
     # State persistence
     {
@@ -2792,12 +3034,36 @@ DEFAULT_PARAMS = [
         "Stage": "postprocess",
         "Description": "Include tracking artifacts",
     },
+    {
+        "Parameter": "post_manifest_grouping",
+        "Value": "per_scene",
+        "Stage": "postprocess",
+        "Description": "Manifest grouping mode: per_scene, single, per_position",
+    },
+    {
+        "Parameter": "post_include_performance_report_artifacts",
+        "Value": "false",
+        "Stage": "postprocess",
+        "Description": "Include performance report artifacts in packaging",
+    },
+    {
+        "Parameter": "post_include_config_artifacts",
+        "Value": "true",
+        "Stage": "postprocess",
+        "Description": "Include config artifacts in packaging",
+    },
     # Classification - extended params
     {
         "Parameter": "cls_model_file",
         "Value": "",
         "Stage": "classification",
         "Description": "Path to trained model file",
+    },
+    {
+        "Parameter": "classification_model_dir",
+        "Value": "models/classification",
+        "Stage": "classification",
+        "Description": "Directory of bundled classifiers resolved by name (project-local models take priority)",
     },
     {
         "Parameter": "cls_features_file",

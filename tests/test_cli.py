@@ -874,7 +874,7 @@ class TestCLIBatchLayout:
 
         params = {
             "feat_input_source": "preprocessed/LabelFree_Crop",
-            "feat_skip_existing": "true",
+            "feat_skip_if_exists": "true",
             "feature_output_format": "parquet",
         }
 

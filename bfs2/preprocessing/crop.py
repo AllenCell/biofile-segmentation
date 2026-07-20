@@ -252,13 +252,15 @@ def calculate_test_crop_coords(
     # threshold (added below), padding, min_size, method, roi_min_component_size,
     # min_component_pct. z_extra_volumes and br_subtracted are passed explicitly.
 
-    # Map threshold mode to roi method
-    threshold_mode = roi_params.get("crop_threshold_mode", "Auto (robust)")
-    if threshold_mode == "Percentile":
+    # Map threshold mode to roi method. The CSV stores canonical lowercase
+    # tokens (percentile, otsu, manual, auto); match case-insensitively and
+    # default to the registry-consistent "percentile" when empty/missing.
+    threshold_mode = str(roi_params.get("crop_threshold_mode") or "percentile").strip().lower()
+    if threshold_mode == "percentile":
         roi_method = "percentile"
-    elif threshold_mode == "Otsu":
+    elif threshold_mode == "otsu":
         roi_method = "otsu"
-    elif threshold_mode == "Manual Intensity":
+    elif threshold_mode == "manual":
         roi_method = "manual"
     else:
         roi_method = roi_params.get("roi_method", "robust")

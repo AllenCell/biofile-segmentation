@@ -373,7 +373,6 @@ class SegmentationParameters:
     # ===== ROI Detection (crop around tissue) =====
     seg_roi_enable: bool = True
     seg_gpu_roi: bool = True
-    seg_roi_timeout: int = 120  # Timeout in seconds
     seg_roi_padding: tuple[int, int, int] = (1, 1, 1)  # Z, Y, X padding
     seg_roi_min_size: int = 100  # Min voxels for ROI
     seg_roi_threshold_method: str = "otsu"  # 'otsu', 'triangle', 'manual'
@@ -381,8 +380,6 @@ class SegmentationParameters:
     seg_roi_top_include: int = 0  # Include top N slices unconditionally
     seg_roi_temporal: bool = False  # Use temporal ROI (multi-timepoint)
     seg_roi_window: int = 5  # Temporal window size
-    seg_resize_method: str = "bicubic"  # Resize method for downsampling
-    seg_skip_roi_if_slow: bool = True  # Skip ROI if detection is slow
 
     # ===== ROI Modal Stretch (removes camera offset for better thresholding) =====
     seg_roi_modal_stretch: bool = True  # Enable modal contrast stretch
@@ -660,7 +657,6 @@ class ClassificationParameters:
     """Classification parameters for cell state / mitotic stage prediction."""
 
     # Core classifier settings
-    classify_type: str = "random_forest"
     classify_n_estimators: int = 100
     cls_model_type: str = "random_forest"
     cls_cv_folds: int = 5
@@ -674,8 +670,6 @@ class ClassificationParameters:
 
     # Annotation settings
     cls_template_source: str = "Mitotic Stages (Default)"
-    cls_annotation_image_source: str = ""
-    cls_annotation_mask_source: str = ""
     cls_annotation_save_name: str = "annotations"
     cls_ann_add_timestamp: bool = True
     cls_ann_file_mode: str = "New annotation file"
