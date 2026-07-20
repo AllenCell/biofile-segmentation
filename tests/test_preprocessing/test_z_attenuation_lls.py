@@ -13,6 +13,7 @@ Covers the LLS fix surface added to bfs2/preprocessing/z_attenuation.py:
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import numpy as np
@@ -596,6 +597,284 @@ def test_run_z_normalization_end_to_end_epifluorescence(tmp_path: Path):
     assert "fallback_reason" in head
     assert "t_peak" in head
     assert "time_model_requested" in head
+
+
+@pytest.mark.unit
+def test_run_z_normalization_cnr_pre_post_diverge(tmp_path: Path):
+    """CNR QC must show the correction: pre decays with depth, post is lifted flat.
+
+    A per-slice multiplicative gain is CNR-invariant if the noise denominator
+    scales with it, so the old snr_pre/snr_post (both stat_model/noise) overlap
+    exactly. Against a fixed background-noise floor the post curve instead shows
+    the depth-dependent detectability the correction buys.
+    """
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    Z, H, W = 40, 16, 16
+    rng = np.random.default_rng(3)
+    vol = rng.normal(20.0, 1.0, size=(Z, H, W)).astype(np.float32)
+    for z in range(Z):
+        vol[z, 3 : H - 3, 3 : W - 3] += 200.0 * float(np.exp(-0.06 * z))
+    tifffile.imwrite(str(in_dir / "vol_C1_T0.tif"), np.clip(vol, 0, 65535).astype(np.uint16))
+
+    out_dir = tmp_path / "out_cnr"
+    _run_z_normalization(
+        params_dict={"channel_count": "1", "ch0_name": "C1"},
+        input_dir=str(in_dir),
+        output_dir=str(out_dir),
+        pattern="*_T*.tif",
+        use_gpu=False,
+        apply_gain=True,
+        write_images=False,
+        z_model="exp",
+        time_model="auto",
+        time_window=3,
+        max_gain=50.0,
+        boost_only_z=True,
+        boost_only_t="auto",
+        target_percentile=99.0,
+        time_fit_auto="max",
+        nuclei_zrange_auto=True,
+        nuclei_hi_frac=0.5,
+        workers=1,
+        save_plots=False,
+        save_fits=False,
+        save_z_fits=False,
+        csv_name=str(out_dir / "z_time_gains.csv"),
+        async_write=False,
+        prepass_fast=False,
+        dataset_modality="epifluorescence",
+    )
+
+    with open(out_dir / "z_time_gains.csv", newline="") as fh:
+        rows = sorted(
+            (r for r in csv.DictReader(fh) if r["channel"] == "C1"),
+            key=lambda r: int(r["z_index"]),
+        )
+    pre = np.array([float(r["cnr_pre"]) for r in rows], dtype=np.float64)
+    post = np.array([float(r["cnr_post"]) for r in rows], dtype=np.float64)
+    assert pre.size == Z
+
+    # The two curves must not be identical (the old gain-invariant overlap bug).
+    assert not np.allclose(pre, post)
+    # Pre-correction detectability decays substantially with depth.
+    assert pre[0] > 2.0 * pre[-1]
+    # Post-correction is lifted to a near-flat plateau (much flatter than pre)
+    # and deep slices are boosted up toward the top.
+    assert (post.max() - post.min()) < 0.25 * (pre.max() - pre.min())
+    assert post[-1] > 3.0 * pre[-1]
+
+
+@pytest.mark.unit
+def test_run_z_normalization_regenerate_plots_only_rebuilds_pdf(tmp_path: Path):
+    """regenerate_plots_only must rebuild the QC PDF from the pickle without KeyError.
+
+    Regression: the regenerate path read zz["stat_post"]/zz["target_val"], but the
+    producer stores "post"/"target_val", so it raised KeyError. Also exercises the
+    CNR pre/post regenerate overlay plot.
+    """
+    import matplotlib
+
+    matplotlib.use("Agg")
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    Z, H, W = 24, 16, 16
+    rng = np.random.default_rng(5)
+    vol = rng.normal(20.0, 1.0, size=(Z, H, W)).astype(np.float32)
+    for z in range(Z):
+        vol[z, 3 : H - 3, 3 : W - 3] += 200.0 * float(np.exp(-0.05 * z))
+    tifffile.imwrite(str(in_dir / "vol_C1_T0.tif"), np.clip(vol, 0, 65535).astype(np.uint16))
+
+    out_dir = tmp_path / "out_regen"
+    common = {
+        "params_dict": {"channel_count": "1", "ch0_name": "C1"},
+        "input_dir": str(in_dir),
+        "output_dir": str(out_dir),
+        "pattern": "*_T*.tif",
+        "use_gpu": False,
+        "apply_gain": True,
+        "write_images": False,
+        "z_model": "exp",
+        "time_model": "auto",
+        "time_window": 3,
+        "max_gain": 50.0,
+        "boost_only_z": True,
+        "boost_only_t": "auto",
+        "target_percentile": 99.0,
+        "time_fit_auto": "max",
+        "nuclei_zrange_auto": True,
+        "nuclei_hi_frac": 0.5,
+        "workers": 1,
+        "save_fits": False,
+        "save_z_fits": False,
+        "csv_name": str(out_dir / "z_time_gains.csv"),
+        "async_write": False,
+        "prepass_fast": False,
+        "dataset_modality": "epifluorescence",
+        "plots_pdf_name": str(out_dir / "Normalization_QC.pdf"),
+        "diag_data_file": "z_attenuation_diag.pkl",
+    }
+
+    # First pass: write the diagnostic pickle and the QC PDF.
+    _run_z_normalization(save_plots=True, regenerate_plots_only=False, **common)
+    diag = out_dir / "z_attenuation_diag.pkl"
+    pdf = out_dir / "Normalization_QC.pdf"
+    assert diag.exists()
+    assert pdf.exists()
+
+    # Second pass: regenerate from the pickle only -- must not raise and rewrite the PDF.
+    pdf.unlink()
+    _run_z_normalization(save_plots=True, regenerate_plots_only=True, **common)
+    assert pdf.exists()
+
+
+@pytest.mark.unit
+def test_run_z_normalization_photobleach_gain_anchors_to_peak(tmp_path: Path):
+    """Photobleach correction must anchor to the brightness peak, not t=0.
+
+    Regression for the time-dimension "step": a series that ramps up before
+    bleaching has a dim first timepoint. Anchoring the baseline there made
+    gains_t_raw = baseline/stats_model <= 1 across the whole decay tail, so
+    boost_only_t clamped every bleached timepoint to gain=1.0 and the
+    photobleaching went uncorrected. The baseline must follow the detected
+    t_peak so the decay tail is boosted back up to the peak level.
+    """
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    Z, H, W = 8, 16, 16
+    rng = np.random.default_rng(5)
+    # Ramp up to a peak at t=3, then bleach monotonically to the end.
+    amps = [60.0, 110.0, 170.0, 200.0, 185.0, 168.0, 150.0, 132.0, 118.0, 104.0, 92.0, 80.0]
+    peak_t = int(np.argmax(amps))
+    for t, amp in enumerate(amps):
+        vol = rng.normal(20.0, 1.0, size=(Z, H, W)).astype(np.float32)
+        for z in range(Z):
+            vol[z, 3 : H - 3, 3 : W - 3] += amp * float(np.exp(-0.05 * z))
+        vol = np.clip(vol, 0, 65535).astype(np.uint16)
+        tifffile.imwrite(str(in_dir / f"vol_C1_T{t}.tif"), vol)
+
+    out_dir = tmp_path / "out_bleach"
+    _run_z_normalization(
+        params_dict={"channel_count": "1", "ch0_name": "C1"},
+        input_dir=str(in_dir),
+        output_dir=str(out_dir),
+        pattern="*_T*.tif",
+        use_gpu=False,
+        apply_gain=True,
+        write_images=False,
+        z_model="exp",
+        time_model="auto",
+        time_window=3,
+        max_gain=50.0,
+        boost_only_z=True,
+        boost_only_t="auto",
+        target_percentile=99.0,
+        time_fit_auto="max",
+        nuclei_zrange_auto=True,
+        nuclei_hi_frac=0.5,
+        workers=1,
+        save_plots=False,
+        save_fits=False,
+        save_z_fits=False,
+        csv_name=str(out_dir / "z_time_gains.csv"),
+        async_write=False,
+        prepass_fast=False,
+        dataset_modality="epifluorescence",
+    )
+
+    with open(out_dir / "z_time_gains.csv", newline="") as fh:
+        tg: dict[int, float] = {}
+        for r in csv.DictReader(fh):
+            if r["channel"] == "C1":
+                tg[int(r["time_index"])] = float(r["time_gain"])
+    by_t = np.array([tg[k] for k in sorted(tg)], dtype=np.float64)
+    assert by_t.size == len(amps)
+
+    # The most-bleached (last) timepoint must be boosted back toward the peak,
+    # not pinned to identity as it was before the fix (~1.06).
+    assert by_t[-1] > 1.5, f"bleach tail not corrected (final gain={by_t[-1]:.3f})"
+    # From the peak onward the gain must rise monotonically (continuous inverse
+    # of the decay), with no flat identity plateau.
+    tail = by_t[peak_t:]
+    assert np.all(np.diff(tail) >= -1e-4), f"gain not monotonic over bleach tail: {tail}"
+    assert np.all(tail[1:] > 1.0), f"bleach tail pinned to identity: {tail}"
+
+
+@pytest.mark.unit
+def test_run_z_normalization_epi_gain_is_monotonic_full_stack(tmp_path: Path):
+    """Epifluorescence gain must invert the depth decay across the whole stack.
+
+    Regression for the deep-half "step": signal decays monotonically from the
+    top, so the bright-nuclei auto-detector (an LLS-only feature) used to flag
+    only the top slices as nuclei and pin every deeper slice to gain=1.0 — the
+    opposite of correcting attenuation. With ``nuclei_zrange_auto=True`` (the
+    default) the epi path must now ignore it and apply the continuous
+    exponential gain, so the gain rises with depth and never snaps back to 1.0.
+    """
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    Z, H, W = 40, 16, 16
+    rng = np.random.default_rng(3)
+    # Single timepoint: signal brightest at the top, decaying exponentially
+    # across the ENTIRE stack (no dim slabs above/below — pure epi decay).
+    vol = rng.normal(loc=20.0, scale=1.0, size=(Z, H, W)).astype(np.float32)
+    for z in range(Z):
+        vol[z, 3 : H - 3, 3 : W - 3] += 200.0 * float(np.exp(-0.06 * z))
+    vol = np.clip(vol, 0, 65535).astype(np.uint16)
+    tifffile.imwrite(str(in_dir / "vol_C1_T0.tif"), vol)
+
+    out_dir = tmp_path / "out_epi_mono"
+    _run_z_normalization(
+        params_dict={"channel_count": "1", "ch0_name": "C1"},
+        input_dir=str(in_dir),
+        output_dir=str(out_dir),
+        pattern="*_T*.tif",
+        use_gpu=False,
+        apply_gain=True,
+        write_images=False,
+        z_model="exp",
+        time_model="auto",
+        time_window=3,
+        max_gain=50.0,
+        boost_only_z=True,
+        boost_only_t="auto",
+        target_percentile=60.0,
+        time_fit_auto="max",
+        nuclei_zrange_auto=True,  # the default that previously triggered the bug
+        nuclei_hi_frac=0.5,
+        workers=1,
+        save_plots=False,
+        save_fits=False,
+        save_z_fits=False,
+        csv_name=str(out_dir / "z_time_gains.csv"),
+        async_write=False,
+        prepass_fast=False,
+        dataset_modality="epifluorescence",
+    )
+
+    with open(out_dir / "z_time_gains.csv", newline="") as fh:
+        rows = sorted(
+            (r for r in csv.DictReader(fh) if r["channel"] == "C1"),
+            key=lambda r: int(r["z_index"]),
+        )
+    gain = np.array([float(r["z_gain"]) for r in rows], dtype=np.float64)
+    assert gain.size == Z
+
+    # Deepest slice is the most attenuated → must get the largest boost, not 1.0.
+    assert gain[-1] > 1.5, f"deep slice was not boosted (gain={gain[-1]:.3f})"
+    # The deep half must be a continuous, monotonically non-decreasing ramp with
+    # no return to identity (the old bug pinned this whole region to 1.0).
+    deep = gain[Z // 2 :]
+    assert np.all(deep > 1.0), f"deep half pinned to identity: {deep}"
+    assert np.all(np.diff(deep) >= -1e-4), f"gain not monotonic in deep half: {deep}"
 
 
 @pytest.mark.unit
