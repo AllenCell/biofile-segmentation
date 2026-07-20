@@ -720,9 +720,9 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "gpu_devices",
-        "Value": "0",
+        "Value": "auto",
         "Stage": "preprocessing",
-        "Description": "GPU device IDs (comma-separated)",
+        "Description": "GPU device IDs (comma-separated, or 'auto' for all)",
     },
     {
         "Parameter": "gpu_slots_per_device",

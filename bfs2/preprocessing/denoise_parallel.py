@@ -957,9 +957,20 @@ def denoise_cp3_parallel(
         output_callback(f"[DEBUG] Channels param: '{channels_str}', TP range param: '{params.get('tp_range', '')}'")
 
     # Parse channels
+    input_path = Path(raw_path)
     if channels_str.lower() == "all":
-        # Get actual channel count from metadata
-        if BIOIO_AVAILABLE:
+        if input_path.is_dir():
+            # TIFF-directory input (e.g. BlackReference/Crop output). BioImage
+            # cannot open a directory, so resolving 'all' from metadata here
+            # silently collapsed to [0] and denoised only the first channel.
+            # Enumerate channels from the *_C<n>_T*.tif filenames instead.
+            found = get_available_channels_from_tiff_dir(input_path)
+            channels = sorted(found) if found else [0]
+            logger.info(f"  'all' channels resolved from TIFF directory to: {channels}")
+            if output_callback:
+                output_callback(f"[DEBUG] 'all' resolved from TIFF directory to channels: {channels}")
+        elif BIOIO_AVAILABLE:
+            # Single multi-channel image: read the channel count from metadata.
             try:
                 img = BioImage(raw_path, scene=scene_idx if scene_idx is not None else 0)
                 n_channels = img.dims.C
@@ -983,7 +994,6 @@ def denoise_cp3_parallel(
         logger.info(f"  Explicit channels: {channels}")
 
     # For TIFF directory inputs, validate which channels actually exist
-    input_path = Path(raw_path)
     if input_path.is_dir():
         available_channels = get_available_channels_from_tiff_dir(input_path)
         if available_channels:

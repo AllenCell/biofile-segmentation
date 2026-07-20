@@ -149,11 +149,19 @@ def params_to_preprocess_request(
     else:
         scenes = None
 
-    _gpu_dev_str = str(_get_param(params, "gpu_device", 0)).strip("[] ")
-    gpu_device = int(_gpu_dev_str.split(",")[0].strip()) if _gpu_dev_str else 0
-    gpu_devices = _parse_int_list(_get_param(params, "gpu_devices", ""))
-    if not gpu_devices:
-        gpu_devices = [gpu_device]
+    # ``gpu_devices`` accepts the ``"auto"`` sentinel (default) meaning "all detected
+    # GPUs"; resolve_gpu_devices expands it and drops invalid IDs. A raw int-list parse
+    # silently collapsed ``"auto"`` to ``[0]``, so multi-GPU preprocessing ran on one device.
+    # A blank/empty value must fall through to ``"auto"`` too, else resolve_gpu_devices
+    # sees "" (not the sentinel) and collapses to the single fallback device.
+    from bfs2.utils.gpu_scheduler import resolve_gpu_devices  # noqa: PLC0415
+
+    gpu_devices = resolve_gpu_devices(
+        params.get("gpu_devices") or params.get("gpu_device") or "auto",
+        fallback=int(_get_param(params, "gpu_device", 0)),
+        use_gpu=True,
+    )
+    gpu_device = gpu_devices[0] if gpu_devices else 0
 
     return PreprocessRequest(
         input_path=input_path,

@@ -268,16 +268,18 @@ def _sync_preprocessing_widget_state_from_params(params: dict) -> None:
         default_when_empty="0",
     )
 
-    saved_ids_str = str(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0")))
-    saved_ids = {int(x.strip()) for x in saved_ids_str.split(",") if x.strip().isdigit()}
     gpus = _cached_detect_gpus()
     if gpus:
         gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
+        # Default to ALL detected GPUs when no preference saved (matches segment/track).
+        all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)
+        saved_ids_str = str(get_param(params, "gpu_devices", get_param(params, "gpu_device", all_gpu_ids_str)))
+        saved_ids = {int(x.strip()) for x in saved_ids_str.split(",") if x.strip().isdigit()}
         st.session_state["gpu_devices_select"] = [
             label for label in gpu_labels if int(label.split(":")[0].split()[-1]) in saved_ids
         ]
         if not st.session_state["gpu_devices_select"]:
-            st.session_state["gpu_devices_select"] = [gpu_labels[0]]
+            st.session_state["gpu_devices_select"] = list(gpu_labels)
 
     st.session_state["_preprocessing_widget_sync_signature"] = sync_signature
 
@@ -2531,11 +2533,12 @@ def render_performance_tab(params: dict):
         gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
         gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
 
-        saved_ids_str = str(get_param(params, "gpu_devices", get_param(params, "gpu_device", "0")))
+        all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)
+        saved_ids_str = str(get_param(params, "gpu_devices", get_param(params, "gpu_device", all_gpu_ids_str)))
         saved_ids = {int(x.strip()) for x in saved_ids_str.split(",") if x.strip().isdigit()}
         default_labels = [lbl for lbl, gid in gpu_id_by_label.items() if gid in saved_ids]
         if not default_labels:
-            default_labels = [gpu_labels[0]]
+            default_labels = list(gpu_labels)  # Select all GPUs by default
 
         # Delete key before create to avoid key/default conflict
         _preproc_gpu_sel = default_labels
