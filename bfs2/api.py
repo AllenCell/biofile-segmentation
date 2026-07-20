@@ -2131,8 +2131,10 @@ def run_classification(
                 # Run classification
                 trained_model_path: Path | None = None
                 if request.model_path and request.model_path.exists():
-                    # Predict using existing model
-                    classifier = BatchClassifier.load(request.model_path)
+                    # Predict using existing model. BatchClassifier's loader is from_model_file
+                    # (it wraps ClassifierTrainer.load); there is no .load classmethod, so the
+                    # classify stage raised AttributeError for every model-file run.
+                    classifier = BatchClassifier.from_model_file(request.model_path)
                     predictions = classifier.predict(features_df)
                     trained_model_path = request.model_path
                 else:
