@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ssl
 import subprocess
 import sys
 import textwrap
+import types
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -345,7 +347,7 @@ class TestPreinstallAicspylibcziPy314Cp314:
         wheel_bytes = b"fake-wheel-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -359,7 +361,7 @@ class TestPreinstallAicspylibcziPy314Cp314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "AICSPYLIBCZI_CP314_SHA256", {"win_amd64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_aicspylibczi_py314(tmp_path, tmp_path)
@@ -381,7 +383,7 @@ class TestPreinstallAicspylibcziPy314Cp314:
 
         wheel_bytes = b"not-a-real-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -391,7 +393,7 @@ class TestPreinstallAicspylibcziPy314Cp314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "AICSPYLIBCZI_CP314_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="SHA256 mismatch"),
         ):
             installer._preinstall_aicspylibczi_py314(tmp_path, tmp_path)
@@ -415,7 +417,7 @@ class TestPreinstallAicspylibcziPy314Cp314t:
 
         captured_urls: list[str] = []
 
-        def fake_urlretrieve(url, dest):
+        def fake_download(url, dest):
             captured_urls.append(str(url))
             Path(dest).write_bytes(wheel_bytes)
 
@@ -430,7 +432,7 @@ class TestPreinstallAicspylibcziPy314Cp314t:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "AICSPYLIBCZI_CP314T_SHA256", {"manylinux_2_39_x86_64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_aicspylibczi_py314(tmp_path, tmp_path)
@@ -471,7 +473,7 @@ class TestPreinstallAicspylibcziPy314Cp314t:
 
         wheel_bytes = b"not-a-real-cp314t-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -481,7 +483,7 @@ class TestPreinstallAicspylibcziPy314Cp314t:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "AICSPYLIBCZI_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="cp314t wheel SHA256 mismatch"),
         ):
             installer._preinstall_aicspylibczi_py314(tmp_path, tmp_path)
@@ -565,7 +567,7 @@ class TestPreinstallPylibczirwPy314Cp314:
         wheel_bytes = b"fake-cp314-wheel-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -579,7 +581,7 @@ class TestPreinstallPylibczirwPy314Cp314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYLIBCZIRW_CP314_SHA256", {"win_amd64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
@@ -601,7 +603,7 @@ class TestPreinstallPylibczirwPy314Cp314:
 
         wheel_bytes = b"not-a-real-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -611,7 +613,7 @@ class TestPreinstallPylibczirwPy314Cp314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYLIBCZIRW_CP314_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="cp314 wheel SHA256 mismatch"),
         ):
             installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
@@ -635,7 +637,7 @@ class TestPreinstallPylibczirwPy314Cp314t:
 
         captured_urls: list[str] = []
 
-        def fake_urlretrieve(url, dest):
+        def fake_download(url, dest):
             captured_urls.append(str(url))
             Path(dest).write_bytes(wheel_bytes)
 
@@ -650,7 +652,7 @@ class TestPreinstallPylibczirwPy314Cp314t:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYLIBCZIRW_CP314T_SHA256", {"manylinux_2_39_x86_64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
@@ -690,7 +692,7 @@ class TestPreinstallPylibczirwPy314Cp314t:
 
         wheel_bytes = b"not-a-real-cp314t-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -700,7 +702,7 @@ class TestPreinstallPylibczirwPy314Cp314t:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYLIBCZIRW_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="cp314t wheel SHA256 mismatch"),
         ):
             installer._preinstall_pylibczirw_py314(tmp_path, tmp_path)
@@ -816,7 +818,7 @@ class TestPreinstallFastrlockPy314:
         wheel_bytes = b"fake-fastrlock-cp314t-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -830,7 +832,7 @@ class TestPreinstallFastrlockPy314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
@@ -853,7 +855,7 @@ class TestPreinstallFastrlockPy314:
 
         wheel_bytes = b"not-a-real-fastrlock-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -863,7 +865,7 @@ class TestPreinstallFastrlockPy314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "FASTRLOCK_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="fastrlock cp314t wheel SHA256 mismatch"),
         ):
             installer._preinstall_fastrlock_py314(tmp_path, tmp_path)
@@ -962,7 +964,7 @@ class TestPreinstallCupyPy314:
         wheel_bytes = b"fake-cupy-cuda13x-cp314t-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -976,7 +978,7 @@ class TestPreinstallCupyPy314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "CUPY_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_cupy_py314(tmp_path, tmp_path)
@@ -1000,7 +1002,7 @@ class TestPreinstallCupyPy314:
 
         wheel_bytes = b"not-a-real-cupy-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -1010,7 +1012,7 @@ class TestPreinstallCupyPy314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "CUPY_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="cupy-cuda13x cp314t wheel SHA256 mismatch"),
         ):
             installer._preinstall_cupy_py314(tmp_path, tmp_path)
@@ -1082,7 +1084,7 @@ class TestPreinstallOpencvPy314:
         wheel_bytes = b"fake-opencv-cp314t-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -1096,7 +1098,7 @@ class TestPreinstallOpencvPy314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "OPENCV_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_opencv_py314(tmp_path, tmp_path)
@@ -1121,7 +1123,7 @@ class TestPreinstallOpencvPy314:
 
         wheel_bytes = b"not-a-real-opencv-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -1131,7 +1133,7 @@ class TestPreinstallOpencvPy314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "OPENCV_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(
                 RuntimeError,
                 match="opencv-python-headless cp314t wheel SHA256 mismatch",
@@ -1201,7 +1203,7 @@ class TestPreinstallPywin32Py314:
         wheel_bytes = b"fake-pywin32-cp314t-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -1213,7 +1215,7 @@ class TestPreinstallPywin32Py314:
             patch.object(inst_mod, "IS_WINDOWS", True),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYWIN32_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_pywin32_py314(tmp_path, tmp_path)
@@ -1235,7 +1237,7 @@ class TestPreinstallPywin32Py314:
 
         wheel_bytes = b"not-a-real-pywin32-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -1243,7 +1245,7 @@ class TestPreinstallPywin32Py314:
             patch.object(inst_mod, "IS_WINDOWS", True),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYWIN32_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="pywin32 cp314t wheel SHA256 mismatch"),
         ):
             installer._preinstall_pywin32_py314(tmp_path, tmp_path)
@@ -1314,7 +1316,7 @@ class TestPreinstallPyqt6Py314:
         wheel_bytes = b"fake-pyqt6-cp314t-bytes"
         expected_sha = hashlib.sha256(wheel_bytes).hexdigest()
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         ok = MagicMock()
@@ -1328,7 +1330,7 @@ class TestPreinstallPyqt6Py314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYQT6_CP314T_SHA256", {"win_amd64": expected_sha}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
             installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
@@ -1350,7 +1352,7 @@ class TestPreinstallPyqt6Py314:
 
         wheel_bytes = b"not-a-real-pyqt6-wheel"
 
-        def fake_urlretrieve(_url, dest):
+        def fake_download(_url, dest):
             Path(dest).write_bytes(wheel_bytes)
 
         with (
@@ -1360,7 +1362,7 @@ class TestPreinstallPyqt6Py314:
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "PYQT6_CP314T_SHA256", {"win_amd64": "deadbeef" * 8}),
-            patch.object(inst_mod.urllib.request, "urlretrieve", side_effect=fake_urlretrieve),
+            patch.object(installer, "_download_file", side_effect=fake_download),
             pytest.raises(RuntimeError, match="PyQt6 cp314t wheel SHA256 mismatch"),
         ):
             installer._preinstall_pyqt6_py314(tmp_path, tmp_path)
@@ -2507,3 +2509,125 @@ class TestInstallTritonWindows:
             installer._install_triton_windows(tmp_path, tmp_path)  # must not raise
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("non-fatal" in m for m in log_messages)
+
+
+@pytest.mark.unit
+class TestSSLContext:
+    """Test the verifying TLS context used for frozen-EXE fork-wheel downloads."""
+
+    def test_make_ssl_context_prefers_env_cert_file(self, tmp_path, monkeypatch):
+        """SSL_CERT_FILE, when it points at a real file, wins over everything else."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        cafile = tmp_path / "corp-ca.pem"
+        cafile.write_text("dummy")
+        monkeypatch.setenv("SSL_CERT_FILE", str(cafile))
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+
+        sentinel = ssl.create_default_context()
+        with patch.object(inst_mod.ssl, "create_default_context", return_value=sentinel) as mock_ctx:
+            result = installer._ssl_context()
+
+        assert result is sentinel
+        mock_ctx.assert_called_once_with(cafile=str(cafile))
+
+    def test_make_ssl_context_prefers_truststore(self, tmp_path, monkeypatch):
+        """With no env override, the OS trust store (truststore) is used first."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+
+        sentinel = ssl.create_default_context()
+        fake_ts = types.ModuleType("truststore")
+        fake_ts.SSLContext = lambda _proto: sentinel  # type: ignore[attr-defined]
+
+        with patch.dict(sys.modules, {"truststore": fake_ts}):
+            result = installer._ssl_context()
+
+        assert result is sentinel
+
+    def test_make_ssl_context_uses_certifi_when_truststore_absent(self, monkeypatch):
+        """When truststore can't be imported, fall back to certifi's CA bundle."""
+        certifi = pytest.importorskip("certifi")
+        installer = _make_installer()
+        installer.log = MagicMock()
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+
+        sentinel = ssl.create_default_context()
+        with (
+            patch.dict(sys.modules, {"truststore": None}),
+            patch.object(inst_mod.ssl, "create_default_context", return_value=sentinel) as mock_ctx,
+        ):
+            result = installer._ssl_context()
+
+        assert result is sentinel
+        mock_ctx.assert_called_once_with(cafile=certifi.where())
+
+    def test_make_ssl_context_falls_back_to_default_when_no_bundle(self, monkeypatch):
+        """No env, no truststore, no certifi → default context + warning."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+
+        with patch.dict(sys.modules, {"truststore": None, "certifi": None}):
+            result = installer._ssl_context()
+
+        assert isinstance(result, ssl.SSLContext)
+        assert any("system default TLS context" in str(c) for c in installer.log.call_args_list)
+
+    def test_make_ssl_context_is_cached(self, monkeypatch):
+        """The context is computed once and reused."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+        monkeypatch.delenv("REQUESTS_CA_BUNDLE", raising=False)
+
+        sentinel = ssl.create_default_context()
+        fake_ts = types.ModuleType("truststore")
+        calls = []
+        fake_ts.SSLContext = lambda _proto: (calls.append(1), sentinel)[1]  # type: ignore[attr-defined]
+
+        with patch.dict(sys.modules, {"truststore": fake_ts}):
+            first = installer._ssl_context()
+            second = installer._ssl_context()
+
+        assert first is second is sentinel
+        assert len(calls) == 1
+
+
+@pytest.mark.unit
+class TestDownloadFile:
+    """Test the shared verified-context downloader."""
+
+    def test_download_file_writes_payload_with_verified_context(self, tmp_path):
+        """_download_file streams the body to disk and passes a non-None SSL context."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        sentinel_ctx = ssl.create_default_context()
+        payload = b"fork-wheel-payload"
+        dest = tmp_path / "out.whl"
+
+        with (
+            patch.object(installer, "_ssl_context", return_value=sentinel_ctx),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as mock_open,
+        ):
+            installer._download_file("https://example.com/x.whl", dest)
+
+        assert dest.read_bytes() == payload
+        assert mock_open.call_args.kwargs["context"] is sentinel_ctx
+        assert mock_open.call_args.kwargs["timeout"] == 120
+
+    def test_download_file_honors_timeout_override(self, tmp_path):
+        """A caller-supplied timeout is forwarded to urlopen."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        with (
+            patch.object(installer, "_ssl_context", return_value=ssl.create_default_context()),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(b"x")) as mock_open,
+        ):
+            installer._download_file("https://example.com/x.whl", tmp_path / "x.whl", timeout=60)
+
+        assert mock_open.call_args.kwargs["timeout"] == 60

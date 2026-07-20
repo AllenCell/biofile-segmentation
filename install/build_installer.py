@@ -152,14 +152,23 @@ def build_spec(
 import sys
 import os
 
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+
 block_cipher = None
+
+# The frozen EXE has no CA store of its own, so the installer's fork-wheel
+# downloads (urllib) fail TLS verification unless a bundle is shipped. Bundle
+# certifi's cacert.pem into _MEI and make certifi + truststore importable — the
+# installer imports both lazily in a try/except, which static analysis misses.
+_ca_datas = collect_data_files('certifi')
+_ca_hidden = ['certifi'] + collect_submodules('truststore')
 
 a = Analysis(
     [r'{patched_file.as_posix()}'],
     pathex=[r'{REPO_ROOT.as_posix()}'],
     binaries=[],
-    datas={datas_str},
-    hiddenimports=['tkinter', 'tkinter.ttk', 'tkinter.scrolledtext', 'tkinter.filedialog', 'tkinter.messagebox'],
+    datas={datas_str} + _ca_datas,
+    hiddenimports=['tkinter', 'tkinter.ttk', 'tkinter.scrolledtext', 'tkinter.filedialog', 'tkinter.messagebox'] + _ca_hidden,
     hookspath=[],
     hooksconfig={{}},
     runtime_hooks=[],
