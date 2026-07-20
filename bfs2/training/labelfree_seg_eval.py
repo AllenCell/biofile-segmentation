@@ -34,6 +34,7 @@ from bfs2.training.volumetric_eval import (
     accuracy_by_bins,
     per_object_eval,
     plot_accuracy_vs,
+    plot_accuracy_vs_by_class,
     write_volumetric_object_eval_csv,
 )
 from bfs2.utils.logging_setup import get_logger
@@ -84,11 +85,15 @@ class LFSegEvalOutcome:
 
     accuracy_vs_iou_csv: Path | None = None
     depth_cnr_csv: Path | None = None
+    depth_cnr_by_class_csv: Path | None = None
     object_eval_csv: Path | None = None
+    class_recall_csv: Path | None = None
     prediction_dir: Path | None = None
     plots: list[Path] = field(default_factory=list)
     # {iou_threshold: mean average precision across volumes}
     ap_by_threshold: dict[float, float] = field(default_factory=dict)
+    # {gt_class: {iou_threshold: recall}} when a classifier LUT was supplied (else empty).
+    recall_by_class: dict[str, dict[float, float]] = field(default_factory=dict)
     n_volumes: int = 0
     # Constant float32->uint16 stretch thresholds used for the predicted stacks.
     out_min: float | None = None
@@ -114,6 +119,60 @@ def build_accuracy_vs_iou_rows(ap_by_threshold: dict[float, float], *, model: st
         for t, ap in sorted(ap_by_threshold.items())
     ]
     return pd.DataFrame(rows, columns=["model", "condition", "iou_threshold", "average_precision"])
+
+
+def build_class_recall_vs_iou_rows(
+    obj_df: pd.DataFrame,
+    iou_thresholds,
+    *,
+    model: str,
+    condition: str,
+) -> pd.DataFrame:
+    """Per-phenotype-class recall vs IoU from a per-object eval table.
+
+    ``recall(class, t)`` = fraction of that class's gold objects whose best-matched predicted
+    object reaches IoU >= ``t``. Reuses the ``best_iou`` already computed per gold object by
+    ``match_objects_3d`` (a gold object is "recovered" at ``t`` when its single best predicted
+    overlap clears ``t``), so this is recall only -- no precision, which is undefined on a
+    subset since predicted objects carry no phenotype label. This is the metric for "does the
+    label-free model reconstruct MITOTIC nuclei", which the class-blind global AP barely moves
+    because mitotics are rare.
+
+    Objects with an empty ``gt_class`` (no classifier row) are pooled under ``"unlabeled"``.
+    Returns tidy ``model,condition,gt_class,iou_threshold,recall,n_objects`` rows; empty when
+    ``obj_df`` lacks a ``gt_class``/``best_iou`` column (no classifier LUT was supplied).
+    """
+    cols = ["model", "condition", "gt_class", "iou_threshold", "recall", "n_objects"]
+    if obj_df is None or obj_df.empty or "gt_class" not in obj_df.columns or "best_iou" not in obj_df.columns:
+        return pd.DataFrame(columns=cols)
+
+    df = obj_df.copy()
+    df["gt_class"] = df["gt_class"].replace("", "unlabeled").fillna("unlabeled")
+
+    rows = []
+    for cls, grp in df.groupby("gt_class"):
+        ious = grp["best_iou"].to_numpy(dtype=float)
+        n = int(len(ious))
+        for t in sorted(iou_thresholds):
+            rows.append(
+                {
+                    "model": model,
+                    "condition": condition,
+                    "gt_class": str(cls),
+                    "iou_threshold": float(t),
+                    "recall": float((ious >= float(t)).mean()) if n else float("nan"),
+                    "n_objects": n,
+                }
+            )
+    return pd.DataFrame(rows, columns=cols)
+
+
+def write_class_recall_vs_iou_csv(df: pd.DataFrame, path: Path) -> Path:
+    """Write the per-class recall-vs-IoU table (see :func:`build_class_recall_vs_iou_rows`)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False, lineterminator="\n")
+    return path
 
 
 def build_depth_cnr_rows(
@@ -163,6 +222,59 @@ def build_depth_cnr_rows(
             )
 
     return pd.DataFrame(rows, columns=columns)
+
+
+def build_depth_cnr_by_class_rows(
+    obj_df: pd.DataFrame,
+    *,
+    model: str,
+    condition: str,
+    voxel_z_um: float,
+    n_bins: int = 10,
+) -> pd.DataFrame:
+    """Per-phenotype-class accuracy-vs-depth and accuracy-vs-CNR rows.
+
+    Same long-form schema as :func:`build_depth_cnr_rows` plus a ``gt_class`` column, with one
+    accuracy curve per class. This is the phenotype split the aggregate curves hide: mitotic and
+    apoptotic accuracy drops with depth/low-CNR and drags the pooled curve down, obscuring that
+    the dominant **interphase** population stays accurate. The base (all-class) curves are still
+    written separately; this only adds the per-class breakdown and only when a classifier LUT
+    tagged the objects. Returns empty (right columns) when ``obj_df`` lacks a ``gt_class`` column.
+    """
+    columns = ["row", "condition", "model", "gt_class", "x", "y"]
+    if obj_df is None or obj_df.empty or "gt_class" not in obj_df.columns:
+        return pd.DataFrame(columns=columns)
+
+    df = obj_df.copy()
+    df["gt_class"] = df["gt_class"].replace("", "unlabeled").fillna("unlabeled")
+    if "z_centroid" in df.columns:
+        df["z_centroid_um"] = df["z_centroid"].astype(float) * float(voxel_z_um)
+
+    rows: list[dict] = []
+    for cls, grp in df.groupby("gt_class"):
+        for metric, label in (("z_centroid_um", "accuracy_vs_z_centroid_um"), ("cnr", "accuracy_vs_cnr")):
+            if metric not in grp.columns:
+                continue
+            for _, r in accuracy_by_bins(grp, metric, n_bins=n_bins).iterrows():
+                rows.append(
+                    {
+                        "row": label,
+                        "condition": condition,
+                        "model": model,
+                        "gt_class": str(cls),
+                        "x": float(r["bin_center"]),
+                        "y": float(r["accuracy"]),
+                    }
+                )
+    return pd.DataFrame(rows, columns=columns)
+
+
+def write_depth_cnr_by_class_csv(df: pd.DataFrame, path: Path) -> Path:
+    """Write the per-class accuracy-vs-depth/CNR table (see :func:`build_depth_cnr_by_class_rows`)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False, lineterminator="\n")
+    return path
 
 
 def write_accuracy_vs_iou_csv(df: pd.DataFrame, path: Path) -> Path:
@@ -288,6 +400,8 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     out_max: float | None = None,
     out_max_percentile: float = 99.0,
     out_min_mode_offset_bins: int = 0,
+    class_lut: dict | None = None,
+    skip_classes: set[str] | None = None,
 ) -> LFSegEvalOutcome:
     """Synthesize nuclei from brightfield, segment, and benchmark vs ground-truth masks.
 
@@ -388,6 +502,8 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                     intensity,
                     iou_threshold=iou_thresholds[0],
                     volume=pair.stem,
+                    class_lut=class_lut,
+                    skip_classes=skip_classes,
                 )
             )
     finally:
@@ -418,6 +534,24 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     )
     if not obj_df.empty:
         outcome.object_eval_csv = write_volumetric_object_eval_csv(obj_df, output_root / "volumetric_object_eval.csv")
+        # Per-class recall vs IoU (mitotic-subset eval). Only meaningful when a classifier LUT
+        # tagged the gold objects; build_class_recall_vs_iou_rows returns empty otherwise.
+        class_recall_df = build_class_recall_vs_iou_rows(obj_df, iou_thresholds, model=model_name, condition=condition)
+        if not class_recall_df.empty:
+            outcome.class_recall_csv = write_class_recall_vs_iou_csv(
+                class_recall_df, output_root / "recall_vs_iou_by_class.csv"
+            )
+            outcome.recall_by_class = {
+                str(cls): {float(r.iou_threshold): float(r.recall) for r in grp.itertuples()}
+                for cls, grp in class_recall_df.groupby("gt_class")
+            }
+            mito_rows = class_recall_df.loc[class_recall_df["gt_class"] == "mitotic"]
+            mito = outcome.recall_by_class.get("mitotic", {})
+            logger.info(
+                "Mitotic-subset eval: n_mitotic=%d recall@0.5=%.4f",
+                int(mito_rows["n_objects"].iloc[0]) if not mito_rows.empty else 0,
+                mito.get(0.5, float("nan")),
+            )
         outcome.depth_cnr_csv = write_depth_cnr_csv(
             build_depth_cnr_rows(obj_df, model=model_name, condition=condition, voxel_z_um=voxel_z_um, n_bins=n_bins),
             output_root / "accuracy_vs_depth_and_cnr.csv",
@@ -431,6 +565,28 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
         )
         cnr_plot = plot_accuracy_vs(obj_df, "cnr", output_root / "accuracy_vs_cnr.png", n_bins=n_bins, xlabel="CNR")
         outcome.plots = [p for p in (z_plot, cnr_plot) if p]
+
+        # Per-class breakdown (interphase vs mitotic vs apoptotic) when the classifier tagged the
+        # objects: the base curves above pool all classes and hide the phenotype-dependent dropoff.
+        if "gt_class" in obj_df.columns and obj_df["gt_class"].replace("", pd.NA).notna().any():
+            z_by_class = obj_df.assign(z_centroid_um=obj_df["z_centroid"].astype(float) * float(voxel_z_um))
+            outcome.depth_cnr_by_class_csv = write_depth_cnr_by_class_csv(
+                build_depth_cnr_by_class_rows(
+                    obj_df, model=model_name, condition=condition, voxel_z_um=voxel_z_um, n_bins=n_bins
+                ),
+                output_root / "accuracy_vs_depth_and_cnr_by_class.csv",
+            )
+            z_cls_plot = plot_accuracy_vs_by_class(
+                z_by_class,
+                "z_centroid_um",
+                output_root / "accuracy_vs_zcentroid_by_class.png",
+                n_bins=n_bins,
+                xlabel="z-centroid (um)",
+            )
+            cnr_cls_plot = plot_accuracy_vs_by_class(
+                obj_df, "cnr", output_root / "accuracy_vs_cnr_by_class.png", n_bins=n_bins, xlabel="CNR"
+            )
+            outcome.plots += [p for p in (z_cls_plot, cnr_cls_plot) if p]
 
     iou_plot = _plot_accuracy_vs_iou(ap_by_threshold, output_root / "accuracy_vs_iou.png", model_name, condition)
     if iou_plot:
@@ -566,6 +722,27 @@ def run_training_seg_eval(
             else:
                 log.warning("Seg-eval gold remap matched no pairs; falling back to the training targets.")
 
+        # Classifier LUT for the phenotype-aware eval: enables the mitotic-subset recall metric
+        # and drops eval_skip_classes (e.g. apoptotic) from the per-object aggregates. Resolved
+        # from the same predictions CSV the mitotic oversampler uses; absent -> class-blind eval
+        # (global AP only), so this is a no-op when no classifier was run.
+        from bfs2.training.class_filter import load_object_class_lut
+        from bfs2.training.labelfree_oversample import resolve_predictions_csv
+
+        class_lut = None
+        predictions_csv = resolve_predictions_csv(project_dir, request.predictions_csv)
+        if predictions_csv is not None:
+            class_lut = load_object_class_lut(predictions_csv, request.class_min_confidence) or None
+            log.info(
+                "Seg-eval phenotype LUT: %d object(s) from %s",
+                len(class_lut or {}),
+                predictions_csv.name,
+            )
+        # getattr default: seg-eval must never crash on a request type lacking this field. A bare
+        # AttributeError here is swallowed by the caller's try/except and silently disables ALL
+        # seg-eval (LabelFreeTrainingRequest has no eval_skip_classes), zeroing out an arm's AP.
+        skip_classes = {c.lower() for c in (getattr(request, "eval_skip_classes", None) or [])} or None
+
         outcome = run_labelfree_segmentation_eval(
             output_root,
             eval_pairs,
@@ -590,11 +767,15 @@ def run_training_seg_eval(
             out_max=request.seg_eval_out_max,
             out_max_percentile=request.seg_eval_out_max_percentile,
             out_min_mode_offset_bins=request.seg_eval_out_min_mode_offset_bins,
+            class_lut=class_lut,
+            skip_classes=skip_classes,
         )
         for key, path in (
             ("accuracy_vs_iou", outcome.accuracy_vs_iou_csv),
             ("accuracy_vs_depth_and_cnr", outcome.depth_cnr_csv),
+            ("accuracy_vs_depth_and_cnr_by_class", outcome.depth_cnr_by_class_csv),
             ("seg_object_eval", outcome.object_eval_csv),
+            ("recall_vs_iou_by_class", outcome.class_recall_csv),
         ):
             if path is not None:
                 artifacts.add_artifact(key, path)

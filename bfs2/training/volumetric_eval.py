@@ -292,3 +292,59 @@ def plot_accuracy_vs(
     except Exception as e:  # pragma: no cover
         logger.warning("Could not render accuracy-vs-%s plot: %s", column, e)
         return None
+
+
+def plot_accuracy_vs_by_class(
+    df: pd.DataFrame,
+    column: str,
+    path: Path,
+    *,
+    n_bins: int = 10,
+    xlabel: str | None = None,
+    x_min: float | None = None,
+    min_n: int = 0,
+) -> Path | None:
+    """Overlay detection accuracy vs binned ``column`` with one line per ``gt_class``. None on failure.
+
+    Complements :func:`plot_accuracy_vs` (all objects pooled) by splitting the curve per phenotype,
+    so the interphase curve (the population that matters for a usable model) is not dragged down by
+    the rarer mitotic/apoptotic classes. Requires a ``gt_class`` column; returns None without one.
+    Also writes the binned per-class datapoints alongside the PNG as ``<path>.csv``.
+    """
+    if df is None or df.empty or "gt_class" not in df.columns:
+        return None
+    work = df.copy()
+    work["gt_class"] = work["gt_class"].replace("", "unlabeled").fillna("unlabeled")
+
+    per_class = []
+    for cls, grp in work.groupby("gt_class"):
+        binned = accuracy_by_bins(grp, column, n_bins=n_bins, x_min=x_min, min_n=min_n)
+        if not binned.empty:
+            per_class.append((str(cls), binned.assign(gt_class=str(cls))))
+    if not per_class:
+        return None
+
+    csv_path = path.with_suffix(".csv")
+    pd.concat([b for _, b in per_class], ignore_index=True).to_csv(csv_path, index=False, lineterminator="\n")
+    logger.info("Wrote per-class accuracy-vs-%s datapoints to %s", column, csv_path)
+    try:  # pragma: no cover - plotting is environment-dependent
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        fig, ax = plt.subplots(figsize=(6, 4))
+        for cls, binned in per_class:
+            ax.plot(binned["bin_center"], binned["accuracy"], "o-", label=f"{cls} (n={int(binned['n'].sum())})")
+        ax.set_xlabel(xlabel or column)
+        ax.set_ylabel("accuracy (matched)")
+        ax.set_ylim(0, 1)
+        ax.set_title(f"Per-class accuracy vs {xlabel or column}")
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(path, dpi=120)
+        plt.close(fig)
+        return path
+    except Exception as e:  # pragma: no cover
+        logger.warning("Could not render per-class accuracy-vs-%s plot: %s", column, e)
+        return None

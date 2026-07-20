@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from bfs2.training.volumetric_eval import (
@@ -11,6 +12,7 @@ from bfs2.training.volumetric_eval import (
     match_objects_3d,
     object_z_centroids,
     per_object_eval,
+    plot_accuracy_vs_by_class,
 )
 
 
@@ -264,3 +266,30 @@ def test_encode_per_object_value_paints_objects_and_nan_background():
     assert enc[0, 1, 1] == np.float32(0.2)
     assert np.isnan(enc[0, 2, 2])  # background
     assert np.isnan(enc[1, 0, 0])
+
+
+@pytest.mark.unit
+def test_plot_accuracy_vs_by_class_writes_per_class_csv(tmp_path):
+    """The per-class helper writes a datapoints CSV with a gt_class column (one curve per class)."""
+    df = pd.DataFrame(
+        {
+            "matched": [True, False, True, True, False, True],
+            "best_iou": [0.8, 0.3, 0.9, 0.7, 0.2, 0.6],
+            "cnr": [1.0, 2.0, 3.0, 1.5, 2.5, 3.5],
+            "gt_class": ["mitotic", "mitotic", "mitotic", "interphase", "interphase", "interphase"],
+        }
+    )
+    out = plot_accuracy_vs_by_class(df, "cnr", tmp_path / "acc_by_class.png", n_bins=2)
+    csv = (tmp_path / "acc_by_class.png").with_suffix(".csv")
+    assert csv.exists()  # datapoints always written even if matplotlib is absent
+    reloaded = pd.read_csv(csv)
+    assert "gt_class" in reloaded.columns
+    assert {"mitotic", "interphase"} <= set(reloaded["gt_class"])
+    # out is the PNG path when matplotlib rendered, else None; the CSV is the contract we assert.
+    assert out is None or out.exists()
+
+
+@pytest.mark.unit
+def test_plot_accuracy_vs_by_class_none_without_class_column(tmp_path):
+    df = pd.DataFrame({"matched": [True, False], "cnr": [1.0, 2.0]})
+    assert plot_accuracy_vs_by_class(df, "cnr", tmp_path / "x.png") is None

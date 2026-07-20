@@ -12,11 +12,15 @@ import pytest
 
 from bfs2.training.labelfree_seg_eval import (
     build_accuracy_vs_iou_rows,
+    build_class_recall_vs_iou_rows,
+    build_depth_cnr_by_class_rows,
     build_depth_cnr_rows,
     compute_uint16_rescale_range,
     remap_pairs_to_gold_source,
     resolve_gold_mask_path,
     write_accuracy_vs_iou_csv,
+    write_class_recall_vs_iou_csv,
+    write_depth_cnr_by_class_csv,
     write_depth_cnr_csv,
 )
 from bfs2.training.labelfree_trainer import LFSourcePair
@@ -35,6 +39,92 @@ def _object_df() -> pd.DataFrame:
 
 
 @pytest.mark.unit
+def test_build_class_recall_vs_iou_rows_uses_best_iou_per_class():
+    """recall(class, t) = fraction of that class's gold objects with best_iou >= t."""
+    obj_df = pd.DataFrame(
+        {
+            "volume": ["v"] * 6,
+            "gt_label": [1, 2, 3, 4, 5, 6],
+            "best_iou": [0.9, 0.4, 0.6, 0.8, 0.2, 0.55],
+            "gt_class": ["mitotic", "mitotic", "mitotic", "interphase", "interphase", ""],
+        }
+    )
+    df = build_class_recall_vs_iou_rows(obj_df, (0.5, 0.7), model="m", condition="preprocessed")
+
+    assert set(df.columns) == {"model", "condition", "gt_class", "iou_threshold", "recall", "n_objects"}
+    # mitotic best_ious [0.9, 0.4, 0.6]: recall@0.5 = 2/3, recall@0.7 = 1/3
+    mito = df[df["gt_class"] == "mitotic"].set_index("iou_threshold")
+    assert mito.loc[0.5, "recall"] == pytest.approx(2 / 3)
+    assert mito.loc[0.7, "recall"] == pytest.approx(1 / 3)
+    assert (mito["n_objects"] == 3).all()
+    # empty gt_class is pooled under "unlabeled", never dropped
+    assert "unlabeled" in set(df["gt_class"])
+
+
+def test_build_class_recall_vs_iou_rows_empty_without_class_column():
+    """No gt_class column (no classifier LUT) -> empty frame with the right columns, no crash."""
+    obj_df = pd.DataFrame({"volume": ["v"], "gt_label": [1], "best_iou": [0.9]})
+    df = build_class_recall_vs_iou_rows(obj_df, (0.5,), model="m", condition="c")
+    assert df.empty
+    assert list(df.columns) == ["model", "condition", "gt_class", "iou_threshold", "recall", "n_objects"]
+
+
+def test_write_class_recall_vs_iou_csv_roundtrips(tmp_path):
+    obj_df = pd.DataFrame(
+        {"volume": ["v", "v"], "gt_label": [1, 2], "best_iou": [0.8, 0.3], "gt_class": ["mitotic", "mitotic"]}
+    )
+    df = build_class_recall_vs_iou_rows(obj_df, (0.5,), model="m", condition="c")
+    out = write_class_recall_vs_iou_csv(df, tmp_path / "recall_vs_iou_by_class.csv")
+    assert out.exists()
+    reloaded = pd.read_csv(out)
+    assert reloaded[reloaded["gt_class"] == "mitotic"]["recall"].iloc[0] == pytest.approx(0.5)
+
+
+def test_build_depth_cnr_by_class_rows_splits_by_phenotype():
+    """One accuracy-vs-depth/CNR curve per gt_class, long-form with a gt_class column."""
+    obj_df = pd.DataFrame(
+        {
+            "volume": ["v"] * 8,
+            "gt_label": range(1, 9),
+            "matched": [True, True, False, True, True, False, True, False],
+            "best_iou": np.linspace(0.4, 0.9, 8),
+            "z_centroid": np.linspace(1, 100, 8),
+            "cnr": np.linspace(0.5, 5.0, 8),
+            "gt_class": ["interphase", "interphase", "mitotic", "interphase", "mitotic", "mitotic", "", ""],
+        }
+    )
+    df = build_depth_cnr_by_class_rows(obj_df, model="m", condition="preprocessed", voxel_z_um=0.5, n_bins=3)
+    assert set(df.columns) == {"row", "condition", "model", "gt_class", "x", "y"}
+    assert set(df["row"]) <= {"accuracy_vs_z_centroid_um", "accuracy_vs_cnr"}
+    # empty class is pooled to "unlabeled"; interphase + mitotic + unlabeled all present
+    assert {"interphase", "mitotic", "unlabeled"} <= set(df["gt_class"])
+
+
+def test_build_depth_cnr_by_class_rows_empty_without_class_column():
+    obj_df = pd.DataFrame({"volume": ["v"], "gt_label": [1], "z_centroid": [10.0], "cnr": [1.0], "matched": [True]})
+    df = build_depth_cnr_by_class_rows(obj_df, model="m", condition="c", voxel_z_um=0.5)
+    assert df.empty
+    assert list(df.columns) == ["row", "condition", "model", "gt_class", "x", "y"]
+
+
+def test_write_depth_cnr_by_class_csv_roundtrips(tmp_path):
+    obj_df = pd.DataFrame(
+        {
+            "volume": ["v"] * 4,
+            "gt_label": [1, 2, 3, 4],
+            "matched": [True, False, True, True],
+            "best_iou": [0.8, 0.3, 0.7, 0.9],  # accuracy_by_bins reads best_iou for mean_iou
+            "z_centroid": [1.0, 2.0, 3.0, 4.0],
+            "cnr": [1.0, 2.0, 3.0, 4.0],
+            "gt_class": ["mitotic", "mitotic", "interphase", "interphase"],
+        }
+    )
+    df = build_depth_cnr_by_class_rows(obj_df, model="m", condition="c", voxel_z_um=1.0, n_bins=2)
+    out = write_depth_cnr_by_class_csv(df, tmp_path / "by_class.csv")
+    assert out.exists()
+    assert "gt_class" in pd.read_csv(out).columns
+
+
 def test_build_accuracy_vs_iou_rows_schema_and_sorting():
     """AP rows carry the reference schema and are ordered by IoU threshold."""
     df = build_accuracy_vs_iou_rows({0.7: 0.77, 0.5: 0.81}, model="lf_anm", condition="preprocessed")
