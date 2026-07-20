@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.26.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.26.0...v2.26.1) (2026-07-10)
+
+
+### Fixed
+
+* **cli:** verify TLS for frozen installer fork-wheel downloads ([#531](https://github.com/AllenCell/biofile-segmentation/issues/531)) ([3e1ecb5](https://github.com/AllenCell/biofile-segmentation/commit/3e1ecb5e206f694a0c4e7d9fa4736c63a7fe989d))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([a087c80](https://github.com/AllenCell/biofile-segmentation/commit/a087c80a4c8e878fe335c1086b877840625288a4))
+
 ## [2.26.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.25.1...v2.26.0) (2026-07-10)
 
 
