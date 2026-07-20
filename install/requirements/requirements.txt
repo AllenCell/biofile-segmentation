@@ -20,7 +20,7 @@ aiobotocore==3.8.0
     # via s3fs
 aiohappyeyeballs==2.7.1
     # via aiohttp
-aiohttp==3.14.1
+aiohttp==3.14.2
     # via
     #   aiobotocore
     #   bioio-czi
@@ -195,7 +195,7 @@ fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.31.0
+filelock==3.31.1
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -236,7 +236,7 @@ geff-spec==1.1.1
     # via geff
 gitdb==4.0.12
     # via gitpython
-gitpython==3.1.52
+gitpython==3.1.53
     # via streamlit
 google-crc32c==1.8.0
     # via zarr
@@ -263,7 +263,7 @@ imagecodecs==2026.6.26
     #   cellpose
     #   nd2
     #   nellie
-imageio==2.37.3
+imageio==2.37.4
     # via
     #   bfs2 (pyproject.toml)
     #   napari
@@ -1004,7 +1004,7 @@ xmltodict==1.0.4
     # via pylibczirw
 xsdata==26.2
     # via ome-types
-yarl==1.24.2
+yarl==1.24.5
     # via aiohttp
 zarr==3.2.1
     # via
