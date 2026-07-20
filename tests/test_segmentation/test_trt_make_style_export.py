@@ -16,6 +16,7 @@ from bfs2.segmentation.trt_compile import (  # noqa: E402
     _export_friendly_make_style,
     _export_onnx,
     _network_creation_flags,
+    _set_precision_flag,
 )
 
 
@@ -47,6 +48,53 @@ def test_network_creation_flags_sets_explicit_batch_on_old_trt():
 def test_network_creation_flags_zero_on_trt10_plus():
     """On TRT 10+ (EXPLICIT_BATCH removed), create_network takes no flags."""
     assert _network_creation_flags(_TrtWithoutExplicitBatch) == 0
+
+
+class _Config:
+    def __init__(self):
+        self.flags: list[object] = []
+
+    def set_flag(self, flag):
+        self.flags.append(flag)
+
+
+class _BuilderFlagWithBF16:
+    BF16 = "BF16"
+    FP16 = "FP16"
+
+
+class _TrtWithBF16:
+    BuilderFlag = _BuilderFlagWithBF16
+
+
+class _BuilderFlagNoBF16:
+    FP16 = "FP16"  # BF16 intentionally absent (tensorrt-cu13 11.x binding)
+
+
+class _TrtWithoutBF16:
+    BuilderFlag = _BuilderFlagNoBF16
+
+
+@pytest.mark.unit
+def test_set_precision_flag_uses_bf16_when_available():
+    cfg = _Config()
+    assert _set_precision_flag(_TrtWithBF16, cfg, use_bfloat16=True) == "bf16"
+    assert cfg.flags == ["BF16"]
+
+
+@pytest.mark.unit
+def test_set_precision_flag_falls_back_to_fp16_when_bf16_missing():
+    """bf16 requested but the binding has no BuilderFlag.BF16 -> build FP16, don't crash."""
+    cfg = _Config()
+    assert _set_precision_flag(_TrtWithoutBF16, cfg, use_bfloat16=True) == "fp16"
+    assert cfg.flags == ["FP16"]
+
+
+@pytest.mark.unit
+def test_set_precision_flag_fp16_when_not_requested():
+    cfg = _Config()
+    assert _set_precision_flag(_TrtWithBF16, cfg, use_bfloat16=False) == "fp16"
+    assert cfg.flags == ["FP16"]
 
 
 @pytest.mark.unit

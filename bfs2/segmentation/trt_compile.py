@@ -108,6 +108,25 @@ def _network_creation_flags(trt_module: Any) -> int:
     return (1 << int(explicit_batch)) if explicit_batch is not None else 0
 
 
+def _set_precision_flag(trt_module: Any, config: Any, use_bfloat16: bool) -> str:
+    """Set the builder precision flag, tolerating bindings without BF16.
+
+    Some TensorRT bindings (observed on the tensorrt-cu13 11.x wheel) don't
+    expose ``BuilderFlag.BF16``; requesting it raises ``AttributeError`` and the
+    whole engine build falls back to eager. When bf16 is requested but
+    unavailable, fall back to FP16 rather than failing the build. Returns the
+    precision label actually selected ("bf16" / "fp16") for logging.
+    """
+    if use_bfloat16:
+        bf16_flag = getattr(trt_module.BuilderFlag, "BF16", None)
+        if bf16_flag is not None:
+            config.set_flag(bf16_flag)
+            return "bf16"
+        logger.warning("TensorRT BuilderFlag.BF16 unavailable in this binding; building FP16 engine instead.")
+    config.set_flag(trt_module.BuilderFlag.FP16)
+    return "fp16"
+
+
 def _patch_make_style_for_export(net: nn.Module):
     """Temporarily make ``net.make_style`` ONNX-export-friendly.
 
@@ -339,10 +358,7 @@ def _build_trt_engine(
     config.builder_optimization_level = 3
     config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE, vram_mb * (1 << 20))
 
-    if use_bfloat16:
-        config.set_flag(trt.BuilderFlag.BF16)
-    else:
-        config.set_flag(trt.BuilderFlag.FP16)
+    selected_precision = _set_precision_flag(trt, config, use_bfloat16)
 
     # Validate input tensor
     inp = network.get_input(0)
@@ -361,7 +377,7 @@ def _build_trt_engine(
 
     logger.info(
         f"Building TRT engine: batch=[1,{batch_size}], spatial={bsize}x{bsize}, "
-        f"precision={'bf16' if use_bfloat16 else 'fp16'}, vram={vram_mb}MB"
+        f"precision={selected_precision}, vram={vram_mb}MB"
     )
 
     engine_blob = builder.build_serialized_network(network, config)
