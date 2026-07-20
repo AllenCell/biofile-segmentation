@@ -1,8 +1,21 @@
 name: Tests
 
 on:
+  # Run on merge to main so the branch has an authoritative status the README
+  # Tests badge can reflect (pull_request runs are keyed to the PR head branch,
+  # never main, which left the badge showing stale/no status).
+  push:
+    branches: [ main ]
+    paths:
+      - 'bfs2/**'
+      - 'tests/**'
+      - 'install/requirements/**'
+      - 'install/environments/**'
+      - 'pyproject.toml'
+      - 'setup.py'
+      - '.github/workflows/test.yml'
   pull_request:
-    branches: [ main, develop ]  # Tests run on PRs only — no redundant re-run on merge
+    branches: [ main, develop ]
     paths:
       - 'bfs2/**'
       - 'tests/**'

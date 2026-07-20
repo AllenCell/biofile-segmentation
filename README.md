@@ -1,6 +1,6 @@
 # BFS2: Bioimage Feature Suite 2
 
-[![Tests](https://github.com/AllenCell/biofile-segmentation/workflows/Tests/badge.svg)](https://github.com/AllenCell/biofile-segmentation/actions)
+[![Tests](https://github.com/AllenCell/biofile-segmentation/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/AllenCell/biofile-segmentation/actions/workflows/test.yml)
 [![Coverage](https://codecov.io/gh/AllenCell/biofile-segmentation/branch/main/graph/badge.svg)](https://codecov.io/gh/AllenCell/biofile-segmentation)
 [![Documentation](https://github.com/AllenCell/biofile-segmentation/workflows/Deploy%20Documentation/badge.svg)](https://allencell.github.io/biofile-segmentation/)
 [![Python](https://img.shields.io/badge/python-3.13--3.14-blue)](https://www.python.org)
