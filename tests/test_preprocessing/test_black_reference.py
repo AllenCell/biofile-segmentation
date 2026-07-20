@@ -458,6 +458,55 @@ def test_run_black_reference_subtraction_auto_detect(temp_output_dir):
 
 
 @pytest.mark.unit
+def test_br_qc_saved_per_position_not_deduped_by_scene(temp_output_dir):
+    """Two positions sharing a scene index (both _S0) must EACH get a BR projection.
+
+    Regression: the QC dedup key and projection filename used only the scene suffix, so
+    multiple wells all labeled S0 (one shared sensor BR) collided and only the first
+    position's BR projection + metrics were saved. Each position is cropped to its own
+    sensor region, so each must write its own QC output.
+    """
+    from bfs2.preprocessing.black_reference import (
+        clear_br_cache,
+        clear_br_qc_tracking,
+        run_black_reference_subtraction,
+    )
+
+    clear_br_cache()
+    clear_br_qc_tracking()
+
+    # One shared black-reference file (a single sensor dark frame applied to all positions)
+    br_dir = temp_output_dir / "br"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_file = br_dir / "shared_BR_C0.tif"
+    tifffile.imwrite(str(br_file), np.full((10, 100, 100), 100, dtype=np.uint16))
+
+    qc_dir = temp_output_dir / "SensorQC"
+
+    # Two different wells, BOTH acquired as scene index S0
+    for well in ("wellA_S0", "wellB_S0"):
+        in_dir = temp_output_dir / well
+        in_dir.mkdir(parents=True, exist_ok=True)
+        tifffile.imwrite(str(in_dir / "img_C0_T0001.tif"), np.full((10, 100, 100), 1000, dtype=np.uint16))
+        run_black_reference_subtraction(
+            in_path=str(in_dir),
+            out_path=str(temp_output_dir / f"out_{well}"),
+            br_auto_detect=False,
+            br_manual_paths={"C0": str(br_file)},
+            glob="*_T*.tif",
+            workers=1,
+            save_br_projections=True,
+            sensor_qc_dir=str(qc_dir),
+        )
+
+    projections = sorted(p.name for p in qc_dir.glob("*_BR_projection_*.tif"))
+    # One projection PER position, not a single deduped/overwritten file
+    assert len(projections) == 2, f"Expected one BR projection per position, got: {projections}"
+    assert any("wellA" in n for n in projections), projections
+    assert any("wellB" in n for n in projections), projections
+
+
+@pytest.mark.unit
 def test_run_black_reference_subtraction_manual_mode(temp_output_dir):
     """Test BR subtraction with manual BR paths."""
     from bfs2.preprocessing.black_reference import run_black_reference_subtraction

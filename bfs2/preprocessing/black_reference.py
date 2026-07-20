@@ -1827,13 +1827,20 @@ def run_black_reference_subtraction(
                 f"and no crop_region was provided."
             )
 
-    # Step 3.6: Save per-scene QC outputs AFTER cropping
-    # Use scene-specific cache key to save once per scene (not once per BR file)
+    # Step 3.6: Save per-position QC outputs AFTER cropping.
+    # Key/name QC by POSITION, not just scene index. Multiple wells/positions can share a
+    # scene index (e.g. every position is "_S0"), which made both the dedup key and the
+    # projection filenames collide on the scene suffix — so only the FIRST position's BR
+    # projection + sensor metrics were ever saved, even though each position is cropped to
+    # its own sensor region (position-dependent FPN). Derive a unique per-position tag from
+    # the source folder (well name + scene) so every position writes its own QC.
     br_files_for_qc = list(br_file_map.values())
     if br_files_for_qc and save_br_projections:
         br_file = br_files_for_qc[0]
         br_filename = br_file.stem
-        scene_qc_key = f"{br_file}{scene_suffix}"
+        position_id = re.sub(r"_S\d+$", "", in_path.name)
+        qc_tag = f"_{position_id}{scene_suffix}" if position_id else scene_suffix
+        scene_qc_key = f"{br_file}{qc_tag}"
 
         if not is_br_qc_saved(scene_qc_key):
             microscope_name = extract_microscope_name(str(br_file))
@@ -1851,7 +1858,7 @@ def run_black_reference_subtraction(
                 cropped_br = br_channel_map[ch_name]
 
                 # Save projection with scene suffix
-                proj_path = qc_dir / f"{br_filename}_BR_projection_{ch_name}{scene_suffix}.tif"
+                proj_path = qc_dir / f"{br_filename}_BR_projection_{ch_name}{qc_tag}.tif"
                 tifffile.imwrite(win_safe_path(proj_path), cropped_br)
                 logger.info(f"  Saved BR projection: {proj_path.name}")
 
@@ -1864,7 +1871,7 @@ def run_black_reference_subtraction(
                     channel=ch_name,
                     metrics=metrics,
                     br_file_path=br_file,
-                    scene=scene_suffix.lstrip("_"),  # "S0", "S1", etc.
+                    scene=qc_tag.lstrip("_"),  # per-position, e.g. "..._E9-124_S0" (was just "S0")
                     append=True,
                 )
                 logger.info(
@@ -1879,7 +1886,7 @@ def run_black_reference_subtraction(
                     br_channel_map,
                     qc_dir,
                     scene_index=scene_index,
-                    scene_suffix=scene_suffix,
+                    scene_suffix=qc_tag,
                 )
                 if col_results:
                     logger.info(f"  Saved column profile analysis for {len(col_results)} channel(s)")
@@ -1888,7 +1895,7 @@ def run_black_reference_subtraction(
 
             mark_br_qc_saved(scene_qc_key)
         else:
-            logger.info(f"QC outputs already saved for {br_filename} {scene_suffix}, skipping")
+            logger.info(f"QC outputs already saved for {br_filename} {qc_tag}, skipping")
 
     # Step 4: Process files in parallel
     success_count = 0
