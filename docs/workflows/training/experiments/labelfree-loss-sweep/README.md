@@ -78,3 +78,17 @@ Per run, under `<OUT>/training/<model_name>/`: `accuracy_vs_iou.csv` (AP@0.5), `
 and the accuracy-vs-depth curve shows *where* it comes from (expected: the raw arm collapses at depth
 while the preprocessed arm degrades gently). The gain being positive for **all three** losses is the
 model-independent result.
+
+## Mitotic-subset eval (phenotype-aware ranking)
+
+Global AP@0.5 is dominated by the common interphase nuclei, so a change that only fixes rare
+**mitotic** reconstruction barely moves it. When a classifier `predictions.csv` is available (pass
+`--predictions-csv <path>`, or drop it under `<project>/classifier_predictions/*/predictions.csv`),
+`--seg-eval` also writes **`recall_vs_iou_by_class.csv`**: per-phenotype recall vs IoU, i.e. the
+fraction of that class's gold objects recovered at each IoU (recall only — predicted objects carry no
+class label, so precision is undefined on a subset). `eval_skip_classes` (e.g. `apoptotic`) drops those
+objects from the per-object aggregates.
+
+To rank a sweep on the mitotic subset instead of global AP, pass `--rank-by=mitotic_recall` as the
+first arg to `collate_ap.py`. Use this for the **mitotic-oversampling** scan (`--oversample-fraction`),
+where the whole point is lifting mitotic recall — the global-AP winner is often not the mitotic winner.
