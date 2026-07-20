@@ -11,7 +11,8 @@ from bfs2.preprocessing import denoise_parallel
 
 @pytest.mark.unit
 def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
-    """Test that denoise_cp3_parallel keeps gpu_slots for 3D inputs when batches are large enough."""
+    """Test that denoise_cp3_parallel keeps gpu_slots for 3D inputs when batches are
+    large enough AND the user has explicitly opted into multi-slot 3D."""
     input_dir = tmp_path / "input"
     input_dir.mkdir(parents=True)
     # Create enough timepoints so gpu_slots are preserved (>= gpu_slots * 2 per GPU)
@@ -33,6 +34,7 @@ def test_denoise_cp3_parallel_keeps_gpu_slots_for_3d(tmp_path, monkeypatch):
         "denoise_channels": "0",
         "tp_range": "1-32",
         "denoise_eval_mode": "3d",
+        "denoise_multislot_3d": "true",  # opt in: 3D otherwise caps to 1 slot
         "gpu_workers": 16,
         "gpu_slots_per_device": 8,
         "const_ch0_raw_max": 200,
@@ -79,6 +81,7 @@ def test_denoise_cp3_parallel_preserves_gpu_slots_for_single_tp_multi_scene(tmp_
         "denoise_channels": "0,1",
         "tp_range": "1",
         "denoise_eval_mode": "3d",
+        "denoise_multislot_3d": "true",  # opt in: 3D otherwise caps to 1 slot
         "gpu_workers": 8,
         "gpu_slots_per_device": 4,
         "const_ch0_raw_max": 650,
@@ -781,3 +784,245 @@ def test_denoise_all_channels_task_skips_tasks_file_when_not_provided(tmp_path, 
 
     argv = captured["args"]
     assert "--tasks_file" not in argv
+
+
+# ---------------------------------------------------------------------------
+# Progress / stall watchdog helpers
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_parse_progress_count_extracts_completed():
+    """parse_progress_count pulls the cumulative completed= count from a heartbeat."""
+    line = "[gpu0] heartbeat: completed=16/0 writes=16/16 pending_writes=0 avg_eval_s=107.56"
+    assert denoise_parallel.parse_progress_count(line) == 16
+
+
+@pytest.mark.unit
+def test_parse_progress_count_returns_none_without_count():
+    """Lines without a completed= token yield None."""
+    assert denoise_parallel.parse_progress_count("[CP3 Runner] Loading models...") is None
+
+
+@pytest.mark.unit
+def test_detect_progress_increment_resets_and_tracks():
+    """An increasing completed= count is progress and updates the tracked value."""
+    made, last = denoise_parallel.detect_progress("completed=5", 3)
+    assert made is True
+    assert last == 5
+
+
+@pytest.mark.unit
+def test_detect_progress_repeated_heartbeat_is_not_progress():
+    """A heartbeat repeating the same count is NOT progress (so a hang is caught)."""
+    made, last = denoise_parallel.detect_progress("completed=5", 5)
+    assert made is False
+    assert last == 5
+
+
+@pytest.mark.unit
+def test_detect_progress_progress_line_counts():
+    """A fresh [Progress] line counts as progress even without a completed= token."""
+    made, last = denoise_parallel.detect_progress("[Progress] 5/? T=181 C=1 | 0.0 tp/s", 4)
+    assert made is True
+    assert last == 4
+
+
+@pytest.mark.unit
+def test_should_abort_on_stall():
+    """No progress for longer than stall_timeout_s aborts with a stall reason."""
+    abort, reason = denoise_parallel.should_abort_subprocess(
+        now=2000.0, last_progress_time=0.0, start_time=0.0, stall_timeout_s=1800.0
+    )
+    assert abort is True
+    assert "no progress" in reason
+
+
+@pytest.mark.unit
+def test_should_not_abort_while_progressing():
+    """A job that advanced recently is never aborted, even after a long runtime."""
+    abort, reason = denoise_parallel.should_abort_subprocess(
+        now=100_000.0, last_progress_time=99_500.0, start_time=0.0, stall_timeout_s=1800.0
+    )
+    assert abort is False
+    assert reason == ""
+
+
+@pytest.mark.unit
+def test_should_abort_on_absolute_ceiling_when_enabled():
+    """When max_runtime_s>0, exceeding it aborts even if progress is recent."""
+    abort, reason = denoise_parallel.should_abort_subprocess(
+        now=5000.0,
+        last_progress_time=4999.0,
+        start_time=0.0,
+        stall_timeout_s=1800.0,
+        max_runtime_s=4000.0,
+    )
+    assert abort is True
+    assert "max runtime" in reason
+
+
+@pytest.mark.unit
+def test_progressing_stream_survives_beyond_old_fixed_budget(tmp_path, monkeypatch):
+    """A subprocess emitting steady progress for far longer than the old
+    num_timepoints*30s budget must run to completion, not be killed."""
+    import time as _time
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir(parents=True)
+    # Make all expected output files exist so verification reports success.
+    expected = denoise_parallel.get_expected_output_filename(str(tmp_path), 0, 1, scene_idx=None)
+    (out_dir / expected).touch()
+
+    class _ProgressStdout:
+        def __init__(self):
+            # Two slow heartbeats that DO advance completed=, then EOF.
+            self._lines = [
+                "[gpu0] heartbeat: completed=1/0 writes=1/1 pending_writes=0\n",
+                "[gpu0] heartbeat: completed=2/0 writes=2/2 pending_writes=0\n",
+                "",
+            ]
+            self._idx = 0
+
+        def readline(self):
+            if self._idx >= len(self._lines):
+                return ""
+            line = self._lines[self._idx]
+            self._idx += 1
+            return line
+
+        def close(self):
+            return None
+
+    class _ProgressProc:
+        def __init__(self, **_kwargs):
+            self.stdout = _ProgressStdout()
+            self.returncode = 0
+
+        def poll(self):
+            return 0 if self.stdout._idx >= len(self.stdout._lines) else None
+
+        def kill(self):  # pragma: no cover - must never be called in this test
+            raise AssertionError("progressing subprocess must not be killed")
+
+        def wait(self, timeout=None):  # pragma: no cover - kill not expected
+            return self.returncode
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _ProgressProc(**kwargs))
+
+    # Advance wall clock 1000s per readline so each step is well past the old
+    # 30s/timepoint budget, yet within the 1800s stall window per step.
+    t0 = _time.time()
+    counter = {"n": 0}
+
+    def fake_time():
+        counter["n"] += 1
+        return t0 + counter["n"] * 1000.0
+
+    monkeypatch.setattr(_time, "time", fake_time)
+
+    exit_code, _message, _n = denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path),
+        output_dir=str(out_dir),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+    )
+
+    assert exit_code == 0
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_caps_gpu_slots_for_3d_by_default(tmp_path, monkeypatch):
+    """3D eval is compute-bound, so multi-slot is capped to 1 by default even
+    when the batch is large enough to otherwise keep the user's slot count."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir(parents=True)
+    for t in range(1, 33):
+        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+
+    output_dir = tmp_path / "out"
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "tp_range": "1-32",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 16,
+        "gpu_slots_per_device": 8,
+        "const_ch0_raw_max": 200,
+        "const_ch0_out_min": 0.05,
+        "const_ch0_out_max": 1.5,
+        "cp3_env_type": "conda",
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0, 1],
+    )
+
+    assert exit_code == 0
+    assert captured["gpu_slots"] == 1
+
+
+@pytest.mark.unit
+def test_denoise_cp3_parallel_forwards_watchdog_params(tmp_path, monkeypatch):
+    """Watchdog knobs from params reach denoise_all_channels_task."""
+    input_dir = tmp_path / "input"
+    input_dir.mkdir(parents=True)
+    for t in range(1, 9):
+        (input_dir / f"sample_C0_T{t:04d}.tif").touch()
+
+    output_dir = tmp_path / "out"
+    captured: dict = {}
+
+    def fake_all_channels_task(**kwargs):
+        captured.update(kwargs)
+        return 0, "ok", 1
+
+    monkeypatch.setattr(denoise_parallel, "denoise_all_channels_task", fake_all_channels_task)
+    monkeypatch.setattr(denoise_parallel, "_resolve_conda_env_name", lambda env_name: (env_name, False))
+
+    params = {
+        "denoise_method": "constant",
+        "denoise_channels": "0",
+        "tp_range": "1-8",
+        "denoise_eval_mode": "3d",
+        "gpu_workers": 4,
+        "gpu_slots_per_device": 1,
+        "denoise_stall_timeout_s": 1234,
+        "denoise_max_runtime_s": 9999,
+        "const_ch0_raw_max": 200,
+        "const_ch0_out_min": 0.05,
+        "const_ch0_out_max": 1.5,
+        "cp3_env_type": "conda",
+    }
+
+    exit_code, _ = denoise_parallel.denoise_cp3_parallel(
+        raw_path=str(input_dir),
+        output_dir=str(output_dir),
+        params=params,
+        scene_idx=0,
+        gpu_devices=[0],
+    )
+
+    assert exit_code == 0
+    assert captured["stall_timeout_s"] == 1234.0
+    assert captured["max_runtime_s"] == 9999.0

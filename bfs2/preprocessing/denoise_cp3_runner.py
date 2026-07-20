@@ -199,11 +199,16 @@ HEARTBEAT_INTERVAL_S = 30.0
 
 
 # Cap on total bytes retained per channel for float_stats percentile/histogram
-# aggregation. Above this, we fall back to unbiased random sampling (never
-# striding, which underestimates sparse high-intensity tails like mitotic
-# nuclei). Default 2 GB ≈ 500 M float32 values — large enough that a typical
-# single-timepoint volume fits whole and only long timelapses get sampled.
+# aggregation. Each timepoint is subsampled at intake (see
+# _FLOAT_STATS_PER_VOLUME_VALUES) so a full-resolution volume is NEVER copied
+# into this buffer; this cap only bounds the aggregate across a long timelapse.
 _FLOAT_STATS_BYTES_CAP = 2 * 1024 * 1024 * 1024
+
+# Per-timepoint sample ceiling. A few million float32 values (~32 MB) is far
+# more than enough for stable percentiles/histogram, and bounds the retained
+# per-volume copy so denoising a 996x917x958 lattice stack (~3.5 GB float32)
+# does not park whole volumes in host RAM as the run progresses.
+_FLOAT_STATS_PER_VOLUME_VALUES = 8_000_000
 
 # Upper outlier trim for histogram + percentile stats. Drops the top
 # 0.01% of voxels to suppress camera hot pixels in the displayed
@@ -212,38 +217,56 @@ _FLOAT_STATS_BYTES_CAP = 2 * 1024 * 1024 * 1024
 _FLOAT_STATS_TRIM_HI_PERCENTILE = 99.99
 
 
-def _accumulate_for_stats(
-    flats: list[np.ndarray], current_bytes: int, new_arr: np.ndarray, cap: int = _FLOAT_STATS_BYTES_CAP
-) -> int:
-    """Append a flat float32 array to the per-channel stats buffer.
+def _subsample_flat(arr: np.ndarray, max_values: int, rng: np.random.Generator) -> np.ndarray:
+    """Return a flat float32 sample of at most ``max_values`` values.
 
-    Returns the new total byte count after a per-volume reservoir rebalance.
-    When the combined buffer would exceed ``cap``, each volume is uniformly
-    random-downsampled to an equal per-volume budget so every timepoint
-    contributes the same number of samples — this avoids biasing
-    percentiles/histogram toward whichever volumes arrived first
-    (e.g. pre-bleaching timepoints in a long timelapse).
+    Samples uniformly with replacement when the array is larger than the
+    ceiling. With-replacement sampling is unbiased for percentiles/histogram
+    and — crucially — avoids materializing a full-population permutation, so a
+    multi-GB volume never spikes host RAM here. The full array is never copied:
+    we index a flat view, producing only the small sample.
     """
-    arr = np.ascontiguousarray(new_arr.ravel(), dtype=np.float32)
-    flats.append(arr)
-    total_bytes = current_bytes + arr.nbytes
+    flat = np.asarray(arr).reshape(-1)
+    if flat.size <= max_values:
+        return np.ascontiguousarray(flat, dtype=np.float32)
+    idx = rng.integers(0, flat.size, size=max_values)
+    return np.ascontiguousarray(flat[idx], dtype=np.float32)
+
+
+def _accumulate_for_stats(
+    flats: list[np.ndarray],
+    current_bytes: int,
+    new_arr: np.ndarray,
+    cap: int = _FLOAT_STATS_BYTES_CAP,
+    per_volume_values: int = _FLOAT_STATS_PER_VOLUME_VALUES,
+) -> int:
+    """Append a subsample of a denoised volume to the per-channel stats buffer.
+
+    The incoming volume is subsampled to at most ``per_volume_values`` values
+    BEFORE storage, so no full-resolution volume is ever retained in RAM.
+    Returns the new total byte count. When the aggregate buffer would exceed
+    ``cap`` across a long timelapse, every stored sample is further reduced to
+    an equal per-volume budget so each timepoint contributes proportionally
+    (avoids biasing percentiles toward whichever volumes arrived first).
+    """
+    rng = np.random.default_rng()
+    sample = _subsample_flat(new_arr, per_volume_values, rng)
+    flats.append(sample)
+    total_bytes = current_bytes + sample.nbytes
 
     if total_bytes <= cap:
         return total_bytes
 
-    # Cap exceeded → rebalance every volume to an equal share so each
-    # timepoint contributes proportionally. ``itemsize`` is the same across
-    # all entries (float32), so byte-cap math reduces to value-cap math.
-    item_size = arr.itemsize
-    per_volume_values = max(1, (cap // item_size) // len(flats))
-    rng = np.random.default_rng()
+    # Aggregate cap exceeded → rebalance every stored sample to an equal share.
+    # ``itemsize`` is the same across all entries (float32), so byte-cap math
+    # reduces to value-cap math. Stored samples are already small (<= the
+    # per-volume ceiling), so without-replacement choice here is cheap.
+    item_size = sample.itemsize
+    budget = max(1, (cap // item_size) // len(flats))
     for i, vol_arr in enumerate(flats):
-        if vol_arr.size <= per_volume_values:
+        if vol_arr.size <= budget:
             continue
-        if per_volume_values <= 10_000_000:
-            idx = rng.choice(vol_arr.size, size=per_volume_values, replace=False)
-        else:
-            idx = rng.permutation(vol_arr.size)[:per_volume_values]
+        idx = rng.choice(vol_arr.size, size=budget, replace=False)
         flats[i] = np.ascontiguousarray(vol_arr[idx], dtype=np.float32)
 
     return sum(a.nbytes for a in flats)
@@ -919,32 +942,41 @@ class ThreadedDenoiser:
             if task.raw_output_path:
                 self.saver.save_async(str(task.raw_output_path), vol.astype(np.uint16), compression=self.compression)
 
-            # Rescale input
+            # Rescale input. Hold as few full-volume copies as possible: with
+            # several tasks in flight, each multi-GB copy held through the long
+            # GPU eval multiplies into tens of GB of host RAM.
             if mode == "dynamic":
                 rescaled_f32, scale = self._rescale_input_dynamic(vol, p_low, p_high)
                 use_out_min, use_out_max = None, None
                 pre_normalized = False
             else:
-                # Constant mode
+                # Constant mode: apply the black-offset correction in place so
+                # we don't allocate a second full-volume buffer (vol_corr).
                 if black_offset > 0:
-                    vol_corr = vol - float(black_offset)
-                    vol_corr[vol_corr < 0] = 0
-                else:
-                    vol_corr = vol
-                rescaled_f32, scale = self._rescale_input_constant(vol_corr, float(ch_raw_max))
+                    vol -= float(black_offset)
+                    np.clip(vol, 0, None, out=vol)
+                rescaled_f32, scale = self._rescale_input_constant(vol, float(ch_raw_max))
                 use_out_min, use_out_max = ch_out_min, ch_out_max
                 pre_normalized = True
+
+            # Source volume no longer needed (the optional raw copy was already
+            # queued above). Free it before the long eval so it isn't pinned.
+            del vol
 
             # GPU denoising (with lock for thread safety)
             _t0 = time.perf_counter_ns()
             out = self._denoise_volume(rescaled_f32, eval_mode, pre_normalized=pre_normalized)
             eval_ns = time.perf_counter_ns() - _t0
+            # Rescaled input is dead once eval returns.
+            del rescaled_f32
 
-            # Collect float statistics
+            # Collect float statistics (subsamples internally — no full copy)
             self._update_float_stats(ch, out)
 
             # Convert to uint16
             dn_out = self._convert_float_to_uint16(out, use_out_min, use_out_max)
+            # Denoised float volume is dead once converted to uint16.
+            del out
 
             # Save output asynchronously (returns ns spent blocked on save queue back-pressure)
             # No copy needed: ownership transfers to saver thread.
@@ -952,8 +984,8 @@ class ThreadedDenoiser:
 
             self._record_task_timing(imread_ns, eval_ns, save_wait_ns)
 
-            # Free memory
-            del vol, rescaled_f32, out, dn_out
+            # Drop our reference (the saver thread keeps its own).
+            del dn_out
 
             # Progress update — include per-task timing breakdown so users
             # can attribute slow runs to imread (slow share), eval (Blackwell
@@ -2224,9 +2256,9 @@ def main():
                 print(f"[CP3 Runner] Channel {ch}: raw_stem={raw_stem}, scene_idx={scene_idx}", flush=True)
 
                 # Initialize float stats collection for this channel.
-                # Accumulate full float arrays (bounded by a bytes cap) so
-                # percentiles/histogram reflect the true distribution rather
-                # than a strided subsample.
+                # Each timepoint is subsampled at intake (see
+                # _accumulate_for_stats) so percentiles/histogram stay accurate
+                # without parking full-resolution volumes in host RAM.
                 ch_float_flats: list[np.ndarray] = []
                 ch_float_bytes = 0
                 ch_float_mins: list[float] = []

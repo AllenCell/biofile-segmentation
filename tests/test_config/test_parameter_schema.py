@@ -109,6 +109,9 @@ class TestDenoiseParameters:
         assert params.denoise_cudnn_benchmark is True
         assert params.denoise_use_bfloat16 is False
         assert params.denoise_compile_model is False
+        assert params.denoise_stall_timeout_s == 1800.0
+        assert params.denoise_max_runtime_s == 0.0  # 0 = disabled
+        assert params.denoise_multislot_3d is False
 
     @pytest.mark.unit
     def test_perf_custom_values(self):
@@ -492,6 +495,22 @@ class TestBFS2ConfigurationValidation:
         assert any("denoise_max_inflight" in msg for msg in messages)
 
     @pytest.mark.unit
+    def test_validate_denoise_stall_timeout_non_positive(self):
+        """Validation fails for a non-positive denoise_stall_timeout_s."""
+        config = BFS2Configuration()
+        config.denoise.denoise_stall_timeout_s = 0
+        messages = config.validate()
+        assert any("denoise_stall_timeout_s" in msg for msg in messages)
+
+    @pytest.mark.unit
+    def test_validate_denoise_max_runtime_negative(self):
+        """Validation fails for a negative denoise_max_runtime_s."""
+        config = BFS2Configuration()
+        config.denoise.denoise_max_runtime_s = -1
+        messages = config.validate()
+        assert any("denoise_max_runtime_s" in msg for msg in messages)
+
+    @pytest.mark.unit
     def test_validate_denoise_perf_defaults_pass(self):
         """Default denoise perf values must not produce validation messages."""
         config = BFS2Configuration()
@@ -499,6 +518,8 @@ class TestBFS2ConfigurationValidation:
         assert not any("denoise_compression" in msg for msg in messages)
         assert not any("denoise_save_queue_depth" in msg for msg in messages)
         assert not any("denoise_max_inflight" in msg for msg in messages)
+        assert not any("denoise_stall_timeout_s" in msg for msg in messages)
+        assert not any("denoise_max_runtime_s" in msg for msg in messages)
 
     @pytest.mark.unit
     def test_validate_valid_config(self, tmp_path):
