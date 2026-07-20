@@ -613,12 +613,13 @@ def render_current_page():
     # The per-page "Debug Mode" checkboxes all drive console log verbosity globally,
     # last-writer-wins: whichever box the user just toggled sets the global level.
     # Applied here in the dispatcher (runs every rerun, every page) so it holds on
-    # all steps. INFO -> all info + errors on the console; WARNING -> only
-    # warnings/errors (info still goes to the JSONL log file). Verbose by default.
+    # all steps. DEBUG -> full logger.debug diagnostics + info + errors on the
+    # console; WARNING -> only warnings/errors (info still goes to the JSONL log
+    # file). Verbose by default.
     try:
         from bfs2.utils.logging_setup import set_console_level
 
-        set_console_level("INFO" if resolve_console_debug(st.session_state) else "WARNING")
+        set_console_level("DEBUG" if resolve_console_debug(st.session_state) else "WARNING")
     except Exception:  # noqa: BLE001 — console verbosity is best-effort, never break a page
         pass
 
@@ -711,7 +712,7 @@ def main():
     try:
         from bfs2.utils.logging_setup import set_console_level
 
-        set_console_level("INFO" if st.session_state.get(_CONSOLE_DEBUG_KEY, True) else "WARNING")
+        set_console_level("DEBUG" if st.session_state.get(_CONSOLE_DEBUG_KEY, True) else "WARNING")
     except Exception:  # noqa: BLE001 — console verbosity is best-effort
         pass
 

@@ -173,6 +173,10 @@ def configure_logging(
     root_logger = logging.getLogger()
     _remove_bfs2_handlers(root_logger)  # idempotent across Streamlit reruns
     root_logger.setLevel(level_value)
+    # Reset the bfs2 namespace level so a prior set_console_level("DEBUG") doesn't
+    # leak across reruns — set_console_level (called right after configure_logging
+    # on every rerun) re-applies the current Debug Mode level from here.
+    logging.getLogger("bfs2").setLevel(logging.NOTSET)
 
     # Console handler so stdlib (and foreign) records render to the terminal.
     if console_output:
@@ -218,12 +222,19 @@ def configure_logging(
 
 
 def set_console_level(level: str | int) -> None:
-    """Set the console handler's level only, leaving the JSONL file handler alone.
+    """Set the console handler's level, leaving the JSONL file handler alone.
 
     Lets the Streamlit "Debug Mode" toggle control terminal verbosity without
-    losing anything from the on-disk log: ``INFO`` shows all info + errors on the
-    console, ``WARNING`` quiets info-level chatter (fast, no per-rerun flood) while
-    still surfacing warnings/errors. The file handler keeps its configured level.
+    losing anything from the on-disk log: ``DEBUG`` shows the full ``logger.debug``
+    diagnostics + info + errors on the console, ``INFO`` shows info + errors, and
+    ``WARNING`` quiets info-level chatter (fast, no per-rerun flood) while still
+    surfacing warnings/errors. The file handler keeps its configured level.
+
+    Because ``configure_logging`` sets the root logger to ``INFO``, a ``DEBUG``
+    record would be dropped at the logger before ever reaching the console handler.
+    So also lower the ``bfs2`` logger namespace to match (never above ``INFO``), so
+    our own debug lines pass the logger check and hit the console — while
+    third-party loggers stay at the root's ``INFO`` and don't flood the terminal.
     Idempotent and safe to call on every rerun.
     """
     lvl = getattr(logging, level.upper()) if isinstance(level, str) else level
@@ -236,6 +247,10 @@ def set_console_level(level: str | int) -> None:
             and not isinstance(handler, logging.FileHandler)
         ):
             handler.setLevel(lvl)
+    # Let our own DEBUG records through the logger-level filter without opening the
+    # gate for third-party DEBUG spam. Capped at INFO so the JSONL file (INFO) and
+    # the debug-off console (WARNING) keep emitting our info lines as before.
+    logging.getLogger("bfs2").setLevel(min(lvl, logging.INFO))
 
 
 def get_logger(name: str | None = None) -> Any:

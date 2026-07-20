@@ -318,6 +318,23 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
         return df
 
     nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
+    tiff_sig = _current_tiff_layout_sig()
+
+    # Warm the get_cached_metadata cache for every real file CONCURRENTLY before the
+    # per-row loop below reads them one at a time. The reads are I/O-bound (remote S3
+    # stream / SMB), so a filelist of many distinct files (one ND2 per position) was
+    # the slow load: each row blocked on its own sequential read. Prefetching with the
+    # same (path, nd2_mode, tiff_sig) cache key means the loop hits warm entries.
+    prefetch_paths: list[str] = []
+    seen_paths: set[str] = set()
+    for _, row in df.iterrows():
+        p = str(row.get("path", "") or "").strip()
+        if p and p not in seen_paths and (is_url_path(p) or safe_path_exists(p)):
+            seen_paths.add(p)
+            prefetch_paths.append(p)
+    if prefetch_paths:
+        _read_metadata_concurrent(prefetch_paths, nd2_mode, tiff_sig)
+
     expanded: list[dict] = []
     for _, row in df.iterrows():
         file_path = str(row.get("path", "") or "").strip()
@@ -327,7 +344,7 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
         meta = None
         if is_url_path(file_path) or safe_path_exists(file_path):
             try:
-                meta = get_cached_metadata(file_path, nd2_mode, _current_tiff_layout_sig())
+                meta = get_cached_metadata(file_path, nd2_mode, tiff_sig)
             except Exception:
                 meta = None
 

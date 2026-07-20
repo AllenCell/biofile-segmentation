@@ -22,6 +22,7 @@ class TestLoggingSetup:
         self._root = logging.getLogger()
         self._saved_handlers = list(self._root.handlers)
         self._saved_level = self._root.level
+        self._saved_bfs2_level = logging.getLogger("bfs2").level
         logging_setup._configured = False
         logging_setup._log_file_path = None
 
@@ -35,6 +36,10 @@ class TestLoggingSetup:
                 finally:
                     self._root.removeHandler(handler)
         self._root.setLevel(self._saved_level)
+        # set_console_level lowers the bfs2 namespace level; restore it so a DEBUG
+        # config doesn't leak into later tests that log through bfs2.* without first
+        # calling configure_logging (which would reset it).
+        logging.getLogger("bfs2").setLevel(self._saved_bfs2_level)
         logging_setup._configured = False
         logging_setup._log_file_path = None
 
@@ -99,6 +104,51 @@ class TestLoggingSetup:
         assert "STEP_INFO_ON" in out_on and "STEP_ERR_ON" in out_on
         assert "STEP_INFO_OFF" not in out_off  # info suppressed when debug off
         assert "STEP_ERR_OFF" in out_off  # errors still shown
+
+    def test_debug_mode_shows_logger_debug_lines_on_console(self, tmp_path, capsys):
+        """Debug Mode ON (set_console_level("DEBUG")) surfaces logger.debug diagnostics.
+
+        Regression: the toggle used to cap at INFO while configure_logging left the
+        root/bfs2 logger at INFO, so the verbose logger.debug() diagnostics in the
+        metadata/IO path (the ones you want during a slow load) never reached the
+        console. DEBUG must show them; WARNING (debug off) must suppress debug+info.
+        """
+        from bfs2.utils.logging_setup import configure_logging, get_logger, set_console_level
+
+        configure_logging(log_dir=tmp_path / "logs", level="INFO", console_output=True, console_colors=False)
+        log = get_logger("bfs2.io.metadata_extractor")  # a real diagnostic module name
+
+        set_console_level("DEBUG")  # Debug Mode ON
+        log.debug("DIAG_DEBUG_ON")
+        log.info("DIAG_INFO_ON")
+        out_on = capsys.readouterr().out
+
+        set_console_level("WARNING")  # Debug Mode OFF
+        log.debug("DIAG_DEBUG_OFF")
+        log.info("DIAG_INFO_OFF")
+        log.error("DIAG_ERR_OFF")
+        out_off = capsys.readouterr().out
+
+        assert "DIAG_DEBUG_ON" in out_on  # <- the fix: debug lines now visible
+        assert "DIAG_INFO_ON" in out_on
+        assert "DIAG_DEBUG_OFF" not in out_off
+        assert "DIAG_INFO_OFF" not in out_off
+        assert "DIAG_ERR_OFF" in out_off  # errors always show
+
+    def test_debug_level_does_not_leak_into_jsonl_file(self, tmp_path):
+        """Even with the console at DEBUG, the JSONL file handler keeps its INFO level."""
+        import json
+
+        from bfs2.utils.logging_setup import configure_logging, get_logger, set_console_level
+
+        log_path = configure_logging(log_dir=tmp_path / "logs", level="INFO", console_output=True, console_colors=False)
+        set_console_level("DEBUG")  # Debug Mode ON — bfs2 logger drops to DEBUG
+        get_logger("bfs2.io.metadata_extractor").debug("FILE_DEBUG_MARKER")
+        get_logger("bfs2.io.metadata_extractor").info("FILE_INFO_MARKER")
+
+        text = (log_path.read_text(encoding="utf-8")) if log_path else ""
+        assert "FILE_INFO_MARKER" in text
+        assert "FILE_DEBUG_MARKER" not in text  # file stays INFO-clean
 
     def test_end_to_end_console_toggle_via_app_flow(self, tmp_path, capsys):
         """Integration: replicate a rerun (configure_logging -> resolve_console_debug

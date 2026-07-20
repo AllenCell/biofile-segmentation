@@ -141,6 +141,55 @@ class TestExpandPathsToPerSceneRows:
         assert len(result) == 1
         assert int(result.iloc[0]["scene_index"]) == 0
 
+    def test_skeleton_prefetches_metadata_concurrently_before_row_loop(self):
+        """Distinct files are warmed via the concurrent prefetch, not read one-at-a-time.
+
+        Regression: the multithreaded reader (_read_metadata_concurrent) was only
+        wired into the metadata-sync path, so loading a filelist of many distinct
+        files still read each one sequentially in this expansion loop. The prefetch
+        must be invoked once with the full set of unique, existing paths.
+        """
+        from bfs2.ui.streamlit_app.pages import load_data
+
+        fake_meta = {"num_scenes": 1, "scene_names": ["S0"], "estimated_well_ids": []}
+        # Include a duplicate path to confirm the prefetch de-dupes.
+        skeleton = pd.DataFrame(
+            [{"path": p, "selected": True, "br_path": ""} for p in ["/f0.nd2", "/f1.nd2", "/f2.nd2", "/f0.nd2"]]
+        )
+        with (
+            patch.object(load_data, "safe_path_exists", return_value=True),
+            patch.object(load_data, "is_url_path", return_value=False),
+            patch.object(load_data, "get_cached_metadata", return_value=fake_meta),
+            patch.object(load_data, "get_state", return_value="nd2_direct"),
+            patch.object(
+                load_data,
+                "_read_metadata_concurrent",
+                wraps=load_data._read_metadata_concurrent,
+            ) as spy,
+        ):
+            result = load_data._expand_paths_to_per_scene_rows(skeleton)
+
+        assert len(result) == 4  # 4 skeleton rows × 1 scene each
+        spy.assert_called_once()
+        prefetched = spy.call_args.args[0]
+        assert set(prefetched) == {"/f0.nd2", "/f1.nd2", "/f2.nd2"}  # unique, existing paths
+
+    def test_skeleton_missing_files_skip_the_prefetch(self):
+        """Non-existent (and non-URL) paths are excluded from the concurrent prefetch."""
+        from bfs2.ui.streamlit_app.pages import load_data
+
+        skeleton = pd.DataFrame([{"path": "/missing.nd2", "selected": True, "br_path": ""}])
+        with (
+            patch.object(load_data, "safe_path_exists", return_value=False),
+            patch.object(load_data, "is_url_path", return_value=False),
+            patch.object(load_data, "get_state", return_value="nd2_direct"),
+            patch.object(load_data, "_read_metadata_concurrent") as spy,
+        ):
+            result = load_data._expand_paths_to_per_scene_rows(skeleton)
+
+        assert len(result) == 1
+        spy.assert_not_called()
+
     def test_expanded_dataframe_has_pipeline_contract_columns(self):
         """Output columns must match what the file-table and crop UI expect."""
         from bfs2.ui.streamlit_app.pages import load_data
