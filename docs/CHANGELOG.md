@@ -5,6 +5,113 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.27.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.26.1...v2.27.0) (2026-07-18)
+
+
+### Added
+
+* capture input+output denoise float-stats; batch-norm reads sidecars (robust recast) ([ab3b4a6](https://github.com/AllenCell/biofile-segmentation/commit/ab3b4a618bb5c7c22f4627baa439c0594dd5803d))
+* **preprocessing:** bead channel-alignment integration + trust object-count crop Z-extent in z-attenuation ([ae1bb77](https://github.com/AllenCell/biofile-segmentation/commit/ae1bb772b61f9958f375c0f8e8fbbee584090be4))
+* **preprocessing:** bead_path filelist column + in-app bead-alignment matrix generation ([8d86dc8](https://github.com/AllenCell/biofile-segmentation/commit/8d86dc8d3728f47005447ccdb0819ac6d445a8cc))
+* **preprocessing:** debris-robust raw_max (per-slice-p99-median) + dynamic method + robust 3D-bbox crop z-extent; z-atten occupancy fixes ([81fa677](https://github.com/AllenCell/biofile-segmentation/commit/81fa677470cf36e0897bc231561c3bdd6ef1577b))
+* **preprocessing:** MIP+Otsu XY-crop detection robust to granular scatter ([#540](https://github.com/AllenCell/biofile-segmentation/issues/540)) ([6ae046f](https://github.com/AllenCell/biofile-segmentation/commit/6ae046fa8da651b413c494a0685daf604c41db2d))
+* **preprocessing:** object-count 3D-bbox Z-extent (robust to autofluorescence) ([245b8a4](https://github.com/AllenCell/biofile-segmentation/commit/245b8a409d533c7f0674bd7ef5de3a94fdd33cf1))
+* **preprocessing:** occupancy z_fit_end + boundary taper for z-atten; approved denoise recast algorithm ([5fbc5de](https://github.com/AllenCell/biofile-segmentation/commit/5fbc5ded90cfb0e522723ff28dcae4550485388c))
+* **preprocessing:** overlay pre-mask delta_z in z-atten QC so masking is visible ([76f9522](https://github.com/AllenCell/biofile-segmentation/commit/76f95221926e790cef75f51ed30449e65732de1e))
+* **preprocessing:** propagate bead-aligned edge-crop to sibling preprocessing crop dirs ([8b2e1b8](https://github.com/AllenCell/biofile-segmentation/commit/8b2e1b8175e41c3fc86c89a61f5ba6c6f62029f8))
+* **tools:** --optimize-contrast 2-pass in process_and_train (shared by scripts 3 & 5) ([c552069](https://github.com/AllenCell/biofile-segmentation/commit/c552069950ace3c88c9336e28f2f141154bb6de5))
+* **tools:** add train_5_good.sh — label-free train on the 5 completed barcodes ([4a91e12](https://github.com/AllenCell/biofile-segmentation/commit/4a91e1230d677c580865dacf820636d8a9918e5f))
+* **tools:** base-params guardrail, GPU-aware training, token cleanup ([c7fb111](https://github.com/AllenCell/biofile-segmentation/commit/c7fb1116d3f0488f27f7a508e095c91b76d70487))
+* **tools:** batch_norm --nuclei-low-pct for role-specific out_min floor ([04c721a](https://github.com/AllenCell/biofile-segmentation/commit/04c721a98de89556a988ac1b940bd8e4d1fa3880))
+* **tools:** batch_norm --out-max-percentile (preserve bright at the output recast) ([7e040da](https://github.com/AllenCell/biofile-segmentation/commit/7e040daf6bae5903d7793d44a7ea8716d40c240c))
+* **tools:** batch_norm --out-min-black-point for a uniform uint16 out_min black point ([04a5126](https://github.com/AllenCell/biofile-segmentation/commit/04a51265a74e62ff7b41799bc79a1f6ef3b93dc9))
+* **tools:** batch_norm keeps no_batch_norm + batch_norm config copies ([471dd16](https://github.com/AllenCell/biofile-segmentation/commit/471dd16031985b44f0001b9d2fd2a1f98e088f54))
+* **tools:** batch_norm raw_max = configurable percentile, full-Z (A+C) ([5d2bff1](https://github.com/AllenCell/biofile-segmentation/commit/5d2bff18fa02ecd97deffe0856043beb291922fb))
+* **tools:** bead-alignment QC — detection overlay, projection montage, napari z-stacks ([5609da4](https://github.com/AllenCell/biofile-segmentation/commit/5609da482c09858c98216fa05a3fe774d53919b6))
+* **tools:** bead-alignment single-file scoring, comment-scanning, imaging deps ([ec1a642](https://github.com/AllenCell/biofile-segmentation/commit/ec1a642ba25e56475ab5d79b2bb01b9ad6e2fe3f))
+* **tools:** build BFS-GUI-canonical project layout (configs/ + paths_csv/) ([56467fd](https://github.com/AllenCell/biofile-segmentation/commit/56467fd2e2fa376659a542704d2eb6d8ce908379))
+* **tools:** camera/channel alignment from bead calibration image ([31ac47f](https://github.com/AllenCell/biofile-segmentation/commit/31ac47f1b9ff74f2b69d8d0134643938c3cd9df2))
+* **tools:** channels-scope + stacks prompts, batch-process + process-and-train bats ([6b839a9](https://github.com/AllenCell/biofile-segmentation/commit/6b839a95c09b46c69e807b97da7c829e70e772c4))
+* **tools:** clickable Windows .bat launchers + issues→filelists driver ([b09d989](https://github.com/AllenCell/biofile-segmentation/commit/b09d98999c9b57e12347c00803e136f7062abb5c))
+* **tools:** configurable raw_max percentile for batch-norm (histogram-derived) ([273d936](https://github.com/AllenCell/biofile-segmentation/commit/273d936b94e5d504d7c809882ba0264161d34be5))
+* **tools:** cross-batch CNR/intensity QC report + batch-norm assessment ([4c33d99](https://github.com/AllenCell/biofile-segmentation/commit/4c33d996751b965717eaf6486e3b472dbb1ade97))
+* **tools:** dump GitHub issue texts alongside the alignment inspection report ([2c42db9](https://github.com/AllenCell/biofile-segmentation/commit/2c42db9d9aa3edc9371f273daa553f9bce2d2cce))
+* **tools:** GUI-vs-headless compare tool, Beaker processing target, unified routes ([2dc9b69](https://github.com/AllenCell/biofile-segmentation/commit/2dc9b697feb1b8366eeede399fe442bb0ac6de7c))
+* **tools:** guided cross-channel bead matching, robust fit, per-bead zoom + 2ch TIFs ([0e86762](https://github.com/AllenCell/biofile-segmentation/commit/0e867628f537bbc8fc9091d9ffa082668b14f1f0))
+* **tools:** offer to persist GITHUB_TOKEN to the Windows user env ([7e06821](https://github.com/AllenCell/biofile-segmentation/commit/7e06821957992f299070a372faa94d4e98295db0))
+* **tools:** params-variant prompt in 3/4/5; batch_norm requires &gt;=2 barcodes ([b1dd250](https://github.com/AllenCell/biofile-segmentation/commit/b1dd250382e048e21c36bc4307105bbe2956cac1))
+* **tools:** per-barcode channel_map.csv + Linux .sh scripts ([47f8587](https://github.com/AllenCell/biofile-segmentation/commit/47f8587b20f135a2b1b564e0e0561682e304bf56))
+* **tools:** per-plate denoise batch normalization (7_batch_norm) ([e3db351](https://github.com/AllenCell/biofile-segmentation/commit/e3db351f84ddd54fdc92d0a6432650d52f01043c))
+* **tools:** phase-correlation pre-alignment + inspect-from-issues for channel alignment ([da5cf00](https://github.com/AllenCell/biofile-segmentation/commit/da5cf002c41c4193581ba570ffb3270ac0acd46f))
+* **tools:** prompt for output paths in bats 2-5 ([e253352](https://github.com/AllenCell/biofile-segmentation/commit/e2533527617c3ec70802dc97ec23bb13ee258e0e))
+* **tools:** redenoise_biliverdin.sh — role-specific out_min re-denoise ([14ad772](https://github.com/AllenCell/biofile-segmentation/commit/14ad77237238b09ad33b965f1658c9a7547019fe))
+* **tools:** replace full-FOV montage with 4 Z-binned per-bead zoom montages ([b98f376](https://github.com/AllenCell/biofile-segmentation/commit/b98f376072f7442d3a98d6d5b537c8caf107e682))
+* **tools:** run FMS-needing scripts under an external (Windows/pyenv) Python from WSL2 ([b3b6bdb](https://github.com/AllenCell/biofile-segmentation/commit/b3b6bdb42f981b7ea69e895e293879be4996ba8d))
+* **tools:** run-type output layout so runs don't overwrite (no_batch_norm/batch_norm) ([0270fb6](https://github.com/AllenCell/biofile-segmentation/commit/0270fb6d2921e50fdf1022ab7806aa38ce5caba1))
+* **training:** composable edge losses, deep supervision, throughput wins for label-free ([#539](https://github.com/AllenCell/biofile-segmentation/issues/539)) ([1fa6557](https://github.com/AllenCell/biofile-segmentation/commit/1fa6557858a5f489b70e3bd91fd55d5e4a0a7534))
+* **training:** composite cell seg-eval + per-pair gold resolution for pooled runs ([#545](https://github.com/AllenCell/biofile-segmentation/issues/545)) ([29285a8](https://github.com/AllenCell/biofile-segmentation/commit/29285a8f3389415e03a7d7b3ccdcd735ed36a882))
+* **training:** label-free data-scaling learning curve + fixed-holdout split + Tversky default ([#543](https://github.com/AllenCell/biofile-segmentation/issues/543)) ([4353ee3](https://github.com/AllenCell/biofile-segmentation/commit/4353ee374cc28a0c504c38783c77d25684ea191b))
+* **training:** phenotype-aware label-free seg-eval (mitotic recall + per-class curves) ([#542](https://github.com/AllenCell/biofile-segmentation/issues/542)) ([8c274c0](https://github.com/AllenCell/biofile-segmentation/commit/8c274c08cb006fab60faeac09518073c737d02f8))
+
+
+### Fixed
+
+* address CodeRabbit review on PR [#533](https://github.com/AllenCell/biofile-segmentation/issues/533) (docs + scripts) ([348b847](https://github.com/AllenCell/biofile-segmentation/commit/348b84705f55984053176426a0e9c721951d627f))
+* **classification:** classify stage used BatchClassifier.load (does not exist) ([#544](https://github.com/AllenCell/biofile-segmentation/issues/544)) ([77ae79c](https://github.com/AllenCell/biofile-segmentation/commit/77ae79c8e1f1f77c12f90882515dd125335d30b3))
+* **cli:** exclude pre-installed fork wheels from cp314t installer resolve ([#534](https://github.com/AllenCell/biofile-segmentation/issues/534)) ([66e0bc5](https://github.com/AllenCell/biofile-segmentation/commit/66e0bc5df7724b09b2c236160bd7ec5a2223b7c8))
+* **preprocessing:** exclude apoptotic/mitotic debris from the z-attenuation gain fit ([da06342](https://github.com/AllenCell/biofile-segmentation/commit/da06342608369a49eacbe2b8e007e85416b8643c))
+* **preprocessing:** finalize label-free recast — out_min=mode (both channels), occ_floor=1% ([d8cf2a4](https://github.com/AllenCell/biofile-segmentation/commit/d8cf2a4cc043fafddd6fec4641535059e2ab0c3c))
+* **preprocessing:** flip dynamic out_min_pct default 65-&gt;0 in denoise_parallel too ([5f60b68](https://github.com/AllenCell/biofile-segmentation/commit/5f60b68451ca144321578600ed1e37034fba3260))
+* **preprocessing:** keep crop z-extra volumes paired with their channel IDs ([f3192cd](https://github.com/AllenCell/biofile-segmentation/commit/f3192cd452c6d4de407add3c2b51f3f76dc28559))
+* **preprocessing:** mask compact apoptotic/mitotic objects from z-atten fit signal ([7ba8695](https://github.com/AllenCell/biofile-segmentation/commit/7ba8695cc1900e8ab61964959a53d3d3ca41640c))
+* **preprocessing:** retry XY crop with robust threshold when it collapses to full frame ([ebd937f](https://github.com/AllenCell/biofile-segmentation/commit/ebd937fef3f31b4760e178fafe17360bb9979952))
+* **preprocessing:** serialize concurrent align + correct converge_resume config paths ([3ff0cc3](https://github.com/AllenCell/biofile-segmentation/commit/3ff0cc36a17beaa8bb00e7b946e7224260851d96))
+* **preprocessing:** stop 3D-bbox Z-crop drifting + persist crop box to source filelist ([e6013fa](https://github.com/AllenCell/biofile-segmentation/commit/e6013fa23e60149a9b56a0b1589f37239db032d8))
+* **preprocessing:** thread real per-scene crop coords to black-ref on re-runs (BR/raw mismatch) ([5ceecf6](https://github.com/AllenCell/biofile-segmentation/commit/5ceecf6002f7dd89c08fbf6d5f24aa09149926d0))
+* **preprocessing:** unify crop on shared multi-channel BR-subtracted path (GUI == headless) ([54dcb2e](https://github.com/AllenCell/biofile-segmentation/commit/54dcb2e779ccbc6eeaaf392ff2432dc5f15428ab))
+* **preprocessing:** use raw_path_stem for crop diag tag (ruff F821 on get_path_stem) ([abaa13e](https://github.com/AllenCell/biofile-segmentation/commit/abaa13e2e8cf3d6c87f0e2aebe18ab282ba10dda))
+* prevent silent model substitution when cpdino dependencies missing ([#535](https://github.com/AllenCell/biofile-segmentation/issues/535)) ([736be30](https://github.com/AllenCell/biofile-segmentation/commit/736be30e8486d6a8309277d32ad4759660478d0f))
+* **tools:** accept plate folder as project root; remember build location ([8362b6d](https://github.com/AllenCell/biofile-segmentation/commit/8362b6d6c1dae516195d06ed9f8b5f1231e65fb0))
+* **tools:** add corrected converge_resume.sh (was dropped by a bad git add) ([3b010ff](https://github.com/AllenCell/biofile-segmentation/commit/3b010ff1dc490fd7334030ebc1cc731f957348b7))
+* **tools:** batch_norm --out-max-percentile default 99 -&gt; 99.99 ([7b2d9db](https://github.com/AllenCell/biofile-segmentation/commit/7b2d9dbb35d59bb00308ffb01d08d1d9e01a82ad))
+* **tools:** batch-norm writes out_min/out_max in CP3-float scale (was uint16, broke contrast) ([31861a0](https://github.com/AllenCell/biofile-segmentation/commit/31861a0f1d6784fe28a32ba1766cd0acb70dadea))
+* **tools:** correct converge-resume against actual project layout ([59cb2be](https://github.com/AllenCell/biofile-segmentation/commit/59cb2bee785c50aa854ed4d427cf4086f9ec203e))
+* **tools:** force FL correction channels; auto-detect CP3 denoise env; single-line bat commands ([4c32230](https://github.com/AllenCell/biofile-segmentation/commit/4c32230e92fc0d4b9d469b23132f7193ca06ebd8))
+* **tools:** gate converge_resume on editable-source bfs2 (not stale pinned copy) ([014d180](https://github.com/AllenCell/biofile-segmentation/commit/014d180f8f039be6dae56c9520d70739fe922dd6))
+* **tools:** group batch-norm z-score verification by role, not channel index ([84630b7](https://github.com/AllenCell/biofile-segmentation/commit/84630b7941ea3ba4c393f6e4ebd0717bc2536e32))
+* **tools:** guarantee run folders are self-contained (filelist + params) ([f3827c6](https://github.com/AllenCell/biofile-segmentation/commit/f3827c67aede95b7471b020dc499c59bdb1581f8))
+* **tools:** non-destructive stack limit + FL preprocess channels ([caff909](https://github.com/AllenCell/biofile-segmentation/commit/caff909d49e2b2bbcf887b9fc29462e294421584))
+* **tools:** per-barcode channel assignment + issue-scope prompt ([704b6b2](https://github.com/AllenCell/biofile-segmentation/commit/704b6b2e83c5108c17ff7b001ea1cd57c70e5e91))
+* **tools:** prompt for BFS + aicsfiles paths in install bat ([617f505](https://github.com/AllenCell/biofile-segmentation/commit/617f505b667123708a0f0d2ca96836e7e08250b6))
+* **tools:** propagate batch_norm const_ch to configs/, not root (denoise read defaults) ([15f692f](https://github.com/AllenCell/biofile-segmentation/commit/15f692fce8497c1b655417436c980e038d0450e9))
+* **tools:** read old recast from pristine *_no_batch_norm snapshot for back-conversion ([d143fd7](https://github.com/AllenCell/biofile-segmentation/commit/d143fd7542fd2f08d3bd86f1df08e27691169819))
+* **tools:** redenoise_biliverdin now 2-pass (raw_max coupling) + configs propagation ([fa8282d](https://github.com/AllenCell/biofile-segmentation/commit/fa8282d9a1d4e33c3da732a972135820f48b7dc3))
+* **tools:** refresh channel_name_map per barcode in the remapped params CSV ([7d11ef7](https://github.com/AllenCell/biofile-segmentation/commit/7d11ef78bc04bf4a975fc3a46b76bf7d55928867))
+* **tools:** resolve bfs CLI path in process_and_train (works when run directly) ([1bad93c](https://github.com/AllenCell/biofile-segmentation/commit/1bad93cf854e1095ed625f1ded37df3b88f8c327))
+* **training:** share the label-free z-score cache across models under one output dir ([#541](https://github.com/AllenCell/biofile-segmentation/issues/541)) ([383ba34](https://github.com/AllenCell/biofile-segmentation/commit/383ba346993414c5333107889b889b2d7469c063))
+
+
+### Performance
+
+* **preprocessing:** keep GPU slots fed for small-batch denoise (2-GPU underuse) ([c8932ef](https://github.com/AllenCell/biofile-segmentation/commit/c8932ef984943da70366d950a2c309bdbbb99d16))
+* **preprocessing:** use cpu_workers parallelism for black-ref/z-atten (match GUI walltime) ([86028d3](https://github.com/AllenCell/biofile-segmentation/commit/86028d385cf03f5c838a8841e0438a1272af012d))
+* **tools:** GPU-accelerate bead alignment (CuPy + CPU fallback), cut RAM ~10x ([e6500dc](https://github.com/AllenCell/biofile-segmentation/commit/e6500dc8ccc766468b88b42cbf85adc3dea94638))
+
+
+### Documentation
+
+* add label-free-from-issues runbook + Windows 5-stack quickstart ([e0ce7d1](https://github.com/AllenCell/biofile-segmentation/commit/e0ce7d18754530072912cd2eb96a830bb7628a99))
+* label-free-from-issues runbook + Windows 5-stack quickstart ([4a2487b](https://github.com/AllenCell/biofile-segmentation/commit/4a2487bacb0985658f4a8b4029b995b97c26d04f))
+* **tools:** add converge_resume README (playbook + SRC/BFS editable gotcha) ([3d8ebf1](https://github.com/AllenCell/biofile-segmentation/commit/3d8ebf1b825d543cdfd1b6c41872aa7a03cd616f))
+* **workflows:** regenerate HTML [skip ci] ([6196b2b](https://github.com/AllenCell/biofile-segmentation/commit/6196b2bfd19193c77b02a0cafa0523385f01c593))
+
+
+### Testing
+
+* **preprocessing:** disable object-count Z override in crop-logic tests ([9429566](https://github.com/AllenCell/biofile-segmentation/commit/94295660312ddd70248ad9906cb7d0579efb977f))
+* **preprocessing:** mark TRT thread-safety forward test gpu + run on real CUDA ([75fe32c](https://github.com/AllenCell/biofile-segmentation/commit/75fe32ceaa00f4ad0f9403cf95b8ed814b33d237))
+* **tools:** make beaker-submit argv test OS-agnostic (Windows path separators) ([2cd2e40](https://github.com/AllenCell/biofile-segmentation/commit/2cd2e40599f8ff6c696c86f773ab56a64b2f7803))
+
 ## [2.26.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.26.0...v2.26.1) (2026-07-10)
 
 

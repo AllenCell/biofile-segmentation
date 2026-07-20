@@ -5,7 +5,7 @@
 
 aicspylibczi==3.3.1
     # via bioio-czi
-aiobotocore==3.7.0
+aiobotocore==3.8.0
     # via s3fs
 aiohappyeyeballs==2.7.1
     # via aiohttp
@@ -35,13 +35,13 @@ antlr4-python3-runtime==4.9.3
     # via
     #   hydra-core
     #   omegaconf
-anyio==4.14.1
+anyio==4.14.2
     # via
     #   starlette
     #   streamlit
 app-model==0.5.1
     # via napari
-asttokens==3.0.1
+asttokens==3.0.2
     # via stack-data
 attrs==26.1.0
     # via
@@ -74,11 +74,11 @@ blinker==1.9.0
     # via
     #   flask
     #   streamlit
-botocore==1.43.0
+botocore==1.43.46
     # via aiobotocore
 bottle==0.13.4
     # via pywebview
-build==1.5.1
+build==1.5.0
     # via npe2
 cachetools==7.1.4
     # via streamlit
@@ -141,7 +141,7 @@ dash==4.4.0
     #   bfs2 (pyproject.toml)
     #   dash-ag-grid
     #   dash-mantine-components
-dash-ag-grid==35.2.0
+dash-ag-grid==35.3.0
     # via bfs2 (pyproject.toml)
 dash-dynamic-grid-layout==0.1.3
     # via bfs2 (pyproject.toml)
@@ -149,7 +149,7 @@ dash-iconify==0.1.2
     # via bfs2 (pyproject.toml)
 dash-mantine-components==2.8.0
     # via bfs2 (pyproject.toml)
-dask==2026.7.0
+dask==2026.7.1
     # via
     #   bfs2 (pyproject.toml)
     #   bioio
@@ -172,7 +172,7 @@ deprecated==1.3.1
     # via ome-zarr
 deprecation==2.1.0
     # via centrosome
-distributed==2026.7.0
+distributed==2026.7.1
     # via dask
 docstring-parser==0.18.0
     # via magicgui
@@ -184,13 +184,13 @@ elementpath==5.1.3
     # via xmlschema
 executing==2.2.1
     # via stack-data
-fastapi==0.139.0
+fastapi==0.139.2
     # via bfs2 (pyproject.toml)
 fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.29.7
+filelock==3.31.0
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -231,7 +231,7 @@ geff-spec==1.1.1
     # via geff
 gitdb==4.0.12
     # via gitpython
-gitpython==3.1.50
+gitpython==3.1.52
     # via streamlit
 google-crc32c==1.8.0
     # via zarr
@@ -361,7 +361,7 @@ markupsafe==3.0.3
     #   flask
     #   jinja2
     #   werkzeug
-matplotlib==3.11.0
+matplotlib==3.11.1
     # via
     #   napari-arboretum
     #   napari-matplotlib
@@ -383,7 +383,7 @@ multidict==6.7.1
     #   aiobotocore
     #   aiohttp
     #   yarl
-napari==0.7.1
+napari==0.8.0
     # via
     #   bfs2 (pyproject.toml)
     #   napari-arboretum
@@ -406,7 +406,7 @@ napari-plugin-manager==0.1.11
     # via napari
 napari-svg==0.2.1
     # via napari
-narwhals==2.23.0
+narwhals==2.24.0
     # via
     #   altair
     #   plotly
@@ -493,9 +493,9 @@ numpy==2.4.6
     #   vispy
     #   xarray
     #   zarr
-nvidia-libnvcomp-cu13==5.2.0.13
+nvidia-libnvcomp-cu13==5.3.0.16
     # via nvidia-nvcomp-cu13
-nvidia-nvcomp-cu13==5.2.0.13
+nvidia-nvcomp-cu13==5.3.0.16
     # via bfs2 (pyproject.toml)
 ome-types==0.6.3
     # via
@@ -574,7 +574,7 @@ pint==0.25.3
     #   ome-types
 pip==26.1.2
     # via napari-plugin-manager
-platformdirs==4.10.0
+platformdirs==4.10.1
     # via
     #   choreographer
     #   jupyter-core
@@ -615,7 +615,7 @@ psygnal==0.15.1
     #   npe2
 pure-eval==0.2.3
     # via stack-data
-pyarrow==25.0.0
+pyarrow==24.0.0
     # via
     #   bfs2 (pyproject.toml)
     #   streamlit
@@ -804,7 +804,7 @@ starlette==1.3.1
     # via
     #   fastapi
     #   streamlit
-streamlit==1.59.1
+streamlit==1.59.2
     # via bfs2 (pyproject.toml)
 structlog==26.1.0
     # via bfs2 (pyproject.toml)
@@ -824,7 +824,7 @@ termcolor==3.3.0
     # via fire
 threadpoolctl==3.6.0
     # via scikit-learn
-tifffile==2026.6.1
+tifffile==2026.7.14
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -860,7 +860,7 @@ tornado==6.5.7
     #   distributed
     #   ipykernel
     #   jupyter-client
-tqdm==4.68.4
+tqdm==4.69.0
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
@@ -873,7 +873,7 @@ traitlets==5.15.1
     #   jupyter-core
     #   matplotlib-inline
     #   qtconsole
-typer==0.26.8
+typer==0.27.0
     # via
     #   geff
     #   npe2
@@ -934,7 +934,7 @@ wcwidth==0.8.2
     # via prompt-toolkit
 webencodings==0.5.1
     # via tinycss2
-websockets==16.1
+websockets==16.1.1
     # via streamlit
 werkzeug==3.1.8
     # via
