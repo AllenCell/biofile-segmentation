@@ -22,8 +22,8 @@ if exist "%PROJ_ROOT%\batch_norm" ( set "PROJ_ROOT=%PROJ_ROOT%\batch_norm" ) els
 set "ZOO=%BFS%\models\labelfree"
 set "OUTPUT_DIR=%BFS%\training"
 
-REM  --- tuning knobs (defaults = the quick 5-epoch validation run) ---
-set "N_EPOCHS=5"
+REM  --- tuning knobs (defaults: 30 epochs, batch_size 8, test_split 0.2 = production recipe; edit N_EPOCHS for a quick run) ---
+set "N_EPOCHS=30"
 set "TEST_SPLIT=0.2"
 set "SCOPE=per-barcode"
 REM  Auto-detect GPUs: dual -> train nuclei+cell in PARALLEL (0,1); single -> SEQUENTIAL (0).
@@ -95,7 +95,13 @@ echo Training nuclei + cell over:
 echo    !PROJECTS!
 echo epochs=%N_EPOCHS%  test-split=%TEST_SPLIT%  scope=%SCOPE%  gpus=%GPU_DEVICES%
 echo.
-"%PY%" "%SRC%\scripts\labelfree_train.py" --projects "!PROJECTS!" --init-nuclei "%ZOO%\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" --init-cell "%ZOO%\Nikon_40x_WI_case1\cell\epoch_707.ckpt" --compartments "nuclei,cell" --scope %SCOPE% --n-epochs %N_EPOCHS% --test-split %TEST_SPLIT% --output-dir "%OUTPUT_DIR%" --gpu-devices "%GPU_DEVICES%"
+echo.
+echo Extra training flags -- feature-parity passthrough to bfs train_labelfree_select.
+echo   e.g. --cnr-gate --cnr-gate-min 5 --oversample-fraction 0.3 --class-fraction-rules "mitotic>=1:0.3"
+set "TRAIN_EXTRA="
+set /p "TRAIN_EXTRA=  Extra train flags []: "
+
+"%PY%" "%SRC%\scripts\labelfree_train.py" --projects "!PROJECTS!" --init-nuclei "%ZOO%\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" --init-cell "%ZOO%\Nikon_40x_WI_case1\cell\epoch_707.ckpt" --compartments "nuclei,cell" --scope %SCOPE% --n-epochs %N_EPOCHS% --test-split %TEST_SPLIT% --output-dir "%OUTPUT_DIR%" --gpu-devices "%GPU_DEVICES%" %TRAIN_EXTRA%
 if errorlevel 1 ( echo. & echo Training failed ^(see above^). & %PAUSE% & exit /b 1 )
 
 echo.

@@ -107,13 +107,21 @@ def test_load_3d_rejects_non_3d(tmp_path):
 
 
 @pytest.mark.unit
-def test_discover_target_map_empty_on_discovery_error(tmp_path, monkeypatch):
-    """A discovery failure (e.g. suffix-mode dir / non-project) yields an empty map, not a raise."""
+def test_discover_target_map_none_on_discovery_error(tmp_path, monkeypatch):
+    """A discovery FAILURE (e.g. suffix-mode dir / non-project) yields the None sentinel, not a raise
+    and not an empty {} (which would be indistinguishable from a successful-but-empty discovery)."""
 
     def boom(*a, **k):
         raise FileNotFoundError("no preprocessed/ folder")
 
     monkeypatch.setattr("bfs2.training.labelfree_project.discover_project_pairs", boom)
+    assert _discover_target_map(tmp_path, "nuclei", "raw", "auto") is None
+
+
+@pytest.mark.unit
+def test_discover_target_map_empty_dict_on_successful_but_empty_discovery(tmp_path, monkeypatch):
+    """A successful discovery that matched no pairs returns an empty dict (distinct from None)."""
+    monkeypatch.setattr("bfs2.training.labelfree_project.discover_project_pairs", lambda *a, **k: [])
     assert _discover_target_map(tmp_path, "nuclei", "raw", "auto") == {}
 
 
@@ -244,6 +252,128 @@ def test_apply_cnr_gate_shape_mismatch_keeps_crop(tmp_path, monkeypatch):
     result = apply_cnr_gate(pairs, _request(project, cnr_gate_min=5.0, cnr_gate_min_good_fraction=0.7))
     assert "bad" in {p.stem for p in result.kept}
     assert result.n_unevaluable >= 1
+
+
+@pytest.mark.unit
+def test_apply_cnr_gate_cross_source_rejects_crop_absent_from_reference(tmp_path, monkeypatch):
+    """Cross-source gating (judge crops on the denoised source, train on raw): a crop that is absent
+    from the reference source is REJECTED, so raw- and denoised-trained models use the same crops."""
+    project = tmp_path / "proj"
+    project.mkdir()
+    sig, msk = {}, {}
+    for stem, fade in (("good", None), ("extra", None)):  # both bright; 'extra' only in the train source
+        s, m = project / f"{stem}.tif", project / f"{stem}_mask.tif"
+        tifffile.imwrite(str(s), _volume(fade_from=fade))
+        tifffile.imwrite(str(m), _mask())
+        sig[stem], msk[stem] = s, m
+    reference_fl, train_fl = "denoised", "raw"
+
+    def fake_discover(pd, comp, fl_source, use_aligned="auto"):
+        stems = ["good"] if fl_source == reference_fl else ["good", "extra"]  # 'extra' missing from reference
+        return [LFSourcePair(stem=s, input_path=sig[s], target_path=sig[s], dataset_dir=pd) for s in stems]
+
+    def fake_resolve(mask_src, project_dir, compartment="nuclei"):
+        return next((msk[s] for s, p in sig.items() if p == mask_src), None)
+
+    monkeypatch.setattr("bfs2.training.labelfree_project.discover_project_pairs", fake_discover)
+    monkeypatch.setattr("bfs2.training.labelfree_seg_eval.resolve_gold_mask_path", fake_resolve)
+    pairs = [
+        LFSourcePair(stem=s, input_path=sig[s], target_path=sig[s], dataset_dir=project) for s in ("good", "extra")
+    ]
+    result = apply_cnr_gate(
+        pairs,
+        _request(
+            project,
+            fl_source=train_fl,
+            cnr_gate_fl_source=reference_fl,
+            cnr_gate_min=5.0,
+            cnr_gate_min_good_fraction=0.7,
+        ),
+    )
+    assert "extra" in {p.stem for p in result.rejected}  # absent from reference -> rejected
+    assert "good" in {p.stem for p in result.kept}  # present + bright -> kept
+
+
+@pytest.mark.unit
+def test_apply_cnr_gate_cross_source_keeps_crops_when_reference_unavailable(tmp_path, monkeypatch):
+    """Cross-source gating must NOT reject crops when the reference source is UNAVAILABLE (discovery
+    raises -> None sentinel) -- an unavailable/broken reference can't drop the whole training set."""
+    project = tmp_path / "proj"
+    project.mkdir()
+    sig, msk = {}, {}
+    for stem in ("good", "extra"):
+        s, m = project / f"{stem}.tif", project / f"{stem}_mask.tif"
+        tifffile.imwrite(str(s), _volume(fade_from=None))
+        tifffile.imwrite(str(m), _mask())
+        sig[stem], msk[stem] = s, m
+    reference_fl, train_fl = "denoised", "raw"
+
+    def fake_discover(pd, comp, fl_source, use_aligned="auto"):
+        if fl_source == reference_fl:
+            raise FileNotFoundError("reference source unavailable")  # -> None sentinel, keep crops
+        return [LFSourcePair(stem=s, input_path=sig[s], target_path=sig[s], dataset_dir=pd) for s in ("good", "extra")]
+
+    def fake_resolve(mask_src, project_dir, compartment="nuclei"):
+        return next((msk[s] for s, p in sig.items() if p == mask_src), None)
+
+    monkeypatch.setattr("bfs2.training.labelfree_project.discover_project_pairs", fake_discover)
+    monkeypatch.setattr("bfs2.training.labelfree_seg_eval.resolve_gold_mask_path", fake_resolve)
+    pairs = [
+        LFSourcePair(stem=s, input_path=sig[s], target_path=sig[s], dataset_dir=project) for s in ("good", "extra")
+    ]
+    result = apply_cnr_gate(
+        pairs,
+        _request(
+            project,
+            fl_source=train_fl,
+            cnr_gate_fl_source=reference_fl,
+            cnr_gate_min=5.0,
+            cnr_gate_min_good_fraction=0.7,
+        ),
+    )
+    assert result.rejected == []  # unavailable reference (None) -> nothing rejected (contract preserved)
+    assert {p.stem for p in result.kept} == {"good", "extra"}
+    assert result.n_unevaluable == 2
+
+
+@pytest.mark.unit
+def test_apply_cnr_gate_cross_source_report_only_never_rejects(tmp_path, monkeypatch):
+    """Report-only (cnr_gate_min_good_fraction=0): a crop absent from the reference source is NOT
+    rejected -- the synthetic 'evaluated failure' must be marked passed so report-only never drops."""
+    project = tmp_path / "proj"
+    project.mkdir()
+    sig, msk = {}, {}
+    for stem in ("good", "extra"):
+        s, m = project / f"{stem}.tif", project / f"{stem}_mask.tif"
+        tifffile.imwrite(str(s), _volume(fade_from=None))
+        tifffile.imwrite(str(m), _mask())
+        sig[stem], msk[stem] = s, m
+    reference_fl, train_fl = "denoised", "raw"
+
+    def fake_discover(pd, comp, fl_source, use_aligned="auto"):
+        stems = ["good"] if fl_source == reference_fl else ["good", "extra"]  # 'extra' absent from reference
+        return [LFSourcePair(stem=s, input_path=sig[s], target_path=sig[s], dataset_dir=pd) for s in stems]
+
+    def fake_resolve(mask_src, project_dir, compartment="nuclei"):
+        return next((msk[s] for s, p in sig.items() if p == mask_src), None)
+
+    monkeypatch.setattr("bfs2.training.labelfree_project.discover_project_pairs", fake_discover)
+    monkeypatch.setattr("bfs2.training.labelfree_seg_eval.resolve_gold_mask_path", fake_resolve)
+    pairs = [
+        LFSourcePair(stem=s, input_path=sig[s], target_path=sig[s], dataset_dir=project) for s in ("good", "extra")
+    ]
+    result = apply_cnr_gate(
+        pairs,
+        _request(
+            project,
+            fl_source=train_fl,
+            cnr_gate_fl_source=reference_fl,
+            cnr_gate_min=5.0,
+            cnr_gate_min_good_fraction=0.0,  # report-only
+        ),
+    )
+    assert result.rejected == []  # report-only never rejects, even for a reference-absent crop
+    assert {p.stem for p in result.kept} == {"good", "extra"}
 
 
 @pytest.mark.unit

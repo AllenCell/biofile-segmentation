@@ -13,9 +13,11 @@ from bfs2.training.labelfree_trainer import (
     _build_scheduler,
     _chunk_coords,
     _random_patch,
+    _random_tile_starts,
     _should_early_stop,
     _snapshot_name,
     _split_pairs,
+    _stack_tile_order,
     collect_lf_pairs,
     prepare_lf_staging,
     zscore,
@@ -320,6 +322,69 @@ def test_chunk_coords_drop_last_drops_trailing_partial():
 def test_chunk_coords_drop_last_keeps_the_only_partial_batch():
     """A stack with fewer than batch_size tiles must still train -- never drop the only batch."""
     assert _chunk_coords([(0,), (1,)], 8, drop_last=True) == [[(0,), (1,)]]
+
+
+# --------------------------------------------------------------------------------------
+# Per-stack sampling order helpers (shared by the training loop and the run-report count)
+# --------------------------------------------------------------------------------------
+def _n_trained(order: list, batch_size: int, drop_partial: bool) -> int:
+    """Mirror the trainer's per-stack trained-tile count: sum of chunk lengths after drop_partial."""
+    return sum(len(c) for c in _chunk_coords(order, batch_size, drop_last=drop_partial))
+
+
+@pytest.mark.unit
+def test_random_tile_starts_count_is_patches_per_volume():
+    """Random sampling draws exactly max(1, patches_per_volume) crops (floored at 1)."""
+    rng = np.random.default_rng(0)
+    assert len(_random_tile_starts((6, 8, 8), (4, 4, 4), 10, rng)) == 10
+    assert len(_random_tile_starts((6, 8, 8), (4, 4, 4), 0, rng)) == 1  # floored at 1
+
+
+@pytest.mark.unit
+def test_stack_tile_order_plain_permutation_without_flags():
+    """Without oversample flags the order is a permutation: every tile exactly once."""
+    coords = [(i,) for i in range(5)]
+    order = _stack_tile_order(coords, None, 0.0, np.random.default_rng(0))
+    assert sorted(order) == coords  # same multiset, no duplication
+
+
+@pytest.mark.unit
+def test_stack_tile_order_duplicates_oversample_tiles():
+    """With flags the order duplicates oversample tiles, so it is longer than the raw tile grid."""
+    coords = [(i,) for i in range(4)]
+    flags = [False, False, False, True]  # 3 common + 1 oversample
+    order = _stack_tile_order(coords, flags, 0.5, np.random.default_rng(0))
+    # target 0.5 over a 3-common base solves over_count = round(0.5*3/0.5) = 3 -> len 3 + 3 = 6.
+    assert len(order) == 6
+    assert order.count((3,)) == 3  # the oversample tile duplicated to hit the fraction
+
+
+@pytest.mark.unit
+def test_n_trained_tiles_matches_random_sampling():
+    """n_trained_tiles for random sampling reflects patches_per_volume, honoring drop_partial."""
+    rng = np.random.default_rng(0)
+    order = _random_tile_starts((6, 8, 8), (4, 4, 4), 10, rng)
+    # eager path (drop_partial False) trains every drawn crop; compiled path drops the trailing partial.
+    assert _n_trained(order, batch_size=4, drop_partial=False) == 10
+    assert _n_trained(order, batch_size=4, drop_partial=True) == 8  # floor(10/4)*4
+
+
+@pytest.mark.unit
+def test_n_trained_tiles_matches_oversampled_sampling():
+    """n_trained_tiles for oversampled tile sampling counts the duplicated order, not the raw grid."""
+    coords = [(i,) for i in range(4)]
+    flags = [False, False, False, True]
+    order = _stack_tile_order(coords, flags, 0.5, np.random.default_rng(0))
+    assert len(order) == 6 > len(coords)  # duplicated beyond the 4 raw tiles
+    assert _n_trained(order, batch_size=2, drop_partial=True) == 6  # exact multiple of 2, nothing dropped
+
+
+@pytest.mark.unit
+def test_n_trained_tiles_small_stack_keeps_its_only_batch():
+    """A <1-batch stack still trains its tiles (the only partial batch is never dropped), so its
+    trained count equals its tile count -- it is NOT reported as 0 (that would misreport training)."""
+    order = [(i,) for i in range(3)]  # 3 tiles, batch_size 8 -> one partial batch
+    assert _n_trained(order, batch_size=8, drop_partial=True) == 3  # kept, matches what the loop trains
 
 
 @pytest.mark.unit

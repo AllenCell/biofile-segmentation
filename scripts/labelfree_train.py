@@ -124,8 +124,8 @@ def build_select_command(
     fl_source: str = "preprocessed",
     use_aligned: str = "auto",
     gpu_devices: str = "",
-    n_epochs: int = 50,
-    test_split: float = 0.1,
+    n_epochs: int = 30,
+    test_split: float = 0.2,
     seed: int = 0,
     seg_eval: bool = True,
     seg_eval_out_max_percentile: float = 99.5,
@@ -382,12 +382,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Bead-alignment gate on the FL target folder: auto (whatever it is) | aligned | unaligned.",
     )
     p.add_argument("--gpu-devices", default="", help="Comma list of GPU ids (round-robin across candidates).")
-    p.add_argument("--n-epochs", type=int, default=50)
+    p.add_argument("--n-epochs", type=int, default=30)
     p.add_argument(
         "--test-split",
         type=float,
-        default=0.1,
-        help="Held-out fraction for ranking (default 0.1); raise it on few-position plates so the "
+        default=0.2,
+        help="Held-out fraction for ranking (default 0.2); raise it on few-position plates so the "
         "split yields >=1 test volume — otherwise metrics are None and ranking is trivial.",
     )
     p.add_argument("--params-csv", default="", help="Per-barcode params CSV to place under each project's configs/.")
@@ -506,7 +506,13 @@ def training_device_plan(gpu_devices: str, n_jobs: int) -> tuple[bool, list[str]
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _build_parser().parse_args(argv)
+    # Unknown flags are forwarded verbatim to `bfs train_labelfree_select`, which supports the full
+    # `bfs train_labelfree` arg set (cnr_gate*, tile_overlap, grad/boundary/msssim loss knobs,
+    # holdout/include_stems, overlap, sw_batch_size, ...). This keeps the .bat/wrapper at feature
+    # parity with the direct-CLI training runs without re-declaring every arg here.
+    args, passthrough = _build_parser().parse_known_args(argv)
+    if passthrough:
+        print(f"  forwarding to train_labelfree_select: {' '.join(passthrough)}")
     projects = _parse_projects(args.projects)
     compartments = [c.strip() for c in args.compartments.split(",") if c.strip()]
     init_ckpts = {
@@ -535,6 +541,7 @@ def main(argv: list[str] | None = None) -> int:
             test_split=args.test_split,
             seg_eval=args.seg_eval,
             seg_eval_out_max_percentile=args.seg_eval_out_max_percentile,
+            extra_args=passthrough,
         )
         sel = selection_csv_path(args.output_dir, job)
         tag = job.barcode or "pooled"

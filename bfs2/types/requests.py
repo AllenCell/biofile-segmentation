@@ -645,10 +645,10 @@ class LabelFreeTrainingRequest(BaseRequest):
     sw_batch_size: int = 4
 
     # Training hyperparameters.
-    n_epochs: int = 50
+    n_epochs: int = 30
     learning_rate: float = 1e-4
     weight_decay: float = 1e-4
-    batch_size: int = 1
+    batch_size: int = 8  # tile batch; 8 keeps torch.compile warm (drop_partial -> uniform shape)
     patches_per_volume: int = 4  # random patches drawn per source volume each epoch
     # L1/MAE matches cyto-dl convention; l1grad_boundary = rim-weighted (L1 + gradient) for edges.
     loss: Literal["l1", "mse", "l1_msssim", "l1_grad", "l1_boundary", "l1grad_boundary"] = "l1"
@@ -673,7 +673,7 @@ class LabelFreeTrainingRequest(BaseRequest):
     # masks (the annotated footprint). "mask" needs gold masks and degrades to intensity per
     # stack when a mask is missing. Kept a knob so intensity vs mask can be A/B'd on held-out AP.
     tversky_gate: Literal["intensity", "mask"] = "intensity"
-    test_split: float = 0.1  # fraction of source volumes held out for evaluation
+    test_split: float = 0.2  # fraction of source volumes held out for evaluation
     # Explicit held-out set: substrings matched against each pair's stem. When non-empty this
     # PINS the test set (those pairs are test, all others train), overriding the random test_split
     # fraction. Required for a valid learning curve -- the held-out set must stay identical as the
@@ -715,7 +715,7 @@ class LabelFreeTrainingRequest(BaseRequest):
     # per-epoch eval tiles + forwards the held-out volumes, a sizable between-epoch gap on large
     # volumes; every-5 keeps the loss curve readable while reclaiming most of that time. The final
     # epoch is always evaluated. Only affects the monitoring loss curve, not the trained model.
-    eval_every_n_epochs: int = 1
+    eval_every_n_epochs: int = 5
 
     # --- High-performance tiled training (GPU-resident full-coverage z-stack tiling). ---
     # "tile" tiles each stack to full coverage and trains on batches of its tiles;

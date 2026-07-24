@@ -32,8 +32,12 @@ class StackStat:
 
     stem: str
     n_z_slices: int
-    n_tiles: int
+    n_tiles: int  # raw tile grid from tile_starts (need not be a multiple of batch_size)
     n_oversample_tiles: int
+    # Tiles actually trained/epoch (a multiple of batch_size only when drop_partial is enabled --
+    # it is disabled on CPU/eager + DataParallel paths). ``None`` means "not recorded" and falls
+    # back to n_tiles for display; a real 0 (a <1-batch stack that trained nothing) is preserved.
+    n_trained_tiles: int | None = None
 
 
 @dataclass
@@ -91,11 +95,17 @@ def render_run_report_md(report: LFRunReport) -> str:
         f"- Stacks seen per epoch: {r.stacks_seen_per_epoch}",
         "",
         "### Per-stack z-slices and tiles (crops)",
-        "| stack | z-slices | tiles (crops) | oversample tiles |",
-        "| --- | --- | --- | --- |",
+        "`tiles` = raw tile grid; `trained/epoch` = tiles actually trained per epoch",
+        "(when drop_partial is enabled -- compiled GPU path -- the trailing partial batch is dropped per",
+        "stack so every batch is `batch_size` and torch.compile stays warm; CPU/eager + DataParallel keep it).",
+        "| stack | z-slices | tiles (crops) | trained/epoch | oversample tiles |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for s in r.stacks:
-        lines.append(f"| {s.stem} | {s.n_z_slices} | {s.n_tiles} | {s.n_oversample_tiles} |")
+        # None == "not recorded" -> show the raw tile grid; a real 0 (a <1-batch stack that trained
+        # nothing under drop_partial) is preserved instead of being masked by the raw tile count.
+        trained = s.n_tiles if s.n_trained_tiles is None else s.n_trained_tiles
+        lines.append(f"| {s.stem} | {s.n_z_slices} | {s.n_tiles} | {trained} | {s.n_oversample_tiles} |")
     if r.n_rejected_cnr or r.cnr_gate_csv:
         lines += [
             "",

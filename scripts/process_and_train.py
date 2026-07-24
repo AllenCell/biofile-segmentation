@@ -313,8 +313,14 @@ def build_train_argv(
     test_split: float,
     output_dir: str,
     gpu_devices: str,
+    extra_args: list[str] | None = None,
 ) -> list[str]:
-    """The ``labelfree_train.py`` argv over the processed plates (seg-eval left ON)."""
+    """The ``labelfree_train.py`` argv over the processed plates (seg-eval left ON).
+
+    ``extra_args`` are forwarded verbatim to ``labelfree_train.py``, which in turn forwards any
+    unknown flags to ``bfs train_labelfree_select`` — so the process+train run path stays at feature
+    parity with a direct ``bfs train_labelfree_select`` call (cnr_gate*, oversample_fraction,
+    class_fraction_rules, loss knobs, ...) without re-declaring every arg here."""
     spec = ",".join(f"{p.barcode}={p.project_dir}" for p in projects)
     argv = [
         sys.executable,
@@ -338,6 +344,8 @@ def build_train_argv(
         argv += ["--init-cell", init_cell]
     if gpu_devices:
         argv += ["--gpu-devices", gpu_devices]
+    if extra_args:
+        argv += list(extra_args)
     return argv
 
 
@@ -543,7 +551,12 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = _parser().parse_args(argv)
+    # Unknown flags are forwarded verbatim to the chained labelfree_train.py (and on to
+    # `bfs train_labelfree_select`), keeping the .bat/wrapper process+train run path at feature
+    # parity with direct-CLI training (cnr_gate*, oversample_fraction, class_fraction_rules, ...).
+    args, train_passthrough = _parser().parse_known_args(argv)
+    if train_passthrough:
+        print(f"  forwarding to labelfree_train.py: {' '.join(train_passthrough)}")
     barcodes = [b.strip() for b in args.barcodes.split(",") if b.strip()]
     projects = resolve_projects(args.project_root, barcodes, args.variant)
     if not projects:
@@ -666,6 +679,7 @@ def main(argv: list[str] | None = None) -> int:
         test_split=args.test_split,
         output_dir=training_output,
         gpu_devices=args.gpu_devices,
+        extra_args=train_passthrough,
     )
     print("\n=== label-free training ===")
     print("  " + " ".join(train_cmd))

@@ -8,11 +8,15 @@ import pytest
 
 from bfs2.training.volumetric_eval import (
     accuracy_by_bins,
+    binned_metrics,
     compute_object_cnr,
+    compute_object_pearson,
     match_objects_3d,
     object_z_centroids,
     per_object_eval,
     plot_accuracy_vs_by_class,
+    plot_pearson_vs_by_class,
+    plot_recall_vs_iou_by_class,
 )
 
 
@@ -280,7 +284,7 @@ def test_plot_accuracy_vs_by_class_writes_per_class_csv(tmp_path):
             "gt_class": ["mitotic", "mitotic", "mitotic", "interphase", "interphase", "interphase", "", ""],
         }
     )
-    out = plot_accuracy_vs_by_class(df, "cnr", tmp_path / "acc_by_class.png", n_bins=2)
+    out = plot_accuracy_vs_by_class(df, "cnr", tmp_path / "acc_by_class.png", n_bins=2, min_n=1, min_class_n=1)
     csv = (tmp_path / "acc_by_class.png").with_suffix(".csv")
     assert csv.exists()  # datapoints always written even if matplotlib is absent
     reloaded = pd.read_csv(csv)
@@ -292,6 +296,117 @@ def test_plot_accuracy_vs_by_class_writes_per_class_csv(tmp_path):
 
 
 @pytest.mark.unit
-def test_plot_accuracy_vs_by_class_none_without_class_column(tmp_path):
-    df = pd.DataFrame({"matched": [True, False], "cnr": [1.0, 2.0]})
-    assert plot_accuracy_vs_by_class(df, "cnr", tmp_path / "x.png") is None
+def test_plot_accuracy_vs_by_class_single_panel_without_class_column(tmp_path):
+    """Without a gt_class column the per-class plot collapses to a single 'all' panel (not None)."""
+    df = pd.DataFrame(
+        {"matched": [True, False, True, False], "best_iou": [0.8, 0.2, 0.7, 0.3], "cnr": [1.0, 2.0, 3.0, 4.0]}
+    )
+    out = plot_accuracy_vs_by_class(df, "cnr", tmp_path / "x.png", n_bins=2, min_n=1)
+    assert out is not None and out.exists()
+
+
+def test_compute_object_pearson_local_region_tracks_fidelity():
+    """Per-object Pearson over each object + margin: ~1 when pred reproduces the object-vs-background
+    contrast; NaN when the local region has no variance in the prediction."""
+    gt = np.zeros((3, 12, 12), dtype=np.uint16)
+    gt[1, 2:5, 2:5] = 1  # bright object 1
+    gt[1, 8:11, 8:11] = 2  # bright object 2 (separated)
+    real = np.zeros((3, 12, 12), dtype=np.float32)
+    real[gt == 1] = 10.0
+    real[gt == 2] = 8.0
+    out = compute_object_pearson(real.copy(), real, gt, margin=2)  # perfect reproduction
+    assert round(out[1], 2) == 1.0 and round(out[2], 2) == 1.0
+    flat = np.full_like(real, 3.0)  # no contrast in the region -> zero variance -> NaN
+    assert compute_object_pearson(flat, real, gt, margin=2)[1] != compute_object_pearson(flat, real, gt, margin=2)[1]
+    out0 = compute_object_pearson(real.copy(), real, gt, margin=0)  # intra-object only; uniform -> NaN
+    assert out0[1] != out0[1]
+
+
+def test_per_object_eval_adds_pearson_when_pred_intensity_given():
+    gt = np.zeros((2, 4, 4), dtype=np.uint16)
+    gt[0, 0, 0:3] = 1
+    real = np.zeros((2, 4, 4), dtype=np.float32)
+    real[gt == 1] = [1.0, 2.0, 3.0]
+    df = per_object_eval(gt, gt, real, pred_intensity=real * 3.0, volume="v")
+    assert "pearson" in df.columns and round(float(df["pearson"].iloc[0]), 3) == 1.0
+    # without pred_intensity there is no pearson column
+    assert "pearson" not in per_object_eval(gt, gt, real, volume="v").columns
+
+
+def test_binned_metrics_aggregates_mean_and_n():
+    df = pd.DataFrame({"z": [1, 1, 9, 9], "pearson": [0.9, 0.7, 0.4, 0.2]})
+    b = binned_metrics(df, "z", ["pearson"], n_bins=2, min_n=1)
+    assert list(b.columns) == ["bin_center", "n", "pearson"]
+    assert set(b["n"]) == {2}
+    assert round(b.iloc[0]["pearson"], 2) == 0.80
+
+
+def test_plot_pearson_vs_by_class_none_without_pearson_column(tmp_path):
+    df = pd.DataFrame({"cnr": [1.0, 2.0], "gt_class": ["interphase", "interphase"]})
+    assert plot_pearson_vs_by_class(df, "cnr", tmp_path / "p.png") is None
+
+
+def test_plot_pearson_vs_by_class_renders_per_class(tmp_path):
+    df = pd.DataFrame(
+        {
+            "cnr": [1, 2, 3, 4] * 3,
+            "pearson": [0.9, 0.85, 0.4, 0.6] * 3,
+            "gt_class": ["interphase", "interphase", "mitotic", "mitotic"] * 3,
+        }
+    )
+    out = plot_pearson_vs_by_class(df, "cnr", tmp_path / "p.png", n_bins=2, min_n=1)
+    assert out is not None and out.exists()
+    assert (tmp_path / "p.csv").exists()  # per-class datapoints written alongside
+
+
+def test_plot_by_class_min_class_n_drops_tiny_classes(tmp_path):
+    """A class with fewer than min_class_n objects gets no panel (too noisy to read)."""
+    df = pd.DataFrame(
+        {
+            "cnr": list(range(1, 13)) + [5, 6],  # 12 interphase + 2 metaphase
+            "matched": [1, 1, 0, 1] * 3 + [1, 0],
+            "best_iou": [0.8, 0.7, 0.2, 0.6] * 3 + [0.9, 0.1],
+            "gt_class": ["interphase"] * 12 + ["metaphase"] * 2,
+        }
+    )
+    out = plot_accuracy_vs_by_class(df, "cnr", tmp_path / "a.png", n_bins=3, min_n=1, min_class_n=5)
+    assert out is not None
+    b = pd.read_csv(tmp_path / "a.csv")
+    assert set(b["gt_class"]) == {"interphase"}  # metaphase (n=2 < 5) dropped
+
+
+@pytest.mark.unit
+def test_plot_recall_vs_iou_by_class_renders_per_class(tmp_path):
+    """Recall-vs-IoU-threshold subplots render per class and write the datapoints CSV."""
+    df = pd.DataFrame(
+        {
+            "gt_class": ["interphase"] * 3 + ["mitotic"] * 3,
+            "iou_threshold": [0.5, 0.7, 0.9] * 2,
+            "recall": [0.9, 0.7, 0.3, 0.8, 0.5, 0.2],
+            "n_objects": [40, 40, 40, 6, 6, 6],
+        }
+    )
+    out = plot_recall_vs_iou_by_class(df, tmp_path / "recall.png", min_class_n=5)
+    assert out is not None and out.exists()
+    assert not (tmp_path / "recall.csv").exists()  # no sidecar (source CSV already holds the data)
+
+
+@pytest.mark.unit
+def test_plot_recall_vs_iou_by_class_all_tiny_classes_returns_none(tmp_path):
+    """When every class falls below min_class_n there is nothing to plot -> None."""
+    df = pd.DataFrame(
+        {
+            "gt_class": ["metaphase"] * 2 + ["prophase"] * 2,
+            "iou_threshold": [0.5, 0.7, 0.5, 0.7],
+            "recall": [0.9, 0.6, 0.5, 0.2],
+            "n_objects": [2, 2, 3, 3],
+        }
+    )
+    assert plot_recall_vs_iou_by_class(df, tmp_path / "r.png", min_class_n=5) is None
+    assert not (tmp_path / "r.png").exists()
+
+
+@pytest.mark.unit
+def test_plot_recall_vs_iou_by_class_empty_returns_none(tmp_path):
+    """Empty input returns None rather than raising."""
+    assert plot_recall_vs_iou_by_class(pd.DataFrame(), tmp_path / "r.png") is None

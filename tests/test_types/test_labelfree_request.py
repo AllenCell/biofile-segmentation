@@ -332,7 +332,7 @@ def test_labelfree_request_normalizes_stem_filters(tmp_path):
 @pytest.mark.unit
 def test_labelfree_request_rejects_nonpositive_eval_interval(tmp_path):
     """eval_every_n_epochs must be >= 1; 0/negative is a usage error."""
-    assert _request(tmp_path).eval_every_n_epochs == 1  # default
+    assert _request(tmp_path).eval_every_n_epochs == 5  # default
     assert _request(tmp_path, eval_every_n_epochs=5).eval_every_n_epochs == 5
     for bad in (0, -1):
         with pytest.raises(ValueError, match="eval_every_n_epochs must be >= 1"):

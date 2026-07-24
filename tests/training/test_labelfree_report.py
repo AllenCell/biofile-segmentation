@@ -18,7 +18,7 @@ def _make_report() -> LFRunReport:
     return LFRunReport(
         n_stacks=2,
         stacks=[
-            StackStat(stem="S0_T0001", n_z_slices=32, n_tiles=10, n_oversample_tiles=3),
+            StackStat(stem="S0_T0001", n_z_slices=32, n_tiles=10, n_oversample_tiles=3, n_trained_tiles=8),
             StackStat(stem="S1_T0002", n_z_slices=40, n_tiles=12, n_oversample_tiles=0),
         ],
         roi=(16, 128, 128),
@@ -71,9 +71,19 @@ def test_render_run_report_md_contains_stack_lines():
     md = render_run_report_md(_make_report())
     assert "Stacks used: 2" in md
     # Per-stack z-slices and tiles (crops) row present.
-    assert "| S0_T0001 | 32 | 10 | 3 |" in md
-    assert "| S1_T0002 | 40 | 12 | 0 |" in md
+    assert "| S0_T0001 | 32 | 10 | 8 | 3 |" in md  # z | tiles | trained/epoch | oversample
+    assert "| S1_T0002 | 40 | 12 | 12 | 0 |" in md  # n_trained_tiles None -> falls back to raw tiles
     assert "Total crops per epoch: 22" in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_preserves_real_zero_trained_tiles():
+    """A legitimate n_trained_tiles=0 (a <1-batch stack dropped under drop_partial) is shown as 0,
+    not masked by the raw tile count via a falsy `or` fallback."""
+    r = _make_report()
+    r.stacks = [StackStat(stem="S0_T0001", n_z_slices=8, n_tiles=3, n_oversample_tiles=0, n_trained_tiles=0)]
+    md = render_run_report_md(r)
+    assert "| S0_T0001 | 8 | 3 | 0 | 0 |" in md  # trained/epoch preserved as 0, not 3
 
 
 @pytest.mark.unit
