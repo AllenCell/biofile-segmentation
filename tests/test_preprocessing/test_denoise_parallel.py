@@ -1304,3 +1304,30 @@ def test_denoise_cp3_parallel_keeps_slots_for_two_channel_single_scene(tmp_path,
 
     assert exit_code == 0
     assert captured["gpu_slots"] == 2, f"2 tasks on 1 GPU should keep 2 slots, got {captured['gpu_slots']}"
+
+
+import pytest
+
+
+@pytest.mark.unit
+def test_role_raw_max_mult_derives_from_channel_roles():
+    """dynamic/selfcal raw_max mult is derived from nuclei_channel_index/cyto_channel_index (matching
+    the two-pass recast) so a bat-built param file needs no per-index dyn_ch mults."""
+    from bfs2.preprocessing.denoise_parallel import _role_raw_max_mult
+
+    params = {"nuclei_channel_index": "1", "cyto_channel_index": "0"}
+    assert _role_raw_max_mult(0, params) == pytest.approx(5.87)  # cyto
+    assert _role_raw_max_mult(1, params) == pytest.approx(3.13)  # nuclei
+    assert _role_raw_max_mult(3, params) == pytest.approx(3.13)  # other FL channel
+    assert _role_raw_max_mult(0, {}) == pytest.approx(3.13)  # no roles -> default
+
+
+@pytest.mark.unit
+def test_role_raw_max_mult_respects_swapped_role_indices():
+    """If the dataset's roles are swapped (cyto=1, nuclei=0), the mult follows the ROLE, not a fixed
+    index — which is the whole point of letting the bats map channel names to indices."""
+    from bfs2.preprocessing.denoise_parallel import _role_raw_max_mult
+
+    params = {"nuclei_channel_index": "0", "cyto_channel_index": "1"}
+    assert _role_raw_max_mult(0, params) == pytest.approx(3.13)  # nuclei now ch0
+    assert _role_raw_max_mult(1, params) == pytest.approx(5.87)  # cyto now ch1
