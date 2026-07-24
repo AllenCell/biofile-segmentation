@@ -917,6 +917,21 @@ def crop_br_to_region(
     return br_image[y_min:y_max, x_min:x_max]
 
 
+def center_crop_br(br_image: np.ndarray, target_y: int, target_x: int) -> np.ndarray:
+    """Center-crop a full-FOV BR image to ``(target_y, target_x)``. Used when a scene has no explicit
+    crop_region (its 3D-bbox crop box was not frozen into the file list): the cached BR is the full
+    camera FOV, so match it to the raw's cropped dims by center-cropping. Returns ``br_image``
+    unchanged when it already matches; raises when the BR is smaller than the target."""
+    br_y, br_x = br_image.shape[0], br_image.shape[1]
+    if br_y == target_y and br_x == target_x:
+        return br_image
+    if br_y < target_y or br_x < target_x:
+        raise ValueError(f"BR ({br_y},{br_x}) is smaller than raw crop ({target_y},{target_x}); cannot center-crop.")
+    y_off = (br_y - target_y) // 2
+    x_off = (br_x - target_x) // 2
+    return br_image[y_off : y_off + target_y, x_off : x_off + target_x]
+
+
 def read_channel_from_metadata(file_path: Path) -> str:
     """Read channel index from file metadata.
 
@@ -1659,8 +1674,11 @@ def run_black_reference_subtraction(
         If None, extracted from in_path folder name (e.g., "filename_S0" -> 0).
     crop_region : dict[str, int], optional
         Scene's crop region on the sensor with keys: crop_y_min, crop_y_max,
-        crop_x_min, crop_x_max. Used to crop BR image to match scene region.
-        If None, falls back to center-crop based on raw file dimensions.
+        crop_x_min, crop_x_max. Used to crop the cached full-FOV BR to the same
+        region as the raw. If None (no explicit region), the full-FOV BR is
+        center-cropped to the raw's cropped XY dims so BR subtraction matches
+        the raw. This fallback requires the cached BR to be at least as large as
+        the raw crop; a BR SMALLER than the raw still raises (see center_crop_br).
     channels_to_correct : set[int], optional
         Set of channel indices to apply BR correction to (e.g., {0, 1}).
         Channels not in this set are copied through to output unchanged.
@@ -1902,9 +1920,15 @@ def run_black_reference_subtraction(
                 )
             logger.info(f"Cropped BR '{ch_key}' from ({br_y},{br_x}) to ({cr_y},{cr_x}) using crop region")
         elif br_y != target_y or br_x != target_x:
-            raise ValueError(
-                f"BR '{ch_key}' ({br_y},{br_x}) does not match raw ({target_y},{target_x}) "
-                f"and no crop_region was provided."
+            # No explicit crop_region for this scene (e.g. its 3D-bbox crop box was not frozen into
+            # the file list). The cached BR is the full camera FOV; center-crop it to the raw's
+            # cropped dims so the scene still gets BR subtraction. Restores the pre-54dcb2e7 fallback
+            # (regressed to a hard raise, which perpetually failed such scenes — a scene that never
+            # completes never gets its crop box frozen). See 5941db0c.
+            br_channel_map[ch_key] = center_crop_br(br_img, target_y, target_x)
+            logger.info(
+                f"Center-cropped BR '{ch_key}' from ({br_y},{br_x}) to ({target_y},{target_x}) "
+                f"(no crop_region in file list — full-FOV BR matched to raw crop dims)"
             )
 
     # Step 3.6: Save per-position QC outputs AFTER cropping.

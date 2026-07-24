@@ -946,3 +946,30 @@ def test_plan_inner_workers_does_not_explode():
             # Product stays within budget (except when outer already exceeds it,
             # where inner is pinned to 1 and outer is the limiting factor).
             assert max(1, batch_workers) * inner <= max(cpu_workers, max(1, batch_workers))
+
+
+class TestCenterCropBr:
+    """center_crop_br: full-FOV BR matched to a scene's raw crop dims when no crop_region exists."""
+
+    def test_center_crops_larger_br_to_target(self):
+        from bfs2.preprocessing.black_reference import center_crop_br
+
+        br = np.arange(2048 * 2048, dtype=np.uint16).reshape(2048, 2048)
+        out = center_crop_br(br, 1192, 1192)
+        assert out.shape == (1192, 1192)
+        # center offset = (2048-1192)//2 = 428
+        assert np.array_equal(out, br[428 : 428 + 1192, 428 : 428 + 1192])
+
+    def test_returns_unchanged_when_already_matching(self):
+        from bfs2.preprocessing.black_reference import center_crop_br
+
+        br = np.zeros((512, 512), dtype=np.uint16)
+        out = center_crop_br(br, 512, 512)
+        assert out is br
+
+    def test_raises_when_br_smaller_than_target(self):
+        from bfs2.preprocessing.black_reference import center_crop_br
+
+        br = np.zeros((100, 100), dtype=np.uint16)
+        with pytest.raises(ValueError, match="smaller than raw crop"):
+            center_crop_br(br, 200, 200)

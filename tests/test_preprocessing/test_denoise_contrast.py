@@ -155,3 +155,87 @@ def test_role_of_and_fl_channels():
     assert dc.role_of(0, roles) == "cyto"
     assert dc.role_of(7, roles) == "other"
     assert dc.fl_channels(roles) == {0, 3}  # brightfield excluded
+
+
+def test_cap_black_point_leaves_low_background_untouched():
+    """A modal background below the ceiling (frac x out_max) is not lowered."""
+    recast = {"out_min": 0.05, "out_max": 1.1, "raw_max": 2000.0}
+    dc.cap_black_point(recast)  # ceiling = 0.10 x 1.1 = 0.11
+    assert recast["out_min"] == pytest.approx(0.05)
+
+
+def test_cap_black_point_clamps_bright_background():
+    """A disproportionately high modal background (bright-background plate) is pulled down to the
+    ceiling so dim nuclei aren't clipped to 0 — mirrors the 3500008811 case (out_min 0.324)."""
+    recast = {"out_min": 0.324, "out_max": 1.166, "raw_max": 2000.0}
+    dc.cap_black_point(recast)  # ceiling = 0.10 x 1.166
+    assert recast["out_min"] == pytest.approx(0.10 * 1.166)
+
+
+def test_cap_black_point_respects_custom_frac():
+    recast = {"out_min": 0.30, "out_max": 1.0}
+    dc.cap_black_point(recast, max_frac=0.20)
+    assert recast["out_min"] == pytest.approx(0.20)
+
+
+def test_compute_optimize_contrast_edits_caps_bright_background_out_min(tmp_path):
+    """End-to-end: a plate whose modal background is ~0.30 of the output range gets its const_ch
+    out_min capped at DEFAULT_BLACK_POINT_MAX_FRAC x out_max, not written straight through."""
+    proj = tmp_path / "3500008811"
+    # out_p99 ~0.97 -> out_max ~0.97 x 1.2 = 1.166; mode 0.324 is ~0.28 of range (above the 0.10 cap).
+    _write_float_stats(proj, 3, [(0.97, 0.324, 900.0)], msp99=500.0)
+    edits = dc.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2)
+    out_max = float(edits["const_ch3_out_max"])
+    assert float(edits["const_ch3_out_min"]) == pytest.approx(dc.DEFAULT_BLACK_POINT_MAX_FRAC * out_max)
+
+
+def test_selfcal_recast_endpoints_headroom_and_cap():
+    """out_max = P99.99 x (1+headroom); out_min = modal background, capped at frac x out_max."""
+    import numpy as np
+
+    # bulk at 0.5, top tail at 1.0 large enough that the P99.99 index lands on 1.0 -> out_max = 1.0 x 1.2
+    out = np.concatenate([np.full(9997, 0.5), np.full(3, 1.0)]).astype(np.float32)
+    out_min, out_max = dc.selfcal_recast_endpoints(out, bg_mode=0.02, out_max_pct=99.99, headroom=0.2)
+    assert out_max == pytest.approx(1.0 * 1.2, rel=1e-3)
+    assert out_min == pytest.approx(0.02)  # 0.02 < 0.10 x 1.2 -> untouched
+
+
+def test_selfcal_recast_endpoints_caps_bright_background():
+    """A disproportionately high modal background is capped at frac x out_max (dim nuclei kept)."""
+    import numpy as np
+
+    out = np.full(10000, 0.9, dtype=np.float32)
+    out_min, out_max = dc.selfcal_recast_endpoints(out, bg_mode=0.5, black_point_max_frac=0.10)
+    assert out_min == pytest.approx(0.10 * out_max)
+    assert out_min < 0.5  # pulled down from the raw modal background
+
+
+def test_selfcal_recast_endpoints_defaults_match_shared_constants():
+    import numpy as np
+
+    out = np.linspace(0.0, 1.0, 10000, dtype=np.float32)
+    out_min, out_max = dc.selfcal_recast_endpoints(out, bg_mode=0.01)
+    expected_max = float(np.percentile(out, dc.DEFAULT_OUT_MAX_PERCENTILE)) * (1.0 + dc.DEFAULT_HEADROOM)
+    assert out_max == pytest.approx(expected_max)
+    assert out_min == pytest.approx(0.01)  # bg_mode below the cap ceiling -> untouched
+
+
+def test_selfcal_recast_endpoints_black_k_lifts_out_min():
+    """out_min = mode + black_k x sigma_bg (black point lifted above the mode to clip the noise tail)."""
+    import numpy as np
+
+    out = np.linspace(0.0, 1.0, 10000, dtype=np.float32)
+    omin0, _ = dc.selfcal_recast_endpoints(out, bg_mode=0.02, sigma_bg=0.01, black_k=0)
+    omin3, omax = dc.selfcal_recast_endpoints(out, bg_mode=0.02, sigma_bg=0.01, black_k=3)
+    assert omin0 == pytest.approx(0.02)  # k=0 -> the mode
+    assert omin3 == pytest.approx(0.02 + 3 * 0.01)  # k=3 -> mode + 3 sigma
+    assert omin3 < dc.DEFAULT_BLACK_POINT_MAX_FRAC * omax  # still under the cap
+
+
+def test_selfcal_recast_endpoints_fractional_black_k():
+    """k accepts fractional values (2.5, 3.5), not just integers."""
+    import numpy as np
+
+    out = np.linspace(0.0, 1.0, 10000, dtype=np.float32)
+    omin, _ = dc.selfcal_recast_endpoints(out, bg_mode=0.02, sigma_bg=0.01, black_k=3.5)
+    assert omin == pytest.approx(0.02 + 3.5 * 0.01)

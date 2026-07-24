@@ -48,6 +48,14 @@ DEFAULT_HEADROOM = 0.20  # fraction of range left above out_max for mitotic DNA 
 DEFAULT_OUT_MAX_PERCENTILE = 99.99  # OUTPUT percentile for out_max (before headroom); >99 keeps mitotic/CAAX
 DEFAULT_RAW_MAX_MULT: dict[str, float] = {"nuclei": 3.13, "cyto": 5.87}  # raw_max = mult x median-per-slice-p99
 DEFAULT_RAW_MAX_MULT_DEFAULT = 3.13  # raw_max multiplier for any other FL channel
+# Black-point ceiling as a fraction of the output signal range (out_max). out_min = modal background
+# of the denoised float, measured on the FIRST pass — whose per-plate raw_max template can leave a
+# bright-background plate's modal background disproportionately high (~0.30 of range vs ~0.10 for a
+# well-behaved plate). Applied unchanged as the uint16 black point on the FINAL pass, that over-clips
+# dim nuclei. Capping out_min here bounds how aggressive the black point can get, so a bright-
+# background plate can't clip more than a well-behaved one; low-background plates (mode below the
+# ceiling) are untouched. 0.10 = the ratio the known-good reference plate (3500008807) lands at.
+DEFAULT_BLACK_POINT_MAX_FRAC = 0.10
 
 
 def median(values: list[float]) -> float:
@@ -159,6 +167,43 @@ def float_stats_recast(fs: dict[str, float], headroom: float, raw_max_val: float
     }
 
 
+def cap_black_point(recast: dict[str, float], max_frac: float = DEFAULT_BLACK_POINT_MAX_FRAC) -> dict[str, float]:
+    """Clamp ``recast['out_min']`` to at most ``max_frac * out_max`` (mutates and returns ``recast``).
+    No-op when the modal background already sits below the ceiling — only a disproportionately high
+    black point (bright-background plate) is pulled down, so dim nuclei aren't clipped to 0."""
+    recast["out_min"] = min(float(recast["out_min"]), float(max_frac) * float(recast["out_max"]))
+    return recast
+
+
+def selfcal_recast_endpoints(
+    out_float: np.ndarray,
+    bg_mode: float,
+    *,
+    sigma_bg: float = 0.0,
+    black_k: float = 0.0,
+    out_max_pct: float = DEFAULT_OUT_MAX_PERCENTILE,
+    headroom: float = DEFAULT_HEADROOM,
+    black_point_max_frac: float = DEFAULT_BLACK_POINT_MAX_FRAC,
+) -> tuple[float, float]:
+    """One-pass self-calibrating recast endpoints, measured from the SAME denoised float that will
+    ship — so there is no Pass-A/Pass-B mismatch (the two-pass optimize-contrast measured on one
+    denoise and applied to another, which inflated the black point). Same formula as the two-pass
+    recast:
+
+    * ``out_max`` = P{out_max_pct} of the float x (1+headroom) — the P99.99 x 1.20 top-end stretch
+      that keeps mitotic DNA / bright CAAX below saturation.
+    * ``out_min`` = ``bg_mode + black_k * sigma_bg`` (the black point set ``black_k`` noise-sigma above
+      the modal background, clipping the dim noise tail; ``black_k=0`` -> the mode itself), capped at
+      ``black_point_max_frac x out_max`` (see :func:`cap_black_point`) so a bright-background stack
+      can't clip dim nuclei.
+
+    ``bg_mode``/``sigma_bg`` are passed in (the GPU caller computes them on the volume) so this stays
+    a pure, GPU-free, unit-testable function. Returns ``(out_min, out_max)`` in float scale."""
+    out_max = float(np.percentile(out_float, out_max_pct)) * (1.0 + float(headroom))
+    out_min = min(float(bg_mode) + float(black_k) * float(sigma_bg), float(black_point_max_frac) * out_max)
+    return out_min, out_max
+
+
 def const_ch_edits(ch: int, recast: dict[str, float]) -> dict[str, str]:
     """The params-CSV edits for a denoise recast dict (from ``float_stats_recast``): the three
     ``const_ch{ch}`` thresholds + ``denoise_method``."""
@@ -210,6 +255,7 @@ def compute_optimize_contrast_edits(
         omb = float_stats_out_max_base(project_dir, ch, out_max_percentile)
         if omb is not None:
             recast["out_max"] = omb * (1.0 + headroom)
+        cap_black_point(recast)
         edits.update(const_ch_edits(ch, recast))
     return edits
 
@@ -316,6 +362,7 @@ def compute_optimize_contrast_edits_per_scene(
         omb = float_stats_out_max_base_single_scene(scene_dir, ch, out_max_percentile)
         if omb is not None:
             recast["out_max"] = omb * (1.0 + headroom)
+        cap_black_point(recast)
         edits.update(const_ch_edits(ch, recast))
     return edits
 

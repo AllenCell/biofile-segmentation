@@ -27,7 +27,11 @@ from ..state_manager import sm
 
 # Display value mappings for radio buttons (param values -> display text)
 BLACKREF_MODE_DISPLAY = {"offset": "Fixed Pixel Offset", "image": "Image Subtraction"}
-DENOISE_METHOD_DISPLAY = {"dynamic": "Dynamic Rescaling", "constant": "Constant Rescaling"}
+DENOISE_METHOD_DISPLAY = {
+    "dynamic": "Dynamic Rescaling",
+    "constant": "Constant Rescaling",
+    "selfcal": "Constant (self-calibrated)",
+}
 
 _PARAM_DEFAULTS = {entry["Parameter"]: entry["Value"] for entry in DEFAULT_PARAMS}
 
@@ -2023,6 +2027,48 @@ def render_denoise_tab(params: dict):
     # Show Constant Rescaling parameters when constant method is selected
     if sm.get("denoise_method") == "constant":
         render_constant_rescaling_ui(params, paths, channels_to_denoise=[int(ch) for ch in selected_channels])
+    elif sm.get("denoise_method") == "selfcal":
+        st.info(
+            "**Constant (self-calibrated)** — one denoise pass. The recast (raw_max, out_min, out_max) "
+            "is computed from each position's own denoised float and held constant across its timepoints, "
+            "so no manual const_ch is needed. out_max excludes compact bright apoptotic/mitotic objects "
+            "(interphase-masked) so they don't dim the nuclei. ~2x faster than the two-pass optimize-contrast."
+        )
+        # These write the SAME processing_parameters.csv keys that headless `bfs batch` reads
+        # (bfs2.preprocessing.denoise_parallel), so GUI and headless produce identical recasts.
+        with st.expander("Self-Calibrated recast settings"):
+            scol1, scol2 = st.columns(2)
+            with scol1:
+                sm.number_input(
+                    "Black point k  (out_min = mode + k × background-noise σ)",
+                    "selfcal_black_k",
+                    default=3.0,
+                    min_value=0.0,
+                    max_value=10.0,
+                    step=0.5,  # float: allow half-steps like 2.5 / 3.5
+                )
+                sm.number_input(
+                    "out_max headroom  (P99.99 × (1+headroom))",
+                    "selfcal_headroom",
+                    default=0.20,
+                    min_value=0.0,
+                    max_value=1.0,
+                )
+            with scol2:
+                sm.number_input(
+                    "Debris-mask brightness k  (mask = mode + k×(p90−mode))",
+                    "selfcal_bright_k",
+                    default=3.0,
+                    min_value=0.0,
+                    max_value=10.0,
+                )
+                sm.number_input(
+                    "Debris-mask max object area (µm², magnification-adaptive)",
+                    "selfcal_area_max_um2",
+                    default=20.0,
+                    min_value=0.0,
+                    max_value=500.0,
+                )
 
     # Advanced settings - show different options based on rescaling method
     # Dynamic mode: Normalization, P Low/High, Eval Mode, GPU
