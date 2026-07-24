@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.2...v2.29.3) (2026-07-24)
+
+
+### Fixed
+
+* crop GPU CUDA illegal-address crash + silence bioio-ome-tiff probe warning ([#573](https://github.com/AllenCell/biofile-segmentation/issues/573)) ([02a3bd9](https://github.com/AllenCell/biofile-segmentation/commit/02a3bd96ce3254652ea1ea726f9eaf460e466600))
+* **preprocessing:** run crop object-count Z-extent on CPU (Blackwell cupyx.ndimage illegal address) ([#575](https://github.com/AllenCell/biofile-segmentation/issues/575)) ([e1b7769](https://github.com/AllenCell/biofile-segmentation/commit/e1b7769f021304253d2539ffff47773a5ae9588d))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([4d7ee3c](https://github.com/AllenCell/biofile-segmentation/commit/4d7ee3c1bf31613d81cd2386fb05e30c5c4babe9))
+
 ## [2.29.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.1...v2.29.2) (2026-07-23)
 
 
