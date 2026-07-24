@@ -1619,58 +1619,37 @@ def _extend_z_bounds_for_dim_slices(
 # =============================================================================
 # Object-count Z-extent (robust to autofluorescence / out-of-focus haze)
 # =============================================================================
-# In-slice-only 3D connectivity structure: labels 2D components per z-slice in ONE
-# label() call (no links across z), so a whole volume is labelled in a single pass.
-_INSLICE_STRUCT_NP = np.array(
-    [[[0, 0, 0], [0, 0, 0], [0, 0, 0]], [[0, 1, 0], [1, 1, 1], [0, 1, 0]], [[0, 0, 0], [0, 0, 0], [0, 0, 0]]], bool
-)
 
 
 def _object_count_per_slice(vol, thr, min_area: int, max_area: int, use_gpu: bool, z_chunk: int = 64):
     """Per-slice count of *compact* bright connected components (area in
     ``[min_area, max_area]``). Diffuse autofluorescence/scatter forms no such compact
     objects, so — unlike a pixel-fraction — this count falls to zero at the true object
-    boundary. ``thr`` is either a scalar or a per-slice (Z,) threshold array. GPU path: one
-    batched in-slice label per Z-chunk, then on-GPU area/z reductions (VRAM-bounded by the
-    chunk). Returns (Z,) int32."""
+    boundary. ``thr`` is either a scalar or a per-slice (Z,) threshold array. Returns (Z,) int32.
+
+    Computed on the CPU (scipy) even when ``use_gpu`` is set: the cupyx.scipy.ndimage
+    connected-components path (``label`` with a custom 3D structure + its labeled
+    reductions/indexing) triggers a data-dependent ``cudaErrorIllegalAddress`` on
+    Blackwell sm_120 + cupy-cuda13x that poisons the whole process CUDA context, so
+    every subsequent crop position then fails. The illegal access is unrecoverable
+    without a process restart, so a per-volume try/except cannot rescue it — the only
+    fix is to not issue the fragile kernels. scipy per-slice 2D labeling is reliable and
+    the volume here is small relative to the raw ND2 read. ``use_gpu``/``z_chunk`` are
+    accepted for call-site compatibility; set ``crop_z_obj_count=false`` to skip entirely.
+    """
+    from scipy import ndimage as ndi
+
     Z = int(vol.shape[0])
     thr_z = np.asarray(thr, np.float32)
     if thr_z.ndim == 0:
         thr_z = np.full(Z, float(thr_z), np.float32)
     counts = np.zeros(Z, np.int32)
-    cp = cp_nd = None
-    if use_gpu:
-        try:
-            import cupy as cp
-            import cupyx.scipy.ndimage as cp_nd
-        except ImportError:
-            cp = None
-    if cp is not None:  # pragma: no cover
-        struct = cp.asarray(_INSLICE_STRUCT_NP)
-        yx = tuple(int(d) for d in vol.shape[1:])
-        for s in range(0, Z, z_chunk):
-            e = min(Z, s + z_chunk)
-            g = cp.asarray(vol[s:e])
-            tchunk = cp.asarray(thr_z[s:e])[:, None, None]
-            lab, n = cp_nd.label(g > tchunk, structure=struct)
-            if n:
-                areas = cp.bincount(lab.ravel())
-                zc = cp.broadcast_to(cp.arange(e - s)[:, None, None], (e - s,) + yx)
-                z_of = cp_nd.minimum(zc, lab, index=cp.arange(1, n + 1)).astype(cp.int32)
-                kz = z_of[(areas[1:] >= min_area) & (areas[1:] <= max_area)]
-                if kz.size:
-                    counts[s:e] = cp.asnumpy(cp.bincount(kz, minlength=e - s)[: e - s])
-                del areas, zc, z_of
-            del g, lab, tchunk
-            cp.get_default_memory_pool().free_all_blocks()
-    else:
-        from scipy import ndimage as ndi
-
-        for z in range(Z):
-            lab, n = ndi.label(np.asarray(vol[z]) > float(thr_z[z]))
-            if n:
-                sizes = np.bincount(lab.ravel())[1:]
-                counts[z] = int(np.sum((sizes >= min_area) & (sizes <= max_area)))
+    vol_cpu = vol.get() if hasattr(vol, "get") else np.asarray(vol)
+    for z in range(Z):
+        lab, n = ndi.label(vol_cpu[z] > float(thr_z[z]))
+        if n:
+            sizes = np.bincount(lab.ravel())[1:]
+            counts[z] = int(np.sum((sizes >= min_area) & (sizes <= max_area)))
     return counts
 
 

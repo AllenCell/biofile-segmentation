@@ -4197,7 +4197,6 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
                 crop_gpu_scheduler = _build_crop_gpu_scheduler(
                     action_params,
                     use_gpu=bool(crop_use_gpu),
-                    worker_count=max_workers,
                 )
                 max_workers = _get_effective_crop_parallel_workers(
                     max_workers,
@@ -5270,6 +5269,15 @@ def _calculate_crop_for_file(
         return (file_path, None, crop_coords, None)
 
     except Exception as e:
+        import traceback
+
+        # Full traceback so the FIRST crop failure pinpoints the offending op.
+        # cudaErrorIllegalAddress is sticky: once one GPU op corrupts the process
+        # CUDA context, every later file reports the same message, so only the
+        # earliest traceback identifies the real cause. Run the app with
+        # CUDA_LAUNCH_BLOCKING=1 to make the reported location accurate (CUDA
+        # kernels are otherwise async and errors surface at a later sync point).
+        print(f"[CROP][ERROR] {Path(file_path).name} crop failed:\n{traceback.format_exc()}", flush=True)
         return (file_path, None, None, str(e))
     finally:
         z_extra_vols.clear()
