@@ -41,6 +41,43 @@ class TestModelOrBuiltinFallback:
 
 
 @pytest.mark.unit
+def test_load_volume_forces_tifffile_reader(tmp_path):
+    """steps.load_volume passes the tifffile reader for .tif to skip bioio probing."""
+    pytest.importorskip("bioio")
+
+    from unittest.mock import patch
+
+    from bfs2.segmentation import steps
+
+    path = tmp_path / "sample_S0_C0_T0001.tif"
+    path.write_bytes(b"stub")  # not read: BioImage is stubbed below
+
+    captured: dict = {}
+
+    class _FakeBioImage:
+        def __init__(self, _path, reader=None):
+            captured["reader"] = reader
+
+        class _Dims:
+            C = 1
+
+        dims = _Dims()
+        channel_names = ["c0"]
+        physical_pixel_sizes = None
+
+        def get_image_data(self, _order):
+            return np.zeros((2, 4, 4), dtype=np.uint16)
+
+    with patch("bioio.BioImage", _FakeBioImage):
+        result = steps.load_volume(path, channel_index=0)
+
+    import bioio_tifffile
+
+    assert captured["reader"] is bioio_tifffile.Reader
+    assert result.data.shape == (2, 4, 4)
+
+
+@pytest.mark.unit
 class TestPhysicalMetadataResolution:
     """Tests for resolving physical-size metadata aliases."""
 

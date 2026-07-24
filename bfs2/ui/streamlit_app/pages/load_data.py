@@ -241,41 +241,52 @@ def _get_effective_crop_parallel_workers(
     the GPU stage, which is what drives the severe IO slowdown and GPU-to-CPU fallback.
     """
     effective_workers = max(1, int(requested_workers))
-    if crop_use_gpu and crop_gpu_scheduler is not None and getattr(crop_gpu_scheduler, "enabled", False):
+    if not crop_use_gpu:
+        return effective_workers
+
+    if crop_gpu_scheduler is not None and getattr(crop_gpu_scheduler, "enabled", False):
         total_slots = max(1, int(getattr(crop_gpu_scheduler, "total_slots", 0) or 0))
         if effective_workers > total_slots:
             print(f"[CROP] Limiting parallel crop workers to GPU slots: {effective_workers} -> {total_slots}")
             effective_workers = total_slots
+        return effective_workers
+
+    # GPU crop requested but no usable scheduler to serialize per device. Running
+    # ROI detection on multiple worker threads would launch concurrent CuPy on one
+    # shared CUDA context and race free_all_blocks() -> cudaErrorIllegalAddress.
+    # Fall back to serial GPU rather than unguarded parallel GPU.
+    if effective_workers > 1:
+        print(f"[CROP] No GPU scheduler available; serializing crop workers: {effective_workers} -> 1")
+        effective_workers = 1
     return effective_workers
 
 
-def _build_crop_gpu_scheduler(params: dict, *, use_gpu: bool, worker_count: int):
-    """Create a shared GPU scheduler for crop ROI detection."""
+def _build_crop_gpu_scheduler(params: dict, *, use_gpu: bool):
+    """Create a shared GPU scheduler for crop ROI detection.
+
+    Pinned to one slot per physical device: crop ROI detection fans out into
+    several GPU sub-detectors (object-count Z-extent, 3D bbox, MIP+Otsu XY) that
+    all share the process-global CuPy memory pool and each call free_all_blocks().
+    Running more than one worker per device concurrently races those frees against
+    another worker's in-flight kernels -> use-after-free -> cudaErrorIllegalAddress
+    that poisons the whole CUDA context (every position then fails). One slot per
+    device makes acquire_any() serialize same-device work; distinct devices (one
+    worker each) stay safe because CuPy's current device is thread-local.
+    """
     if not use_gpu:
         return None
 
     try:
-        from bfs2.utils.gpu_scheduler import (
-            GPUDeviceScheduler,
-            autotune_gpu_slots_per_device,
-            resolve_gpu_devices,
-        )
+        from bfs2.utils.gpu_scheduler import GPUDeviceScheduler, resolve_gpu_devices
     except ImportError:
         return None
 
     raw_devices = get_param(params, "gpu_devices", get_param(params, "gpu_device", "0"))
     gpu_devices = resolve_gpu_devices(raw_devices, fallback=0, use_gpu=True)
-    requested_slots = max(1, int(get_param(params, "gpu_slots_per_device", 1)))
-    auto_tune = str(get_param(params, "gpu_auto_tune", True)).lower() == "true"
-    if auto_tune and gpu_devices:
-        tuned_slots = [autotune_gpu_slots_per_device(requested_slots, worker_count, dev) for dev in gpu_devices]
-        slots_per_device = max(1, min(tuned_slots)) if tuned_slots else requested_slots
-    else:
-        slots_per_device = requested_slots
 
     scheduler = GPUDeviceScheduler(
         devices=gpu_devices,
-        slots_per_device=slots_per_device,
+        slots_per_device=1,
         use_gpu=True,
         label="crop_roi",
     )
@@ -5329,7 +5340,6 @@ def calculate_crop_for_all_files(params: dict, max_workers: int = 4) -> bool:
     crop_gpu_scheduler = _build_crop_gpu_scheduler(
         params,
         use_gpu=crop_use_gpu,
-        worker_count=max_workers,
     )
     max_workers = _get_effective_crop_parallel_workers(
         max_workers,

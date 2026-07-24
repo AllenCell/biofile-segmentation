@@ -205,7 +205,15 @@ def load_volume(
     try:
         from bioio import BioImage
 
-        bio_image = BioImage(str(path))
+        if path.suffix.lower() in (".tif", ".tiff"):
+            # Force the tifffile reader for plain TIFFs so bioio does not first
+            # probe bioio-ome-tiff, which fails to XML-parse tifffile's shaped-JSON
+            # ImageDescription and logs a noisy per-file warning before falling back.
+            import bioio_tifffile
+
+            bio_image = BioImage(str(path), reader=bioio_tifffile.Reader)
+        else:
+            bio_image = BioImage(str(path))
 
         if scene_index is not None:
             bio_image.set_scene(scene_index)
