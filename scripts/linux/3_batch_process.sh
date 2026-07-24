@@ -46,7 +46,19 @@ echo "Optimize denoise contrast per-plate from float-stats (y) or use processing
 read -rp "  Optimize contrast [y]: " OPT_CONTRAST; OPT_CONTRAST="${OPT_CONTRAST:-y}"
 OPT_ARG=(); [ "${OPT_CONTRAST,,}" = "y" ] && OPT_ARG=(--optimize-contrast)
 
+echo "Stages (comma list). Valid: preprocess,segment,features,classify,track,plugins,postprocess"
+echo "  classify needs a trained phenotype classifier; plugins run optional analysis plugins."
+read -rp "  Stages [$STAGES]: " x; STAGES="${x:-$STAGES}"
+# When classify is selected, point the run at a trained classifier (blank clears it -> train new).
+# Match classify as an exact comma token, tolerant of spaces around commas.
+CLS_ARG=()
+STAGES_NS="$(printf '%s' "$STAGES" | tr '[:upper:]' '[:lower:]')"; STAGES_NS="${STAGES_NS// /}"
+case ",${STAGES_NS}," in
+  *,classify,*) read -rp "  Classifier model .pkl for classify (blank=train new) []: " CLASSIFIER_MODEL
+    CLS_ARG=(--classifier-model "$CLASSIFIER_MODEL") ;;
+esac
+
 "$PY" "$SRC/scripts/process_and_train.py" --project-root "$PROJ_ROOT" --barcodes "$BARCODES" \
-    --variant linux --params-variant "$PARAMS_VARIANT" "${RUNTYPE_ARG[@]}" --stages "$STAGES" --gpu "${LIMIT_ARG[@]}" "${CP3_ARG[@]}" "${OPT_ARG[@]}" "${BEAKER_ARG[@]}" \
+    --variant linux --params-variant "$PARAMS_VARIANT" "${RUNTYPE_ARG[@]}" --stages "$STAGES" --gpu "${LIMIT_ARG[@]}" "${CP3_ARG[@]}" "${CLS_ARG[@]}" "${OPT_ARG[@]}" "${BEAKER_ARG[@]}" \
     || { echo "Processing reported failures"; exit 1; }
 echo "Done. Run 4_train_labelfree.sh next to fine-tune."
