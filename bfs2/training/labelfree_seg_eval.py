@@ -36,6 +36,8 @@ from bfs2.training.volumetric_eval import (
     per_object_eval,
     plot_accuracy_vs,
     plot_accuracy_vs_by_class,
+    plot_pearson_vs_by_class,
+    plot_recall_vs_iou_by_class,
     write_volumetric_object_eval_csv,
 )
 from bfs2.utils.logging_setup import get_logger
@@ -602,6 +604,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                     gold_masks,
                     pred_masks,
                     intensity,
+                    pred_intensity=pred_fl,  # synthesized FL -> per-object Pearson(pred, real FL)
                     iou_threshold=iou_thresholds[0],
                     volume=pair.stem,
                     class_lut=class_lut,
@@ -658,37 +661,52 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
             build_depth_cnr_rows(obj_df, model=model_name, condition=condition, voxel_z_um=voxel_z_um, n_bins=n_bins),
             output_root / "accuracy_vs_depth_and_cnr.csv",
         )
+        z_df = obj_df.assign(z_centroid_um=obj_df["z_centroid"].astype(float) * float(voxel_z_um))
+        # Pooled overview (all objects, single axis).
         z_plot = plot_accuracy_vs(
-            obj_df.assign(z_centroid_um=obj_df["z_centroid"].astype(float) * float(voxel_z_um)),
-            "z_centroid_um",
-            output_root / "accuracy_vs_zcentroid.png",
-            n_bins=n_bins,
-            xlabel="z-centroid (um)",
+            z_df, "z_centroid_um", output_root / "accuracy_vs_zcentroid.png", n_bins=n_bins, xlabel="z-centroid (um)"
         )
         cnr_plot = plot_accuracy_vs(obj_df, "cnr", output_root / "accuracy_vs_cnr.png", n_bins=n_bins, xlabel="CNR")
-        outcome.plots = [p for p in (z_plot, cnr_plot) if p]
+        # Per-class SUBPLOTS (one panel when no classifier tagged the objects) with the per-bin n
+        # drawn as background bars, so the interphase population is inspectable on its own axis
+        # instead of buried in an overlay. Accuracy AND FL-fidelity Pearson, each vs z-depth and CNR.
+        cls_plots = [
+            plot_accuracy_vs_by_class(
+                z_df,
+                "z_centroid_um",
+                output_root / "accuracy_vs_zcentroid_by_class.png",
+                n_bins=n_bins,
+                xlabel="z-centroid (um)",
+            ),
+            plot_accuracy_vs_by_class(
+                obj_df, "cnr", output_root / "accuracy_vs_cnr_by_class.png", n_bins=n_bins, xlabel="CNR"
+            ),
+            plot_pearson_vs_by_class(
+                z_df,
+                "z_centroid_um",
+                output_root / "pearson_vs_zcentroid_by_class.png",
+                n_bins=n_bins,
+                xlabel="z-centroid (um)",
+            ),
+            plot_pearson_vs_by_class(
+                obj_df, "cnr", output_root / "pearson_vs_cnr_by_class.png", n_bins=n_bins, xlabel="CNR"
+            ),
+            # Per-class analog of the global AP-vs-IoU curve: recall vs IoU threshold, one panel per
+            # class (predicted objects carry no class, so per-class AP is ill-defined but recall isn't).
+            plot_recall_vs_iou_by_class(class_recall_df, output_root / "recall_vs_iou_by_class.png")
+            if not class_recall_df.empty
+            else None,
+        ]
+        outcome.plots = [p for p in (z_plot, cnr_plot, *cls_plots) if p]
 
-        # Per-class breakdown (interphase vs mitotic vs apoptotic) when the classifier tagged the
-        # objects: the base curves above pool all classes and hide the phenotype-dependent dropoff.
+        # Per-class depth/CNR accuracy CSV (needs a classifier that tagged the gold objects).
         if "gt_class" in obj_df.columns and obj_df["gt_class"].replace("", pd.NA).notna().any():
-            z_by_class = obj_df.assign(z_centroid_um=obj_df["z_centroid"].astype(float) * float(voxel_z_um))
             outcome.depth_cnr_by_class_csv = write_depth_cnr_by_class_csv(
                 build_depth_cnr_by_class_rows(
                     obj_df, model=model_name, condition=condition, voxel_z_um=voxel_z_um, n_bins=n_bins
                 ),
                 output_root / "accuracy_vs_depth_and_cnr_by_class.csv",
             )
-            z_cls_plot = plot_accuracy_vs_by_class(
-                z_by_class,
-                "z_centroid_um",
-                output_root / "accuracy_vs_zcentroid_by_class.png",
-                n_bins=n_bins,
-                xlabel="z-centroid (um)",
-            )
-            cnr_cls_plot = plot_accuracy_vs_by_class(
-                obj_df, "cnr", output_root / "accuracy_vs_cnr_by_class.png", n_bins=n_bins, xlabel="CNR"
-            )
-            outcome.plots += [p for p in (z_cls_plot, cnr_cls_plot) if p]
 
     iou_plot = _plot_accuracy_vs_iou(ap_by_threshold, output_root / "accuracy_vs_iou.png", model_name, condition)
     if iou_plot:

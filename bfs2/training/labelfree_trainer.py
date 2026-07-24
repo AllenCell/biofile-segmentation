@@ -459,6 +459,46 @@ def _chunk_coords(
     return chunks
 
 
+def _stack_tile_order(
+    coords: list[tuple[int, ...]],
+    tile_flags: list[bool] | None,
+    oversample_fraction: float,
+    rng: np.random.Generator,
+) -> list[tuple[int, ...]]:
+    """Per-epoch shuffled tile-coord order for one stack under ``patch_sampling='tile'``.
+
+    Biases toward oversample tiles via :func:`build_oversampled_order` (which DUPLICATES oversample
+    tiles, so the order can be longer than ``coords``) when ``tile_flags`` line up with ``coords``;
+    otherwise a plain permutation (every tile once). Shared by the training loop
+    (:func:`_iter_stack_tiles`) and the run-report trained-tile count so they agree on exactly what
+    the model trains on. Pure/testable: the count depends only on ``tile_flags``/``oversample_fraction``.
+    """
+    if tile_flags is not None and len(tile_flags) == len(coords):
+        from bfs2.training.labelfree_oversample import build_oversampled_order
+
+        order = build_oversampled_order(tile_flags, oversample_fraction, rng)
+    else:
+        order = list(rng.permutation(len(coords)))
+    return [coords[i] for i in order]
+
+
+def _random_tile_starts(
+    spatial: tuple[int, ...],
+    roi: tuple[int, ...],
+    patches_per_volume: int,
+    rng: np.random.Generator,
+) -> list[tuple[int, ...]]:
+    """``max(1, patches_per_volume)`` random tile-start coords for one stack under
+    ``patch_sampling='random'``.
+
+    Shared by the training loop (:func:`_iter_random_tiles`) and the run-report trained-tile count
+    so both agree the loop draws ``max(1, patches_per_volume)`` crops per stack (NOT the raw tile
+    grid). Pure/testable: only the COUNT is load-bearing for the report.
+    """
+    n_patches = max(1, patches_per_volume)
+    return [tuple(int(rng.integers(0, max(1, d - r) + 1)) for d, r in zip(spatial, roi)) for _ in range(n_patches)]
+
+
 def _should_early_stop(test_losses: list[float], patience: int, min_delta: float) -> bool:
     """True when test loss hasn't improved by ``min_delta`` for the last ``patience`` epochs.
 
@@ -1137,13 +1177,7 @@ def finetune_labelfree(
 
         spatial = tuple(stack_in.shape[1:])  # (Z, Y, X)
         coords = tile_starts(spatial, tuple(roi), request.tile_overlap)
-        if tile_flags is not None and len(tile_flags) == len(coords):
-            from bfs2.training.labelfree_oversample import build_oversampled_order
-
-            order = build_oversampled_order(tile_flags, eff_oversample_fraction, rng)
-        else:
-            order = list(rng.permutation(len(coords)))
-        shuffled = [coords[i] for i in order]
+        shuffled = _stack_tile_order(coords, tile_flags, eff_oversample_fraction, rng)
         for chunk in _chunk_coords(shuffled, request.batch_size, drop_last=drop_last):
             xs, ys, ws, fgs = [], [], [], []
             for combo in chunk:
@@ -1175,12 +1209,8 @@ def finetune_labelfree(
         ``stack_w`` is accepted but ignored. The mask-gate foreground ``stack_fg`` IS sliced (the
         Tversky footprint composes with non-boundary base losses under random sampling too).
         """
-        n_patches = max(1, request.patches_per_volume)
-        coords: list[tuple[int, ...]] = []
         spatial = tuple(stack_in.shape[1:])
-        for _ in range(n_patches):
-            combo = tuple(int(rng.integers(0, max(1, d - r) + 1)) for d, r in zip(spatial, roi))
-            coords.append(combo)
+        coords = _random_tile_starts(spatial, tuple(roi), request.patches_per_volume, rng)
         for chunk in _chunk_coords(coords, request.batch_size, drop_last=drop_last):
             xs, ys, fgs = [], [], []
             for combo in chunk:
@@ -1467,16 +1497,30 @@ def finetune_labelfree(
     from bfs2.training.labelfree_report import StackStat
 
     stack_stats: list[StackStat] = []
+    _stat_rng = np.random.default_rng(request.seed)
     for p in staging.train_pairs:
-        spatial = _load_volume(p.input_path).shape
-        n_tiles = len(_tile_starts(tuple(spatial), tuple(roi), request.tile_overlap))
+        spatial = tuple(_load_volume(p.input_path).shape)
+        coords = _tile_starts(spatial, tuple(roi), request.tile_overlap)
+        n_tiles = len(coords)
         flags = oversample_flags.get(p.stem, [])
+        # Tiles actually trained/epoch: derive from the SAME per-stack sampling order the training
+        # loop draws -- random crops (max(1, patches_per_volume)) for patch_sampling="random", or the
+        # (possibly duplicated) oversampled/permuted tile order for "tile" -- then apply the loop's
+        # _chunk_coords with drop_last=drop_partial. So the report matches what the model really trains
+        # on for BOTH sampling modes (not the raw tile grid). drop_partial drops the trailing partial
+        # batch per stack when compile is active (keeps torch.compile warm); eager keeps it.
+        if request.patch_sampling == "tile":
+            order = _stack_tile_order(coords, flags or None, eff_oversample_fraction, _stat_rng)
+        else:
+            order = _random_tile_starts(spatial, tuple(roi), request.patches_per_volume, _stat_rng)
+        n_trained = sum(len(c) for c in _chunk_coords(order, request.batch_size, drop_last=drop_partial))
         stack_stats.append(
             StackStat(
                 stem=p.stem,
                 n_z_slices=int(spatial[0]),
                 n_tiles=int(n_tiles),
                 n_oversample_tiles=int(sum(flags)),
+                n_trained_tiles=int(n_trained),
             )
         )
     # crops_per_epoch + achieved fraction reflect the BOOSTED training order (oversample tiles
@@ -1496,8 +1540,12 @@ def finetune_labelfree(
             else:
                 crops_per_epoch += s.n_tiles
         achieved_fraction = (boosted_over / crops_per_epoch) if crops_per_epoch else 0.0
-    else:
+    elif request.patch_sampling == "tile":
         crops_per_epoch = sum(s.n_tiles for s in stack_stats)
+        achieved_fraction = 0.0
+    else:
+        # Random sampling draws max(1, patches_per_volume) crops per stack, NOT the raw tile grid.
+        crops_per_epoch = max(1, request.patches_per_volume) * len(stack_stats)
         achieved_fraction = 0.0
 
     train_losses: list[float] = []

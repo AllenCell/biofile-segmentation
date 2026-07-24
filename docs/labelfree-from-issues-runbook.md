@@ -159,7 +159,7 @@ trains on **every processed position (Z‑stack) in the project(s) you pass**, h
 
 The exact per‑plate position count is only known after the FMS preview (§4, `--dry-run-count`) —
 run that first; a plate with very few positions is the only case where you touch `--test-split`.
-`--n-epochs` is `1` for the smoke and `50` for real runs. On a **real** run both compartments
+`--n-epochs` is `1` for the smoke and `30` for real runs. On a **real** run both compartments
 (`nuclei,cell`) and all three Nikon_40x_WI base checkpoints are ranked (plus an auto from‑scratch
 candidate) so the tool *confirms* the best init per plate rather than you hard‑coding it. The
 **smoke** (§7a) deliberately ranks only **`case1` vs from‑scratch** — enough to prove the wiring
@@ -291,7 +291,7 @@ python "$SRC/scripts/labelfree_train.py" \
     --init-nuclei "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,$ZOO/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,$ZOO/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt" \
     --init-cell   "$ZOO/Nikon_40x_WI_case1/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case2/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case3/cell/epoch_707.ckpt" \
     --compartments nuclei,cell --scope per-barcode \
-    --n-epochs 50 --test-split 0.1 \
+    --n-epochs 30 --test-split 0.2 \
     --output-dir "$BFS/training" --gpu-devices 0,1 \
     --params-csv "$BFS/project/3500008771/3500008771.processing_parameters.csv"
 ```
@@ -330,7 +330,7 @@ python "$SRC/scripts/labelfree_train.py" \
     --init-nuclei "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,$ZOO/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,$ZOO/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt" \
     --init-cell   "$ZOO/Nikon_40x_WI_case1/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case2/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case3/cell/epoch_707.ckpt" \
     --compartments nuclei,cell --scope pooled \
-    --n-epochs 50 --test-split 0.1 \
+    --n-epochs 30 --test-split 0.2 \
     --output-dir "$BFS/training" --gpu-devices 0,1
 ```
 
@@ -371,7 +371,7 @@ loop never blocks on a stop‑and‑ask. Turn on `state_mode: labels` only when 
   │                             → project/3500008771/3500008771.processing_parameters.csv
   ├─ bfs tune analyze           → validate params vs real FMS metadata (fix ERRORs)
   ├─ bfs batch --gpu            → processed volumes + configs/ + *.processed.csv
-  └─ labelfree_train.py         → smoke (1 ep) → per-barcode (50 ep) → ranking + model.ckpt
+  └─ labelfree_train.py         → smoke (1 ep) → per-barcode (30 ep) → ranking + model.ckpt
 /process-datasets 70-77         ← fan out
 labelfree_train.py --scope pooled  ← final pooled model across all plates
 ```

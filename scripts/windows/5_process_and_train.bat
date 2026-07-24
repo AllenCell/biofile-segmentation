@@ -27,8 +27,8 @@ set "BEAKER_BUDGET=ai2/bfs2"
 set "BEAKER_WORKSPACE=ai2/bfs2"
 set "STAGES=preprocess,segment,features,track,postprocess"
 
-REM  ---- training knobs (defaults = a quick validation run) ----
-set "N_EPOCHS=5"
+REM  ---- training knobs (defaults: 30 epochs / test_split 0.2 = production recipe) ----
+set "N_EPOCHS=30"
 set "SCOPE=per-barcode"
 REM  Auto-detect GPUs: dual -> train nuclei+cell in PARALLEL (0,1); single -> SEQUENTIAL (0).
 set "GPU_DEVICES=0"
@@ -110,7 +110,13 @@ if /I "%OPT_CONTRAST%"=="y" set "OPT_ARG=--optimize-contrast"
 echo.
 echo Process + train plates=%BARCODES%  stacks=%STACKS%  epochs=%N_EPOCHS%  split=%TEST_SPLIT%  gpus=%GPU_DEVICES%
 echo.
-"%PY%" "%SRC%\scripts\process_and_train.py" --project-root "%PROJ_ROOT%" --barcodes "%BARCODES%" --variant windows --params-variant %PARAMS_VARIANT% %RUNTYPE_ARG% --stages "%STAGES%" --gpu %LIMIT_ARG% %CP3_ARG% %OPT_ARG% %BEAKER_ARG% --train --init-nuclei "%ZOO%\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" --init-cell "%ZOO%\Nikon_40x_WI_case1\cell\epoch_707.ckpt" --compartments "nuclei,cell" --scope %SCOPE% --n-epochs %N_EPOCHS% --test-split %TEST_SPLIT% --training-output "%TRAIN_OUT%" --gpu-devices "%GPU_DEVICES%"
+echo.
+echo Extra training flags -- feature-parity passthrough to bfs train_labelfree_select.
+echo   e.g. --cnr-gate --cnr-gate-min 5 --oversample-fraction 0.3 --class-fraction-rules "mitotic>=1:0.3"
+set "TRAIN_EXTRA="
+set /p "TRAIN_EXTRA=  Extra train flags []: "
+
+"%PY%" "%SRC%\scripts\process_and_train.py" --project-root "%PROJ_ROOT%" --barcodes "%BARCODES%" --variant windows --params-variant %PARAMS_VARIANT% %RUNTYPE_ARG% --stages "%STAGES%" --gpu %LIMIT_ARG% %CP3_ARG% %OPT_ARG% %BEAKER_ARG% --train --init-nuclei "%ZOO%\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" --init-cell "%ZOO%\Nikon_40x_WI_case1\cell\epoch_707.ckpt" --compartments "nuclei,cell" --scope %SCOPE% --n-epochs %N_EPOCHS% --test-split %TEST_SPLIT% --training-output "%TRAIN_OUT%" --gpu-devices "%GPU_DEVICES%" %TRAIN_EXTRA%
 if errorlevel 1 ( echo. & echo Process/train reported failures ^(see above^). & pause & exit /b 1 )
 
 echo.

@@ -111,6 +111,49 @@ def compute_object_cnr(intensity: np.ndarray, gt: np.ndarray) -> dict[int, float
     return out
 
 
+def compute_object_pearson(pred: np.ndarray, real: np.ndarray, gt: np.ndarray, *, margin: int = 4) -> dict[int, float]:
+    """Per-object Pearson correlation of ``pred`` vs ``real`` fluorescence, keyed by GT label.
+
+    For each object the correlation is taken over its bounding box expanded by ``margin`` voxels --
+    i.e. the nucleus PLUS a shell of local background. That captures the object-vs-background
+    contrast the model has to reproduce, so this per-object fidelity tracks the whole-volume Pearson
+    (empirically ~global) and can be sliced by z-depth / CNR / phenotype. ``margin=0`` restricts to
+    the object's own voxels (intra-object *texture* only -- much lower, since a nucleus is nearly
+    uniform inside). NaN for regions with <2 voxels or zero variance in either image.
+    """
+    pred = np.asarray(pred, dtype=np.float64)
+    real = np.asarray(real, dtype=np.float64)
+    gt = np.asarray(gt)
+    out: dict[int, float] = {}
+    if pred.shape != gt.shape or real.shape != gt.shape or gt.size == 0:
+        return out
+
+    def _corr(p: np.ndarray, r: np.ndarray) -> float:
+        if p.size < 2 or p.std() == 0 or r.std() == 0:
+            return float("nan")
+        return float(np.corrcoef(p, r)[0, 1])
+
+    if margin <= 0:  # intra-object voxels only (texture); label-sort grouping is O(n log n)
+        flat_p, flat_r, lab = pred.ravel(), real.ravel(), gt.ravel().astype(np.int64)
+        order = np.argsort(lab, kind="stable")
+        lab_s, p_s, r_s = lab[order], flat_p[order], flat_r[order]
+        uniq, starts = np.unique(lab_s, return_index=True)
+        bounds = list(starts) + [len(lab_s)]
+        for i, label in enumerate(uniq):
+            if label != 0:
+                out[int(label)] = _corr(p_s[bounds[i] : bounds[i + 1]], r_s[bounds[i] : bounds[i + 1]])
+        return out
+
+    from scipy import ndimage as ndi
+
+    for label, sl in enumerate(ndi.find_objects(gt.astype(np.intp)), start=1):
+        if sl is None:
+            continue
+        exp = tuple(slice(max(0, s.start - margin), min(dim, s.stop + margin)) for s, dim in zip(sl, gt.shape))
+        out[int(label)] = _corr(pred[exp].ravel(), real[exp].ravel())
+    return out
+
+
 def per_object_eval(
     gt: np.ndarray,
     pred: np.ndarray,
@@ -120,6 +163,7 @@ def per_object_eval(
     z_centroids: dict[int, float] | None = None,
     cnr: dict[int, float] | None = None,
     reference_intensity: np.ndarray | None = None,
+    pred_intensity: np.ndarray | None = None,
     class_lut: dict[tuple[str, int], str] | None = None,
     skip_classes: set[str] | None = None,
     volume: str = "",
@@ -162,6 +206,16 @@ def per_object_eval(
         df["intrinsic_cnr"] = df["gt_label"].map(lambda label: ref_map.get(int(label), float("nan")))
     else:
         df["intrinsic_cnr"] = df["cnr"]
+
+    # Per-object FL-prediction fidelity: Pearson(predicted FL, real FL) over each object's voxels
+    # (``intensity`` is the real/target FL; ``pred_intensity`` the synthesized FL), so fidelity can
+    # be sliced by z / CNR / class (plot_pearson_vs_by_class). Absent when no prediction is supplied.
+    if intensity is not None and pred_intensity is not None:
+        gt_arr = np.asarray(gt)
+        pred_arr = np.asarray(pred_intensity)
+        if pred_arr.shape == gt_arr.shape and np.asarray(intensity).shape == gt_arr.shape:
+            pear = compute_object_pearson(pred_arr, np.asarray(intensity), gt_arr)
+            df["pearson"] = df["gt_label"].map(lambda label: pear.get(int(label), float("nan")))
 
     df.insert(0, "volume", volume)
     # Tag each object with its phenotype class and optionally drop skipped classes (e.g.
@@ -294,6 +348,126 @@ def plot_accuracy_vs(
         return None
 
 
+def binned_metrics(
+    df: pd.DataFrame,
+    column: str,
+    value_cols: list[str],
+    *,
+    n_bins: int = 10,
+    x_min: float | None = None,
+    min_n: int = 0,
+) -> pd.DataFrame:
+    """Mean of each ``value_cols`` over equal-width bins of ``column``, with per-bin ``n``.
+
+    Generalizes :func:`accuracy_by_bins` (which is ``value_cols=['matched','best_iou']`` renamed)
+    to any per-object metric (e.g. per-object ``pearson``). Returns tidy rows with ``bin_center``,
+    ``n`` and one column per entry in ``value_cols`` (the bin mean).
+    """
+    cols = ["bin_center", "n", *value_cols]
+    valid = df[df[column].notna()]
+    if x_min is not None:
+        valid = valid[valid[column] >= x_min]
+    valid = valid[valid[value_cols].notna().all(axis=1)] if value_cols else valid
+    if valid.empty:
+        return pd.DataFrame(columns=cols)
+    values = valid[column].to_numpy(dtype=float)
+    lo, hi = float(values.min()), float(values.max())
+    if hi <= lo:
+        if len(valid) < max(1, min_n):
+            return pd.DataFrame(columns=cols)
+        return pd.DataFrame([{"bin_center": lo, "n": len(valid), **{c: float(valid[c].mean()) for c in value_cols}}])
+    edges = np.linspace(lo, hi, n_bins + 1)
+    idx = np.clip(np.digitize(values, edges) - 1, 0, n_bins - 1)
+    rows = []
+    for b in range(n_bins):
+        sel = idx == b
+        if sel.sum() < max(1, min_n):
+            continue
+        sub = valid.iloc[sel]
+        rows.append(
+            {
+                "bin_center": float((edges[b] + edges[b + 1]) / 2),
+                "n": int(sel.sum()),
+                **{c: float(sub[c].mean()) for c in value_cols},
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _render_by_class_grid(
+    per_class: list[tuple[str, pd.DataFrame]],
+    path: Path,
+    value_specs: list[tuple[str, str, str]],
+    *,
+    column: str,
+    xlabel: str,
+    ylabel: str,
+    ylim: tuple[float, float] | None,
+    title: str,
+    n_agg: str = "sum",
+) -> Path | None:  # pragma: no cover - plotting is environment-dependent
+    """One SUBPLOT per class (grid), each plotting ``value_specs`` vs ``bin_center`` with the per-bin
+    ``n`` drawn as light background bars on a twin axis (so low-n / noisy points are obvious). Text
+    is kept small so it does not obscure the panels. ``value_specs`` = list of (col, style, label).
+    ``n_agg`` controls the count shown in each panel title: ``"sum"`` (objects partitioned across
+    bins, e.g. accuracy vs depth) or ``"max"`` (same objects recur in every bin, e.g. recall vs IoU)."""
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        from matplotlib.ticker import MultipleLocator
+
+        k = len(per_class)
+        ncols = min(3, k)
+        nrows = (k + ncols - 1) // ncols
+        fig, axes = plt.subplots(nrows, ncols, figsize=(6.0 * ncols, 4.4 * nrows), squeeze=False)
+        flat = list(axes.flat)
+        for i, (cls, binned) in enumerate(per_class):
+            ax = flat[i]
+            xs = binned["bin_center"].to_numpy(dtype=float)
+            ax2 = ax.twinx()  # n as faint background bars
+            width = (float(xs.max() - xs.min()) / max(1, len(xs)) * 0.85) if len(xs) > 1 else 1.0
+            ax2.bar(xs, binned["n"], width=width or 1.0, color="0.85", zorder=0)
+            ax2.set_ylabel("n (objects per bin)", fontsize=9, color="0.55")
+            ax2.tick_params(labelsize=8, colors="0.55")
+            for col, style, lbl in value_specs:
+                if col in binned:
+                    ax.plot(xs, binned[col], style, label=lbl, zorder=3, markersize=5, linewidth=1.6)
+            if ylim is not None:
+                ax.set_ylim(*ylim)
+                ax.yaxis.set_major_locator(MultipleLocator(0.1))  # y ticks every 0.1
+            ax.set_zorder(ax2.get_zorder() + 1)
+            ax.patch.set_visible(False)  # let the n-bars show through
+            n_shown = int(binned["n"].max() if n_agg == "max" else binned["n"].sum())
+            ax.set_title(f"{cls} (n={n_shown})", fontsize=11)
+            ax.set_xlabel(xlabel, fontsize=10)
+            ax.set_ylabel(ylabel, fontsize=10)
+            ax.grid(True, axis="y", alpha=0.25, zorder=1)
+            ax.tick_params(labelsize=9)
+            if i == 0:
+                ax.legend(fontsize=9, loc="best")
+        for j in range(k, nrows * ncols):
+            flat[j].axis("off")
+        fig.suptitle(title, fontsize=13, fontweight="bold")
+        fig.tight_layout(rect=(0, 0, 1, 0.95))
+        fig.savefig(path, dpi=130)
+        plt.close(fig)
+        return path
+    except Exception as e:
+        logger.warning("Could not render per-class %s plot: %s", ylabel, e)
+        return None
+
+
+def _per_class_groups(df: pd.DataFrame) -> list[tuple[str, pd.DataFrame]]:
+    """(class, subframe) groups; a single ('all', df) group when there is no ``gt_class`` column."""
+    if "gt_class" not in df.columns:
+        return [("all", df)]
+    work = df.copy()
+    work["gt_class"] = work["gt_class"].replace("", "unlabeled").fillna("unlabeled")
+    return [(str(c), work[work["gt_class"] == c]) for c in sorted(work["gt_class"].unique())]
+
+
 def plot_accuracy_vs_by_class(
     df: pd.DataFrame,
     column: str,
@@ -302,49 +476,159 @@ def plot_accuracy_vs_by_class(
     n_bins: int = 10,
     xlabel: str | None = None,
     x_min: float | None = None,
-    min_n: int = 0,
+    min_n: int = 5,
+    min_class_n: int = 5,
 ) -> Path | None:
-    """Overlay detection accuracy vs binned ``column`` with one line per ``gt_class``. None on failure.
-
-    Complements :func:`plot_accuracy_vs` (all objects pooled) by splitting the curve per phenotype,
-    so the interphase curve (the population that matters for a usable model) is not dragged down by
-    the rarer mitotic/apoptotic classes. Requires a ``gt_class`` column; returns None without one.
-    Also writes the binned per-class datapoints alongside the PNG as ``<path>.csv``.
+    """Detection accuracy + mean IoU vs binned ``column``, one SUBPLOT per ``gt_class`` (one panel
+    when there is no class column). Each point's sample count ``n`` is shown as background bars so
+    the interphase population is inspectable on its own axis rather than buried in an overlay.
+    Classes with fewer than ``min_class_n`` objects are dropped (their whole panel is too noisy to
+    read). Writes the binned per-class datapoints alongside the PNG as ``<path>.csv``. None on failure.
     """
-    if df is None or df.empty or "gt_class" not in df.columns:
+    if df is None or df.empty:
         return None
-    work = df.copy()
-    work["gt_class"] = work["gt_class"].replace("", "unlabeled").fillna("unlabeled")
-
+    has_classes = "gt_class" in df.columns  # never drop the single 'all' panel for being small
     per_class = []
-    for cls, grp in work.groupby("gt_class"):
+    for cls, grp in _per_class_groups(df):
+        if has_classes and len(grp) < min_class_n:  # suppress tiny-n class panels (e.g. metaphase n=2)
+            continue
         binned = accuracy_by_bins(grp, column, n_bins=n_bins, x_min=x_min, min_n=min_n)
         if not binned.empty:
-            per_class.append((str(cls), binned.assign(gt_class=str(cls))))
+            per_class.append((cls, binned))
     if not per_class:
         return None
-
     csv_path = path.with_suffix(".csv")
-    pd.concat([b for _, b in per_class], ignore_index=True).to_csv(csv_path, index=False, lineterminator="\n")
+    pd.concat([b.assign(gt_class=c) for c, b in per_class], ignore_index=True).to_csv(
+        csv_path, index=False, lineterminator="\n"
+    )
     logger.info("Wrote per-class accuracy-vs-%s datapoints to %s", column, csv_path)
-    try:  # pragma: no cover - plotting is environment-dependent
-        import matplotlib
+    return _render_by_class_grid(
+        per_class,
+        path,
+        [("accuracy", "o-", "accuracy (fraction matched)"), ("mean_iou", "s--", "mean IoU")],
+        column=column,
+        xlabel=xlabel or column,
+        ylabel="score (accuracy / mean IoU)",
+        ylim=(0, 1),
+        title=(
+            f"Segmentation accuracy vs {xlabel or column} — fraction of gold-standard objects "
+            f"recovered (match at IoU≥0.5) and their mean IoU, per phenotype class\n"
+            f"(gray bars = number of objects per bin)"
+        ),
+    )
 
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
 
-        fig, ax = plt.subplots(figsize=(6, 4))
-        for cls, binned in per_class:
-            ax.plot(binned["bin_center"], binned["accuracy"], "o-", label=f"{cls} (n={int(binned['n'].sum())})")
-        ax.set_xlabel(xlabel or column)
-        ax.set_ylabel("accuracy (matched)")
-        ax.set_ylim(0, 1)
-        ax.set_title(f"Per-class accuracy vs {xlabel or column}")
-        ax.legend()
-        fig.tight_layout()
-        fig.savefig(path, dpi=120)
-        plt.close(fig)
-        return path
-    except Exception as e:  # pragma: no cover
-        logger.warning("Could not render per-class accuracy-vs-%s plot: %s", column, e)
+def plot_pearson_vs_by_class(
+    df: pd.DataFrame,
+    column: str,
+    path: Path,
+    *,
+    n_bins: int = 10,
+    xlabel: str | None = None,
+    x_min: float | None = None,
+    min_n: int = 5,
+    min_class_n: int = 5,
+) -> Path | None:
+    """Per-object Pearson(pred FL, real FL) vs binned ``column``, one SUBPLOT per ``gt_class`` (one
+    panel with no classes). Needs a per-object ``pearson`` column (see :func:`per_object_eval`).
+    Per-bin ``n`` is drawn as background bars; classes with fewer than ``min_class_n`` objects with a
+    valid pearson are dropped. Writes ``<path>.csv``. None when pearson is absent.
+    """
+    if df is None or df.empty or "pearson" not in df.columns or not df["pearson"].notna().any():
         return None
+    has_classes = "gt_class" in df.columns  # never drop the single 'all' panel for being small
+    per_class = []
+    for cls, grp in _per_class_groups(df):
+        if has_classes and int(grp["pearson"].notna().sum()) < min_class_n:  # suppress tiny-n class panels
+            continue
+        binned = binned_metrics(grp, column, ["pearson"], n_bins=n_bins, x_min=x_min, min_n=min_n)
+        if not binned.empty:
+            per_class.append((cls, binned))
+    if not per_class:
+        return None
+    csv_path = path.with_suffix(".csv")
+    pd.concat([b.assign(gt_class=c) for c, b in per_class], ignore_index=True).to_csv(
+        csv_path, index=False, lineterminator="\n"
+    )
+    logger.info("Wrote per-class pearson-vs-%s datapoints to %s", column, csv_path)
+    return _render_by_class_grid(
+        per_class,
+        path,
+        [("pearson", "o-", "Pearson r (pred vs real FL)")],
+        column=column,
+        xlabel=xlabel or column,
+        ylabel="Pearson r (predicted vs real FL)",
+        ylim=(-0.1, 1.0),
+        title=(
+            f"Fluorescence-prediction fidelity vs {xlabel or column} — per-object Pearson r between "
+            f"predicted and real FL intensity, per phenotype class\n"
+            f"(gray bars = number of objects per bin)"
+        ),
+    )
+
+
+def plot_recall_vs_iou_by_class(
+    df: pd.DataFrame,
+    path: Path,
+    *,
+    model: str | None = None,
+    condition: str | None = None,
+    min_class_n: int = 5,
+) -> Path | None:
+    """Detection recall as a function of the IoU match threshold, one SUBPLOT per ``gt_class`` (one
+    panel with no classes). This is the per-class analog of the global AP-vs-IoU curve: predicted
+    objects carry no class label, so per-class average precision is ill-defined, but per-class
+    *recall* (fraction of that class's gold objects matched at each IoU cutoff) is well-defined.
+
+    Expects the rows written by :func:`build_class_recall_vs_iou_rows`
+    (columns ``gt_class``, ``iou_threshold``, ``recall``, ``n_objects``; optionally ``model`` /
+    ``condition`` to select a single arm). Classes with fewer than ``min_class_n`` gold objects are
+    dropped. Unlike the accuracy/Pearson plotters this writes no sidecar CSV -- the plotted
+    datapoints already live in the caller's ``recall_vs_iou_by_class.csv``. None when nothing to plot.
+    """
+    if df is None or df.empty:
+        return None
+    work = df.copy()
+    if model is not None and "model" in work.columns:
+        work = work[work["model"] == model]
+    if condition is not None and "condition" in work.columns:
+        work = work[work["condition"] == condition]
+    if work.empty:
+        return None
+    has_classes = "gt_class" in work.columns
+    groups = (
+        [(str(c), work[work["gt_class"] == c]) for c in sorted(work["gt_class"].astype(str).unique())]
+        if has_classes
+        else [("all", work)]
+    )
+    per_class = []
+    for cls, grp in groups:
+        binned = (
+            grp.groupby("iou_threshold", as_index=False)
+            .agg(recall=("recall", "mean"), n=("n_objects", "max"))
+            .rename(columns={"iou_threshold": "bin_center"})
+            .sort_values("bin_center")
+        )
+        if binned.empty:
+            continue
+        if has_classes and int(binned["n"].max()) < min_class_n:  # too few gold objects to read
+            continue
+        per_class.append((cls, binned))
+    if not per_class:
+        return None
+    # No sidecar CSV here: the plotted datapoints already live in the caller's
+    # recall_vs_iou_by_class.csv (same stem), so writing one would clobber it.
+    return _render_by_class_grid(
+        per_class,
+        path,
+        [("recall", "o-", "recall (fraction matched)")],
+        column="iou_threshold",
+        xlabel="IoU match threshold",
+        ylabel="recall",
+        ylim=(0, 1),
+        title=(
+            "Detection recall vs IoU threshold — fraction of gold-standard objects matched at each "
+            "IoU cutoff, per phenotype class\n(gray bars = number of gold objects in that class)"
+        ),
+        n_agg="max",  # the same gold objects recur at every IoU threshold; don't sum across bins
+    )

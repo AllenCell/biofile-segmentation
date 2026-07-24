@@ -313,3 +313,53 @@ def test_run_beaker_submit_without_workspace_errors(tmp_path):
     pytest.importorskip("yaml")
     args = _beaker_args(tmp_path, beaker_submit=True, beaker_workspace="")
     assert lft.run_beaker([_one_job()], args) == 1
+
+
+def test_build_select_command_forwards_extra_args():
+    """Unknown flags (e.g. --cnr-gate) forward to train_labelfree_select for feature parity."""
+    job = lft.TrainJob(
+        project_dirs=["/p"],
+        ckpts=["/c.ckpt"],
+        compartment="nuclei",
+        model_name="m",
+        barcode=None,
+        scope="per-barcode",
+    )
+    cmd = lft.build_select_command(job, output_dir="/o", extra_args=["--cnr-gate", "True", "--tile-overlap", "0"])
+    assert "--cnr-gate" in cmd and "--tile-overlap" in cmd
+    assert cmd.index("--cnr-gate") > cmd.index("train_labelfree_select")  # appended after core args
+
+
+def test_train_labelfree_select_has_training_arg_parity():
+    """train_labelfree_select must accept every training arg train_labelfree does (feature parity)."""
+    import ast
+
+    cli = Path(__file__).resolve().parent.parent.parent / "bfs2" / "cli.py"
+    # Force UTF-8: cli.py contains non-ASCII (e.g. ×, →) and Path.read_text() defaults to the
+    # locale codec (cp1252 on Windows), which raises UnicodeDecodeError there.
+    tree = ast.parse(cli.read_text(encoding="utf-8"))
+
+    def args_of(name):
+        for n in ast.walk(tree):
+            if isinstance(n, ast.FunctionDef) and n.name == name:
+                return {a.arg for a in n.args.args if a.arg != "self"}
+        return set()
+
+    tl, ts = args_of("train_labelfree"), args_of("train_labelfree_select")
+    # Intentional interface differences: select uses ckpts (not init), runs project-mode only,
+    # and multiplexes gpus via gpu_devices; these direct-mode-only flags are not part of parity.
+    interface = {
+        "init",
+        "dataset_dirs",
+        "input_suffix",
+        "target_suffix",
+        "dry_run",
+        "gpu_device",
+        "verbose",
+        "recursive",
+        "from_scratch",
+    }
+    gap = (tl - ts) - interface
+    assert gap == set(), f"train_labelfree_select missing training args: {sorted(gap)}"
+    # The CNR gate specifically (this test's motivating case).
+    assert {"cnr_gate", "cnr_gate_min", "cnr_gate_min_good_fraction", "cnr_gate_fl_source"} <= ts

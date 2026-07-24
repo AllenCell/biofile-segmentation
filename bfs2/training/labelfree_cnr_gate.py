@@ -184,12 +184,15 @@ def _gate_workers() -> int:
     return max(1, min(8, (os.cpu_count() or 2)))
 
 
-def _discover_target_map(project_dir, compartment: str, fl_source: str, use_aligned: str) -> dict[str, Path]:
+def _discover_target_map(project_dir, compartment: str, fl_source: str, use_aligned: str) -> dict[str, Path] | None:
     """Map ``stem -> fluorescence target path`` for one project/compartment/source.
 
     Reuses the trainer's own project discovery so stems match the training pairs exactly.
-    Returns ``{}`` (with a warning) when discovery fails -- e.g. suffix-mode dataset dirs,
-    which have no project layout, so the gate simply keeps those crops.
+    Returns ``None`` (a failure sentinel, with a warning) when discovery itself FAILS -- e.g.
+    suffix-mode dataset dirs, which have no project layout, or a broken/unavailable reference
+    source. A successful discovery returns a ``dict`` (possibly empty when no pairs matched).
+    Callers must distinguish the two: a ``None`` map means "unevaluable, keep the crop"; an
+    empty ``dict`` means discovery succeeded but the stem is genuinely absent.
     """
     from bfs2.training.labelfree_project import discover_project_pairs
 
@@ -203,7 +206,7 @@ def _discover_target_map(project_dir, compartment: str, fl_source: str, use_alig
             fl_source,
             e,
         )
-        return {}
+        return None
     return {p.stem: p.target_path for p in pairs}
 
 
@@ -220,6 +223,11 @@ def apply_cnr_gate(pairs, request) -> CNRGateResult:
     compartment failed its good-slice fraction. Crops we cannot measure (no mask, or discovery
     failed) are kept and counted in ``n_unevaluable`` -- the gate never drops a crop it could
     not judge. Every measurement is recorded in ``rows`` for ``crop_cnr_gate.csv``.
+
+    Exception -- CROSS-SOURCE gating (``cnr_gate_fl_source`` differs from ``fl_source``, e.g. judge
+    crops on the denoised preprocessed stacks but train on raw): a crop that is absent from the
+    reference source is rejected rather than kept-as-unevaluable, so the training crop set is
+    byte-identical across input sources (raw- and denoised-trained models use exactly the same crops).
     """
     from bfs2.training.labelfree_seg_eval import resolve_gold_mask_path
 
@@ -228,14 +236,20 @@ def apply_cnr_gate(pairs, request) -> CNRGateResult:
     use_aligned = getattr(request, "use_aligned", "auto")
     signal_fl = (getattr(request, "cnr_gate_fl_source", "") or "").strip() or request.fl_source
     mask_fl = (getattr(request, "gold_fl_source", "") or "").strip() or request.fl_source
+    # Cross-source gating: crops are JUDGED on ``signal_fl`` (e.g. the denoised preprocessed stacks)
+    # while the model trains on a DIFFERENT ``request.fl_source`` (e.g. raw). In that mode a crop that
+    # is absent from the reference source is not part of the reference crop set, so it is rejected
+    # (below) instead of kept-as-unevaluable -- this makes the training crop set byte-identical across
+    # input sources, so raw- and denoised-trained models use EXACTLY the same crops.
+    cross_source = signal_fl != request.fl_source
 
     compartments = [request.compartment]
     if getattr(request, "cnr_gate_require_both", False):
         compartments.append("cell" if request.compartment == "nuclei" else "nuclei")
 
     project_dirs = {p.dataset_dir for p in pairs if p.dataset_dir}
-    signal_maps: dict[tuple, dict[str, Path]] = {}
-    mask_src_maps: dict[tuple, dict[str, Path]] = {}
+    signal_maps: dict[tuple, dict[str, Path] | None] = {}
+    mask_src_maps: dict[tuple, dict[str, Path] | None] = {}
     for pd in project_dirs:
         for comp in compartments:
             signal_maps[(pd, comp)] = _discover_target_map(pd, comp, signal_fl, use_aligned)
@@ -251,13 +265,26 @@ def apply_cnr_gate(pairs, request) -> CNRGateResult:
     for idx, pair in enumerate(pairs):
         pd = pair.dataset_dir
         for comp in compartments:
-            signal_path = signal_maps.get((pd, comp), {}).get(pair.stem)
+            signal_map = signal_maps.get((pd, comp))
+            signal_path = (signal_map or {}).get(pair.stem)
             if signal_path is None and comp == request.compartment and signal_fl == request.fl_source:
                 signal_path = pair.target_path  # measure on the training target itself
-            mask_src = mask_src_maps.get((pd, comp), {}).get(pair.stem)
+            mask_src = (mask_src_maps.get((pd, comp)) or {}).get(pair.stem)
             mask_path = resolve_gold_mask_path(mask_src, pd, comp) if (mask_src is not None and pd) else None
             if signal_path is not None and mask_path is not None:
                 measurements.append((idx, comp, signal_path, mask_path))
+            elif cross_source and comp == request.compartment and signal_path is None and signal_map is not None:
+                # Reference source WAS discovered (map is not None -- discovery succeeded) but this stem is
+                # absent from it -> the crop is not part of the reference set, so reject it (evaluated=1) to
+                # keep the training crop set identical to the reference. Report-only runs
+                # (cnr_gate_min_good_fraction == 0) never reject, so mark it passed when min_good <= 0.
+                # NB: when reference discovery FAILED the map is None, and we fall through to
+                # keep-as-unevaluable below -- the gate never drops a crop it could not judge (e.g.
+                # suffix-mode datasets, transient/unavailable reference source), so a discovery failure
+                # can't reject the whole training set.
+                gates_by_pair[idx].append(
+                    CropCNRGate(pair.stem, comp, nan, 0, -1, -1, nan, passed=min_good <= 0.0, evaluated=True)
+                )
             else:
                 # Channel/mask unresolvable for this compartment: keep the crop but still record an
                 # evaluated=0 row (the crop_cnr_gate.csv "why" the require_both docstring promises).

@@ -430,3 +430,48 @@ def test_build_train_argv_joins_projects_and_keeps_seg_eval(tmp_path):
     assert "3500008771=" in spec and "3500008806=" in spec
     assert "--no-seg-eval" not in argv  # seg-eval (report vs FL ground truth) stays ON
     assert "--n-epochs" in argv and "5" in argv
+
+
+def test_build_train_argv_forwards_extra_args_for_cli_parity(tmp_path):
+    """Unknown training flags (cnr_gate*, oversample_fraction, ...) are appended verbatim so the
+    process+train run path stays at parity with a direct bfs train_labelfree_select call."""
+    _build_plate(tmp_path, "3500008771")
+    refs = pat.resolve_projects(tmp_path, ["all"])
+    extra = ["--cnr-gate", "--cnr-gate-min", "5", "--oversample-fraction", "0.3"]
+    argv = pat.build_train_argv(
+        "labelfree_train.py",
+        refs,
+        init_nuclei="n.ckpt",
+        init_cell="c.ckpt",
+        compartments="nuclei,cell",
+        scope="per-barcode",
+        n_epochs=100,
+        test_split=0.2,
+        output_dir="training",
+        gpu_devices="0,1",
+        extra_args=extra,
+    )
+    # extras appended verbatim, after the declared args, in order.
+    assert argv[-len(extra) :] == extra
+
+
+def test_main_forwards_unknown_flags_as_train_passthrough(tmp_path, monkeypatch, capsys):
+    """process_and_train.main uses parse_known_args so unknown flags become train passthrough
+    (feature parity) instead of erroring out."""
+    _build_plate(tmp_path, "3500008771")
+    # No plates match -> main returns before processing, but parse_known_args must not reject the
+    # unknown --cnr-gate flag (the disparity being fixed).
+    rc = pat.main(
+        [
+            "--project-root",
+            str(tmp_path),
+            "--barcodes",
+            "does-not-exist",
+            "--cnr-gate",
+            "--oversample-fraction",
+            "0.3",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert "forwarding to labelfree_train.py: --cnr-gate --oversample-fraction 0.3" in out
+    assert rc != 0  # no matching plate -> non-zero, but the unknown flags did NOT crash argparse
