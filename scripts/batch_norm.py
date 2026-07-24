@@ -244,6 +244,17 @@ def read_roles(params_csv: Path) -> dict[str, int]:
     return roles
 
 
+def read_denoise_method(params_csv: Path) -> str:
+    """The plate's ``denoise_method`` value (e.g. ``Constant (self-calibrated)``, ``Constant Rescaling``,
+    ``Dynamic``), or ``""`` if the key is absent. Used to detect a self-calibrated (one-pass) config so
+    ``--optimize-contrast`` (the two-pass Constant Rescaling path) is not applied on top of it."""
+    with open(params_csv, newline="") as fh:
+        for row in csv.reader(fh):
+            if len(row) >= 2 and row[0].strip() == "denoise_method":
+                return row[1].strip()
+    return ""
+
+
 def read_recast(params_csv: Path, ch: int) -> tuple[float, float]:
     """The plate's current ``(const_ch{ch}_out_min, const_ch{ch}_out_max)`` recast thresholds —
     the ones that produced the denoised output being scanned — so measured uint16 stats can be

@@ -447,6 +447,15 @@ def _ensure_configs(project: ProjectRef) -> None:
     shutil.copyfile(project.params_csv, configs)
 
 
+def _is_selfcal_method(denoise_method: str) -> bool:
+    """True if ``denoise_method`` is the one-pass self-calibrated recast (``Constant (self-calibrated)``
+    / ``selfcal``). selfcal already computes the per-position recast in a single denoise pass, so the
+    two-pass ``--optimize-contrast`` (Constant Rescaling) must NOT run on top of it — doing so overwrites
+    ``denoise_method`` and re-denoises with a different (background-lifting) recast. Matches the
+    ``"self" in mode`` convention used in ``denoise_parallel``."""
+    return "self" in denoise_method.lower()
+
+
 def compute_optimize_contrast_edits(project_dir: Path, roles: dict[str, int], headroom: float) -> dict[str, str]:
     """Optimal ``const_ch{ch}`` recast edits for ONE processed plate, from the denoise
     ``float_stats_ch{N}.json`` sidecars it wrote. Thin wrapper over the canonical
@@ -746,11 +755,23 @@ def main(argv: list[str] | None = None) -> int:
             if not args.dry_run:
                 write_limited_filelist(project.filelist, args.limit_stacks)
                 print(f"  wrote {filelist.name} (first {args.limit_stacks} stack(s); original untouched)")
+        # A self-calibrated config already computes its per-position recast in a single denoise pass,
+        # so --optimize-contrast (the two-pass Constant Rescaling path) must not run on top of it: doing
+        # so overwrites denoise_method and re-denoises with a background-lifting recast, throwing away the
+        # good selfcal output. Disable it per-plate and run the normal single pass instead.
+        optimize_contrast = args.optimize_contrast
+        if optimize_contrast and _is_selfcal_method(batch_norm.read_denoise_method(project.params_csv)):
+            print(
+                f"  {project.barcode}: denoise_method is self-calibrated (one-pass) — skipping "
+                "--optimize-contrast (selfcal self-calibrates the recast; the two-pass path would "
+                "overwrite it). Running a single selfcal pass."
+            )
+            optimize_contrast = False
         # With --optimize-contrast the first pass only needs the denoise float-stats (written by the
         # preprocess stage) to compute the recast; the full stage set runs in Pass B on the
         # re-denoised images. Running only preprocess here avoids segmenting/featurizing data that
         # Pass B immediately throws away.
-        first_pass_stages = "preprocess" if args.optimize_contrast else args.stages
+        first_pass_stages = "preprocess" if optimize_contrast else args.stages
         cmd = build_batch_argv(project, stages=first_pass_stages, gpu=args.gpu, filelist=filelist)
         print("  " + " ".join(cmd))
         if args.dry_run:
@@ -761,7 +782,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  ! bfs batch failed for {project.barcode} (exit {rc})", file=sys.stderr)
             continue
         _ensure_configs(project)
-        if args.optimize_contrast:
+        if optimize_contrast:
             # First pass ran preprocess only; Pass B (or its fallback) must complete the full stages.
             # If it did not, the plate has no segment/features — do NOT mark it processed (training
             # would run on incomplete data).

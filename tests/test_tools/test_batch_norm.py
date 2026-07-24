@@ -616,3 +616,23 @@ def test_cli_defaults_match_shared_contrast_constants():
     assert args.raw_max_mult_nuclei == bn.DEFAULT_RAW_MAX_MULT["nuclei"]
     assert args.raw_max_mult_cyto == bn.DEFAULT_RAW_MAX_MULT["cyto"]
     assert args.raw_max_mult_default == bn.DEFAULT_RAW_MAX_MULT_DEFAULT
+
+
+def _write_params(tmp_path: Path, rows: list[tuple[str, str]]) -> Path:
+    p = tmp_path / "processing_parameters.csv"
+    with open(p, "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["Parameter", "Value", "Stage", "Description"])
+        for k, v in rows:
+            w.writerow([k, v, "denoise", ""])
+    return p
+
+
+def test_read_denoise_method_returns_value(tmp_path):
+    p = _write_params(tmp_path, [("denoise_method", "Constant (self-calibrated)")])
+    assert bn.read_denoise_method(p) == "Constant (self-calibrated)"
+
+
+def test_read_denoise_method_missing_returns_empty(tmp_path):
+    p = _write_params(tmp_path, [("nuclei_channel_index", "0")])
+    assert bn.read_denoise_method(p) == ""
