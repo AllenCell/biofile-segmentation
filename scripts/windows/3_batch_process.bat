@@ -11,7 +11,9 @@ REM ===========================================================================
 setlocal
 
 set "SRC=C:\dev\BFS2_main_source_aicsfiles\BFS"
+if defined BFS_SRC_PATH set "SRC=%BFS_SRC_PATH%"
 set "BFS=C:\dev\BFS2_2.26.1_3.14\BFS"
+if defined BFS_INSTALL_PATH set "BFS=%BFS_INSTALL_PATH%"
 set "PROJ_ROOT=%BFS%\project"
 if defined BFS_LABELFREE_ROOT set "PROJ_ROOT=%BFS_LABELFREE_ROOT%"
 set "STAGES=preprocess,segment,features,track,postprocess"
@@ -42,8 +44,8 @@ set "BARCODES=all"
 set /p "BARCODES=  Barcodes [all]: "
 echo.
 echo Which params to run with:  default (canonical) ^| no_batch_norm ^| batch_norm
-set "PARAMS_VARIANT=default"
-set /p "PARAMS_VARIANT=  Params [default]: "
+set "PARAMS_VARIANT=no_batch_norm"
+set /p "PARAMS_VARIANT=  Params [no_batch_norm]: "
 echo.
 echo Target:  local (GPU here) ^| beaker (cloud spec/submit; uses the beaker\ S3 filelist)
 set "TARGET=local"
@@ -76,8 +78,8 @@ if not "%CP3_PY%"=="" echo Using CP3 denoise python: %CP3_PY%
 
 echo.
 echo Optimize denoise contrast per-plate from float-stats (y) or use processing_parameters.csv as-is (N)?
-set "OPT_CONTRAST=N"
-set /p "OPT_CONTRAST=  Optimize contrast [N]: "
+set "OPT_CONTRAST=y"
+set /p "OPT_CONTRAST=  Optimize contrast [y]: "
 set "OPT_ARG="
 if /I "%OPT_CONTRAST%"=="y" set "OPT_ARG=--optimize-contrast"
 

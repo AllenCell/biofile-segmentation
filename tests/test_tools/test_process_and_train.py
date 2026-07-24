@@ -258,8 +258,19 @@ def test_build_beaker_submit_argv():
 # --- optimize denoise contrast (2-pass) --------------------------------------
 
 
-def _write_float_stats(project_dir: Path, ch: int, samples, *, with_input: bool = True) -> None:
-    """Write per-scene denoise ``float_stats_ch{ch}.json`` sidecars (one per (p99, mode, in999))."""
+def _write_float_stats(
+    project_dir: Path,
+    ch: int,
+    samples,
+    *,
+    with_input: bool = True,
+    msp99: float | None = None,
+    histogram: dict | None = None,
+) -> None:
+    """Write per-scene denoise ``float_stats_ch{ch}.json`` sidecars (one per (p99, mode, in999)).
+
+    ``msp99`` adds ``input_stats.median_slice_p99`` (the debris-robust raw_max base batch_norm
+    prefers); ``histogram`` adds the OUTPUT histogram that drives the P99.99 out_max override."""
     dn = project_dir / "preprocessed" / bn.STEP_FOLDERS["denoise"]
     for i, (p99, mode, in999) in enumerate(samples):
         scene = dn / f"00{i}_x_S0"
@@ -267,6 +278,10 @@ def _write_float_stats(project_dir: Path, ch: int, samples, *, with_input: bool 
         d: dict = {"p99": p99, "mode": mode}
         if with_input:
             d["input_stats"] = {"p99.9": in999}
+            if msp99 is not None:
+                d["input_stats"]["median_slice_p99"] = msp99
+        if histogram is not None:
+            d["histogram"] = histogram
         (scene / f"float_stats_ch{ch}.json").write_text(json.dumps({str(ch): d}))
 
 
@@ -275,9 +290,31 @@ def test_compute_optimize_contrast_edits_from_sidecars(tmp_path):
     _write_float_stats(proj, 3, [(0.4, 0.02, 684.0), (0.6, 0.04, 720.0)])
     edits = pat.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2)
     assert edits["const_ch3_out_min"] == "0.03"  # median(0.02, 0.04)
-    assert edits["const_ch3_out_max"] == f"{0.5 * 1.2:.6g}"  # median(0.4, 0.6) * (1 + headroom)
-    assert edits["const_ch3_raw_max"] == "702"  # round(median(684, 720)) input clamp
+    # No histogram -> out_max falls back to OUTPUT p99 x (1 + headroom): median(0.4, 0.6) * 1.2.
+    assert edits["const_ch3_out_max"] == f"{0.5 * 1.2:.6g}"
+    # raw_max = nuclei mult (3.13) x input base; no median_slice_p99 -> p99.9 base median(684, 720).
+    assert edits["const_ch3_raw_max"] == str(round(3.13 * 702.0))
     assert edits["denoise_method"] == "Constant Rescaling"
+
+
+def test_compute_optimize_contrast_edits_matches_batch_norm_defaults(tmp_path):
+    """out_max at OUTPUT P99.99 (from the histogram) and raw_max = mult x median-per-slice-p99,
+    the recast 7_batch_norm.bat produces — NOT the P99/input-p99.9 recast the old path used."""
+    proj = tmp_path / "3500008771"
+    # counts put 99.98% of mass in the low bin so the 99.99th percentile lands on the high bin (0.9).
+    hist = {"counts": [9998, 2], "bin_centers": [0.3, 0.9]}
+    _write_float_stats(proj, 3, [(0.3, 0.02, 900.0)], msp99=500.0, histogram=hist)
+    edits = pat.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2)
+    assert edits["const_ch3_out_max"] == f"{0.9 * 1.2:.6g}"  # P99.99 (0.9), NOT p99 (0.3)
+    assert edits["const_ch3_raw_max"] == str(round(3.13 * 500.0))  # mult x median_slice_p99, NOT p99.9
+
+
+def test_compute_optimize_contrast_edits_cyto_uses_higher_mult(tmp_path):
+    """The cyto role gets the larger raw_max multiplier (5.87), matching batch_norm's per-role default."""
+    proj = tmp_path / "3500008771"
+    _write_float_stats(proj, 0, [(0.4, 0.02, 300.0)], msp99=500.0)
+    edits = pat.compute_optimize_contrast_edits(proj, {"cyto": 0}, headroom=0.2)
+    assert edits["const_ch0_raw_max"] == str(round(5.87 * 500.0))
 
 
 def test_compute_optimize_contrast_edits_no_sidecars_is_empty(tmp_path):
@@ -313,11 +350,60 @@ def test_should_run_pass_b_false_without_const_ch():
     assert pat.should_run_pass_b({"denoise_method": "Constant Rescaling"}) is False
 
 
+class _RC:
+    def __init__(self, rc):
+        self.returncode = rc
+
+
+def test_optimize_contrast_no_sidecars_completes_full_stages(tmp_path, monkeypatch):
+    """With --optimize-contrast the first pass runs preprocess only; when there are no usable
+    sidecars, Pass B must still run the FULL stages (un-optimized) so the plate isn't left with
+    only preprocess output."""
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    monkeypatch.setattr(pat, "compute_optimize_contrast_edits", lambda *a, **k: {})  # no sidecars
+    calls: list[list[str]] = []
+    monkeypatch.setattr(pat.subprocess, "run", lambda cmd, **k: calls.append(list(cmd)) or _RC(0))
+    ok = pat._run_optimize_contrast_pass(
+        ref, stages="preprocess,segment,features", gpu=False, filelist=ref.filelist, headroom=0.2
+    )
+    assert ok is True  # fallback full-stage processing succeeded
+    assert any("segment" in " ".join(c) for c in calls)  # ran the remaining stages, not just preprocess
+
+
+def test_optimize_contrast_no_sidecars_returns_false_on_failure(tmp_path, monkeypatch):
+    """A failed fallback re-process returns False so main() can skip the (incomplete) plate."""
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    monkeypatch.setattr(pat, "compute_optimize_contrast_edits", lambda *a, **k: {})
+    monkeypatch.setattr(pat.subprocess, "run", lambda cmd, **k: _RC(1))
+    assert (
+        pat._run_optimize_contrast_pass(
+            ref, stages="preprocess,segment", gpu=False, filelist=ref.filelist, headroom=0.2
+        )
+        is False
+    )
+
+
 def test_reset_preprocessed_tree_removes_and_reports(tmp_path):
     proj = tmp_path / "3500008771"
     (proj / "preprocessed" / "BROffsetCorrected_Crop" / "s0").mkdir(parents=True)
     assert pat.reset_preprocessed_tree(proj) is True
     assert not (proj / "preprocessed").exists()
+
+
+def test_reset_preprocessed_tree_clears_checkpoints_and_downstream(tmp_path):
+    """The reset MUST remove .checkpoints/ (else bfs batch's per-file checkpoint skip makes the
+    optimize-contrast re-denoise a no-op) and the downstream stage outputs (invalidated by the new
+    recast) — not just preprocessed/."""
+    proj = tmp_path / "3500008771"
+    for sub in (".checkpoints/preprocess", "preprocessed/x", "segmented/x", "features/x", "tracked/x"):
+        (proj / sub).mkdir(parents=True)
+    (proj / "configs").mkdir()  # scaffolding must be preserved
+    assert pat.reset_preprocessed_tree(proj) is True
+    for sub in (".checkpoints", "preprocessed", "segmented", "features", "tracked"):
+        assert not (proj / sub).exists(), f"{sub} should be removed"
+    assert (proj / "configs").exists()  # scaffolding kept
 
 
 def test_reset_preprocessed_tree_noop_when_absent(tmp_path):
