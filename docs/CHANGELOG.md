@@ -5,6 +5,18 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.1...v2.29.2) (2026-07-23)
+
+
+### Fixed
+
+* **preprocessing:** skip --optimize-contrast on self-calibrated denoise configs ([#571](https://github.com/AllenCell/biofile-segmentation/issues/571)) ([09c1c63](https://github.com/AllenCell/biofile-segmentation/commit/09c1c63eafc81052772355de43471fbbf5910083))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([5b94b7c](https://github.com/AllenCell/biofile-segmentation/commit/5b94b7ccec6f1c01c0b56d03eab2d6b8417cb0df))
+
 ## [2.29.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.0...v2.29.1) (2026-07-23)
 
 
