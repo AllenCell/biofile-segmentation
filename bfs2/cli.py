@@ -283,6 +283,15 @@ def _batch_scene_selection(row) -> str | None:
     return None
 
 
+def _per_row_const_ch_columns(columns) -> list[str]:
+    """File-list columns carrying a PER-ROW denoise recast: ``const_ch{ch}_out_min/out_max/raw_max``
+    (written by ``optimize-contrast --scope position``). ``bfs batch`` forwards these through its
+    per-row override path so each position denoises with its own recast — including on the parallel
+    denoiser, which reads ``const_ch`` straight from ``params``. Excludes unrelated ``const_ch*`` keys.
+    """
+    return [c for c in columns if re.fullmatch(r"const_ch\d+_(out_min|out_max|raw_max)", str(c))]
+
+
 def _write_processed_filelist(
     output_dir: str | Path,
     dataset_path: Path,
@@ -3424,6 +3433,12 @@ class BFS2CLI:
             "crop_use_specific_timepoint",
             "crop_timepoint",
         ]
+        # Per-position denoise-contrast: forward any per-row const_ch{ch}_out_min/out_max/raw_max
+        # columns (written by `optimize-contrast --scope position`) through the SAME per-row override
+        # path as crop_*/channels, so each position's own recast reaches the denoise step — including
+        # the parallel denoiser, which reads const_ch straight from params. Without this the columns
+        # are dropped and denoise falls back to the (cleared) plate config -> blown-out output.
+        per_row_columns += _per_row_const_ch_columns(dataset_df.columns)
         file_infos: list[dict] = []
         for _idx, row in dataset_df.iterrows():
             file_path = str(row[path_column])

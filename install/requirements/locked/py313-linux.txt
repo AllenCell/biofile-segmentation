@@ -9,7 +9,7 @@ aiobotocore==3.8.0
     # via s3fs
 aiohappyeyeballs==2.7.1
     # via aiohttp
-aiohttp==3.14.1
+aiohttp==3.14.3
     # via
     #   aiobotocore
     #   bioio-czi
@@ -66,7 +66,7 @@ bioio-nd2==2.3.0
     # via bfs2 (pyproject.toml)
 bioio-ome-tiff==1.4.0
     # via bfs2 (pyproject.toml)
-bioio-ome-zarr==3.5.1
+bioio-ome-zarr==3.6.0
     # via bfs2 (pyproject.toml)
 bioio-tifffile==1.3.0
     # via bfs2 (pyproject.toml)
@@ -80,8 +80,6 @@ bottle==0.13.4
     # via pywebview
 build==1.5.0
     # via npe2
-cachetools==7.1.4
-    # via streamlit
 cachey==0.2.1
     # via napari
 cellpose==4.2.1.1
@@ -90,7 +88,7 @@ centrosome==1.3.3
     # via
     #   bfs2 (pyproject.toml)
     #   cp-measure
-certifi==2026.6.17
+certifi==2026.7.22
     # via
     #   napari
     #   requests
@@ -112,14 +110,16 @@ cloudpickle==3.1.2
 cmake==4.4.0
     # via pylibczirw
 comm==0.2.3
-    # via ipykernel
+    # via
+    #   dash
+    #   ipykernel
 contourpy==1.3.3
     # via matplotlib
 cp-measure==0.1.19
     # via bfs2 (pyproject.toml)
 cuda-bindings==13.3.1
     # via torch
-cuda-pathfinder==1.5.6
+cuda-pathfinder==1.6.0
     # via
     #   bfs2 (pyproject.toml)
     #   cuda-bindings
@@ -130,7 +130,7 @@ cupy-cuda13x==14.1.1
     # via bfs2 (pyproject.toml)
 cycler==0.12.1
     # via matplotlib
-dash==4.4.0
+dash==4.4.1
     # via
     #   bfs2 (pyproject.toml)
     #   dash-ag-grid
@@ -172,7 +172,7 @@ docstring-parser==0.18.0
     # via magicgui
 donfig==0.8.1.post1
     # via zarr
-duckdb==1.5.4
+duckdb==1.5.5
     # via bfs2 (pyproject.toml)
 elementpath==5.1.3
     # via xmlschema
@@ -184,7 +184,7 @@ fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.31.1
+filelock==3.32.0
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -225,7 +225,7 @@ geff-spec==1.1.1
     # via geff
 gitdb==4.0.12
     # via gitpython
-gitpython==3.1.53
+gitpython==3.1.55
     # via streamlit
 google-crc32c==1.8.0
     # via zarr
@@ -580,7 +580,7 @@ packaging==26.2
     #   vispy
     #   xarray
     #   zarr
-pandas==3.0.3
+pandas==3.0.5
     # via
     #   bfs2 (pyproject.toml)
     #   napari
@@ -611,7 +611,7 @@ pint==0.25.3
     #   ome-types
 pip==26.1.2
     # via napari-plugin-manager
-platformdirs==4.10.1
+platformdirs==4.11.0
     # via
     #   choreographer
     #   jupyter-core
@@ -837,7 +837,7 @@ starlette==1.3.1
     # via
     #   fastapi
     #   streamlit
-streamlit==1.59.2
+streamlit==1.60.0
     # via bfs2 (pyproject.toml)
 structlog==26.1.0
     # via bfs2 (pyproject.toml)

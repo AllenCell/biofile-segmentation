@@ -190,3 +190,78 @@ def test_write_crops_to_source_filelist_last_detected_row_wins(tmp_path):
     _write_crops_to_source_filelist(tmp_path / "preprocessed", "path")
     written = pd.read_csv(tmp_path / "paths_csv" / "file_list.csv")
     assert int(written.loc[0, "crop_z_max"]) == 305  # latest, not the stale 201
+
+
+@pytest.mark.unit
+class TestPerRowConstChColumns:
+    """Per-position optimize-contrast writes const_ch{ch}_* per filelist row; `bfs batch` must forward
+    them so each position denoises with its own recast (else denoise falls back to the cleared plate
+    config -> blown-out output). Regression for the per-position parallel-denoiser bug."""
+
+    def test_selects_all_const_ch_recast_columns(self):
+        from bfs2.cli import _per_row_const_ch_columns
+
+        cols = [
+            "path",
+            "scene_index",
+            "channels",
+            "crop_z_min",
+            "const_ch0_out_min",
+            "const_ch0_out_max",
+            "const_ch0_raw_max",
+            "const_ch1_out_min",
+            "const_ch1_out_max",
+            "const_ch1_raw_max",
+            "const_ch3_out_min",
+            "const_ch3_out_max",
+            "const_ch3_raw_max",
+        ]
+        got = _per_row_const_ch_columns(cols)
+        assert got == [c for c in cols if c.startswith("const_ch")]  # all 9, order preserved
+
+    def test_excludes_non_recast_and_unrelated_columns(self):
+        from bfs2.cli import _per_row_const_ch_columns
+
+        cols = ["path", "channels", "const_ch0_foo", "const_chX_out_min", "denoise_method", "const_ch0_out_min"]
+        assert _per_row_const_ch_columns(cols) == ["const_ch0_out_min"]
+
+    def test_empty_when_plate_mode_filelist(self):
+        from bfs2.cli import _per_row_const_ch_columns
+
+        assert _per_row_const_ch_columns(["path", "scene_index", "channels"]) == []
+
+    def test_per_row_value_overrides_cleared_plate_default(self):
+        """The forwarded per-row value must override the plate config's (cleared/default) const_ch."""
+        import pandas as pd
+
+        from bfs2.cli import _per_row_const_ch_columns
+
+        df = pd.DataFrame(
+            {
+                "path": ["a.nd2"],
+                "const_ch1_raw_max": [632.0],
+                "const_ch1_out_max": [1.11144],
+                "const_ch1_out_min": [0.0983],
+            }
+        )
+        # cleared/default plate config
+        params = {"const_ch1_raw_max": "2000", "const_ch1_out_max": "1.0", "const_ch1_out_min": "0.0"}
+        file_params = params.copy()
+        for col in _per_row_const_ch_columns(df.columns):
+            v = df.iloc[0][col]
+            file_params[col] = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
+        assert file_params["const_ch1_raw_max"] == "632"  # int-valued float -> "632", not "2000"
+        assert file_params["const_ch1_out_max"] == "1.11144"
+        assert file_params["const_ch1_out_min"] == "0.0983"  # per-row overrides the cleared "0.0"
+
+    def test_batch_actually_forwards_const_ch_columns(self):
+        """Integration guard: BFS2CLI.batch must forward the per-row const_ch columns. The unit tests
+        above exercise the helper + the copy semantics in isolation, so this asserts the real call site
+        still exists — it FAILS if the `per_row_columns += _per_row_const_ch_columns(...)` line is
+        dropped (the exact regression this fix repairs)."""
+        import inspect
+
+        from bfs2.cli import BFS2CLI
+
+        src = inspect.getsource(BFS2CLI.batch)
+        assert "_per_row_const_ch_columns(" in src, "batch() must forward per-row const_ch recast columns"
