@@ -677,3 +677,17 @@ def test_main_forwards_unknown_flags_as_train_passthrough(tmp_path, monkeypatch,
     out = capsys.readouterr().out
     assert "forwarding to labelfree_train.py: --cnr-gate --oversample-fraction 0.3" in out
     assert rc != 0  # no matching plate -> non-zero, but the unknown flags did NOT crash argparse
+
+
+@pytest.mark.parametrize(
+    "method,expected",
+    [
+        ("Constant (self-calibrated)", True),
+        ("selfcal", True),
+        ("Constant Rescaling", False),
+        ("Dynamic", False),
+        ("", False),
+    ],
+)
+def test_is_selfcal_method(method, expected):
+    assert pat._is_selfcal_method(method) is expected
