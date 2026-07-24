@@ -460,7 +460,9 @@ def scan_plate(
 
 
 def _fl_channels(roles: dict[str, int]) -> set[int]:
-    return {roles[r] for r in ("nuclei", "cyto") if r in roles}
+    # Every role except brightfield (so a 3rd FL channel still gets a recast); matches
+    # bfs2.preprocessing.denoise_contrast.fl_channels, which rebinds over this fallback.
+    return {idx for role, idx in roles.items() if role != "brightfield" and idx >= 0}
 
 
 def _suffixed(path: Path, suffix: str) -> Path:
@@ -908,6 +910,67 @@ def main(argv: list[str] | None = None) -> int:
         else "\nDry-run: nothing written. Drop --dry-run to apply."
     )
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Canonical shared implementation (single source of truth)
+# ---------------------------------------------------------------------------
+# The float_stats denoise-contrast recast lives in ``bfs2.preprocessing.denoise_contrast`` so the
+# headless scripts AND the Streamlit GUI call ONE implementation. Prefer it: when bfs2 is importable
+# (every real environment — the package is installed editable), the canonical functions REBIND the
+# module-level names below, so batch_norm.py, process_and_train.py and the GUI can never drift. The
+# local definitions above are kept only as a fallback for contexts where ``import bfs2`` fails (e.g.
+# running ``scripts/batch_norm.py`` in a bare interpreter without the package installed).
+try:
+    from bfs2.preprocessing.denoise_contrast import (
+        DEFAULT_HEADROOM,
+        DEFAULT_OUT_MAX_PERCENTILE,
+        DEFAULT_RAW_MAX_MULT,
+        DEFAULT_RAW_MAX_MULT_DEFAULT,
+        compute_optimize_contrast_edits,
+        const_ch_edits,
+        float_stats_out_max_base,
+        float_stats_recast,
+        full_percentile_from_hist,
+        median,
+        read_float_stats_sidecars,
+        role_of,
+    )
+    from bfs2.preprocessing.denoise_contrast import fl_channels as _fl_channels
+except Exception:  # noqa: BLE001 — bfs2 not importable here; keep the local fallback definitions above.
+
+    def compute_optimize_contrast_edits(
+        project_dir: Path,
+        roles: dict[str, int],
+        headroom: float = DEFAULT_HEADROOM,
+        out_max_percentile: float = DEFAULT_OUT_MAX_PERCENTILE,
+        raw_max_mult: dict[str, float] | None = None,
+        raw_max_mult_default: float = DEFAULT_RAW_MAX_MULT_DEFAULT,
+    ) -> dict[str, str]:
+        """Fallback mirror of ``bfs2.preprocessing.denoise_contrast.compute_optimize_contrast_edits``
+        (used only when bfs2 is not importable)."""
+        import math
+
+        if raw_max_mult is None:
+            raw_max_mult = DEFAULT_RAW_MAX_MULT
+        edits: dict[str, str] = {}
+        for ch in sorted(_fl_channels(roles)):
+            fs = read_float_stats_sidecars(project_dir, ch)
+            if not fs or fs["out_p99"] <= 0:
+                continue
+            base = fs.get("in_median_slice_p99", float("nan"))
+            if math.isnan(base):
+                base = fs.get("in_p99_9", float("nan"))
+            if math.isnan(base):
+                continue
+            role = role_of(ch, roles)
+            mult = raw_max_mult.get(role, raw_max_mult_default)
+            recast = float_stats_recast(fs, headroom, mult * base)
+            omb = float_stats_out_max_base(project_dir, ch, out_max_percentile)
+            if omb is not None:
+                recast["out_max"] = omb * (1.0 + headroom)
+            edits.update(const_ch_edits(ch, recast))
+        return edits
 
 
 if __name__ == "__main__":

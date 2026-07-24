@@ -448,6 +448,31 @@ def _get_selected_denoise_channels(params: dict, project_root: Path) -> list[int
     return parsed or [0]
 
 
+def gui_optimize_contrast_edits(project_dir: Path, params: dict) -> dict[str, str]:
+    """Per-plate "optimize contrast" const_ch edits for the GUI, matching the headless bat run.
+
+    Resolves the nuclei/cyto roles from the page's ``nuclei_channel_index`` / ``cyto_channel_index``
+    params and delegates to the canonical ``bfs2.preprocessing.denoise_contrast`` implementation, so
+    the GUI lands the IDENTICAL per-plate ``const_ch{ch}`` recast (median across ALL denoise
+    ``float_stats_ch{N}.json`` scene sidecars) as ``7_batch_norm.bat`` / ``scripts/batch_norm.py``.
+
+    Pure (no Streamlit widgets) so it is unit-testable against the shared headless function. Returns
+    ``{}`` when no fluorescent channel has a usable denoise float_stats sidecar yet.
+    """
+    from bfs2.preprocessing.denoise_contrast import DEFAULT_HEADROOM, compute_optimize_contrast_edits
+
+    roles: dict[str, int] = {}
+    for param_name, role in (("nuclei_channel_index", "nuclei"), ("cyto_channel_index", "cyto")):
+        try:
+            idx = int(get_param(params, param_name, -1))
+        except (TypeError, ValueError):
+            continue
+        if idx >= 0:
+            roles[role] = idx
+
+    return compute_optimize_contrast_edits(Path(project_dir), roles, headroom=DEFAULT_HEADROOM)
+
+
 def render_float_output_rescaling(
     ch: int,
     ch_name: str,
@@ -617,6 +642,44 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
     st.caption(
         "Analyze intensities to determine optimal rescaling values. Input analysis helps set raw_max; output analysis helps set out_min/out_max."
     )
+
+    # ---- One-click per-plate optimize (matches headless 7_batch_norm.bat) ----
+    # Unlike the manual buttons below (single scene, hand-picked percentiles), this reads EVERY
+    # denoise float_stats sidecar for the plate and lands the identical const_ch recast as the
+    # headless bat run, via the shared bfs2.preprocessing.denoise_contrast implementation.
+    st.markdown("**Per-Plate Auto-Stretch (matches headless batch-norm):**")
+    st.caption(
+        "One click: reads ALL denoise float_stats sidecars for this plate (per-plate median across "
+        "scenes) and applies the same const_ch raw_max/out_min/out_max as the headless bat run."
+    )
+    if st.button(
+        "Optimize contrast (per-plate, from float-stats)",
+        key="optimize_contrast_per_plate_btn",
+        help=(
+            "Compute const_ch raw_max/out_min/out_max from every scene's float_stats_ch{N}.json "
+            "(per-plate median), matching scripts/batch_norm.py / 7_batch_norm.bat. Run denoise first."
+        ),
+    ):
+        edits = gui_optimize_contrast_edits(Path(get_state("project_root", "project")), params)
+        if not edits:
+            st.warning(
+                "No denoise float_stats sidecars found for this plate. Run denoise first so "
+                "float_stats_ch{N}.json sidecars exist, then retry."
+            )
+        else:
+            for edit_key, edit_val in edits.items():
+                if edit_key == "denoise_method":
+                    # The GUI radio uses the short option value ("constant"); the canonical CSV value
+                    # "Constant Rescaling" would not match the radio options and revert it to dynamic.
+                    _apply_param_and_sync("denoise_method", "constant")
+                else:
+                    _apply_param_and_sync(edit_key, edit_val)
+            n_ch = len([k for k in edits if k.endswith("_raw_max")])
+            # st.toast survives the st.rerun() below; a plain st.success() would vanish on the immediate rerun.
+            st.toast(
+                f"Applied per-plate optimized contrast to {n_ch} channel(s) (matches headless batch-norm).", icon="✅"
+            )
+            st.rerun()
 
     # Get channels to denoise from the caller when available.
     channel_count = int(get_param(params, "channel_count", 0))

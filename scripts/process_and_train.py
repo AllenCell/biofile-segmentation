@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import math
 import shutil
 import subprocess
 import sys
@@ -382,40 +381,14 @@ def _ensure_configs(project: ProjectRef) -> None:
 
 def compute_optimize_contrast_edits(project_dir: Path, roles: dict[str, int], headroom: float) -> dict[str, str]:
     """Optimal ``const_ch{ch}`` recast edits for ONE processed plate, from the denoise
-    ``float_stats_ch{N}.json`` sidecars it wrote. Mirrors ``batch_norm.compute_and_write``'s
-    float_stats path (i.e. ``7_batch_norm.bat``) so the "optimize contrast" re-run lands the same
-    recast a per-plate batch-norm would:
-
-    * ``out_min`` = modal background of the denoised float (``fs["out_mode"]``).
-    * ``out_max`` = OUTPUT **P99.99** x (1+headroom) (``--out-max-percentile 99.99``), not P99 — so
-      mitotic nuclei / bright CAAX kept below input 1.0 by a high raw_max aren't re-clipped at the
-      output recast. (The prior P99-only recast over-stretched, raising the noise floor.)
-    * ``raw_max`` = ``mult[role]`` x median-per-slice-p99 of the denoise INPUT (debris-robust base;
-      nuclei 3.13 / cyto 5.87), falling back to input p99.9 when the sidecar lacks the slice stat.
-      Uses the sidecar's ``in_median_slice_p99`` — batch_norm's own documented fallback base — so this
-      pass stays lightweight (no full-volume re-scan).
+    ``float_stats_ch{N}.json`` sidecars it wrote. Thin wrapper over the canonical
+    ``batch_norm.compute_optimize_contrast_edits`` (which delegates to
+    ``bfs2.preprocessing.denoise_contrast``) so the ``--optimize-contrast`` re-run lands the SAME
+    recast as ``7_batch_norm.bat`` and the Streamlit GUI — one implementation, no drift.
 
     Returns ``{}`` if no FL channel has a usable sidecar (then the CSV's existing recast is left
     as-is)."""
-    edits: dict[str, str] = {}
-    for ch in sorted(batch_norm._fl_channels(roles)):
-        fs = batch_norm.read_float_stats_sidecars(project_dir, ch)
-        if not fs or fs["out_p99"] <= 0:
-            continue
-        base = fs.get("in_median_slice_p99", float("nan"))
-        if math.isnan(base):
-            base = fs.get("in_p99_9", float("nan"))
-        if math.isnan(base):
-            continue
-        role = batch_norm.role_of(ch, roles)
-        mult = batch_norm.DEFAULT_RAW_MAX_MULT.get(role, batch_norm.DEFAULT_RAW_MAX_MULT_DEFAULT)
-        recast = batch_norm.float_stats_recast(fs, headroom, mult * base)
-        # out_max at the higher output percentile (P99.99); keep fs["out_p99"] only if unavailable.
-        omb = batch_norm.float_stats_out_max_base(project_dir, ch, batch_norm.DEFAULT_OUT_MAX_PERCENTILE)
-        if omb is not None:
-            recast["out_max"] = omb * (1.0 + headroom)
-        edits.update(batch_norm.const_ch_edits(ch, recast))
-    return edits
+    return batch_norm.compute_optimize_contrast_edits(project_dir, roles, headroom)
 
 
 def apply_const_ch_edits(params_csv: Path, edits: dict[str, str]) -> None:
