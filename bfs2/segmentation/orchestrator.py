@@ -997,7 +997,15 @@ def _load_volume_3d(path: str | Path) -> np.ndarray:
     nuclei/cyto channels and for ROI sibling-channel loads.
     """
     try:
-        volume = BioImage(str(path)).data
+        if Path(path).suffix.lower() in (".tif", ".tiff"):
+            # Force the tifffile reader for plain TIFFs so bioio does not first
+            # probe bioio-ome-tiff, which fails to XML-parse tifffile's shaped-JSON
+            # ImageDescription and logs a noisy per-file warning before falling back.
+            import bioio_tifffile
+
+            volume = BioImage(str(path), reader=bioio_tifffile.Reader).data
+        else:
+            volume = BioImage(str(path)).data
     except Exception as bio_error:
         logger.info(f"BioImage failed, trying tifffile: {bio_error}")
         import tifffile

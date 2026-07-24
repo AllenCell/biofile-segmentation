@@ -903,6 +903,55 @@ def test_load_volume_3d_reads_tiff(tmp_path):
 
 
 @pytest.mark.unit
+def test_load_volume_3d_tiff_shaped_json_description(tmp_path):
+    """_load_volume_3d reads a pipeline TIFF whose ImageDescription is tifffile's
+    shaped JSON (the case that made bioio-ome-tiff emit a parse warning)."""
+    pytest.importorskip("tifffile")
+    pytest.importorskip("bioio")
+    import tifffile
+
+    from bfs2.segmentation.orchestrator import _load_volume_3d
+
+    vol = np.arange(2 * 4 * 4, dtype=np.uint16).reshape(2, 4, 4)
+    path = tmp_path / "sample_S0_C1_T0001.tif"
+    # Mirror the preprocessing writers: metadata dict -> tifffile shaped-JSON
+    # description (not OME-XML), which is what tripped bioio-ome-tiff.
+    tifffile.imwrite(str(path), vol, metadata={"axes": "ZYX"})
+
+    loaded = _load_volume_3d(path)
+    assert loaded.shape == (2, 4, 4)
+    assert np.array_equal(loaded, vol)
+
+
+@pytest.mark.unit
+def test_load_volume_3d_forces_tifffile_reader(tmp_path):
+    """.tif paths bypass bioio plugin discovery by passing the tifffile reader."""
+    pytest.importorskip("bioio")
+
+    from unittest.mock import patch
+
+    from bfs2.segmentation import orchestrator
+
+    path = tmp_path / "sample_S0_C1_T0001.tif"
+    path.write_bytes(b"stub")  # not read: BioImage is stubbed below
+
+    captured: dict = {}
+
+    class _FakeBioImage:
+        def __init__(self, _path, reader=None):
+            captured["reader"] = reader
+            self.data = np.zeros((2, 4, 4), dtype=np.uint16)
+
+    with patch.object(orchestrator, "BioImage", _FakeBioImage):
+        loaded = orchestrator._load_volume_3d(path)
+
+    import bioio_tifffile
+
+    assert captured["reader"] is bioio_tifffile.Reader
+    assert loaded.shape == (2, 4, 4)
+
+
+@pytest.mark.unit
 def test_object_count_per_slice_area_filter():
     """Counts compact objects per slice; excludes sub-min specks and over-max blobs."""
     from bfs2.segmentation.roi_detection import _object_count_per_slice
