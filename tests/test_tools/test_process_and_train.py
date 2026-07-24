@@ -194,12 +194,110 @@ def test_apply_cp3_python_sets_python_and_env_type(tmp_path):
     assert rows["cp3_env_type"] == "venv"
 
 
+def _csv_rows(params_csv):
+    return list(__import__("csv").reader(params_csv.open()))
+
+
+def test_apply_classifier_sets_model_file_with_classify_metadata(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    pat.apply_classifier(ref, r"D:\models\mitotic_rf.pkl")
+    rows = _csv_rows(ref.params_csv)
+    cls = next(r for r in rows if r and r[0] == "cls_model_file")
+    assert cls[1] == r"D:\models\mitotic_rf.pkl"
+    assert cls[2] == "classify"  # appended row tagged classify, not denoise
+    assert not any(r and r[0] == "cls_model_type" for r in rows)  # model_type=None -> untouched
+
+
+def test_apply_classifier_type_only_leaves_model_file_untouched(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    pat.apply_classifier(ref, model_type="svm")  # type supplied, model omitted
+    rows = _csv_rows(ref.params_csv)
+    assert not any(r and r[0] == "cls_model_file" for r in rows)  # model_file=None -> untouched
+    cls_type = next(r for r in rows if r and r[0] == "cls_model_type")
+    assert cls_type[1] == "svm"
+    assert cls_type[2] == "classify"  # appended row tagged classify, not denoise
+
+
+def test_apply_classifier_empty_model_clears_model_file(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    pat.apply_classifier(ref, r"D:\m.pkl")  # first set a model
+    pat.apply_classifier(ref, "")  # explicit empty -> clear so classify trains a new model
+    rows = {r[0]: r[1] for r in _csv_rows(ref.params_csv)}
+    assert rows["cls_model_file"] == ""
+
+
+def test_apply_classifier_is_idempotent(tmp_path):
+    _build_plate(tmp_path, "3500008771")
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    pat.apply_classifier(ref, "/m/gb.pkl", "gradient_boost")
+    pat.apply_classifier(ref, "/m/gb2.pkl", "gradient_boost")  # re-apply updates in place
+    csv_rows = _csv_rows(ref.params_csv)
+    assert sum(1 for r in csv_rows if r and r[0] == "cls_model_file") == 1  # updated, not duplicated
+    assert sum(1 for r in csv_rows if r and r[0] == "cls_model_type") == 1
+    rows = {r[0]: r[1] for r in csv_rows}
+    assert rows["cls_model_file"] == "/m/gb2.pkl"
+    assert rows["cls_model_type"] == "gradient_boost"
+
+
 def test_build_batch_argv_includes_gpu_and_stages(tmp_path):
     _build_plate(tmp_path, "3500008771")
     ref = pat.resolve_projects(tmp_path, ["all"])[0]
     argv = pat.build_batch_argv(ref, stages="preprocess,segment", gpu=True)
     assert argv[:2] == ["bfs", "batch"]
     assert "--gpu" in argv and "preprocess,segment" in argv
+
+
+def test_normalize_stages_reorders_to_canonical():
+    # classify typed after track must be pulled back before it — bfs batch runs stages in order,
+    # and classify must precede track for phenotype-based track splitting.
+    assert (
+        pat.normalize_stages("preprocess,segment,features,track,postprocess,classify")
+        == "preprocess,segment,features,classify,track,postprocess"
+    )
+
+
+def test_normalize_stages_drops_unknown_and_dedupes(capsys):
+    assert pat.normalize_stages("segment, foo ,SEGMENT,track") == "segment,track"
+    assert "foo" in capsys.readouterr().err  # warned once about the unknown token
+
+
+def test_normalize_stages_canonical_input_roundtrips():
+    s = "preprocess,segment,features,classify,track,plugins,postprocess"
+    assert pat.normalize_stages(s) == s
+
+
+def test_main_rejects_stage_list_that_normalizes_to_empty(tmp_path, capsys):
+    rc = pat.main(["--project-root", str(tmp_path), "--barcodes", "x", "--stages", "bogus"])
+    assert rc == 2  # fails before the per-plate loop; never invokes bfs batch with empty --stages
+    assert "No recognized pipeline stages" in capsys.readouterr().err
+
+
+def test_main_stamps_classifier_model_into_plate_params(tmp_path, monkeypatch):
+    _build_plate(tmp_path, "3500008771")
+
+    class _Done:
+        returncode = 0
+
+    monkeypatch.setattr(pat.subprocess, "run", lambda *a, **k: _Done())  # don't shell out to bfs batch
+    rc = pat.main(
+        [
+            "--project-root",
+            str(tmp_path),
+            "--barcodes",
+            "3500008771",
+            "--stages",
+            "segment",
+            "--classifier-model",
+            "/models/mitotic_rf.pkl",
+        ]
+    )
+    assert rc == 0
+    ref = pat.resolve_projects(tmp_path, ["all"])[0]
+    rows = {r[0]: r[1] for r in _csv_rows(ref.params_csv)}
+    assert rows["cls_model_file"] == "/models/mitotic_rf.pkl"
 
 
 def test_resolve_bfs_argv_resolves_bare_bfs(tmp_path, monkeypatch):

@@ -25,7 +25,7 @@ REM  Beaker (cloud) settings - used only if you choose target=beaker below.
 set "BEAKER_CLUSTER=ai2/jupiter-cirrascale-2"
 set "BEAKER_BUDGET=ai2/bfs2"
 set "BEAKER_WORKSPACE=ai2/bfs2"
-set "STAGES=preprocess,segment,features,track,postprocess"
+if not defined STAGES set "STAGES=preprocess,segment,features,track,postprocess"
 
 REM  ---- training knobs (defaults: 30 epochs / test_split 0.2 = production recipe) ----
 set "N_EPOCHS=30"
@@ -118,6 +118,26 @@ if defined OPT_SCOPE set /p "OPT_SCOPE=  Optimize-contrast scope plate/position 
 if defined OPT_SCOPE set "OPT_ARG=%OPT_ARG% --optimize-contrast-scope %OPT_SCOPE%"
 
 echo.
+echo Stages to run (comma list). Valid: preprocess,segment,features,classify,track,plugins,postprocess
+echo   classify needs a trained phenotype classifier; plugins run optional analysis plugins.
+set /p "STAGES=  Stages [%STAGES%]: "
+
+REM  When classify is selected, point the run at a trained classifier (blank clears it -> train new).
+REM  Match classify as an exact comma token, tolerant of spaces around commas.
+set "STAGES_NS=%STAGES: =%"
+set "WANT_CLS="
+echo ,%STAGES_NS%, | find /i ",classify," >nul && set "WANT_CLS=1"
+set "CLASSIFIER_MODEL="
+if defined WANT_CLS (
+    echo.
+    echo Classifier .pkl for the classify stage ^(blank = train a new model from annotations^).
+    set /p "CLASSIFIER_MODEL=  Classifier model []: "
+)
+if defined CLASSIFIER_MODEL set "CLASSIFIER_MODEL=%CLASSIFIER_MODEL:"=%"
+set "CLS_ARG="
+if defined WANT_CLS set "CLS_ARG=--classifier-model "%CLASSIFIER_MODEL%""
+
+echo.
 echo Process + train plates=%BARCODES%  stacks=%STACKS%  epochs=%N_EPOCHS%  split=%TEST_SPLIT%  gpus=%GPU_DEVICES%
 echo.
 echo.
@@ -127,7 +147,7 @@ echo   loss sweep: --loss-candidates "l1,l1grad_boundary,l1grad_boundary+tversky
 set "TRAIN_EXTRA="
 set /p "TRAIN_EXTRA=  Extra train flags []: "
 
-"%PY%" "%SRC%\scripts\process_and_train.py" --project-root "%PROJ_ROOT%" --barcodes "%BARCODES%" --variant windows --params-variant %PARAMS_VARIANT% %RUNTYPE_ARG% --stages "%STAGES%" --gpu %LIMIT_ARG% %CP3_ARG% %OPT_ARG% %BEAKER_ARG% --train --init-nuclei "%ZOO%\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" --init-cell "%ZOO%\Nikon_40x_WI_case1\cell\epoch_707.ckpt" --compartments "nuclei,cell" --scope %SCOPE% --n-epochs %N_EPOCHS% --test-split %TEST_SPLIT% --training-output "%TRAIN_OUT%" --gpu-devices "%GPU_DEVICES%" %TRAIN_EXTRA%
+"%PY%" "%SRC%\scripts\process_and_train.py" --project-root "%PROJ_ROOT%" --barcodes "%BARCODES%" --variant windows --params-variant %PARAMS_VARIANT% %RUNTYPE_ARG% --stages "%STAGES%" --gpu %LIMIT_ARG% %CP3_ARG% %CLS_ARG% %OPT_ARG% %BEAKER_ARG% --train --init-nuclei "%ZOO%\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" --init-cell "%ZOO%\Nikon_40x_WI_case1\cell\epoch_707.ckpt" --compartments "nuclei,cell" --scope %SCOPE% --n-epochs %N_EPOCHS% --test-split %TEST_SPLIT% --training-output "%TRAIN_OUT%" --gpu-devices "%GPU_DEVICES%" %TRAIN_EXTRA%
 if errorlevel 1 ( echo. & echo Process/train reported failures ^(see above^). & pause & exit /b 1 )
 
 echo.

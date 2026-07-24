@@ -43,6 +43,35 @@ RESERVED_RUN_DIRS: frozenset[str] = frozenset(
     {"no_batch_norm", "batch_norm", "gui", "runs", "beaker_specs", "training", "logs"}
 )
 
+# Canonical pipeline stage order for `bfs batch --stages`. Source of truth:
+# bfs2/tuning/analyze.py::_STAGE_ORDER. Mirrored here (not imported) so this standalone
+# script stays free of the heavy `import bfs2` dependency.
+CANONICAL_STAGE_ORDER: tuple[str, ...] = (
+    "preprocess",
+    "segment",
+    "features",
+    "classify",
+    "track",
+    "plugins",
+    "postprocess",
+)
+
+
+def normalize_stages(stages: str) -> str:
+    """Reorder a comma-separated ``--stages`` string into canonical pipeline order.
+
+    ``bfs batch`` runs stages in the order given, so a user who appends ``classify`` after
+    ``track`` would run classification too late (it must precede tracking for phenotype-based
+    track splitting). Split on commas, drop unknown/blank tokens (warning once), de-duplicate,
+    and re-emit in ``CANONICAL_STAGE_ORDER`` so any user ordering yields a correct pipeline.
+    """
+    tokens = [s.strip().lower() for s in stages.split(",") if s.strip()]
+    unknown = [t for t in tokens if t not in CANONICAL_STAGE_ORDER]
+    if unknown:
+        print(f"  ignoring unknown stage(s): {', '.join(unknown)}", file=sys.stderr)
+    selected = {t for t in tokens if t in CANONICAL_STAGE_ORDER}
+    return ",".join(s for s in CANONICAL_STAGE_ORDER if s in selected)
+
 
 def prepare_run_dir(
     template_dir: Path, run_base: Path, scaffold_from: Path | None = None, variant: str = "windows"
@@ -349,11 +378,11 @@ def build_train_argv(
     return argv
 
 
-def set_params_value(params_csv: Path, key: str, value: str) -> None:
+def set_params_value(params_csv: Path, key: str, value: str, *, stage: str = "", description: str = "") -> None:
     """Update ``key``'s value in a params CSV (append the row if absent). Idempotent.
 
-    Used to point the CP3 denoise subprocess at a concrete python (``cp3_python``) so it
-    doesn't depend on ``conda`` being on PATH -- the CP3 env is machine-specific.
+    When ``key`` is absent, a new row is appended tagged with ``stage``/``description`` so it
+    carries correct CSV metadata (e.g. classifier keys are filed under classify, not denoise).
     """
     with open(params_csv, newline="") as fh:
         rows = list(csv.reader(fh))
@@ -364,15 +393,46 @@ def set_params_value(params_csv: Path, key: str, value: str) -> None:
                 r[1] = value
             found = True
     if not found:
-        rows.append([key, value, "denoise", "Auto-set CP3 python (env detection)"])
+        rows.append([key, value, stage, description])
     with open(params_csv, "w", newline="") as fh:
         csv.writer(fh, quoting=csv.QUOTE_MINIMAL).writerows(rows)
 
 
 def apply_cp3_python(project: ProjectRef, cp3_python: str) -> None:
     """Point this project's params CSV at ``cp3_python`` (and mark the env type venv)."""
-    set_params_value(project.params_csv, "cp3_python", cp3_python)
-    set_params_value(project.params_csv, "cp3_env_type", "venv")
+    set_params_value(
+        project.params_csv, "cp3_python", cp3_python, stage="denoise", description="Auto-set CP3 python (env detection)"
+    )
+    set_params_value(
+        project.params_csv, "cp3_env_type", "venv", stage="denoise", description="Auto-set CP3 env type (env detection)"
+    )
+
+
+def apply_classifier(project: ProjectRef, model_file: str | None = None, model_type: str | None = None) -> None:
+    """Write classifier settings into this project's params CSV for the classify stage.
+
+    Only fields explicitly supplied (not ``None``) are written. An empty ``model_file`` clears
+    ``cls_model_file`` so classify trains a new model from annotations; a path sets it so classify
+    loads that pretrained model. ``model_type`` sets ``cls_model_type`` when given (a loaded model
+    already carries its own type, so leave it ``None`` to keep the CSV default). Appended rows are
+    tagged with the classify stage so their CSV metadata is correct.
+    """
+    if model_file is not None:
+        set_params_value(
+            project.params_csv,
+            "cls_model_file",
+            model_file,
+            stage="classify",
+            description="Auto-set classifier model (label-free batch)",
+        )
+    if model_type is not None:
+        set_params_value(
+            project.params_csv,
+            "cls_model_type",
+            model_type,
+            stage="classify",
+            description="Auto-set classifier type (label-free batch)",
+        )
 
 
 def _ensure_configs(project: ProjectRef) -> None:
@@ -544,6 +604,22 @@ def _parser() -> argparse.ArgumentParser:
         "Set in each params CSV so denoise doesn't need conda on PATH. Blank = leave params as-is.",
     )
     p.add_argument(
+        "--classifier-model",
+        default=None,
+        help="Path to a trained classifier (.pkl) for the classify stage, written into each plate's "
+        "params CSV as cls_model_file so headless runs use it instead of training a new model. An "
+        "explicit empty value clears cls_model_file (classify trains a new model from annotations); "
+        "omit to leave the params CSV as-is.",
+    )
+    p.add_argument(
+        "--classifier-type",
+        default=None,
+        choices=["random_forest", "gradient_boost", "svm", "ridge", "logistic"],
+        help="Classifier type for the classify stage (random_forest, gradient_boost, svm, ridge, "
+        "logistic), written as cls_model_type. Omit to leave the CSV default (random_forest) as-is "
+        "— a loaded --classifier-model already carries its own type.",
+    )
+    p.add_argument(
         "--optimize-contrast",
         action="store_true",
         help="After the normal preprocess, compute the optimal per-plate denoise const_ch recast "
@@ -588,6 +664,10 @@ def main(argv: list[str] | None = None) -> int:
     # `bfs train_labelfree_select`), keeping the .bat/wrapper process+train run path at feature
     # parity with direct-CLI training (cnr_gate*, oversample_fraction, class_fraction_rules, ...).
     args, train_passthrough = _parser().parse_known_args(argv)
+    args.stages = normalize_stages(args.stages)
+    if not args.stages:
+        print("No recognized pipeline stages were supplied (--stages).", file=sys.stderr)
+        return 2
     if train_passthrough:
         print(f"  forwarding to labelfree_train.py: {' '.join(train_passthrough)}")
     barcodes = [b.strip() for b in args.barcodes.split(",") if b.strip()]
@@ -628,6 +708,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.cp3_python and not args.dry_run:
             apply_cp3_python(project, args.cp3_python)
             print(f"  set cp3_python -> {args.cp3_python}")
+        if not args.dry_run and (args.classifier_model is not None or args.classifier_type is not None):
+            apply_classifier(project, args.classifier_model, args.classifier_type)
+            bits = []
+            if args.classifier_model is not None:
+                bits.append(f"cls_model_file={args.classifier_model or '(cleared)'}")
+            if args.classifier_type is not None:
+                bits.append(f"cls_model_type={args.classifier_type}")
+            print("  set " + ", ".join(bits))
         if args.target == "beaker":
             spec_dir = Path(args.beaker_spec_dir) if args.beaker_spec_dir else Path(args.project_root) / "beaker_specs"
             spec_dir.mkdir(parents=True, exist_ok=True)
