@@ -5,6 +5,33 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.28.0...v2.29.0) (2026-07-23)
+
+
+### Added
+
+* **cli:** add stage selection + classifier wiring to label-free batch scripts ([#565](https://github.com/AllenCell/biofile-segmentation/issues/565)) ([5bdc298](https://github.com/AllenCell/biofile-segmentation/commit/5bdc298262c02cece32280c15342207a602b90be))
+* **cli:** label-free .bat/CLI feature parity + canonical defaults + CNR cross-source crops ([#556](https://github.com/AllenCell/biofile-segmentation/issues/556)) ([ba0f960](https://github.com/AllenCell/biofile-segmentation/commit/ba0f960e8a4787a75f585c3162be475b96956c8e))
+* **preprocessing:** per-position optimize-contrast (scope=plate|position) via filelist const_ch ([#562](https://github.com/AllenCell/biofile-segmentation/issues/562)) ([78b1f34](https://github.com/AllenCell/biofile-segmentation/commit/78b1f346b1dd4b6686377b70105f3f86a6c533a8))
+* **training:** recipe defaults (early-stop/snapshot/CNR) + runtime report + per-candidate loss sweep ([#561](https://github.com/AllenCell/biofile-segmentation/issues/561)) ([77b08d4](https://github.com/AllenCell/biofile-segmentation/commit/77b08d4f49a18802861f7a5cd52aaf59a350ca08))
+
+
+### Fixed
+
+* **ci:** fail AllenCell batch sync/pull when PRs do not land ([#555](https://github.com/AllenCell/biofile-segmentation/issues/555)) ([494beee](https://github.com/AllenCell/biofile-segmentation/commit/494beee49b036887a393654844d0b586577ae409))
+* **ci:** fetch LFS objects in AllenCell push sync ([#553](https://github.com/AllenCell/biofile-segmentation/issues/553)) ([5e60c77](https://github.com/AllenCell/biofile-segmentation/commit/5e60c775f30f623e39094212cc02e05ba4f3b74a))
+* **preprocessing:** unify denoise contrast stretching across all bat/sh scripts ([#557](https://github.com/AllenCell/biofile-segmentation/issues/557)) ([ef74736](https://github.com/AllenCell/biofile-segmentation/commit/ef74736258f38acc27291ceec8d178bd0afc170d))
+
+
+### Changed
+
+* **preprocessing:** shared denoise-contrast recast in bfs2/, GUI matches headless ([#558](https://github.com/AllenCell/biofile-segmentation/issues/558)) ([9715486](https://github.com/AllenCell/biofile-segmentation/commit/97154869835a9ee77931e4e567ace90f36dd1fcb))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([ed32de8](https://github.com/AllenCell/biofile-segmentation/commit/ed32de88729eb78b005d67ab433e0589f6c3376f))
+
 ## [2.28.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.27.0...v2.28.0) (2026-07-20)
 
 
