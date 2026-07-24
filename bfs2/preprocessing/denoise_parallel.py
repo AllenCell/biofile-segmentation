@@ -317,6 +317,29 @@ def plan_gpu_slots_for_workload(requested_slots: int, n_gpus: int, effective_tas
     return max(1, min(slots, tasks_per_gpu))
 
 
+def _role_raw_max_mult(ch: int, params: dict) -> float:
+    """Per-role raw_max multiplier for dynamic/selfcal denoise, derived from the channel roles
+    (``nuclei_channel_index`` / ``cyto_channel_index`` — set by the filelist/param builder), matching
+    the two-pass recast: nuclei 3.13, cyto 5.87, any other FL channel 3.13. Lets a bat-built param file
+    drive per-role scaling with no per-index ``dyn_ch{N}_raw_max_mult`` (which stays an explicit
+    override). Uses ``denoise_contrast``'s role map — a sibling numpy-only module, no CuPy import."""
+    from bfs2.preprocessing.denoise_contrast import (
+        DEFAULT_RAW_MAX_MULT,
+        DEFAULT_RAW_MAX_MULT_DEFAULT,
+        role_of,
+    )
+
+    roles: dict[str, int] = {}
+    for role, key in (("nuclei", "nuclei_channel_index"), ("cyto", "cyto_channel_index")):
+        v = params.get(key)
+        if v not in (None, ""):
+            try:
+                roles[role] = int(v)
+            except (TypeError, ValueError):
+                continue
+    return float(DEFAULT_RAW_MAX_MULT.get(role_of(int(ch), roles), DEFAULT_RAW_MAX_MULT_DEFAULT))
+
+
 def denoise_all_channels_task(
     raw_path: str,
     output_dir: str,
@@ -1183,12 +1206,18 @@ def denoise_cp3_parallel(
             channel_params[ch] = (ch_raw_max, ch_out_min, ch_out_max)
             logger.info(f"[Parallel Denoise] Ch{ch}: raw_max={ch_raw_max}, out_min={ch_out_min}, out_max={ch_out_max}")
         else:
-            ch_mult = float(params.get(f"dyn_ch{ch}_raw_max_mult", 3.13))
+            # raw_max multiplier defaults to the PER-ROLE value derived from the channel roles
+            # (nuclei_channel_index / cyto_channel_index — set by the filelist/param builder), matching
+            # the two-pass recast (nuclei 3.13, cyto 5.87). So a bat-built param file needs no per-index
+            # dyn_ch{N}_raw_max_mult; an explicit dyn_ch{N}_raw_max_mult still overrides.
+            _ov = params.get(f"dyn_ch{ch}_raw_max_mult")
+            ch_mult = float(_ov) if _ov not in (None, "") else _role_raw_max_mult(ch, params)
             ch_out_min_pct = float(params.get(f"dyn_ch{ch}_out_min_pct", 0.0))
             ch_out_max_pct = float(params.get(f"dyn_ch{ch}_out_max_pct", 99.99))
             channel_params[ch] = (ch_mult, ch_out_min_pct, ch_out_max_pct)
             logger.info(
-                f"[Parallel Denoise] Ch{ch} (dynamic): raw_max_mult={ch_mult}, "
+                f"[Parallel Denoise] Ch{ch} (dynamic/selfcal): raw_max_mult={ch_mult}"
+                f"{' (from role)' if _ov in (None, '') else ' (dyn_ch override)'}, "
                 f"out_min_pct={ch_out_min_pct}, out_max_pct={ch_out_max_pct}"
             )
 
