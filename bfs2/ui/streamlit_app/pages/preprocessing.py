@@ -448,6 +448,21 @@ def _get_selected_denoise_channels(params: dict, project_root: Path) -> list[int
     return parsed or [0]
 
 
+def _gui_contrast_roles(params: dict) -> dict[str, int]:
+    """Nuclei/cyto ``roles`` for the optimize-contrast recast, resolved from the page's
+    ``nuclei_channel_index`` / ``cyto_channel_index`` params. Shared by the per-plate and
+    per-position GUI paths so both feed the canonical ``denoise_contrast`` helpers the same roles."""
+    roles: dict[str, int] = {}
+    for param_name, role in (("nuclei_channel_index", "nuclei"), ("cyto_channel_index", "cyto")):
+        try:
+            idx = int(get_param(params, param_name, -1))
+        except (TypeError, ValueError):
+            continue
+        if idx >= 0:
+            roles[role] = idx
+    return roles
+
+
 def gui_optimize_contrast_edits(project_dir: Path, params: dict) -> dict[str, str]:
     """Per-plate "optimize contrast" const_ch edits for the GUI, matching the headless bat run.
 
@@ -461,16 +476,30 @@ def gui_optimize_contrast_edits(project_dir: Path, params: dict) -> dict[str, st
     """
     from bfs2.preprocessing.denoise_contrast import DEFAULT_HEADROOM, compute_optimize_contrast_edits
 
-    roles: dict[str, int] = {}
-    for param_name, role in (("nuclei_channel_index", "nuclei"), ("cyto_channel_index", "cyto")):
-        try:
-            idx = int(get_param(params, param_name, -1))
-        except (TypeError, ValueError):
-            continue
-        if idx >= 0:
-            roles[role] = idx
-
+    roles = _gui_contrast_roles(params)
     return compute_optimize_contrast_edits(Path(project_dir), roles, headroom=DEFAULT_HEADROOM)
+
+
+def gui_write_per_position_contrast(
+    project_dir: Path, filelist_path: Path, params: dict, params_csv: Path
+) -> tuple[dict[int, dict[str, str]], list[int]]:
+    """Per-POSITION "optimize contrast" for the GUI: writes each position's own recast as PER-ROW
+    filelist columns (same ``const_ch{ch}_out_min/out_max/raw_max`` key names) and CLEARS those keys
+    in ``params_csv``, via the shared ``denoise_contrast.write_per_position_contrast`` — so the value
+    lives in exactly one place. Constant Rescaling is preserved (held constant across a position's
+    timepoints; varies only between positions).
+
+    Pure (no Streamlit widgets) so it is unit-testable against the shared writer. Returns
+    ``(written_row_map, fl_channels)`` — the ``{row_index: edits}`` written and the FL channel list
+    (so the caller can drop the now-stale plate-level ``const_ch`` keys from the in-memory params).
+    """
+    from bfs2.preprocessing.denoise_contrast import DEFAULT_HEADROOM, fl_channels, write_per_position_contrast
+
+    roles = _gui_contrast_roles(params)
+    written = write_per_position_contrast(
+        Path(project_dir), Path(filelist_path), roles, headroom=DEFAULT_HEADROOM, params_csv=Path(params_csv)
+    )
+    return written, sorted(fl_channels(roles))
 
 
 def render_float_output_rescaling(
@@ -643,43 +672,96 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
         "Analyze intensities to determine optimal rescaling values. Input analysis helps set raw_max; output analysis helps set out_min/out_max."
     )
 
-    # ---- One-click per-plate optimize (matches headless 7_batch_norm.bat) ----
-    # Unlike the manual buttons below (single scene, hand-picked percentiles), this reads EVERY
-    # denoise float_stats sidecar for the plate and lands the identical const_ch recast as the
-    # headless bat run, via the shared bfs2.preprocessing.denoise_contrast implementation.
-    st.markdown("**Per-Plate Auto-Stretch (matches headless batch-norm):**")
+    # ---- One-click optimize (matches headless 7_batch_norm.bat / process_and_train.py) ----
+    # Unlike the manual buttons below (single scene, hand-picked percentiles), this reads the denoise
+    # float_stats sidecars and lands the identical const_ch recast as the headless run, via the
+    # shared bfs2.preprocessing.denoise_contrast implementation. The scope radio mirrors the headless
+    # --optimize-contrast-scope: "plate" medians across scenes -> ONE recast in the params CSV;
+    # "position" computes each position's own recast -> PER-ROW filelist columns + cleared CSV keys.
+    st.markdown("**Auto-Stretch (matches headless batch-norm):**")
+    contrast_scope = st.radio(
+        "Optimize-contrast scope",
+        options=["plate", "position"],
+        format_func=lambda s: (
+            "Per-plate (one recast for all positions -> params CSV)"
+            if s == "plate"
+            else "Per-position (per-row filelist; constant within each position)"
+        ),
+        key="optimize_contrast_scope",
+        horizontal=True,
+        help=(
+            "plate: median across ALL scene sidecars -> one const_ch set in processing_parameters.csv "
+            "(matches 7_batch_norm.bat). position: each position's own recast written as per-row "
+            "filelist columns (const_ch{N}_out_min/out_max/raw_max) with the CSV keys cleared, so a "
+            "value lives in one place; Constant Rescaling stays held constant across a position's "
+            "timepoints and varies only between positions."
+        ),
+    )
     st.caption(
-        "One click: reads ALL denoise float_stats sidecars for this plate (per-plate median across "
-        "scenes) and applies the same const_ch raw_max/out_min/out_max as the headless bat run."
+        "One click: reads denoise float_stats sidecars and applies the same const_ch "
+        "raw_max/out_min/out_max as the headless run (per-plate median, or per-position from each "
+        "scene's own sidecar). Run denoise first."
     )
     if st.button(
-        "Optimize contrast (per-plate, from float-stats)",
+        "Optimize contrast (from float-stats)",
         key="optimize_contrast_per_plate_btn",
         help=(
-            "Compute const_ch raw_max/out_min/out_max from every scene's float_stats_ch{N}.json "
-            "(per-plate median), matching scripts/batch_norm.py / 7_batch_norm.bat. Run denoise first."
+            "Compute const_ch raw_max/out_min/out_max from float_stats_ch{N}.json, matching "
+            "scripts/batch_norm.py / process_and_train.py. Run denoise first."
         ),
     ):
-        edits = gui_optimize_contrast_edits(Path(get_state("project_root", "project")), params)
-        if not edits:
-            st.warning(
-                "No denoise float_stats sidecars found for this plate. Run denoise first so "
-                "float_stats_ch{N}.json sidecars exist, then retry."
-            )
-        else:
-            for edit_key, edit_val in edits.items():
-                if edit_key == "denoise_method":
-                    # The GUI radio uses the short option value ("constant"); the canonical CSV value
-                    # "Constant Rescaling" would not match the radio options and revert it to dynamic.
-                    _apply_param_and_sync("denoise_method", "constant")
+        if contrast_scope == "position":
+            project_dir = Path(get_state("project_root", "project"))
+            filelist_path = get_param(params, "file_list_csv", "") or get_state("csv_filepath")
+            if not filelist_path or not Path(filelist_path).exists():
+                st.warning(
+                    "Per-position optimize-contrast needs a file-list CSV (Load Data -> CSV of paths). "
+                    "None found; switch to per-plate or load a file list first."
+                )
+            else:
+                written, channels = gui_write_per_position_contrast(
+                    project_dir, Path(filelist_path), params, get_cached_params_csv_path()
+                )
+                if not written:
+                    st.warning(
+                        "No denoise float_stats sidecars found for these positions. Run denoise first "
+                        "so float_stats_ch{N}.json sidecars exist, then retry."
+                    )
                 else:
-                    _apply_param_and_sync(edit_key, edit_val)
-            n_ch = len([k for k in edits if k.endswith("_raw_max")])
-            # st.toast survives the st.rerun() below; a plain st.success() would vanish on the immediate rerun.
-            st.toast(
-                f"Applied per-plate optimized contrast to {n_ch} channel(s) (matches headless batch-norm).", icon="✅"
-            )
-            st.rerun()
+                    # The writer cleared the plate const_ch keys in the CSV; drop them from the
+                    # in-memory params too so a later "Save Parameters" can't re-add them (the value
+                    # now lives ONLY in the per-row filelist columns).
+                    for ch in channels:
+                        for suf in ("raw_max", "out_min", "out_max"):
+                            params.pop(f"const_ch{ch}_{suf}", None)
+                    _apply_param_and_sync("denoise_method", "constant")
+                    st.success(
+                        f"Wrote per-position contrast to {len(written)} position(s) in the file list "
+                        f"and cleared the plate const_ch keys ({len(channels)} channel(s))."
+                    )
+                    st.rerun()
+        else:
+            edits = gui_optimize_contrast_edits(Path(get_state("project_root", "project")), params)
+            if not edits:
+                st.warning(
+                    "No denoise float_stats sidecars found for this plate. Run denoise first so "
+                    "float_stats_ch{N}.json sidecars exist, then retry."
+                )
+            else:
+                for edit_key, edit_val in edits.items():
+                    if edit_key == "denoise_method":
+                        # The GUI radio uses the short option value ("constant"); the canonical CSV
+                        # value "Constant Rescaling" would not match the radio and revert to dynamic.
+                        _apply_param_and_sync("denoise_method", "constant")
+                    else:
+                        _apply_param_and_sync(edit_key, edit_val)
+                n_ch = len([k for k in edits if k.endswith("_raw_max")])
+                # st.toast survives the st.rerun() below; a plain st.success() would vanish on the rerun.
+                st.toast(
+                    f"Applied per-plate optimized contrast to {n_ch} channel(s) (matches headless batch-norm).",
+                    icon="✅",
+                )
+                st.rerun()
 
     # Get channels to denoise from the caller when available.
     channel_count = int(get_param(params, "channel_count", 0))

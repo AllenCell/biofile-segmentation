@@ -441,17 +441,22 @@ def reset_preprocessed_tree(project_dir: Path) -> bool:
 
 
 def _run_optimize_contrast_pass(
-    project: ProjectRef, *, stages: str, gpu: bool, filelist: Path, headroom: float
+    project: ProjectRef, *, stages: str, gpu: bool, filelist: Path, headroom: float, scope: str = "plate"
 ) -> bool:
-    """Pass B: compute the optimal per-plate recast from Pass A's float_stats sidecars, write it
-    into the run-dir params CSV, wipe ``preprocessed/`` and re-run ``bfs batch`` so denoise applies
-    the optimized recast. Returns True if the re-process ran and succeeded."""
+    """Pass B: compute the optimal recast from Pass A's float_stats sidecars, apply it, wipe
+    ``preprocessed/`` and re-run ``bfs batch`` so denoise applies the optimized recast.
+
+    ``scope="plate"`` writes ONE median-across-scenes recast into the run-dir params CSV.
+    ``scope="position"`` writes each position's own recast as PER-ROW filelist columns (same
+    ``const_ch{ch}_*`` key names) and CLEARS the const_ch keys in the params CSV, so a value lives
+    in exactly one place; Constant Rescaling stays on (held constant across a position's timepoints).
+    Returns True if the re-process ran and succeeded."""
     roles = batch_norm.read_roles(project.params_csv)
-    edits = compute_optimize_contrast_edits(project.project_dir, roles, headroom)
-    if not should_run_pass_b(edits):
-        # The first pass ran ONLY preprocess (the recast is computed from its float_stats). With no
-        # usable sidecars there is nothing to optimize, but the plate still has no segment/features —
-        # run the remaining stages now (un-optimized) so it ends up fully processed, not half-done.
+
+    def _complete_remaining_stages() -> bool:
+        # First pass ran ONLY preprocess (the recast is computed from its float_stats). With no usable
+        # sidecars there is nothing to optimize, but the plate still has no segment/features — run the
+        # remaining stages now (un-optimized) so it ends up fully processed, not half-done.
         print(
             f"  optimize-contrast: no usable float_stats sidecars for {project.barcode}; "
             "recast left as-is, completing the remaining stages"
@@ -463,9 +468,26 @@ def _run_optimize_contrast_pass(
                 f"  ! optimize-contrast fallback processing failed for {project.barcode} (exit {rc})", file=sys.stderr
             )
         return rc == 0
-    apply_const_ch_edits(project.params_csv, edits)
-    ch_keys = sorted(k for k in edits if k.startswith("const_ch"))
-    print(f"  optimize-contrast: wrote optimal recast -> {project.params_csv.name} ({', '.join(ch_keys)})")
+
+    if scope == "position":
+        from bfs2.preprocessing.denoise_contrast import write_per_position_contrast
+
+        written = write_per_position_contrast(
+            project.project_dir, filelist, roles, headroom=headroom, params_csv=project.params_csv
+        )
+        if not written:
+            return _complete_remaining_stages()
+        print(
+            f"  optimize-contrast[position]: wrote per-position const_ch into {filelist.name} "
+            f"({len(written)} row(s)); cleared const_ch in {project.params_csv.name}"
+        )
+    else:
+        edits = compute_optimize_contrast_edits(project.project_dir, roles, headroom)
+        if not should_run_pass_b(edits):
+            return _complete_remaining_stages()
+        apply_const_ch_edits(project.params_csv, edits)
+        ch_keys = sorted(k for k in edits if k.startswith("const_ch"))
+        print(f"  optimize-contrast[plate]: wrote optimal recast -> {project.params_csv.name} ({', '.join(ch_keys)})")
     reset_preprocessed_tree(project.project_dir)
     print("  optimize-contrast: reset preprocessed/; re-processing with the optimized recast")
     cmd = build_batch_argv(project, stages=stages, gpu=gpu, filelist=filelist)
@@ -528,6 +550,17 @@ def _parser() -> argparse.ArgumentParser:
         "from the float_stats sidecars (same recast as 7_batch_norm.bat: out_max = P99.99 x "
         "(1+headroom), raw_max = mult x median-per-slice-p99), write it into the run-dir params "
         "CSV, and re-process. Default OFF = use the CSV const_ch as-is.",
+    )
+    p.add_argument(
+        "--optimize-contrast-scope",
+        default="plate",
+        choices=["plate", "position"],
+        help="Scope for --optimize-contrast. 'plate' (default) writes ONE median-across-scenes recast "
+        "to processing_parameters.csv. 'position' computes each position's recast from THAT scene's own "
+        "float_stats sidecar and writes it as PER-ROW filelist columns "
+        "(const_ch{ch}_out_min/out_max/raw_max), clearing the const_ch keys in the params CSV so a value "
+        "lives in exactly one place. Constant Rescaling is preserved: the recast is held constant across "
+        "all timepoints WITHIN a position; only BETWEEN positions does it vary.",
     )
     p.add_argument(
         "--contrast-headroom",
@@ -645,7 +678,12 @@ def main(argv: list[str] | None = None) -> int:
             # If it did not, the plate has no segment/features — do NOT mark it processed (training
             # would run on incomplete data).
             if not _run_optimize_contrast_pass(
-                project, stages=args.stages, gpu=args.gpu, filelist=filelist, headroom=args.contrast_headroom
+                project,
+                stages=args.stages,
+                gpu=args.gpu,
+                filelist=filelist,
+                headroom=args.contrast_headroom,
+                scope=args.optimize_contrast_scope,
             ):
                 print(f"  ! {project.barcode}: optimize-contrast did not fully process; skipping", file=sys.stderr)
                 continue

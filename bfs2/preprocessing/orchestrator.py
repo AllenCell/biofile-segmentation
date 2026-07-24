@@ -1746,6 +1746,7 @@ def _process_single_stage(
             from bfs2.utils.folder_naming import INPUT_SOURCE_TO_FOLDER
 
             from .denoise import denoise_cp3_batched
+            from .denoise_contrast import extract_row_const_ch
 
             # Auto-detect input from upstream stage toggles (default behavior).
             if z_attenuation:
@@ -1828,6 +1829,10 @@ def _process_single_stage(
                 scene_subdirs = all_scene_dirs
 
             # Batch all scenes into a single subprocess (one model load)
+            # Carry this row's per-position const_ch columns (if any) so the
+            # denoise runner resolves the recast per (file, scene) with precedence
+            # per-row filelist -> params-csv -> default.
+            row_const_ch = extract_row_const_ch(row)
             scene_entries = []
             for scene_dir in scene_subdirs:
                 scene_match = re.search(r"_S(\d+)$", scene_dir.name)
@@ -1837,6 +1842,7 @@ def _process_single_stage(
                         "raw_path": str(scene_dir),
                         "output_dir": str(dn_output / scene_dir.name),
                         "scene_idx": s_idx,
+                        "const_ch_row": row_const_ch,
                     }
                 )
 
@@ -2285,6 +2291,7 @@ def _process_csv_batch(
 
                 from .crop import get_crop_suffix, get_output_folder_name_with_crop
                 from .denoise import denoise_cp3_batched
+                from .denoise_contrast import extract_row_const_ch
 
                 # Collect all scene entries from all rows
                 all_scene_entries: list[dict] = []
@@ -2389,12 +2396,15 @@ def _process_csv_batch(
                         else []
                     )
 
+                    # Per-position const_ch columns for THIS row (empty in plate mode).
+                    row_const_ch_dn = extract_row_const_ch(row)
                     for scene_dir_dn in scene_dir_candidates:
                         all_scene_entries.append(
                             {
                                 "raw_path": str(scene_dir_dn),
                                 "output_dir": str(output_dir_dn / scene_dir_dn.name),
                                 "scene_idx": scene_idx_dn,
+                                "const_ch_row": row_const_ch_dn,
                             }
                         )
 

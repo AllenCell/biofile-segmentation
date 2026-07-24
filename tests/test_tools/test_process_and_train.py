@@ -410,6 +410,110 @@ def test_reset_preprocessed_tree_noop_when_absent(tmp_path):
     assert pat.reset_preprocessed_tree(tmp_path / "3500008771") is False
 
 
+# ---------------------------------------------------------------------------
+# --optimize-contrast-scope: plate (default) vs position
+# ---------------------------------------------------------------------------
+
+
+def test_optimize_contrast_scope_defaults_to_plate():
+    args = pat._parser().parse_args(["--project-root", "x"])
+    assert args.optimize_contrast_scope == "plate"
+
+
+def test_optimize_contrast_scope_accepts_position():
+    args = pat._parser().parse_args(
+        ["--project-root", "x", "--optimize-contrast", "--optimize-contrast-scope", "position"]
+    )
+    assert args.optimize_contrast_scope == "position"
+
+
+def _stub_reprocess(monkeypatch):
+    """Neutralize the Pass-B re-run (reset tree + bfs batch subprocess) so the test only exercises
+    the recast-write branch of ``_run_optimize_contrast_pass``."""
+    monkeypatch.setattr(pat, "reset_preprocessed_tree", lambda *_a, **_k: True)
+    monkeypatch.setattr(pat, "build_batch_argv", lambda *_a, **_k: ["bfs", "batch"])
+    monkeypatch.setattr(pat, "resolve_bfs_argv", lambda cmd: cmd)
+
+    class _R:
+        returncode = 0
+
+    monkeypatch.setattr(pat.subprocess, "run", lambda *_a, **_k: _R())
+
+
+def test_run_optimize_contrast_pass_position_writes_filelist_and_clears_csv(tmp_path, monkeypatch):
+    """scope='position' writes each position's recast as per-row filelist columns (same key names)
+    and clears the plate const_ch keys in the params CSV; scope routing lives in the pass runner."""
+    import pandas as pd
+
+    from bfs2.config.params_io import load_params_csv
+
+    barcode = "3500008771"
+    proj_dir = tmp_path / barcode
+    (proj_dir / "configs").mkdir(parents=True)
+    (proj_dir / "paths_csv").mkdir(parents=True)
+    params_csv = proj_dir / "configs" / "processing_parameters.csv"
+    params_csv.write_text(
+        "Parameter,Value,Stage,Description\n"
+        "nuclei_channel_index,3,segmentation,\n"
+        "const_ch3_raw_max,2000,denoise,\n"
+        "const_ch3_out_min,0.01,denoise,\n"
+        "const_ch3_out_max,0.5,denoise,\n"
+    )
+    raw = str(tmp_path / "expA.nd2")
+    filelist = proj_dir / "paths_csv" / "file_list.csv"
+    pd.DataFrame(
+        [{"path": raw, "scene_index": 0, "selected": True}, {"path": raw, "scene_index": 1, "selected": True}]
+    ).to_csv(filelist, index=False)
+    # Two positions with DIFFERENT sidecar stats -> different per-row recasts.
+    dn = proj_dir / "preprocessed" / bn.STEP_FOLDERS["denoise"]
+    for si, (p99, mode, in999, msp99) in ((0, (0.4, 0.02, 600.0, 500.0)), (1, (0.8, 0.05, 900.0, 800.0))):
+        scene = dn / f"expA_S{si}"
+        scene.mkdir(parents=True)
+        (scene / "float_stats_ch3.json").write_text(
+            json.dumps({"3": {"p99": p99, "mode": mode, "input_stats": {"p99.9": in999, "median_slice_p99": msp99}}})
+        )
+
+    project = pat.ProjectRef(barcode, proj_dir, params_csv, filelist)
+    _stub_reprocess(monkeypatch)
+    ok = pat._run_optimize_contrast_pass(
+        project, stages="preprocess", gpu=False, filelist=filelist, headroom=0.2, scope="position"
+    )
+    assert ok is True
+
+    df = pd.read_csv(filelist, keep_default_na=False, na_values=[""], dtype=str)
+    for key in ("const_ch3_out_min", "const_ch3_out_max", "const_ch3_raw_max"):
+        assert key in df.columns
+    assert df.loc[0, "const_ch3_out_max"] != df.loc[1, "const_ch3_out_max"]  # per-position variation
+    params = load_params_csv(params_csv)
+    assert "const_ch3_out_max" not in params  # CSV keys cleared -> value lives only in the filelist
+    assert params["denoise_method"] == "Constant Rescaling"
+
+
+def test_run_optimize_contrast_pass_plate_writes_params_csv(tmp_path, monkeypatch):
+    """scope='plate' (default) still writes ONE median recast into the params CSV and never touches
+    the filelist."""
+    barcode = "3500008771"
+    proj_dir = tmp_path / barcode
+    (proj_dir / "configs").mkdir(parents=True)
+    (proj_dir / "paths_csv").mkdir(parents=True)
+    params_csv = proj_dir / "configs" / "processing_parameters.csv"
+    params_csv.write_text("Parameter,Value,Stage,Description\nnuclei_channel_index,3,segmentation,\n")
+    filelist = proj_dir / "paths_csv" / "file_list.csv"
+    filelist.write_text(_filelist_text(2))
+    _write_float_stats(proj_dir, 3, [(0.4, 0.02, 600.0), (0.8, 0.05, 900.0)], msp99=500.0)
+
+    project = pat.ProjectRef(barcode, proj_dir, params_csv, filelist)
+    _stub_reprocess(monkeypatch)
+    ok = pat._run_optimize_contrast_pass(
+        project, stages="preprocess", gpu=False, filelist=filelist, headroom=0.2, scope="plate"
+    )
+    assert ok is True
+    d = {r[0]: r[1] for r in csv.reader(params_csv.open()) if r}
+    assert d["const_ch3_out_max"]  # plate recast landed in the params CSV
+    # The filelist is untouched in plate mode (no per-row const_ch columns).
+    assert "const_ch3_out_max" not in filelist.read_text()
+
+
 def test_build_train_argv_joins_projects_and_keeps_seg_eval(tmp_path):
     _build_plate(tmp_path, "3500008771")
     _build_plate(tmp_path, "3500008806")

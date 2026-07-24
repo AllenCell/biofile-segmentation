@@ -77,3 +77,64 @@ def test_gui_optimize_contrast_edits_no_sidecars_is_empty(tmp_path):
     """No denoise sidecars -> empty edits (the button then leaves the CSV recast untouched)."""
     params = {"nuclei_channel_index": "3", "cyto_channel_index": "0"}
     assert page.gui_optimize_contrast_edits(tmp_path / "nope", params) == {}
+
+
+# ---------------------------------------------------------------------------
+# Per-position GUI scope
+# ---------------------------------------------------------------------------
+
+
+def test_gui_contrast_roles_resolves_nuclei_and_cyto():
+    """The shared roles resolver reads nuclei/cyto from the page params, dropping negatives."""
+    assert page._gui_contrast_roles({"nuclei_channel_index": "3", "cyto_channel_index": "0"}) == {
+        "nuclei": 3,
+        "cyto": 0,
+    }
+    assert page._gui_contrast_roles({"nuclei_channel_index": "3", "cyto_channel_index": "-1"}) == {"nuclei": 3}
+
+
+def test_gui_write_per_position_contrast_writes_filelist_and_clears_csv(tmp_path):
+    """The per-position GUI helper delegates to the shared writer: per-row filelist columns under the
+    SAME key names + cleared params-CSV const_ch keys, matching the headless position scope."""
+    import pandas as pd
+
+    from bfs2.config.params_io import load_params_csv, save_params_csv
+
+    proj = tmp_path / "3500008771"
+    # Two positions of one file with DIFFERENT sidecar stats.
+    dn = proj / "preprocessed" / dc.STEP_FOLDERS["denoise"]
+    raw = str(tmp_path / "expA.nd2")
+    for si, (p99, mode, in999, msp99) in ((0, (0.4, 0.02, 600.0, 500.0)), (1, (0.8, 0.05, 900.0, 800.0))):
+        scene = dn / f"expA_S{si}"
+        scene.mkdir(parents=True, exist_ok=True)
+        (scene / "float_stats_ch3.json").write_text(
+            json.dumps({"3": {"p99": p99, "mode": mode, "input_stats": {"p99.9": in999, "median_slice_p99": msp99}}})
+        )
+
+    filelist = proj / "paths_csv" / "file_list.csv"
+    filelist.parent.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        [{"path": raw, "scene_index": 0, "selected": True}, {"path": raw, "scene_index": 1, "selected": True}]
+    ).to_csv(filelist, index=False)
+
+    params_csv = proj / "configs" / "processing_parameters.csv"
+    save_params_csv(
+        params_csv,
+        [
+            {"Parameter": "const_ch3_raw_max", "Value": "2000", "Stage": "denoise", "Description": ""},
+            {"Parameter": "const_ch3_out_min", "Value": "0.01", "Stage": "denoise", "Description": ""},
+            {"Parameter": "const_ch3_out_max", "Value": "0.5", "Stage": "denoise", "Description": ""},
+        ],
+        backup=False,
+    )
+
+    params = {"nuclei_channel_index": "3", "cyto_channel_index": "-1"}
+    written, channels = page.gui_write_per_position_contrast(proj, filelist, params, params_csv)
+
+    assert channels == [3]
+    assert set(written.keys()) == {0, 1}
+    df = pd.read_csv(filelist, keep_default_na=False, na_values=[""], dtype=str)
+    assert df.loc[0, "const_ch3_out_max"] != df.loc[1, "const_ch3_out_max"]
+    resolved = load_params_csv(params_csv)
+    assert "const_ch3_out_max" not in resolved  # cleared -> value lives only in the filelist rows
+    assert resolved["denoise_method"] == "Constant Rescaling"
