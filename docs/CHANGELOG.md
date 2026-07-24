@@ -5,6 +5,20 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.0...v2.29.1) (2026-07-23)
+
+
+### Fixed
+
+* **preprocessing:** derive dynamic/selfcal raw_max mult from channel roles ([#569](https://github.com/AllenCell/biofile-segmentation/issues/569)) ([8a21b97](https://github.com/AllenCell/biofile-segmentation/commit/8a21b977f83c27de322e54e49c750308eb66c9ed))
+* **preprocessing:** forward per-row const_ch so per-position denoise applies (blown-out fix) ([#568](https://github.com/AllenCell/biofile-segmentation/issues/568)) ([45ba8e6](https://github.com/AllenCell/biofile-segmentation/commit/45ba8e6c1355fea2d14ff060e7c72edbdda6ce46))
+* **scripts:** escape &lt; and &gt; in Windows bat echo help text ([#570](https://github.com/AllenCell/biofile-segmentation/issues/570)) ([484ac0b](https://github.com/AllenCell/biofile-segmentation/commit/484ac0b9279a5be90360522000b630f012d5c0a5))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([065c335](https://github.com/AllenCell/biofile-segmentation/commit/065c3350960084ee5a9600733518a8fa48380b54))
+
 ## [2.29.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.28.0...v2.29.0) (2026-07-23)
 
 
