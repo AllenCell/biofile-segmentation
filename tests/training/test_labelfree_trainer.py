@@ -285,6 +285,25 @@ def test_prepare_lf_staging_cnr_gate_rejecting_all_raises(tmp_path, monkeypatch)
 
 
 @pytest.mark.unit
+def test_finetune_labelfree_threads_timing_into_report():
+    """finetune_labelfree measures wall-clock and passes it into the run report.
+
+    Full training needs torch + GPU, so this asserts the wiring in the source: the epoch loop
+    accumulates per-epoch seconds + a total and threads both fields into LFRunReport(...).
+    """
+    import inspect
+
+    from bfs2.training import labelfree_trainer
+
+    src = inspect.getsource(labelfree_trainer.finetune_labelfree)
+    assert "time.monotonic()" in src  # measured inside the fn, not at module import
+    assert "per_epoch_s.append(" in src  # accumulates one entry per completed epoch
+    assert "total_runtime_s = time.monotonic() - _train_start" in src
+    assert "total_runtime_s=float(total_runtime_s)" in src  # threaded into LFRunReport(...)
+    assert "per_epoch_s=[float(s) for s in per_epoch_s]" in src
+
+
+@pytest.mark.unit
 def test_chunk_coords_splits_into_consecutive_batches():
     """Coords are chunked into consecutive batches, last possibly short."""
     coords = [(i,) for i in range(7)]

@@ -691,9 +691,9 @@ class LabelFreeTrainingRequest(BaseRequest):
     # crop is dropped when too small a fraction of its mask-bearing slices clear cnr_gate_min -- so
     # the model does not learn the fluorescence z-attenuation of faded top slices. A per-crop
     # crop_cnr_gate.csv is always written; set cnr_gate_min_good_fraction=0 for a report-only dry run.
-    cnr_gate: bool = False
+    cnr_gate: bool = True
     cnr_gate_min: float = 5.0  # per-slice CNR a mask-bearing slice must clear to count as "good"
-    cnr_gate_min_good_fraction: float = 0.7  # min fraction of mask-bearing slices >= cnr_gate_min to keep a crop
+    cnr_gate_min_good_fraction: float = 0.3  # min fraction of mask-bearing slices >= cnr_gate_min to keep a crop
     # Fluorescence source the gate MEASURES on: "raw" (intrinsic, condition-invariant -- recommended,
     # so attenuation correction cannot hide faded slices), "" = the training fl_source, or a folder
     # name. The gold mask is still resolved from the corrected source (gold_fl_source or fl_source).
@@ -782,9 +782,9 @@ class LabelFreeTrainingRequest(BaseRequest):
     eval_skip_classes: list[str] = field(default_factory=list)
 
     # --- Early stop (default off) + snapshots. ---
-    early_stop_patience: int = 0  # 0 = off; stop if test loss hasn't improved for N epochs
-    early_stop_min_delta: float = 0.0  # min test-loss improvement to reset patience
-    snapshot_every_n_epochs: int = 0  # 0 = off; save a timestamped model snapshot every N epochs
+    early_stop_patience: int = 12  # 0 = off; stop if test loss hasn't improved for N epochs
+    early_stop_min_delta: float = 1e-4  # min test-loss improvement to reset patience
+    snapshot_every_n_epochs: int = 5  # 0 = off; save a timestamped model snapshot every N epochs
 
     def __post_init__(self):
         super().__post_init__()

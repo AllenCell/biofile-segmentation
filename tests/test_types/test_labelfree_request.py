@@ -242,7 +242,7 @@ def test_labelfree_request_aug_gamma_coerced_to_floats(tmp_path):
 
 @pytest.mark.unit
 def test_labelfree_request_oversample_field_defaults(tmp_path):
-    """Phenotype-oversampling + early-stop + snapshot fields default to off per spec."""
+    """Phenotype-oversampling defaults off; early-stop + snapshots default ON (plateau recipe)."""
     request = _request(tmp_path)
 
     assert request.oversample_fraction == 0.0
@@ -250,9 +250,19 @@ def test_labelfree_request_oversample_field_defaults(tmp_path):
     assert request.class_fraction_rules == []
     assert request.class_min_confidence == 0.0
     assert request.predictions_csv is None
-    assert request.early_stop_patience == 0
-    assert request.early_stop_min_delta == 0.0
-    assert request.snapshot_every_n_epochs == 0
+    assert request.early_stop_patience == 12
+    assert request.early_stop_min_delta == 1e-4
+    assert request.snapshot_every_n_epochs == 5
+
+
+@pytest.mark.unit
+def test_labelfree_request_cnr_gate_defaults_on(tmp_path):
+    """The low-CNR crop gate defaults ON with a 0.3 good-slice fraction (0.7 rejected all crops)."""
+    request = _request(tmp_path)
+
+    assert request.cnr_gate is True
+    assert request.cnr_gate_min == 5.0
+    assert request.cnr_gate_min_good_fraction == 0.3
 
 
 @pytest.mark.unit

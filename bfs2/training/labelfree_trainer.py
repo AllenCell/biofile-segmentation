@@ -1553,9 +1553,21 @@ def finetune_labelfree(
     snapshots_dir: Path | None = None
     plateau_epoch: int | None = None
     best_test_loss = float("inf")
+    # Best (lowest test-loss) backbone weights seen so far, kept on CPU. The final saved
+    # model.ckpt is this pre-overfit checkpoint -- not the last epoch -- so early-stop +
+    # snapshots protect against overfitting. None until the first held-out eval (or when
+    # there is no test set), in which case the last epoch's weights are saved as before.
+    best_backbone_state: dict[str, torch.Tensor] | None = None
     early_stopped = False
     epochs_completed = 0
+    # Wall-clock timing for the run report: total training time + per-epoch seconds. Measured
+    # inside the training fn (import here, not at module top) so the GPU-free import path is unaffected.
+    import time
+
+    per_epoch_s: list[float] = []
+    _train_start = time.monotonic()
     for epoch in range(request.n_epochs):
+        _epoch_start = time.monotonic()
         if device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(device)
         model.train()
@@ -1692,11 +1704,15 @@ def finetune_labelfree(
             torch.cuda.empty_cache()
 
         epochs_completed = epoch + 1
+        per_epoch_s.append(time.monotonic() - _epoch_start)
 
-        # Track the best (lowest) test-loss epoch (1-based) for the plateau report.
+        # Track the best (lowest) test-loss epoch (1-based) for the plateau report, and snapshot
+        # its backbone weights to CPU so the final model.ckpt is the best (pre-overfit) checkpoint.
         if test_losses and test_losses[-1] < best_test_loss:
             best_test_loss = test_losses[-1]
             plateau_epoch = epoch + 1
+            _best_core = model.module if isinstance(model, torch.nn.DataParallel) else model
+            best_backbone_state = {k: v.detach().cpu().clone() for k, v in _best_core.backbone.state_dict().items()}
 
         # Timestamped epoch snapshot of the *unwrapped* backbone (never overwrites).
         if request.snapshot_every_n_epochs > 0 and (epoch + 1) % request.snapshot_every_n_epochs == 0:
@@ -1736,6 +1752,15 @@ def finetune_labelfree(
     ckpt_path = output_root / "model.ckpt"
     # Unwrap DataParallel so the saved keys/inference use the bare backbone (no "module." prefix).
     core = model.module if isinstance(model, torch.nn.DataParallel) else model  # _LFForward wrapper
+    # Restore the best (lowest test-loss) weights so the saved model.ckpt AND the held-out eval
+    # below reflect the pre-overfit checkpoint rather than the last (possibly overfit) epoch.
+    if best_backbone_state is not None:
+        core.backbone.load_state_dict(best_backbone_state)
+        logger.info(
+            "Restored best test-loss weights (epoch %s, test_loss=%.5f) for the final model.",
+            plateau_epoch,
+            best_test_loss,
+        )
     # Save the bare backbone weights (the Identity head is parameter-free); config.yaml emits the
     # Identity head so LabelFreePredictor reloads the exact model.
     # Drop the deep-supervision heads (training-only) so the saved weights match the emitted
@@ -1792,6 +1817,7 @@ def finetune_labelfree(
     from bfs2.training.labelfree_report import LFRunReport, write_run_report
 
     crops_seen_total = crops_per_epoch * max(0, epochs_completed)
+    total_runtime_s = time.monotonic() - _train_start
     report = LFRunReport(
         n_stacks=len(stack_stats),
         stacks=stack_stats,
@@ -1810,6 +1836,8 @@ def finetune_labelfree(
         test_losses=test_losses,
         n_rejected_cnr=getattr(staging, "n_rejected_cnr", 0),
         cnr_gate_csv=str(staging.crop_cnr_gate_csv) if getattr(staging, "crop_cnr_gate_csv", None) else None,
+        total_runtime_s=float(total_runtime_s),
+        per_epoch_s=[float(s) for s in per_epoch_s],
     )
     report_md_path, report_json_path = write_run_report(report, output_root)
 

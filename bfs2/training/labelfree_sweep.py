@@ -19,6 +19,7 @@ training (:func:`run_labelfree_selection`) requires torch + GPU and is marked
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -35,10 +36,77 @@ SELECTION_COLUMNS = [
     "model",
     "base_ckpt",
     "from_scratch",
+    "loss",
     "n_train_volumes",
     "n_test_volumes",
     *SELECTION_METRICS,
 ]
+
+# Per-candidate loss variants for the selection loss-sweep. Each token maps to the exact
+# request-field overrides applied on top of the shared recipe for that candidate, plus a
+# filesystem-safe ``tag`` folded into the candidate name so output dirs don't collide.
+# NOTE: only these three are offered — "mse" and "l1_msssim" caused training instability
+# and are deliberately excluded.
+LOSS_CANDIDATE_SPECS: dict[str, dict] = {
+    "l1": {"loss": "l1", "dice_weight": 0.0},
+    "l1grad_boundary": {"loss": "l1grad_boundary", "dice_weight": 0.0},
+    "l1grad_boundary+tversky": {
+        "loss": "l1grad_boundary",
+        "dice_weight": 0.5,
+        "tversky_alpha": 0.3,
+        "tversky_beta": 0.7,
+        "tversky_gate": "intensity",
+    },
+}
+
+# Filesystem-safe short tag per loss token (folded into candidate names / output dirs).
+LOSS_CANDIDATE_TAGS: dict[str, str] = {
+    "l1": "l1",
+    "l1grad_boundary": "l1grad_boundary",
+    "l1grad_boundary+tversky": "l1grad_boundary_tversky",
+}
+
+
+def parse_loss_candidates(spec: str) -> list[dict]:
+    """Parse a comma/semicolon list of loss tokens into per-candidate loss-specs.
+
+    Each returned dict is ``{"tag": <fs-safe tag>, **request_field_overrides}`` where the
+    overrides are the exact loss/dice_weight/tversky_* values for that variant (see
+    :data:`LOSS_CANDIDATE_SPECS`). Empty/whitespace ``spec`` -> ``[]`` (caller keeps the
+    single shared-loss behavior). An unknown token raises ``ValueError`` — never a silent
+    fallback — listing the valid tokens.
+    """
+    tokens = [t.strip() for t in re.split(r"[,;]", str(spec)) if t.strip()]
+    specs: list[dict] = []
+    for token in tokens:
+        if token not in LOSS_CANDIDATE_SPECS:
+            valid = ", ".join(LOSS_CANDIDATE_SPECS)
+            raise ValueError(f"Unknown loss candidate {token!r}. Valid tokens: {valid}.")
+        specs.append({"tag": LOSS_CANDIDATE_TAGS[token], **LOSS_CANDIDATE_SPECS[token]})
+    return specs
+
+
+def cross_loss_candidates(candidates: list[dict], loss_specs: list[dict]) -> list[dict]:
+    """Cross the ``{ckpts x scratch}`` candidates with per-candidate loss-specs.
+
+    With no ``loss_specs`` the candidates are returned unchanged (single shared loss). With
+    N loss-specs each base candidate expands to N candidates carrying the loss tag in their
+    ``name`` (so output dirs stay unique, e.g. ``epoch_590__l1grad_boundary``) and a
+    ``loss_spec`` dict of request-field overrides for that variant.
+    """
+    if not loss_specs:
+        return [dict(c) for c in candidates]
+    crossed: list[dict] = []
+    for candidate in candidates:
+        for loss_spec in loss_specs:
+            tag = str(loss_spec["tag"])
+            overrides = {k: v for k, v in loss_spec.items() if k != "tag"}
+            new = dict(candidate)
+            new["name"] = f"{candidate['name']}__{tag}"
+            new["loss_tag"] = tag
+            new["loss_spec"] = overrides
+            crossed.append(new)
+    return crossed
 
 
 def assign_devices(n_runs: int, devices: list[int]) -> list[int]:
@@ -199,6 +267,10 @@ def run_labelfree_selection(
         device = device_for[i]
         cand_dir = output_root / _candidate_dirname(name)
 
+        # Per-candidate loss-spec (loss/dice_weight/tversky_*) overrides the shared recipe
+        # for this candidate's training. Empty -> the shared request loss is kept.
+        loss_spec = candidate.get("loss_spec") or {}
+
         cand_request = replace(
             request,
             base_ckpt=base_ckpt,
@@ -206,6 +278,7 @@ def run_labelfree_selection(
             model_name=f"{request.model_name}__{name}",
             gpu_device=device,
             output_dir=cand_dir,
+            **loss_spec,
         )
         staging = prepare_lf_staging(cand_request, cand_dir)
         # Reproducibility record for this candidate: recipe.md + run.sh with the exact,
@@ -231,6 +304,7 @@ def run_labelfree_selection(
             "model": name,
             "base_ckpt": str(base_ckpt) if base_ckpt is not None else "",
             "from_scratch": from_scratch,
+            "loss": str(candidate.get("loss_tag") or cand_request.loss),
             "n_train_volumes": len(staging.train_pairs),
             "n_test_volumes": len(staging.test_pairs),
         }

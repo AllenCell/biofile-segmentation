@@ -1251,9 +1251,9 @@ class BFS2CLI:
         test_split: float = 0.2,
         holdout_stems: str = "",
         include_stems: str = "",
-        cnr_gate: bool = False,
+        cnr_gate: bool = True,
         cnr_gate_min: float = 5.0,
-        cnr_gate_min_good_fraction: float = 0.7,
+        cnr_gate_min_good_fraction: float = 0.3,
         cnr_gate_fl_source: str = "raw",
         cnr_gate_require_both: bool = False,
         recursive: bool = True,
@@ -1275,9 +1275,9 @@ class BFS2CLI:
         class_fraction_rules: str = "",
         class_min_confidence: float = 0.0,
         predictions_csv: str = "",
-        early_stop_patience: int = 0,
-        early_stop_min_delta: float = 0.0,
-        snapshot_every_n_epochs: int = 0,
+        early_stop_patience: int = 12,
+        early_stop_min_delta: float = 1e-4,
+        snapshot_every_n_epochs: int = 5,
         dry_run: bool = False,
         verbose: bool = False,
     ) -> int:
@@ -1601,6 +1601,7 @@ class BFS2CLI:
         batch_size: int = 8,
         patches_per_volume: int = 4,
         loss: str = "l1",
+        loss_candidates: str = "",
         dice_weight: float = 0.0,
         tversky_alpha: float = 0.3,
         tversky_beta: float = 0.7,
@@ -1618,9 +1619,9 @@ class BFS2CLI:
         class_fraction_rules: str = "",
         class_min_confidence: float = 0.0,
         predictions_csv: str = "",
-        early_stop_patience: int = 0,
-        early_stop_min_delta: float = 0.0,
-        snapshot_every_n_epochs: int = 0,
+        early_stop_patience: int = 12,
+        early_stop_min_delta: float = 1e-4,
+        snapshot_every_n_epochs: int = 5,
         criterion: str = "pearson",
         seg_eval: bool = True,
         gold_fl_source: str = "",
@@ -1642,9 +1643,9 @@ class BFS2CLI:
         boundary_weight_sigma: float = 2.0,
         holdout_stems: str = "",
         include_stems: str = "",
-        cnr_gate: bool = False,
+        cnr_gate: bool = True,
         cnr_gate_min: float = 5.0,
-        cnr_gate_min_good_fraction: float = 0.7,
+        cnr_gate_min_good_fraction: float = 0.3,
         cnr_gate_fl_source: str = "raw",
         cnr_gate_require_both: bool = False,
         gpu: bool = True,
@@ -1682,6 +1683,12 @@ class BFS2CLI:
                 Shared LR schedule + grad-accumulation recipe applied to every candidate.
             n_epochs/learning_rate/weight_decay/batch_size/patches_per_volume/loss/test_split:
                 Shared training recipe applied to every candidate.
+            loss_candidates: Comma/semicolon list of loss tokens to sweep as a per-candidate
+                axis (crossed with {ckpts x scratch}); each variant is trained and ranked
+                head-to-head. Empty = single shared `loss`. Valid tokens: "l1",
+                "l1grad_boundary", "l1grad_boundary+tversky". Unknown tokens raise an error.
+                The loss tag is folded into each candidate's name (e.g.
+                epoch_590__l1grad_boundary) and recorded in model_selection.csv's `loss` column.
             dice_weight/tversky_alpha/tversky_beta/dice_foreground_pctl/tversky_gate: Optional
                 soft-Tversky footprint term (edge/segmentation alignment) applied to every
                 candidate; tversky_gate selects the intensity or gold-mask target foreground.
@@ -1746,6 +1753,17 @@ class BFS2CLI:
         candidates = [{"name": c.stem, "base_ckpt": c, "from_scratch": False} for c in ckpt_list]
         if include_scratch:
             candidates.append({"name": "scratch", "base_ckpt": None, "from_scratch": True})
+
+        # Optional per-candidate LOSS axis: cross {ckpts x scratch} with each loss variant so
+        # every loss is trained + ranked head-to-head. Empty -> single shared `loss`.
+        from .training.labelfree_sweep import cross_loss_candidates, parse_loss_candidates
+
+        try:
+            loss_specs = parse_loss_candidates(loss_candidates)
+        except ValueError as exc:
+            print(f"Error: {exc}")
+            sys.exit(1)
+        candidates = cross_loss_candidates(candidates, loss_specs)
 
         # Accept class-fraction rules as a comma- or semicolon-separated string.
         rules_list = [r.strip() for r in re.split(r"[,;]", str(class_fraction_rules)) if r.strip()]

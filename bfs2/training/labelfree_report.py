@@ -61,6 +61,8 @@ class LFRunReport:
     test_losses: list[float] = field(default_factory=list)
     n_rejected_cnr: int = 0  # crops dropped by the low-CNR gate (0 when the gate is off)
     cnr_gate_csv: str | None = None  # per-crop CNR report path (when the gate ran)
+    total_runtime_s: float = 0.0  # wall-clock seconds spent in the epoch loop
+    per_epoch_s: list[float] = field(default_factory=list)  # wall-clock seconds per completed epoch
 
 
 def _loss_table(train_losses: list[float], test_losses: list[float]) -> list[str]:
@@ -78,6 +80,20 @@ def _loss_table(train_losses: list[float], test_losses: list[float]) -> list[str
             test = ""
         lines.append(f"| {i + 1} | {train} | {test} |")
     return lines
+
+
+def _mean_epoch_s(per_epoch_s: list[float]) -> float:
+    """Mean wall-clock seconds per completed epoch (0.0 when no epochs ran)."""
+    return sum(per_epoch_s) / len(per_epoch_s) if per_epoch_s else 0.0
+
+
+def _median_epoch_s(per_epoch_s: list[float]) -> float:
+    """Median wall-clock seconds per completed epoch (0.0 when no epochs ran)."""
+    if not per_epoch_s:
+        return 0.0
+    s = sorted(per_epoch_s)
+    mid = len(s) // 2
+    return s[mid] if len(s) % 2 else (s[mid - 1] + s[mid]) / 2
 
 
 def render_run_report_md(report: LFRunReport) -> str:
@@ -126,6 +142,12 @@ def render_run_report_md(report: LFRunReport) -> str:
         f"- Crops seen total: {r.crops_seen_total}",
         f"- Early stopped: {'yes' if r.early_stopped else 'no'}",
         f"- Final epoch: {r.n_epochs_run}",
+        "",
+        "## Timing",
+        f"- Total runtime: {r.total_runtime_s:.1f} s",
+        f"- Seconds per epoch (mean / median): "
+        f"{_mean_epoch_s(r.per_epoch_s):.1f} / {_median_epoch_s(r.per_epoch_s):.1f} "
+        f"({len(r.per_epoch_s)} epoch(s) timed)",
         "",
         "## Loss table",
         *_loss_table(r.train_losses, r.test_losses),

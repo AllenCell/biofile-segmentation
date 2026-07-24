@@ -166,7 +166,7 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     if request.grad_clip_norm and request.grad_clip_norm > 0:
         parts += ["--grad-clip-norm", str(request.grad_clip_norm)]
     parts += ["--test-split", str(request.test_split)]
-    # Low-CNR crop gate changes which crops train, so record it when active (default off).
+    # Low-CNR crop gate changes which crops train, so record it whenever active (default on).
     if request.cnr_gate:
         parts += ["--cnr-gate", "True"]
         parts += ["--cnr-gate-min", str(request.cnr_gate_min)]
@@ -213,7 +213,7 @@ def build_train_labelfree_command(request: LabelFreeTrainingRequest) -> str:
     if request.predictions_csv is not None:
         parts += ["--predictions-csv", _q(request.predictions_csv)]
 
-    # --- Early stop + snapshots (omitted when off/default). ---
+    # --- Early stop + snapshots (recorded whenever active; both default on). ---
     if request.early_stop_patience:
         parts += ["--early-stop-patience", str(request.early_stop_patience)]
         if request.early_stop_min_delta:

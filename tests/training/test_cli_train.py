@@ -2,11 +2,26 @@
 
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pytest
 import tifffile
 
 from bfs2.cli import BFS2CLI
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("func_name", ["train_labelfree", "train_labelfree_select"])
+def test_cli_labelfree_plateau_recipe_defaults(func_name):
+    """Both label-free CLI entrypoints default to early-stop + snapshots + CNR gate ON."""
+    defaults = {name: p.default for name, p in inspect.signature(getattr(BFS2CLI, func_name)).parameters.items()}
+    assert defaults["early_stop_patience"] == 12
+    assert defaults["early_stop_min_delta"] == 1e-4
+    assert defaults["snapshot_every_n_epochs"] == 5
+    assert defaults["cnr_gate"] is True
+    assert defaults["cnr_gate_min"] == 5.0
+    assert defaults["cnr_gate_min_good_fraction"] == 0.3
 
 
 def _make_dataset(d, n=2):

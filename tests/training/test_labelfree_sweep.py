@@ -6,9 +6,12 @@ import pandas as pd
 import pytest
 
 from bfs2.training.labelfree_sweep import (
+    LOSS_CANDIDATE_SPECS,
     SELECTION_COLUMNS,
     assign_devices,
+    cross_loss_candidates,
     default_candidates,
+    parse_loss_candidates,
     summarize_selection,
     write_selection_report,
 )
@@ -110,6 +113,147 @@ def test_summarize_selection_unknown_criterion_falls_back_to_pearson():
         criterion="does_not_exist",
     )
     assert df.iloc[0]["model"] == "high"
+
+
+# ---------------------------------------------------------------------------
+# Per-candidate loss sweep
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_parse_loss_candidates_empty_returns_empty():
+    """Test that an empty/whitespace spec yields no loss-specs (single shared loss)."""
+    assert parse_loss_candidates("") == []
+    assert parse_loss_candidates("  ;  ,  ") == []
+
+
+@pytest.mark.unit
+def test_parse_loss_candidates_l1_exact_dict():
+    """Test that the 'l1' token maps to exactly {loss: l1, dice_weight: 0.0} plus tag."""
+    specs = parse_loss_candidates("l1")
+    assert specs == [{"tag": "l1", "loss": "l1", "dice_weight": 0.0}]
+
+
+@pytest.mark.unit
+def test_parse_loss_candidates_l1grad_boundary_exact_dict():
+    """Test that 'l1grad_boundary' maps to exactly the boundary loss with no tversky."""
+    specs = parse_loss_candidates("l1grad_boundary")
+    assert specs == [{"tag": "l1grad_boundary", "loss": "l1grad_boundary", "dice_weight": 0.0}]
+
+
+@pytest.mark.unit
+def test_parse_loss_candidates_tversky_exact_dict():
+    """Test that the tversky token maps to the exact boundary+tversky override dict."""
+    specs = parse_loss_candidates("l1grad_boundary+tversky")
+    assert specs == [
+        {
+            "tag": "l1grad_boundary_tversky",
+            "loss": "l1grad_boundary",
+            "dice_weight": 0.5,
+            "tversky_alpha": 0.3,
+            "tversky_beta": 0.7,
+            "tversky_gate": "intensity",
+        }
+    ]
+
+
+@pytest.mark.unit
+def test_parse_loss_candidates_all_three_comma_and_semicolon():
+    """Test that comma/semicolon lists parse all three variants in order."""
+    specs = parse_loss_candidates("l1, l1grad_boundary ; l1grad_boundary+tversky")
+    assert [s["tag"] for s in specs] == ["l1", "l1grad_boundary", "l1grad_boundary_tversky"]
+    assert len(specs) == 3
+
+
+@pytest.mark.unit
+def test_parse_loss_candidates_unknown_token_raises():
+    """Test that an unknown token raises ValueError instead of silently falling back."""
+    with pytest.raises(ValueError, match="Unknown loss candidate 'mse'"):
+        parse_loss_candidates("l1,mse")
+
+
+@pytest.mark.unit
+def test_parse_loss_candidates_excludes_unstable_variants():
+    """Test that the offered tokens are exactly the three stable variants."""
+    assert set(LOSS_CANDIDATE_SPECS) == {"l1", "l1grad_boundary", "l1grad_boundary+tversky"}
+    for bad in ("mse", "l1_msssim"):
+        with pytest.raises(ValueError):
+            parse_loss_candidates(bad)
+
+
+@pytest.mark.unit
+def test_cross_loss_candidates_empty_specs_passthrough():
+    """Test that no loss-specs leaves candidates unchanged (single shared loss)."""
+    base = [{"name": "epoch_590", "base_ckpt": "e.ckpt", "from_scratch": False}]
+    crossed = cross_loss_candidates(base, [])
+    assert crossed == base
+    assert crossed is not base  # returns copies
+
+
+@pytest.mark.unit
+def test_cross_loss_candidates_produces_n_ckpt_times_n_losses_unique_names():
+    """Test that crossing yields N_ckpt * N_losses candidates with unique tagged names."""
+    base = [
+        {"name": "epoch_590", "base_ckpt": "e.ckpt", "from_scratch": False},
+        {"name": "scratch", "base_ckpt": None, "from_scratch": True},
+    ]
+    loss_specs = parse_loss_candidates("l1,l1grad_boundary,l1grad_boundary+tversky")
+    crossed = cross_loss_candidates(base, loss_specs)
+
+    assert len(crossed) == len(base) * len(loss_specs)  # 2 * 3 == 6
+    names = [c["name"] for c in crossed]
+    assert len(set(names)) == len(names)  # all unique
+    assert "epoch_590__l1grad_boundary" in names
+    assert "scratch__l1grad_boundary_tversky" in names
+
+
+@pytest.mark.unit
+def test_cross_loss_candidates_carries_loss_spec_overrides():
+    """Test that each crossed candidate carries its loss_spec overrides + loss_tag."""
+    base = [{"name": "scratch", "base_ckpt": None, "from_scratch": True}]
+    loss_specs = parse_loss_candidates("l1grad_boundary+tversky")
+    crossed = cross_loss_candidates(base, loss_specs)
+
+    cand = crossed[0]
+    assert cand["loss_tag"] == "l1grad_boundary_tversky"
+    assert cand["from_scratch"] is True  # base fields preserved
+    assert "tag" not in cand["loss_spec"]  # tag stripped from the override dict
+    assert cand["loss_spec"] == {
+        "loss": "l1grad_boundary",
+        "dice_weight": 0.5,
+        "tversky_alpha": 0.3,
+        "tversky_beta": 0.7,
+        "tversky_gate": "intensity",
+    }
+
+
+@pytest.mark.unit
+def test_loss_spec_keys_are_valid_request_fields():
+    """Test that every loss-spec override key is a real LabelFreeTrainingRequest field.
+
+    The sweep applies the loss-spec via ``dataclasses.replace(request, **loss_spec)``, which
+    raises on an unknown field — so a typo would only surface on GPU. Guard it here.
+    """
+    from dataclasses import fields
+
+    from bfs2.types.requests import LabelFreeTrainingRequest
+
+    valid = {f.name for f in fields(LabelFreeTrainingRequest)}
+    for spec in LOSS_CANDIDATE_SPECS.values():
+        assert set(spec).issubset(valid), f"unknown request field(s): {set(spec) - valid}"
+
+
+@pytest.mark.unit
+def test_summarize_selection_includes_loss_column():
+    """Test that the selection frame carries a `loss` column from the records."""
+    df = summarize_selection(
+        [
+            {**_record("epoch_590__l1", pearson=0.9), "loss": "l1"},
+            {**_record("epoch_590__l1grad_boundary", pearson=0.8), "loss": "l1grad_boundary"},
+        ]
+    )
+    assert "loss" in df.columns
+    assert set(df["loss"]) == {"l1", "l1grad_boundary"}
 
 
 @pytest.mark.unit
