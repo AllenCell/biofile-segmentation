@@ -58,7 +58,7 @@ if not exist "%BASE_PARAMS%" ( echo ERROR: base params CSV not found at "%BASE_P
 
 REM  ---- Prompt: where to write the per-dataset output folders ----
 echo.
-echo Output root - each dataset is written to <root>\^<barcode^>\ .
+echo Output root - each dataset is written to ^<root^>\^<barcode^>\ .
 set /p "OUTPUT_ROOT=  Output root [%OUTPUT_ROOT%]: "
 set "OUTPUT_ROOT=%OUTPUT_ROOT:"=%"
 
