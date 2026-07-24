@@ -969,6 +969,25 @@ def test_object_count_per_slice_area_filter():
 
 
 @pytest.mark.unit
+def test_object_count_per_slice_ignores_use_gpu():
+    """Object-count runs on CPU regardless of use_gpu (the cupyx.ndimage path caused a
+    cudaErrorIllegalAddress on Blackwell), and use_gpu=True must match use_gpu=False on a
+    multi-slice, multi-object volume."""
+    from bfs2.segmentation.roi_detection import _object_count_per_slice
+
+    vol = np.full((40, 96, 96), 100.0, np.float32)
+    for z in range(5, 30):
+        vol[z, 10:22, 10:22] = 2000.0  # 12x12 compact object per slice (in [30, 4000])
+    vol[35, :, :] = 2000.0  # full-frame blob (> max_area, excluded)
+
+    cpu = _object_count_per_slice(vol, thr=1000.0, min_area=30, max_area=4000, use_gpu=False)
+    gpu = _object_count_per_slice(vol, thr=1000.0, min_area=30, max_area=4000, use_gpu=True)
+    assert list(gpu) == list(cpu)
+    assert list(gpu[5:30]) == [1] * 25
+    assert gpu[35] == 0
+
+
+@pytest.mark.unit
 def test_object_count_z_bounds_combines_channels_and_pads():
     """Z-extent = last slice with any object, combined (max) across volumes; pad extends."""
     from bfs2.segmentation.roi_detection import _object_count_z_bounds

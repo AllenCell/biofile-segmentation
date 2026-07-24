@@ -212,6 +212,28 @@ def br_subtract_and_crop(
     )
 
 
+def _gpu_illegal_addr_probe(stage: str, use_gpu: bool) -> None:
+    """Force pending async CUDA errors to surface HERE, tagged with the stage just run.
+
+    cudaErrorIllegalAddress is sticky and CUDA kernels are async, so an out-of-bounds
+    op in one crop sub-detector poisons the process context but only faults at a later
+    (often next-file) CUDA call — hiding which stage caused it. A deviceSynchronize at
+    each stage boundary makes the error surface on the same file, attributed to the
+    offending stage. Diagnostic; cheap relative to the ROI kernels themselves.
+    """
+    if not use_gpu:
+        return
+    try:
+        import cupy as cp
+    except ImportError:
+        return
+    try:
+        cp.cuda.runtime.deviceSynchronize()
+    except Exception as exc:
+        logger.error(f"[CROP][GPU-PROBE] CUDA error surfaced right after stage '{stage}': {exc}")
+        raise
+
+
 def calculate_test_crop_coords(
     volume: np.ndarray,
     crop_percentage: float,
@@ -353,6 +375,7 @@ def calculate_test_crop_coords(
             int(roi_params.get("crop_z_obj_pad", 4)),
             diag_tag=obj_diag_tag,
         )
+        _gpu_illegal_addr_probe("object_count_z_bounds", use_gpu)
 
     # Keep the un-rescaled volume: the p99.9->65535 rescale below amplifies diffuse scattering,
     # which can blow the percentile XY ROI up to the full frame (8806-type). The full-frame retry
@@ -441,6 +464,8 @@ def calculate_test_crop_coords(
         logger.error(f"ROI detection failed: {e}")
         raise RuntimeError(f"Failed to detect ROI for crop calculation: {e}") from e
 
+    _gpu_illegal_addr_probe("detect_roi_gpu", use_gpu)
+
     # Ensure ROI was detected (not None)
     if roi is None:
         raise RuntimeError("ROI detection returned None - no signal detected in volume")
@@ -466,6 +491,7 @@ def calculate_test_crop_coords(
     except Exception as exc:  # noqa: BLE001 — best-effort; keep detector XY on failure
         logger.warning(f"XY MIP-Otsu detection failed ({exc}); keeping detector XY box")
         xy_box = None
+    _gpu_illegal_addr_probe("detect_xy_bbox_mip_otsu", use_gpu)
     if xy_box is not None:
         logger.info(
             f"XY (MIP p{roi_params.get('crop_xy_mip_stretch_pct', 98.5)}+Otsu): "
