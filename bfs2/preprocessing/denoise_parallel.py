@@ -353,6 +353,12 @@ def denoise_all_channels_task(
     output_callback=None,
     scene_manifest: list[dict] | None = None,
     channel_tasks: dict[int, list[int]] | None = None,
+    selfcal_headroom: float = 0.20,
+    selfcal_black_point_frac: float = 0.10,
+    selfcal_bright_k: float = 3.0,
+    selfcal_area_max: int = 757,  # px (mag-adaptive; caller converts from um^2 via voxel_xy_um)
+    selfcal_black_k: float = 3.0,
+    selfcal_black_k_sweep: str = "",
 ) -> tuple[int, str, int]:
     """
     Denoise ALL channels and ALL timepoints in a SINGLE subprocess.
@@ -520,18 +526,27 @@ def denoise_all_channels_task(
                 ]
             )
     else:
-        base_args.extend(
-            [
-                "--mode",
-                "dynamic",
-                "--norm",
-                norm,
-                "--p_low",
-                str(p_low),
-                "--p_high",
-                str(p_high),
-            ]
-        )
+        # dynamic OR selfcal: both carry per-channel self-calibration (mult, out_min_pct, out_max_pct).
+        # selfcal additionally applies out_max headroom + black-point cap + interphase masking and
+        # freezes the recast per position (see denoise_cp3_runner selfcal mode).
+        base_args.extend(["--mode", mode, "--norm", norm, "--p_low", str(p_low), "--p_high", str(p_high)])
+        if mode == "selfcal":
+            base_args.extend(
+                [
+                    "--selfcal_headroom",
+                    str(selfcal_headroom),
+                    "--selfcal_black_point_frac",
+                    str(selfcal_black_point_frac),
+                    "--selfcal_bright_k",
+                    str(selfcal_bright_k),
+                    "--selfcal_area_max",
+                    str(int(selfcal_area_max)),
+                    "--selfcal_black_k",
+                    str(selfcal_black_k),
+                    "--selfcal_black_k_sweep",
+                    str(selfcal_black_k_sweep),
+                ]
+            )
         # Per-channel dynamic (per-stack self-calibrating) recast params.
         for ch, (raw_max_mult, out_min_pct, out_max_pct) in channel_params.items():
             base_args.extend(
@@ -968,14 +983,33 @@ def denoise_cp3_parallel(
         return 1, Path(output_dir)
     logger.info(f"[Parallel Denoise] Module path: {__file__}")
 
-    # Parse parameters (case-insensitive check)
+    # Parse parameters (case-insensitive check). "self"/"self-cal"/"per-position" -> one-pass
+    # self-calibrating constant (selfcal); "constant" -> fixed const_ch recast; else dynamic.
     mode = str(params.get("denoise_method", "dynamic")).strip().lower()
-    is_constant = "constant" in mode
-    mode_str = "constant" if is_constant else "dynamic"
+    is_selfcal = "self" in mode or "per-position" in mode or "per position" in mode
+    is_constant = ("constant" in mode) and not is_selfcal
+    mode_str = "selfcal" if is_selfcal else ("constant" if is_constant else "dynamic")
 
     norm = params.get("denoise_norm", "percentile") if not is_constant else "none"
     p_low = float(params.get("denoise_p_low", 1.0))
     p_high = float(params.get("denoise_p_high", 99.0))
+
+    # selfcal recast knobs. area_max is stored in physical um^2 and converted to pixels via the
+    # dataset's XY pixel size, so the interphase mask scales with magnification (no fixed pixel count).
+    selfcal_headroom = float(params.get("selfcal_headroom", 0.20))
+    selfcal_black_point_frac = float(params.get("selfcal_black_point_frac", 0.10))
+    selfcal_bright_k = float(params.get("selfcal_bright_k", 3.0))
+    selfcal_black_k = float(params.get("selfcal_black_k", 3.0))
+    selfcal_black_k_sweep = str(params.get("selfcal_black_k_sweep", "") or "")
+    selfcal_area_max_um2 = float(params.get("selfcal_area_max_um2", 20.0))
+    voxel_xy_um = float(params.get("voxel_xy_um", 0.0) or params.get("pixel_size_xy", 0.0) or 0.1625)
+    selfcal_area_max_px = int(round(selfcal_area_max_um2 / (voxel_xy_um * voxel_xy_um)))
+    if is_selfcal:
+        logger.info(
+            f"[Parallel Denoise] selfcal: bright_k={selfcal_bright_k} area_max={selfcal_area_max_um2}um^2 "
+            f"-> {selfcal_area_max_px}px @ {voxel_xy_um}um/px, headroom={selfcal_headroom}, "
+            f"black_point_frac={selfcal_black_point_frac}"
+        )
 
     # Allow max_workers override from params (gpu_workers)
     # Default is 4 for good GPU utilization; set to 1 for memory-constrained systems
@@ -1221,6 +1255,12 @@ def denoise_cp3_parallel(
         "p_low": p_low,
         "p_high": p_high,
         "channel_params": channel_params,
+        "selfcal_headroom": selfcal_headroom,
+        "selfcal_black_point_frac": selfcal_black_point_frac,
+        "selfcal_bright_k": selfcal_bright_k,
+        "selfcal_area_max": selfcal_area_max_px,
+        "selfcal_black_k": selfcal_black_k,
+        "selfcal_black_k_sweep": selfcal_black_k_sweep,
         "eval_mode": eval_mode,
         "save_raw": False,
         "scene_idx": scene_idx,
@@ -1304,7 +1344,16 @@ def denoise_cp3_parallel(
     # Threshold: shard only when each GPU gets enough work to justify its
     # own subprocess startup (~30-60s).
     shard_min_tp_per_gpu = int(params.get("denoise_shard_min_tp", 16))
-    use_sharding = n_gpus > 1 and force_device_sharding and tp_per_gpu >= shard_min_tp_per_gpu
+    # NEVER timepoint-shard selfcal: each shard subprocess owns a separate ThreadedDenoiser
+    # ._selfcal_cache, so the same scene/channel would freeze DIFFERENT recasts in different shards,
+    # breaking constant-across-timepoints contrast. The single-subprocess path still uses all GPUs
+    # (one model per device, shared cache), so a scene's recast is frozen once for all its timepoints.
+    use_sharding = n_gpus > 1 and force_device_sharding and tp_per_gpu >= shard_min_tp_per_gpu and mode_str != "selfcal"
+    if mode_str == "selfcal" and n_gpus > 1 and force_device_sharding and tp_per_gpu >= shard_min_tp_per_gpu:
+        logger.info(
+            "[Denoise] selfcal: timepoint-sharding disabled (single multi-GPU subprocess) so the "
+            "per-position recast stays constant across timepoints."
+        )
 
     if use_sharding:
         from concurrent.futures import ThreadPoolExecutor, as_completed

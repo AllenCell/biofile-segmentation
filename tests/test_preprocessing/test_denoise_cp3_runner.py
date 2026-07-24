@@ -1012,3 +1012,59 @@ def test_median_per_slice_p99_handles_2d_input():
     rng = np.random.default_rng(6)
     plane = rng.uniform(0, 100, size=(32, 32)).astype(np.float32)
     assert runner._median_per_slice_p99(plane) == pytest.approx(float(np.percentile(plane, 99)))
+
+
+@pytest.mark.unit
+def test_interphase_masked_percentile_excludes_compact_bright_object():
+    """out_max percentile drops to the interphase level when a compact very-bright object
+    (apoptotic/mitotic) is masked; disabled (area_max<=0) returns the unmasked percentile."""
+    pytest.importorskip("scipy")
+    vol = np.zeros((4, 80, 80), dtype=np.float32)
+    vol[:, 10:50, 10:50] = 1.0  # large dim interphase region (kept)
+    vol[:, 60:66, 60:66] = 8.0  # small (36px) very-bright compact object (masked at area_max=80)
+    unmasked, masked = runner._interphase_masked_percentile(vol, 99.99, bright_k=3.0, area_max=80)
+    assert unmasked == pytest.approx(8.0, abs=0.5)
+    assert masked == pytest.approx(1.0, abs=0.5)  # bright object removed -> interphase level
+
+
+@pytest.mark.unit
+def test_interphase_masked_percentile_area_max_zero_disables_masking():
+    pytest.importorskip("scipy")
+    vol = np.zeros((3, 40, 40), dtype=np.float32)
+    vol[:, 5:20, 5:20] = 1.0
+    vol[:, 30:33, 30:33] = 9.0
+    unmasked, masked = runner._interphase_masked_percentile(vol, 99.99, bright_k=3.0, area_max=0)
+    assert unmasked == masked  # no-op when disabled
+
+
+@pytest.mark.unit
+def test_interphase_masked_percentile_keeps_large_bright_object():
+    """A LARGE bright object (bright interphase, not compact debris) exceeds area_max and is kept,
+    so out_max is not lowered — guards against over-masking real interphase nuclei."""
+    pytest.importorskip("scipy")
+    vol = np.zeros((3, 80, 80), dtype=np.float32)
+    vol[:, 10:70, 10:70] = 6.0  # 3600px bright object > area_max=80 -> kept
+    unmasked, masked = runner._interphase_masked_percentile(vol, 99.99, bright_k=3.0, area_max=80)
+    assert masked == pytest.approx(unmasked)
+
+
+@pytest.mark.unit
+def test_bg_noise_sigma_scales_with_background_spread():
+    """_bg_noise_sigma is a robust (MAD-based) estimate of the background noise sigma; it grows with
+    the background spread and is ~0 for a flat background."""
+    rng = np.random.default_rng(0)
+    flat = np.full((2, 100, 100), 0.05, dtype=np.float32)
+    assert runner._bg_noise_sigma(flat, 0.05) == pytest.approx(0.0, abs=1e-6)
+    noisy = (0.05 + rng.normal(0, 0.01, size=(2, 100, 100))).astype(np.float32)
+    s = runner._bg_noise_sigma(noisy, 0.05)
+    assert 0.002 < s < 0.02  # order of the injected 0.01 spread (one-sided MAD about the mode)
+
+
+@pytest.mark.unit
+def test_sweep_output_path_suffixes_denoise_step_dir():
+    from pathlib import Path
+
+    p = Path("/x/preprocessed/BROffsetCorrected_AttenuationCorrected_Denoised_Crop/scene_S0/f_C1_T0001.tif")
+    out = runner._sweep_output_path(p, 3)
+    assert out.parent.parent.name == "BROffsetCorrected_AttenuationCorrected_Denoised_Crop_k3"
+    assert out.parent.name == "scene_S0" and out.name == "f_C1_T0001.tif"

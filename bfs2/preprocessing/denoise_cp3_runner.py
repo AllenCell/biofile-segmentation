@@ -189,6 +189,7 @@ class DenoiseTask:
     raw_output_path: Path | None = None
     rescale_params: dict | None = None
     input_path: Path | None = None
+    scene_key: str | None = None  # selfcal freeze key: recast held constant across a scene's timepoints
 
 
 # Heartbeat cadence for the diagnostic thread that logs subprocess liveness
@@ -394,6 +395,72 @@ def _median_per_slice_p99(vol: np.ndarray, z_stride: int = 1) -> float:
         a = a[::z_stride]
     per_slice = np.percentile(a, 99, axis=(1, 2))
     return float(np.median(per_slice))
+
+
+def _bg_noise_sigma(out: np.ndarray, bg_mode: float) -> float:
+    """Robust noise sigma of the denoised background lobe: ``1.4826 x MAD`` of the background-
+    dominated voxels (positives at or below their median) about the modal background ``bg_mode``.
+    Used to set the black point at ``k*sigma`` above the mode — clipping the dim noise tail while
+    preserving signal. A LOW/background statistic, so it is unaffected by bright apoptotic/mitotic
+    objects. Returns 0.0 when there is too little background to estimate."""
+    a = np.asarray(out)
+    v = a[a > 0]
+    if v.size < 100:
+        return 0.0
+    bg = v[v <= np.median(v)]
+    if bg.size < 50:
+        return 0.0
+    return float(1.4826 * np.median(np.abs(bg - float(bg_mode))))
+
+
+def _sweep_output_path(output_path, k) -> Path:  # pragma: no cover - trivial path arithmetic
+    """Sibling of ``output_path`` with the denoise step dir suffixed ``_k{k}`` (e.g.
+    ``..._Denoised_Crop/<scene>/<f>.tif`` -> ``..._Denoised_Crop_k3/<scene>/<f>.tif``), so a k-sweep
+    writes one uint16 stack per black-point k for side-by-side inspection."""
+    op = Path(output_path)
+    scene_dir = op.parent
+    step_dir = scene_dir.parent
+    ik = int(k) if float(k).is_integer() else k
+    return step_dir.with_name(f"{step_dir.name}_k{ik}") / scene_dir.name / op.name
+
+
+def _interphase_masked_percentile(out: np.ndarray, pct: float, bright_k: float, area_max: int) -> tuple[float, float]:
+    """``pct`` percentile of the denoised float with compact very-bright objects (apoptotic bodies /
+    mitotic figures) masked out, so ``out_max`` reflects the INTERPHASE nuclei instead of the sparse
+    bright outliers that otherwise inflate it (and, via the black-point cap, ``out_min`` too). Per
+    slice: threshold bright = p50 + ``bright_k``*(p90-p50); label 2D components; drop those with area
+    <= ``area_max`` (compact = apoptotic/mitotic; larger = interphase, kept); pool survivors and take
+    ``pct``. Mirrors z-attenuation's ``_apoptotic_masked_hi`` (inlined — the CP3 runner must not
+    import bfs2/CuPy). Returns ``(unmasked_pct, masked_pct)`` so callers can log the effect; falls
+    back to unmasked when masking leaves too few voxels. ``area_max <= 0`` disables masking (and
+    skips the SciPy import so the disabled path has no SciPy dependency)."""
+    a = out if out.ndim == 3 else np.asarray(out)[None, ...]
+    allp = a[a > 0]
+    unmasked = float(np.percentile(allp, pct)) if allp.size else 0.0
+    if int(area_max) <= 0:
+        return unmasked, unmasked
+    from scipy import ndimage as ndi
+
+    keep = np.ones(a.shape, dtype=bool)
+    for z in range(a.shape[0]):
+        sl = a[z]
+        pos = sl[sl > 0]
+        if pos.size < 50:
+            continue
+        bg = float(np.percentile(pos, 50))
+        thr = bg + float(bright_k) * max(float(np.percentile(pos, 90)) - bg, 1e-6)
+        lab, n = ndi.label(sl > thr)
+        if n == 0:
+            continue
+        sizes = np.bincount(lab.ravel())
+        compact = np.nonzero(sizes[1:] <= int(area_max))[0] + 1
+        if compact.size:
+            keep[z] &= ~np.isin(lab, compact)
+    surv = a[keep]
+    surv = surv[surv > 0]
+    if surv.size < max(1000, a.size // 10000):  # over-masked -> fall back to unmasked
+        return unmasked, unmasked
+    return unmasked, float(np.percentile(surv, pct))
 
 
 def _worker_thread_cublaslt_works() -> bool:
@@ -758,6 +825,25 @@ class ThreadedDenoiser:
         self.channel_input_stats: dict[int, dict] = {}
         self._stats_lock = Lock()
 
+        # One-pass selfcal freeze. The recast (raw_max + out_min/out_max) is computed ONCE per
+        # (scene, channel) from the first-processed timepoint and reused for the rest, so a
+        # position's contrast is held constant across its timepoints (no per-timepoint flicker,
+        # which is why "constant" exists). Single-timepoint data -> one entry per scene, trivially
+        # constant. Set from --selfcal_* args after construction.
+        self.selfcal_headroom: float = 0.20
+        self.selfcal_black_point_frac: float = 0.10
+        # Interphase masking for out_max: exclude compact very-bright objects (apoptotic/mitotic) so
+        # they don't inflate out_max (and, via the black-point cap, out_min) and dim the interphase
+        # nuclei. area_max<=0 disables. See _interphase_masked_percentile.
+        self.selfcal_bright_k: float = 3.0
+        self.selfcal_area_max: int = 757  # px; ~20 um^2 at 0.1625 um/px. Callers pass a mag-adaptive px.
+        # Black point lift: out_min = mode + selfcal_black_k * background-noise-sigma (clips the dim
+        # noise tail). selfcal_black_k_sweep (list) writes one uint16 stack per k for inspection.
+        self.selfcal_black_k: float = 3.0
+        self.selfcal_black_k_sweep: list[float] = []
+        self._selfcal_lock = Lock()
+        self._selfcal_cache: dict[tuple[str, int], dict[str, Any]] = {}
+
         # Progress tracking
         self._completed = 0
         self._total = 0
@@ -1051,6 +1137,13 @@ class ThreadedDenoiser:
                 entry["slice_p99"].extend(np.percentile(vol, 99, axis=(1, 2)).tolist())
             entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], vol, entry["seen"])
 
+    def _selfcal_freeze(self, scene_key: str, ch: int, field: str, value):  # pragma: no cover
+        """Freeze one selfcal recast field for a (scene, channel): store ``value`` if this is the
+        first timepoint to set it, else return the already-frozen value — keeping a position's recast
+        constant across timepoints. ``value`` is computed by the caller OUTSIDE this short lock."""
+        with self._selfcal_lock:
+            return self._selfcal_cache.setdefault((scene_key, ch), {}).setdefault(field, value)
+
     def process_task(
         self,
         task: DenoiseTask,
@@ -1116,11 +1209,14 @@ class ThreadedDenoiser:
             # Rescale input. Hold as few full-volume copies as possible: with
             # several tasks in flight, each multi-GB copy held through the long
             # GPU eval multiplies into tens of GB of host RAM.
-            if mode == "dynamic":
+            if mode in ("dynamic", "selfcal"):
                 # Per-stack self-calibrating recast: raw_max = mult x median-per-slice-p99 of
                 # THIS volume (debris-robust), rescaled constant-style; out_min/out_max are set
                 # from the denoised float below (mirrors the constant/batch_norm recast math).
                 raw_max = dyn_mult * _median_per_slice_p99(vol)
+                if mode == "selfcal":  # pragma: no cover - GPU path
+                    # Freeze raw_max per position so input scaling is constant across timepoints.
+                    raw_max = self._selfcal_freeze(task.scene_key or str(task.output_path), ch, "raw_max", raw_max)
                 rescaled_f32, scale = self._rescale_input_constant(vol, raw_max)
                 use_out_min, use_out_max = None, None  # computed post-denoise
                 pre_normalized = True
@@ -1154,6 +1250,47 @@ class ThreadedDenoiser:
                 above = out[out > bg_mode]
                 use_out_min = float(np.percentile(above, dyn_out_min_pct)) if above.size else float(bg_mode)
                 use_out_max = float(np.percentile(out, dyn_out_max_pct))
+            elif mode == "selfcal":  # pragma: no cover - GPU path
+                # Same recast as denoise_contrast.selfcal_recast_endpoints (kept inline: the CP3 runner
+                # must not import bfs2.preprocessing, which pulls CuPy). out_max = interphase-masked
+                # P{out_max_pct} of the float x (1+headroom) — compact very-bright apoptotic/mitotic
+                # objects are excluded so they don't inflate out_max (and, via the cap, out_min) and
+                # dim the interphase nuclei. out_min = mode + selfcal_black_k * background-noise-sigma
+                # (clips the dim noise tail while preserving signal), capped at frac x out_max. Frozen
+                # per position so it is held constant across the scene's timepoints.
+                bg_mode0 = _fine_mode_below_p90(out)
+                sigma0 = _bg_noise_sigma(out, bg_mode0)
+                unmasked_p, masked_p = _interphase_masked_percentile(
+                    out, dyn_out_max_pct, self.selfcal_bright_k, self.selfcal_area_max
+                )
+                omax0 = masked_p * (1.0 + self.selfcal_headroom)
+                key = task.scene_key or str(task.output_path)
+                # Freeze the recast COMPONENTS (mode, noise-sigma, out_max) per position so every k in
+                # a sweep — and every timepoint — derives out_min from the same frozen values.
+                bg_mode, sigma_bg, omax = self._selfcal_freeze(key, ch, "components", (bg_mode0, sigma0, omax0))
+                is_setter = (bg_mode, sigma_bg, omax) == (bg_mode0, sigma0, omax0)
+                cap = self.selfcal_black_point_frac * omax
+
+                def _omin_for_k(kk: float) -> float:
+                    return min(float(bg_mode) + float(kk) * float(sigma_bg), cap)
+
+                use_out_min = _omin_for_k(self.selfcal_black_k)
+                use_out_max = omax
+                # k-sweep: write one uint16 stack per k to sibling ..._k{k} dirs for inspection.
+                for kk in self.selfcal_black_k_sweep:
+                    dn_k = self._convert_float_to_uint16(out, _omin_for_k(kk), omax)
+                    p_k = _sweep_output_path(task.output_path, kk)
+                    p_k.parent.mkdir(parents=True, exist_ok=True)
+                    self.saver.save_async(str(p_k), dn_k, compression=self.compression)
+                if is_setter:  # this TP set the frozen recast — log it
+                    drop = 100.0 * (1.0 - masked_p / max(unmasked_p, 1e-9))
+                    print(
+                        f"[CP3 Runner] selfcal ch{ch} {key}: mode={bg_mode:.4f} sigma_bg={sigma_bg:.4f} "
+                        f"P{dyn_out_max_pct} masked-drop {drop:.0f}% -> out_max={omax:.4f} "
+                        f"out_min(k={self.selfcal_black_k})={use_out_min:.4f}"
+                        + (f" sweep_k={list(self.selfcal_black_k_sweep)}" if self.selfcal_black_k_sweep else ""),
+                        flush=True,
+                    )
 
             # Convert to uint16
             dn_out = self._convert_float_to_uint16(out, use_out_min, use_out_max)
@@ -1435,7 +1572,7 @@ def main():
         default=None,
         help="Path to JSON manifest with list of scene entries (batched multi-scene mode).",
     )
-    ap.add_argument("--mode", choices=["dynamic", "constant"], required=True)
+    ap.add_argument("--mode", choices=["dynamic", "constant", "selfcal"], required=True)
     ap.add_argument("--channels", required=True)  # "0" or "0,1" or "all"
     ap.add_argument("--max_workers", type=int, default=4)
     ap.add_argument("--file_workers", type=int, default=2)
@@ -1469,6 +1606,16 @@ def main():
     ap.add_argument("--norm", default="percentile")
     ap.add_argument("--p_low", type=float, default=1.0)
     ap.add_argument("--p_high", type=float, default=99.0)
+    # selfcal (one-pass per-position self-calibrating constant) mode: dynamic self-calibration math
+    # (raw_max from input, out_min = modal background, out_max = P{out_max_pct} of the float) PLUS the
+    # two-pass optimize-contrast top-end headroom and black-point cap, computed from the SAME float
+    # that ships and held constant across a position's timepoints.
+    ap.add_argument("--selfcal_headroom", type=float, default=0.20)
+    ap.add_argument("--selfcal_black_point_frac", type=float, default=0.10)
+    ap.add_argument("--selfcal_bright_k", type=float, default=3.0)
+    ap.add_argument("--selfcal_area_max", type=int, default=757)  # px (mag-adaptive; caller converts um^2)
+    ap.add_argument("--selfcal_black_k", type=float, default=3.0)  # out_min = mode + k * bg-noise-sigma
+    ap.add_argument("--selfcal_black_k_sweep", default="")  # comma list, e.g. "0,1,2,3,4": write per-k stacks
     # legacy constant parameters (deprecated, use per-channel)
     ap.add_argument("--raw_max", type=int, default=2000)
     ap.add_argument("--p99", type=int, default=8000)
@@ -1577,6 +1724,45 @@ def main():
     # Validate: either --manifest or both --raw and --out must be provided
     if not args.manifest and (not args.raw or not args.out):
         ap.error("Either --manifest or both --raw and --out are required")
+
+    # Validate selfcal recast params (out of range / non-finite -> zero/negative out_max or a
+    # negative/NaN black point, which yields invalid output). NaN bypasses ordered comparisons, so
+    # check finiteness explicitly. area_max <= 0 is intentionally allowed (disables the interphase
+    # mask). The k-sweep is parsed HERE (before model setup) so bad entries fail fast, and the parsed
+    # list is stored for the denoiser instantiation.
+    if args.mode == "selfcal":
+        import math as _math
+
+        for _name, _val in (
+            ("selfcal_headroom", args.selfcal_headroom),
+            ("selfcal_black_point_frac", args.selfcal_black_point_frac),
+            ("selfcal_bright_k", args.selfcal_bright_k),
+            ("selfcal_black_k", args.selfcal_black_k),
+        ):
+            if not _math.isfinite(_val):
+                ap.error(f"--{_name} must be finite (got {_val})")
+        if args.selfcal_headroom <= -1.0:
+            ap.error(f"--selfcal_headroom must be > -1 (got {args.selfcal_headroom}); out_max would be <= 0")
+        for _name, _val in (
+            ("selfcal_black_point_frac", args.selfcal_black_point_frac),
+            ("selfcal_bright_k", args.selfcal_bright_k),
+            ("selfcal_black_k", args.selfcal_black_k),
+        ):
+            if _val < 0.0:
+                ap.error(f"--{_name} must be >= 0 (got {_val})")
+        _sweep: list[float] = []
+        for _tok in str(args.selfcal_black_k_sweep).split(","):
+            _tok = _tok.strip()
+            if not _tok:
+                continue
+            try:
+                _kv = float(_tok)
+            except ValueError:
+                ap.error(f"--selfcal_black_k_sweep has a non-numeric entry: {_tok!r}")
+            if not _math.isfinite(_kv) or _kv < 0.0:
+                ap.error(f"--selfcal_black_k_sweep entries must be finite and >= 0 (got {_kv})")
+            _sweep.append(_kv)
+        args.selfcal_black_k_sweep = _sweep  # replace the raw string with the validated list
 
     # Fail fast on invalid TRT sizing so users get a clear message instead of an
     # opaque torch.randn / TensorRT error deep in engine construction.
@@ -2278,6 +2464,18 @@ def main():
                 use_bfloat16=args.use_bfloat16,
                 max_inflight=target_inflight,  # pragma: no cover
             )
+            denoiser.selfcal_headroom = float(args.selfcal_headroom)  # pragma: no cover
+            denoiser.selfcal_black_point_frac = float(args.selfcal_black_point_frac)  # pragma: no cover
+            denoiser.selfcal_bright_k = float(args.selfcal_bright_k)  # pragma: no cover
+            denoiser.selfcal_area_max = int(args.selfcal_area_max)  # pragma: no cover
+            denoiser.selfcal_black_k = float(args.selfcal_black_k)  # pragma: no cover
+            # Validated to a list of finite non-negative floats in the selfcal validation block above;
+            # for non-selfcal modes it is the raw string (unused), so parse defensively.
+            denoiser.selfcal_black_k_sweep = (  # pragma: no cover
+                list(args.selfcal_black_k_sweep)
+                if isinstance(args.selfcal_black_k_sweep, list)
+                else [float(x) for x in str(args.selfcal_black_k_sweep).split(",") if str(x).strip()]
+            )
 
             try:
                 # Match the semaphore to the actual pool size so every worker
@@ -2353,6 +2551,7 @@ def main():
                                     "out_max_pct": ch_out_max_pct,
                                 },
                                 input_path=vol_or_path if _is_tiff_dir else None,
+                                scene_key=scene_key,
                             )
 
                             inflight_sem.acquire()
@@ -2475,6 +2674,11 @@ def main():
             if saver:
                 print("[CP3 Runner] Pipelined async I/O enabled - GPU will stay busy during file saves", flush=True)
 
+            # selfcal: freeze the recast (raw_max + endpoints) per channel from the first timepoint so
+            # a position's contrast is held constant across timepoints (this sequential fallback owns a
+            # single scene). Mirrors the threaded path's per-scene _selfcal_cache.
+            _seq_selfcal_recast: dict[int, dict[str, Any]] = {}
+
             for ch in channels:
                 # Extract base stem ONCE per channel (before timepoint loop)
                 # For TIFF directories, use directory name as stem
@@ -2555,15 +2759,18 @@ def main():
                     ch_mult, ch_out_min_pct, ch_out_max_pct = get_channel_dynamic_params(ch)
 
                     # Whole-volume rescale to [0, 1] float32 (BFS_v1 style)
-                    if args.mode == "dynamic":
-                        # Dynamic (per-stack self-calibrating): raw_max = mult x median-per-slice-p99
-                        # of THIS volume (debris-robust), rescaled constant-style. out_min/out_max are
-                        # set from the denoised float below — same math as the constant recast.
+                    if args.mode in ("dynamic", "selfcal"):
+                        # Dynamic/selfcal (per-stack self-calibrating): raw_max = mult x
+                        # median-per-slice-p99 of THIS volume (debris-robust), rescaled constant-style.
+                        # out_min/out_max are set from the denoised float below — same math as the
+                        # constant recast.
                         msp99 = _median_per_slice_p99(vol)
                         dyn_raw_max = ch_mult * msp99
+                        if args.mode == "selfcal":  # freeze raw_max per channel across timepoints
+                            dyn_raw_max = _seq_selfcal_recast.setdefault(ch, {}).setdefault("raw_max", dyn_raw_max)
                         rescaled_f32, scale = rescale_input_constant(vol, dyn_raw_max)
                         print(
-                            f"[CP3 Runner] dynamic rescale scale={scale:.6f} mult={ch_mult} "
+                            f"[CP3 Runner] {args.mode} rescale scale={scale:.6f} mult={ch_mult} "
                             f"median_slice_p99={msp99:.1f} raw_max={dyn_raw_max:.1f}",
                             flush=True,
                         )
@@ -2587,8 +2794,8 @@ def main():
                         # One eval per 3D stack - input is already [0, 1] float32
                         # Cellpose denoise expects float32 input in [0, 1] range
                         # Use lowhigh to tell Cellpose the intensity range for internal normalization
-                        if args.mode in ("constant", "dynamic"):
-                            # Both now feed pre-normalized [0,1] input (dynamic = per-stack
+                        if args.mode in ("constant", "dynamic", "selfcal"):
+                            # All feed pre-normalized [0,1] input (dynamic/selfcal = per-stack
                             # constant-style rescale), so skip Cellpose's internal normalization.
                             local_norm = {"normalize": False}
                             print(
@@ -2660,6 +2867,28 @@ def main():
                         above = out[out > bg_mode]
                         use_out_min = float(np.percentile(above, ch_out_min_pct)) if above.size else float(bg_mode)
                         use_out_max = float(np.percentile(out, ch_out_max_pct))
+                    elif args.mode == "selfcal":  # pragma: no cover - GPU path (sequential fallback)
+                        # One-pass self-calibrating recast (see denoise_contrast.selfcal_recast_endpoints,
+                        # inlined to keep this CP3 runner free of the bfs2/CuPy import): out_max =
+                        # interphase-masked P{out_max_pct} x (1+headroom) (compact bright apoptotic/mitotic
+                        # excluded); out_min = mode + selfcal_black_k * bg-noise-sigma, capped at frac x
+                        # out_max. Frozen per channel (from the first timepoint) so it is held constant
+                        # across this scene's timepoints — matching the threaded path.
+                        _seq_cached = _seq_selfcal_recast.setdefault(ch, {})
+                        if "endpoints" in _seq_cached:
+                            use_out_min, use_out_max = _seq_cached["endpoints"]
+                        else:
+                            bg_mode = _fine_mode_below_p90(out)
+                            sigma_bg = _bg_noise_sigma(out, bg_mode)
+                            _, masked_p = _interphase_masked_percentile(
+                                out, ch_out_max_pct, args.selfcal_bright_k, args.selfcal_area_max
+                            )
+                            use_out_max = masked_p * (1.0 + args.selfcal_headroom)
+                            use_out_min = min(
+                                float(bg_mode) + float(args.selfcal_black_k) * sigma_bg,
+                                args.selfcal_black_point_frac * use_out_max,
+                            )
+                            _seq_cached["endpoints"] = (use_out_min, use_out_max)
 
                     # Convert denoised float output to uint16
                     print(f"[CP3 Runner] Denoised output range: min={out.min():.4f}, max={out.max():.4f}", flush=True)
