@@ -107,6 +107,16 @@ set /p "OPT_CONTRAST=  Optimize contrast [y]: "
 set "OPT_ARG="
 if /I "%OPT_CONTRAST%"=="y" set "OPT_ARG=--optimize-contrast"
 
+set "OPT_SCOPE="
+if /I "%OPT_CONTRAST%"=="y" set "OPT_SCOPE=plate"
+if defined OPT_SCOPE (
+    echo.
+    echo Optimize-contrast scope: plate = one recast for the whole plate; position = per-position recast
+    echo   written as per-row filelist columns ^(constant across each position's timepoints^).
+)
+if defined OPT_SCOPE set /p "OPT_SCOPE=  Optimize-contrast scope plate/position [plate]: "
+if defined OPT_SCOPE set "OPT_ARG=%OPT_ARG% --optimize-contrast-scope %OPT_SCOPE%"
+
 echo.
 echo Process + train plates=%BARCODES%  stacks=%STACKS%  epochs=%N_EPOCHS%  split=%TEST_SPLIT%  gpus=%GPU_DEVICES%
 echo.

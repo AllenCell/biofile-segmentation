@@ -1518,6 +1518,17 @@ def denoise_batch_from_csv(
         # Note: Do NOT use general 'channels' column - that's for other preprocessing steps
         # If no per-file denoise_channels, the global 'denoise_channels' from params is used
 
+        # Per-position const_ch recast: if this row carries per-row filelist
+        # const_ch{ch}_* columns, resolve them into file_params (precedence
+        # per-row filelist -> params-csv -> default). No row columns => no-op,
+        # so plate / GUI-constant mode is byte-identical.
+        from .denoise_contrast import extract_row_const_ch, resolve_const_ch_params
+
+        row_const_ch = extract_row_const_ch(row)
+        if row_const_ch:
+            scene_label = str(getattr(row, "scene_index", "") or "").strip()
+            file_params = resolve_const_ch_params(file_params, row_const_ch, scene_label=scene_label)
+
         # Get per-file scene selection from 'scenes' column
         file_scene_sel = None
         if hasattr(row, "scenes") and row.scenes:
@@ -1769,6 +1780,38 @@ def denoise_cp3_batched(
     if not remaining:
         logger.info("[Denoise batch] All scenes already denoised — nothing to do")
         return results
+
+    # Resolve each scene's const_ch{ch}_* recast per (file, scene) row precedence
+    # (per-row filelist const_ch -> params-csv -> default), held CONSTANT across
+    # that position's timepoints. Scenes whose resolved recast is identical (all
+    # of plate / GUI-constant mode) still share ONE subprocess below; per-position
+    # scenes whose recast differs cannot (a manifest applies one channel_params to
+    # every scene), so each is dispatched as its own single-scene subprocess.
+    from .denoise_contrast import const_ch_signature, resolve_const_ch_params
+
+    resolved_entries: list[tuple[dict, dict]] = []
+    for entry in remaining:
+        scene_label = Path(entry["output_dir"]).name
+        scene_params = resolve_const_ch_params(params, entry.get("const_ch_row"), scene_label=scene_label)
+        resolved_entries.append((entry, scene_params))
+
+    if len({const_ch_signature(sp) for _, sp in resolved_entries}) > 1:
+        for entry, scene_params in resolved_entries:  # pragma: no cover - GPU denoise path
+            exit_code, out = denoise_cp3(
+                raw_path=entry["raw_path"],
+                output_dir=Path(entry["output_dir"]),
+                params=scene_params,
+                scene_idx=entry.get("scene_idx"),
+                cp3_python=cp3_python,
+                cp3_env_name=cp3_env_name,
+                gpu_device=int(gpu_device) if gpu_device is not None else None,
+            )
+            results.append((exit_code, Path(out)))
+        return results
+
+    # Uniform recast across scenes: share the resolved params (equal in content to
+    # the input in plate mode) and keep the single-subprocess batching below.
+    params = resolved_entries[0][1]
 
     # Single scene: delegate to existing denoise_cp3 (no batching overhead)
     if len(remaining) == 1:
