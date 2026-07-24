@@ -57,6 +57,14 @@ STEP_FOLDERS: dict[str, str] = {
 }
 _CH_RE = re.compile(r"_C(\d+)_")
 
+# Denoise contrast-stretch defaults — the SINGLE source of truth for the float_stats recast, shared
+# by batch_norm.py's CLI (7_batch_norm.bat) and process_and_train.py's --optimize-contrast pass
+# (3_batch_process / 5_process_and_train). Both paths MUST land the same recast, so both read these.
+DEFAULT_HEADROOM = 0.20  # fraction of range left above out_max for mitotic DNA headroom
+DEFAULT_OUT_MAX_PERCENTILE = 99.99  # OUTPUT percentile for out_max (before headroom); >99 keeps mitotic/CAAX
+DEFAULT_RAW_MAX_MULT: dict[str, float] = {"nuclei": 3.13, "cyto": 5.87}  # raw_max = mult x median-per-slice-p99
+DEFAULT_RAW_MAX_MULT_DEFAULT = 3.13  # raw_max multiplier for any other FL channel
+
 
 # ---------------------------------------------------------------------------
 # Pure metrics (numpy-only, unit-tested)
@@ -692,7 +700,9 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--project-root", required=True, help="Root holding <barcode>/ processed project folders.")
     p.add_argument("--barcodes", default="all", help="Comma list of barcodes, or 'all'.")
-    p.add_argument("--headroom", type=float, default=0.20, help="Fraction of headroom above P99 (default 0.20 = 20%%).")
+    p.add_argument(
+        "--headroom", type=float, default=DEFAULT_HEADROOM, help="Fraction of headroom above P99 (default 0.20 = 20%%)."
+    )
     p.add_argument(
         "--raw-max-source",
         default="attenuation",
@@ -723,28 +733,28 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--raw-max-mult-nuclei",
         type=float,
-        default=3.13,
+        default=DEFAULT_RAW_MAX_MULT["nuclei"],
         help="raw_max multiplier for the nuclei channel: raw_max = this x median-per-slice-p99 of the "
         "denoise input. Default 3.13 (recalibrated for the debris-robust median base).",
     )
     p.add_argument(
         "--raw-max-mult-cyto",
         type=float,
-        default=5.87,
+        default=DEFAULT_RAW_MAX_MULT["cyto"],
         help="raw_max multiplier for the cyto channel: raw_max = this x median-per-slice-p99 (brighter "
         "-> larger, ~no clip). Default 5.87 (recalibrated for the debris-robust median base).",
     )
     p.add_argument(
         "--raw-max-mult-default",
         type=float,
-        default=3.13,
+        default=DEFAULT_RAW_MAX_MULT_DEFAULT,
         help="raw_max multiplier for any other FL channel: raw_max = this x median-per-slice-p99. Default 3.13.",
     )
     p.add_argument("--high-pct", type=float, default=99.0, help="Upper percentile for out_max before headroom (99).")
     p.add_argument(
         "--out-max-percentile",
         type=float,
-        default=99.99,
+        default=DEFAULT_OUT_MAX_PERCENTILE,
         help="Output percentile for out_max (float_stats path), before headroom. Default 99.99 (matches "
         "the high --raw-max-percentile) so mitotic nuclei / bright CAAX preserved at the input aren't "
         "re-clipped to 65535 at the output recast. Pass 99 for the legacy p99 behavior. Sample-adaptive.",

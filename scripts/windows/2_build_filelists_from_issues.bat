@@ -13,7 +13,9 @@ setlocal
 
 REM  ---- Defaults (press Enter at each prompt to accept) ----
 set "SRC=C:\dev\BFS2_main_source_aicsfiles\BFS"
+if defined BFS_SRC_PATH set "SRC=%BFS_SRC_PATH%"
 set "BFS=C:\dev\BFS2_2.26.1_3.14\BFS"
+if defined BFS_INSTALL_PATH set "BFS=%BFS_INSTALL_PATH%"
 set "REPO=AllenCell/lumenoid-program"
 set "LABEL=dataset"
 set "BASE_PARAMS=%BFS%\configs\processing_parameters.csv"

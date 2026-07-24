@@ -382,16 +382,38 @@ def _ensure_configs(project: ProjectRef) -> None:
 
 def compute_optimize_contrast_edits(project_dir: Path, roles: dict[str, int], headroom: float) -> dict[str, str]:
     """Optimal ``const_ch{ch}`` recast edits for ONE processed plate, from the denoise
-    ``float_stats_ch{N}.json`` sidecars it wrote (reuses ``batch_norm``: same p99 x (1+headroom)
-    /mode/input-p99.9 logic as per-plate batch-norm). Returns ``{}`` if no FL channel has a usable
-    sidecar (then the CSV's existing recast is left as-is). ``headroom`` leaves room above P99 so
-    mitotic DNA is not clipped."""
+    ``float_stats_ch{N}.json`` sidecars it wrote. Mirrors ``batch_norm.compute_and_write``'s
+    float_stats path (i.e. ``7_batch_norm.bat``) so the "optimize contrast" re-run lands the same
+    recast a per-plate batch-norm would:
+
+    * ``out_min`` = modal background of the denoised float (``fs["out_mode"]``).
+    * ``out_max`` = OUTPUT **P99.99** x (1+headroom) (``--out-max-percentile 99.99``), not P99 — so
+      mitotic nuclei / bright CAAX kept below input 1.0 by a high raw_max aren't re-clipped at the
+      output recast. (The prior P99-only recast over-stretched, raising the noise floor.)
+    * ``raw_max`` = ``mult[role]`` x median-per-slice-p99 of the denoise INPUT (debris-robust base;
+      nuclei 3.13 / cyto 5.87), falling back to input p99.9 when the sidecar lacks the slice stat.
+      Uses the sidecar's ``in_median_slice_p99`` — batch_norm's own documented fallback base — so this
+      pass stays lightweight (no full-volume re-scan).
+
+    Returns ``{}`` if no FL channel has a usable sidecar (then the CSV's existing recast is left
+    as-is)."""
     edits: dict[str, str] = {}
     for ch in sorted(batch_norm._fl_channels(roles)):
         fs = batch_norm.read_float_stats_sidecars(project_dir, ch)
-        if not fs or fs["out_p99"] <= 0 or math.isnan(fs["in_p99_9"]):
+        if not fs or fs["out_p99"] <= 0:
             continue
-        recast = batch_norm.float_stats_recast(fs, headroom, fs["in_p99_9"])
+        base = fs.get("in_median_slice_p99", float("nan"))
+        if math.isnan(base):
+            base = fs.get("in_p99_9", float("nan"))
+        if math.isnan(base):
+            continue
+        role = batch_norm.role_of(ch, roles)
+        mult = batch_norm.DEFAULT_RAW_MAX_MULT.get(role, batch_norm.DEFAULT_RAW_MAX_MULT_DEFAULT)
+        recast = batch_norm.float_stats_recast(fs, headroom, mult * base)
+        # out_max at the higher output percentile (P99.99); keep fs["out_p99"] only if unavailable.
+        omb = batch_norm.float_stats_out_max_base(project_dir, ch, batch_norm.DEFAULT_OUT_MAX_PERCENTILE)
+        if omb is not None:
+            recast["out_max"] = omb * (1.0 + headroom)
         edits.update(batch_norm.const_ch_edits(ch, recast))
     return edits
 
@@ -421,15 +443,20 @@ def should_run_pass_b(edits: dict[str, str]) -> bool:
 
 
 def reset_preprocessed_tree(project_dir: Path) -> bool:
-    """Delete the plate's ``preprocessed/`` output so a re-run does a FULL re-process. The
-    pipeline's skip-if-exists skips a whole scene when its black-ref / z-atten outputs already
-    exist, making a denoise-only re-run a silent no-op — so the tree must be removed first.
-    Returns True if something was removed."""
-    pre = project_dir / "preprocessed"
-    if pre.is_dir():
-        shutil.rmtree(pre)
-        return True
-    return False
+    """Delete the plate's stage outputs AND the ``.checkpoints/`` so the optimize-contrast re-run
+    does a FULL re-process with the new recast. Removing only ``preprocessed/`` is NOT enough:
+    ``bfs batch`` skips a file when ``.checkpoints/<stage>/<stem>.done`` exists, so a leftover
+    preprocess checkpoint makes the re-denoise a silent no-op (the recast never applies and
+    ``preprocessed/`` is never regenerated — breaking downstream label-free training). Changing the
+    denoise recast also invalidates every downstream stage, so segmented/features/tracked are wiped
+    too and regenerated from the re-denoised images. Returns True if anything was removed."""
+    removed = False
+    for sub in (".checkpoints", "preprocessed", "segmented", "features", "tracked"):
+        target = project_dir / sub
+        if target.is_dir():
+            shutil.rmtree(target)
+            removed = True
+    return removed
 
 
 def _run_optimize_contrast_pass(
@@ -441,8 +468,20 @@ def _run_optimize_contrast_pass(
     roles = batch_norm.read_roles(project.params_csv)
     edits = compute_optimize_contrast_edits(project.project_dir, roles, headroom)
     if not should_run_pass_b(edits):
-        print(f"  optimize-contrast: no usable float_stats sidecars for {project.barcode}; recast left as-is")
-        return False
+        # The first pass ran ONLY preprocess (the recast is computed from its float_stats). With no
+        # usable sidecars there is nothing to optimize, but the plate still has no segment/features —
+        # run the remaining stages now (un-optimized) so it ends up fully processed, not half-done.
+        print(
+            f"  optimize-contrast: no usable float_stats sidecars for {project.barcode}; "
+            "recast left as-is, completing the remaining stages"
+        )
+        cmd = build_batch_argv(project, stages=stages, gpu=gpu, filelist=filelist)
+        rc = subprocess.run(resolve_bfs_argv(cmd)).returncode  # noqa: S603 — argv list, no shell
+        if rc != 0:
+            print(
+                f"  ! optimize-contrast fallback processing failed for {project.barcode} (exit {rc})", file=sys.stderr
+            )
+        return rc == 0
     apply_const_ch_edits(project.params_csv, edits)
     ch_keys = sorted(k for k in edits if k.startswith("const_ch"))
     print(f"  optimize-contrast: wrote optimal recast -> {project.params_csv.name} ({', '.join(ch_keys)})")
@@ -505,14 +544,15 @@ def _parser() -> argparse.ArgumentParser:
         "--optimize-contrast",
         action="store_true",
         help="After the normal preprocess, compute the optimal per-plate denoise const_ch recast "
-        "from the float_stats sidecars, write it into the run-dir params CSV, and re-process so "
-        "denoise stretches contrast to full range. Default OFF = use the CSV const_ch as-is.",
+        "from the float_stats sidecars (same recast as 7_batch_norm.bat: out_max = P99.99 x "
+        "(1+headroom), raw_max = mult x median-per-slice-p99), write it into the run-dir params "
+        "CSV, and re-process. Default OFF = use the CSV const_ch as-is.",
     )
     p.add_argument(
         "--contrast-headroom",
         type=float,
-        default=0.20,
-        help="Headroom above P99 for --optimize-contrast out_max (default 0.20 = 20%%).",
+        default=batch_norm.DEFAULT_HEADROOM,
+        help="Headroom above P99.99 for --optimize-contrast out_max (default 0.20 = 20%%).",
     )
     p.add_argument("--dry-run", action="store_true", help="Print the commands; run nothing.")
     # training (chained after processing when --train)
@@ -599,7 +639,12 @@ def main(argv: list[str] | None = None) -> int:
             if not args.dry_run:
                 write_limited_filelist(project.filelist, args.limit_stacks)
                 print(f"  wrote {filelist.name} (first {args.limit_stacks} stack(s); original untouched)")
-        cmd = build_batch_argv(project, stages=args.stages, gpu=args.gpu, filelist=filelist)
+        # With --optimize-contrast the first pass only needs the denoise float-stats (written by the
+        # preprocess stage) to compute the recast; the full stage set runs in Pass B on the
+        # re-denoised images. Running only preprocess here avoids segmenting/featurizing data that
+        # Pass B immediately throws away.
+        first_pass_stages = "preprocess" if args.optimize_contrast else args.stages
+        cmd = build_batch_argv(project, stages=first_pass_stages, gpu=args.gpu, filelist=filelist)
         print("  " + " ".join(cmd))
         if args.dry_run:
             processed.append(project)
@@ -610,9 +655,14 @@ def main(argv: list[str] | None = None) -> int:
             continue
         _ensure_configs(project)
         if args.optimize_contrast:
-            _run_optimize_contrast_pass(
+            # First pass ran preprocess only; Pass B (or its fallback) must complete the full stages.
+            # If it did not, the plate has no segment/features — do NOT mark it processed (training
+            # would run on incomplete data).
+            if not _run_optimize_contrast_pass(
                 project, stages=args.stages, gpu=args.gpu, filelist=filelist, headroom=args.contrast_headroom
-            )
+            ):
+                print(f"  ! {project.barcode}: optimize-contrast did not fully process; skipping", file=sys.stderr)
+                continue
         processed.append(project)
 
     if not processed:

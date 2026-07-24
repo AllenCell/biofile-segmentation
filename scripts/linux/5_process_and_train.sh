@@ -32,7 +32,7 @@ read -rp "Training output dir [$TRAIN_OUT]: " x; TRAIN_OUT="${x:-$TRAIN_OUT}"
 echo "Which plates (barcodes)?  blank=all built plates"
 read -rp "  Barcodes [all]: " BARCODES; BARCODES="${BARCODES:-all}"
 echo "Which params to run with:  default (canonical) | no_batch_norm | batch_norm"
-read -rp "  Params [default]: " PARAMS_VARIANT; PARAMS_VARIANT="${PARAMS_VARIANT:-default}"
+read -rp "  Params [no_batch_norm]: " PARAMS_VARIANT; PARAMS_VARIANT="${PARAMS_VARIANT:-no_batch_norm}"
 echo "Target:  local (GPU here) | beaker (cloud processing only; uses beaker/ S3 filelist)"
 read -rp "  Target [local]: " TARGET; TARGET="${TARGET:-local}"
 read -rp "  Stacks per plate [all]: " STACKS
@@ -52,7 +52,7 @@ CP3_PY=""
 CP3_ARG=(); [ -n "$CP3_PY" ] && { CP3_ARG=(--cp3-python "$CP3_PY"); echo "Using CP3 denoise python: $CP3_PY"; }
 LIMIT_ARG=(); [ -n "$STACKS" ] && LIMIT_ARG=(--limit-stacks "$STACKS")
 echo "Optimize denoise contrast per-plate from float-stats (y) or use processing_parameters.csv as-is (N)?"
-read -rp "  Optimize contrast [N]: " OPT_CONTRAST; OPT_CONTRAST="${OPT_CONTRAST:-N}"
+read -rp "  Optimize contrast [y]: " OPT_CONTRAST; OPT_CONTRAST="${OPT_CONTRAST:-y}"
 OPT_ARG=(); [ "${OPT_CONTRAST,,}" = "y" ] && OPT_ARG=(--optimize-contrast)
 
 "$PY" "$SRC/scripts/process_and_train.py" --project-root "$PROJ_ROOT" --barcodes "$BARCODES" \

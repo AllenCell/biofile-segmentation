@@ -605,3 +605,14 @@ def test_zscore_verification_pools_across_channel_layouts():
     assert row["n_plates"] == 3  # all three layouts pooled, not scattered into singletons
     assert row["channels"] == "0,1,3"
     assert row["mean_cross_plate_cv"] > 0  # a real cross-plate CV, not nan
+
+
+def test_cli_defaults_match_shared_contrast_constants():
+    """The CLI defaults (7_batch_norm.bat) must equal the shared constants that
+    process_and_train's --optimize-contrast (3/5) also reads, so both paths recast identically."""
+    args = bn._parser().parse_args(["--project-root", "x"])
+    assert args.headroom == bn.DEFAULT_HEADROOM
+    assert args.out_max_percentile == bn.DEFAULT_OUT_MAX_PERCENTILE
+    assert args.raw_max_mult_nuclei == bn.DEFAULT_RAW_MAX_MULT["nuclei"]
+    assert args.raw_max_mult_cyto == bn.DEFAULT_RAW_MAX_MULT["cyto"]
+    assert args.raw_max_mult_default == bn.DEFAULT_RAW_MAX_MULT_DEFAULT
