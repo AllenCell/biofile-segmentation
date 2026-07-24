@@ -178,9 +178,20 @@ def test_build_train_labelfree_command_emits_cnr_gate(tmp_path):
 
 
 @pytest.mark.unit
-def test_build_train_labelfree_command_omits_cnr_gate_by_default(tmp_path):
-    """With the gate off, no --cnr-gate flags appear (and the raw default source is not emitted)."""
+def test_build_train_labelfree_command_emits_cnr_gate_by_default(tmp_path):
+    """The gate is ON by default, so its flags are recorded for reproducibility (raw source omitted)."""
     cmd = build_train_labelfree_command(_project_request(tmp_path))
+
+    assert "--cnr-gate True" in cmd
+    assert "--cnr-gate-min 5.0" in cmd
+    assert "--cnr-gate-min-good-fraction 0.3" in cmd
+    assert "--cnr-gate-fl-source" not in cmd  # raw default source stays out
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_omits_cnr_gate_when_disabled(tmp_path):
+    """Explicitly disabling the gate drops all --cnr-gate flags from the recipe."""
+    cmd = build_train_labelfree_command(_project_request(tmp_path, cnr_gate=False))
 
     assert "--cnr-gate" not in cmd
     assert "--cnr-gate-fl-source" not in cmd
@@ -238,7 +249,7 @@ def test_build_train_labelfree_command_aug_gamma_none_renders_empty(tmp_path):
 
 @pytest.mark.unit
 def test_build_train_labelfree_command_omits_oversample_flags_when_off(tmp_path):
-    """Oversample/early-stop/snapshot flags are omitted at off/default values."""
+    """Oversample flags are omitted at off/default values."""
     cmd = build_train_labelfree_command(_project_request(tmp_path))
 
     assert "--oversample-fraction" not in cmd
@@ -246,6 +257,25 @@ def test_build_train_labelfree_command_omits_oversample_flags_when_off(tmp_path)
     assert "--class-fraction-rules" not in cmd
     assert "--class-min-confidence" not in cmd
     assert "--predictions-csv" not in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_emits_early_stop_and_snapshots_by_default(tmp_path):
+    """Early-stop + snapshots are ON by default, so the recipe records them for reproducibility."""
+    cmd = build_train_labelfree_command(_project_request(tmp_path))
+
+    assert "--early-stop-patience 12" in cmd
+    assert "--early-stop-min-delta 0.0001" in cmd
+    assert "--snapshot-every-n-epochs 5" in cmd
+
+
+@pytest.mark.unit
+def test_build_train_labelfree_command_omits_early_stop_when_disabled(tmp_path):
+    """Explicitly disabling early-stop/snapshots drops their flags from the recipe."""
+    cmd = build_train_labelfree_command(
+        _project_request(tmp_path, early_stop_patience=0, early_stop_min_delta=0.0, snapshot_every_n_epochs=0)
+    )
+
     assert "--early-stop-patience" not in cmd
     assert "--early-stop-min-delta" not in cmd
     assert "--snapshot-every-n-epochs" not in cmd

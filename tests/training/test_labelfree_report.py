@@ -34,6 +34,8 @@ def _make_report() -> LFRunReport:
         stacks_seen_per_epoch=2,
         train_losses=[0.9, 0.7, 0.55, 0.54, 0.53],
         test_losses=[1.0, 0.8, 0.6, 0.61, 0.62],
+        total_runtime_s=123.4,
+        per_epoch_s=[30.0, 20.0, 25.0, 24.0, 24.4],
     )
 
 
@@ -140,6 +142,72 @@ def test_render_run_report_md_reports_cnr_gate_when_active():
     assert "### Low-CNR crop gate" in md
     assert "Crops rejected (attenuated high-z): 3" in md
     assert "out/crop_cnr_gate.csv" in md
+
+
+@pytest.mark.unit
+def test_lfrunreport_carries_timing_fields():
+    """Test that LFRunReport stores total runtime and per-epoch seconds (default empty/zero)."""
+    r = _make_report()
+    assert r.total_runtime_s == 123.4
+    assert r.per_epoch_s == [30.0, 20.0, 25.0, 24.0, 24.4]
+    bare = LFRunReport(
+        n_stacks=0,
+        stacks=[],
+        roi=(8, 8, 8),
+        tile_overlap=0.0,
+        crops_per_epoch=0,
+        oversample_fraction_target=0.0,
+        oversample_fraction_achieved=0.0,
+        n_epochs_run=0,
+        early_stopped=False,
+        plateau_epoch=None,
+        crops_seen_total=0,
+        crops_seen_at_plateau=0,
+        stacks_seen_per_epoch=0,
+    )
+    assert bare.total_runtime_s == 0.0 and bare.per_epoch_s == []
+
+
+@pytest.mark.unit
+def test_render_run_report_md_contains_timing_line():
+    """Test that the markdown reports total runtime and mean/median seconds per epoch."""
+    md = render_run_report_md(_make_report())
+    assert "## Timing" in md
+    assert "Total runtime: 123.4 s" in md
+    # mean of [30,20,25,24,24.4] = 24.68 -> 24.7; sorted median = 24.4
+    assert "Seconds per epoch (mean / median): 24.7 / 24.4" in md
+    assert "(5 epoch(s) timed)" in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_timing_zero_epochs():
+    """Test that timing renders 0.0 (not a crash) when no epochs were timed."""
+    report = _make_report()
+    report.per_epoch_s = []
+    report.total_runtime_s = 0.0
+    md = render_run_report_md(report)
+    assert "Seconds per epoch (mean / median): 0.0 / 0.0" in md
+
+
+@pytest.mark.unit
+def test_write_run_report_json_serializes_timing(tmp_path):
+    """Test that the JSON twin serializes the timing fields."""
+    report = _make_report()
+    _, json_path = write_run_report(report, tmp_path)
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert data["total_runtime_s"] == 123.4
+    assert data["per_epoch_s"] == [30.0, 20.0, 25.0, 24.0, 24.4]
+
+
+@pytest.mark.unit
+def test_mean_and_median_epoch_helpers():
+    """Test the mean/median per-epoch-seconds helpers, including the empty case."""
+    from bfs2.training.labelfree_report import _mean_epoch_s, _median_epoch_s
+
+    assert _mean_epoch_s([10.0, 20.0, 30.0]) == 20.0
+    assert _median_epoch_s([10.0, 30.0, 20.0]) == 20.0  # sorted median of odd-length
+    assert _median_epoch_s([10.0, 20.0, 30.0, 40.0]) == 25.0  # even-length averages the middle two
+    assert _mean_epoch_s([]) == 0.0 and _median_epoch_s([]) == 0.0
 
 
 @pytest.mark.unit

@@ -98,6 +98,7 @@ echo.
 echo.
 echo Extra training flags -- feature-parity passthrough to bfs train_labelfree_select.
 echo   e.g. --cnr-gate --cnr-gate-min 5 --oversample-fraction 0.3 --class-fraction-rules "mitotic>=1:0.3"
+echo   loss sweep: --loss-candidates "l1,l1grad_boundary,l1grad_boundary+tversky" ^(per-candidate loss axis^)
 set "TRAIN_EXTRA="
 set /p "TRAIN_EXTRA=  Extra train flags []: "
 
