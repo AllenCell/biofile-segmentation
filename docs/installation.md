@@ -6,7 +6,7 @@ Complete installation instructions for BFS2, including dual environment setup fo
 
 ### Minimum Requirements
 - **OS:** Windows 10/11 or Linux (Ubuntu 20.04+)
-- **Python:** 3.13 (recommended) or 3.14
+- **Python:** 3.13 (recommended), 3.14, or 3.14t (free-threaded, experimental)
 - **RAM:** 32GB minimum
 - **Disk Space:** 10GB for environments and dependencies
 
@@ -47,9 +47,13 @@ and, in the installer, check the **"Desktop development with C++"** workload (th
 MSVC v14.x and the Windows SDK). After installing, **close and reopen your terminal** so the
 toolchain is detected, then re-run the BFS2 installer or install script.
 
-> **Tip:** Using **Python 3.12** instead avoids the compile step entirely, since prebuilt
-> wheels are available for those dependencies on 3.12. On Linux/macOS a system compiler
-> (`build-essential` / Xcode CLT) covers this.
+> **Tip:** Use the **standalone installer** to avoid the compile step entirely — it
+> downloads prebuilt wheels for these dependencies. Python 3.12 is no longer an option for
+> the main BFS2 environment (`requires-python` is `>=3.13`). The separate Cellpose 3
+> denoising environment is a different interpreter: the **conda** route pins Python 3.12
+> (`environment-cp3.yml`, and the manual steps below), while `install.ps1`/`install.sh`
+> build `.venv-cp3` from whichever interpreter the main env resolved, minus free-threading.
+> On Linux/macOS a system compiler (`build-essential` / Xcode CLT) covers this.
 
 ---
 
@@ -81,7 +85,7 @@ Download and run the BFS2 installer — no Python, Git, or command line experien
 
 The installer provides a GUI where you choose:
 - **Install location**
-- **Python version** (3.13 recommended, or 3.14)
+- **Python version** (3.13 recommended, or 3.14 / 3.14t)
 - **GPU support** (NVIDIA CUDA)
 - **CP3 denoising** (Cellpose 3 in a separate environment)
 
@@ -116,7 +120,7 @@ chmod +x install/install.sh
 
 The install scripts will:
 1. Download and install `uv` (fast Python package manager)
-2. Download Python (your choice of 3.13 or 3.14)
+2. Download Python (your choice of 3.13, 3.14, or 3.14t)
 3. Create `.venv` with all BFS2 dependencies (Cellpose 4, PyTorch, etc.)
 4. Optionally create `.venv-cp3` for Cellpose 3 denoising
 5. Configure GPU support if selected
@@ -178,8 +182,8 @@ For labs already standardized on conda/mamba. Conda provides platform-specific p
 
 Two GPU YAMLs are provided:
 
-- `environment-bfs2-gpu.yml` — **default**, CUDA 13.2 + torch 2.12.0, requires NVIDIA driver R580+
-- `environment-bfs2-gpu-cu130.yml` — fallback for R570–R579 drivers, CUDA 13.0 + torch 2.11.0 (one minor behind because upstream does not ship cp313 wheels for torch 2.12+cu130)
+- `environment-bfs2-gpu.yml` — **default**, CUDA 13.2 + torch 2.12.1, requires NVIDIA driver R580+
+- `environment-bfs2-gpu-cu130.yml` — fallback for R570–R579 drivers, CUDA 13.0 + torch 2.12.1 (cu130 now ships 2.12.x, so both paths are on the same version)
 
 ### Step 1: Install Conda/Mamba
 
@@ -333,10 +337,10 @@ conda activate bfs2
 
 # Install PyTorch — via pip (PyTorch dropped conda packaging after 2.5.1).
 # CPU build:
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cpu
+pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cpu
 
 # OR GPU build (CUDA 13.2 — default, needs NVIDIA driver R580+)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
 # Fallback (CUDA 13.0, R570–R579 drivers — torch one minor behind because
 # upstream does not ship cp313 wheels for torch 2.12+cu130):
 # pip3 install torch==2.11.0 torchvision==0.26.0 --index-url https://download.pytorch.org/whl/cu130
@@ -357,8 +361,11 @@ uv pip install --system -e ".[features,logging,pydantic,fastapi,analytics]"
 #### 2.2 Cellpose 3 Environment (Manual)
 
 ```bash
-# Create CP3 environment
-conda create -n bfs2-cp3 python=3.13 -y
+# Create CP3 environment.
+# Python 3.12, NOT 3.13+: Cellpose 3 caps numpy<2.1, and numpy 2.0.2 (the newest
+# release under that cap) ships no cp313 wheel, so 3.13+ forces a from-source
+# numpy build that fails on Windows. Matches install/environments/environment-cp3.yml.
+conda create -n bfs2-cp3 python=3.12 -y
 conda activate bfs2-cp3
 
 # Install PyTorch
@@ -594,9 +601,9 @@ nvcc --version
 
 # Reinstall PyTorch with correct CUDA version
 # Default (R580+ drivers, Blackwell-optimized):
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
 # Or R570+ drivers (cu130 fallback):
-# pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+# pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
 ```
 
 ### Cellpose Version Conflicts

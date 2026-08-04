@@ -99,15 +99,15 @@ if /i "%~1"=="--help" (
     echo   --help         Show this help message
     echo.
     echo Python Versions:
-    echo   3.13   Python 3.13.1 - Current stable ^(recommended^)
-    echo   3.14   Python 3.14.2 - Latest stable
-    echo   3.14t  Python 3.14.2 free-threading ^(no GIL, experimental^)
+    echo   3.13   Current stable ^(recommended^)
+    echo   3.14   Latest stable
+    echo   3.14t  Free-threading ^(no GIL, experimental^)
     echo.
     echo Examples:
     echo   install.bat                     Interactive installation
-    echo   install.bat --python 3.13       Use Python 3.13.1
-    echo   install.bat --python 3.14       Use Python 3.14.2
-    echo   install.bat --python 3.14t      Use Python 3.14.2 free-threading
+    echo   install.bat --python 3.13       Use Python 3.13
+    echo   install.bat --python 3.14       Use Python 3.14
+    echo   install.bat --python 3.14t      Use Python 3.14 free-threading
     echo   install.bat --no-gpu --dev      CPU-only with dev tools
     echo   install.bat --no-prompt         Non-interactive with defaults
     echo   install.bat --no-cp3            Skip CP3 denoising environment

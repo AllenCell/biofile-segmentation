@@ -99,9 +99,9 @@ show_python_dialog() {
     echo -e "${CYAN}║${NC}           ${BOLD}Select Python Version for BFS2${NC}                     ${CYAN}║${NC}"
     echo -e "${CYAN}╠══════════════════════════════════════════════════════════════╣${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  ${GREEN}1)${NC} Python 3.13.1  - Current stable (recommended)           ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  ${GREEN}2)${NC} Python 3.14.2  - Latest stable                          ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  ${GREEN}3)${NC} Python 3.14.2t - Free-threading (no GIL), experimental  ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  ${GREEN}1)${NC} Python 3.13    - Current stable (recommended)           ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  ${GREEN}2)${NC} Python 3.14    - Latest stable                          ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  ${GREEN}3)${NC} Python 3.14t   - Free-threading (no GIL), experimental  ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
     echo -e "${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
     echo ""
@@ -113,17 +113,17 @@ show_python_dialog() {
         case $choice in
             1)
                 PYTHON_VERSION="3.13"
-                echo -e "${GREEN}Selected: Python 3.13.1 (recommended)${NC}"
+                echo -e "${GREEN}Selected: Python 3.13 (recommended)${NC}"
                 break
                 ;;
             2)
                 PYTHON_VERSION="3.14"
-                echo -e "${GREEN}Selected: Python 3.14.2${NC}"
+                echo -e "${GREEN}Selected: Python 3.14${NC}"
                 break
                 ;;
             3)
                 PYTHON_VERSION="3.14t"
-                echo -e "${GREEN}Selected: Python 3.14.2t (free-threading, no GIL)${NC}"
+                echo -e "${GREEN}Selected: Python 3.14t (free-threading, no GIL)${NC}"
                 echo -e "${YELLOW}Note: Free-threading is experimental and some packages may not be compatible.${NC}"
                 break
                 ;;
@@ -280,6 +280,16 @@ if [ -z "$PYTHON_VERSION" ]; then
         show_python_dialog
     fi
 else
+    # Mirrors ALL_PYTHON_VERSIONS in bfs2_installer.py. 3.12 is not accepted:
+    # pyproject's requires-python is >=3.13, so the bfs2 wheel refuses to install.
+    case "$PYTHON_VERSION" in
+        3.13|3.14|3.14t) ;;
+        *)
+            echo -e "${RED}  Unsupported Python version: ${PYTHON_VERSION}${NC}"
+            echo -e "${RED}  Valid values: 3.13, 3.14, 3.14t${NC}"
+            exit 1
+            ;;
+    esac
     echo -e "${BLUE}  Using specified version: Python ${PYTHON_VERSION}${NC}"
 fi
 
@@ -349,6 +359,26 @@ cd "$REPO_ROOT"
 export UV_PYTHON_INSTALL_DIR="${REPO_ROOT}/.uv-python"
 export UV_CACHE_DIR="${REPO_ROOT}/.uv-cache"
 
+# A machine-level python-preference of "only-system" makes uv refuse the managed
+# interpreter it just downloaded ("No interpreter found for Python 3.14 ... the
+# Python preference is set to 'only system'"), which breaks 3.14/3.14t outright.
+# "managed" is uv's own default: prefer managed, still allow system interpreters.
+# UV_MANAGED_PYTHON / UV_NO_MANAGED_PYTHON are the newer spelling of the same
+# setting and uv rejects EITHER of them alongside a preference, on presence
+# rather than value — so they must be unset, not overridden.
+unset UV_MANAGED_PYTHON UV_NO_MANAGED_PYTHON
+export UV_PYTHON_PREFERENCE="managed"
+
+# Fork/prebuilt wheel pins, generated from install/bfs2_installer.py by
+# scripts/sync_deps.py so the two installers can never disagree on a hash.
+if [ ! -f "${SCRIPT_DIR}/fork_wheel_pins.sh" ]; then
+    echo -e "${RED}  Missing ${SCRIPT_DIR}/fork_wheel_pins.sh${NC}"
+    echo -e "${RED}  Regenerate it with: python scripts/sync_deps.py${NC}"
+    exit 1
+fi
+# shellcheck source=fork_wheel_pins.sh
+. "${SCRIPT_DIR}/fork_wheel_pins.sh"
+
 echo -e "${YELLOW}[5/8] Working directory: ${REPO_ROOT}${NC}"
 
 # -----------------------------------------------------------------------------
@@ -356,12 +386,9 @@ echo -e "${YELLOW}[5/8] Working directory: ${REPO_ROOT}${NC}"
 # -----------------------------------------------------------------------------
 install_freethreaded_python() {
     local base_version="${PYTHON_VERSION%t}"  # Remove 't' suffix
-    # Map to full version numbers
-    case "$base_version" in
-        "3.13") local full_version="3.13.1" ;;
-        "3.14") local full_version="3.14.2" ;;
-        *) local full_version="${base_version}.0" ;;
-    esac
+    # Only 3.14t offers a free-threaded build, and --python is validated against
+    # {3.13, 3.14, 3.14t}, so base_version is always 3.14 by the time we get here.
+    local full_version="3.14.2"
     local install_prefix="$HOME/.local/python${base_version}t"
 
     echo -e "${BLUE}  Building free-threaded Python ${base_version} from source...${NC}"
@@ -537,32 +564,37 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
     case "$(uname -s)-$(uname -m)" in
         Linux-x86_64)
             pylibczirw_plat="manylinux_2_39_x86_64"
-            if [ "$pylibczirw_abi" = "cp314t" ]; then
-                expected_sha="1d6470cadebc747a3de371308cd27f26fcd1f7d2df0c4c84af2df44b9cae453a"
-            else
-                expected_sha="c605f3a40880cdafa7b2d3d2762e0be2065eff470918947f6fef4f536997dd5b"
-            fi
             ;;
         Darwin-arm64)
             pylibczirw_plat="macosx_11_0_arm64"
-            if [ "$pylibczirw_abi" = "cp314t" ]; then
-                expected_sha="8ea9b1b857cd5810dc40dc820a8239dc9fdf95fbfc8aae765f57c59fefde365a"
-            else
-                expected_sha="c96ce9b19d5c6ff74ff6260d8098bab49105f10cb3ffedd1e5a9cf6658372b14"
-            fi
             ;;
         *)
             echo -e "${YELLOW}  Skipping pylibCZIrw ${pylibczirw_abi} pre-install: no wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
             pylibczirw_plat=""
             ;;
     esac
-    if [ -n "$pylibczirw_plat" ]; then
-        pylibczirw_url="https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314/pylibczirw-6.0.1+py314.fork-cp314-${pylibczirw_abi}-${pylibczirw_plat}.whl"
+    if [ "$pylibczirw_abi" = "cp314t" ]; then
+        expected_sha="$(bfs_fork_sha PYLIBCZIRW_CP314T_SHA256 "$pylibczirw_plat")"
+    else
+        expected_sha="$(bfs_fork_sha PYLIBCZIRW_CP314_SHA256 "$pylibczirw_plat")"
+    fi
+    if [ -n "$pylibczirw_plat" ] && [ -z "$expected_sha" ]; then
+        # Reachable since the hashes moved into the generated lookup: an unknown
+        # key yields "" rather than a visibly missing literal. Without this the
+        # wheel downloads and aborts with a bare "Expected: " mismatch. Mirrors
+        # the aicspylibczi guard below.
+        echo -e "${RED}  ERROR: No SHA256 pinned for pylibCZIrw ${pylibczirw_abi} / ${pylibczirw_plat}.${NC}"
+        echo -e "${RED}    Add it to PYLIBCZIRW_CP314*_SHA256 in install/bfs2_installer.py,${NC}"
+        echo -e "${RED}    then re-run: python scripts/sync_deps.py${NC}"
+        echo -e "${RED}    Refusing to fall back to a source build (needs C++ toolchain + cmake).${NC}"
+        exit 1
+    elif [ -n "$pylibczirw_plat" ]; then
+        pylibczirw_url="${BFS_PYLIBCZIRW_CP314_RELEASE}/pylibczirw-${BFS_PYLIBCZIRW_CP314_VERSION}-cp314-${pylibczirw_abi}-${pylibczirw_plat}.whl"
         # Portable mktemp: GNU and BSD/macOS both accept an explicit path
         # template with trailing X's. `-t` is deprecated on GNU and treats
         # the arg as a prefix on BSD (dropping the .whl extension).
         tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/pylibczirw_${pylibczirw_abi}.XXXXXX.whl")
-        echo -e "${BLUE}  Pre-installing pylibCZIrw 6.0.1+py314.fork (${pylibczirw_abi} wheel from fork)...${NC}"
+        echo -e "${BLUE}  Pre-installing pylibCZIrw ${BFS_PYLIBCZIRW_CP314_VERSION} (${pylibczirw_abi} wheel from fork)...${NC}"
         if ! curl -sSfL "$pylibczirw_url" -o "$tmp_wheel"; then
             rm -f "$tmp_wheel"
             echo -e "${RED}  ERROR: pylibCZIrw ${pylibczirw_abi} wheel download failed (url: $pylibczirw_url)${NC}"
@@ -601,40 +633,35 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
     else
         aicspylibczi_abi="cp314"
     fi
-    aicspylibczi_expected_sha=""
     case "$(uname -s)-$(uname -m)" in
         Linux-x86_64)
             aicspylibczi_plat="manylinux_2_39_x86_64"
-            if [ "$aicspylibczi_abi" = "cp314t" ]; then
-                aicspylibczi_expected_sha="cd628606f60c43da947f4d6c3e128442690a55882d6a5df3b848b86d8e4257ef"
-            else
-                aicspylibczi_expected_sha="26dc47ff793c8dc3f11dcd399c74ffe0f50c30819eb5e46fe40671453e7a88cd"
-            fi
             ;;
         Darwin-arm64)
             aicspylibczi_plat="macosx_11_0_arm64"
-            if [ "$aicspylibczi_abi" = "cp314t" ]; then
-                aicspylibczi_expected_sha="47bb47520472015f13928ae9103c01d2a7bacb05be46732fcc1a1d48f7cadd4c"
-            else
-                aicspylibczi_expected_sha="d4f83e1672cce1857590de763a02ecdab3a7db9e0097fe1b9755171181aa7164"
-            fi
             ;;
         *)
             echo -e "${YELLOW}  Skipping aicspylibczi ${aicspylibczi_abi} pre-install: no wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
             aicspylibczi_plat=""
             ;;
     esac
+    if [ "$aicspylibczi_abi" = "cp314t" ]; then
+        aicspylibczi_expected_sha="$(bfs_fork_sha AICSPYLIBCZI_CP314T_SHA256 "$aicspylibczi_plat")"
+    else
+        aicspylibczi_expected_sha="$(bfs_fork_sha AICSPYLIBCZI_CP314_SHA256 "$aicspylibczi_plat")"
+    fi
     if [ -n "$aicspylibczi_plat" ] && [ -z "$aicspylibczi_expected_sha" ]; then
         echo -e "${RED}  ERROR: No SHA256 pinned for aicspylibczi ${aicspylibczi_abi} / ${aicspylibczi_plat}.${NC}"
         echo -e "${RED}    Build the ${aicspylibczi_abi} wheel, publish it under${NC}"
-        echo -e "${RED}    https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/${NC}"
-        echo -e "${RED}    and set aicspylibczi_expected_sha in install.sh.${NC}"
+        echo -e "${RED}    ${BFS_AICSPYLIBCZI_CP314_RELEASE}/${NC}"
+        echo -e "${RED}    and add its SHA256 to AICSPYLIBCZI_CP314*_SHA256 in install/bfs2_installer.py,${NC}"
+        echo -e "${RED}    then re-run: python scripts/sync_deps.py${NC}"
         echo -e "${RED}    Refusing to fall back to a source build (needs C++ toolchain + cmake).${NC}"
         exit 1
     elif [ -n "$aicspylibczi_plat" ]; then
-        aicspylibczi_url="https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/aicspylibczi-3.3.1+py314.fork-cp314-${aicspylibczi_abi}-${aicspylibczi_plat}.whl"
+        aicspylibczi_url="${BFS_AICSPYLIBCZI_CP314_RELEASE}/aicspylibczi-${BFS_AICSPYLIBCZI_CP314_VERSION}-cp314-${aicspylibczi_abi}-${aicspylibczi_plat}.whl"
         tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/aicspylibczi_${aicspylibczi_abi}.XXXXXX.whl")
-        echo -e "${BLUE}  Pre-installing aicspylibczi 3.3.1+py314.fork (${aicspylibczi_abi} wheel from fork)...${NC}"
+        echo -e "${BLUE}  Pre-installing aicspylibczi ${BFS_AICSPYLIBCZI_CP314_VERSION} (${aicspylibczi_abi} wheel from fork)...${NC}"
         if ! curl -sSfL "$aicspylibczi_url" -o "$tmp_wheel"; then
             rm -f "$tmp_wheel"
             echo -e "${RED}  ERROR: aicspylibczi ${aicspylibczi_abi} wheel download failed (url: $aicspylibczi_url)${NC}"
@@ -713,12 +740,12 @@ install_verified_wheel() {
 # Linux wheel is published — do NOT download. Non-fatal regardless.
 if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
     opencv_plat="manylinux_2_39_x86_64"
-    opencv_sha=""  # OPENCV_CP314T_SHA256["manylinux_2_39_x86_64"] is empty in bfs2_installer.py
+    opencv_sha="$(bfs_fork_sha OPENCV_CP314T_SHA256 "$opencv_plat")"
     if [ -z "$opencv_sha" ]; then
         echo -e "${YELLOW}  Skipping opencv-python-headless cp314t pre-install: no Linux wheel pinned for ${opencv_plat}. uv may attempt a source build.${NC}"
     else
-        opencv_url="https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314/opencv_python_headless-4.13.0.92-cp314-cp314t-${opencv_plat}.whl"
-        echo -e "${BLUE}  Pre-installing opencv-python-headless 4.13.0.92 (cp314t wheel from fork)...${NC}"
+        opencv_url="${BFS_OPENCV_CP314_RELEASE}/opencv_python_headless-${BFS_OPENCV_CP314T_VERSION}-cp314-cp314t-${opencv_plat}.whl"
+        echo -e "${BLUE}  Pre-installing opencv-python-headless ${BFS_OPENCV_CP314T_VERSION} (cp314t wheel from fork)...${NC}"
         if ! install_verified_wheel "opencv_cp314t" "$opencv_url" "$opencv_sha"; then
             echo -e "${YELLOW}  WARNING: opencv-python-headless cp314t pre-install failed (non-fatal).${NC}"
         fi
@@ -729,16 +756,23 @@ fi
 # cp314t). Each carries its own auditwheel platform tag. Empty SHA => skip;
 # each package is non-fatal independently. Mirrors FREETHREADED_WHEELS.
 if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+    # Host stays here (not in the generated pins) because this URL is rewritten
+    # between derekthirstrup/BFS and AllenCell/biofile-segmentation on mirror sync.
     freethreaded_release="https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1"
-    # name|version|linux_tag|sha256  (one entry per package; tag matches the asset filename verbatim)
-    freethreaded_set=(
-        "zstandard|0.25.0|manylinux_2_34_x86_64.manylinux_2_39_x86_64|cca8d68ab1cfe1edd5fb7511e12f8a4ab9856a17cbadc8a163b4f0c2f3572c4c"
-        "duckdb|1.5.3|manylinux_2_39_x86_64|3a06b60231140f5f41ad0390d1195b95059d701b8b04c175db24e0b906eee6e1"
-        "numcodecs|0.16.5|manylinux_2_34_x86_64.manylinux_2_39_x86_64|226b4d1b4647d1e6543aaf886f88907bd241ce4656666aa91117f193a3a0b6b9"
-        "centrosome|1.3.3|manylinux_2_34_x86_64.manylinux_2_39_x86_64|17bc28a8d4d97c889167ba2cd5c31d79e9846259c8c4b8e2972b117488891bbc"
-    )
+    # Collect the records first, then iterate: reading inside the install loop
+    # would let curl/uv consume the remaining entries from stdin. No mapfile —
+    # macOS still ships bash 3.2.
+    freethreaded_set=()
+    while IFS= read -r ft_entry; do
+        # Explicit `if`, not `[ -n ... ] && ...`: the script runs under `set -e`
+        # and a trailing false test as the loop body's last command is a trap.
+        if [ -n "$ft_entry" ]; then
+            freethreaded_set+=("$ft_entry")
+        fi
+    done <<< "$(bfs_freethreaded_wheels)"
     for ft_entry in "${freethreaded_set[@]}"; do
-        IFS='|' read -r ft_name ft_version ft_tag ft_sha <<< "$ft_entry"
+        IFS='|' read -r ft_name ft_version ft_tag <<< "$ft_entry"
+        ft_sha="$(bfs_fork_sha "FREETHREADED_${ft_name}" "$ft_tag")"
         if [ -z "$ft_sha" ]; then
             echo -e "${YELLOW}  No prebuilt ${ft_name} cp314t wheel pinned for '${ft_tag}'; uv will source-build it (needs a C/C++ compiler).${NC}"
             continue
@@ -792,17 +826,18 @@ if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" =
         # BFS-repo release. Bare linux_x86_64 platform tag. Declares Requires-Dist:
         # tensorrt-cu13-libs, so add the NVIDIA index.
         if [ "$trt_abi" = "cp314t" ]; then
-            tensorrt_release="https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v10.16.1.11"
-            tensorrt_sha="92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8"
+            # Host stays here (not generated): rewritten on mirror sync.
+            tensorrt_release="https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v${BFS_TENSORRT_CP314_VERSION}"
+            tensorrt_sha="$(bfs_fork_sha TENSORRT_CP314T_SHA256 linux_x86_64)"
         else
-            tensorrt_release="https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
-            tensorrt_sha="949b7d70bc3bcf606668d14299640c0a7ae133249994575b03c55f1ceefe4615"
+            tensorrt_release="${BFS_TENSORRT_CP314_RELEASE}"
+            tensorrt_sha="$(bfs_fork_sha TENSORRT_CP314_SHA256 linux_x86_64)"
         fi
         if [ -z "$tensorrt_sha" ]; then
             echo -e "${YELLOW}  NOTE: no prebuilt tensorrt wheel for ${trt_abi}/linux_x86_64. TensorRT acceleration unavailable; segmentation falls back to plain PyTorch.${NC}"
         else
-            tensorrt_url="${tensorrt_release}/tensorrt-10.16.1.11-cp314-${trt_abi}-linux_x86_64.whl"
-            echo -e "${BLUE}  Pre-installing tensorrt 10.16.1.11 (${trt_abi}/linux_x86_64)...${NC}"
+            tensorrt_url="${tensorrt_release}/tensorrt-${BFS_TENSORRT_CP314_VERSION}-cp314-${trt_abi}-linux_x86_64.whl"
+            echo -e "${BLUE}  Pre-installing tensorrt ${BFS_TENSORRT_CP314_VERSION} (${trt_abi}/linux_x86_64)...${NC}"
             if ! install_verified_wheel "tensorrt_${trt_abi}" "$tensorrt_url" "$tensorrt_sha" --extra-index-url "$NVIDIA_PYPI_INDEX"; then
                 echo -e "${YELLOW}  WARNING: tensorrt ${trt_abi} wheel install failed (non-fatal).${NC}"
             fi
@@ -810,17 +845,14 @@ if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" =
 
         # torch-tensorrt: BFS-repo release. COMPOUND linux platform tag verbatim.
         # Installed --no-deps (torch + tensorrt already present).
-        torch_tensorrt_linux_tag="manylinux_2_38_x86_64.manylinux_2_39_x86_64"
-        if [ "$trt_abi" = "cp314t" ]; then
-            torch_tensorrt_sha="77e4ee4004fb1e6c51363684aa253d9a77c3bf9473ce992acb244db7c4935f0f"
-        else
-            torch_tensorrt_sha="dfd24d0514e0d9cda4235bddc5c8f4656ecf8cd3e16343147c74910b9f345732"
-        fi
+        torch_tensorrt_linux_tag="${BFS_TORCH_TENSORRT_LINUX_PLATFORM_TAG}"
+        torch_tensorrt_sha="$(bfs_fork_sha "TORCH_TENSORRT_SHA256_${trt_abi}" "$torch_tensorrt_linux_tag")"
         if [ -z "$torch_tensorrt_sha" ]; then
             echo -e "${YELLOW}  NOTE: no torch-tensorrt wheel for ${trt_abi}/${torch_tensorrt_linux_tag}. Label-free TensorRT backend unavailable.${NC}"
         else
-            torch_tensorrt_url="https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v2.12.0/torch_tensorrt-2.12.0-cp314-${trt_abi}-${torch_tensorrt_linux_tag}.whl"
-            echo -e "${BLUE}  Pre-installing torch-tensorrt 2.12.0 (${trt_abi}/${torch_tensorrt_linux_tag})...${NC}"
+            # Host stays here (not generated): rewritten on mirror sync.
+            torch_tensorrt_url="https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v${BFS_TORCH_TENSORRT_VERSION}/torch_tensorrt-${BFS_TORCH_TENSORRT_VERSION}-cp314-${trt_abi}-${torch_tensorrt_linux_tag}.whl"
+            echo -e "${BLUE}  Pre-installing torch-tensorrt ${BFS_TORCH_TENSORRT_VERSION} (${trt_abi}/${torch_tensorrt_linux_tag})...${NC}"
             if ! install_verified_wheel "torch_tensorrt_${trt_abi}" "$torch_tensorrt_url" "$torch_tensorrt_sha" --no-deps --extra-index-url "$NVIDIA_PYPI_INDEX"; then
                 echo -e "${YELLOW}  WARNING: torch-tensorrt ${trt_abi} wheel install failed (non-fatal).${NC}"
             fi

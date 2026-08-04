@@ -42,8 +42,8 @@ jobs:
       - name: Check for changes
         id: changes
         run: |
-          git status --short --untracked-files=all install/environments install/requirements
-          if git status --porcelain --untracked-files=all -- install/environments/ install/requirements/ | grep -q .; then
+          git status --short --untracked-files=all install/environments install/requirements install/fork_wheel_pins.sh
+          if git status --porcelain --untracked-files=all -- install/environments/ install/requirements/ install/fork_wheel_pins.sh | grep -q .; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
@@ -54,7 +54,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add install/environments/ install/requirements/
+          git add install/environments/ install/requirements/ install/fork_wheel_pins.sh
           git commit -m "chore: sync dependency files from pyproject.toml"
           git push
 
@@ -104,10 +104,10 @@ jobs:
       - name: Commit sync (if any drift)
         id: commit
         run: |
-          if git status --porcelain --untracked-files=all -- install/environments/ install/requirements/ | grep -q .; then
+          if git status --porcelain --untracked-files=all -- install/environments/ install/requirements/ install/fork_wheel_pins.sh | grep -q .; then
             git config user.name "dependabot[bot]"
             git config user.email "49699333+dependabot[bot]@users.noreply.github.com"
-            git add install/environments/ install/requirements/
+            git add install/environments/ install/requirements/ install/fork_wheel_pins.sh
             git commit -m "chore: sync dependency files from pyproject.toml"
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else

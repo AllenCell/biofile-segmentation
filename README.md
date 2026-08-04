@@ -187,7 +187,7 @@ track_result = run_tracking(track_request)
 
 ### Minimum Requirements
 - **OS**: Windows 10+, Ubuntu 20.04+
-- **Python**: 3.13 - 3.14 (installer downloads automatically)
+- **Python**: 3.13, 3.14, or 3.14t (installer downloads automatically)
 - **RAM**: 32GB minimum 64-128GB+ for large datasets
 - **Storage**: 10GB+ for software and models
 
@@ -197,7 +197,7 @@ track_result = run_tracking(track_request)
 |---------|--------|-------|
 | 3.13 | Recommended | Best balance of features and stability; the only version CI tests against |
 | 3.14 | Supported | Latest Python features |
-| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.12.0 ships `cp314t` wheels, but `cupy-cuda13x` has no `cp314t` wheel yet ([cupy/cupy#8998](https://github.com/cupy/cupy/issues/8998)); the installer attempts a source build of cupy (requires CUDA Toolkit + C++ compiler, ~30–60 min first build). On Windows, 3.14 / 3.14t are collapsed to 3.13 because of a `bioio-czi` build failure. |
+| 3.14t | Experimental | Free-threading (GIL disabled). Torch 2.12.1 ships `cp314t` wheels. Where PyPI has no `cp314t` wheel, the installer pre-installs a prebuilt one instead of source-building: `pylibCZIrw` and `aicspylibczi` on all platforms, plus `opencv-python-headless`, `cupy-cuda13x`, `fastrlock`, `pywin32` and `PyQt6` on Windows (Linux gets cupy from PyPI). **Best supported on Windows** — no `cp314t` `opencv-python-headless` wheel is published for Linux yet, so a Linux 3.14t install source-builds it (needs cmake and a C++ toolchain). Some of these packages have not declared free-threading safety yet, so CPython re-enables the GIL when they are imported. |
 
 ### GPU Requirements (Recommended)
 - **GPU**: NVIDIA GPU with 6GB+ VRAM (compute capability >= 6.0)
@@ -206,7 +206,7 @@ track_result = run_tracking(track_request)
   - **R570+ is the minimum** — this is the lowest NVIDIA driver that supports the CUDA 13.0 runtime (`cu130` fallback build)
   - **R580+** required for the default CUDA 13.2 build (Blackwell optimizations in Cellpose 4)
   - CUDA 12.x is not supported in this release. Users on R555–R569 must update before installing — download the latest NVIDIA driver at <https://www.nvidia.com/Download/index.aspx>
-- **Driver detection**: the installer runs `nvidia-smi --query-gpu=driver_version` at install time and picks the correct PyTorch wheel index (`cu132` ≥ R580, `cu130` for R570–R579). Drivers below R570 are unsupported in this release — upgrade first. PyTorch is the same version (2.12.0) on both supported paths.
+- **Driver detection**: the installer runs `nvidia-smi --query-gpu=driver_version` at install time and picks the correct PyTorch wheel index (`cu132` ≥ R580, `cu130` for R570–R579). Drivers below R570 are unsupported in this release — upgrade first. PyTorch is the same version (2.12.1) on both supported paths.
 
 ### No Pre-installed Python Required
 The installer uses `uv` which automatically downloads and manages Python versions.

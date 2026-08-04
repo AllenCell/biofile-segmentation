@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import math
 import sys
 from pathlib import Path
 from typing import Any
@@ -239,22 +240,40 @@ class BFS2Console(_CSVParityBFS2CLI):
             print(f"error: {exc}", file=sys.stderr)
             return 1
 
+        def _metric(row: dict[str, Any], key: str) -> str:
+            """A channel skipped by skip_missing_channels carries no metric, so `:.3f` on the
+            missing/None value would raise AFTER the alignment already wrote its artifacts —
+            the user got a traceback instead of the report path.
+
+            bool is excluded because it is an int subclass (True would print "1.000"), and
+            non-finite floats because a failed fit yields nan/inf, which reads as a real value.
+            """
+            value = row.get(key)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+                return f"{value:.3f}"
+            return "n/a"
+
         for proj in result["projects"]:
             for row in proj["rows"]:
                 print(
                     f"  {proj['barcode']} {row['channel']}->{row['reference']}: "
-                    f"{row['n_beads']} beads, residual {row['pre_median_um']:.3f}"
-                    f"->{row['post_median_um']:.3f} um, NCC {row['ncc_pre']:.3f}->{row['ncc_post']:.3f}"
+                    f"{row['n_beads']} beads, residual {_metric(row, 'pre_median_um')}"
+                    f"->{_metric(row, 'post_median_um')} um, "
+                    f"NCC {_metric(row, 'ncc_pre')}->{_metric(row, 'ncc_post')}"
                 )
             if proj["qc_written"]:
                 print(f"  {proj['barcode']} QC -> {proj['qc_dir']}")
         for name, err in result["failed"]:
             print(f"  {name}: skipped ({err})", file=sys.stderr)
-        print(
-            f"\nWrote {result['report_path']}. Per barcode: configs/channel_alignment.json "
-            f"(applied by the pipeline), configs/channel_alignment.csv (readable record), "
-            f"configs/bead_qc/ (QC)."
-        )
+        report_path = result.get("report_path")
+        if report_path:
+            print(
+                f"\nWrote {report_path}. Per barcode: configs/channel_alignment.json "
+                f"(applied by the pipeline), configs/channel_alignment.csv (readable record), "
+                f"configs/bead_qc/ (QC)."
+            )
+        else:
+            print("\nNo alignment report written (no barcode produced rows).")
         # Non-zero on ANY failed barcode: a cron/CI job gating on the exit code has no other way to
         # see that 1 of 50 was skipped, and the wrappers' `if errorlevel 1` message says exactly that.
         return 1 if result["failed"] else 0

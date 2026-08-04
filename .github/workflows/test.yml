@@ -9,8 +9,17 @@ on:
     paths:
       - 'bfs2/**'
       - 'tests/**'
-      - 'install/requirements/**'
-      - 'install/environments/**'
+      # The whole tree, deliberately not a file list. bfs2_installer.py is the source of
+      # truth for the fork-wheel pins that scripts/sync_deps.py renders into
+      # fork_wheel_pins.sh, and install.{sh,ps1,bat} all consume them — so a change to any
+      # one of them can otherwise merge with a stale generated fragment, exactly the drift
+      # the generator exists to prevent. Enumerating the files made every installer file
+      # not on the list a silent gap: install.ps1, then install.sh and install.bat, were
+      # each missed in turn. A glob cannot develop that gap.
+      - 'install/**'
+      # The generator itself: editing it changes the rendered output, so the sync check
+      # has to run even when no pin constant moved.
+      - 'scripts/sync_deps.py'
       - 'pyproject.toml'
       - 'setup.py'
       - '.github/workflows/test.yml'
@@ -19,8 +28,17 @@ on:
     paths:
       - 'bfs2/**'
       - 'tests/**'
-      - 'install/requirements/**'
-      - 'install/environments/**'
+      # The whole tree, deliberately not a file list. bfs2_installer.py is the source of
+      # truth for the fork-wheel pins that scripts/sync_deps.py renders into
+      # fork_wheel_pins.sh, and install.{sh,ps1,bat} all consume them — so a change to any
+      # one of them can otherwise merge with a stale generated fragment, exactly the drift
+      # the generator exists to prevent. Enumerating the files made every installer file
+      # not on the list a silent gap: install.ps1, then install.sh and install.bat, were
+      # each missed in turn. A glob cannot develop that gap.
+      - 'install/**'
+      # The generator itself: editing it changes the rendered output, so the sync check
+      # has to run even when no pin constant moved.
+      - 'scripts/sync_deps.py'
       - 'pyproject.toml'
       - 'setup.py'
       - '.github/workflows/test.yml'

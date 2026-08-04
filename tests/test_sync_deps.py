@@ -412,6 +412,10 @@ docs = ["mkdocs>=1.6"]
         monkeypatch.setattr(sync_deps, "PYPROJECT", pyproject)
         monkeypatch.setattr(sync_deps, "ENV_DIR", env_dir)
         monkeypatch.setattr(sync_deps, "REQ_DIR", req_dir)
+        # Redirect the generated fork-pin fragment under tmp_path too; main()
+        # reports paths relative to REPO. INSTALLER_PY stays real — it is only
+        # read, and it is the source of truth the fragment is rendered from.
+        monkeypatch.setattr(sync_deps, "FORK_PINS_SH", tmp_path / "install" / "fork_wheel_pins.sh")
         # --skip-locks avoids spinning up uv pip compile in the unit test;
         # see TestLockfileGeneration below for direct coverage of that path.
         monkeypatch.setattr(sys, "argv", ["sync_deps.py", "--check", "--skip-locks"])
@@ -420,9 +424,11 @@ docs = ["mkdocs>=1.6"]
             sync_deps.main()
         assert exc_info.value.code == 1
 
-        # Verify no files were written
+        # Verify no files were written — including the redirected fork-pin
+        # fragment, which is the whole point of the FORK_PINS_SH monkeypatch.
         assert not list(env_dir.glob("*.yml"))
         assert not list(req_dir.glob("*.txt"))
+        assert not sync_deps.FORK_PINS_SH.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -510,3 +516,193 @@ class TestLockfileGeneration:
             assert filename.startswith(expected + "-"), (
                 f"Lock filename {filename!r} does not match python version {py_version!r}"
             )
+
+
+# ---------------------------------------------------------------------------
+# Fork-wheel pins shared with install.sh
+#
+# install/bfs2_installer.py is the source of truth for fork/prebuilt wheel
+# versions + SHA256s; install.sh used to hand-copy them with nothing enforcing
+# agreement, so a rebuilt wheel updated in one file and missed in the other only
+# surfaced as a hash-mismatch abort on a user's machine.
+# ---------------------------------------------------------------------------
+
+
+class TestForkWheelPins:
+    @pytest.mark.unit
+    def test_reads_pins_without_importing(self):
+        """bfs2_installer imports tkinter at module scope, so ast is the only option."""
+        constants = sync_deps.parse_installer_constants()
+
+        assert constants["PYLIBCZIRW_CP314_VERSION"].endswith("+py314.fork")
+        assert set(constants["PYLIBCZIRW_CP314_SHA256"]) >= {"win_amd64", "manylinux_2_39_x86_64"}
+
+    @pytest.mark.unit
+    def test_resolves_fstring_and_concatenation(self):
+        """WHEEL_RELEASE_REPO is built as "AllenCell" + repo and interpolated."""
+        constants = sync_deps.parse_installer_constants()
+
+        assert constants["WHEEL_RELEASE_REPO"] == "AllenCell/biofile-segmentation"
+        assert constants["TORCH_TENSORRT_WHEEL_RELEASE"].endswith(
+            f"torch-tensorrt-wheels-v{constants['TORCH_TENSORRT_VERSION']}"
+        )
+
+    @pytest.mark.unit
+    def test_fork_wheel_pins_file_is_in_sync_with_installer_constants(self):
+        """The committed fragment must match what the generator produces now.
+
+        Compared as bytes: read_text normalizes newlines, so a CRLF-committed
+        fragment would pass while `would_change` (raw bytes vs LF-normalized
+        content) reports it out of sync. Generated files must stay LF.
+        """
+        assert sync_deps.FORK_PINS_SH.read_bytes() == sync_deps.generate_fork_wheel_pins().encode("utf-8")
+
+    @pytest.mark.unit
+    def test_emits_every_installer_sha(self):
+        """Every pinned hash reaches the shell installer — none silently dropped.
+
+        FORK_SHA_CONSTANTS covers only the flat maps. TORCH_TENSORRT_SHA256 and
+        FREETHREADED_WHEELS[*]['sha256'] are nested and are emitted by separate loops, so
+        without walking them here a broken loop would leave both this test and the
+        byte-for-byte sync test green while the installer lost the hashes.
+        """
+        constants = sync_deps.parse_installer_constants()
+        rendered = sync_deps.generate_fork_wheel_pins()
+
+        for name in sync_deps.FORK_SHA_CONSTANTS:
+            for sha in constants[name].values():
+                if sha:
+                    assert sha in rendered, f"{name} hash missing from generated pins"
+
+        for abi_tag, platform_hashes in constants["TORCH_TENSORRT_SHA256"].items():
+            for platform_tag, sha in platform_hashes.items():
+                if sha:
+                    assert sha in rendered, f"TORCH_TENSORRT_SHA256[{abi_tag}][{platform_tag}] missing"
+
+        for pkg, spec in constants["FREETHREADED_WHEELS"].items():
+            for platform_tag, sha in spec["sha256"].items():
+                if sha:
+                    assert sha in rendered, f"FREETHREADED_WHEELS['{pkg}']['sha256'][{platform_tag}] missing"
+
+    @pytest.mark.unit
+    def test_omits_rewritten_bfs_repo_host(self):
+        """BFS-repo release URLs must NOT be generated.
+
+        .github/scripts/rewrite_urls_for_*.py rewrite the `github.com/`-prefixed
+        forms on every mirror sync; a generated copy would be rewritten back and
+        permanently fail `sync_deps.py --check`. Those exact prefixed forms are
+        the rewriter's triggers, so they are what must be absent.
+        """
+        rendered = sync_deps.generate_fork_wheel_pins()
+
+        # Both literals are split so the sync rewriters do not edit this file and
+        # turn one assertion into a duplicate of the other on the mirror.
+        assert "github.com/" + "AllenCell/biofile-segmentation" not in rendered
+        assert "github.com/" + "derekthirstrup/BFS/" not in rendered
+
+    @pytest.mark.unit
+    def test_detects_drift_in_a_pin(self, tmp_path, monkeypatch):
+        """Changing a hash in the installer changes the generated fragment."""
+        original = sync_deps.INSTALLER_PY.read_text(encoding="utf-8")
+        real_sha = sync_deps.parse_installer_constants()["PYLIBCZIRW_CP314_SHA256"]["win_amd64"]
+        drifted_sha = "0" * 64
+
+        patched = tmp_path / "bfs2_installer.py"
+        patched.write_text(original.replace(real_sha, drifted_sha), encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "INSTALLER_PY", patched)
+
+        rendered = sync_deps.generate_fork_wheel_pins()
+        assert drifted_sha in rendered
+        assert real_sha not in rendered
+
+    @pytest.mark.unit
+    def test_fails_loudly_when_a_constant_disappears(self, tmp_path, monkeypatch):
+        """A renamed/removed pin constant must not silently drop from the fragment."""
+        original = sync_deps.INSTALLER_PY.read_text(encoding="utf-8")
+        patched = tmp_path / "bfs2_installer.py"
+        patched.write_text(
+            original.replace("PYLIBCZIRW_CP314_VERSION =", "PYLIBCZIRW_RENAMED_VERSION ="),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sync_deps, "INSTALLER_PY", patched)
+
+        with pytest.raises(SystemExit, match="PYLIBCZIRW_CP314_VERSION"):
+            sync_deps.generate_fork_wheel_pins()
+
+    @pytest.mark.unit
+    def test_fails_loudly_when_a_nested_table_disappears(self, tmp_path, monkeypatch):
+        """The nested tables are indexed directly, so they need the same guard."""
+        original = sync_deps.INSTALLER_PY.read_text(encoding="utf-8")
+        patched = tmp_path / "bfs2_installer.py"
+        patched.write_text(
+            original.replace("FREETHREADED_WHEELS:", "FREETHREADED_RENAMED:"),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sync_deps, "INSTALLER_PY", patched)
+
+        with pytest.raises(SystemExit, match="FREETHREADED_WHEELS"):
+            sync_deps.generate_fork_wheel_pins()
+
+    @pytest.mark.unit
+    def test_rejects_empty_linux_tag(self, tmp_path, monkeypatch):
+        """version/linux_tag are emitted into a "|"-separated record install.sh splits.
+
+        An empty value would yield an empty shell field (wrong wheel URL, no
+        error), so presence of the key is not enough — the value must be checked.
+        """
+        original = sync_deps.INSTALLER_PY.read_text(encoding="utf-8")
+        patched = tmp_path / "bfs2_installer.py"
+        patched.write_text(
+            original.replace(
+                '"linux_tag": "manylinux_2_39_x86_64",',
+                '"linux_tag": "",',
+                1,
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sync_deps, "INSTALLER_PY", patched)
+
+        with pytest.raises(SystemExit, match="linux_tag"):
+            sync_deps.generate_fork_wheel_pins()
+
+    @pytest.mark.unit
+    def test_rejects_version_containing_the_field_separator(self, tmp_path, monkeypatch):
+        """An embedded "|" would shift every field in the generated record."""
+        original = sync_deps.INSTALLER_PY.read_text(encoding="utf-8")
+        patched = tmp_path / "bfs2_installer.py"
+        patched.write_text(
+            original.replace('"version": "0.25.0",', '"version": "0.25|0",', 1),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(sync_deps, "INSTALLER_PY", patched)
+
+        with pytest.raises(SystemExit, match="version"):
+            sync_deps.generate_fork_wheel_pins()
+
+
+# ---------------------------------------------------------------------------
+# _eval_installer_node — fail-loud contract
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_eval_installer_node_rejects_a_dict_star_star_merge():
+    """ast.Dict stores key=None for `**other`. Skipping it silently would render an
+    incomplete bfs_fork_sha table that still passes --check, so the missing pin would only
+    surface as a hash mismatch on a user's machine."""
+    import ast
+
+    node = ast.parse("{'a': '1', **OTHER}", mode="eval").body
+
+    with pytest.raises(ValueError, match="merge in installer constant dict"):
+        sync_deps._eval_installer_node(node, {"OTHER": {"b": "2"}})
+
+
+@pytest.mark.unit
+def test_eval_installer_node_still_evaluates_a_plain_dict():
+    """The guard must not reject ordinary pin tables."""
+    import ast
+
+    node = ast.parse("{'a': '1', 'b': VER}", mode="eval").body
+
+    assert sync_deps._eval_installer_node(node, {"VER": "2"}) == {"a": "1", "b": "2"}

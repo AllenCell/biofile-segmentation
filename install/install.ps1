@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     BFS2 Installation Script for Windows
 .DESCRIPTION
@@ -7,17 +7,16 @@
     Optionally creates a separate CP3 environment for Cellpose 3 denoising.
 
     Python versions available:
-    - 3.12  = Python 3.12.8 (stable, widely tested)
-    - 3.13  = Python 3.13.1 (current stable, recommended)
-    - 3.14  = Python 3.14.2 (latest stable)
-    - 3.14t = Python 3.14.2 free-threading (no GIL, experimental)
+    - 3.13  = Python 3.13 (current stable, recommended)
+    - 3.14  = Python 3.14 (latest stable)
+    - 3.14t = Python 3.14 free-threading (no GIL, experimental)
 .PARAMETER NoGpu
     Skip GPU/CUDA dependencies
 .PARAMETER Dev
     Include development dependencies
 .PARAMETER PythonVersion
     Specify Python version (skips interactive selection)
-    Valid values: 3.12, 3.13, 3.14, 3.14t (free-threading)
+    Valid values: 3.13, 3.14, 3.14t (free-threading)
 .PARAMETER NoPrompt
     Skip all interactive prompts (use defaults)
 .PARAMETER NoCp3
@@ -64,38 +63,33 @@ function Show-PythonDialog {
     Write-Host "  |           Select Python Version for BFS2                     |" -ForegroundColor Cyan
     Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
     Write-Host "  |                                                              |" -ForegroundColor Cyan
-    Write-Host "  |  1) Python 3.12.8  - Stable, widely tested                   |" -ForegroundColor Cyan
-    Write-Host "  |  2) Python 3.13.1  - Current stable, recommended             |" -ForegroundColor Cyan
-    Write-Host "  |  3) Python 3.14.2  - Latest stable                           |" -ForegroundColor Cyan
-    Write-Host "  |  4) Python 3.14.2  - Free-threading (Linux only for now)     |" -ForegroundColor Cyan
+    Write-Host "  |  1) Python 3.13    - Current stable, recommended             |" -ForegroundColor Cyan
+    Write-Host "  |  2) Python 3.14    - Latest stable                           |" -ForegroundColor Cyan
+    Write-Host "  |  3) Python 3.14t   - Free-threading (no GIL), experimental   |" -ForegroundColor Cyan
     Write-Host "  |                                                              |" -ForegroundColor Cyan
     Write-Host "  +--------------------------------------------------------------+" -ForegroundColor Cyan
     Write-Host ""
 
     while ($true) {
-        $choice = Read-Host "  Enter your choice [1-4], default is 2"
-        if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "2" }
+        $choice = Read-Host "  Enter your choice [1-3], default is 1"
+        if ([string]::IsNullOrWhiteSpace($choice)) { $choice = "1" }
 
         switch ($choice) {
             "1" {
-                Write-Host "  Selected: Python 3.12.8" -ForegroundColor Green
-                return "3.12"
-            }
-            "2" {
-                Write-Host "  Selected: Python 3.13.1 - recommended" -ForegroundColor Green
+                Write-Host "  Selected: Python 3.13 - recommended" -ForegroundColor Green
                 return "3.13"
             }
-            "3" {
-                Write-Host "  Selected: Python 3.14.2" -ForegroundColor Green
+            "2" {
+                Write-Host "  Selected: Python 3.14" -ForegroundColor Green
                 return "3.14"
             }
-            "4" {
-                Write-Host "  Selected: Python 3.14.2t - free-threading (no GIL)" -ForegroundColor Green
+            "3" {
+                Write-Host "  Selected: Python 3.14t - free-threading (no GIL)" -ForegroundColor Green
                 Write-Host "  Note: Free-threading is experimental and some packages may not be compatible." -ForegroundColor Yellow
                 return "3.14t"
             }
             default {
-                Write-Host "  Invalid choice. Please enter 1, 2, 3, or 4." -ForegroundColor Red
+                Write-Host "  Invalid choice. Please enter 1, 2, or 3." -ForegroundColor Red
             }
         }
     }
@@ -246,14 +240,27 @@ if (-not $uvPath) {
 # -----------------------------------------------------------------------------
 Write-Host "[2/8] Python version selection..." -ForegroundColor Yellow
 
+# Whether the version was actually chosen (flag or dialog) rather than defaulted. Only an
+# explicit choice is enforced exactly during system-Python discovery; the default keeps the
+# broad ">= 3.13" fallback so an unattended install can still find *a* usable interpreter.
+$script:PythonVersionExplicit = $true
+
 if ([string]::IsNullOrWhiteSpace($PythonVersion)) {
     if ($NoPrompt) {
         $PythonVersion = "3.13"
+        $script:PythonVersionExplicit = $false
         Write-Host "  Using default: Python $PythonVersion" -ForegroundColor Cyan
     } else {
         $PythonVersion = Show-PythonDialog
     }
 } else {
+    # Mirrors ALL_PYTHON_VERSIONS in bfs2_installer.py. 3.12 is not accepted:
+    # pyproject's requires-python is >=3.13, so the bfs2 wheel refuses to install.
+    if ($PythonVersion -notin @("3.13", "3.14", "3.14t")) {
+        Write-Host "  Unsupported Python version: $PythonVersion" -ForegroundColor Red
+        Write-Host "  Valid values: 3.13, 3.14, 3.14t" -ForegroundColor Red
+        exit 1
+    }
     Write-Host "  Using specified version: Python $PythonVersion" -ForegroundColor Cyan
 }
 
@@ -315,26 +322,63 @@ Set-Location $RepoRoot
 # to avoid AppData, which may be blocked by group policy (OS error 1260)
 $env:UV_PYTHON_INSTALL_DIR = Join-Path $RepoRoot ".uv-python"
 $env:UV_CACHE_DIR = Join-Path $RepoRoot ".uv-cache"
+
+# A machine-level python-preference of "only-system" makes uv refuse the managed
+# interpreter it just downloaded ("No interpreter found for Python 3.14 ... the
+# Python preference is set to 'only system'"), which breaks 3.14/3.14t outright.
+# "managed" is uv's own default: prefer managed, still allow system interpreters.
+# UV_MANAGED_PYTHON / UV_NO_MANAGED_PYTHON are the newer spelling of the same
+# setting and uv rejects EITHER of them alongside a preference, on presence
+# rather than value — so they must be removed, not overridden.
+Remove-Item Env:UV_MANAGED_PYTHON -ErrorAction SilentlyContinue
+Remove-Item Env:UV_NO_MANAGED_PYTHON -ErrorAction SilentlyContinue
+$env:UV_PYTHON_PREFERENCE = "managed"
 Write-Host "  uv Python dir: $env:UV_PYTHON_INSTALL_DIR" -ForegroundColor Gray
 Write-Host "  uv cache dir:  $env:UV_CACHE_DIR" -ForegroundColor Gray
+Write-Host "  uv python pref: $env:UV_PYTHON_PREFERENCE" -ForegroundColor Gray
 
 Write-Host "[5/8] Working directory: $RepoRoot" -ForegroundColor Yellow
 
 # -----------------------------------------------------------------------------
 # Helper function: Find system Python
 # -----------------------------------------------------------------------------
+function Test-PythonFreeThreaded {
+    param([string]$PythonExe)
+
+    # Py_GIL_DISABLED is the only reliable signal: a free-threaded build reports the same
+    # "Python 3.14.x" from --version as the GIL build, so version strings cannot tell them apart.
+    try {
+        $out = & $PythonExe -c "import sysconfig; print(sysconfig.get_config_var('Py_GIL_DISABLED') or 0)" 2>&1
+        return ("$out".Trim() -eq "1")
+    } catch {
+        return $false
+    }
+}
+
 function Find-SystemPython {
     param(
-        [string]$MinVersion = "3.12",
-        [string]$PreferVersion = ""  # Prefer exact match if specified
+        [string]$MinVersion = "3.13",
+        [string]$PreferVersion = "",  # Prefer exact match if specified; may carry a 't' suffix
+        # Set when the user actually asked for this version (-PythonVersion or the dialog).
+        # Without it the loop below accepts ANY interpreter >= MinVersion, so an explicit
+        # 3.14t request could silently produce a GIL-enabled 3.14 — or even a 3.13 — env.
+        [switch]$RequireExact
     )
+
+    $wantFreeThreaded = ($PreferVersion -match 't$')
+    $prefBase = $PreferVersion -replace 't$', ''
 
     # Build candidate list - order matters (preferred version first)
     $pythonCandidates = @()
 
     # If a preferred version is specified, check that first
     if ($PreferVersion) {
-        $prefVer = $PreferVersion -replace 't$', '' -replace '\.', ''
+        $prefVer = $prefBase -replace '\.', ''
+        if ($wantFreeThreaded) {
+            # python.org installs the free-threaded build alongside, in a "t"-suffixed dir.
+            $pythonCandidates += "$env:LOCALAPPDATA\Programs\Python\Python${prefVer}t\python.exe"
+            $pythonCandidates += "C:\Python${prefVer}t\python.exe"
+        }
         $pythonCandidates += "$env:LOCALAPPDATA\Programs\Python\Python$prefVer\python.exe"
         $pythonCandidates += "C:\Python$prefVer\python.exe"
     }
@@ -343,11 +387,9 @@ function Find-SystemPython {
     $pythonCandidates += @(
         # Standard Python installations - prefer 3.13 over 3.14 for compatibility
         "$env:LOCALAPPDATA\Programs\Python\Python313\python.exe",
-        "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe",
         "$env:LOCALAPPDATA\Programs\Python\Python314\python.exe",
         # System-wide installations
         "C:\Python313\python.exe",
-        "C:\Python312\python.exe",
         "C:\Python314\python.exe",
         # Anaconda/Miniconda
         "$env:USERPROFILE\anaconda3\python.exe",
@@ -380,6 +422,21 @@ function Find-SystemPython {
                     continue
                 }
 
+                # An explicit selection is a contract, not a preference: silently handing back a
+                # different minor (or the GIL build of the right minor) produces an env that does
+                # not match what the user asked for, and the mismatch only shows up much later.
+                if ($RequireExact -and $prefBase) {
+                    $wantMinor = [int]($prefBase -replace '^3\.', '')
+                    if ($pyVer -ne $wantMinor) {
+                        Write-Host "  Skipping Python 3.$pyVer (explicit request was $PreferVersion)" -ForegroundColor Yellow
+                        continue
+                    }
+                    if ($wantFreeThreaded -and -not (Test-PythonFreeThreaded $py)) {
+                        Write-Host "  Skipping $py (not a free-threaded build; $PreferVersion was requested)" -ForegroundColor Yellow
+                        continue
+                    }
+                }
+
                 if ($pyVer -ge $minVer) {
                     return $py
                 }
@@ -400,7 +457,6 @@ function Install-PythonEmbeddable {
 
     # Map version to download URL
     $versionMap = @{
-        "3.12" = "3.12.8"
         "3.13" = "3.13.1"
         "3.14" = "3.14.2"
     }
@@ -489,7 +545,6 @@ function Install-PythonFromWeb {
 
     # Map version to download URL (using latest stable releases)
     $versionMap = @{
-        "3.12" = "3.12.8"
         "3.13" = "3.13.1"
         "3.14" = "3.14.2"
     }
@@ -554,7 +609,7 @@ function Install-PythonFromWeb {
         }
 
         # Try to find it via search
-        $foundPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $baseVersion
+        $foundPy = Find-SystemPython -MinVersion "3.13" -PreferVersion $Version -RequireExact:$script:PythonVersionExplicit
         if ($foundPy) {
             Write-Host "  Python found at: $foundPy" -ForegroundColor Green
             return $foundPy
@@ -616,7 +671,7 @@ function Install-PythonWithWinget {
             }
 
             Start-Sleep -Seconds 2
-            $systemPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $baseVersion
+            $systemPy = Find-SystemPython -MinVersion "3.13" -PreferVersion $Version -RequireExact:$script:PythonVersionExplicit
             if ($systemPy) {
                 Write-Host "  Python installed: $systemPy" -ForegroundColor Green
                 return $true
@@ -684,7 +739,7 @@ function New-VenvWithFallback {
 
     # Try 3: Find existing system Python (prefer requested version, skip 3.14 unless requested)
     Write-Host "  Looking for existing Python installation..." -ForegroundColor Cyan
-    $systemPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $RequestedPython
+    $systemPy = Find-SystemPython -MinVersion "3.13" -PreferVersion $RequestedPython -RequireExact:$script:PythonVersionExplicit
 
     if ($systemPy) {
         $pyVersion = & $systemPy --version 2>&1
@@ -713,7 +768,7 @@ function New-VenvWithFallback {
     if ($installed) {
         # Find the newly installed Python
         Start-Sleep -Seconds 2
-        $newPy = Find-SystemPython -MinVersion "3.12" -PreferVersion $installVersion
+        $newPy = Find-SystemPython -MinVersion "3.13" -PreferVersion $installVersion -RequireExact:$script:PythonVersionExplicit
 
         if ($newPy) {
             Write-Host "  Using newly installed Python: $newPy" -ForegroundColor Green
@@ -756,7 +811,7 @@ $script:UsedPython = New-VenvWithFallback @venvParams
 if (-not $script:UsedPython) {
     Write-Host ""
     Write-Host "  ERROR: Failed to create virtual environment" -ForegroundColor Red
-    Write-Host "  No compatible Python found. Please install Python 3.12+" -ForegroundColor Yellow
+    Write-Host "  No compatible Python found. Please install Python 3.13+" -ForegroundColor Yellow
     Write-Host ""
     exit 1
 }
@@ -1488,11 +1543,33 @@ if ($InstallCp3) {
         Remove-Item -Recurse -Force ".venv-cp3"
     }
 
-    # Create CP3 venv using the same Python as the main environment
-    Write-Host "  Creating .venv-cp3 with same Python as main env ($script:UsedPython)..." -ForegroundColor Cyan
+    # Create CP3 venv using the same Python as the main environment, minus free-threading:
+    # Cellpose 3 gains nothing from it, and cp314t wheel coverage is far thinner, so a 3.14t
+    # main env would otherwise drag the denoising env onto the same scarce ABI. install.sh
+    # does the same (`CP3_PYTHON="${USED_PYTHON%t}"`). Two shapes reach here: a uv-managed
+    # version string, which carries the suffix, and a resolved interpreter PATH, which ends
+    # in python.exe and so has no "t" to strip -- that one has to be probed and turned back
+    # into a version string, or a free-threaded path would sail through untouched.
+    $cp3Requested = $script:UsedPython
+    if ($cp3Requested -match '^\d+\.\d+t$') {
+        $cp3Requested = $cp3Requested -replace 't$', ''
+    } elseif ((Test-Path $cp3Requested -ErrorAction SilentlyContinue) -and (Test-PythonFreeThreaded $cp3Requested)) {
+        $cp3Ver = & $cp3Requested -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>$null
+        if ($LASTEXITCODE -eq 0 -and $cp3Ver) {
+            $cp3Requested = "$cp3Ver".Trim()
+        } else {
+            # This branch has already CONFIRMED the interpreter is free-threaded, so
+            # forwarding it would build exactly the cp314t CP3 env this block exists to
+            # prevent. Fall back to the default GIL version and let New-VenvWithFallback
+            # resolve it rather than passing a known-bad interpreter through.
+            Write-Host "  WARNING: could not read the version of $cp3Requested; requesting Python 3.13 for .venv-cp3 instead." -ForegroundColor Yellow
+            $cp3Requested = "3.13"
+        }
+    }
+    Write-Host "  Creating .venv-cp3 with Python $cp3Requested (main env: $script:UsedPython)..." -ForegroundColor Cyan
     $cp3Params = @{
         VenvPath = ".venv-cp3"
-        RequestedPython = $script:UsedPython
+        RequestedPython = $cp3Requested
         SystemPython = $false
     }
     $cp3Python = New-VenvWithFallback @cp3Params

@@ -40,6 +40,7 @@ in sync with pyproject pin ranges.
 
 from __future__ import annotations
 
+import ast
 import re
 import subprocess
 import sys
@@ -52,6 +53,8 @@ PYPROJECT = REPO / "pyproject.toml"
 ENV_DIR = REPO / "install" / "environments"
 REQ_DIR = REPO / "install" / "requirements"
 LOCKED_DIR = REQ_DIR / "locked"
+INSTALLER_PY = REPO / "install" / "bfs2_installer.py"
+FORK_PINS_SH = REPO / "install" / "fork_wheel_pins.sh"
 
 # Extras included in the resolved production lockfiles. Excludes dev/docs/gui/
 # beaker/installer (build-time only). Also excludes `tensorrt`: NVIDIA ships
@@ -73,6 +76,15 @@ LOCK_EXTRAS = [
 # (output filename, python version, uv --python-platform tag).
 # manylinux_2_34 is the floor for current cupy/pyqt6 wheels; win_amd64 is the
 # only Windows tag we ship for.
+#
+# No py314t target, and there cannot be one: `uv pip compile --python-version`
+# only accepts a numeric version and rejects "3.14t" outright ("found `t`, which
+# is not part of a valid version"). That is not just a CLI limitation — a lock
+# resolves against environment markers, and `python_version` is "3.14" for both
+# the GIL and free-threaded builds, so a py314t lock would be byte-identical to
+# py314. What actually differs for 3.14t is wheel ABI tags (cp314 vs cp314t),
+# which a requirements lockfile does not encode; the packages missing a cp314t
+# wheel are handled by the fork-wheel pre-installs in bfs2_installer.py instead.
 LOCK_TARGETS = [
     ("py313-linux.txt", "3.13", "x86_64-manylinux_2_34"),
     ("py313-windows.txt", "3.13", "x86_64-pc-windows-msvc"),
@@ -732,6 +744,222 @@ def write_if_changed(path: Path, content: str) -> bool:
     return True
 
 
+# ---------------------------------------------------------------------------
+# Fork-wheel pins shared with install.sh
+#
+# install/bfs2_installer.py is the source of truth for every fork/prebuilt wheel
+# version + SHA256. install.sh used to hand-copy them, with nothing enforcing
+# agreement — a rebuilt wheel updated in one file and not the other would only
+# surface as a hash-mismatch abort on a user's machine.
+#
+# Only versions, platform tags and hashes are emitted. GitHub *hosts* stay in
+# install.sh on purpose: URLs pointing at the BFS repo are rewritten between
+# derekthirstrup/BFS and AllenCell/biofile-segmentation by
+# .github/scripts/rewrite_urls_for_*.py on every mirror sync, so a generated
+# copy would be flipped back on each reverse sync and permanently fail --check.
+# Fork-repo hosts (pylibczirw, aicspylibczi, opencv-python, tensorrt) are not in
+# the rewriter's table, so those release URLs are safe to emit.
+# ---------------------------------------------------------------------------
+
+# Emitted as plain shell scalars.
+FORK_SCALAR_CONSTANTS = [
+    "PYLIBCZIRW_CP314_RELEASE",
+    "PYLIBCZIRW_CP314_VERSION",
+    "AICSPYLIBCZI_CP314_RELEASE",
+    "AICSPYLIBCZI_CP314_VERSION",
+    "OPENCV_CP314_RELEASE",
+    "OPENCV_CP314T_VERSION",
+    "TENSORRT_CP314_RELEASE",
+    "TENSORRT_CP314_VERSION",
+    "TORCH_TENSORRT_VERSION",
+    "TORCH_TENSORRT_LINUX_PLATFORM_TAG",
+]
+
+# Emitted into the bfs_fork_sha lookup as "<key> <platform_tag>" pairs.
+FORK_SHA_CONSTANTS = [
+    "PYLIBCZIRW_CP314_SHA256",
+    "PYLIBCZIRW_CP314T_SHA256",
+    "AICSPYLIBCZI_CP314_SHA256",
+    "AICSPYLIBCZI_CP314T_SHA256",
+    "OPENCV_CP314T_SHA256",
+    "TENSORRT_CP314_SHA256",
+    "TENSORRT_CP314T_SHA256",
+]
+
+
+def _eval_installer_node(node: ast.AST, namespace: dict[str, object]) -> object:
+    """Evaluate the small expression subset the installer's pin constants use.
+
+    Strings, name references, ``a + b`` concatenation, f-strings interpolating
+    already-defined constants, and dict literals of those. Anything else raises,
+    so a constant that grows a real expression fails loudly here instead of
+    silently emitting a wrong hash.
+    """
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id not in namespace:
+            raise ValueError(f"unresolved name in installer constant: {node.id}")
+        return namespace[node.id]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _eval_installer_node(node.left, namespace)
+        right = _eval_installer_node(node.right, namespace)
+        return f"{left}{right}"
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(_eval_installer_node(part, namespace)) for part in node.values)
+    if isinstance(node, ast.FormattedValue):
+        # `f"{X!r}"` / `f"{V:>8}"` would render differently at import time than
+        # here, and the mismatch would surface only as a wrong pin or URL — the
+        # opposite of this evaluator's fail-loud intent.
+        if node.conversion not in (-1, None) or node.format_spec is not None:
+            raise ValueError("unsupported f-string conversion/format_spec in installer constant")
+        return _eval_installer_node(node.value, namespace)
+    if isinstance(node, ast.Dict):
+        # ast.Dict stores key=None for a `**other` merge. Silently skipping those would emit an
+        # incomplete pin table that still passes `--check`, so the mismatch would surface only as
+        # a hash failure on a user's machine — precisely what this evaluator's fail-loud design
+        # exists to prevent.
+        pairs = []
+        for k, v in zip(node.keys, node.values, strict=True):
+            if k is None:
+                raise ValueError("unsupported `**` merge in installer constant dict")
+            pairs.append((_eval_installer_node(k, namespace), _eval_installer_node(v, namespace)))
+        return dict(pairs)
+    raise ValueError(f"unsupported node in installer constant: {ast.dump(node)[:80]}")
+
+
+def parse_installer_constants() -> dict[str, object]:
+    """Read the installer's module-level constants without importing it.
+
+    bfs2_installer imports tkinter at module scope, which is absent on the
+    headless CI runner that executes `sync_deps.py --check`, so ast is the only
+    option here.
+    """
+    tree = ast.parse(INSTALLER_PY.read_text(encoding="utf-8"))
+    namespace: dict[str, object] = {}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+            name = stmt.targets[0].id
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None:
+            name = stmt.target.id
+        else:
+            continue
+        value_node = stmt.value
+        if value_node is None:
+            continue
+        try:
+            namespace[name] = _eval_installer_node(value_node, namespace)
+        except ValueError:
+            continue  # not a pin constant (functions, ints, tuples, ...)
+    return namespace
+
+
+def generate_fork_wheel_pins() -> str:
+    """Render install/fork_wheel_pins.sh from the installer's constants."""
+    constants = parse_installer_constants()
+
+    # Includes the two nested tables indexed directly below, so renaming any pin
+    # constant fails with this actionable message rather than a bare KeyError.
+    required = FORK_SCALAR_CONSTANTS + FORK_SHA_CONSTANTS + ["TORCH_TENSORRT_SHA256", "FREETHREADED_WHEELS"]
+    missing = [n for n in required if n not in constants]
+    if missing:
+        raise SystemExit(
+            f"ERROR: install/bfs2_installer.py is missing expected pin constants: {', '.join(missing)}\n"
+            "Update FORK_SCALAR_CONSTANTS / FORK_SHA_CONSTANTS in scripts/sync_deps.py."
+        )
+
+    lines = [
+        "# AUTO-GENERATED from install/bfs2_installer.py by scripts/sync_deps.py",
+        "# Do not edit manually — run: python scripts/sync_deps.py",
+        "#",
+        "# Fork/prebuilt wheel pins shared with install.sh, so a rebuilt wheel can",
+        "# never be updated in the .exe installer but missed in the shell installer.",
+        "#",
+        "# GitHub hosts for BFS-repo releases (freethreaded, tensorrt cp314t,",
+        "# torch-tensorrt, mahotas) are deliberately NOT generated: they are rewritten",
+        "# between derekthirstrup/BFS and AllenCell/biofile-segmentation on every mirror",
+        "# sync, so a generated copy would be flipped back and break --check.",
+        "# shellcheck shell=sh",
+        "# Sourced by install.sh; the scalars below are consumed there, not here.",
+        "# shellcheck disable=SC2034",
+        "",
+    ]
+
+    for name in FORK_SCALAR_CONSTANTS:
+        lines.append(f'BFS_{name}="{constants[name]}"')
+
+    lines += [
+        "",
+        "# bfs_fork_sha <constant-name> <platform-tag> -> sha256, or empty when the",
+        "# wheel is not published for that platform (callers skip with a warning).",
+        "bfs_fork_sha() {",
+        '    case "$1|$2" in',
+    ]
+
+    # Structural checks use SystemExit, not assert: `python -O` strips asserts,
+    # and a reshaped constant would then surface as a bare KeyError/TypeError
+    # instead of the actionable message the `missing` guard above establishes.
+    def _require_mapping(value: object, what: str) -> dict:
+        if not isinstance(value, dict):
+            raise SystemExit(
+                f"ERROR: {what} in install/bfs2_installer.py is {type(value).__name__}, expected a dict.\n"
+                "Update scripts/sync_deps.py to match its new shape."
+            )
+        return value
+
+    for name in FORK_SHA_CONSTANTS:
+        for platform_tag, sha in _require_mapping(constants[name], name).items():
+            lines.append(f'        "{name}|{platform_tag}") echo "{sha}" ;;')
+
+    torch_trt = _require_mapping(constants["TORCH_TENSORRT_SHA256"], "TORCH_TENSORRT_SHA256")
+    for abi_tag, table in torch_trt.items():
+        for platform_tag, sha in _require_mapping(table, f"TORCH_TENSORRT_SHA256[{abi_tag}]").items():
+            lines.append(f'        "TORCH_TENSORRT_SHA256_{abi_tag}|{platform_tag}") echo "{sha}" ;;')
+
+    freethreaded = _require_mapping(constants["FREETHREADED_WHEELS"], "FREETHREADED_WHEELS")
+    for pkg, raw_spec in freethreaded.items():
+        spec = _require_mapping(raw_spec, f"FREETHREADED_WHEELS['{pkg}']")
+        if not {"sha256", "version", "linux_tag"} <= spec.keys():
+            raise SystemExit(
+                f"ERROR: FREETHREADED_WHEELS['{pkg}'] must define sha256, version and linux_tag.\n"
+                "Update install/bfs2_installer.py or scripts/sync_deps.py."
+            )
+        # version/linux_tag are emitted into a "|"-separated record that install.sh
+        # splits with `IFS='|' read -r ft_name ft_version ft_tag`. An empty value
+        # would silently yield an empty field there (wrong wheel URL, no error) and
+        # an embedded "|" would shift every field, so check the values, not just
+        # that the keys exist. sha256 is deliberately exempt: empty means "not
+        # published yet" and is handled as skip-with-warning by design.
+        for field in ("version", "linux_tag"):
+            value = spec[field]
+            if not isinstance(value, str) or not value or "|" in value:
+                raise SystemExit(
+                    f"ERROR: FREETHREADED_WHEELS['{pkg}']['{field}'] must be a non-empty "
+                    f"string containing no '|', got {value!r}.\n"
+                    "Update install/bfs2_installer.py."
+                )
+        for platform_tag, sha in _require_mapping(spec["sha256"], f"FREETHREADED_WHEELS['{pkg}']['sha256']").items():
+            lines.append(f'        "FREETHREADED_{pkg}|{platform_tag}") echo "{sha}" ;;')
+
+    lines += [
+        '        *) echo "" ;;',
+        "    esac",
+        "}",
+        "",
+        '# bfs_freethreaded_wheels: one "name|version|linux_tag" record per package,',
+        "# matching FREETHREADED_WHEELS in bfs2_installer.py. The linux_tag is the",
+        "# COMPOUND auditwheel tag that appears verbatim in the asset filename.",
+        "bfs_freethreaded_wheels() {",
+        "    cat <<'EOF'",
+    ]
+    for pkg, spec in freethreaded.items():
+        # Shape already validated above when the sha256 table was emitted.
+        lines.append(f"{pkg}|{spec['version']}|{spec['linux_tag']}")
+    lines += ["EOF", "}", ""]
+
+    return "\n".join(lines)
+
+
 def main():
     check_mode = "--check" in sys.argv
     skip_locks = "--skip-locks" in sys.argv
@@ -753,6 +981,7 @@ def main():
         REQ_DIR / "requirements-dev.txt": generate_requirements_dev(opt_deps),
         REQ_DIR / "requirements-docs.txt": generate_requirements_docs(opt_deps),
         REQ_DIR / "requirements-gpu.txt": generate_requirements_gpu(opt_deps),
+        FORK_PINS_SH: generate_fork_wheel_pins(),
     }
 
     # Resolved lockfiles (uv pip compile) — skippable in environments without uv
