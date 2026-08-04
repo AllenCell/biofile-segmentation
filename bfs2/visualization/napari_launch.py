@@ -54,28 +54,15 @@ def resolve_tracked_mask_dir(
     if source_type == "zarr":
         return fallback
 
-    tracked_root = Path(project_root) / "tracked"
-    if not tracked_root.is_dir():
+    # resolve_lineage_json performs exactly this scan (same *_tracked walk, same
+    # normalized-token matching) and returns the JSON file; the tracked mask dir
+    # is its grandparent. Delegating keeps one implementation instead of two.
+    from bfs2.analytics.lineage import resolve_lineage_json
+
+    resolved = resolve_lineage_json(project_root, scene)
+    if resolved is None:
         return fallback
-
-    from bfs2.analytics.track_data import norm_scene_value
-
-    token = norm_scene_value(scene) if scene else None
-
-    for subdir in sorted(tracked_root.iterdir()):
-        if not (subdir.is_dir() and subdir.name.endswith("_tracked")):
-            continue
-        scene_folders = [p for p in subdir.iterdir() if p.is_dir()]
-        if token is not None:
-            match = next((p for p in scene_folders if norm_scene_value(p.name) == token), None)
-            candidates = [match] if match is not None else []
-        else:
-            candidates = scene_folders
-        for scene_folder in candidates:
-            if (scene_folder / "tracking_data.json").is_file():
-                return str(subdir)
-
-    return fallback
+    return str(Path(resolved).parent.parent)
 
 
 def build_napari_script(
@@ -262,14 +249,18 @@ state.viewer = viewer
 state.source_type = "{source_type}"
 state.voxel_size = ({voxel_z}, {voxel_xy}, {voxel_xy})
 
+# raw_dir/mask_dir are set for BOTH source types, matching the Streamlit
+# launcher. Leaving them empty on the zarr branch made every image layer fall
+# back to the generic "raw" suffix and handed add_tracks_layer an empty mask_dir.
+state.raw_dir = r"{safe_raw}"
+state.mask_dir = r"{safe_mask}"
+
 if state.source_type == "zarr":
     state.zarr_raw_dir = r"{safe_raw}"
     state.zarr_mask_dir = r"{safe_mask}"
     from bfs2.visualization.zarr_loaders import discover_positions_zarr
     scene_ids = discover_positions_zarr(r"{safe_mask}")
 else:
-    state.raw_dir = r"{safe_raw}"
-    state.mask_dir = r"{safe_mask}"
     scene_ids = discover_positions(r"{safe_mask}")
 
 print(f"[BFS Data Viewer] discovered {{len(scene_ids)}} scenes: {{scene_ids[:5]}}")

@@ -106,6 +106,9 @@ class VisualizationState:
         self.source_type: str = "tif"
         self.zarr_raw_dir: str = ""
         self.zarr_mask_dir: str = ""
+        # Resolved tracking_data.json for the loaded scene. Set for zarr sources,
+        # where the TIF layout ({mask_dir}/{scene}/tracking_data.json) does not apply.
+        self.current_tracking_json_path: str | None = None
 
 
 def create_position_selector_widget(state: VisualizationState, available_scene_ids: list[str]):
@@ -178,6 +181,11 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
         state.arboretum_widget = None
         state.lineage_tree_widget = None
         state.lineage_tree_dock = None
+        # Re-resolved per scene below (zarr only). Clearing it here — before the
+        # early returns on a failed load — stops the previous scene's path from
+        # leaking into the lineage tree's volume shading, which prefers it over
+        # the mask_dir-derived path.
+        state.current_tracking_json_path = None
 
         # Update track filter to show no tracks available
         update_track_filter_choices(state)
@@ -232,6 +240,10 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
                 # the TIF loader does not exist for Zarr outputs.
                 if mask_source:
                     zarr_tracking_json_path = find_tracking_json_for_zarr(mask_source, scene_id)
+                # Publish it so the lineage tree's volume shading can use it too;
+                # that code derives its own path from state.mask_dir, which is
+                # empty for zarr sources.
+                state.current_tracking_json_path = zarr_tracking_json_path
             else:
                 channel_data = load_position_data(
                     scene_id,
@@ -1402,12 +1414,12 @@ def _load_additional_zarr_mask(viewer: Any, add_mask_dir: str, scene_id: str, sc
     """
     from pathlib import Path
 
-    from .zarr_loaders import load_zarr_channel_multiscale, read_zarr_metadata
+    from .zarr_loaders import find_position_zarr, load_zarr_channel_multiscale, read_zarr_metadata
 
     add_mask_path = Path(add_mask_dir)
     layer_name_base = add_mask_path.name
-    zarr_path = add_mask_path / f"{scene_id}.zarr"
-    if not zarr_path.exists():
+    zarr_path = find_position_zarr(add_mask_dir, scene_id)
+    if zarr_path is None:
         print(f"[WARN] Position {scene_id}.zarr not found in {add_mask_dir}")
         return
 
@@ -1428,8 +1440,17 @@ def _load_additional_zarr_mask(viewer: Any, add_mask_dir: str, scene_id: str, sc
             continue
         full_scale = _full_scale_for_4d(levels[0], scale)
         layer_name = f"{scene_id} {layer_name_base} C{channel}"
+        # A one-level "pyramid" is not multiscale; see napari_viewer._unwrap_single_level
+        is_multiscale = len(levels) > 1
         try:
-            viewer.add_labels(levels, name=layer_name, scale=full_scale, multiscale=True, blending="additive")
+            viewer.add_labels(
+                levels if is_multiscale else levels[0],
+                name=layer_name,
+                scale=full_scale,
+                multiscale=is_multiscale,
+                blending="additive",
+                cache=True,  # required for proper 3D-mode support with lazy Dask arrays
+            )
             print(f"[INFO] Added zarr mask layer: {layer_name} (levels={len(levels)})")
         except Exception as e:
             print(f"[WARN] Could not add zarr mask layer {layer_name}: {e}")
@@ -1439,12 +1460,12 @@ def _load_additional_zarr_image(viewer: Any, add_raw_dir: str, scene_id: str, sc
     """Load an OME-Zarr-format additional raw directory as image layer(s)."""
     from pathlib import Path
 
-    from .zarr_loaders import load_zarr_channel_multiscale, read_zarr_metadata
+    from .zarr_loaders import find_position_zarr, load_zarr_channel_multiscale, read_zarr_metadata
 
     add_raw_path = Path(add_raw_dir)
     layer_name_base = add_raw_path.name
-    zarr_path = add_raw_path / f"{scene_id}.zarr"
-    if not zarr_path.exists():
+    zarr_path = find_position_zarr(add_raw_dir, scene_id)
+    if zarr_path is None:
         print(f"[WARN] Position {scene_id}.zarr not found in {add_raw_dir}")
         return
 
@@ -1465,14 +1486,17 @@ def _load_additional_zarr_image(viewer: Any, add_raw_dir: str, scene_id: str, sc
             continue
         full_scale = _full_scale_for_4d(levels[0], scale)
         layer_name = f"{scene_id} {layer_name_base} C{channel}"
+        # A one-level "pyramid" is not multiscale; see napari_viewer._unwrap_single_level
+        is_multiscale = len(levels) > 1
         try:
             viewer.add_image(
-                levels,
+                levels if is_multiscale else levels[0],
                 name=layer_name,
                 scale=full_scale,
                 colormap="gray",
                 blending="additive",
-                multiscale=True,
+                multiscale=is_multiscale,
+                cache=True,  # required for proper 3D-mode support with lazy Dask arrays
             )
             print(f"[INFO] Added zarr image layer: {layer_name} (levels={len(levels)})")
         except Exception as e:

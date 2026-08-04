@@ -349,3 +349,32 @@ def test_pkg_parent_path_injected(tmp_path):
     src = build_napari_script(str(tmp_path), "raw", "mask", "tif")
     assert f'sys.path.insert(0, r"{pkg_parent}")' in src
     compile(src, "<napari>", "exec")
+
+
+@pytest.mark.unit
+def test_raw_and_mask_dir_set_before_source_type_branch(tmp_path):
+    """raw_dir/mask_dir must be assigned unconditionally, not only on the TIF branch.
+
+    Leaving them empty in zarr mode made every image layer fall back to the
+    generic "raw" suffix and handed add_tracks_layer an empty mask_dir. Asserting
+    mere presence is not enough -- the assignments existed inside the ``else``
+    before the fix -- so pin that they precede the source_type branch.
+    """
+    src = build_napari_script(str(tmp_path), "rawdir", "maskdir", "zarr")
+    compile(src, "<napari>", "exec")
+
+    branch = src.index('if state.source_type == "zarr":')
+    assert 0 <= src.index('state.raw_dir = r"rawdir"') < branch
+    assert 0 <= src.index('state.mask_dir = r"maskdir"') < branch
+    assert 'state.zarr_raw_dir = r"rawdir"' in src
+    assert 'state.zarr_mask_dir = r"maskdir"' in src
+
+
+@pytest.mark.unit
+def test_tif_script_still_sets_raw_and_mask_dir(tmp_path):
+    """The TIF branch keeps the same assignments after the hoist."""
+    src = build_napari_script(str(tmp_path), "rawdir", "maskdir", "tif")
+    compile(src, "<napari>", "exec")
+    branch = src.index('if state.source_type == "zarr":')
+    assert 0 <= src.index('state.raw_dir = r"rawdir"') < branch
+    assert 0 <= src.index('state.mask_dir = r"maskdir"') < branch

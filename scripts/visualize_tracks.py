@@ -220,8 +220,8 @@ def main(
     state.viewer.window.add_dock_widget(track_filter_widget, area="left", name="Track Filter")
 
     # Verify the widget state (line 1710)
-    print(f"[INFO] Widget created with choices: {position_selector_widget.position.choices}")
-    print(f"[INFO] Widget default value: {position_selector_widget.position.value}")
+    print(f"[INFO] Widget created with choices: {position_selector_widget.scene_id.choices}")
+    print(f"[INFO] Widget default value: {position_selector_widget.scene_id.value}")
 
     # Load the first position by default (line 1714)
     if state.available_positions:

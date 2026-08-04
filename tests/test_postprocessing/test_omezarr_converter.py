@@ -1896,6 +1896,176 @@ def test_build_single_level_ome_metadata_image():
 
 
 @pytest.mark.unit
+def test_build_single_level_ome_metadata_pads_short_channel_labels():
+    """A label list shorter than n_channels must not shrink omero.channels.
+
+    convert_single_file passes a single filename-derived token for what can be a
+    multi-channel array; a short omero list makes readers that size the channel
+    axis off omero see only the first channel.
+    """
+    from bfs2.postprocessing.omezarr_converter import build_single_level_ome_metadata
+
+    _ms, omero, _image_label = build_single_level_ome_metadata(
+        image_name="img",
+        n_channels=3,
+        z_size=8,
+        dtype=np.dtype("uint16"),
+        is_mask=False,
+        channel_labels=["membrane"],
+    )
+    assert [ch["label"] for ch in omero["channels"]] == ["membrane", "C1", "C2"]
+
+
+@pytest.mark.unit
+def test_build_single_level_ome_metadata_truncates_extra_channel_labels():
+    """Labels beyond the channel axis are dropped rather than inventing channels."""
+    from bfs2.postprocessing.omezarr_converter import build_single_level_ome_metadata
+
+    _ms, omero, _image_label = build_single_level_ome_metadata(
+        image_name="img",
+        n_channels=1,
+        z_size=8,
+        dtype=np.dtype("uint16"),
+        is_mask=False,
+        channel_labels=["a", "b"],
+    )
+    assert [ch["label"] for ch in omero["channels"]] == ["a"]
+
+
+@pytest.mark.unit
+def test_convert_position_records_source_channels(tmp_path):
+    """A mask segmented from C1 records source_channels=[1] despite densifying to index 0.
+
+    _organize_position_files renumbers channels densely per folder, so the
+    original index is otherwise unrecoverable — masks carry no omero to hold it.
+    """
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    vol = np.zeros((4, 32, 32), dtype=np.uint16)
+    tifffile.imwrite(str(tmp_path / "mask.tif"), vol)
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "mask.tif")},
+        out_path=tmp_path / "mask.zarr",
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=4,
+        clevel=0,
+        compression_backend="blosc",
+        threads=1,
+        is_mask=True,
+        source_channels=[1],
+    )
+
+    root = zarr.open_group(str(tmp_path / "mask.zarr"), mode="r")
+    attrs = dict(root.attrs)
+    bfs = (attrs.get("ome") or {}).get("bfs") or attrs.get("bfs") or {}
+    assert bfs.get("source_channels") == [1]
+    assert root["0"].shape[1] == 1, "array is still densified to a single channel"
+
+
+@pytest.mark.unit
+def test_convert_position_rejects_mismatched_source_channels(tmp_path):
+    """A wrong-length mapping must fail before any output store is created.
+
+    source_channels is positional onto the output C axis, so persisting a
+    mismatched list would pair a mask with the wrong raw channel.
+    """
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    tifffile.imwrite(str(tmp_path / "img.tif"), np.zeros((4, 32, 32), dtype=np.uint16))
+    out_path = tmp_path / "img.zarr"
+
+    with pytest.raises(ValueError, match=r"source_channels has 2 entries"):
+        _convert_position_to_zarr(
+            organized={(0, 0): str(tmp_path / "img.tif")},
+            out_path=out_path,
+            chunk_mode="fixed",
+            xy_chunk=32,
+            z_chunk=4,
+            clevel=0,
+            compression_backend="blosc",
+            threads=1,
+            source_channels=[0, 1],
+        )
+
+    assert not out_path.exists(), "must fail before creating the output store"
+
+
+@pytest.mark.unit
+def test_convert_position_omits_source_channels_when_not_supplied(tmp_path):
+    """No provenance key is written when the caller does not supply indices."""
+    import tifffile
+    import zarr
+
+    from bfs2.postprocessing.omezarr_converter import _convert_position_to_zarr
+
+    tifffile.imwrite(str(tmp_path / "img.tif"), np.zeros((4, 32, 32), dtype=np.uint16))
+
+    _convert_position_to_zarr(
+        organized={(0, 0): str(tmp_path / "img.tif")},
+        out_path=tmp_path / "img.zarr",
+        chunk_mode="fixed",
+        xy_chunk=32,
+        z_chunk=4,
+        clevel=0,
+        compression_backend="blosc",
+        threads=1,
+    )
+
+    root = zarr.open_group(str(tmp_path / "img.zarr"), mode="r")
+    attrs = dict(root.attrs)
+    bfs = (attrs.get("ome") or {}).get("bfs") or attrs.get("bfs") or {}
+    assert "source_channels" not in bfs
+
+
+@pytest.mark.unit
+def test_organize_position_files_raises_on_slot_collision():
+    """Two files in one (channel, timepoint) slot must fail, not drop data.
+
+    A channel regex that does not match the filenames collapses every channel
+    onto index 0. Continuing would write a single-channel zarr from
+    multi-channel input while the caller still reported SUCCESS.
+    """
+    from bfs2.postprocessing.omezarr_converter import _organize_position_files
+
+    files = ["img_ch0_T000.tif", "img_ch1_T000.tif"]
+    with pytest.raises(ValueError, match=r"Dropped 1 of 2 files"):
+        _organize_position_files(files, r"_C(\d+)_", r"_T(\d+)")
+
+
+@pytest.mark.unit
+def test_organize_position_files_collision_error_names_both_patterns():
+    """The error must name the patterns to fix, per the error-message convention."""
+    from bfs2.postprocessing.omezarr_converter import _organize_position_files
+
+    files = ["img_ch0_T000.tif", "img_ch1_T000.tif"]
+    with pytest.raises(ValueError) as excinfo:
+        _organize_position_files(files, r"_C(\d+)_", r"_T(\d+)")
+
+    message = str(excinfo.value)
+    assert "channel_regex" in message
+    assert "time_regex" in message
+
+
+@pytest.mark.unit
+def test_organize_position_files_succeeds_when_slots_unique():
+    """A matching channel regex maps every file to its own slot."""
+    from bfs2.postprocessing.omezarr_converter import _organize_position_files
+
+    files = ["img_C0_T000.tif", "img_C1_T000.tif"]
+    organized, channels, _timepoints = _organize_position_files(files, r"_C(\d+)_", r"_T(\d+)")
+
+    assert len(organized) == 2
+    assert channels == [0, 1]
+
+
+@pytest.mark.unit
 def test_convert_single_file_mask_writes_image_label(tmp_path):
     """convert_single_file marks masks as NGFF label images with no omero."""
     import tifffile

@@ -50,6 +50,16 @@ __all__ = [
 ]
 
 
+def _restore_layer_name(layer: Any, name: str) -> None:
+    """Force *layer* back to *name* after napari's uniquifying insert renamed it."""
+    if layer is None or getattr(layer, "name", name) == name:
+        return
+    try:
+        layer.name = name
+    except Exception as exc:  # pragma: no cover - defensive, napari-only
+        logger.warning("Could not restore layer name '%s': %s", name, exc)
+
+
 class ResolutionScaleWidget(QWidget):
     """Widget to control resolution level for multiscale napari layers."""
 
@@ -175,11 +185,16 @@ class ResolutionScaleWidget(QWidget):
     def _cache_layer(self, layer: Any) -> None:
         """Cache multiscale data and visual properties for a layer.
 
-        Only caches if the layer is multiscale and not already cached.
+        Only caches multiscale layers. An existing entry is refreshed when it
+        describes different data: names repeat across scenes, so keeping the
+        first entry would replay the previous scene's arrays on the next 3D
+        switch. The entry is left alone when the data matches, so the visual
+        properties captured before a swap survive it.
         """
-        if layer.name in self._multiscale_cache:
-            return
         if not getattr(layer, "multiscale", False):
+            return
+        cached = self._multiscale_cache.get(layer.name)
+        if cached is not None and cached["data"] is layer.data:
             return
 
         kw: dict[str, Any] = {
@@ -187,6 +202,11 @@ class ResolutionScaleWidget(QWidget):
             "visible": layer.visible,
             "opacity": layer.opacity,
             "blending": self.default_blending,
+            # These layers are Dask-backed; without cache=True every swap loses
+            # chunk caching and re-reads on each slice. The primary loaders
+            # (napari_viewer.add_image_layer/add_labels_layer) set it, so the
+            # replayed kwargs must too or a 3D switch silently degrades them.
+            "cache": True,
         }
         layer_type = type(layer).__name__
 
@@ -361,8 +381,21 @@ class ResolutionScaleWidget(QWidget):
         """Handle layers added or removed."""
         if self._replacing:
             return
+        self._prune_cache()
         self._cache_all_multiscale_layers()
         self._refresh()
+
+    def _prune_cache(self) -> None:
+        """Drop cached entries whose layers are no longer in the viewer.
+
+        Layer names repeat across scenes (``f"{scene_id}_C{channel}"``) and the
+        scene loader clears the viewer on every switch. Since ``_cache_layer``
+        early-returns on a name that is already cached, a stale entry would make
+        the next 3D switch render the *previous* scene's arrays.
+        """
+        live = {layer.name for layer in self.viewer.layers}
+        for name in [n for n in self._multiscale_cache if n not in live]:
+            del self._multiscale_cache[name]
 
     # ------------------------------------------------------------------ #
     #  Loading: Single Level (for 3D)
@@ -440,9 +473,9 @@ class ResolutionScaleWidget(QWidget):
         # a missing-layer window if the add fails
         try:
             if cache["type"] == "Labels":
-                self.viewer.add_labels(arr, **kw)
+                new_layer = self.viewer.add_labels(arr, **kw)
             else:
-                self.viewer.add_image(arr, **kw)
+                new_layer = self.viewer.add_image(arr, **kw)
         except ValueError as exc:
             logger.warning("Could not add layer '%s' at level %d: %s", name, level, exc)
             return
@@ -450,6 +483,13 @@ class ResolutionScaleWidget(QWidget):
         # Remove the old layer now that the replacement was added successfully
         if existing is not None:
             self.viewer.layers.remove(existing)
+
+        # napari's LayerList uniquifies names on insert, so adding before the
+        # removal renamed the new layer to "<name> [1]". Restore the intended
+        # name now that the collision is gone -- _multiscale_cache is keyed on
+        # it, and _reload_single_level/_restore_multiscale look layers up by
+        # name, so a renamed layer silently drops out of management.
+        _restore_layer_name(new_layer, name)
 
         # Re-insert the new layer at the original stacking position
         if existing_idx is not None:
@@ -489,14 +529,18 @@ class ResolutionScaleWidget(QWidget):
                 # Add the multiscale layer first, then remove the single-level one
                 try:
                     if cache["type"] == "Labels":
-                        self.viewer.add_labels(cache["data"], **kw)
+                        new_layer = self.viewer.add_labels(cache["data"], **kw)
                     else:
-                        self.viewer.add_image(cache["data"], **kw)
+                        new_layer = self.viewer.add_image(cache["data"], **kw)
                 except Exception as exc:
                     logger.warning("Could not restore multiscale layer '%s': %s", name, exc)
                     continue
 
                 self.viewer.layers.remove(layer)
+
+                # See _replace_with_level: undo napari's uniquifying rename now
+                # that the single-level layer of the same name is gone.
+                _restore_layer_name(new_layer, name)
 
                 # Restore original stacking order
                 current_idx = len(self.viewer.layers) - 1

@@ -642,8 +642,11 @@ def _make_widget_class():
             mask_dir = getattr(self._state, "mask_dir", "")
             scene_id = getattr(self._state, "current_scene_id", "")
             voxel_size = getattr(self._state, "voxel_size", (1.0, 1.0, 1.0))
-            if mask_dir and scene_id:
+            # Zarr sources leave mask_dir empty and publish the resolved path instead.
+            json_path = getattr(self._state, "current_tracking_json_path", None)
+            if not json_path and mask_dir and scene_id:
                 json_path = os.path.join(mask_dir, scene_id, "tracking_data.json")
+            if json_path:
                 self._volumes = load_track_volumes(json_path, voxel_size)
 
             self._draw(track_id)
@@ -795,8 +798,11 @@ def _make_widget_class():
             mask_dir = getattr(state, "mask_dir", "")
             scene_id = getattr(state, "current_scene_id", "")
             voxel_size = getattr(state, "voxel_size", (1.0, 1.0, 1.0))
-            if mask_dir and scene_id:
+            # Zarr sources leave mask_dir empty and publish the resolved path instead.
+            json_path = getattr(state, "current_tracking_json_path", None)
+            if not json_path and mask_dir and scene_id:
                 json_path = os.path.join(mask_dir, scene_id, "tracking_data.json")
+            if json_path:
                 return load_track_volumes(json_path, voxel_size)
             return {}
 
