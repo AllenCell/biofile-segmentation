@@ -233,7 +233,7 @@ jobs:
         run: git clone --depth 1 --branch "${{ inputs.nm_ref }}" https://github.com/NevermindNilas/tensorrt-py3.14 src
 
       - name: Set up Python ${{ matrix.pyver }}
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "${{ matrix.pyver }}"
 
