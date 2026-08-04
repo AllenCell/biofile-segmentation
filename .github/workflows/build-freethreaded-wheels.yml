@@ -289,7 +289,7 @@ jobs:
     # "DLL load failed importing libtriton"); v143 matches the published wheels.
     runs-on: windows-2022
     steps:
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"  # cibuildwheel host; it provisions the cp314t target itself
 
