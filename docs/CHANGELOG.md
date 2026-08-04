@@ -5,6 +5,28 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.3...v2.29.4) (2026-08-04)
+
+
+### Fixed
+
+* **cli:** make features/classify/postprocess runnable in headless batch mode ([#578](https://github.com/AllenCell/biofile-segmentation/issues/578)) ([a2eff9d](https://github.com/AllenCell/biofile-segmentation/commit/a2eff9d4a9018b31790f6860461471d3fbe0f4b8))
+* **preprocessing:** make affine channel alignment crop every output to the same dims ([#580](https://github.com/AllenCell/biofile-segmentation/issues/580)) ([642c914](https://github.com/AllenCell/biofile-segmentation/commit/642c9141de7bd0335ea235ce7945af4c1c1e5fd6))
+* **scripts:** port the Windows wrapper fixes to the Linux .sh mirror ([#581](https://github.com/AllenCell/biofile-segmentation/issues/581)) ([e5f7a16](https://github.com/AllenCell/biofile-segmentation/commit/e5f7a168e3c8e96a96488160f524a128cfb72003))
+* stop parsing the plate well name as the channel index ([#587](https://github.com/AllenCell/biofile-segmentation/issues/587)) ([1272975](https://github.com/AllenCell/biofile-segmentation/commit/12729756fa58edadbb4c1fe49e1992664c8777a9))
+* **visualization:** load all OME-Zarr channels and mask layers in napari ([#576](https://github.com/AllenCell/biofile-segmentation/issues/576)) ([6f3deff](https://github.com/AllenCell/biofile-segmentation/commit/6f3deff2e4695a047dbaf26e880c5bfa0e9e5b70))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([7e49162](https://github.com/AllenCell/biofile-segmentation/commit/7e49162307eca5d64e58a943a135ace49c0c26c5))
+
+
+### CI/CD
+
+* bump actions/setup-python from 6 to 7 ([779773f](https://github.com/AllenCell/biofile-segmentation/commit/779773fa91a4eec596a06a89eddf1cddedf5af1e))
+* migrate to astral-sh/setup-uv and parallelize tests ([#585](https://github.com/AllenCell/biofile-segmentation/issues/585)) ([81f2532](https://github.com/AllenCell/biofile-segmentation/commit/81f25327bde3acf33a1cd29a064ba1222a1fddc5))
+
 ## [2.29.3](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.2...v2.29.3) (2026-07-24)
 
 
