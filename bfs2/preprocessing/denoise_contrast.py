@@ -1,7 +1,7 @@
 """Canonical per-plate denoise contrast-stretch (float->uint16 recast) computation.
 
 This is the SINGLE importable implementation of the "optimize contrast" recast that both the
-headless scripts (``scripts/batch_norm.py`` / ``scripts/process_and_train.py``) and the Streamlit
+headless scripts (``bfs2/tools/batch_norm.py`` / ``bfs2/tools/process_and_train.py``) and the Streamlit
 GUI use, so all three land the *identical* per-plate ``const_ch{ch}`` recast. It reads the denoise
 ``float_stats_ch{N}.json`` sidecars a plate's denoise wrote (one per scene) and aggregates them
 per-PLATE (median across scenes).
@@ -33,7 +33,7 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 # Preprocessing steps in pipeline order (bfs2 folder names). Only the denoise step is read here,
-# but the full map is kept for parity with scripts/batch_norm.py's STEP_FOLDERS.
+# but the full map is kept for parity with bfs2/tools/batch_norm.py's STEP_FOLDERS.
 STEP_FOLDERS: dict[str, str] = {
     "raw": "Raw_Crop",
     "blackref": "BROffsetCorrected_Crop",

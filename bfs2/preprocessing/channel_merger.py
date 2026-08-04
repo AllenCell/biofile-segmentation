@@ -18,6 +18,7 @@ from typing import Literal
 
 import tifffile
 
+from bfs2.utils.channel_naming import replace_channel_index
 from bfs2.utils.path_utils import win_safe_path
 from bfs2.utils.xp import get_array_module
 
@@ -47,7 +48,7 @@ def _index_by_timepoint(scene_dir: Path, channel_idx: int) -> dict[str, Path]:
 
 def _build_merged_filename(template: Path, merged_channel_idx: int) -> str:
     """Replace the _C{n}_ token in a filename with the merged channel index."""
-    return re.sub(r"_C\d+_", f"_C{merged_channel_idx}_", template.name)
+    return replace_channel_index(template.name, merged_channel_idx)
 
 
 def _combine(a, b, method: MergeMethod):

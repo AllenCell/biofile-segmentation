@@ -3,7 +3,7 @@
 
 ``gui_optimize_contrast_edits`` resolves nuclei/cyto roles from the page params and delegates to the
 canonical ``bfs2.preprocessing.denoise_contrast.compute_optimize_contrast_edits``. These tests pin
-that delegation so the GUI auto-stretch never drifts from ``scripts/batch_norm.py`` /
+that delegation so the GUI auto-stretch never drifts from ``bfs2/tools/batch_norm.py`` /
 ``7_batch_norm.bat``. The page module imports Streamlit at import time, so the whole module is
 guarded with ``importorskip``.
 """

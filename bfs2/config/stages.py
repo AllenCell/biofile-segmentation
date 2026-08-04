@@ -35,7 +35,7 @@ PROJECT_CHECKPOINT_STEM = "__project__"
 DEFAULT_BATCH_STAGES = "preprocess,segment,features,classify,track"
 
 #: Default ``--stages`` for the plate workflow (the Windows .bat wrappers and
-#: ``scripts/process_and_train.py``) and for ``bfs validate``. Runs the full pipeline
+#: ``bfs2/tools/process_and_train.py``) and for ``bfs validate``. Runs the full pipeline
 #: through packaging; ``classify`` stays out because it needs a trained classifier.
 #:
 #: ``plugins`` IS included: the plate workflow already writes OME-Zarr via

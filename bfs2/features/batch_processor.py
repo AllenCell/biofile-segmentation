@@ -51,6 +51,7 @@ import pandas as pd
 from tqdm import tqdm
 
 from ..config.params_io import get_param
+from ..utils.channel_naming import parse_channel_index
 from ..utils.path_utils import safe_path_exists, win_safe_path
 from ..utils.stop_flag import StopProcessing, is_stop_requested
 from .image_readers import MaskReader, RawReader
@@ -2358,15 +2359,14 @@ def run_feature_extraction_pipeline(
         sys.stderr.write(f"[info] Using channel indices from names: {channel_str}\n")
     else:
         # Auto-detect channels from raw image filenames
-        import re
 
         detected_channels = set()
         raw_dir_path = Path(raw_dir)
         if raw_dir_path.exists():
             for tif_file in raw_dir_path.rglob("*.tif"):
-                match = re.search(r"_C(\d+)_", tif_file.name)
-                if match:
-                    detected_channels.add(int(match.group(1)))
+                ch = parse_channel_index(tif_file.name)
+                if ch is not None:
+                    detected_channels.add(ch)
 
         if detected_channels:
             channel_str = ",".join(str(c) for c in sorted(detected_channels))

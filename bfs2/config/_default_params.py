@@ -654,6 +654,24 @@ DEFAULT_PARAMS = [
         "Description": "Per-barcode channel-alignment transforms JSON (relative to project root)",
     },
     {
+        "Parameter": "align_transform_kind",
+        "Value": "affine",
+        "Stage": "denoise",
+        "Description": "Transform model fit from the bead stack: affine (default; full 3D, also corrects rotation/scale/shear) or translation (rigid only). Affine on per-scene cropped stacks is rebased by each scene's crop origin.",
+    },
+    {
+        "Parameter": "align_ref_camera_channels",
+        "Value": "",
+        "Stage": "denoise",
+        "Description": "Channel names (comma-separated, as they appear in the image metadata) sharing the reference camera. These are never warped — they are co-registered by construction. Blank = auto-derive from the channel-role table (brightfield + nuclei).",
+    },
+    {
+        "Parameter": "align_ref_channel",
+        "Value": "",
+        "Stage": "denoise",
+        "Description": "Which reference-camera channel is the fixed volume every moving channel is registered against. Must be a fluorescence channel (beads are bright point sources there; in brightfield they are rings the fit would chase). Blank = auto-derive (nuclei, else brightfield).",
+    },
+    {
         "Parameter": "align_interp_order",
         "Value": "1",
         "Stage": "denoise",
@@ -669,7 +687,7 @@ DEFAULT_PARAMS = [
         "Parameter": "align_crop_siblings",
         "Value": "True",
         "Stage": "denoise",
-        "Description": "Propagate the bead-aligned edge-crop to the other preprocessing crop dirs (Raw_Crop, BROffsetCorrected_Crop, AttenuationCorrected_Crop, ...) so every preprocessing output shares the same Z/XY dims. Crop-only (intermediates are not re-warped).",
+        "Description": "Propagate the bead-aligned edge-crop to the other preprocessing outputs (Raw, BROffsetCorrected, AttenuationCorrected, LabelFree, ... with whatever crop suffix is in use) so every preprocessing output shares the same Z/XY dims. Crop-only (intermediates are not re-warped).",
     },
     # Denoise - Advanced Settings
     {

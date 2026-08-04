@@ -3160,6 +3160,39 @@ class BFS2Installer:
             self._create_windows_launchers(bfs_dir)
         else:
             self._create_linux_launchers(bfs_dir)
+        self._copy_workflow_wrappers(bfs_dir)
+
+    def _copy_workflow_wrappers(self, bfs_dir: Path):
+        """Place the numbered workflow wrappers where users double-click them.
+
+        They ship as package data inside ``bfs2.tools.wrappers``; this copies them out to
+        ``<install>/BFS/scripts`` — which is exactly the ``%BFS%`` the wrappers themselves default
+        to — so the workflow is usable without cloning the source repo. Best-effort: a failure here
+        must not fail an otherwise-good install, since ``bfs tools-path`` still locates them.
+        """
+        import shutil
+
+        platform = "windows" if IS_WINDOWS else "linux"
+        try:
+            venv_dir = bfs_dir / ".venv"
+            site = next(
+                (p for p in venv_dir.rglob("bfs2/tools/wrappers") if p.is_dir()),
+                None,
+            )
+            if site is None:
+                self.log("    (packaged workflow wrappers not found; skipping)")
+                return
+            src = site / platform
+            dst = bfs_dir / "scripts"
+            dst.mkdir(parents=True, exist_ok=True)
+            copied = 0
+            for item in sorted(src.iterdir()) if src.is_dir() else []:
+                if item.is_file():
+                    shutil.copy2(item, dst / item.name)
+                    copied += 1
+            self.log(f"    Copied {copied} workflow wrapper(s) to {dst}")
+        except OSError as exc:  # noqa: BLE001 - best-effort convenience step
+            self.log(f"    (could not copy workflow wrappers: {exc})")
 
     def _create_windows_launchers(self, bfs_dir: Path):
         self._copy_windows_console_launcher(bfs_dir, "bfs2-cli")

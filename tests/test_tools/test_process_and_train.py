@@ -1,4 +1,4 @@
-"""Tests for scripts/process_and_train.py — headless batch -> optional label-free training."""
+"""Tests for bfs2/tools/process_and_train.py — headless batch -> optional label-free training."""
 
 from __future__ import annotations
 
@@ -9,10 +9,8 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import batch_norm as bn  # noqa: E402
-import process_and_train as pat  # noqa: E402
+from bfs2.tools import batch_norm as bn
+from bfs2.tools import process_and_train as pat
 
 pytestmark = pytest.mark.unit
 

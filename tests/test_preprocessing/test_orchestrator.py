@@ -5,6 +5,8 @@ from unittest.mock import patch
 import pytest
 
 from bfs2.preprocessing.orchestrator import (
+    _align_after_row,
+    _align_sibling_dirs,
     _build_preprocess_stage_list,
     _channel_name_to_index_map,
     _check_preprocess_stop,
@@ -13,8 +15,10 @@ from bfs2.preprocessing.orchestrator import (
     _parse_channel_filter,
     _parse_tp_count,
     _resolve_expected_scene_indices,
+    _run_align_stage,
     _scene_preprocessing_complete,
     run_preprocessing_pipeline,
+    scene_crop_origins,
 )
 from bfs2.utils.stop_flag import StopProcessing
 
@@ -67,6 +71,144 @@ def test_build_preprocess_stage_list_omits_align_when_disabled():
     )
     assert "align" not in stages
     assert stages == ["save_raw", "extraction", "denoise"]
+
+
+def _mk_dirs(root: Path, names: list[str]) -> None:
+    for n in names:
+        (root / n).mkdir(parents=True, exist_ok=True)
+
+
+@pytest.mark.unit
+def test_align_sibling_dirs_matches_the_crop_suffix_in_use(tmp_path):
+    """With cropping ON, the _Crop outputs are selected and the denoise dir itself excluded."""
+    _mk_dirs(
+        tmp_path,
+        [
+            "Raw_Crop",
+            "BROffsetCorrected_Crop",
+            "BROffsetCorrected_AttenuationCorrected_Denoised_Crop",
+            "LabelFree_Crop",
+            "Raw",  # non-crop leftovers must not be swept in
+            "some_other_folder",
+        ],
+    )
+    dn = tmp_path / "BROffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    got = {d.name for d in _align_sibling_dirs(tmp_path, dn, {"crop_enabled": "True"})}
+    assert got == {"Raw_Crop", "BROffsetCorrected_Crop", "LabelFree_Crop"}
+
+
+@pytest.mark.unit
+def test_align_sibling_dirs_still_selects_outputs_when_cropping_is_disabled(tmp_path):
+    """Regression: selecting on a literal '_Crop' suffix left every output uncropped (and so with
+    mismatched dims) whenever crop_enabled=False. The suffix in use is '' — match that."""
+    _mk_dirs(
+        tmp_path,
+        ["Raw", "BROffsetCorrected", "AttenuationCorrected", "BROffsetCorrected_Denoised", "notes"],
+    )
+    dn = tmp_path / "BROffsetCorrected_Denoised"
+    got = {d.name for d in _align_sibling_dirs(tmp_path, dn, {"crop_enabled": "False"})}
+    assert got == {"Raw", "BROffsetCorrected", "AttenuationCorrected"}
+
+
+@pytest.mark.unit
+def test_scene_crop_origins_reads_per_scene_rows_from_the_filelist(tmp_path):
+    """Each scene's crop origin comes from its own filelist row, keyed by {stem}_S{scene_index}."""
+    csv_path = tmp_path / "filelist.csv"
+    csv_path.write_text(
+        "path,scene_index,crop_z_min,crop_y_min,crop_x_min\n"
+        f"{tmp_path / 'plate.nd2'},0,3,10,20\n"
+        f"{tmp_path / 'plate.nd2'},1,4,11,21\n"
+    )
+    origins = scene_crop_origins({"file_list_csv": str(csv_path)}, tmp_path / "preprocessed", ["plate_S0", "plate_S1"])
+    assert origins == {"plate_S0": (3, 10, 20), "plate_S1": (4, 11, 21)}
+
+
+@pytest.mark.unit
+def test_scene_crop_origins_falls_back_to_the_detected_crops_record(tmp_path):
+    """A batch re-run skips extraction, so the auto-detected coords never reach params; the durable
+    configs/detected_crops.csv record supplies them, matched by file-stem prefix."""
+    cfg = tmp_path / "configs"
+    cfg.mkdir()
+    (cfg / "detected_crops.csv").write_text(
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nplate,2,40,7,700,9,900\n"
+    )
+    origins = scene_crop_origins({}, tmp_path / "preprocessed", ["plate_S0", "plate_S3", "other_S0"])
+    assert origins == {"plate_S0": (2, 7, 9), "plate_S3": (2, 7, 9)}
+
+
+@pytest.mark.unit
+def test_scene_crop_origins_is_empty_without_any_crop_record(tmp_path):
+    """An uncropped project yields no origins — nothing needs rebasing."""
+    assert scene_crop_origins({}, tmp_path / "preprocessed", ["plate_S0"]) == {}
+
+
+@pytest.mark.unit
+def test_align_after_row_runs_alignment_and_records_the_stage(tmp_path):
+    """The sequential per-file path must apply alignment too (it used to skip it entirely)."""
+    called: dict[str, object] = {}
+
+    def fake_align(output_dir, file_params, **kwargs):
+        called["output_dir"] = output_dir
+        called["file_stem"] = kwargs.get("file_stem")
+        return {"scenes_aligned": 1}
+
+    with patch("bfs2.preprocessing.orchestrator._run_align_stage", fake_align):
+        out = _align_after_row(
+            {"success": True, "stages_run": ["extraction", "denoise"]},
+            output_dir=tmp_path,
+            file_params={"align_enabled": "True"},
+            z_attenuation=False,
+            black_reference=True,
+            black_reference_mode="image",
+            file_stem="plate",
+        )
+    assert called["file_stem"] == "plate"
+    assert out["stages_run"] == ["extraction", "denoise", "align"]
+    assert out["success"] is True
+
+
+@pytest.mark.unit
+def test_align_after_row_skips_when_disabled_or_row_failed(tmp_path):
+    """No alignment when align_enabled is off, or when the row itself failed."""
+    with patch("bfs2.preprocessing.orchestrator._run_align_stage") as spy:
+        disabled = _align_after_row(
+            {"success": True, "stages_run": []},
+            output_dir=tmp_path,
+            file_params={"align_enabled": "False"},
+            z_attenuation=False,
+            black_reference=False,
+            black_reference_mode="image",
+            file_stem="plate",
+        )
+        failed = _align_after_row(
+            {"success": False, "error": "boom"},
+            output_dir=tmp_path,
+            file_params={"align_enabled": "True"},
+            z_attenuation=False,
+            black_reference=False,
+            black_reference_mode="image",
+            file_stem="plate",
+        )
+    spy.assert_not_called()
+    assert disabled["stages_run"] == []
+    assert failed["error"] == "boom"
+
+
+@pytest.mark.unit
+def test_align_after_row_reports_alignment_failure_on_the_row(tmp_path):
+    """An alignment error fails the row (with context) instead of aborting the whole batch."""
+    with patch("bfs2.preprocessing.orchestrator._run_align_stage", side_effect=ValueError("no origin")):
+        out = _align_after_row(
+            {"success": True, "stages_run": ["denoise"]},
+            output_dir=tmp_path,
+            file_params={"align_enabled": "True"},
+            z_attenuation=False,
+            black_reference=False,
+            black_reference_mode="image",
+            file_stem="plate",
+        )
+    assert out["success"] is False
+    assert "no origin" in out["error"]
 
 
 @pytest.mark.unit
@@ -744,3 +886,196 @@ def test_record_detected_crop_writes_to_project_root_not_preprocessed(tmp_path):
     _record_detected_crop(preprocessed, "E9-124_S0", params)
     assert (tmp_path / "configs" / "detected_crops.csv").exists()
     assert not (preprocessed / "configs" / "detected_crops.csv").exists()
+
+
+@pytest.mark.unit
+def test_scene_crop_origins_treats_z_as_optional(tmp_path):
+    """An XY-only crop leaves crop_z_min blank and the extractor uses z_start=0. Requiring Z here
+    would turn a supported filelist into a hard affine-alignment failure."""
+    csv_path = tmp_path / "filelist.csv"
+    csv_path.write_text(f"path,scene_index,crop_z_min,crop_y_min,crop_x_min\n{tmp_path / 'plate.nd2'},0,,12,34\n")
+    origins = scene_crop_origins({"file_list_csv": str(csv_path)}, tmp_path / "preprocessed", ["plate_S0"])
+    assert origins == {"plate_S0": (0, 12, 34)}
+
+
+@pytest.mark.unit
+def test_scene_crop_origins_requires_the_xy_coords(tmp_path):
+    """A row with no Y/X describes no crop at all — it must not yield a bogus (0,0,0) origin."""
+    csv_path = tmp_path / "filelist.csv"
+    csv_path.write_text(f"path,scene_index,crop_z_min,crop_y_min,crop_x_min\n{tmp_path / 'plate.nd2'},0,3,,\n")
+    assert scene_crop_origins({"file_list_csv": str(csv_path)}, tmp_path / "preprocessed", ["plate_S0"]) == {}
+
+
+@pytest.mark.unit
+def test_run_align_stage_resolves_folders_and_forwards_origins(tmp_path, monkeypatch):
+    """End-to-end wiring of the shared align step: denoise folder naming, transform-path lookup,
+    sibling selection and per-scene origins all reach the apply helper."""
+    out = tmp_path / "preprocessed"
+    dn = out / "BROffsetCorrected_AttenuationCorrected_Denoised_Crop"
+    (dn / "plate_S0").mkdir(parents=True)
+    (out / "Raw_Crop").mkdir()
+    (out / "LabelFree_Crop").mkdir()
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "channel_alignment.json").write_text(
+        '{"488": {"type": "affine", "matrix": [[1,0,0,0],[0,1,0,0],[0,0,1,0]], "voxel_um": [1,1,1]}}'
+    )
+    (tmp_path / "configs" / "detected_crops.csv").write_text(
+        "file_stem,crop_z_min,crop_z_max,crop_y_min,crop_y_max,crop_x_min,crop_x_max\nplate,1,40,6,600,8,800\n"
+    )
+
+    captured: dict = {}
+
+    def fake_apply(denoise_dir, transforms, name_to_idx, **kwargs):
+        captured["denoise_dir"] = denoise_dir
+        captured["transforms"] = transforms
+        captured["kwargs"] = kwargs
+        return {"scenes_aligned": 1, "tifs_skipped_shape": 0}
+
+    monkeypatch.setattr("bfs2.preprocessing.channel_alignment.apply_channel_alignment_to_denoise_dir", fake_apply)
+    summary = _run_align_stage(
+        out,
+        {"crop_enabled": "True", "ch0_name": "TL", "ch1_name": "488"},
+        z_attenuation=True,
+        black_reference=True,
+        black_reference_mode="image",
+        file_stem="plate",
+    )
+    assert summary["scenes_aligned"] == 1
+    assert captured["denoise_dir"] == dn
+    assert "488" in captured["transforms"]
+    assert {d.name for d in captured["kwargs"]["also_crop_dirs"]} == {"Raw_Crop", "LabelFree_Crop"}
+    # The affine needs the scene's crop origin; it comes from the detected-crops record.
+    assert captured["kwargs"]["scene_origins"] == {"plate_S0": (1, 6, 8)}
+
+
+@pytest.mark.unit
+def test_run_align_stage_skips_when_no_transform_file(tmp_path, monkeypatch):
+    """A project without configs/channel_alignment.json is a no-op, not an error."""
+    monkeypatch.setattr(
+        "bfs2.preprocessing.channel_alignment.apply_channel_alignment_to_denoise_dir",
+        lambda *a, **k: pytest.fail("should not apply"),
+    )
+    (tmp_path / "preprocessed").mkdir()
+    assert (
+        _run_align_stage(
+            tmp_path / "preprocessed",
+            {},
+            z_attenuation=False,
+            black_reference=False,
+            black_reference_mode="image",
+        )
+        is None
+    )
+
+
+def _align_project(tmp_path, denoise_folder):
+    """A project whose denoise stage wrote `denoise_folder`, plus a transforms JSON."""
+    out = tmp_path / "preprocessed"
+    (out / denoise_folder / "plate_S0").mkdir(parents=True)
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "channel_alignment.json").write_text(
+        '{"488": {"type": "translation", "shift": [0,0,0], "voxel_um": [1,1,1]}}'
+    )
+    return out
+
+
+@pytest.mark.unit
+def test_run_align_stage_honours_denoise_input_source(tmp_path, monkeypatch):
+    """The denoise stage renames its output when `denoise_input_source` overrides the auto-detected
+    input, so deriving the folder from the black_reference/z_attenuation toggles alone targets a
+    folder that was never written. `denoise_input_source` defaults to "raw", not "auto", so this is
+    the shipped config rather than an exotic one."""
+    out = _align_project(tmp_path, "Raw_Denoised")  # denoise honoured the "raw" override
+    captured: dict = {}
+    monkeypatch.setattr(
+        "bfs2.preprocessing.channel_alignment.apply_channel_alignment_to_denoise_dir",
+        lambda denoise_dir, *a, **k: captured.setdefault("dir", denoise_dir) and None or {"scenes_aligned": 1},
+    )
+
+    _run_align_stage(
+        out,
+        {"ch0_name": "TL", "ch1_name": "488", "denoise_input_source": "raw"},
+        z_attenuation=False,
+        black_reference=True,  # toggles alone would say BROffsetCorrected_Denoised
+        black_reference_mode="image",
+    )
+    assert captured["dir"] == out / "Raw_Denoised"
+
+
+@pytest.mark.unit
+def test_run_align_stage_honours_a_custom_denoise_input_source(tmp_path, monkeypatch):
+    """`denoise_input_source="custom"` names the denoise output from the CUSTOM directory's name,
+    sniffed through the same ladder. `INPUT_SOURCE_TO_FOLDER` has no "custom" key, so resolving it
+    there falls back to the toggle-derived default and targets a folder denoise never wrote."""
+    out = _align_project(tmp_path, "BROffsetCorrected_Denoised")
+    custom = tmp_path / "BROffsetCorrected_Crop"  # what the user pointed denoise at
+    custom.mkdir()
+    captured: dict = {}
+    monkeypatch.setattr(
+        "bfs2.preprocessing.channel_alignment.apply_channel_alignment_to_denoise_dir",
+        lambda denoise_dir, *a, **k: captured.setdefault("dir", denoise_dir) and None or {"scenes_aligned": 1},
+    )
+
+    _run_align_stage(
+        out,
+        {
+            "ch0_name": "TL",
+            "ch1_name": "488",
+            "denoise_input_source": "custom",
+            "denoise_input_path": str(custom),
+        },
+        z_attenuation=False,
+        black_reference=False,  # toggles alone would say Raw_Denoised
+        black_reference_mode="image",
+    )
+    assert captured["dir"] == out / "BROffsetCorrected_Denoised"
+
+
+@pytest.mark.unit
+def test_run_align_stage_fails_loud_when_the_denoise_output_is_missing(tmp_path, monkeypatch):
+    """Alignment is configured but the denoised TIFFs aren't where we looked — name the params that
+    decide the folder rather than letting it surface as 'matched ZERO TIFFs'."""
+    monkeypatch.setattr(
+        "bfs2.preprocessing.channel_alignment.apply_channel_alignment_to_denoise_dir",
+        lambda *a, **k: pytest.fail("should not apply"),
+    )
+    out = _align_project(tmp_path, "Raw_Denoised")
+    with pytest.raises(ValueError, match="denoise_input_source"):
+        _run_align_stage(
+            out,
+            {"ch0_name": "TL", "ch1_name": "488"},  # no override -> looks for BROffsetCorrected_Denoised
+            z_attenuation=False,
+            black_reference=True,
+            black_reference_mode="image",
+        )
+
+
+@pytest.mark.unit
+def test_run_align_stage_tolerates_blank_csv_values(tmp_path, monkeypatch):
+    """`params.get(k, default)` returns the default only when the key is ABSENT. A hand-edited
+    processing_parameters.csv row left blank yields "", so int("") raises and Path("") resolves to
+    the project root — which exists, so the 'skipping alignment' branch would be bypassed and
+    read_text() would raise IsADirectoryError."""
+    out = _align_project(tmp_path, "Raw_Denoised")
+    captured: dict = {}
+
+    def fake_apply(denoise_dir, transforms, name_to_idx, **kwargs):
+        captured.update(kwargs)
+        return {"scenes_aligned": 1}
+
+    monkeypatch.setattr("bfs2.preprocessing.channel_alignment.apply_channel_alignment_to_denoise_dir", fake_apply)
+    summary = _run_align_stage(
+        out,
+        {
+            "ch0_name": "TL",
+            "ch1_name": "488",
+            "denoise_input_source": "raw",
+            "align_interp_order": "",
+            "align_transform_path": "",
+        },
+        z_attenuation=False,
+        black_reference=False,
+        black_reference_mode="image",
+    )
+    assert summary["scenes_aligned"] == 1
+    assert captured["interp_order"] == 1  # blank -> the documented default, not a crash

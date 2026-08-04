@@ -15,6 +15,7 @@ from typing import Any, TypedDict, cast
 import streamlit as st
 
 from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
+from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.path_utils import join_paths, to_posix_path
 
 from ..params import get_param, get_params, save_params_csv_simple, set_param
@@ -382,7 +383,6 @@ def _discover_channel_indices(
     tiff_targets: list[TiffTarget],
 ) -> list[ChannelOption]:
     """Scan selected TIFF targets for channel ids and map them to friendly names."""
-    chan_re = re.compile(r"_C(\d+)(?=[_.]|$)")
 
     found: set[int] = set()
     for target in tiff_targets:
@@ -390,9 +390,9 @@ def _discover_channel_indices(
         for f in target_path.rglob("*"):
             if not f.is_file() or f.suffix.lower() not in (".tif", ".tiff"):
                 continue
-            match = chan_re.search(f.name)
-            if match:
-                found.add(int(match.group(1)))
+            channel_idx = parse_channel_index(f.name)
+            if channel_idx is not None:
+                found.add(channel_idx)
 
     if not found:
         channel_count = int(get_param(params, "channel_count", 0) or 0)

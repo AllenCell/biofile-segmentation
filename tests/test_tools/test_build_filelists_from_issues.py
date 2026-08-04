@@ -1,4 +1,4 @@
-"""Tests for scripts/build_filelists_from_issues.py — the issues -> filelists driver."""
+"""Tests for bfs2/tools/build_filelists_from_issues.py — the issues -> filelists driver."""
 
 from __future__ import annotations
 
@@ -7,9 +7,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import build_filelists_from_issues as bfi  # noqa: E402
+from bfs2.tools import build_filelists_from_issues as bfi
 
 pytestmark = pytest.mark.unit
 

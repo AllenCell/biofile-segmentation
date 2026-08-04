@@ -91,6 +91,7 @@ from tifffile import memmap as tiff_memmap
 from tqdm import tqdm
 
 from bfs2.preprocessing.black_reference import plan_inner_workers
+from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.gpu_scheduler import (
     GPUDeviceScheduler,
     autotune_gpu_slots_per_device,
@@ -282,12 +283,11 @@ def _extract_channel_from_filename(filename: str, channel_names: list[str]) -> s
     if not channel_names:
         return None
 
-    # Try channel index pattern (_C0_, _C1_, etc.)
-    match = re.search(r"_C(\d+)_", filename)
-    if match:
-        ch_idx = int(match.group(1))
-        if 0 <= ch_idx < len(channel_names):
-            return channel_names[ch_idx]
+    # Channel index pattern. parse_channel_index skips the plate well name
+    # (row-C wells such as _C11_ would otherwise be read as the channel).
+    ch_idx = parse_channel_index(filename)
+    if ch_idx is not None and 0 <= ch_idx < len(channel_names):
+        return channel_names[ch_idx]
 
     # Try direct channel name match (case-insensitive)
     filename_lower = filename.lower()
@@ -342,14 +342,12 @@ def _get_channel_names_from_files(files: list[Path], params: dict[str, Any] | No
 
     if not channel_count or int(channel_count) == 0:
         # Auto-detect channel count from TIFF filenames (_C0_, _C1_, etc.)
-        import re
 
-        chan_re = re.compile(r"_C(\d+)[_.]")
         detected = set()
         for f in files:
-            m = chan_re.search(f.name)
-            if m:
-                detected.add(int(m.group(1)))
+            ch = parse_channel_index(f.name)
+            if ch is not None:
+                detected.add(ch)
         if detected:
             channel_count = len(detected)
             params["channel_count"] = str(channel_count)
@@ -2476,11 +2474,15 @@ def _run_z_normalization(
                     logging.debug(f"  Skipping {p.name} (channel: {channel}, not in selection)")
 
             if not filtered_files:
-                logging.warning(f"No files matched the specified channels: {channels_to_process}")
-                logging.warning(f"Expanded filter: {expanded_channels}")
-                logging.warning(f"Available channels: {all_channel_names}")
-                logging.warning(f"Sample files: {[p.name for p in files[:5]]}")
-                return
+                raise ValueError(
+                    f"Z-attenuation channel filter matched none of the {len(files)} input file(s). "
+                    f"Requested channels: {channels_to_process}; expanded filter: {sorted(expanded_channels)}; "
+                    f"channel names from processing_parameters.csv: {all_channel_names}; "
+                    f"sample files: {[p.name for p in files[:5]]}. "
+                    f"Check that ch0_name..ch{len(all_channel_names) - 1}_name in processing_parameters.csv "
+                    f"match the channels selected for z-attenuation, and that the input TIFFs use the "
+                    f"canonical _C<idx>_T<tp>.tif naming."
+                )
 
             files = filtered_files
             logging.info(f"After filtering: {len(files)} files to process")

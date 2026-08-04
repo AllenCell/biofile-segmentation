@@ -34,8 +34,6 @@ TPL=/mnt/c/dev/BFS2_2.26.1_3.14/BFS/project
 CP3='C:\dev\BFS2_2.26.1_3.14\BFS\.venv-cp3\Scripts\python.exe'
 SRC=/mnt/c/dev/BFS2_main_source_aicsfiles/BFS
 SP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # dir holding this script + patch_rundir_from_report.py
-PROC="$(wslpath -w "$SRC/scripts/process_and_train.py")"
-BN="$(wslpath -w "$SRC/scripts/batch_norm.py")"
 
 # 7 processable barcodes (808 non-processable, 847 included per user). Order = numeric.
 BCS="3500008771,3500008806,3500008807,3500008811,3500008816,3500008817,3500008847"
@@ -43,7 +41,7 @@ BOOT=3500008847          # no data -> bootstrap for histogram raw_max
 REDO="3500008817,3500008847"   # (re)run pass A for these with correct raw_max
 
 # preprocess a barcode set (default all)
-run_pp(){ local bcs="${1:-all}"; "$WINPY" "$PROC" --project-root "$ROOTW" --barcodes "$bcs" \
+run_pp(){ local bcs="${1:-all}"; "$WINPY" -m bfs2.tools.process_and_train --project-root "$ROOTW" --barcodes "$bcs" \
     --variant windows --params-variant default --run-type no_batch_norm --stages preprocess \
     --gpu --limit-stacks 5 --cp3-python "$CP3" 2>&1 \
     | grep -Ei "Batch Complete|Preprocessing failed:|Ch[0-9]: raw_max=" | tail -25; }
@@ -149,7 +147,7 @@ run_pp "$REDO"
 for bc in "${REDO_ARR[@]}"; do assert_complete "$bc"; done
 
 echo "########## PHASE 2: batch_norm (out_min/out_max from float_stats) -> run-dir + templates ##########"
-"$WINPY" "$BN" --project-root "$NBNW" --barcodes "$BCS" --headroom 0.20 2>&1 | tail -3
+"$WINPY" -m bfs2.tools.batch_norm --project-root "$NBNW" --barcodes "$BCS" --headroom 0.20 2>&1 | tail -3
 python3 "$SP/patch_rundir_from_report.py" "$NBNL/batch_norm_report.csv" "$NBNL"
 # copy converged const_ch from run-dir CSVs into templates for the fresh pass B (scoped to BCS)
 BCS="$BCS" python3 - <<'PYEOF'

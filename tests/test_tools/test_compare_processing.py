@@ -1,4 +1,4 @@
-"""Tests for scripts/compare_processing.py — GUI vs headless output comparison."""
+"""Tests for bfs2/tools/compare_processing.py — GUI vs headless output comparison."""
 
 from __future__ import annotations
 
@@ -8,9 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import compare_processing as cp  # noqa: E402
+from bfs2.tools import compare_processing as cp
 
 pytestmark = pytest.mark.unit
 

@@ -8,8 +8,6 @@ the .bat wrappers included it, and the Beaker spec omitted it *and* `classify`.
 from __future__ import annotations
 
 import inspect
-import sys
-from pathlib import Path
 
 import pytest
 
@@ -100,12 +98,9 @@ def test_beaker_spec_default_is_a_valid_stage_list():
     assert "classify" not in selected
 
 
-def test_standalone_script_mirror_matches_the_registry(monkeypatch):
-    """scripts/process_and_train.py restates these to stay import-free; they must agree."""
-    # syspath_prepend, not sys.path.insert: a bare insert outlives the test and can
-    # shadow later imports that share a name with something under scripts/.
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "scripts"))
-    import process_and_train as pat
+def test_standalone_script_mirror_matches_the_registry():
+    """bfs2/tools/process_and_train.py restates these to stay import-free; they must agree."""
+    from bfs2.tools import process_and_train as pat
 
     assert pat.CANONICAL_STAGE_ORDER == PIPELINE_STAGES
     assert pat.DEFAULT_WORKFLOW_STAGES == DEFAULT_WORKFLOW_STAGES

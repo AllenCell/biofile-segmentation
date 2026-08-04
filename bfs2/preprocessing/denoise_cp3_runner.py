@@ -18,6 +18,8 @@ from typing import Any
 import numpy as np
 from tifffile import imread, imwrite
 
+_CHANNEL_TOKEN_RE = re.compile(r"(?:^|[_-])C(\d+)(?=_T\d|[_-](?!\d)|\.|$)", re.IGNORECASE)
+
 
 def _fast_exit(code: int) -> None:
     """Flush streams, drop CUDA state, and exit immediately.
@@ -1515,9 +1517,12 @@ def _resolve_all_channels(raw: str) -> list[int]:
         if p.is_dir():
             found: set[int] = set()
             for tif in p.rglob("*.tif"):
-                m = re.search(r"_C(\d+)_", tif.name)
-                if m:
-                    found.add(int(m.group(1)))
+                # Mirrors bfs2/utils/channel_naming.py (not imported: this runner is
+                # spawned standalone in the CP3 env). Last token, and the lookahead
+                # rejects the plate well name (_C11_49) so row-C wells parse correctly.
+                chans = _CHANNEL_TOKEN_RE.findall(tif.name)
+                if chans:
+                    found.add(int(chans[-1]))
             if found:
                 return sorted(found)
     except Exception:

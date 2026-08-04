@@ -3700,7 +3700,7 @@ class BFS2CLI:
             print(f"Valid stages: {', '.join(PIPELINE_STAGES)}")
             return 1
         # Re-emit in canonical order (and de-duplicate), matching
-        # scripts/process_and_train.py::normalize_stages. The dispatch loop below runs
+        # bfs2/tools/process_and_train.py::normalize_stages. The dispatch loop below runs
         # one stage per _run_batch_pipeline call, so that function's canonical block
         # ordering never applies: `--stages track,classify` would run tracking before
         # classification and silently drop phenotype splitting.
@@ -5826,7 +5826,7 @@ class BeakerCommands:
               --projects-source ai2/lumenoid-projects --zoo-source ai2/labelfree-zoo \\
               --cluster ai2/jupiter-cirrascale-2 --budget ai2/bfs2 --gpu-count 1
 
-        ``scripts/labelfree_train.py --target beaker`` builds these specs for you
+        ``bfs2/tools/labelfree_train.py --target beaker`` builds these specs for you
         across many projects; use this for a single manual job.
 
         Args:

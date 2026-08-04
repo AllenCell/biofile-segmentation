@@ -1,4 +1,4 @@
-"""Tests for scripts/_winpy.py — external-Python re-exec helpers."""
+"""Tests for bfs2/tools/_winpy.py — external-Python re-exec helpers."""
 
 from __future__ import annotations
 
@@ -7,9 +7,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import _winpy  # noqa: E402
+from bfs2.tools import _winpy
 
 pytestmark = pytest.mark.unit
 

@@ -21,9 +21,12 @@ For the full, all‑plates version and the deeper "why", see the
 
 ## Prefer clickable? Three `.bat` files
 
-If you'd rather not touch PowerShell, `scripts\windows\` has double‑clickable batch files that wrap
-this whole flow (and `scripts/linux/` has the equivalent `.sh` scripts for a Linux/macOS host —
-same steps, `/allen` paths, `chmod +x` then run). Each also writes a per‑barcode
+If you'd rather not touch PowerShell, double‑clickable batch files wrap this whole flow. They ship
+as package data, so a plain `pip install bfs2` has them too — run **`bfs tools-path`** to print the
+directory. Windows and Linux/macOS wrappers live in separate platform directories
+(`bfs tools-path --platform linux` for the `.sh` equivalents — same steps, `/allen` paths, `chmod +x`
+then run); the installer copies the ones for *your* platform to `<install>\BFS\scripts\` for
+double‑clicking. Each also writes a per‑barcode
 `<barcode>.channel_map.csv` (`index,name,role`) so you can double‑check the channel name resolution
 against the raw files. Edit the paths at the top of each if your layout differs:
 
@@ -55,7 +58,6 @@ install once from the copy already on your C: drive.
 Open **PowerShell** and set the paths:
 
 ```powershell
-$SRC = "C:\dev\BFS2_main_source_aicsfiles\BFS"   # the source checkout: has scripts\ + .claude\
 $BFS = "C:\dev\BFS2_2.26.1_3.14\BFS"             # the 2.26.1 installer: engine + zoo + params + project
 $PY  = "$BFS\.venv\Scripts\python.exe"           # the 2.26.1 Python
 $env:Path = "$BFS\.venv\Scripts;" + $env:Path    # so `bfs` on this session = the 2.26.1 one
@@ -88,7 +90,7 @@ genuinely tuned (crop on, `anisotropy_ratio` ≈ 3.09), not the stock template.
 Confirm FMS returns a sane position count before spending a real query:
 
 ```powershell
-& $PY "$SRC\scripts\fms_barcode_filelist.py" `
+& $PY -m bfs2.tools.fms_barcode_filelist `
     --barcode 3500008771 `
     --br-path '\\allen\programs\allencell\data\proj0\74a\cf7\11a\7d0\32d\a98\741\eeb\b60\2c5\29\br_20260428.nd2' `
     --br-fms-id 292c5b60eeb741a9832d7d011acf774a `
@@ -107,7 +109,7 @@ those 5. `--base-params` remaps the tuned CSV's channel indices to **this** plat
 (`Dummy,TL,488,640` → nuclei=3, cyto=2, bf=1/TL, `Dummy` dropped) and writes a per‑barcode params CSV.
 
 ```powershell
-& $PY "$SRC\scripts\fms_barcode_filelist.py" `
+& $PY -m bfs2.tools.fms_barcode_filelist `
     --barcode 3500008771 `
     --br-path '\\allen\programs\allencell\data\proj0\74a\cf7\11a\7d0\32d\a98\741\eeb\b60\2c5\29\br_20260428.nd2' `
     --br-fms-id 292c5b60eeb741a9832d7d011acf774a `
@@ -172,7 +174,7 @@ and cell trains on GPU 1 in parallel**:
 
 ```powershell
 $ZOO = "$BFS\models\labelfree"
-& $PY "$SRC\scripts\labelfree_train.py" `
+& $PY -m bfs2.tools.labelfree_train `
     --projects "3500008771=$BFS\project\3500008771" `
     --init-nuclei "$ZOO\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" `
     --init-cell   "$ZOO\Nikon_40x_WI_case1\cell\epoch_707.ckpt" `
@@ -188,7 +190,7 @@ Identical, but pin to one GPU — the two compartments train **sequentially** on
 
 ```powershell
 $ZOO = "$BFS\models\labelfree"
-& $PY "$SRC\scripts\labelfree_train.py" `
+& $PY -m bfs2.tools.labelfree_train `
     --projects "3500008771=$BFS\project\3500008771" `
     --init-nuclei "$ZOO\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" `
     --init-cell   "$ZOO\Nikon_40x_WI_case1\cell\epoch_707.ckpt" `
@@ -240,7 +242,6 @@ the rest of the plates, and finish with a `--scope pooled` model across all of t
 ```powershell
 # run_5stack.ps1  —  issue #69 (3500008771): 5 stacks, 5 epochs, nuclei+cell, both GPUs
 $ErrorActionPreference = 'Stop'   # stops on PS cmdlet errors; native exit codes still need explicit $LASTEXITCODE checks
-$SRC = "C:\dev\BFS2_main_source_aicsfiles\BFS"
 $BFS = "C:\dev\BFS2_2.26.1_3.14\BFS"
 $PY  = "$BFS\.venv\Scripts\python.exe"
 $env:Path = "$BFS\.venv\Scripts;" + $env:Path
@@ -251,7 +252,7 @@ $ZOO  = "$BFS\models\labelfree"
 $PROJ = "$BFS\project\$BC"
 
 # 1. filelist + per-barcode params (first 5 stacks)
-& $PY "$SRC\scripts\fms_barcode_filelist.py" --barcode $BC --br-path $BR --br-fms-id $BRID `
+& $PY -m bfs2.tools.fms_barcode_filelist --barcode $BC --br-path $BR --br-fms-id $BRID `
     --file-type "nd2,czi" --variants "windows,linux,beaker" --select-first 5 `
     --base-params "$BFS\configs\processing_parameters.csv" --output-dir $PROJ
 if ($LASTEXITCODE -ne 0) { throw "filelist build failed (exit $LASTEXITCODE)" }
@@ -268,7 +269,7 @@ if ($LASTEXITCODE -ne 0) { throw "bfs batch failed (exit $LASTEXITCODE)" }
 Copy-Item "$PROJ\$BC.processing_parameters.csv" "$PROJ\configs\processing_parameters.csv"
 
 # 4. train nuclei + cell, 5 epochs, both GPUs
-& $PY "$SRC\scripts\labelfree_train.py" --projects "$BC=$PROJ" `
+& $PY -m bfs2.tools.labelfree_train --projects "$BC=$PROJ" `
     --init-nuclei "$ZOO\Nikon_40x_WI_case1\nuclei\epoch_590.ckpt" `
     --init-cell   "$ZOO\Nikon_40x_WI_case1\cell\epoch_707.ckpt" `
     --compartments "nuclei,cell" --scope per-barcode --n-epochs 5 --test-split 0.2 `

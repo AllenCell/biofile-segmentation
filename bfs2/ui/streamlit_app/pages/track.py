@@ -7,13 +7,13 @@ mitosis detection, and comprehensive track filtering options.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import streamlit as st
 
 from bfs2.adapters import tracking_tuning_params_from_csv
 from bfs2.config.voxel_sampling import resolve_track_z_scale
+from bfs2.utils.channel_naming import parse_channel_index
 
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, set_state
@@ -171,10 +171,9 @@ def _scan_tracking_mask_options(project_root: Path, params: dict) -> list[tuple[
 
         channel_masks: dict[int, list[Path]] = {}
         for mask_file in mask_files:
-            match = re.search(r"_C(\d+)_", mask_file.name)
-            if not match:
+            ch_idx = parse_channel_index(mask_file.name)
+            if ch_idx is None:
                 continue
-            ch_idx = int(match.group(1))
             channel_masks.setdefault(ch_idx, []).append(mask_file)
 
         if not channel_masks:

@@ -12,7 +12,7 @@ from pathlib import Path
 import streamlit as st
 
 from bfs2.adapters import params_to_preprocess_request
-from bfs2.preprocessing.channel_alignment import classify_channel, generate_channel_alignment
+from bfs2.preprocessing.channel_alignment import generate_channel_alignment, resolve_alignment_channels
 from bfs2.utils.folder_naming import (
     get_input_source_display_name,
     get_preproc_folder_name,
@@ -106,6 +106,9 @@ _PREPROCESSING_PARAM_WIDGET_KEYS = [
     "zatt_use_gpu",
     "denoise_enabled",
     "align_enabled",
+    "align_transform_kind",
+    "align_ref_camera_channels",
+    "align_ref_channel",
     "denoise_skip_if_exists",
     "denoise_model",
     "denoise_method",
@@ -473,7 +476,7 @@ def gui_optimize_contrast_edits(project_dir: Path, params: dict) -> dict[str, st
     Resolves the nuclei/cyto roles from the page's ``nuclei_channel_index`` / ``cyto_channel_index``
     params and delegates to the canonical ``bfs2.preprocessing.denoise_contrast`` implementation, so
     the GUI lands the IDENTICAL per-plate ``const_ch{ch}`` recast (median across ALL denoise
-    ``float_stats_ch{N}.json`` scene sidecars) as ``7_batch_norm.bat`` / ``scripts/batch_norm.py``.
+    ``float_stats_ch{N}.json`` scene sidecars) as ``7_batch_norm.bat`` / ``bfs2/tools/batch_norm.py``.
 
     Pure (no Streamlit widgets) so it is unit-testable against the shared headless function. Returns
     ``{}`` when no fluorescent channel has a usable denoise float_stats sidecar yet.
@@ -711,7 +714,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
         key="optimize_contrast_per_plate_btn",
         help=(
             "Compute const_ch raw_max/out_min/out_max from float_stats_ch{N}.json, matching "
-            "scripts/batch_norm.py / process_and_train.py. Run denoise first."
+            "bfs2/tools/batch_norm.py / process_and_train.py. Run denoise first."
         ),
     ):
         if contrast_scope == "position":
@@ -1783,9 +1786,26 @@ def render_z_attenuation_tab(params: dict):
             )
 
 
-# Channel roles (from CHANNEL_ROLE_SETS) that are moving fluorescence channels
-# warped onto the brightfield reference (488=cyto, 640=nuclei).
-_FL_MOVING_ROLES = ("nuclei", "cyto")
+#: Bead transform models the alignment stage can fit and apply. ``affine`` (the default) corrects
+#: rotation/scale/shear and is rebased per scene by that scene's crop origin when applied to cropped
+#: stacks; ``translation`` is rigid only and crop-invariant.
+ALIGN_TRANSFORM_KINDS = ("affine", "translation")
+
+
+def dataset_channel_names(params: dict) -> list[str]:
+    """Channel names for this dataset, in acquisition order, from the ``ch{i}_name`` params.
+
+    Those params are written verbatim from the image metadata (``meta["channels"]``), so this is
+    whatever the microscope reports — no naming convention is assumed anywhere downstream.
+    Mirrors ``_channel_name_to_index_map`` in the preprocessing orchestrator.
+    """
+    indexed: list[tuple[int, str]] = []
+    for key, val in params.items():
+        m = re.fullmatch(r"ch(\d+)_name", str(key))
+        if m and str(val).strip():
+            indexed.append((int(m.group(1)), str(val).strip()))
+    indexed.sort()
+    return [name for _, name in indexed]
 
 
 def _resolve_bead_path(project_root: Path, params: dict) -> str:
@@ -1827,31 +1847,27 @@ def run_generate_alignment(project_root: Path, params: dict) -> dict:
     """Resolve inputs from ``params`` and generate ``configs/channel_alignment.json`` (pure, no Streamlit).
 
     Resolves the bead stack path (``bead_path`` param or ``<barcode>.beads_source.json``), the moving
-    fluorescence channel names + full channel-name list from the ``ch{i}_name`` params (via
-    :func:`classify_channel`), the transform kind (``translation``), and the voxel spacing from the
-    canonical ``voxel_z_um``/``voxel_xy_um`` params, then calls
-    :func:`generate_channel_alignment`. Fails loud (``ValueError``) when the bead path or moving FL
-    channels can't be resolved; returns the ``generate_channel_alignment`` summary dict.
+    channel names from the ``ch{i}_name`` params (written verbatim from the image metadata, so no
+    naming convention is assumed), splits them into reference-camera vs moving via
+    :func:`resolve_alignment_channels` (honouring ``align_ref_channel`` /
+    ``align_ref_camera_channels``), reads the transform kind and the voxel spacing from the
+    canonical ``voxel_z_um``/``voxel_xy_um`` params, then calls :func:`generate_channel_alignment`.
+    Fails loud (``ValueError``) when the bead path or the channel partition can't be resolved;
+    returns the ``generate_channel_alignment`` summary dict.
     """
     project_root = Path(project_root)
     bead_path = _resolve_bead_path(project_root, params)
 
-    # Ordered channel names from the ch{i}_name params (mirrors _channel_name_to_index_map).
-    indexed: list[tuple[int, str]] = []
-    for key, val in params.items():
-        m = re.fullmatch(r"ch(\d+)_name", str(key))
-        if m and str(val).strip():
-            indexed.append((int(m.group(1)), str(val).strip()))
-    indexed.sort()
-    channel_names = [name for _, name in indexed]
-    moving_channels = [name for name in channel_names if classify_channel(name) in _FL_MOVING_ROLES]
-    if not moving_channels:
-        raise ValueError(
-            f"No moving fluorescence channels resolved from ch{{i}}_name params (channels: {channel_names}). "
-            f"Expected at least one 488/640 channel."
-        )
+    channel_names = dataset_channel_names(params)
+    ref_channel, ref_camera, moving_channels = resolve_alignment_channels(
+        channel_names,
+        ref_channel=str(get_param(params, "align_ref_channel", "") or ""),
+        ref_camera_channels=str(get_param(params, "align_ref_camera_channels", "") or ""),
+    )
 
-    transform_kind = "translation"
+    transform_kind = str(get_param(params, "align_transform_kind", "affine")).strip().lower()
+    if transform_kind not in ALIGN_TRANSFORM_KINDS:
+        raise ValueError(f"align_transform_kind must be one of {list(ALIGN_TRANSFORM_KINDS)}, got {transform_kind!r}.")
     voxel_z = float(get_param(params, "voxel_z_um", 1.0))
     voxel_xy = float(get_param(params, "voxel_xy_um", 1.0))
     out_json_path = project_root / "configs" / "channel_alignment.json"
@@ -1863,6 +1879,8 @@ def run_generate_alignment(project_root: Path, params: dict) -> dict:
         channel_names=channel_names,
         transform_kind=transform_kind,
         voxel_um=(voxel_z, voxel_xy, voxel_xy),
+        ref_channel=ref_channel,
+        ref_camera_channels=ref_camera,
     )
 
 
@@ -1887,22 +1905,72 @@ def render_denoise_tab(params: dict):
         )
 
     sm.checkbox(
-        "Apply bead channel alignment (488->TL) after denoise",
+        "Apply bead channel alignment after denoise",
         "align_enabled",
         default=False,
         help=(
-            "Warp the moving FL channels onto the shared reference/brightfield using the "
-            "per-barcode transforms in configs/channel_alignment.json (post-denoise stage)."
+            "Warp every channel on the non-reference camera onto the reference camera's frame, "
+            "using the per-barcode transforms in configs/channel_alignment.json (post-denoise "
+            "stage). Reference-camera channels are never warped."
         ),
     )
 
     if sm.get("align_enabled"):
+        channel_names = dataset_channel_names(params)
+        sm.selectbox(
+            "Transform model",
+            "align_transform_kind",
+            options=list(ALIGN_TRANSFORM_KINDS),
+            default="affine",
+            help=(
+                "affine (default): full 3D transform, also correcting rotation/scale/shear. On "
+                "per-scene cropped stacks its matrix is rebased by each scene's crop origin. "
+                "translation: rigid camera offset only."
+            ),
+        )
+        sm.multiselect(
+            "Reference-camera channels (never warped)",
+            "align_ref_camera_channels",
+            options=channel_names,
+            help=(
+                "Channels sharing one camera are already co-registered, so they are never warped. "
+                "Leave empty to auto-detect from the channel names."
+            ),
+        )
+        # Restrict the fit reference to the reference-camera channels — a reference on the other
+        # camera would be warped onto itself. Empty selection means auto-detect, so offer them all.
+        ref_options = sm.get("align_ref_camera_channels") or channel_names
+        sm.selectbox(
+            "Reference channel (bead fit target)",
+            "align_ref_channel",
+            # "" is the stored value for auto-detect (matching the param default), shown as "(auto)"
+            # so the CSV never carries a UI-only sentinel string.
+            options=["", *ref_options],
+            default="",
+            format_func=lambda v: "(auto)" if not v else str(v),
+            help=(
+                "The fixed volume every other channel is registered against. Must be a "
+                "FLUORESCENCE channel on the reference camera — beads are bright point sources "
+                "there, whereas in brightfield they are rings the fit would chase."
+            ),
+        )
+        try:
+            ref, camera, moving = resolve_alignment_channels(
+                channel_names,
+                ref_channel=str(sm.get("align_ref_channel") or ""),
+                ref_camera_channels=sm.get("align_ref_camera_channels") or "",
+            )
+        except ValueError as exc:
+            st.warning(f"Channel roles unresolved: {exc}")
+        else:
+            st.caption(f"Reference camera: {camera} (fit against **{ref}**) — will transform: {moving}")
+
         if st.button(
             "Generate alignment matrix from bead stack",
             key="generate_alignment_btn",
             help=(
-                "Register the FL channels of the bead calibration stack onto brightfield and write "
-                "configs/channel_alignment.json for this project."
+                "Register each non-reference-camera channel of the bead calibration stack onto the "
+                "reference and write configs/channel_alignment.json for this project."
             ),
         ):
             project_root = Path(get_state("project_root", "project"))
@@ -1913,7 +1981,8 @@ def render_denoise_tab(params: dict):
                     st.error(f"Failed to generate alignment matrix: {exc}")
                 else:
                     st.success(
-                        f"Aligned channels {summary['channels']} (ref {summary['bf_channel']}) -> {summary['out_path']}"
+                        f"Aligned channels {summary['channels']} "
+                        f"(ref {summary['ref_channel']}) -> {summary['out_path']}"
                     )
 
     if not sm.get("denoise_enabled"):

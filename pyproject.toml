@@ -9,6 +9,12 @@ where = ["."]
 include = ["bfs2*"]
 exclude = ["tests*", "configs*", "scripts*", "install*"]
 
+# The numbered workflow wrappers ship inside the package so an install needs no source checkout;
+# the installer copies them into <install>/BFS/scripts, and `bfs tools-path` locates them for a
+# plain pip install. They are data, not modules — packages.find above only picks up importable code.
+[tool.setuptools.package-data]
+"bfs2.tools" = ["wrappers/windows/*.bat", "wrappers/linux/*.sh"]
+
 [project]
 name = "bfs2"
 version = "2.29.3"

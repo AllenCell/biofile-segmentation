@@ -82,7 +82,7 @@ Same steps, on a cadence, still in your session — but non-interactive per tick
 
 ### A3. Autonomous durable watcher (cron / systemd) — full walkthrough
 
-This is the only tier that survives a closed laptop. It runs **headless on the GPU/data host** (where `bfs`, the `\\allen` mounts, and the GPU live — the cloud can't run `bfs batch`), so there is **no Claude session and no MCP**: GitHub state goes through `scripts/github_issue_state.py` (REST + a `GITHUB_TOKEN`), and every interactive stop-and-ask is replaced by an auto-skip policy.
+This is the only tier that survives a closed laptop. It runs **headless on the GPU/data host** (where `bfs`, the `\\allen` mounts, and the GPU live — the cloud can't run `bfs batch`), so there is **no Claude session and no MCP**: GitHub state goes through `bfs2/tools/github_issue_state.py` (REST + a `GITHUB_TOKEN`), and every interactive stop-and-ask is replaced by an auto-skip policy.
 
 #### Prerequisites
 
@@ -262,11 +262,11 @@ The durable tier can't use the MCP tools, so the tick script calls this REST hel
 
 ```bash
 # List processable open issues as JSON (what the tick consumes)
-python scripts/github_issue_state.py list --repo <owner/repo> --label dataset \
+python -m bfs2.tools.github_issue_state list --repo <owner/repo> --label dataset \
     --skip-done --state-file ~/.bfs-issue-watcher/processed.json
 
 # Record an outcome (status label + comment) on an issue
-python scripts/github_issue_state.py record --repo <owner/repo> --number 70 \
+python -m bfs2.tools.github_issue_state record --repo <owner/repo> --number 70 \
     --outcome done --comment "processed -> /data/project/3500008806"
 ```
 

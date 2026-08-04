@@ -4,7 +4,7 @@
 # This is the "durable OS timer" tier of the /process-datasets skill: it runs
 # Steps 1->7 headless on the GPU/data host (where bfs, the \\allen mounts, and
 # the GPU live), with NO Claude session — so GitHub state goes through
-# scripts/github_issue_state.py (REST + GITHUB_TOKEN) instead of the MCP tools,
+# bfs2.tools.github_issue_state (REST + GITHUB_TOKEN) instead of the MCP tools,
 # and every interactive stop-and-ask is replaced by an auto-skip policy.
 #
 # REVIEW BEFORE INSTALLING. The skill emits this for you to read; wire it into
@@ -19,7 +19,6 @@
 # scripts/templates/bfs-issue-watcher.config.json).
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="${1:-$HOME/.bfs-issue-watcher/config.json}"
 [ -f "$CONFIG" ] || { echo "no config at $CONFIG (copy scripts/templates/bfs-issue-watcher.config.json)"; exit 1; }
 : "${GITHUB_TOKEN:?set GITHUB_TOKEN (SSO-authorized PAT) before running the watcher}"
@@ -56,14 +55,14 @@ echo "$LOG_PREFIX start repo=$CFG_REPO label=$CFG_LABEL target=$CFG_TARGET"
 LIST_ARGS=(list --repo "$CFG_REPO" --label "$CFG_LABEL")
 [ -n "$CFG_SKIP_DONE" ] && LIST_ARGS+=(--skip-done)
 [ -n "$STATE_FILE" ] && LIST_ARGS+=(--state-file "$STATE_FILE")
-QUEUE_JSON="$(python3 "$REPO_ROOT/scripts/github_issue_state.py" "${LIST_ARGS[@]}")"
+QUEUE_JSON="$(python3 -m bfs2.tools.github_issue_state "${LIST_ARGS[@]}")"
 N=$(python3 -c "import json,sys; print(len(json.load(sys.stdin)))" <<<"$QUEUE_JSON")
 echo "$LOG_PREFIX $N processable issue(s)"
 [ "$N" -eq 0 ] && { echo "$LOG_PREFIX nothing to do"; exit 0; }
 
 record() {  # record <number> <outcome> <comment>
   [ "$CFG_STATE_MODE" = "local" ] && return 0  # local-only: no label write-back
-  python3 "$REPO_ROOT/scripts/github_issue_state.py" record \
+  python3 -m bfs2.tools.github_issue_state record \
     --repo "$CFG_REPO" --number "$1" --outcome "$2" --comment "${3:-}" || \
     echo "$LOG_PREFIX WARN: could not record $2 on #$1"
 }
@@ -106,7 +105,7 @@ while IFS=$'\t' read -r NUM TITLE; do
     --file-type "$CFG_FILE_TYPES" --variants "$CFG_VARIANTS"
     --base-params "$CFG_PARAMS_CSV" --output-dir "$OUT/$SLUG")
   [ -n "$CFG_EXCLUDE_CHANNELS" ] && FMS_ARGS+=(--exclude-channel-names "$CFG_EXCLUDE_CHANNELS")
-  if ! python3 "$REPO_ROOT/scripts/fms_barcode_filelist.py" "${FMS_ARGS[@]}"; then
+  if ! python3 -m bfs2.tools.fms_barcode_filelist "${FMS_ARGS[@]}"; then
     policy zero_position "$NUM" "filelist build failed (0 positions or unresolved barcode)"
     continue
   fi
@@ -157,7 +156,7 @@ while IFS=$'\t' read -r NUM TITLE; do
       [ -n "$CFG_BEAKER_PROJECTS_SOURCE" ] && TRAIN_ARGS+=(--beaker-projects-source "$CFG_BEAKER_PROJECTS_SOURCE")
       [ -n "$CFG_BEAKER_ZOO_SOURCE" ] && TRAIN_ARGS+=(--beaker-zoo-source "$CFG_BEAKER_ZOO_SOURCE")
     fi
-    python3 "$REPO_ROOT/scripts/labelfree_train.py" "${TRAIN_ARGS[@]}" || \
+    python3 -m bfs2.tools.labelfree_train "${TRAIN_ARGS[@]}" || \
       echo "$LOG_PREFIX #$NUM WARN: training step failed (processing still succeeded)"
   fi
 

@@ -53,6 +53,7 @@ import numpy as np
 import zarr
 
 from bfs2.io.remote_file_utils import get_bioimage_kwargs
+from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST
 from bfs2.utils.path_utils import is_url_path, safe_path_exists
 
 from .nvcomp_codec import (
@@ -2674,7 +2675,7 @@ def convert_folder(
     recurse: bool = True,
     channels: str | None = None,
     times: str | None = None,
-    channel_regex: str = r"_C(\d+)_",
+    channel_regex: str = CHANNEL_REGEX_LAST,
     chunk_mode: str = "fixed",
     xy_chunk: int = 1024,
     z_chunk: int = 64,
@@ -2730,7 +2731,9 @@ def convert_folder(
     times : str, optional
         Time indices ('0' or '0,5-7' or 'all')
     channel_regex : str
-        Regex to extract channel index from filename (default: _C(\\d+)_)
+        Regex to extract channel index from filename. Defaults to
+        CHANNEL_REGEX_LAST, which selects the final channel token so a
+        row-C plate well (_C11_) is not read as the channel.
     xy_chunk : int
         XY chunk size
     z_chunk : int
@@ -3251,7 +3254,7 @@ def _convert_position_worker(
     nvcomp_device: int | None,
     threads: int,
     prefetch_readers: int = 4,
-    channel_regex: str = r"_C(\d+)_",
+    channel_regex: str = CHANNEL_REGEX_LAST,
     time_regex: str = r"_T(\d+)",
     dtype: str | None = None,
     overwrite: bool = False,

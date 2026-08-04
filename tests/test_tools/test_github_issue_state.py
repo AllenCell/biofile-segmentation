@@ -1,4 +1,4 @@
-"""Tests for scripts/github_issue_state.py — headless GitHub issue state."""
+"""Tests for bfs2/tools/github_issue_state.py — headless GitHub issue state."""
 
 from __future__ import annotations
 
@@ -8,9 +8,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import github_issue_state as gis  # noqa: E402
+from bfs2.tools import github_issue_state as gis
 
 pytestmark = pytest.mark.unit
 

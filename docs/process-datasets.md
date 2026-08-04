@@ -11,7 +11,7 @@ It runs three ways:
 
 - **Interactively** — the `/process-datasets` Claude Code skill asks a few questions and drives the run.
 - **On a cadence (watcher)** — under `/loop`, or as a durable `cron` / `systemd` timer.
-- **Directly** — call `scripts/fms_barcode_filelist.py` yourself and run `bfs batch`.
+- **Directly** — call `bfs2/tools/fms_barcode_filelist.py` yourself and run `bfs batch`.
 
 ```
 GitHub issue (title = barcode, body = BR fms-id + VAST path)
@@ -36,7 +36,7 @@ GitHub issue (title = barcode, body = BR fms-id + VAST path)
 
 ---
 
-## 2. The FMS filelist tool — `scripts/fms_barcode_filelist.py`
+## 2. The FMS filelist tool — `bfs2/tools/fms_barcode_filelist.py`
 
 Standalone tool (not imported by `bfs2`, so it never makes BFS un-installable for the public
 mirror). It queries FMS by plate barcode and writes a full BFS filelist per run target.
@@ -45,12 +45,12 @@ mirror). It queries FMS by plate barcode and writes a full BFS filelist per run 
 
 ```bash
 # Preview: how many positions + sample paths + channel layout, writes nothing
-python scripts/fms_barcode_filelist.py \
+python -m bfs2.tools.fms_barcode_filelist \
     --issue-title '3500008771' --issue-body "$(gh issue view 69 ... --json body -q .body)" \
     --dry-run-count
 
 # Full: filelists (windows/linux/beaker) + a per-barcode params CSV
-python scripts/fms_barcode_filelist.py \
+python -m bfs2.tools.fms_barcode_filelist \
     --issue-title '3500008771' --issue-body "<issue body>" \
     --base-params /path/to/tuned/processing_parameters.csv \
     --output-dir out/3500008771 \
@@ -104,7 +104,7 @@ Pass `--base-params <tuned.csv>`; the tool reads each barcode's actual channel n
 `nuclei_channel_index`, `cyto_channel_index`, `bf_channel_index`, `channels_to_process`,
 `blackref/zatt/denoise/crop_z_detect_channels`, `crop_roi_channel`, and `ch*_name`/`channel_count`.
 
-Roles live in `CHANNEL_ROLE_SETS` in `scripts/fms_barcode_filelist.py`:
+Roles live in `CHANNEL_ROLE_SETS` in `bfs2/tools/fms_barcode_filelist.py`:
 
 | Role | Channel names |
 |---|---|
@@ -179,7 +179,7 @@ bfs beaker submit out/3500008771/beaker-spec.yaml --workspace ai2/<ws>
 
 ---
 
-## 5b. Label-free training (ranked) — `scripts/labelfree_train.py`
+## 5b. Label-free training (ranked) — `bfs2/tools/labelfree_train.py`
 
 Once a barcode is processed into a project folder, fine-tune + **rank** label-free virtual-staining
 models over it. This wraps PR #477's `bfs train_labelfree_select`: it fine-tunes every base checkpoint
@@ -203,7 +203,7 @@ established, on that project:
 
 ```bash
 ZOO=models/labelfree
-python scripts/labelfree_train.py \
+python -m bfs2.tools.labelfree_train \
     --projects '3500008771=out/3500008771,3500008806=out/3500008806' \
     --init-nuclei "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,$ZOO/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,$ZOO/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt" \
     --init-cell   "$ZOO/Nikon_40x_WI_case1/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case2/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case3/cell/epoch_707.ckpt" \
@@ -261,7 +261,7 @@ Three ways, matching how durable it must be:
 - **Durable OS timer (unattended)** — install `scripts/watcher_tick.sh` and a `cron` line or
   `systemd --user` timer that runs it **headless** on the GPU/data host (only the local host has
   the GPU + `\\allen` mounts; the cloud can't run `bfs batch`). No Claude session, so GitHub state
-  goes through `scripts/github_issue_state.py` + `GITHUB_TOKEN`. Wrap each tick in `flock -n` so a
+  goes through `bfs2/tools/github_issue_state.py` + `GITHUB_TOKEN`. Wrap each tick in `flock -n` so a
   long batch never double-launches:
 
   ```cron
@@ -299,7 +299,7 @@ BASE="/path/to/tuned/processing_parameters.csv"
 for N in 69 70 71 72 73 74 75 76; do
   BODY=$(python -c "import json,sys; ...")   # or via the GitHub MCP tools
   TITLE=$(...)                               # issue title = barcode
-  python scripts/fms_barcode_filelist.py \
+  python -m bfs2.tools.fms_barcode_filelist \
       --issue-title "$TITLE" --issue-body "$BODY" \
       --base-params "$BASE" --output-dir out/"$TITLE"
 done
