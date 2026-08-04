@@ -23,6 +23,8 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.utils.channel_naming import find_channel_token
+
 logger = logging.getLogger(__name__)
 
 # Try to import tifffile
@@ -91,7 +93,7 @@ def parse_filename(filename: str) -> dict[str, Any] | None:
     # Pattern 2: Try to extract S# (scene), P# (position), C# (channel), and T# (timepoint)
     scene_match = re.search(r'_(S\d+)', basename)
     position_match = re.search(r'_(P\d+)', basename)
-    channel_match = re.search(r'_(C\d+)', basename)
+    channel_token = find_channel_token(basename)
     timepoint_match = re.search(r'_[Tt](\d+)', basename)
 
     if timepoint_match:
@@ -103,12 +105,15 @@ def parse_filename(filename: str) -> dict[str, Any] | None:
             position = position_match.group(1)  # e.g., "P0"
         else:
             position = "P0"
-        channel = channel_match.group(1) if channel_match else "C0"
+        channel = f"C{int(channel_token.group(1))}" if channel_token else "C0"
 
         # Full position: everything before the channel marker (exclude channel from full_position)
         # This prevents double-channel suffixes like _C1_C1
-        if channel_match:
-            chan_idx = basename.find(f"_{channel}")
+        if channel_token:
+            # Slice at the matched token itself. Rebuilding a search string from
+            # the parsed int loses zero padding (_C01_ -> "C1"), and the search
+            # would then land on the row-C well (_C11_) instead.
+            chan_idx = channel_token.start()
             if chan_idx > 0:
                 full_position = basename[:chan_idx]
             else:

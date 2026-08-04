@@ -8,6 +8,8 @@ Tests cover:
 - Convenience functions
 """
 
+from dataclasses import fields
+
 import pytest
 
 from bfs2.config.parameter_schema import (
@@ -202,6 +204,13 @@ class TestAlignParameters:
         assert params.align_transform_path == "configs/channel_alignment.json"
         assert params.align_interp_order == 1
         assert params.align_edge_crop is True
+        # Affine is the default transform: it corrects rotation/scale/shear, and on cropped stacks
+        # its matrix is rebased per scene. Translation stays selectable.
+        assert params.align_transform_kind == "affine"
+        assert params.align_crop_siblings is True
+        # Blank = auto-derive the reference camera from the role table; set per dataset otherwise.
+        assert params.align_ref_camera_channels == ""
+        assert params.align_ref_channel == ""
 
     @pytest.mark.unit
     def test_registered_on_bfs2_configuration(self):
@@ -219,6 +228,24 @@ class TestAlignParameters:
         assert rows["align_transform_path"] == "configs/channel_alignment.json"
         assert rows["align_interp_order"] == "1"
         assert rows["align_edge_crop"] == "True"
+        assert rows["align_transform_kind"] == "affine"
+        assert rows["align_crop_siblings"] == "True"
+        assert rows["align_ref_camera_channels"] == ""
+        assert rows["align_ref_channel"] == ""
+
+    @pytest.mark.unit
+    def test_processing_parameters_csv_carries_every_align_row(self):
+        """Scientists edit the shipped CSV in Excel/Sheets, so every align_* knob must be visible
+        there — not only in DEFAULT_PARAMS."""
+        import csv
+        from pathlib import Path
+
+        import bfs2.config as config_pkg
+
+        csv_path = Path(config_pkg.__file__).parent / "processing_parameters.csv"
+        with open(csv_path, newline="") as fh:
+            names = {row["Parameter"] for row in csv.DictReader(fh)}
+        assert {f.name for f in fields(AlignParameters)} <= names
 
 
 # ============================================================================

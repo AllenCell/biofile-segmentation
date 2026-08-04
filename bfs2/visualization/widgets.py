@@ -14,6 +14,8 @@ from typing import Any
 
 import numpy as np
 
+from bfs2.utils.channel_naming import parse_channel_index
+
 from .lineage_tree import LineageTreeWidget
 from .napari_viewer import (
     add_image_layer,
@@ -1171,8 +1173,8 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
 
         channel_files: dict[int, list] = {}
         for mf in all_mask_files:
-            match = re.search(r"_C(\d+)[_.]", mf.name)
-            channel = int(match.group(1)) if match else 0
+            ch = parse_channel_index(mf.name)
+            channel = ch if ch is not None else 0
             channel_files.setdefault(channel, []).append(mf)
 
         for channel, mask_files in sorted(channel_files.items()):
@@ -1267,8 +1269,8 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
         # time-axis convention used by the primary mask layer.
         stack = arr[np.newaxis, ...] if arr.ndim == 3 else arr
         full_scale = _full_scale_for_4d(stack, scale)
-        ch_match = re.search(r"_C(\d+)[_.]", mf.name)
-        channel_tag = f" C{ch_match.group(1)}" if ch_match else ""
+        ch_of_mf = parse_channel_index(mf.name)
+        channel_tag = f" C{ch_of_mf}" if ch_of_mf is not None else ""
         suffix = _derive_suffix(mf.name)
         layer_name = f"{scene_id} {layer_name_base}{channel_tag} {suffix}".strip()
         try:
@@ -1337,7 +1339,6 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
     per-kind/per-scene overlay layout ``{dir}/<kind>/{scene_id}/*.tif`` (each
     kind becomes its own colour-encoded image layer).
     """
-    import re
     from pathlib import Path
 
     from .dask_loaders import create_lazy_stack
@@ -1375,8 +1376,8 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
 
     channel_files: dict[int, list] = {}
     for imf in img_files:
-        match = re.search(r"_C(\d+)[_.]", imf.name)
-        channel = int(match.group(1)) if match else -1
+        ch = parse_channel_index(imf.name)
+        channel = ch if ch is not None else -1
         channel_files.setdefault(channel, []).append(imf)
 
     # A colour-encoded plugin overlay (e.g. a single kind selected as its own

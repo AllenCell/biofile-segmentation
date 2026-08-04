@@ -331,7 +331,7 @@ class AlignParameters:
     """Post-denoise bead channel-alignment parameters for preprocessing.
 
     Warps the moving FL channels (e.g. 488) onto the shared reference/brightfield
-    using the per-barcode transforms computed by ``scripts/align_channels.py`` and
+    using the per-barcode transforms computed by ``bfs2/tools/align_channels.py`` and
     saved to the canonical ``configs/channel_alignment.json``.
     """
 
@@ -341,14 +341,27 @@ class AlignParameters:
     # Per-barcode transforms JSON (canonical filename, relative to project root)
     align_transform_path: str = "configs/channel_alignment.json"
 
+    # Transform model fit from the bead stack: "affine" (full 3D, also corrects rotation/scale/
+    # shear) or "translation" (rigid only). Affine is the default; on per-scene cropped stacks its
+    # matrix is rebased by each scene's crop origin.
+    align_transform_kind: str = "affine"
+
+    # Channel names sharing the reference camera — never warped (they are co-registered by
+    # construction). Empty = auto-derive from the channel-role table.
+    align_ref_camera_channels: str = ""
+
+    # Which reference-camera channel is the fixed volume the fit registers against. Must be a
+    # fluorescence channel (beads are point sources there). Empty = auto-derive.
+    align_ref_channel: str = ""
+
     # Interpolation order for the warp (1 = linear)
     align_interp_order: int = 1
 
     # Crop all channels to their common valid FOV after warping (no zero rim)
     align_edge_crop: bool = True
 
-    # Propagate the edge-crop to the other preprocessing crop dirs (Raw_Crop,
-    # BROffsetCorrected_Crop, ...) so every preprocessing output shares the same dims
+    # Propagate the edge-crop to the other preprocessing outputs (Raw, BROffsetCorrected,
+    # AttenuationCorrected, LabelFree, ...) so every preprocessing output shares the same dims
     align_crop_siblings: bool = True
 
 

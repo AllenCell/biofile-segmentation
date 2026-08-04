@@ -1,11 +1,22 @@
 """Bead-based camera/channel alignment (registration math + pipeline apply).
 
-On dual-camera microscopes the fluorescence channels (e.g. 488 membrane, 640 nuclei) are
-imaged on a different camera than brightfield, so they can be offset/rotated relative to it.
-That misregistration degrades label-free membrane training. This module holds the pure,
-backend-agnostic registration math (bead detection, transform estimation, warping) shared by
-the ``scripts/align_channels.py`` CLI and the preprocessing pipeline, plus the pipeline-side
-apply helper that warps the denoised FL TIFFs of every scene in place.
+On a dual-camera microscope some channels share one camera — they are co-registered by
+construction and must never be warped — while the rest sit on a second camera, offset/rotated
+relative to them. That misregistration degrades label-free membrane training and any measurement
+combining channels. Every channel on the second camera is warped onto the reference camera's frame,
+each with its own fit (chromatic aberration differs per wavelength).
+
+The fit registers against a FLUORESCENCE channel on the reference camera: beads are bright point
+sources there, whereas in brightfield they are rings/dark spots the fit would chase.
+
+Channel names come from image metadata and differ per microscope, so nothing here assumes a naming
+convention — :func:`resolve_alignment_channels` derives the split from configured names, falling
+back to :data:`CHANNEL_ROLE_SETS` only when nothing is configured. The bead calibration image and
+the dataset must use matching channel names.
+
+This module holds the pure, backend-agnostic registration math (bead detection, transform
+estimation, warping) shared by the ``bfs2/tools/align_channels.py`` CLI and the preprocessing pipeline,
+plus the pipeline-side apply helper that warps the denoised TIFFs of every scene in place.
 
 Heavy/optional deps (numpy/scipy/cupy/tifffile) are imported inside the functions that use
 them so this module imports cleanly on a CI runner without them (mirroring the other
@@ -15,13 +26,14 @@ available, else NumPy; point-cloud ops (matching, least-squares) stay on the CPU
 
 from __future__ import annotations
 
-import re
+import logging
 import threading
 from pathlib import Path
 from typing import Any
 
-_CH_RE = re.compile(r"_C(\d+)_")
+from bfs2.utils.channel_naming import parse_channel_index
 
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Channel-role classification (canonical source of truth; the FMS filelist tool
@@ -52,6 +64,104 @@ def classify_channel(name: str, role_sets: dict[str, set[str]] = CHANNEL_ROLE_SE
         if n in names:
             return role
     return f"other:{n}"
+
+
+def parse_channel_list(value: str | list[str] | None) -> list[str]:
+    """Comma-separated channel names (or an already-split list) -> stripped, non-empty names."""
+    if value is None:
+        return []
+    items = value if isinstance(value, list) else str(value).split(",")
+    return [str(c).strip() for c in items if str(c).strip()]
+
+
+def _match_channel(name: str, available: list[str]) -> str | None:
+    """``available`` entry matching ``name`` case-insensitively / whitespace-stripped."""
+    key = name.strip().lower()
+    return next((n for n in available if n.strip().lower() == key), None)
+
+
+def resolve_alignment_channels(
+    channel_names: list[str],
+    *,
+    ref_channel: str = "",
+    ref_camera_channels: str | list[str] = "",
+) -> tuple[str, list[str], list[str]]:
+    """``(reference, reference_camera, moving)`` for a dataset's channel names.
+
+    Channel names come from image metadata and differ per microscope, so nothing here assumes a
+    naming convention — the partition is:
+
+    * ``reference_camera``: the channels sharing the reference camera. They are NEVER warped (they
+      are co-registered by construction). Given explicitly via ``ref_camera_channels``.
+    * ``reference``: which of those is the fixed volume the fit registers against. It must be a
+      fluorescence channel — beads are bright point sources there, whereas in brightfield they are
+      rings/dark spots that the fit would chase.
+    * ``moving``: everything else, minus ``empty``-roled blank channels (which carry no beads). Each
+      moving channel gets its OWN transform — chromatic aberration differs per wavelength.
+
+    Taking ``moving`` as the complement is what makes this general: a channel the role table has
+    never heard of (``other:405``) is included without being enumerated anywhere.
+
+    When a parameter is unset the value is auto-derived from :data:`CHANNEL_ROLE_SETS` — reference
+    camera = brightfield-roled plus nuclei-roled, reference = the nuclei-roled channel else the
+    brightfield-roled one. That reproduces the conventional layout without hardcoding it as the only
+    option. If auto-derivation finds nothing (custom naming), this raises rather than guessing.
+
+    Matching is case-insensitive and whitespace-stripped; returned names are the caller's spellings.
+    """
+    available = [c for c in (n.strip() for n in channel_names) if c]
+    if not available:
+        raise ValueError("resolve_alignment_channels: no channel names given.")
+
+    requested_camera = parse_channel_list(ref_camera_channels)
+    if requested_camera:
+        camera: list[str] = []
+        for name in requested_camera:
+            hit = _match_channel(name, available)
+            if hit is None:
+                raise ValueError(
+                    f"Reference-camera channel {name!r} is not in this dataset (channels: {available}). "
+                    f"Set align_ref_camera_channels to names from that list."
+                )
+            if hit not in camera:
+                camera.append(hit)
+    else:
+        camera = [c for c in available if classify_channel(c) in ("brightfield", "nuclei")]
+
+    if ref_channel.strip():
+        reference = _match_channel(ref_channel, available)
+        if reference is None:
+            raise ValueError(
+                f"Reference channel {ref_channel!r} is not in this dataset (channels: {available}). "
+                f"Set align_ref_channel to a name from that list."
+            )
+        if reference not in camera:
+            raise ValueError(
+                f"Reference channel {reference!r} is not among the reference-camera channels {camera}. "
+                f"The fit reference must sit on the reference camera, or it would be warped onto itself. "
+                f"Add it to align_ref_camera_channels."
+            )
+    else:
+        reference = next(
+            (c for c in camera if classify_channel(c) == "nuclei"),
+            next((c for c in camera if classify_channel(c) == "brightfield"), ""),
+        )
+
+    if not camera or not reference:
+        raise ValueError(
+            f"Could not work out which channels share the reference camera from {available}. "
+            f"These names are not in the built-in role table, so set align_ref_camera_channels "
+            f"(the channels that must never be warped) and align_ref_channel (the fluorescence "
+            f"channel among them to register against) explicitly."
+        )
+
+    moving = [c for c in available if c not in camera and classify_channel(c) != "empty"]
+    if not moving:
+        raise ValueError(
+            f"No moving channels left to align: every channel in {available} is either on the "
+            f"reference camera ({camera}) or an empty/blank channel. Nothing to do."
+        )
+    return reference, camera, moving
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +441,23 @@ def estimate_affine(moving_pts: Any, fixed_pts: Any) -> Any:
     return sol.T  # 3 x 4  (moving = T @ [fixed,1])
 
 
+def rebase_affine_to_crop(matrix3x4: Any, origin: Any) -> Any:
+    """The same 3x4 affine expressed in crop-local voxel coordinates.
+
+    :func:`estimate_affine` is fit in FULL-FOV bead-image coordinates (``moving = A @ fixed + b``).
+    A per-scene 3D-bbox crop shifts BOTH channels by the same origin ``o`` (the crop box is
+    computed once per scene and applied to every channel), so ``fixed_full = fixed_crop + o`` and
+    ``moving_full = moving_crop + o``, giving ``moving_crop = A @ fixed_crop + (b + (A - I) @ o)``.
+    Only the translation column changes — the linear part is crop-invariant.
+    """
+    import numpy as np
+
+    m = np.asarray(matrix3x4, dtype=np.float64)
+    a, b = m[:, :3], m[:, 3]
+    o = np.asarray(origin, dtype=np.float64)
+    return np.hstack([a, (b + (a - np.eye(3)) @ o).reshape(3, 1)])
+
+
 def apply_translation(volume: Any, shift: Any, order: int = 1) -> Any:
     """Shift ``volume`` by (dz,dy,dx), staying on the input's backend (GPU via cupyx, else scipy)."""
     xp = _module_of(volume)
@@ -434,16 +561,31 @@ def radial_profile(
     return out
 
 
-def transform_to_json(kind: str, transform: Any, channel: str, voxel_um: tuple[float, float, float]) -> dict[str, Any]:
+def transform_to_json(
+    kind: str,
+    transform: Any,
+    channel: str,
+    voxel_um: tuple[float, float, float],
+    reference: str = "",
+) -> dict[str, Any]:
+    """One ``channel_alignment.json`` entry.
+
+    ``reference`` records the channel this transform was fit against, so the apply stage can skip a
+    reference-camera channel without re-deriving the partition, and so each entry is
+    self-describing. Omitted (empty) only for a legacy caller.
+    """
     import numpy as np
 
     t = np.asarray(transform).tolist()
-    return {
+    entry: dict[str, Any] = {
         "channel": channel,
         "type": kind,
         ("shift" if kind == "translation" else "matrix"): t,
         "voxel_um": list(voxel_um),
     }
+    if reference:
+        entry["reference"] = reference
+    return entry
 
 
 # ---------------------------------------------------------------------------
@@ -489,11 +631,12 @@ def generate_channel_alignment(
     bead_path: str | Path,
     out_json_path: str | Path,
     *,
-    moving_channels: list[str],
+    moving_channels: list[str] | None = None,
     channel_names: list[str] | None = None,
-    transform_kind: str = "translation",
+    transform_kind: str = "affine",
     voxel_um: tuple[float, float, float] | None = None,
-    bf_channel: str | None = None,
+    ref_channel: str | None = None,
+    ref_camera_channels: str | list[str] = "",
     skip_missing_channels: bool = False,
     min_distance: int = 5,
     threshold_rel: float = 0.2,
@@ -503,86 +646,109 @@ def generate_channel_alignment(
     config orchestration, so an in-app / headless caller doesn't import from ``scripts/``).
 
     Loads the bead volume via :func:`load_channels` (all channels when ``channel_names`` is
-    ``None``, else that case-insensitive subset), resolves the brightfield reference channel
-    (``bf_channel`` name override when given, else via :func:`classify_channel`/
-    :data:`CHANNEL_ROLE_SETS`), then for each requested moving FL channel registers it onto the
-    reference with :func:`compute_channel_alignment` and records its :func:`transform_to_json`
-    entry. The assembled ``{channel: transform}`` dict is written to ``out_json_path`` with the
-    exact shape the apply stage + existing tests consume (``type`` + ``shift``/``matrix`` keyed by
-    channel name). Volume-touching work runs on the backend :func:`align_backend` picks.
+    ``None``, else that case-insensitive subset), resolves the reference channel, then for each
+    moving channel registers it onto that reference with :func:`compute_channel_alignment` and
+    records its :func:`transform_to_json` entry. The assembled ``{channel: transform}`` dict is
+    written to ``out_json_path`` with the shape the apply stage consumes (``type`` +
+    ``shift``/``matrix`` keyed by channel name). Volume-touching work runs on the backend
+    :func:`align_backend` picks.
 
-    ``bf_channel``: explicit brightfield channel-name override (e.g. a non-``TL`` reference or the
-    CLI ``--bf-channel``); matched case-insensitively against the loaded channels. When ``None``,
-    the reference is resolved by role via :func:`classify_channel`.
+    ``ref_channel``: the fixed volume every moving channel is registered against — a FLUORESCENCE
+    channel on the reference camera (beads are bright point sources there; in brightfield they are
+    rings/dark spots the fit would chase). Matched case-insensitively. When ``None``, resolved by
+    role: the nuclei-roled channel, else the brightfield-roled one.
 
-    ``skip_missing_channels``: when ``True`` (the headless batch behaviour), a requested moving
-    channel that is absent from the bead image is logged and skipped and the channels that WERE
-    found are still aligned + written; when ``False`` (the default, e.g. an interactive request), an
-    absent channel raises. Either way, if NO moving channel could be aligned a ``ValueError`` is
-    raised and nothing is written.
+    ``ref_camera_channels``: names sharing the reference camera. They are co-registered by
+    construction, so they are never warped even if passed in ``moving_channels``. The reference
+    itself is always included.
 
-    Fails loud: raises ``FileNotFoundError`` if a local bead file is missing, and ``ValueError`` if
-    no brightfield can be resolved, ``bf_channel`` is not in the image, a requested moving channel
-    is absent (unless ``skip_missing_channels``), or no channel could be aligned.
+    ``moving_channels``: leave empty to derive the moving set from the bead image's own channel
+    names via :func:`resolve_alignment_channels` — everything not on the reference camera. Pass an
+    explicit list only to narrow that.
 
-    Returns a summary dict: ``out_path``, ``bf_channel``, ``transform_kind``, ``voxel_um``,
+    ``skip_missing_channels``: when ``True`` (the headless batch behaviour), a moving channel absent
+    from the bead image is logged and skipped and the channels that WERE found are still aligned +
+    written; when ``False`` (the default, e.g. an interactive request), an absent channel raises.
+    Either way, if NO moving channel could be aligned a ``ValueError`` is raised and nothing is
+    written.
+
+    Fails loud: ``FileNotFoundError`` if a local bead file is missing, and ``ValueError`` if no
+    reference can be resolved, ``ref_channel`` is not in the bead image, a moving channel is absent
+    (unless ``skip_missing_channels``), or no channel could be aligned. The channel-name errors show
+    the bead image's names alongside the dataset's, because the scheme requires the two to match.
+
+    Returns a summary dict: ``out_path``, ``ref_channel``, ``transform_kind``, ``voxel_um``,
     ``channels`` (aligned moving channels), ``transforms`` (the written JSON), ``n_beads`` and
     ``residuals`` (pre/post median µm) per channel, plus ``volumes`` (loaded per-channel arrays)
     and ``per_channel`` (each channel's full ``result`` dict, ``aligned`` volume, and ``moving``
     volume) so a CLI caller can render its report/QC without reloading.
     """
     import json
-    import logging
 
     bead = Path(bead_path)
     is_remote = str(bead_path).lower().startswith(("http://", "https://", "s3://"))
     if not is_remote and not bead.exists():
         raise FileNotFoundError(f"Bead calibration image not found: {bead_path}")
     voxel = tuple(voxel_um) if voxel_um is not None else (1.0, 1.0, 1.0)
-    moving = [c.strip() for c in moving_channels if c and c.strip()]
-    if not moving:
-        raise ValueError("generate_channel_alignment: moving_channels is empty; pass the FL channel name(s) to align.")
+    moving = parse_channel_list(moving_channels)
 
     vols = load_channels(str(bead_path), channel_names)
     if not vols:
         raise ValueError(f"No channels loaded from bead image {bead_path} (channel_names={channel_names}).")
 
-    if bf_channel and bf_channel.strip():
-        key = bf_channel.strip().lower()
-        bf_name = next((n for n in vols if n.strip().lower() == key), None)
-        if bf_name is None:
+    if not moving:
+        # No explicit list: derive the partition from the bead image's own channel names, so a
+        # caller only has to say which channels share the reference camera (or nothing at all).
+        ref_channel, ref_camera_channels, moving = resolve_alignment_channels(
+            list(vols), ref_channel=ref_channel or "", ref_camera_channels=ref_camera_channels
+        )
+
+    # The reference must exist in the BEAD image — that is the one hard requirement of the scheme:
+    # bead and dataset must use matching channel names, or a reference resolved on one is
+    # meaningless on the other. Fail loud showing both name sets rather than guessing a mapping.
+    ref_name = _match_channel(ref_channel, list(vols)) if ref_channel and ref_channel.strip() else None
+    if ref_name is None and ref_channel and ref_channel.strip():
+        raise ValueError(
+            f"Reference channel {ref_channel!r} is not in bead image {bead_path}.\n"
+            f"  bead image channels: {list(vols)}\n"
+            f"  requested reference: {ref_channel!r}\n"
+            f"The bead image and the dataset must use matching channel names."
+        )
+    if ref_name is None:
+        ref_name = next((n for n in vols if classify_channel(n) == "nuclei"), None) or next(
+            (n for n in vols if classify_channel(n) == "brightfield"), None
+        )
+        if ref_name is None:
             raise ValueError(
-                f"Requested brightfield channel {bf_channel!r} is not present in bead image "
-                f"{bead_path} (channels: {list(vols)})."
+                f"No reference channel could be resolved from bead image {bead_path} "
+                f"(channels: {list(vols)}). These names are not in the built-in role table — pass "
+                f"ref_channel explicitly (align_ref_channel)."
             )
-    else:
-        bf_name = next((n for n in vols if classify_channel(n) == "brightfield"), None)
-        if bf_name is None:
-            raise ValueError(
-                f"No brightfield reference channel could be resolved from bead image {bead_path} "
-                f"(channels: {list(vols)}; brightfield names: {sorted(CHANNEL_ROLE_SETS['brightfield'])}). "
-                f"Pass bf_channel to name it explicitly."
-            )
-    bf_vol = vols[bf_name]
+    ref_vol = vols[ref_name]
+    never_warp = {c.strip().lower() for c in parse_channel_list(ref_camera_channels)} | {ref_name.strip().lower()}
 
     transforms: dict[str, dict[str, Any]] = {}
     per_channel: dict[str, dict[str, Any]] = {}
     for ch in moving:
-        if ch == bf_name or classify_channel(ch) == "brightfield":
-            continue  # never align the reference to itself
+        if ch.strip().lower() in never_warp:
+            continue  # on the reference camera — co-registered already, never warp it
         mv = vols.get(ch)
         if mv is None:
             mv = next((v for n, v in vols.items() if n.strip().lower() == ch.lower()), None)
         if mv is None:
             if skip_missing_channels:
-                logging.warning("channel %r not in bead image %s; skipping.", ch, bead_path)
+                logger.warning("channel %r not in bead image %s; skipping.", ch, bead_path)
                 continue
             raise ValueError(
-                f"Requested channel {ch!r} is not present in bead image {bead_path} (channels: {list(vols)})."
+                f"Channel {ch!r} is in the dataset but not in bead image {bead_path}, so no "
+                f"transform can be fit for it.\n"
+                f"  bead image channels: {list(vols)}\n"
+                f"  channels to align:   {moving}\n"
+                f"The bead image and the dataset must use matching channel names."
             )
         result, aligned = compute_channel_alignment(
             mv,
-            bf_vol,
+            ref_vol,
             ch,
             transform_kind=transform_kind,
             voxel_um=voxel,
@@ -590,13 +756,13 @@ def generate_channel_alignment(
             threshold_rel=threshold_rel,
             max_match_dist=max_match_dist,
         )
-        transforms[ch] = transform_to_json(transform_kind, result["transform"], ch, voxel)
+        transforms[ch] = transform_to_json(transform_kind, result["transform"], ch, voxel, reference=ref_name)
         per_channel[ch] = {"result": result, "aligned": aligned, "moving": mv}
 
     if not transforms:
         raise ValueError(
             f"No moving channels aligned for bead image {bead_path} "
-            f"(requested {moving}, brightfield resolved to {bf_name!r})."
+            f"(requested {moving}, reference resolved to {ref_name!r})."
         )
 
     out = Path(out_json_path)
@@ -605,7 +771,7 @@ def generate_channel_alignment(
 
     return {
         "out_path": str(out),
-        "bf_channel": bf_name,
+        "ref_channel": ref_name,
         "transform_kind": transform_kind,
         "voxel_um": list(voxel),
         "channels": sorted(transforms),
@@ -632,8 +798,7 @@ def _scene_channel_tifs(denoise_dir: Path, ch_index: int) -> list[Path]:
     tifs: list[Path] = []
     for scene in sorted(p for p in denoise_dir.iterdir() if p.is_dir()) if denoise_dir.is_dir() else []:
         for tif in sorted(scene.glob("*.tif")):
-            m = _CH_RE.search(tif.name)
-            if m and int(m.group(1)) == ch_index:
+            if parse_channel_index(tif.name) == ch_index:
                 tifs.append(tif)
     return tifs
 
@@ -768,7 +933,7 @@ ALIGNED_SENTINEL = ".aligned"
 #: downstream consumer — e.g. label-free training target selection — can tell a denoise folder
 #: has been bead-aligned without walking every scene. See :func:`is_aligned_folder`.
 ALIGNED_MANIFEST = "alignment.json"
-#: Per-scene marker written into each SIBLING ``*_Crop`` dir's scene folder after its TIFFs are
+#: Per-scene marker written into each SIBLING preprocessing dir's scene folder after its TIFFs are
 #: cropped to the bead-aligned FOV, so the crop is applied exactly once (independent of the
 #: denoise dir's ``.aligned`` sentinel). See :func:`_atomic_crop_scene`.
 CROP_ALIGNED_SENTINEL = ".crop_aligned"
@@ -829,8 +994,7 @@ def _scene_tif_indices(scene: Path, ch_index: int) -> list[Path]:
     """The ``*_C{ch_index}_*.tif`` files directly inside a single scene dir."""
     out: list[Path] = []
     for tif in sorted(scene.glob("*.tif")):
-        m = _CH_RE.search(tif.name)
-        if m and int(m.group(1)) == ch_index:
+        if parse_channel_index(tif.name) == ch_index:
             out.append(tif)
     return out
 
@@ -841,38 +1005,152 @@ def _warp_validity_mask(shape: tuple[int, ...], transform_json: dict[str, Any]) 
     (order=0 so the mask stays a clean 0/1). Works for both translation and affine warps."""
     import numpy as np
 
-    ones = np.ones(shape, dtype=np.float32)
-    if transform_json["type"] == "translation":
-        warped = apply_translation(ones, transform_json["shift"], order=0)
-    else:
-        warped = apply_affine(ones, transform_json["matrix"], order=0)
+    def _warp(xp: Any) -> Any:
+        ones = xp.ones(shape, dtype=xp.float32)
+        if transform_json["type"] == "translation":
+            return apply_translation(ones, transform_json["shift"], order=0)
+        return apply_affine(ones, transform_json["matrix"], order=0)
+
+    xp, on_gpu = align_backend()
+    try:
+        warped = _warp(xp)
+    except Exception:  # noqa: BLE001 - pragma: no cover - GPU-only (e.g. VRAM exhausted)
+        if not on_gpu:
+            raise
+        warped = _warp(np)  # the mask is a cheap full-volume temp; CPU is a fine fallback
     return as_numpy(warped) >= 0.5
 
 
 def _valid_interior_slices(mask: Any) -> tuple[slice, ...] | None:
-    """Per-axis slices spanning the bounding box of the valid region. For a translation warp the
-    valid region is a solid box, so its bounding box is exactly the no-zero-rim crop. Returns
-    ``None`` if the mask has no valid voxel on some axis."""
+    """Per-axis slices spanning an all-valid box inside ``mask``.
+
+    Starts from the bounding box of the valid region. For a TRANSLATION warp that region is a solid
+    box, so the bounding box IS the exact no-zero-rim crop and it is returned unchanged. An AFFINE
+    warp with rotation/shear leaves a rotated parallelepiped whose bounding box still contains
+    zero-filled corners, so the box is shrunk about its centre until it fits, then each face is
+    pushed back out as far as it can go (recovering the volume a centred shrink gives up when the
+    valid region sits off-centre).
+
+    Containment is decided from the box's 2**ndim CORNERS: an affine image of a box is convex and a
+    box is the convex hull of its corners, so all-corners-valid means all-voxels-valid. That makes
+    each test 8 lookups instead of an O(N) pass over a multi-GB stack, and it is what makes the
+    search viable; a final full check still guards against a non-convex mask.
+
+    Returns ``None`` — the caller then skips the crop rather than writing a partially-invalid one —
+    if the mask has no valid voxel on some axis or no valid box could be found.
+    """
+    from itertools import product
+
     import numpy as np
 
-    slices: list[slice] = []
-    for ax in range(mask.ndim):
-        other = tuple(a for a in range(mask.ndim) if a != ax)
-        line = mask.any(axis=other)  # True at indices that hold any valid voxel
-        idx = np.nonzero(line)[0]
+    ndim = mask.ndim
+    bb_lo: list[int] = []
+    bb_hi: list[int] = []
+    for ax in range(ndim):
+        other = tuple(a for a in range(ndim) if a != ax)
+        idx = np.nonzero(mask.any(axis=other))[0]  # indices holding any valid voxel
         if idx.size == 0:
             return None
-        slices.append(slice(int(idx[0]), int(idx[-1]) + 1))
-    return tuple(slices)
+        bb_lo.append(int(idx[0]))
+        bb_hi.append(int(idx[-1]) + 1)
+
+    def corners_valid(lo: list[int], hi: list[int]) -> bool:
+        """Whether the box ``[lo, hi)`` lies entirely inside the valid region.
+
+        Testing the 8 corners is sufficient, not just cheap: a box is the convex hull of its
+        corners and the affine image of a box is convex, so if every corner is valid the whole box
+        is. A degenerate box (any axis of zero width) is not valid.
+        """
+        if any(b <= a for a, b in zip(lo, hi)):
+            return False
+        return all(bool(mask[c]) for c in product(*[(a, b - 1) for a, b in zip(lo, hi)]))
+
+    lo, hi = list(bb_lo), list(bb_hi)
+    if not corners_valid(lo, hi):
+        # Bisect a uniform shrink about a centre known to be inside the valid region. The bbox
+        # centre is the natural choice, but a big rotation combined with a large shift can put it
+        # OUTSIDE the region — then no candidate box would ever pass and the crop would be skipped
+        # entirely. Fall back to the centroid of the valid voxels (per-axis marginals, so no
+        # N x ndim index array is materialized for a multi-GB mask).
+        centre = [(a + b - 1) / 2.0 for a, b in zip(bb_lo, bb_hi)]
+        if not bool(mask[tuple(int(round(c)) for c in centre)]):
+            for ax in range(ndim):
+                other = tuple(a for a in range(ndim) if a != ax)
+                weights = mask.sum(axis=other).astype(np.float64)
+                centre[ax] = float((np.arange(weights.size) * weights).sum() / weights.sum())
+        # Keep the shrinking box inside the bbox even when the centre is off-centre.
+        half = [min(c - a, (b - 1) - c) for a, b, c in zip(bb_lo, bb_hi, centre)]
+        # Round the candidate box OUTWARD. Rounding inward collapses it to zero width at small t
+        # (for a non-integer centre ``ceil(c) == floor(c) + 1``), which makes the box invalid at
+        # BOTH ends of the range and breaks the bisection's monotonicity: once the first midpoint
+        # failed, every smaller t failed too and the search returned None even though a large valid
+        # box existed. Outward rounding keeps t=0 a real 1-2 voxel box around the centre, so
+        # validity is monotonically decreasing in t as the bisection assumes.
+        best: tuple[list[int], list[int]] | None = None
+        t_lo, t_hi = 0.0, 1.0
+        for _ in range(24):
+            t = (t_lo + t_hi) / 2.0
+            cand_lo = [max(a, int(np.floor(c - h * t))) for a, c, h in zip(bb_lo, centre, half)]
+            cand_hi = [min(b, int(np.ceil(c + h * t)) + 1) for b, c, h in zip(bb_hi, centre, half)]
+            if corners_valid(cand_lo, cand_hi):
+                best = (cand_lo, cand_hi)
+                t_lo = t
+            else:
+                t_hi = t
+        if best is None:
+            logger.warning(
+                "No valid interior box found for mask shape %s; skipping the edge crop for this "
+                "scene so no partially-invalid box is written.",
+                tuple(mask.shape),
+            )
+            return None
+        lo, hi = best
+        # Push each face back out as far as it will go (the valid region need not be centred).
+        for ax in range(ndim):
+            low, high = bb_lo[ax], lo[ax]  # smallest lo[ax] that still fits
+            while low < high:
+                mid = (low + high) // 2
+                trial = list(lo)
+                trial[ax] = mid
+                if corners_valid(trial, hi):
+                    high = mid
+                else:
+                    low = mid + 1
+            lo[ax] = low
+            low, high = hi[ax], bb_hi[ax]  # largest hi[ax] that still fits
+            while low < high:
+                mid = (low + high + 1) // 2
+                trial = list(hi)
+                trial[ax] = mid
+                if corners_valid(lo, trial):
+                    low = mid
+                else:
+                    high = mid - 1
+            hi[ax] = low
+
+    sl = tuple(slice(a, b) for a, b in zip(lo, hi))
+    if not mask[sl].all():  # final guard: the corner test assumes a convex valid region
+        logger.warning("Valid-interior box %s still contains invalid voxels; skipping the edge crop.", sl)
+        return None
+    return sl
 
 
-def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[int, ...]) -> int:
+def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[int, ...]) -> tuple[int, int]:
     """Crop every ``ref_shape`` TIFF in ``scene_dir`` to ``sl`` (atomic per file), so a sibling
     preprocessing crop dir ends up with the SAME dims as the bead-aligned denoise output.
 
     Independently idempotent via a per-scene :data:`CROP_ALIGNED_SENTINEL` — a re-run skips an
     already-cropped scene, so the crop is never applied twice (which would shrink the stack
-    further). Returns the number of TIFFs cropped (0 if the scene was already done / missing).
+    further).
+
+    Returns ``(n_cropped, n_skipped_shape)``. A TIFF whose shape differs from ``ref_shape`` (a
+    channel at another resolution) is left untouched and counted as skipped + logged, so a scene
+    that silently keeps mismatched dims is visible instead of being reported as fully cropped.
+    ``(0, 0)`` when the scene was already done or is missing.
+
+    The sentinel is written only when something was actually cropped: marking an empty (or
+    entirely mismatched) scene as done would permanently exclude TIFFs written into it afterwards,
+    leaving them at full size while the rest of the outputs are cropped.
     """
     import os
 
@@ -880,22 +1158,66 @@ def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[
     import tifffile
 
     if not scene_dir.is_dir():
-        return 0
+        return 0, 0
     sentinel = scene_dir / CROP_ALIGNED_SENTINEL
     if sentinel.exists():
-        return 0
+        return 0, 0
     staged: list[tuple[Path, Path]] = []
+    skipped = 0
     for tif in sorted(scene_dir.glob("*.tif")):
         data = np.asarray(tifffile.imread(str(tif)))
         if data.shape != ref_shape:
-            continue  # a channel at a different resolution — leave it untouched
+            skipped += 1
+            logger.warning(
+                "Not cropping %s: shape %s does not match the aligned reference shape %s, so this "
+                "file keeps different dims from the rest of the scene.",
+                tif,
+                data.shape,
+                ref_shape,
+            )
+            continue
         tmp = tif.with_name(tif.name + ".aligning")
         tifffile.imwrite(str(tmp), data[sl], metadata={"axes": "ZYX"})
         staged.append((tif, tmp))
     for final_path, tmp in staged:
         os.replace(str(tmp), str(final_path))
-    sentinel.write_text("")
-    return len(staged)
+    if staged:
+        sentinel.write_text("")
+    return len(staged), skipped
+
+
+def _scene_transforms(
+    scene_name: str,
+    moving: dict[str, tuple[int, dict[str, Any]]],
+    *,
+    is_crop_layout: bool,
+    scene_origins: dict[str, tuple[int, int, int]] | None,
+    denoise_dir: Path,
+) -> dict[int, dict[str, Any]]:
+    """``{channel TIFF index: transform}`` for ONE scene, with affine matrices rebased into that
+    scene's crop-local coordinates via :func:`rebase_affine_to_crop`.
+
+    Translation transforms are crop-invariant and pass through untouched. An affine on a crop
+    layout needs the scene's crop origin; raises a fail-loud ``ValueError`` naming the scene when
+    it wasn't supplied, rather than warping with a wrong absolute offset.
+    """
+    origin = (scene_origins or {}).get(scene_name)
+    out: dict[int, dict[str, Any]] = {}
+    for ch, (idx, tj) in moving.items():
+        if tj.get("type") == "affine" and is_crop_layout:
+            if origin is None:
+                raise ValueError(
+                    f"Affine channel-alignment transform for {ch!r} cannot be applied to scene "
+                    f"{scene_name!r} under {denoise_dir}: folder {denoise_dir.name!r} is a crop "
+                    f"layout, so the full-FOV affine matrix must be rebased by that scene's crop "
+                    f"origin, but no origin was supplied for it. Pass scene_origins={{scene_name: "
+                    f"(crop_z_min, crop_y_min, crop_x_min)}} — the orchestrator reads these from the "
+                    f"filelist CSV / configs/detected_crops.csv — or re-run alignment with "
+                    f"--transform translation, which is crop-invariant."
+                )
+            tj = {**tj, "matrix": rebase_affine_to_crop(tj["matrix"], origin).tolist()}
+        out[idx] = tj
+    return out
 
 
 def apply_channel_alignment_to_denoise_dir(
@@ -906,6 +1228,8 @@ def apply_channel_alignment_to_denoise_dir(
     interp_order: int = 1,
     edge_crop: bool = True,
     also_crop_dirs: list[Path] | None = None,
+    scene_origins: dict[str, tuple[int, int, int]] | None = None,
+    reference_channels: set[str] | list[str] | None = None,
 ) -> dict[str, Any]:
     """Warp the moving-channel TIFFs of every scene under ``denoise_dir`` in place onto the
     (untouched) reference, then crop all channels to their common valid FOV.
@@ -914,7 +1238,14 @@ def apply_channel_alignment_to_denoise_dir(
     ``name_to_idx`` maps a lower-cased channel name to its ``_C{idx}_`` TIFF index. For each
     moving channel we resolve its per-scene TIFFs via the ``_C{idx}_`` tag and warp them with
     :func:`apply_translation` / :func:`apply_affine` (``order=interp_order``), recasting to the
-    original dtype. The brightfield/reference channel is never warped (it is the fixed target).
+    original dtype.
+
+    Reference-camera channels are never warped — they are co-registered by construction and the
+    fit's fixed target. They are recognized from each entry's ``reference`` field (written by
+    :func:`transform_to_json`), so no naming convention is assumed. ``reference_channels`` supplies
+    the same information for a LEGACY JSON written before that field existed: any entry naming one
+    of those channels is skipped with a warning telling the user to regenerate. The brightfield role
+    is also always skipped, for legacy files with neither.
 
     Idempotency: a scene is skipped when a ``.aligned`` sentinel file already exists inside it,
     and the sentinel is written once the scene is aligned — so re-running never double-warps.
@@ -922,23 +1253,28 @@ def apply_channel_alignment_to_denoise_dir(
     Fail-loud: if a moving channel maps to ZERO TIFFs across all scenes, a ``ValueError`` is
     raised naming the channel + what was searched (instead of silently no-op'ing).
 
-    Affine crop-origin safety: an affine matrix is fit in full-FOV bead-image coordinates, so it
-    carries a wrong absolute offset on per-scene 3D-bbox-cropped stacks. When ``denoise_dir`` is
-    a crop layout (its folder name contains "crop") an affine transform raises a clear error
-    telling the user to use ``translation`` (always safe on crops) instead.
+    Affine crop-origin safety (``scene_origins``): an affine matrix is fit in full-FOV bead-image
+    coordinates, so its translation column is wrong on per-scene 3D-bbox-cropped stacks. Pass
+    ``scene_origins`` — ``{scene folder name: (z0, y0, x0)}``, the crop box origin that scene was
+    cut at — and each scene's matrix is rebased into crop-local coordinates via
+    :func:`rebase_affine_to_crop` before warping. When ``denoise_dir`` is a crop layout (its folder
+    name contains "crop"), an affine transform for a scene with NO origin raises a clear error
+    rather than warping with a wrong offset. Translation transforms are crop-invariant and never
+    need an origin.
 
     Edge-crop (``edge_crop=True``): after warping the moving channels, the common valid interior
     (intersection of the non-zero-border regions the ``constant`` warp introduces across every
     warped channel) is computed and ALL channel TIFFs in the scene — moving AND reference — are
     cropped to it, so the brightfield input and FL target keep the same FOV with no zero rim.
 
-    ``also_crop_dirs``: sibling preprocessing crop dirs (e.g. ``Raw_Crop``,
-    ``BROffsetCorrected_Crop``) whose same-named scene folders are cropped to the SAME slice, so
-    every preprocessing output shares the bead-aligned Z/XY dims. Crop-only (the intermediates are
-    not re-warped), independently idempotent per scene (:data:`CROP_ALIGNED_SENTINEL`).
+    ``also_crop_dirs``: sibling preprocessing dirs (e.g. ``Raw_Crop``, ``BROffsetCorrected_Crop``)
+    whose same-named scene folders are cropped to the SAME slice, so every preprocessing output
+    shares the bead-aligned Z/XY dims. Crop-only (the intermediates are not re-warped),
+    independently idempotent per scene (:data:`CROP_ALIGNED_SENTINEL`).
 
     Returns ``{"scenes_aligned": int, "channels": list[str], "crop_applied": bool,
-    "sibling_scenes_cropped": int}``.
+    "sibling_scenes_cropped": int, "tifs_skipped_shape": int}`` — the last counting TIFFs left
+    uncropped because their shape didn't match the aligned reference (they keep different dims).
     """
     import os
 
@@ -948,25 +1284,31 @@ def apply_channel_alignment_to_denoise_dir(
     denoise_dir = Path(denoise_dir)
     is_crop_layout = "crop" in denoise_dir.name.lower()
 
-    # Resolve the moving channels (skip the reference/brightfield) and validate upfront so we
-    # never partially warp a scene before discovering a bad channel or an unsafe affine.
+    # Channels that must never be warped: the reference each entry was fit against (self-describing,
+    # no naming convention assumed), plus any legacy-supplied reference-camera names.
+    never_warp = {str(tj["reference"]).strip().lower() for tj in transforms.values() if tj.get("reference")}
+    legacy_refs = {str(c).strip().lower() for c in (reference_channels or []) if str(c).strip()}
+
+    # Resolve the moving channels and validate upfront so we never partially warp a scene before
+    # discovering a bad channel.
     moving: dict[str, tuple[int, dict[str, Any]]] = {}
     for ch, tj in transforms.items():
-        if classify_channel(ch) == "brightfield":
-            continue  # the reference is the fixed target — never warp it
+        key = ch.strip().lower()
+        if key in never_warp or classify_channel(ch) == "brightfield":
+            continue  # on the reference camera — the fixed target, never warp it
+        if key in legacy_refs:
+            logger.warning(
+                "Transforms file has an entry for reference-camera channel %r but no 'reference' "
+                "field — it predates the reference-camera change. Skipping it (that channel is "
+                "co-registered already); regenerate channel_alignment.json to silence this.",
+                ch,
+            )
+            continue
         idx = name_to_idx.get(ch.lower())
         if idx is None:
             raise ValueError(
                 f"Channel {ch!r} has no index in name_to_idx (keys: {sorted(name_to_idx)}). "
                 f"Cannot resolve its _C<idx>_ TIFFs under {denoise_dir}."
-            )
-        if tj.get("type") == "affine" and is_crop_layout:
-            raise ValueError(
-                f"Affine channel-alignment transform for {ch!r} cannot be safely applied to the "
-                f"per-scene cropped stacks under {denoise_dir} (folder {denoise_dir.name!r} is a "
-                f"crop layout). The affine matrix is fit in full-FOV bead-image coordinates and "
-                f"carries a wrong absolute offset on cropped stacks. Re-run alignment with "
-                f"--transform translation (always safe on crops), or apply affine to un-cropped stacks."
             )
         if not _scene_channel_tifs(denoise_dir, idx):
             raise ValueError(
@@ -977,9 +1319,27 @@ def apply_channel_alignment_to_denoise_dir(
         moving[ch] = (idx, tj)
 
     scenes = sorted(p for p in denoise_dir.iterdir() if p.is_dir()) if denoise_dir.is_dir() else []
+    # Resolve each scene's transforms (affine rebased to its crop origin) BEFORE any write, so a
+    # scene missing the origin an affine needs fails loud instead of partially warping the folder.
+    # Already-aligned scenes are skipped: a re-run must stay a clean no-op even if the crop origins
+    # are no longer resolvable.
+    scene_tf: dict[str, dict[int, dict[str, Any]]] = {}
+    for scene in scenes:
+        if (scene / ALIGNED_SENTINEL).exists():
+            continue
+        if any(_scene_tif_indices(scene, idx) for idx, _ in moving.values()):
+            scene_tf[scene.name] = _scene_transforms(
+                scene.name,
+                moving,
+                is_crop_layout=is_crop_layout,
+                scene_origins=scene_origins,
+                denoise_dir=denoise_dir,
+            )
+
     sibling_dirs = [Path(d) for d in (also_crop_dirs or [])]
     scenes_aligned = 0
     sibling_scenes_cropped = 0
+    tifs_skipped_shape = 0
     crop_applied = False
     # Serialize concurrent same-dir callers (the align stage is dispatched once per scene row on a
     # ThreadPoolExecutor): the first thread aligns every scene; the rest find the sentinels written
@@ -995,7 +1355,7 @@ def apply_channel_alignment_to_denoise_dir(
             # validity mask from shapes + transforms alone (no pixel read of a warped result).
             tj_by_path: dict[Path, dict[str, Any]] = {}
             valid = None  # intersection validity mask across warped channels
-            for idx, tj in moving.values():
+            for idx, tj in scene_tf.get(scene.name, {}).items():
                 ch_tifs = _scene_tif_indices(scene, idx)
                 for tif in ch_tifs:
                     tj_by_path[tif] = tj
@@ -1003,6 +1363,13 @@ def apply_channel_alignment_to_denoise_dir(
                     with tifffile.TiffFile(str(ch_tifs[0])) as tf:
                         shp = tf.series[0].shape
                     vmask = _warp_validity_mask(shp, tj)
+                    if valid is not None and vmask.shape != valid.shape:
+                        raise ValueError(
+                            f"Moving channels in scene {scene.name} under {denoise_dir} have "
+                            f"different shapes ({tuple(valid.shape)} vs {tuple(vmask.shape)}), so "
+                            f"no common valid FOV can be computed. Align channels that share a "
+                            f"resolution, or exclude the odd channel from the transforms JSON."
+                        )
                     valid = vmask if valid is None else (valid & vmask)
             if not tj_by_path:
                 continue  # no moving-channel TIFFs in this scene — leave it (no sentinel)
@@ -1023,6 +1390,17 @@ def apply_channel_alignment_to_denoise_dir(
                 tj = tj_by_path.get(tif)
                 vol = np.asarray(tifffile.imread(str(tif)))
                 will_crop = sl is not None and vol.shape == valid.shape
+                if sl is not None and not will_crop:
+                    # A channel at another resolution: it cannot take the common crop, so it keeps
+                    # different dims from the rest of the scene. Surface it instead of hiding it.
+                    tifs_skipped_shape += 1
+                    logger.warning(
+                        "Not cropping %s: shape %s does not match the aligned reference shape %s, "
+                        "so this file keeps different dims from the rest of the scene.",
+                        tif,
+                        vol.shape,
+                        tuple(valid.shape),
+                    )
                 if tj is None and not will_crop:
                     continue  # non-moving TIF the crop doesn't touch — leave unchanged
                 out = vol
@@ -1043,7 +1421,9 @@ def apply_channel_alignment_to_denoise_dir(
                 # Propagate the exact same crop to the matching scene folder in every sibling
                 # preprocessing crop dir, so all preprocessing outputs share the bead-aligned dims.
                 for sib in sibling_dirs:
-                    if _atomic_crop_scene(sib / scene.name, sl, valid.shape):
+                    n_cropped, n_skipped = _atomic_crop_scene(sib / scene.name, sl, valid.shape)
+                    tifs_skipped_shape += n_skipped
+                    if n_cropped:
                         sibling_scenes_cropped += 1
             sentinel.write_text("")
             scenes_aligned += 1
@@ -1058,4 +1438,5 @@ def apply_channel_alignment_to_denoise_dir(
         "channels": sorted(moving),
         "crop_applied": crop_applied,
         "sibling_scenes_cropped": sibling_scenes_cropped,
+        "tifs_skipped_shape": tifs_skipped_shape,
     }

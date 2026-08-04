@@ -218,7 +218,7 @@ def test_generate_channel_alignment_writes_config_with_recoverable_shift(tmp_pat
     beads.write_bytes(b"")  # local-existence check only; loader is injected
     out_json = tmp_path / "configs" / "channel_alignment.json"
 
-    summary = ca.generate_channel_alignment(beads, out_json, moving_channels=["488"])
+    summary = ca.generate_channel_alignment(beads, out_json, moving_channels=["488"], transform_kind="translation")
 
     assert out_json.exists()
     written = json.loads(out_json.read_text())
@@ -226,7 +226,7 @@ def test_generate_channel_alignment_writes_config_with_recoverable_shift(tmp_pat
     assert written["488"]["type"] == "translation" and written["488"]["channel"] == "488"
     # fixed - moving == -(0,-2,1) == (0,2,-1); the estimated shift recovers the in-plane offset
     assert np.allclose(written["488"]["shift"][1:], [2.0, -1.0], atol=1.0)
-    assert summary["bf_channel"] == "TL"
+    assert summary["ref_channel"] == "TL"
     assert summary["channels"] == ["488"]
     assert summary["n_beads"]["488"] >= 10
     assert summary["residuals"]["488"]["post_median_um"] < summary["residuals"]["488"]["pre_median_um"]
@@ -254,15 +254,44 @@ def test_generate_channel_alignment_unknown_channel_raises(tmp_path, monkeypatch
 
 
 @pytest.mark.unit
-def test_generate_channel_alignment_no_brightfield_raises(tmp_path, monkeypatch):
-    """No brightfield channel in the bead image -> cannot resolve a reference; fails loud."""
+def test_generate_channel_alignment_without_brightfield_uses_the_fl_reference(tmp_path, monkeypatch):
+    """A bead image with no brightfield is the normal dual-camera case, not an error: 640 is the
+    reference (beads need a fluorescence channel) and 488 is registered onto it."""
+    pytest.importorskip("scipy")
+    monkeypatch.setenv("BFS_ALIGN_CPU", "1")
+    ref = _bead_grid_volume()
+    mov = ca.as_numpy(ca.apply_translation(ref, [0.0, -2.0, 1.0]))
+    monkeypatch.setattr(ca, "load_channels", lambda path, channel_names=None: {"488": mov, "640": ref})
+    beads = tmp_path / "beads.nd2"
+    beads.write_bytes(b"")
+    out_json = tmp_path / "out.json"
+    summary = ca.generate_channel_alignment(beads, out_json, transform_kind="translation")
+    assert summary["ref_channel"] == "640"
+    assert summary["channels"] == ["488"]  # 640 is the reference, so it is never warped
+    assert set(json.loads(out_json.read_text())) == {"488"}
+
+
+@pytest.mark.unit
+def test_generate_channel_alignment_records_the_reference_in_every_entry(tmp_path, monkeypatch):
+    """Each entry names what it was fit against, so the apply stage can skip the reference without
+    re-deriving the channel partition."""
+    pytest.importorskip("scipy")
+    monkeypatch.setenv("BFS_ALIGN_CPU", "1")
+    ref = _bead_grid_volume()
+    mov = ca.as_numpy(ca.apply_translation(ref, [0.0, -2.0, 1.0]))
     monkeypatch.setattr(
-        ca, "load_channels", lambda path, channel_names=None: {"488": np.zeros((2, 4, 4)), "640": np.zeros((2, 4, 4))}
+        ca, "load_channels", lambda path, channel_names=None: {"TL": ref, "405": mov, "488": mov, "640": ref}
     )
     beads = tmp_path / "beads.nd2"
     beads.write_bytes(b"")
-    with pytest.raises(ValueError, match="brightfield"):
-        ca.generate_channel_alignment(beads, tmp_path / "out.json", moving_channels=["488"])
+    out_json = tmp_path / "out.json"
+    summary = ca.generate_channel_alignment(beads, out_json, transform_kind="translation")
+    written = json.loads(out_json.read_text())
+    # TL and 640 share the reference camera -> neither is written; 405 is picked up even though the
+    # role table has never heard of it.
+    assert set(written) == {"405", "488"}
+    assert all(entry["reference"] == "640" for entry in written.values())
+    assert summary["ref_channel"] == "640"
 
 
 @pytest.mark.unit
@@ -285,35 +314,183 @@ def test_generate_channel_alignment_skip_missing_keeps_present(tmp_path, monkeyp
 
 
 @pytest.mark.unit
-def test_generate_channel_alignment_bf_channel_override(tmp_path, monkeypatch):
-    """bf_channel names a non-role reference (e.g. 'Brightfield') that classify_channel would not
-    resolve on its own — restoring the CLI --bf-channel / bf_channel_index-role behavior."""
+def test_generate_channel_alignment_ref_channel_override(tmp_path, monkeypatch):
+    """ref_channel names a reference the role table cannot resolve (custom microscope naming), so
+    any site's channel vocabulary works."""
     pytest.importorskip("scipy")
     monkeypatch.setenv("BFS_ALIGN_CPU", "1")
     bf = _bead_grid_volume()
     mov = ca.as_numpy(ca.apply_translation(bf, [0.0, -2.0, 1.0]))
-    # "Brightfield" is NOT in CHANNEL_ROLE_SETS['brightfield'] -> auto-resolve would fail.
+    # "Brightfield" is NOT in CHANNEL_ROLE_SETS['brightfield'] -> auto-resolve cannot guess.
     monkeypatch.setattr(ca, "load_channels", lambda path, channel_names=None: {"Brightfield": bf, "488": mov})
     beads = tmp_path / "beads.nd2"
     beads.write_bytes(b"")
-    with pytest.raises(ValueError, match="brightfield"):
+    with pytest.raises(ValueError, match="reference channel"):
         ca.generate_channel_alignment(beads, tmp_path / "auto.json", moving_channels=["488"])
     summary = ca.generate_channel_alignment(
-        beads, tmp_path / "configs" / "channel_alignment.json", moving_channels=["488"], bf_channel="Brightfield"
+        beads,
+        tmp_path / "configs" / "channel_alignment.json",
+        moving_channels=["488"],
+        ref_channel="Brightfield",
     )
-    assert summary["bf_channel"] == "Brightfield"
+    assert summary["ref_channel"] == "Brightfield"
     assert summary["channels"] == ["488"]
 
 
 @pytest.mark.unit
-def test_apply_helper_raises_on_affine_over_crop_layout(tmp_path):
-    """Affine transforms are unsafe on per-scene cropped stacks and must raise, not warp."""
+def test_apply_helper_raises_on_affine_over_crop_layout_without_origin(tmp_path):
+    """An affine over per-scene cropped stacks needs that scene's crop origin — without one it
+    must raise (its full-FOV offset would be wrong), not warp."""
     d = tmp_path / "Denoised_Crop"  # folder name marks a crop layout
     _write_scene(d / "S0", np.zeros((3, 5, 5), np.uint16), np.zeros((3, 5, 5), np.uint16))
     matrix = np.hstack([np.eye(3), np.zeros((3, 1))]).tolist()
     transforms = {"488": {"type": "affine", "matrix": matrix, "voxel_um": [1, 1, 1]}}
-    with pytest.raises(ValueError, match="translation"):
+    with pytest.raises(ValueError, match="crop origin"):
         ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})
+
+
+@pytest.mark.unit
+def test_apply_helper_rerun_is_a_noop_even_without_the_crop_origin(tmp_path):
+    """Once a scene carries the .aligned sentinel a re-run must stay a clean no-op — it must not
+    demand the crop origin again (the record may no longer be resolvable)."""
+    d = tmp_path / "Denoised_Crop"
+    _write_scene(d / "S0", np.zeros((4, 12, 12), np.uint16), np.zeros((4, 12, 12), np.uint16))
+    matrix = np.hstack([np.diag([1.0, 1.1, 1.0]), np.zeros((3, 1))]).tolist()
+    transforms = {"488": {"type": "affine", "matrix": matrix, "voxel_um": [1, 1, 1]}}
+    ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1}, scene_origins={"S0": (0, 5, 0)})
+    assert (d / "S0" / ca.ALIGNED_SENTINEL).exists()
+    summary = ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})  # no origins
+    assert summary["scenes_aligned"] == 0
+
+
+@pytest.mark.unit
+def test_rebase_affine_to_crop_is_identity_at_origin_zero():
+    """A crop at the full-FOV origin leaves the matrix untouched."""
+    matrix = np.hstack([np.diag([1.0, 1.02, 0.98]), np.array([[1.0], [-2.0], [3.0]])])
+    out = ca.rebase_affine_to_crop(matrix, (0, 0, 0))
+    np.testing.assert_allclose(out, matrix)
+
+
+@pytest.mark.unit
+def test_rebase_affine_to_crop_maps_crop_local_points_like_the_full_fov_fit():
+    """The rebased matrix maps crop-local fixed coords to crop-local moving coords exactly as the
+    original maps the same physical points in full-FOV coords."""
+    rng = np.random.default_rng(0)
+    a = np.eye(3) + 0.03 * rng.standard_normal((3, 3))
+    b = np.array([0.5, -2.0, 4.0])
+    matrix = np.hstack([a, b.reshape(3, 1)])
+    origin = np.array([2.0, 17.0, 31.0])
+    rebased = ca.rebase_affine_to_crop(matrix, origin)
+
+    fixed_crop = np.array([3.0, 11.0, 7.0])
+    moving_full = a @ (fixed_crop + origin) + b
+    moving_crop = rebased[:, :3] @ fixed_crop + rebased[:, 3]
+    np.testing.assert_allclose(moving_crop, moving_full - origin, atol=1e-9)
+
+
+@pytest.mark.unit
+def test_apply_helper_affine_over_crop_layout_with_origin_warps_and_crops(tmp_path):
+    """Given the scene's crop origin, an affine IS applied to a crop layout: the moving peak lands
+    on the reference peak and every channel comes out with the same dims."""
+    d = tmp_path / "Denoised_Crop"
+    origin = (0, 10, 0)  # the box this scene was cut at, in full-FOV coords
+    # Full-FOV affine with a real linear part, so the rebase term (A - I) @ origin = (0, 2, 0) is
+    # non-zero: without it the moving peak would be pulled from y=6 instead of y=8.
+    a = np.diag([1.0, 1.2, 1.0])
+    matrix = np.hstack([a, np.zeros((3, 1))]).tolist()
+
+    ref = np.zeros((4, 16, 16), dtype=np.uint16)
+    ref[1, 5, 5] = 100
+    mov = np.zeros((4, 16, 16), dtype=np.uint16)
+    mov[1, 8, 5] = 100  # crop-local moving coord of fixed (1,5,5): 1.2*5 + 2.0 = 8
+    _write_scene(d / "S0", ref, mov)
+
+    transforms = {"488": {"type": "affine", "matrix": matrix, "voxel_um": [1, 1, 1]}}
+    summary = ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1}, scene_origins={"S0": origin})
+    assert summary["scenes_aligned"] == 1
+    ref_out = tifffile.imread(d / "S0" / "S0_C0_T0.tif")
+    mv_out = tifffile.imread(d / "S0" / "S0_C1_T0.tif")
+    assert ref_out.shape == mv_out.shape  # every channel shares the aligned dims
+    # The warped moving peak lands exactly on the reference peak — only true if the matrix was
+    # rebased by the crop origin (an un-rebased warp samples y=6 and misses).
+    assert np.unravel_index(int(mv_out.argmax()), mv_out.shape) == np.unravel_index(
+        int(ref_out.argmax()), ref_out.shape
+    )
+
+
+@pytest.mark.unit
+def test_valid_interior_slices_leaves_no_zero_rim_under_a_rotating_affine():
+    """A rotating affine's valid region is a rotated box, so its bounding box still holds invalid
+    corners. The returned slices must be entirely valid (regression for the bbox-only crop)."""
+    theta = np.deg2rad(4.0)
+    matrix = np.array(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, np.cos(theta), -np.sin(theta), 0.0],
+            [0.0, np.sin(theta), np.cos(theta), 0.0],
+        ]
+    )
+    mask = ca._warp_validity_mask((3, 40, 40), {"type": "affine", "matrix": matrix.tolist()})
+    assert not mask.all()  # the warp really did introduce an invalid rim
+    sl = ca._valid_interior_slices(mask)
+    assert sl is not None
+    assert mask[sl].all()  # no zero rim survives inside the crop
+    assert all(s.stop > s.start for s in sl)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("degrees", [1.0, 5.0, 15.0, 30.0])
+def test_valid_interior_slices_converges_for_larger_rotations(degrees):
+    """The crop must stay all-valid AND keep a usable box as the rotation grows. Face-at-a-time
+    trimming collapsed an axis here (returning no crop, so a zero rim survived)."""
+    theta = np.deg2rad(degrees)
+    matrix = np.array(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, np.cos(theta), -np.sin(theta), 0.0],
+            [0.0, np.sin(theta), np.cos(theta), 0.0],
+        ]
+    )
+    mask = ca._warp_validity_mask((3, 64, 64), {"type": "affine", "matrix": matrix.tolist()})
+    sl = ca._valid_interior_slices(mask)
+    assert sl is not None
+    assert mask[sl].all()
+    # The kept box must be a real crop, not a degenerate sliver.
+    assert all(s.stop - s.start > 1 for s in sl)
+
+
+@pytest.mark.unit
+def test_valid_interior_slices_recovers_an_off_centre_valid_region():
+    """A rotation combined with a large translation puts the valid region off-centre; the face
+    expansion must claim that space back instead of leaving a centred (much smaller) box."""
+    theta = np.deg2rad(6.0)
+    matrix = np.array(
+        [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, np.cos(theta), -np.sin(theta), 8.0],
+            [0.0, np.sin(theta), np.cos(theta), -5.0],
+        ]
+    )
+    mask = ca._warp_validity_mask((3, 96, 96), {"type": "affine", "matrix": matrix.tolist()})
+    sl = ca._valid_interior_slices(mask)
+    assert sl is not None
+    assert mask[sl].all()
+    kept = np.prod([s.stop - s.start for s in sl]) / mask.size
+    assert kept > 0.7 * mask.mean()  # most of the available valid volume is kept
+
+
+@pytest.mark.unit
+def test_apply_helper_reports_tifs_skipped_for_mismatched_shape(tmp_path):
+    """A channel at another resolution cannot take the common crop; it is counted, not hidden."""
+    d = tmp_path / "Denoised_NoCrop"
+    _write_scene(d / "S0", np.zeros((4, 8, 8), np.uint16), np.zeros((4, 8, 8), np.uint16))
+    # A third channel at a different resolution, which the common crop cannot apply to.
+    tifffile.imwrite(d / "S0" / "S0_C2_T0.tif", np.zeros((4, 6, 6), np.uint16))
+    transforms = {"488": {"type": "translation", "shift": [0, 2, 1], "voxel_um": [1, 1, 1]}}
+    summary = ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})
+    assert summary["crop_applied"] is True
+    assert summary["tifs_skipped_shape"] == 1
+    assert tifffile.imread(d / "S0" / "S0_C2_T0.tif").shape == (4, 6, 6)  # left untouched
 
 
 @pytest.mark.unit
@@ -370,3 +547,172 @@ def test_apply_helper_concurrent_calls_align_each_scene_once(tmp_path):
         ref_out = tifffile.imread(scene / f"S{s}_C0_T0.tif")
         # single correct warp: moving peak coincides with the (untouched) reference peak
         assert np.unravel_index(int(mv.argmax()), mv.shape) == np.unravel_index(int(ref_out.argmax()), ref_out.shape)
+
+
+@pytest.mark.unit
+def test_atomic_crop_scene_leaves_no_sentinel_when_nothing_was_cropped(tmp_path):
+    """Marking an empty / entirely-mismatched sibling scene as done would permanently exclude
+    TIFFs written into it later, leaving them full-size while everything else is cropped."""
+    scene = tmp_path / "S0"
+    scene.mkdir()
+    sl = (slice(0, 3), slice(1, 5), slice(1, 5))
+    assert ca._atomic_crop_scene(scene, sl, (4, 8, 8)) == (0, 0)
+    assert not (scene / ca.CROP_ALIGNED_SENTINEL).exists()
+
+    # Only a mismatched-shape TIFF: still nothing cropped, so still no sentinel.
+    tifffile.imwrite(scene / "S0_C0_T0.tif", np.zeros((4, 6, 6), np.uint16))
+    assert ca._atomic_crop_scene(scene, sl, (4, 8, 8)) == (0, 1)
+    assert not (scene / ca.CROP_ALIGNED_SENTINEL).exists()
+
+    # A matching TIFF arrives later — it must still get cropped, and now the scene is done.
+    tifffile.imwrite(scene / "S0_C1_T0.tif", np.zeros((4, 8, 8), np.uint16))
+    cropped, skipped = ca._atomic_crop_scene(scene, sl, (4, 8, 8))
+    assert (cropped, skipped) == (1, 1)
+    assert tifffile.imread(scene / "S0_C1_T0.tif").shape == (3, 4, 4)
+    assert (scene / ca.CROP_ALIGNED_SENTINEL).exists()
+
+
+@pytest.mark.unit
+def test_valid_interior_slices_handles_a_valid_region_off_the_bbox_centre():
+    """A shear + large shift can put the bbox centre OUTSIDE the valid region. The search must fall
+    back to the valid centroid instead of giving up and skipping the crop entirely."""
+    matrix = np.array([[1.0, 0.0, 0.0, 0.0], [0.0, 0.85, 0.40, 0.0], [0.0, -0.40, 1.0, -16.0]])
+    mask = ca._warp_validity_mask((3, 48, 48), {"type": "affine", "matrix": matrix.tolist()})
+    centre = tuple(int(round((s - 1) / 2)) for s in mask.shape)
+    assert not mask[centre]  # the bbox centre really is outside the valid region
+    sl = ca._valid_interior_slices(mask)
+    assert sl is not None
+    assert mask[sl].all()
+    assert all(s.stop - s.start > 1 for s in sl)
+
+
+@pytest.mark.unit
+def test_valid_interior_slices_always_returns_a_valid_box_over_random_affines():
+    """Property test over a wide spread of rotation/shear/scale/shift: the crop must never contain
+    an invalid voxel, and must not bail out to 'no crop' while a large valid region exists.
+
+    This pins the bisection's monotonicity. Rounding the candidate box inward collapsed it to zero
+    width at small t, so once the first midpoint failed every smaller t failed too and the search
+    returned None for the great majority of these cases — silently leaving a zero rim.
+    """
+    rng = np.random.default_rng(7)
+    tried = skipped = 0
+    for _ in range(60):
+        theta = np.deg2rad(rng.uniform(-25, 25))
+        ty, tx = rng.uniform(-20, 20, 2)
+        sy, sx = rng.uniform(0.9, 1.1, 2)
+        matrix = np.array(
+            [
+                [1.0, 0.0, 0.0, rng.uniform(-1, 1)],
+                [0.0, sy * np.cos(theta), -np.sin(theta), ty],
+                [0.0, np.sin(theta), sx * np.cos(theta), tx],
+            ]
+        )
+        mask = ca._warp_validity_mask((3, 48, 48), {"type": "affine", "matrix": matrix.tolist()})
+        if mask.mean() < 0.05:
+            continue  # almost nothing valid — no crop is the right answer
+        tried += 1
+        sl = ca._valid_interior_slices(mask)
+        if sl is None:
+            skipped += 1
+            continue
+        assert mask[sl].all(), f"crop {sl} contains invalid voxels for matrix {matrix.tolist()}"
+    assert tried > 30  # the sweep actually exercised the search
+    assert skipped == 0  # every case with a usable valid region produced a crop
+
+
+@pytest.mark.unit
+def test_resolve_alignment_channels_auto_partitions_by_reference_camera():
+    """TL and 640 share the reference camera; 640 is the fit target because beads need a
+    fluorescence channel. 405/560 are transformed even though the role table never heard of them."""
+    ref, camera, moving = ca.resolve_alignment_channels(["TL", "405", "488", "560", "640", "Dummy"])
+    assert ref == "640"
+    assert sorted(camera) == ["640", "TL"]
+    assert moving == ["405", "488", "560"]  # Dummy is a blank channel, excluded
+
+
+@pytest.mark.unit
+def test_resolve_alignment_channels_honours_custom_microscope_naming():
+    """Names come from image metadata, so a site with its own vocabulary configures the split and
+    never touches the built-in role table."""
+    ref, camera, moving = ca.resolve_alignment_channels(
+        ["Trans", "Blue", "Green", "Far Red"],
+        ref_channel="Far Red",
+        ref_camera_channels="Trans,Far Red",
+    )
+    assert (ref, sorted(camera), moving) == ("Far Red", ["Far Red", "Trans"], ["Blue", "Green"])
+
+
+@pytest.mark.unit
+def test_resolve_alignment_channels_matching_is_case_and_space_insensitive():
+    ref, _camera, moving = ca.resolve_alignment_channels(
+        ["Trans", "Blue", "Far Red"], ref_channel=" far red ", ref_camera_channels=" TRANS , far red "
+    )
+    assert ref == "Far Red"  # the caller's spelling comes back, not the query's
+    assert moving == ["Blue"]
+
+
+@pytest.mark.unit
+def test_resolve_alignment_channels_fails_loud_on_unrecognized_names():
+    """Custom naming with nothing configured must name the params to set, never guess a reference."""
+    with pytest.raises(ValueError, match="align_ref_camera_channels"):
+        ca.resolve_alignment_channels(["Trans", "Blue", "Green", "Far Red"])
+
+
+@pytest.mark.unit
+def test_resolve_alignment_channels_rejects_a_reference_off_the_reference_camera():
+    """The fit reference must sit on the reference camera or it would be warped onto itself."""
+    with pytest.raises(ValueError, match="not among the reference-camera channels"):
+        ca.resolve_alignment_channels(["TL", "488", "640"], ref_channel="488", ref_camera_channels="TL,640")
+
+
+@pytest.mark.unit
+def test_resolve_alignment_channels_rejects_names_not_in_the_dataset():
+    """A typo'd or bead-only name is reported against the dataset's actual channels."""
+    with pytest.raises(ValueError, match="not in this dataset"):
+        ca.resolve_alignment_channels(["TL", "488", "640"], ref_camera_channels="TL,Nonexistent")
+
+
+@pytest.mark.unit
+def test_apply_helper_never_warps_the_reference_named_in_the_json(tmp_path):
+    """The reference channel is recognized from each entry's 'reference' field, so a stale JSON
+    entry for it cannot resample the channel every intensity feature is measured from."""
+    d = tmp_path / "Denoised_NoCrop"
+    ref = np.zeros((4, 8, 8), dtype=np.uint16)
+    ref[1, 4, 4] = 100
+    mov = np.zeros((4, 8, 8), dtype=np.uint16)
+    mov[1, 3, 3] = 100
+    _write_scene(d / "S0", ref, mov)
+    before_ref = tifffile.imread(d / "S0" / "S0_C0_T0.tif")
+    transforms = {
+        "488": {"type": "translation", "shift": [0, 1, 1], "voxel_um": [1, 1, 1], "reference": "640"},
+        # A stale entry for the reference itself — must be skipped, not applied.
+        "640": {"type": "translation", "shift": [0, 3, 3], "voxel_um": [1, 1, 1], "reference": "640"},
+    }
+    summary = ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1, "640": 0})
+    assert summary["channels"] == ["488"]
+    # 640 is cropped to the common FOV like everything else (slicing, no interpolation) but its
+    # voxels are untouched — a warp would have moved the peak by the stale (0,3,3) shift.
+    np.testing.assert_array_equal(tifffile.imread(d / "S0" / "S0_C0_T0.tif"), before_ref[:, 1:, 1:])
+
+
+@pytest.mark.unit
+def test_apply_helper_skips_legacy_reference_entry_with_a_warning(tmp_path, caplog):
+    """A JSON written before the reference field existed: the caller supplies the reference-camera
+    names, and the stale entry is skipped with a warning rather than warping the reference."""
+    d = tmp_path / "Denoised_NoCrop"
+    ref = np.zeros((4, 8, 8), dtype=np.uint16)
+    ref[1, 4, 4] = 100
+    _write_scene(d / "S0", ref, np.zeros((4, 8, 8), dtype=np.uint16))
+    before_ref = tifffile.imread(d / "S0" / "S0_C0_T0.tif")
+    transforms = {  # no "reference" field anywhere — the legacy shape
+        "488": {"type": "translation", "shift": [0, 1, 1], "voxel_um": [1, 1, 1]},
+        "640": {"type": "translation", "shift": [0, 3, 3], "voxel_um": [1, 1, 1]},
+    }
+    with caplog.at_level("WARNING"):
+        summary = ca.apply_channel_alignment_to_denoise_dir(
+            d, transforms, {"488": 1, "640": 0}, reference_channels=["640"]
+        )
+    assert summary["channels"] == ["488"]
+    assert "regenerate" in caplog.text
+    np.testing.assert_array_equal(tifffile.imread(d / "S0" / "S0_C0_T0.tif"), before_ref[:, 1:, 1:])

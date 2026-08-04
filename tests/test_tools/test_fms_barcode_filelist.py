@@ -1,4 +1,4 @@
-"""Tests for scripts/fms_barcode_filelist.py — FMS barcode → filelist tool.
+"""Tests for bfs2/tools/fms_barcode_filelist.py — FMS barcode → filelist tool.
 
 Covers the pure parsing / rendering / CSV helpers against the real issue-body and
 FMS-filename variants seen on AllenCell/lumenoid-program #69–#76. The FMS query is
@@ -15,9 +15,7 @@ import pytest
 
 # Add scripts/ to path so we can import the standalone tool (same pattern as
 # tests/test_sync_deps.py).
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import fms_barcode_filelist as fbf  # noqa: E402
+from bfs2.tools import fms_barcode_filelist as fbf
 
 pytestmark = pytest.mark.unit
 

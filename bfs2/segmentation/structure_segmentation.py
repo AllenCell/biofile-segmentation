@@ -19,9 +19,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
 
+from bfs2.utils.channel_naming import parse_channel_index
+
 logger = logging.getLogger(__name__)
 
-_CHANNEL_RE = re.compile(r"(?<![A-Za-z])C(\d+)")
 
 
 def structure_mask_filename(input_stem: str, method: str) -> str:
@@ -67,8 +68,7 @@ def _channel_files(structure_dir: Path, channel: int) -> list[Path]:
     """All TIFFs in ``structure_dir`` whose channel marker equals ``channel``."""
     out = []
     for f in sorted(structure_dir.glob("*.tif")) + sorted(structure_dir.glob("*.tiff")):
-        m = _CHANNEL_RE.search(f.name)
-        if m and int(m.group(1)) == channel:
+        if parse_channel_index(f.name) == channel:
             out.append(f)
     return out
 

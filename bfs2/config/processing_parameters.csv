@@ -17,7 +17,13 @@ denoise_p_high,99.0,denoise,Upper percentile
 denoise_channels,"0,1",denoise,"Channels to denoise (0 or 0,1 or all)"
 denoise_eval_mode,3d,denoise,Evaluation mode: slice|3d
 align_enabled,False,denoise,Apply bead channel alignment (moving FL -> reference/brightfield) after denoise
-align_crop_siblings,True,denoise,Propagate the bead-aligned edge-crop to the other preprocessing crop dirs so all outputs share dims
+align_transform_kind,affine,denoise,Bead transform model: affine (default; corrects rotation/scale/shear) or translation (rigid)
+align_ref_camera_channels,,denoise,Channel names sharing the reference camera - never warped (blank = auto-derive)
+align_ref_channel,,denoise,Reference-camera FL channel the fit registers against (blank = auto-derive)
+align_transform_path,configs/channel_alignment.json,denoise,Per-barcode channel-alignment transforms JSON (relative to project root)
+align_interp_order,1,denoise,Interpolation order for the channel-alignment warp (1 = linear)
+align_edge_crop,True,denoise,Crop all channels to their common valid FOV after warping (no zero rim)
+align_crop_siblings,True,denoise,Propagate the bead-aligned edge-crop to the other preprocessing outputs so all share dims
 const_raw_max,2000,denoise,Raw max (constant mode)
 const_p99,8000,denoise,99th percentile (constant mode)
 const_out_min,0,denoise,Output min (constant mode)

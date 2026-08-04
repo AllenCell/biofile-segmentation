@@ -1,4 +1,4 @@
-"""Tests for scripts/labelfree_train.py — label-free training orchestration."""
+"""Tests for bfs2/tools/labelfree_train.py — label-free training orchestration."""
 
 from __future__ import annotations
 
@@ -7,9 +7,7 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import labelfree_train as lft  # noqa: E402
+from bfs2.tools import labelfree_train as lft
 
 
 def test_training_device_plan_dual_gpu_parallel():

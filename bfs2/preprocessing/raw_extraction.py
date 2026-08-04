@@ -20,6 +20,7 @@ from bioio import BioImage
 
 from bfs2.io.czi_reader import CZIReader
 from bfs2.io.remote_file_utils import RemoteND2Reader, get_bioimage_kwargs, get_file_extension
+from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.memory import get_available_memory
 
 # Import cross-platform path utilities
@@ -1580,15 +1581,14 @@ def extract_scenes_to_tiff(
     # all-channels run, causing downstream steps to process the wrong channels.
     channel_set = set(channels)
     if channel_set != set(range(num_channels)):
-        import re as _re
 
         for scene_idx in scene_indices:
             scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
             if not safe_path_exists(scene_folder):
                 continue
             for tif in scene_folder.glob("*.tif"):
-                m = _re.search(r"_C(\d+)_", tif.name)
-                if m and int(m.group(1)) not in channel_set:
+                ch = parse_channel_index(tif.name)
+                if ch is not None and ch not in channel_set:
                     logger.info(f"[CLEANUP] Removing stale channel file: {tif.name}")
                     tif.unlink()
 

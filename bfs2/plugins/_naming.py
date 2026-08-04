@@ -15,7 +15,9 @@ import csv
 import re
 from pathlib import Path
 
-_CHANNEL_TOKEN_RE = re.compile(r"_C\d+(?=[_.]|$)")
+from bfs2.utils.channel_naming import CHANNEL_TOKEN_RE as _CHANNEL_TOKEN_RE
+from bfs2.utils.channel_naming import parse_channel_index
+
 # Accepts ``_C4_``, ``C4``, or a bare ``4``; the digits are the channel index.
 _CHANNEL_INDEX_RE = re.compile(r"(?:^|_)C?(\d+)(?=_|$)")
 _TIMEPOINT_RE = re.compile(r"_T\d+")
@@ -81,9 +83,9 @@ def resolve_nuclei_channel_filter(project_root: Path, nuclei_template: str | Non
     Returns ``""`` when no nuclei channel can be determined.
     """
     if nuclei_template:
-        m = re.search(r"_C(\d+)(?=[_.]|$)", nuclei_template)
-        if m:
-            return f"_C{m.group(1)}_"
+        idx = parse_channel_index(nuclei_template)
+        if idx is not None:
+            return f"_C{idx}_"
     for param in ("lf_nuclei_channel_index", "nuclei_channel_index", "seg_nuclei_channel_index"):
         idx = _read_int_param(Path(project_root), param)
         if idx is not None:

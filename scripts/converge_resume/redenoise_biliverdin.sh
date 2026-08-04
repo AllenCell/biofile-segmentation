@@ -23,8 +23,6 @@ TPL=/mnt/c/dev/BFS2_2.26.1_3.14/BFS/project
 CP3='C:\dev\BFS2_2.26.1_3.14\BFS\.venv-cp3\Scripts\python.exe'
 SRC=/mnt/c/dev/BFS2_main_source_aicsfiles/BFS
 SP="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROC="$(wslpath -w "$SRC/scripts/process_and_train.py")"
-BN="$(wslpath -w "$SRC/scripts/batch_norm.py")"
 
 NUCLEI_LOW_PCT=20        # percentile above mode for the 640/nuclei out_min (biliverdin clip). 0 = mode.
 RAW_MAX_PCT=99.999       # input clamp percentile (full-Z). 99.999 keeps mitotic/CAAX below input 1.0
@@ -37,7 +35,7 @@ LIMIT_STACKS="${LIMIT_STACKS:-2}"   # stacks/barcode for the re-denoise passes (
 
 # batch_norm over the plate set: raw_max from the attenuation input at RAW_MAX_PCT (full-Z), nuclei
 # out_min at P<NUCLEI_LOW_PCT> above mode (biliverdin clip), out_max at P<OUT_MAX_PCT> (bulk contrast).
-run_bn(){ "$WINPY" "$BN" --project-root "$NBNW" --barcodes "$BCS" --headroom 0.20 \
+run_bn(){ "$WINPY" -m bfs2.tools.batch_norm --project-root "$NBNW" --barcodes "$BCS" --headroom 0.20 \
     --nuclei-low-pct "$NUCLEI_LOW_PCT" --raw-max-percentile "$RAW_MAX_PCT" --raw-max-stride 1 \
     --out-max-percentile "$OUT_MAX_PCT" 2>&1 | tail -4; }
 
@@ -64,7 +62,7 @@ print("  const_ch + denoise_method -> template configs")
 PYEOF
 }
 
-run_pp(){ "$WINPY" "$PROC" --project-root "$ROOTW" --barcodes "$BCS" \
+run_pp(){ "$WINPY" -m bfs2.tools.process_and_train --project-root "$ROOTW" --barcodes "$BCS" \
     --variant windows --params-variant default --run-type no_batch_norm --stages preprocess \
     --gpu --limit-stacks "$LIMIT_STACKS" --cp3-python "$CP3" 2>&1 \
     | grep -Ei "Batch Complete|Preprocessing failed:|Denoise\] Ch[0-9]: raw_max=" | tail -25; }

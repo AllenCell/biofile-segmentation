@@ -314,8 +314,8 @@ def _extract_timepoint_from_filename(filename: str) -> int | None:
 def _extract_channel_from_filename(filename: str) -> int | None:
     """Extract channel index from a filename.
 
-    Looks for patterns like C0, C00, C1, etc. (case insensitive).
-    Must not be preceded by another letter to avoid partial matches.
+    Looks for patterns like C0, C00, C1, etc. (case insensitive), skipping the
+    plate well name (see :mod:`bfs2.utils.channel_naming`).
 
     Parameters
     ----------
@@ -327,12 +327,9 @@ def _extract_channel_from_filename(filename: str) -> int | None:
     int or None
         Extracted channel index, or None if not found
     """
-    import re
+    from bfs2.utils.channel_naming import parse_channel_index
 
-    match = re.search(r"(?<![A-Za-z])C(\d+)", filename, re.IGNORECASE)
-    if match:
-        return int(match.group(1))
-    return None
+    return parse_channel_index(filename)
 
 
 def detect_per_channel_files(

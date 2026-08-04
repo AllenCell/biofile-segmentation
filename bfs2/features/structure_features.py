@@ -26,9 +26,10 @@ import numpy as np
 import pandas as pd
 import tifffile
 
+from bfs2.utils.channel_naming import parse_channel_index
+
 logger = logging.getLogger(__name__)
 
-_CH_RE = re.compile(r"(?<![A-Za-z])C(\d+)")
 _TP_RE = re.compile(r"_T(\d+)")
 _STRUCT_SUFFIXES = {"megaseg": "_megaseg_masks", "nellie": "_nellie_masks"}
 
@@ -39,8 +40,7 @@ def _tp_of(name: str) -> int | None:
 
 
 def _ch_of(name: str) -> int | None:
-    m = _CH_RE.search(name)
-    return int(m.group(1)) if m else None
+    return parse_channel_index(name)
 
 
 def _load_zyx(path: Path) -> np.ndarray:

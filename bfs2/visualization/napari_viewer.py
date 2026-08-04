@@ -15,6 +15,8 @@ import os
 import numpy as np
 from scipy import ndimage
 
+from bfs2.utils.channel_naming import parse_channel_index
+
 # Import cross-platform path utilities
 from bfs2.utils.path_utils import (
     safe_glob,
@@ -354,9 +356,9 @@ def discover_channels(raw_dir: str, mask_dir: str, position: str | None = None) 
                 for f in mask_files:
                     basename = os.path.basename(f)
                     # Match patterns like: pos_C0_T001_tracked.tif or pos_C1_cyto.tif
-                    match = re.search(r"_C(\d+)_", basename)
-                    if match:
-                        mask_channels.add(int(match.group(1)))
+                    ch = parse_channel_index(basename)
+                    if ch is not None:
+                        mask_channels.add(ch)
                         pos_has_channel_masks = True
 
                 # Also check for masks without channel patterns (treat as channel 0)
@@ -442,12 +444,13 @@ def discover_channels(raw_dir: str, mask_dir: str, position: str | None = None) 
         # Extract channel numbers using multiple regex patterns
         for f in raw_files:
             basename = os.path.basename(f)
-            # Try multiple patterns
-            # Pattern 1: _C0_T or _C0_ (standard)
-            match = re.search(r"_C(\d+)[_T]", basename)
-            if not match:
-                # Pattern 2: C0T or C0. (compact)
-                match = re.search(r"C(\d+)[T.]", basename)
+            # Pattern 1 (canonical): last _C<idx> token, skipping the plate well.
+            ch_from_name = parse_channel_index(basename)
+            if ch_from_name is not None:
+                image_channels.add(ch_from_name)
+                continue
+            # Pattern 2: C0T or C0. (compact)
+            match = re.search(r"C(\d+)[T.]", basename)
             if not match:
                 # Pattern 3: _C0. (no time)
                 match = re.search(r"_C(\d+)\.", basename)

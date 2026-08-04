@@ -53,6 +53,7 @@ import cv2
 import numpy as np
 import tifffile
 
+from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.path_utils import win_safe_path
 
 logger = logging.getLogger(__name__)
@@ -956,9 +957,9 @@ def read_channel_from_metadata(file_path: Path) -> str:
     # First try to extract channel from filename pattern (most reliable for BR files)
     # BR files are typically named like: sample_C0_BR.nd2, sample_BR_C1.tif, etc.
     # Use a pattern that matches C followed by digits at word boundaries
-    match = re.search(r"[_-]C(\d+)", file_path.name)
-    if match:
-        return f"C{match.group(1)}"
+    ch_idx = parse_channel_index(file_path.name)
+    if ch_idx is not None:
+        return f"C{ch_idx}"
 
     # If filename doesn't contain channel info, try to read from metadata
     try:
@@ -1458,11 +1459,11 @@ def process_single_file(
         log_step(f"Processing BR subtraction: {raw_file.name}", debug_mode)
 
         # Extract channel index from filename (e.g., _C0_, _C1_)
-        match = re.search(r"_C(\d+)_", raw_file.name)
-        if not match:
+        ch_from_name = parse_channel_index(raw_file.name)
+        if ch_from_name is None:
             return ("failed", f"Cannot extract channel from filename: {raw_file.name}")
 
-        channel_idx = f"C{match.group(1)}"
+        channel_idx = f"C{ch_from_name}"
         log_step(f"Detected channel index: {channel_idx}", debug_mode)
 
         # Determine the BR lookup key - try channel name first, then index
@@ -1857,9 +1858,8 @@ def run_black_reference_subtraction(
         selected_files = []
         excluded_files = []
         for f in raw_files:
-            match = re.search(r"_C(\d+)_", f.name)
-            if match:
-                ch_idx = int(match.group(1))
+            ch_idx = parse_channel_index(f.name)
+            if ch_idx is not None:
                 if ch_idx in channels_to_correct:
                     selected_files.append(f)
                 else:
@@ -2278,9 +2278,8 @@ def process_single_file_offset(
                 # 1-based), so a per-(S,C,T) ND2/CZI input must load THAT slab.
                 # Without this the offset stage silently loaded scene 0 / C0 / T0
                 # for every file, mislabeling the output with the wrong index.
-                ch_match = re.search(r"_C(\d+)_", raw_file.name)
                 tp_match = re.search(r"_T(\d+)", raw_file.name)
-                file_channel = int(ch_match.group(1)) if ch_match else None
+                file_channel = parse_channel_index(raw_file.name)
                 file_tp_1based = int(tp_match.group(1)) if tp_match else None
                 file_scene = int(scene_match.group(1)) if scene_match else None
 
@@ -2456,8 +2455,8 @@ def apply_fixed_offset_to_tiffs(
 
         # Filter by channel index if specified
         if channels_to_correct is not None:
-            match = re.search(r"_C(\d+)_", tiff_file.name)
-            if match and int(match.group(1)) not in channels_to_correct:
+            ch_idx = parse_channel_index(tiff_file.name)
+            if ch_idx is not None and ch_idx not in channels_to_correct:
                 shutil.copy2(tiff_file, output_file)
                 copied += 1
                 continue

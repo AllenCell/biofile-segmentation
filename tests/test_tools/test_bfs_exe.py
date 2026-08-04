@@ -1,8 +1,8 @@
-"""Tests for scripts/_bfs_exe.py — resolving the ``bfs`` CLI for the shell-out scripts.
+"""Tests for bfs2/tools/_bfs_exe.py — resolving the ``bfs`` CLI for the shell-out tools.
 
 A bare ``bfs`` only works when the venv's Scripts/bin dir is on PATH. The batch wrappers
 are inconsistent about that (3_ and 5_ prepend it, 4_train_labelfree does not) and a
-direct ``python scripts/<x>.py`` never does, so ``labelfree_train.py`` died with
+direct ``python -m bfs2.tools.<x>`` never does, so ``labelfree_train.py`` died with
 FileNotFoundError before reaching training. Resolving against the running interpreter
 works in every case.
 """
@@ -11,19 +11,11 @@ from __future__ import annotations
 
 import os
 import stat
-import sys
 from pathlib import Path
 
 import pytest
 
-# Restore sys.path straight after the import: scripts/ holds bare module names that can
-# shadow same-named modules for every test collected afterwards.
-_SCRIPTS_DIR = str(Path(__file__).resolve().parent.parent.parent / "scripts")
-sys.path.insert(0, _SCRIPTS_DIR)
-try:
-    import _bfs_exe  # noqa: E402
-finally:
-    sys.path.remove(_SCRIPTS_DIR)
+from bfs2.tools import _bfs_exe
 
 pytestmark = pytest.mark.unit
 
@@ -109,7 +101,7 @@ def test_labelfree_train_executes_through_the_resolver():
     subprocess — that is the FileNotFoundError bat 4 hit."""
     import ast
 
-    source = (Path(__file__).resolve().parent.parent.parent / "scripts" / "labelfree_train.py").read_text(
+    source = (Path(__file__).resolve().parent.parent.parent / "bfs2" / "tools" / "labelfree_train.py").read_text(
         encoding="utf-8"
     )
     tree = ast.parse(source)

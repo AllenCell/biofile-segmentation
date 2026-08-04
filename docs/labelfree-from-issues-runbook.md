@@ -28,8 +28,8 @@ So, to answer the platform question directly:
   Claude Code is **not Linux‑only** — it runs natively on Windows, WSL, macOS, and Linux. "Linux"
   is not the requirement; **Claude Code + the repo checkout** is.
 - **Without Claude Code — installer only — you can still run the entire pipeline**, just not
-  conversationally: you invoke `scripts/fms_barcode_filelist.py`, `bfs tune analyze`, `bfs batch`,
-  and `scripts/labelfree_train.py` yourself (§4–§7 below are the exact commands), or you install the
+  conversationally: you invoke `bfs2/tools/fms_barcode_filelist.py`, `bfs tune analyze`, `bfs batch`,
+  and `bfs2/tools/labelfree_train.py` yourself (§4–§7 below are the exact commands), or you install the
   headless **watcher** (`scripts/watcher_tick.sh` + cron/systemd — pure bash/Python, no Claude). You
   lose the prompting, nothing else.
 
@@ -86,7 +86,7 @@ vs Claude Code":
    # PowerShell: $env:Path = "C:\dev\BFS2_2.26.1_3.14\BFS\.venv\Scripts;" + $env:Path
    which bfs   # -> the 2.26.1 one
    ```
-   `scripts/labelfree_train.py` and the batch step shell out to whichever `bfs` is first on `PATH`,
+   `bfs2/tools/labelfree_train.py` and the batch step shell out to whichever `bfs` is first on `PATH`,
    so this is all it takes to run the released 2.26.1 engine while driving from the source checkout.
 
 > Alternative (self‑contained installer): `pip install aicsfiles` into
@@ -119,7 +119,7 @@ export PATH="$BFS/.venv/Scripts:$PATH"
 ## 1b. One-time prerequisites
 
 - **`aicsfiles` importable** in the env you build filelists from (the source checkout's `bfs2` env
-  already has it): `python "$SRC/scripts/fms_barcode_filelist.py" --help` must not error on import.
+  already has it): `python -m bfs2.tools.fms_barcode_filelist --help` must not error on import.
 - **LabKey login** done once in a browser (`http://aics/labkey`) so `fms.find()` is authorized, and
   `\\allen` mapped on the workstation.
 - **A tuned `processing_parameters.csv`** — the contract. The installer ships one at
@@ -201,12 +201,12 @@ The skill calls this for you; here it is explicitly (Windows paths shown).
 
 ```bash
 # 4a. Preview — how many positions? writes nothing. THIS is where you learn the stack count.
-python "$SRC/scripts/fms_barcode_filelist.py" --issue-title "3500008771" \
+python -m bfs2.tools.fms_barcode_filelist --issue-title "3500008771" \
     --issue-body "<paste issue #69 body, or pass --barcode/--br-path/--br-fms-id>" \
     --file-type nd2,czi --dry-run-count
 
 # 4b. Write filelist + per-barcode params, channel indices remapped to THIS plate's layout
-python "$SRC/scripts/fms_barcode_filelist.py" --issue-title "3500008771" --issue-body "<...>" \
+python -m bfs2.tools.fms_barcode_filelist --issue-title "3500008771" --issue-body "<...>" \
     --file-type nd2,czi --variants windows,linux,beaker \
     --base-params "$BFS/configs/processing_parameters.csv" \
     --output-dir "$BFS/project/3500008771"
@@ -266,7 +266,7 @@ cp "$BFS/project/3500008771/3500008771.processing_parameters.csv" \
 
 ```bash
 ZOO=$BFS/models/labelfree
-python "$SRC/scripts/labelfree_train.py" \
+python -m bfs2.tools.labelfree_train \
     --projects "3500008771=$BFS/project/3500008771" \
     --init-nuclei "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt" \
     --init-cell   "$ZOO/Nikon_40x_WI_case1/cell/epoch_707.ckpt" \
@@ -286,7 +286,7 @@ Rank all three case checkpoints (+ auto from‑scratch) on the plate's own held�
 
 ```bash
 ZOO=$BFS/models/labelfree
-python "$SRC/scripts/labelfree_train.py" \
+python -m bfs2.tools.labelfree_train \
     --projects "3500008771=$BFS/project/3500008771" \
     --init-nuclei "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,$ZOO/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,$ZOO/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt" \
     --init-cell   "$ZOO/Nikon_40x_WI_case1/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case2/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case3/cell/epoch_707.ckpt" \
@@ -325,7 +325,7 @@ generalizer:
 
 ```bash
 ZOO=$BFS/models/labelfree; P=$BFS/project
-python "$SRC/scripts/labelfree_train.py" \
+python -m bfs2.tools.labelfree_train \
     --projects "3500008771=$P/3500008771,3500008806=$P/3500008806,3500008807=$P/3500008807,3500008808=$P/3500008808,3500008811=$P/3500008811,3500008816=$P/3500008816,3500008817=$P/3500008817,3500008847=$P/3500008847,3500008848=$P/3500008848" \
     --init-nuclei "$ZOO/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,$ZOO/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,$ZOO/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt" \
     --init-cell   "$ZOO/Nikon_40x_WI_case1/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case2/cell/epoch_707.ckpt,$ZOO/Nikon_40x_WI_case3/cell/epoch_707.ckpt" \
@@ -347,7 +347,7 @@ When the manual flow is proven, promote it to a watcher so new issues process th
   reasoning per tick, GitHub via MCP; dies with the session (good for "watch the queue with me today").
 - **Durable cron/systemd** — the only tier that survives a closed laptop. Runs headless **on this same
   workstation/GPU host** (the cloud can't run `bfs batch`), so there's no MCP: GitHub state goes
-  through `scripts/github_issue_state.py` (REST + a `GITHUB_TOKEN` SSO‑authorized PAT). Copy
+  through `bfs2/tools/github_issue_state.py` (REST + a `GITHUB_TOKEN` SSO‑authorized PAT). Copy
   `scripts/templates/bfs-issue-watcher.config.json` → `~/.bfs-issue-watcher/config.json`, copy
   `scripts/watcher_tick.sh`, and install a `flock -n`‑guarded cron line. The config's `training` block
   chains §7 automatically after each `bfs batch`.

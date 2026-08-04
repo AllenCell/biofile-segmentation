@@ -1,6 +1,6 @@
 """Tests for bfs2.preprocessing.denoise_contrast — the canonical per-plate denoise-contrast recast.
 
-This is the ONE implementation shared by scripts/batch_norm.py, scripts/process_and_train.py and the
+This is the ONE implementation shared by bfs2/tools/batch_norm.py, bfs2/tools/process_and_train.py and the
 Streamlit GUI. These tests pin the float_stats formula: out_max = OUTPUT P99.99 x (1+headroom),
 raw_max = mult x median-per-slice-p99, out_min = modal background, denoise_method = Constant Rescaling.
 """

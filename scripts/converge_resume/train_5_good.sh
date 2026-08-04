@@ -70,7 +70,7 @@ echo "  $PROJECTS"
 DRY_ARG=()
 [ "$DRYRUN" = "1" ] && DRY_ARG=(--dry-run)
 
-"$WINPY" "$(wslpath -w "$SRC/scripts/labelfree_train.py")" \
+"$WINPY" -m bfs2.tools.labelfree_train \
   --projects "$PROJECTS" \
   --init-nuclei "$(wslpath -w "$INIT_NUCLEI")" \
   --init-cell   "$(wslpath -w "$INIT_CELL")" \

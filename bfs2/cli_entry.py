@@ -153,6 +153,112 @@ class BFS2Console(_CSVParityBFS2CLI):
         """Alias for `bfs params`."""
         return self.params(stage=stage, search=search, format=format)
 
+    def tools_path(self, platform: str = "") -> int:
+        """Print where the numbered workflow wrappers (.bat/.sh) live in this install.
+
+        The installer copies them into <install>/BFS/scripts for double-clicking; this locates the
+        packaged originals, which is what a plain `pip install bfs2` gets.
+
+        Examples:
+            bfs tools-path
+            bfs tools-path --platform windows
+        """
+        from bfs2.tools import wrappers_dir
+
+        want = str(platform or "").strip().lower() or ("windows" if sys.platform.startswith("win") else "linux")
+        if want not in ("windows", "linux"):
+            print(f"error: --platform must be 'windows' or 'linux', got {want!r}.", file=sys.stderr)
+            return 2
+        path = wrappers_dir(want)
+        if not path.is_dir():
+            print(f"error: packaged wrappers not found at {path}.", file=sys.stderr)
+            return 1
+        print(path)
+        return 0
+
+    def align(
+        self,
+        project_root: str = "",
+        barcodes: str = "all",
+        align_channels: str = "auto",
+        ref_channel: str = "",
+        ref_camera_channels: str = "",
+        transform: str = "affine",
+        beads: str = "",
+        check_all_beads: bool = False,
+        no_qc: bool = False,
+        force_qc: bool = False,
+        qc_dir: str = "",
+        min_distance: int = 5,
+        threshold_rel: float = 0.2,
+        dry_run: bool = False,
+        output: str = "",
+    ) -> int:
+        """Bead camera/channel alignment: fit, record, QC and apply per project.
+
+        Splits each dataset's channels into the reference camera (never warped, since those
+        channels are co-registered by construction) and everything else, fits a transform mapping
+        each remaining channel onto the reference, then applies it to the denoised TIFFs and crops
+        every preprocessing output to the common valid FOV so they all share dims.
+
+        Channel names come from image metadata, so no naming convention is assumed — set
+        --ref-camera-channels / --ref-channel when the built-in role table doesn't recognize them.
+        The bead image and the dataset must use matching channel names.
+
+        Examples:
+            bfs align --project-root /data/plates
+            bfs align --project-root /data/plates --barcodes 3500008771 --dry-run
+            bfs align --project-root /data/plates --ref-camera-channels "Trans,Far Red" \
+                --ref-channel "Far Red"
+            bfs align --project-root /data/plates --transform translation --no-qc
+        """
+        from bfs2.preprocessing.alignment_run import align_projects
+
+        if not str(project_root or "").strip():
+            print("error: --project-root is required.", file=sys.stderr)
+            return 2
+        try:
+            result = align_projects(
+                project_root,
+                barcodes=barcodes,
+                align_channels=align_channels,
+                ref_channel=ref_channel,
+                ref_camera_channels=ref_camera_channels,
+                transform=transform,
+                beads=beads,
+                check_all_beads=check_all_beads,
+                qc=not no_qc,
+                force_qc=force_qc,
+                qc_dir=qc_dir,
+                min_distance=min_distance,
+                threshold_rel=threshold_rel,
+                dry_run=dry_run,
+                output=output,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
+
+        for proj in result["projects"]:
+            for row in proj["rows"]:
+                print(
+                    f"  {proj['barcode']} {row['channel']}->{row['reference']}: "
+                    f"{row['n_beads']} beads, residual {row['pre_median_um']:.3f}"
+                    f"->{row['post_median_um']:.3f} um, NCC {row['ncc_pre']:.3f}->{row['ncc_post']:.3f}"
+                )
+            if proj["qc_written"]:
+                print(f"  {proj['barcode']} QC -> {proj['qc_dir']}")
+        for name, err in result["failed"]:
+            print(f"  {name}: skipped ({err})", file=sys.stderr)
+        print(
+            f"\nWrote {result['report_path']}. Per barcode: configs/channel_alignment.json "
+            f"(applied by the pipeline), configs/channel_alignment.csv (readable record), "
+            f"configs/bead_qc/ (QC)."
+        )
+        # Non-zero on ANY failed barcode: a cron/CI job gating on the exit code has no other way to
+        # see that 1 of 50 was skipped, and the wrappers' `if errorlevel 1` message says exactly that.
+        return 1 if result["failed"] else 0
+
     def postprocess(
         self,
         project_dir: str = "",

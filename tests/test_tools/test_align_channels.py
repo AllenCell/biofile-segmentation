@@ -1,4 +1,4 @@
-"""Tests for scripts/align_channels.py — channel/camera alignment pure algorithm."""
+"""Tests for bfs2/tools/align_channels.py — channel/camera alignment pure algorithm."""
 
 from __future__ import annotations
 
@@ -8,9 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import align_channels as ac  # noqa: E402
+from bfs2.tools import align_channels as ac
 
 pytestmark = pytest.mark.unit
 
@@ -228,20 +226,6 @@ def test_intensity_summary_percentiles():
     assert s["p1"] < s["p50"] < s["p99"] and s["mean"] == pytest.approx(499.5)
 
 
-def test_resolve_bf_channel_from_names():
-    assert ac.resolve_bf_channel(["Dummy", "TL", "488", "640"]) == "TL"
-    assert ac.resolve_bf_channel(["640", "488", "Cam1 left", "Cam2 back"]) == "Cam1 left"
-    assert ac.resolve_bf_channel(["488", "640"]) is None  # no brightfield present
-
-
-def test_fallback_ref_channel_prefers_non_aligned_highest_wavelength():
-    # 640 shares the BF camera and is not being aligned -> it's the reference.
-    assert ac.fallback_ref_channel(["488", "640"], ["488"]) == "640"
-    # all channels aligned -> fall back to highest-wavelength of the whole set.
-    assert ac.fallback_ref_channel(["488", "561", "640"], ["488", "561", "640"]) == "640"
-    assert ac.fallback_ref_channel([], ["488"]) is None
-
-
 def test_max_projections_shapes_and_values():
     vol = np.zeros((4, 5, 6))
     vol[2, 1, 3] = 9.0
@@ -300,3 +284,39 @@ def test_save_qc_stacks_writes_two_channel_uint16(tmp_path):
     # 2-channel z-stack (Z, C=2, Y, X): channel 0 = reference, channel 1 = FL
     assert arr.ndim == 4 and arr.shape[1] == 2
     assert arr.max() == 65535  # contrast-stretched to fill the uint16 range
+
+
+def test_safe_filename_part_strips_characters_windows_rejects():
+    """Issue titles carry ``:``/``?``/``"`` routinely; on Windows the raw title made ``write_text``
+    raise ``OSError`` and aborted the whole ``--issues`` run after the GitHub fetch."""
+    assert ac._safe_filename_part('3500008771: beads OK? "v2" <a|b>*') == "3500008771_ beads OK_ _v2_ _a_b_"
+    assert ac._safe_filename_part("a/b\\c") == "a_b_c"
+    assert ac._safe_filename_part("keep-this.name_1 2") == "keep-this.name_1 2"
+    assert ac._safe_filename_part("x" * 300, limit=10) == "x" * 10
+    assert ac._safe_filename_part("...") == ""  # nothing left is still a legal path component
+
+
+def test_main_delegates_to_the_console_with_a_binding_compatible_signature(tmp_path, monkeypatch):
+    """`--project-root` hands off to `BFS2Console.align`, so the keywords must actually bind.
+
+    The console renamed `qc` to `no_qc` (Fire has no `--no-<flag>` negation) while this caller kept
+    `qc=args.qc`, so every `python -m bfs2.tools.align_channels --project-root ...` run died with
+    `TypeError: got an unexpected keyword argument 'qc'`. The pre-existing Fire test could not catch
+    it — it exercises the console's own front end, never this delegation.
+    """
+    import inspect
+
+    from bfs2.cli_entry import BFS2Console
+
+    seen = {}
+
+    def fake_align(self, **kwargs):
+        # bind() is the assertion: it raises exactly as the real call would on a stale keyword.
+        inspect.signature(BFS2Console.align).bind(self, **kwargs)
+        seen.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(BFS2Console, "align", fake_align)
+    assert ac.main(["--project-root", str(tmp_path), "--no-qc"]) == 0
+    assert seen["no_qc"] is True
+    assert "qc" not in seen

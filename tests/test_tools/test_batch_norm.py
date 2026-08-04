@@ -1,4 +1,4 @@
-"""Tests for scripts/batch_norm.py — per-plate denoise batch-normalization metrics."""
+"""Tests for bfs2/tools/batch_norm.py — per-plate denoise batch-normalization metrics."""
 
 from __future__ import annotations
 
@@ -9,9 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import batch_norm as bn  # noqa: E402
+from bfs2.tools import batch_norm as bn
 
 pytestmark = pytest.mark.unit
 

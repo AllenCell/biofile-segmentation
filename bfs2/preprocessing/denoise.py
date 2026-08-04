@@ -25,6 +25,8 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from bfs2.utils.channel_naming import parse_channel_index
+
 if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
@@ -855,9 +857,9 @@ def _resolve_all_channel_indices(raw_path: str, params: dict[str, Any]) -> list[
         if p.is_dir():
             found: set[int] = set()
             for tif in p.rglob("*.tif"):
-                m = re.search(r"_C(\d+)_", tif.name)
-                if m:
-                    found.add(int(m.group(1)))
+                ch = parse_channel_index(tif.name)
+                if ch is not None:
+                    found.add(ch)
             if found:
                 return sorted(found)
     except Exception as e:

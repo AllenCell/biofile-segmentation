@@ -23,6 +23,7 @@ import pandas as pd
 
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
 from bfs2.preprocessing.black_reference import plan_inner_workers
+from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.gpu_scheduler import (
     GPUDeviceScheduler,
     autotune_gpu_slots_per_device,
@@ -500,6 +501,287 @@ def _record_detected_crop(output_dir: Path, file_stem: str, params: dict[str, An
         logger.warning(f"Could not write detected-crop record to {path}: {exc}")
 
 
+#: Preprocessing output folder BASE names whose scene TIFFs must end up with the same dims as the
+#: bead-aligned denoise output. The align stage crops each ``f"{base}{crop_suffix}"`` folder to the
+#: same valid FOV, so matching on these (rather than on a literal ``_Crop`` suffix) keeps the
+#: propagation working when ``crop_enabled=False`` and nothing carries that suffix.
+ALIGN_SIBLING_BASES = (
+    "Raw",
+    "FixedOffsetCorrected",
+    "BROffsetCorrected",
+    "AttenuationCorrected",
+    "Raw_AttenuationCorrected",
+    "FixedOffsetCorrected_AttenuationCorrected",
+    "BROffsetCorrected_AttenuationCorrected",
+    "LabelFree",
+)
+
+
+def _align_sibling_dirs(output_dir: Path, denoise_dir: Path, params: dict[str, Any]) -> list[Path]:
+    """Preprocessing output dirs (other than ``denoise_dir``) to crop to the bead-aligned FOV.
+
+    Selects ``f"{base}{suffix}"`` for every base in :data:`ALIGN_SIBLING_BASES`, where ``suffix`` is
+    the crop suffix this run is using (:func:`~bfs2.preprocessing.crop.get_crop_suffix`). Matching
+    the suffix in use — instead of a hard-coded ``_Crop`` — is what keeps ``Raw`` /
+    ``BROffsetCorrected`` / ``LabelFree`` in sync when cropping is disabled.
+    """
+    from .crop import get_crop_suffix
+
+    suffix = get_crop_suffix(params)
+    wanted = {f"{base}{suffix}" for base in ALIGN_SIBLING_BASES}
+    if not Path(output_dir).is_dir():
+        return []
+    return [d for d in sorted(Path(output_dir).iterdir()) if d.is_dir() and d.name in wanted and d != denoise_dir]
+
+
+def scene_crop_origins(
+    params: dict[str, Any],
+    output_dir: Path,
+    scene_names: list[str],
+    file_stem: str | None = None,
+) -> dict[str, tuple[int, int, int]]:
+    """``{scene folder name: (crop_z_min, crop_y_min, crop_x_min)}`` for the given scenes.
+
+    A bead-alignment affine is fit in full-FOV coordinates, so applying it to a per-scene
+    3D-bbox-cropped stack needs that scene's crop origin (see
+    :func:`~bfs2.preprocessing.channel_alignment.rebase_affine_to_crop`). Resolution mirrors
+    :func:`_get_scene_crop_region`'s precedence:
+
+    1. the file list CSV, matched exactly by ``f"{scene_stem(path)}_S{scene_index}"``;
+    2. the durable ``configs/detected_crops.csv`` record, matched by file-stem prefix (a batch
+       re-run skips extraction, so the auto-detected coords were never re-injected into params);
+    3. the per-row ``crop_*_min`` values already in ``params``, for scenes of ``file_stem``.
+
+    ``crop_z_min`` is OPTIONAL and defaults to 0, mirroring the extractor: an XY-only crop
+    (``crop_xy_only``) leaves Z blank and ``extract_scenes_to_tiff`` uses ``z_start=0``, so
+    requiring Z here would turn a supported filelist shape into a hard alignment failure. Y and X
+    are required — without them the row describes no crop at all.
+
+    Returns only the scenes it could resolve — an uncropped project yields ``{}`` and needs no
+    rebasing.
+    """
+    from bfs2.utils.path_utils import scene_stem
+
+    required = ("crop_y_min", "crop_x_min")
+
+    def _origin(row: Any) -> tuple[int, int, int] | None:
+        """(z0, y0, x0) from a row, or None when the required Y/X coords are absent."""
+        if not all(k in row and pd.notna(row.get(k)) and str(row.get(k)).strip() != "" for k in required):
+            return None
+        z = row.get("crop_z_min")
+        z0 = 0 if z is None or pd.isna(z) or str(z).strip() == "" else int(z)
+        return (z0, int(row["crop_y_min"]), int(row["crop_x_min"]))
+
+    origins: dict[str, tuple[int, int, int]] = {}
+    remaining = set(scene_names)
+
+    file_list_csv = params.get("file_list_csv", "")
+    if remaining and file_list_csv and Path(str(file_list_csv)).exists():
+        try:
+            df = pd.read_csv(file_list_csv)
+            if "path" in df.columns:
+                for _, row in df.iterrows():
+                    origin = _origin(row)
+                    if origin is None:
+                        continue
+                    scene_val = row.get("scene_index", row.get("scene", 0))
+                    s_idx = int(scene_val) if pd.notna(scene_val) else 0
+                    name = f"{scene_stem(str(row['path']))}_S{s_idx}"
+                    if name in remaining:
+                        origins[name] = origin
+                        remaining.discard(name)
+        except Exception as exc:  # noqa: BLE001 — fall through to the other sources
+            logger.warning(f"Failed to read per-scene crop origins from {file_list_csv}: {exc}")
+
+    if remaining:
+        d = Path(output_dir)
+        project = d.parent if d.name == "preprocessed" else d
+        detected_path = project / "configs" / "detected_crops.csv"
+        if detected_path.exists():
+            try:
+                ddf = pd.read_csv(detected_path)
+                if "file_stem" in ddf.columns:
+                    # Later rows win: _record_detected_crop appends a fresh row each run.
+                    for _, row in ddf.iterrows():
+                        origin = _origin(row)
+                        if origin is None:
+                            continue
+                        prefix = f"{row['file_stem']}_S"
+                        for name in [n for n in remaining if n.startswith(prefix)]:
+                            origins[name] = origin
+                    remaining -= set(origins)
+            except Exception as exc:  # noqa: BLE001 — best-effort provenance record
+                logger.warning(f"Failed to read crop origins from {detected_path}: {exc}")
+
+    if remaining and file_stem:
+        origin = _origin(params)
+        if origin is not None:
+            for name in [n for n in remaining if n.startswith(f"{file_stem}_S")]:
+                origins[name] = origin
+
+    return origins
+
+
+def _custom_denoise_path(params: dict[str, Any] | None) -> str:
+    """The directory ``denoise_input_source="custom"`` points at, under either accepted key."""
+    p = params or {}
+    return str(p.get("denoise_input_path", "") or p.get("denoise_custom_input_path", "") or "")
+
+
+def _base_from_source(source: str | None, default: str, custom_path: str = "") -> str:
+    """Map an input_source selection to the equivalent correction-chain base name.
+
+    ``custom_path`` is required for ``source == "custom"``: the denoise stage names its output from
+    the custom directory's own name (sniffed through the identical ladder below), so resolving
+    "custom" through ``INPUT_SOURCE_TO_FOLDER`` — which has no such key — would silently fall back
+    to the toggle-derived default and point the align stage at a folder denoise never wrote.
+    """
+    from bfs2.utils.folder_naming import INPUT_SOURCE_TO_FOLDER
+
+    if not source or source == "auto":
+        return default
+    if source == "custom":
+        folder = Path(str(custom_path)).name.lower() if custom_path else ""
+    else:
+        folder = INPUT_SOURCE_TO_FOLDER.get(source, "").lower()
+    if "fixedoffsetcorrected_attenuationcorrected" in folder:
+        return "FixedOffsetCorrected_AttenuationCorrected"
+    if "broffsetcorrected_attenuationcorrected" in folder or "brcorrected_attenuationcorrected" in folder:
+        return "BROffsetCorrected_AttenuationCorrected"
+    if "raw_attenuationcorrected" in folder:
+        return "Raw_AttenuationCorrected"
+    if "fixedoffsetcorrected" in folder:
+        return "FixedOffsetCorrected"
+    if "broffsetcorrected" in folder or "brcorrected" in folder:
+        return "BROffsetCorrected"
+    if folder == "raw":
+        return "Raw"
+    return default
+
+
+def _run_align_stage(
+    output_dir: Path,
+    file_params: dict[str, Any],
+    *,
+    z_attenuation: bool,
+    black_reference: bool,
+    black_reference_mode: str,
+    file_stem: str | None = None,
+) -> dict[str, Any] | None:
+    """Warp the denoised FL TIFFs onto the reference and crop every output to the aligned dims.
+
+    Shared by all three preprocessing entry paths (the stage-by-stage batch dispatch, the
+    sequential per-file path, and the TIFF-directory path) so alignment is not silently skipped on
+    two of them. We persist to the denoise dir (NOT a transient seg-time warp) so BOTH segmentation
+    and feature extraction read the co-registered stacks off disk.
+
+    Returns the apply summary, or ``None`` when there is nothing to do (no transforms file).
+    """
+    from bfs2.preprocessing.channel_alignment import apply_channel_alignment_to_denoise_dir
+
+    from .crop import get_output_folder_name_with_crop
+
+    # The transforms JSON is looked up relative to output_dir.parent, so a relative output_dir
+    # would resolve it against the CWD and silently "skip alignment". The stage dispatch already
+    # rejects a relative output_dir; the sequential path doesn't, so anchor it here.
+    output_dir = Path(output_dir).resolve()
+
+    # Resolve the denoise OUTPUT folder (same naming the denoise stage produces).
+    if z_attenuation:
+        if black_reference and black_reference_mode == "offset":
+            align_input_base = "FixedOffsetCorrected_AttenuationCorrected"
+        elif black_reference and black_reference_mode == "image":
+            align_input_base = "BROffsetCorrected_AttenuationCorrected"
+        else:
+            align_input_base = "Raw_AttenuationCorrected"
+    else:
+        if black_reference and black_reference_mode == "offset":
+            align_input_base = "FixedOffsetCorrected"
+        elif black_reference and black_reference_mode == "image":
+            align_input_base = "BROffsetCorrected"
+        else:
+            align_input_base = "Raw"
+    # The denoise stage honours an explicit denoise_input_source override when naming its output, so
+    # deriving from the toggles alone points at a folder it never wrote (and denoise_input_source
+    # defaults to "raw", not "auto" — this diverges on the shipped config, not just an exotic one).
+    align_input_base = _base_from_source(
+        file_params.get("denoise_input_source", "auto"),
+        align_input_base,
+        custom_path=_custom_denoise_path(file_params),
+    )
+    dn_folder = get_output_folder_name_with_crop(f"{align_input_base}_Denoised", file_params)
+    dn_output = output_dir / dn_folder
+
+    # Per-barcode transforms JSON (canonical configs/channel_alignment.json). A relative path is
+    # resolved against the project root (output_dir == <project_root>/preprocessed). A blank CSV
+    # value would make Path("") == Path("."), which resolves to the project root — a directory that
+    # exists, so it would sail past the check below and blow up on read_text(); treat it as unset.
+    configured_path = str(file_params.get("align_transform_path", "") or "").strip()
+    transform_path = Path(configured_path or "configs/channel_alignment.json")
+    if not transform_path.is_absolute():
+        transform_path = output_dir.parent / transform_path
+    if not transform_path.is_file():
+        logger.warning(f"[align] Transform file not found: {transform_path}; skipping alignment")
+        return None
+    transforms = json.loads(transform_path.read_text())
+
+    # Only now that alignment is actually configured is a missing denoise dir an error rather than a
+    # project that simply doesn't align.
+    if not dn_output.is_dir():
+        raise ValueError(
+            f"[align] Denoise output not found: {dn_output}. Alignment reads the denoised TIFFs, so "
+            f"denoise must have run with these settings (denoise_input_source="
+            f"{file_params.get('denoise_input_source', 'auto')!r}, z_attenuation={z_attenuation}, "
+            f"black_reference={black_reference}/{black_reference_mode!r})."
+        )
+
+    # channel-name -> _C{idx}_ TIFF index, from the ch{i}_name params rows. Every channel in the
+    # JSON is warped onto the reference camera's frame, so all channels are co-registered for
+    # downstream segmentation/features; the reference-camera channels are left untouched (they are
+    # co-registered by construction, and one of them is the fit's fixed target).
+    name_to_idx = _channel_name_to_index_map(file_params)
+    # `or 1` because .get() returns its default only when the key is ABSENT — a hand-edited CSV row
+    # left blank yields "", and int("") raises.
+    interp_order = int(file_params.get("align_interp_order", 1) or 1)
+    edge_crop = str(file_params.get("align_edge_crop", "True")).lower() in ("true", "1", "yes")
+
+    # Propagate the bead-aligned edge-crop to the other preprocessing outputs (Raw,
+    # BROffsetCorrected, AttenuationCorrected, LabelFree, ...) so every one shares the same dims.
+    crop_siblings = str(file_params.get("align_crop_siblings", "True")).lower() in ("true", "1", "yes")
+    sibling_crop_dirs = _align_sibling_dirs(output_dir, dn_output, file_params) if crop_siblings and edge_crop else []
+
+    # An affine is fit in full-FOV coords, so each per-scene cropped stack needs its crop origin to
+    # rebase the matrix into crop-local coordinates.
+    scene_names = [p.name for p in dn_output.iterdir() if p.is_dir()] if dn_output.is_dir() else []
+    scene_origins = scene_crop_origins(file_params, output_dir, scene_names, file_stem=file_stem)
+
+    # Reference-camera channels for a LEGACY transforms JSON with no per-entry "reference" field;
+    # a current file is self-describing and needs none of this.
+    from bfs2.preprocessing.channel_alignment import parse_channel_list
+
+    reference_channels = parse_channel_list(file_params.get("align_ref_camera_channels", "")) + parse_channel_list(
+        file_params.get("align_ref_channel", "")
+    )
+
+    summary = apply_channel_alignment_to_denoise_dir(
+        dn_output,
+        transforms,
+        name_to_idx,
+        interp_order=interp_order,
+        edge_crop=edge_crop,
+        also_crop_dirs=sibling_crop_dirs,
+        scene_origins=scene_origins,
+        reference_channels=reference_channels,
+    )
+    logger.info(f"[align] Channel alignment applied to {dn_output}: {summary}")
+    if summary.get("tifs_skipped_shape"):
+        logger.warning(
+            f"[align] {summary['tifs_skipped_shape']} TIFF(s) were left uncropped because their "
+            f"shape did not match the aligned reference — those files keep different dims."
+        )
+    return summary
+
+
 def _parse_channel_filter(params: dict[str, Any]) -> set[int] | None:
     """Parse the `channels_to_process` param into a set of channel indices.
 
@@ -741,8 +1023,8 @@ def _cleanup_stale_channels(
         if not scene_dir.exists():
             continue
         for tif in scene_dir.glob("*.tif"):
-            m = re.search(r"_C(\d+)_", tif.name)
-            if m and int(m.group(1)) not in allowed:
+            ch = parse_channel_index(tif.name)
+            if ch is not None and ch not in allowed:
                 log.info(f"[CLEANUP] Removing stale channel file: {tif.name}")
                 tif.unlink()
 
@@ -1109,6 +1391,7 @@ def _process_csv_row(
     label_free_model_variant: str = "",
 ) -> dict[str, Any]:
     """Process a single CSV row (one file/scene combination) through ALL stages."""
+    from bfs2.utils.path_utils import scene_stem
 
     file_path = row[path_col]
 
@@ -1188,7 +1471,7 @@ def _process_csv_row(
 
     # Process this file
     if is_raw_format(file_path) or str(file_path).startswith(("http://", "https://")):
-        return _process_single_raw_file(
+        result = _process_single_raw_file(
             raw_path=str(file_path),
             output_dir=output_dir,
             params=file_params,
@@ -1207,11 +1490,23 @@ def _process_csv_row(
             scene_override=file_scene,
             progress_callback=None,
         )
+        return _align_after_row(
+            result,
+            output_dir=output_dir,
+            file_params=file_params,
+            z_attenuation=z_attenuation,
+            black_reference=black_reference,
+            black_reference_mode=black_reference_mode,
+            file_stem=scene_stem(str(file_path)),
+        )
     else:
         # Assume TIFF path
         tiff_path = Path(file_path)
         if tiff_path.is_file():
             tiff_path = tiff_path.parent
+        # Scene folders are named {tiff_stem}_S{n}; capture it before the staging/narrowing below
+        # reassigns tiff_path, so the align step can match this file's scenes.
+        tiff_stem = tiff_path.name
 
         # Detect raw acquisition folders (TIFs not yet in BFS2 canonical layout)
         # and stage them into output_dir/Raw/{stem}_S{n}/ first. The canonical
@@ -1282,7 +1577,7 @@ def _process_csv_row(
                 if child.is_dir():
                     tiff_path = child
 
-        return _process_tiff_directory(
+        result = _process_tiff_directory(
             tiff_dir=tiff_path,
             output_dir=output_dir,
             params=file_params,
@@ -1300,6 +1595,54 @@ def _process_csv_row(
             label_free_model_variant=label_free_model_variant,
             progress_callback=None,
         )
+        return _align_after_row(
+            result,
+            output_dir=output_dir,
+            file_params=file_params,
+            z_attenuation=z_attenuation,
+            black_reference=black_reference,
+            black_reference_mode=black_reference_mode,
+            file_stem=tiff_stem,
+        )
+
+
+def _align_after_row(
+    result: dict[str, Any],
+    *,
+    output_dir: Path,
+    file_params: dict[str, Any],
+    z_attenuation: bool,
+    black_reference: bool,
+    black_reference_mode: str,
+    file_stem: str | None,
+) -> dict[str, Any]:
+    """Run the post-denoise align step for a sequential (per-file) row, then return ``result``.
+
+    The stage-by-stage batch path gets alignment as its own ``align`` stage; the sequential path
+    processes a whole file end-to-end, so alignment is applied here instead. No-op when
+    ``align_enabled`` is off or the row failed. An alignment failure is recorded on the row rather
+    than raised, matching how the sequential loop reports per-file errors.
+    """
+    if not result.get("success"):
+        return result
+    if str(file_params.get("align_enabled", "False")).lower() not in ("true", "1", "yes"):
+        return result
+    try:
+        _run_align_stage(
+            output_dir,
+            file_params,
+            z_attenuation=z_attenuation,
+            black_reference=black_reference,
+            black_reference_mode=black_reference_mode,
+            file_stem=file_stem,
+        )
+    except Exception as exc:  # noqa: BLE001 — surface on the row, don't abort the batch
+        logger.error(f"[align] Channel alignment failed for {file_stem}: {exc}")
+        return {**result, "success": False, "error": f"align: {exc}"}
+    stages = list(result.get("stages_run", []))
+    if "align" not in stages:
+        stages.append("align")
+    return {**result, "stages_run": stages}
 
 
 def _process_single_stage(
@@ -1864,71 +2207,14 @@ def _process_single_stage(
 
         # === STAGE: align (post-denoise bead channel alignment) ===
         elif stage == "align":
-            from bfs2.preprocessing.channel_alignment import apply_channel_alignment_to_denoise_dir
-
-            # Resolve the denoise OUTPUT folder (same naming the denoise branch produces): the
-            # align stage warps the DENOISED FL TIFFs in place. We persist to the denoise dir
-            # (NOT a transient seg-time warp) so BOTH segmentation and feature extraction read
-            # the co-registered (bead-aligned) FL stacks off disk — a seg-only warp would leave
-            # the features stage measuring the un-aligned TIFFs.
-            if z_attenuation:
-                if black_reference and black_reference_mode == "offset":
-                    align_input_base = "FixedOffsetCorrected_AttenuationCorrected"
-                elif black_reference and black_reference_mode == "image":
-                    align_input_base = "BROffsetCorrected_AttenuationCorrected"
-                else:
-                    align_input_base = "Raw_AttenuationCorrected"
-            else:
-                if black_reference and black_reference_mode == "offset":
-                    align_input_base = "FixedOffsetCorrected"
-                elif black_reference and black_reference_mode == "image":
-                    align_input_base = "BROffsetCorrected"
-                else:
-                    align_input_base = "Raw"
-            dn_folder = get_output_folder_name_with_crop(f"{align_input_base}_Denoised", file_params)
-            dn_output = output_dir / dn_folder
-
-            # Per-barcode transforms JSON (canonical configs/channel_alignment.json). A relative
-            # path is resolved against the project root (output_dir == <project_root>/preprocessed).
-            transform_path = Path(file_params.get("align_transform_path", "configs/channel_alignment.json"))
-            if not transform_path.is_absolute():
-                transform_path = output_dir.parent / transform_path
-            if not transform_path.exists():
-                logger.warning(f"[{stage}] Transform file not found: {transform_path}; skipping alignment")
-                return {"success": True, "stage": stage}
-            transforms = json.loads(transform_path.read_text())
-
-            # channel-name -> _C{idx}_ TIFF index, from the ch{i}_name params rows. Every
-            # non-brightfield channel present in the JSON is warped onto the reference/TL frame
-            # (e.g. 488->TL and 640->TL), so both the membrane and the nuclei stacks are
-            # co-registered for downstream segmentation/features; only the reference/brightfield
-            # channel is left untouched (the helper skips classify_channel=="brightfield").
-            name_to_idx = _channel_name_to_index_map(file_params)
-            interp_order = int(file_params.get("align_interp_order", 1))
-            edge_crop = str(file_params.get("align_edge_crop", "True")).lower() in ("true", "1", "yes")
-
-            # Propagate the bead-aligned edge-crop to the other preprocessing crop dirs (Raw_Crop,
-            # BROffsetCorrected_Crop, AttenuationCorrected_Crop, ...) so every preprocessing output
-            # shares the same Z/XY dims. The sibling dirs are the other *_Crop folders next to the
-            # denoise output; the denoise dir itself is excluded (it is cropped in place).
-            crop_siblings = str(file_params.get("align_crop_siblings", "True")).lower() in ("true", "1", "yes")
-            sibling_crop_dirs: list[Path] = []
-            if crop_siblings and edge_crop and output_dir.is_dir():
-                sibling_crop_dirs = [
-                    d
-                    for d in sorted(output_dir.iterdir())
-                    if d.is_dir() and d.name.endswith("_Crop") and d != dn_output
-                ]
-
-            summary = apply_channel_alignment_to_denoise_dir(
-                dn_output,
-                transforms,
-                name_to_idx,
-                interp_order=interp_order,
-                edge_crop=edge_crop,
-                also_crop_dirs=sibling_crop_dirs,
+            _run_align_stage(
+                output_dir,
+                file_params,
+                z_attenuation=z_attenuation,
+                black_reference=black_reference,
+                black_reference_mode=black_reference_mode,
+                file_stem=file_stem,
             )
-            logger.info(f"[{stage}] Channel alignment applied to {dn_output}: {summary}")
             return {"success": True, "stage": stage}
 
         else:
@@ -2789,30 +3075,9 @@ def _process_csv_batch(
                 )
 
         # Collect final outputs
-        from bfs2.utils.folder_naming import INPUT_SOURCE_TO_FOLDER as _IS_TO_F_FINAL
-
         from .crop import get_crop_suffix, get_output_folder_name_with_crop
 
         suffix = get_crop_suffix(params)
-
-        def _base_from_source(source: str | None, default: str) -> str:
-            """Map an input_source selection to the equivalent correction-chain base name."""
-            if not source or source == "auto":
-                return default
-            folder = _IS_TO_F_FINAL.get(source, "").lower()
-            if "fixedoffsetcorrected_attenuationcorrected" in folder:
-                return "FixedOffsetCorrected_AttenuationCorrected"
-            if "broffsetcorrected_attenuationcorrected" in folder or "brcorrected_attenuationcorrected" in folder:
-                return "BROffsetCorrected_AttenuationCorrected"
-            if "raw_attenuationcorrected" in folder:
-                return "Raw_AttenuationCorrected"
-            if "fixedoffsetcorrected" in folder:
-                return "FixedOffsetCorrected"
-            if "broffsetcorrected" in folder or "brcorrected" in folder:
-                return "BROffsetCorrected"
-            if folder == "raw":
-                return "Raw"
-            return default
 
         # Determine final output folder based on enabled stages.
         # When a user-provided input_source override was honored upstream, the
@@ -2828,7 +3093,7 @@ def _process_csv_batch(
                     auto_base = "Raw_AttenuationCorrected"
                 # Denoise may override to a non-attenuation source; use that if set.
                 dn_src = (params or {}).get("denoise_input_source", "auto")
-                input_base = _base_from_source(dn_src, auto_base)
+                input_base = _base_from_source(dn_src, auto_base, _custom_denoise_path(params))
                 base = f"{input_base}_Denoised"
             else:
                 if black_reference and black_reference_mode == "offset":
@@ -2838,7 +3103,7 @@ def _process_csv_batch(
                 else:
                     auto_base = "Raw"
                 dn_src = (params or {}).get("denoise_input_source", "auto")
-                input_base = _base_from_source(dn_src, auto_base)
+                input_base = _base_from_source(dn_src, auto_base, _custom_denoise_path(params))
                 base = f"{input_base}_Denoised"
             final_folder = get_output_folder_name_with_crop(base, params)
         elif z_attenuation:

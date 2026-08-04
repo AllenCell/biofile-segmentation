@@ -1,4 +1,4 @@
-"""Tests for scripts/cnr_report.py — cross-batch CNR / intensity QC pure metrics."""
+"""Tests for bfs2/tools/cnr_report.py — cross-batch CNR / intensity QC pure metrics."""
 
 from __future__ import annotations
 
@@ -8,9 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent / "scripts"))
-
-import cnr_report as cr  # noqa: E402
+from bfs2.tools import cnr_report as cr
 
 pytestmark = pytest.mark.unit
 

@@ -7,13 +7,13 @@ parallelism controls, and comprehensive measurement options.
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import streamlit as st
 
 from bfs2.adapters import params_to_feature_request
 from bfs2.config.params_io import deserialize_mask_sets, serialize_mask_sets
+from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST_RE, parse_channel_index
 from bfs2.utils.gpu_scheduler import detect_gpus as _detect_gpus
 
 from ..params import get_param, get_params, set_param
@@ -127,7 +127,9 @@ def _get_expected_input_sources(params: dict) -> list[tuple[str, str]]:
     return sources
 
 
-_CHANNEL_FILENAME_RE = re.compile(r"_C(\d+)_")
+# Greedy-prefixed form: scan_channel_indices calls .search(), which would
+# otherwise keep the FIRST token and disagree with parse_channel_index.
+_CHANNEL_FILENAME_RE = CHANNEL_REGEX_LAST_RE
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -345,7 +347,6 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
     - Nuclei: *_C{nuclei_channel}_*_cp_masks.tif (e.g., *_C0_*_cp_masks.tif)
     - Cell: *_C{cyto_channel}_*_cp_masks.tif (e.g., *_C1_*_cp_masks.tif)
     """
-    import re
 
     seg_outputs = []
 
@@ -424,9 +425,9 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
                 # Look for patterns like _C0_, _C1_, etc. in filenames
                 channel_masks = {}
                 for mask_file in mask_files:
-                    match = re.search(r"_C(\d+)_", mask_file.name)
-                    if match:
-                        ch_idx = match.group(1)
+                    parsed_idx = parse_channel_index(mask_file.name)
+                    if parsed_idx is not None:
+                        ch_idx = str(parsed_idx)
                         if ch_idx not in channel_masks:
                             channel_masks[ch_idx] = []
                         channel_masks[ch_idx].append(mask_file)
@@ -1926,14 +1927,13 @@ def run_features_action(params: dict):
     # Get channels - use actual channel indices, not names
     if get_param(params, "feat_all_channels", True):
         # Auto-detect channels from raw directory
-        import re
 
         detected_ch = set()
         if raw_dir.exists():
             for tif_file in raw_dir.rglob("*.tif"):
-                match = re.search(r"_C(\d+)_", tif_file.name)
-                if match:
-                    detected_ch.add(int(match.group(1)))
+                ch = parse_channel_index(tif_file.name)
+                if ch is not None:
+                    detected_ch.add(ch)
 
         if detected_ch:
             channel_indices_str = ",".join(str(c) for c in sorted(detected_ch))

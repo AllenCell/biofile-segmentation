@@ -1192,3 +1192,60 @@ def test_debris_mask_noop_on_clean_signal():
     off = compute_z_gain(clean, **kw, debris_mask=False)[0]
     on = compute_z_gain(clean, **kw, debris_mask=True)[0]
     assert on["z_exp_b"] == pytest.approx(off["z_exp_b"], rel=1e-5)
+
+
+# ---------------------------------------------------------------------------
+# Channel-token parsing (plate well name must not be read as the channel)
+# ---------------------------------------------------------------------------
+
+_PLATE_CHANNELS = ["488", "640", "EM B525/50", "TL"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("well", ["C1", "C2", "C3", "C4", "C9", "C10", "C11", "C12"])
+@pytest.mark.parametrize(("ch_idx", "expected"), [(0, "488"), (1, "640"), (3, "TL")])
+def test_extract_channel_from_filename_row_c_well_returns_channel_not_well(well, ch_idx, expected):
+    """Test that a row-C well name is not mistaken for the channel token."""
+    from bfs2.preprocessing.z_attenuation import _extract_channel_from_filename
+
+    fname = f"049_3500008817_20260622_{well}_49_S0_C{ch_idx}_T0001.tif"
+    assert _extract_channel_from_filename(fname, _PLATE_CHANNELS) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("well", ["B11", "A5", "D7", "H12"])
+def test_extract_channel_from_filename_non_c_rows_unaffected(well):
+    """Test that wells outside row C still resolve the channel correctly."""
+    from bfs2.preprocessing.z_attenuation import _extract_channel_from_filename
+
+    fname = f"049_3500008817_20260622_{well}_49_S0_C1_T0001.tif"
+    assert _extract_channel_from_filename(fname, _PLATE_CHANNELS) == "640"
+
+
+@pytest.mark.unit
+def test_extract_channel_from_filename_falls_back_to_direct_name_match():
+    """Test that a filename carrying the channel name resolves without a _C token."""
+    from bfs2.preprocessing.z_attenuation import _extract_channel_from_filename
+
+    assert _extract_channel_from_filename("sample_mEGFP_T001.tif", ["Brightfield", "mEGFP"]) == "mEGFP"
+    assert _extract_channel_from_filename("sample_C0_T001.tif", ["Brightfield", "mEGFP"]) == "Brightfield"
+
+
+@pytest.mark.unit
+def test_extract_channel_from_filename_out_of_range_index_returns_none():
+    """Test that a channel index beyond the channel list yields no match."""
+    from bfs2.preprocessing.z_attenuation import _extract_channel_from_filename
+
+    assert _extract_channel_from_filename("s_C11_49_S0_C7_T0001.tif", _PLATE_CHANNELS) is None
+
+
+@pytest.mark.unit
+def test_get_channel_names_autodetect_ignores_row_c_well_name(tmp_path):
+    """Test that channel_count auto-detection counts channels, not the well name."""
+    from bfs2.preprocessing.z_attenuation import _get_channel_names_from_files
+
+    files = [tmp_path / f"049_3500008817_20260622_C11_49_S0_C{c}_T0001.tif" for c in (0, 1)]
+    params = {"channel_count": 0}
+
+    assert _get_channel_names_from_files(files, params) == ["C0", "C1"]
+    assert params["channel_count"] == "2"
