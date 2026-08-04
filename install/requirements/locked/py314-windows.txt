@@ -111,7 +111,7 @@ cloudpickle==3.1.2
     #   distributed
 clr-loader==0.3.1
     # via pythonnet
-cmake==4.4.0
+cmake==4.4.2
     # via pylibczirw
 colorama==0.4.6
     # via
@@ -227,10 +227,6 @@ geff==1.1.5.1.1
     # via bfs2 (pyproject.toml)
 geff-spec==1.1.1
     # via geff
-gitdb==4.0.12
-    # via gitpython
-gitpython==3.1.57
-    # via streamlit
 google-crc32c==1.8.0
     # via zarr
 h11==0.16.0
@@ -518,7 +514,7 @@ opencv-python-headless==5.0.0.93
     #   cellpose
 orjson==3.11.9
     # via kaleido
-packaging==26.2
+packaging==26.3
     # via
     #   altair
     #   build
@@ -792,8 +788,6 @@ simplejson==4.1.1
     # via choreographer
 six==1.17.0
     # via python-dateutil
-smmap==5.0.3
-    # via gitdb
 sortedcontainers==2.4.0
     # via distributed
 stack-data==0.6.3
@@ -802,7 +796,7 @@ starlette==1.3.1
     # via
     #   fastapi
     #   streamlit
-streamlit==1.60.0
+streamlit==1.61.0
     # via bfs2 (pyproject.toml)
 structlog==26.1.0
     # via bfs2 (pyproject.toml)
