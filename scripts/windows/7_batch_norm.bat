@@ -50,9 +50,16 @@ set "DRY="
 set /p "DRY=  Dry run [N]: "
 set "DRY_ARG="
 if /I "%DRY%"=="y" set "DRY_ARG=--dry-run"
+echo.
+echo Batch normalization compares plates, so it needs 2+ processed barcodes. Allow a
+echo single plate anyway (normalizes it against itself)?  [y/N]
+set "SINGLE="
+set /p "SINGLE=  Allow single plate [N]: "
+set "SINGLE_ARG="
+if /I "%SINGLE%"=="y" set "SINGLE_ARG=--allow-single"
 
 echo.
-"%PY%" "%SRC%\scripts\batch_norm.py" --project-root "%PROJ_ROOT%" --barcodes "%BARCODES%" --headroom %HEADROOM% %DRY_ARG%
+"%PY%" "%SRC%\scripts\batch_norm.py" --project-root "%PROJ_ROOT%" --barcodes "%BARCODES%" --headroom %HEADROOM% %DRY_ARG% %SINGLE_ARG%
 if errorlevel 1 ( echo. & echo Batch-norm reported problems ^(see above^). & pause & exit /b 1 )
 
 echo.

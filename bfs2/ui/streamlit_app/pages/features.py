@@ -7,13 +7,13 @@ parallelism controls, and comprehensive measurement options.
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 import streamlit as st
 
 from bfs2.adapters import params_to_feature_request
+from bfs2.config.params_io import deserialize_mask_sets, serialize_mask_sets
 from bfs2.utils.gpu_scheduler import detect_gpus as _detect_gpus
 
 from ..params import get_param, get_params, set_param
@@ -32,45 +32,6 @@ def _detect_all_gpu_ids() -> list[int]:
     except Exception:
         pass
     return [0]
-
-
-def serialize_mask_sets(mask_sets: list[tuple[str, str, str]]) -> str:
-    """Serialize mask sets to the ``feat_mask_sets`` JSON blob.
-
-    Each tuple is ``(dir, pattern, label)``. Returns a JSON array of
-    ``{"dir": ..., "pattern": ..., "label": ...}`` objects (empty string for
-    an empty selection so the CSV stays empty-safe).
-    """
-    if not mask_sets:
-        return ""
-    return json.dumps([{"dir": d, "pattern": p, "label": label} for d, p, label in mask_sets])
-
-
-def deserialize_mask_sets(blob: str) -> list[tuple[str, str, str]]:
-    """Parse the ``feat_mask_sets`` JSON blob back into ``(dir, pattern, label)`` tuples.
-
-    Returns an empty list for an empty/blank/malformed blob so the indexed
-    fallback path can take over.
-    """
-    if not blob or not str(blob).strip():
-        return []
-    try:
-        data = json.loads(blob)
-    except (ValueError, TypeError):
-        return []
-    out: list[tuple[str, str, str]] = []
-    if isinstance(data, list):
-        for entry in data:
-            if isinstance(entry, dict):
-                d = str(entry.get("dir", ""))
-                if not d:
-                    continue
-                raw_pattern = entry.get("pattern")
-                pattern = str(raw_pattern).strip() if raw_pattern not in (None, "") else "*.tif"
-                raw_label = entry.get("label")
-                label = str(raw_label).strip() if raw_label not in (None, "") else "nuclei"
-                out.append((d, pattern, label))
-    return out
 
 
 def _parse_primary_gpu(gpu_device_param: str | int) -> int:

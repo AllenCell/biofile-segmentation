@@ -3,7 +3,7 @@ REM ============================================================================
 REM BFS2 Uninstallation Script for Windows (CMD)
 REM =============================================================================
 REM This is a wrapper that calls the PowerShell uninstallation script.
-REM For more options, run: powershell -ExecutionPolicy Bypass -File uninstall.ps1 -Help
+REM Run uninstall.bat --help for the option list (uninstall.ps1 declares no -Help switch).
 REM
 REM Options:
 REM   --all             Also delete the entire BFS folder
@@ -60,8 +60,12 @@ if /i "%~1"=="--help" (
     echo   uninstall.bat --all --force   Non-interactive full removal
     exit /b 0
 )
-shift
-goto parse_args
+REM  Anything still here is a typo. Silently dropping it runs the uninstaller with
+REM  the OPPOSITE of the stated intent - a misspelled --keep-process still stops
+REM  python/streamlit/napari. Fail loudly, the way install.bat does.
+echo ERROR: unknown option "%~1".
+echo Run uninstall.bat --help for the option list.
+exit /b 1
 
 :run_ps
 echo Running PowerShell uninstaller...

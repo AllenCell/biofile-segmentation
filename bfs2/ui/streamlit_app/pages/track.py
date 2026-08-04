@@ -2621,6 +2621,9 @@ def run_tracking_action(params: dict):
                 export_geff=get_param(params, "track_export_geff", True),
                 # Debug logging (M-TRK3): UI Debug toggle -> orchestrator debug_mode
                 debug=bool(get_param(params, "track_debug", False)),
+                # The page has a "Save tracked mask TIFFs" checkbox and headless honours
+                # it (bfs2/cli.py); without forwarding it here the GUI always wrote them.
+                save_tracked_masks=get_param(params, "track_save_tracked_masks", True),
                 # Debug mask export
                 save_merged_masks=get_param(params, "track_save_merged_masks", False),
                 save_mitosis_masks=get_param(params, "track_save_mitosis_masks", False),

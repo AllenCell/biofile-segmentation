@@ -46,6 +46,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
+from _bfs_exe import resolve_bfs_argv  # sibling script: bfs CLI resolution
+
 COMPARTMENTS = ("nuclei", "cell")
 
 
@@ -572,7 +574,7 @@ def main(argv: list[str] | None = None) -> int:
             for res in wave:
                 tag = res.job.barcode or "pooled"
                 print(f"=== launching [{res.job.compartment}/{tag}] on GPU {job_devices[k + wave.index(res)]} ===")
-                procs.append((res, subprocess.Popen(res.command)))  # noqa: S603
+                procs.append((res, subprocess.Popen(resolve_bfs_argv(res.command))))  # noqa: S603
             for res, proc in procs:
                 res.started = True
                 res.returncode = proc.wait()
@@ -583,7 +585,7 @@ def main(argv: list[str] | None = None) -> int:
         for res in results:
             tag = res.job.barcode or "pooled"
             print(f"\n=== running [{res.job.compartment}/{tag}] ===")
-            proc = subprocess.run(res.command)  # noqa: S603 — argv list, no shell
+            proc = subprocess.run(resolve_bfs_argv(res.command))  # noqa: S603 — argv list, no shell
             res.started = True
             res.returncode = proc.returncode
             rc_all = rc_all or proc.returncode

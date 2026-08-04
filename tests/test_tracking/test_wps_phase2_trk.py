@@ -13,12 +13,14 @@ Covers the SAFE key alignments wired in this change:
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_args, get_type_hints
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from bfs2.adapters.params_adapter import _resolve_search_radius_param, params_to_tracking_request
 from bfs2.config.params_io import get_param, load_params_csv, migrate_params_csv, save_params_csv
+from bfs2.types.requests import TrackingRequest
 
 # --------------------------------------------------------------------------- #
 # M-TRK2 - track_search_radius "auto" sentinel vs numeric
@@ -47,6 +49,16 @@ class TestSearchRadiusSentinel:
 
     def test_resolve_garbage_falls_back_to_auto(self) -> None:
         assert _resolve_search_radius_param("not-a-number") == "auto"
+
+    def test_tracking_request_annotation_allows_auto_sentinel(self) -> None:
+        """The declared type must admit the "auto" sentinel the adapter assigns.
+
+        ``search_radius`` was annotated ``float`` while ``_resolve_search_radius_param``
+        returns ``float | str``; only ``disable_error_code = arg-type`` hid the mypy
+        error. Keep the annotation and the sentinel contract in sync.
+        """
+        annotation = get_type_hints(TrackingRequest)["search_radius"]
+        assert set(get_args(annotation)) == {float, str}
 
     def test_adapter_preserves_auto(self, tmp_path: Path) -> None:
         """CSV "auto" must NOT be coerced to the 50.0 numeric default."""

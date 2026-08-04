@@ -159,3 +159,29 @@ class TestCheckpointSummary:
         summary = checkpoint_summary(tmp_path)
         stages = list(summary.keys())
         assert stages == sorted(stages)
+
+
+@pytest.mark.unit
+class TestConfigHashStaleness:
+    """A checkpoint recorded under different parameters must not skip the stage.
+
+    Without this, a stage that once completed was skipped on every re-run no matter
+    what the CSV now said, and the only recovery was deleting .checkpoints/ by hand.
+    """
+
+    def test_matching_hash_is_honoured(self, tmp_path: Path):
+        write_checkpoint(tmp_path, "track", "f1", config_hash="abc123")
+        assert has_checkpoint(tmp_path, "track", "f1", config_hash="abc123") is True
+
+    def test_changed_hash_is_stale(self, tmp_path: Path):
+        write_checkpoint(tmp_path, "track", "f1", config_hash="abc123")
+        assert has_checkpoint(tmp_path, "track", "f1", config_hash="def456") is False
+
+    def test_legacy_checkpoint_without_hash_still_resumes(self, tmp_path: Path):
+        """Upgrading must not invalidate an in-flight resume."""
+        write_checkpoint(tmp_path, "track", "f1")
+        assert has_checkpoint(tmp_path, "track", "f1", config_hash="abc123") is True
+
+    def test_caller_without_a_hash_ignores_the_recorded_one(self, tmp_path: Path):
+        write_checkpoint(tmp_path, "track", "f1", config_hash="abc123")
+        assert has_checkpoint(tmp_path, "track", "f1") is True

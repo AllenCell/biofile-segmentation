@@ -115,7 +115,11 @@ def test_classify_empty_strings_clear_packaged_defaults(monkeypatch, tmp_path):
 
 @pytest.mark.unit
 def test_direct_postprocess_preserves_sharding_arguments(tmp_path):
-    """Postprocess should preserve legacy sharding arguments in params."""
+    """Postprocess should preserve the sharding arguments in params.
+
+    Under the canonical post_* names: the pp_* spelling these used to be written as is
+    registered nowhere and read by nothing, so the flags never reached the stage.
+    """
     from bfs2.cli_entry import BFS2Console
 
     cli = BFS2Console()
@@ -135,5 +139,5 @@ def test_direct_postprocess_preserves_sharding_arguments(tmp_path):
 
     assert exit_code == 0
     params = captured["params"]
-    assert params["pp_enable_sharding"] == "True"
-    assert params["pp_shard_z_blocks"] == "4"
+    assert params["post_sharding_enabled"] == "True"
+    assert params["post_shard_z_blocks"] == "4"

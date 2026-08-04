@@ -17,12 +17,22 @@ class TestDiscoverRequired:
     def test_discovers_known_required_from_cli_source(self):
         req = discover_required_params()
         # Keys we hit live as headless-required, by stage:
-        assert "feat_input_source" in req["features"]
         assert "seg_nuclei_input_source" in req["segment"]
-        assert "post_manifest_name" in req["postprocess"]
+        assert "post_output_dir_name" in req["postprocess"]
+        assert "cls_model_type" in req["classify"]
         # allow_empty=True calls must be excluded:
         assert "post_network_base" not in req["postprocess"]
         assert "post_manifest_output" not in req["postprocess"]
+
+    def test_gui_computed_values_are_not_headless_required(self):
+        """`feat_input_source`, `post_manifest_name` and `anisotropy_ratio` have no
+        static default — the GUI derives each at runtime. Requiring them headless
+        aborted features/postprocess/segment on any CSV where the cell was blank, and
+        a stage that raises poison-pills its file out of every later stage."""
+        req = discover_required_params()
+        assert "feat_input_source" not in req["features"]
+        assert "post_manifest_name" not in req["postprocess"]
+        assert "anisotropy_ratio" not in req["segment"]
 
     def test_indent_classification_against_synthetic_source(self):
         src = (
@@ -44,10 +54,10 @@ class TestDiscoverRequired:
 class TestAnalyzeParams:
     def test_flags_missing_required(self, tmp_path):
         p = tmp_path / "params.csv"
-        _write_params(p, {"feat_selected_channels": "1"})  # feat_input_source absent
-        findings = analyze_params(p, stages=["features"])
+        _write_params(p, {"post_clevel": "1"})  # post_xy_chunk absent
+        findings = analyze_params(p, stages=["postprocess"])
         msgs = [f.message for f in findings if f.severity == "ERROR"]
-        assert any("feat_input_source" in m for m in msgs)
+        assert any("post_xy_chunk" in m for m in msgs)
 
     def test_complete_features_config_has_no_required_error(self, tmp_path):
         p = tmp_path / "params.csv"
@@ -97,7 +107,7 @@ class TestFallbackAndTupleStages:
         # alt is unset, so it must be classified conditional (not an ERROR), even
         # at the stage block's base indent.
         src = (
-            'def _run_batch_pipeline(self):\n'
+            "def _run_batch_pipeline(self):\n"
             '        if "segment" in stages:\n'
             '            x = optional_param("seg_nuclei_method") or require_param("seg_method")\n'
             '            y = require_param("always_key")\n'

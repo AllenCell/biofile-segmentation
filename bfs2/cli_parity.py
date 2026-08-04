@@ -24,6 +24,7 @@ import fire
 from bfs2.api import load_params_csv
 from bfs2.cli import BFS2CLI as _BaseBFS2CLI
 from bfs2.cli import _looks_like_absolute_path
+from bfs2.config._default_params import DEFAULT_PARAMS
 
 _PARAM_ALIASES: dict[str, str] = {
     "project_dir": "project_root",
@@ -51,16 +52,18 @@ _PARAM_ALIASES: dict[str, str] = {
     "classifier_type": "classification_type",
     "output_format": "feature_output_format",
     "measurements": "feat_measurements",
-    "xy_chunk": "pp_xy_chunk",
-    "z_chunk": "pp_z_chunk",
-    "clevel": "pp_clevel",
-    "workers": "pp_workers",
-    "threads": "pp_threads",
-    "network_base": "pp_network_path",
-    "copy_workers": "pp_copy_workers",
-    "manifest_format": "pp_manifest_format",
-    "manifest_name": "pp_manifest_name",
-    "overwrite": "pp_overwrite",
+    # post_* is what the postprocess stage reads (bfs2/cli.py); the pp_* spelling these
+    # used to map to is registered nowhere and read by nothing.
+    "xy_chunk": "post_xy_chunk",
+    "z_chunk": "post_z_chunk",
+    "clevel": "post_clevel",
+    "workers": "post_workers",
+    "threads": "post_threads",
+    "network_base": "post_network_base",
+    "copy_workers": "post_copy_workers",
+    "manifest_format": "post_manifest_format",
+    "manifest_name": "post_manifest_name",
+    "overwrite": "post_overwrite",
 }
 
 _EMPTY_CLEAR_KEYS: set[str] = {
@@ -131,13 +134,43 @@ def _is_int_like(value: Any) -> bool:
         return False
 
 
+#: Keys ``install.ps1`` rewrites inside the packaged CSV with absolute paths, so the
+#: file's value is more specific than the registry's and has to survive the merge.
+_INSTALLER_PATCHED_PARAMS = frozenset({"cp3_python", "cp3_env_path"})
+
+
 def _default_param_rows() -> list[dict[str, str]]:
-    """Load canonical parameter rows from the packaged processing CSV."""
+    """Canonical parameter rows: the DEFAULT_PARAMS registry, then the packaged CSV.
+
+    The packaged ``config/processing_parameters.csv`` had drifted to a stale subset —
+    notably it still spells the postprocess keys ``pp_*`` and carries none of the
+    ``post_*`` keys the postprocess stage requires — so seeding direct-CLI runs from it
+    alone left them unable to satisfy their own ``require_param`` calls.
+
+    The registry is the base and wins on conflicts — it is what ``ensure_default_params``
+    seeds a fresh project with, and the packaged CSV is a checked-in working file that
+    still carries one machine's ``project_root`` / ``raw`` paths and debug flags. The
+    CSV contributes the rows the registry does not define, plus the two values the
+    installer rewrites in place with absolute paths (``install.ps1`` patches the CP3
+    interpreter and env path into that file), which must not be clobbered.
+    """
+    rows: dict[str, dict[str, str]] = {
+        str(p["Parameter"]): {
+            "Parameter": str(p["Parameter"]),
+            "Value": str(p["Value"]),
+            "Stage": str(p.get("Stage", "cli")),
+            "Description": str(p.get("Description", "")),
+        }
+        for p in DEFAULT_PARAMS
+    }
     csv_path = Path(__file__).resolve().parent / "config" / "processing_parameters.csv"
-    if not csv_path.exists():
-        return []
-    with csv_path.open("r", encoding="utf-8", newline="") as handle:
-        return list(csv.DictReader(handle))
+    if csv_path.exists():
+        with csv_path.open("r", encoding="utf-8", newline="") as handle:
+            for row in csv.DictReader(handle):
+                key = (row.get("Parameter") or "").strip()
+                if key and (key not in rows or key in _INSTALLER_PATCHED_PARAMS):
+                    rows[key] = dict(row)
+    return list(rows.values())
 
 
 def _default_params() -> dict[str, str]:
@@ -322,7 +355,18 @@ class CSVParityBFS2CLI:
         gpu_slots_per_device: int = 1,
         gpu_auto_tune: bool = True,
     ) -> None:
-        """Apply GPU/runtime settings shared across stages."""
+        """Apply GPU/runtime settings shared across stages.
+
+        The generic ``gpu_*`` keys only reach preprocessing; segmentation, tracking and
+        feature extraction each read their own prefixed keys, so those must be set too
+        or ``--gpu-devices`` / ``--gpu-slots-per-device`` silently affect nothing on
+        those stages.
+
+        Every per-stage key is set unconditionally. The only caller builds its dict from
+        ``_default_params()`` rather than from a user's ``--params-csv``, so there is
+        nothing to clobber, and a key left unset is a flag the user passed that quietly
+        did nothing.
+        """
         params["gpu_device"] = _to_csv_value(gpu_device)
         if gpu_devices:
             params["gpu_devices"] = gpu_devices
@@ -334,12 +378,38 @@ class CSVParityBFS2CLI:
             "denoise_use_gpu",
             "seg_gpu_roi",
             "track_use_gpu",
-            "track_gpu_auto_tune",
+            # The batch engine ANDs these with its own --gpu flag, so --no-gpu already
+            # forces CPU at runtime — except cp_use_gpu, which params_adapter reads with
+            # no use_gpu_flag guard. Set them all anyway: --export-params writes this
+            # dict to a CSV, and a CSV produced by --no-gpu must not claim GPU.
+            "seg_use_gpu",
+            "feature_use_gpu",
+            "cp_use_gpu",
+            "classify_use_gpu",
         ):
             params[key] = _to_csv_value(gpu)
-        if gpu_devices:
-            params["track_gpu_devices"] = gpu_devices
+        # --gpu-devices is the plural CSV string; --gpu-device is a single index. Gating
+        # the per-stage keys on the plural form alone left `--gpu-device 1` running
+        # segmentation on GPU 0.
+        effective_devices = gpu_devices or _to_csv_value(gpu_device)
+        params["track_gpu_devices"] = effective_devices
+        params["seg_gpu_devices"] = effective_devices
+        params["feat_gpu_device"] = effective_devices
+        # params_adapter builds the request's gpu_device from the SINGULAR keys, which
+        # ship as "auto"; _get_param swallows the int("auto") ValueError and hands back
+        # 0, so the request still said GPU 0 under --gpu-device 1. These hold one index,
+        # not the plural list, so take the first entry — and only when it is an index,
+        # to avoid writing "auto" back over the registry default.
+        primary_device = effective_devices.split(",")[0].strip()
+        if _is_int_like(primary_device):
+            params["seg_gpu_device"] = primary_device
+            params["track_gpu_device"] = primary_device
         params["track_gpu_slots_per_device"] = _to_csv_value(gpu_slots_per_device)
+        params["seg_gpu_slots_per_device"] = _to_csv_value(gpu_slots_per_device)
+        params["feat_gpu_slots"] = _to_csv_value(gpu_slots_per_device)
+        params["track_gpu_auto_tune"] = _to_csv_value(gpu_auto_tune)
+        params["seg_gpu_auto_tune"] = _to_csv_value(gpu_auto_tune)
+        params["feat_gpu_auto_tune"] = _to_csv_value(gpu_auto_tune)
 
     @staticmethod
     def _kwargs_get(kwargs: dict[str, Any], *keys: str) -> str:

@@ -19,8 +19,9 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from bfs2.config.stages import PIPELINE_STAGES
+
 # Stage blocks appear in CLI source as: if "<stage>" in stages:
-_STAGE_ORDER = ["preprocess", "segment", "features", "classify", "track", "plugins", "postprocess"]
 _REQUIRE_RE = re.compile(r'require_param[a-z_]*\(\s*"([a-z0-9_]+)"\s*(,\s*allow_empty\s*=\s*True)?')
 
 
@@ -52,10 +53,10 @@ def discover_required_params(source: str | None = None) -> dict[str, dict[str, b
     # Find each `if "<stage>" in stages:` line and its indent.
     markers: list[tuple[int, str, int]] = []  # (line_idx, stage, indent)
     for i, line in enumerate(lines):
-        m = re.match(r"(\s*)if \"(" + "|".join(_STAGE_ORDER) + r")\" in stages:", line)
+        m = re.match(r"(\s*)if \"(" + "|".join(PIPELINE_STAGES) + r")\" in stages:", line)
         if m:
             markers.append((i, m.group(2), len(m.group(1))))
-    out: dict[str, dict[str, bool]] = {s: {} for s in _STAGE_ORDER}
+    out: dict[str, dict[str, bool]] = {s: {} for s in PIPELINE_STAGES}
     for idx, (start, stage, indent) in enumerate(markers):
         end = markers[idx + 1][0] if idx + 1 < len(markers) else len(lines)
         body_indent = indent + 4  # expected base indent of the block body
