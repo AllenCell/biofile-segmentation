@@ -524,7 +524,7 @@
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#1-prerequisites">1. Prerequisites</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#2-the-fms-filelist-tool-scriptsfms_barcode_filelistpy">2. The FMS filelist tool — scripts/fms_barcode_filelist.py</a>
+    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#2-the-fms-filelist-tool-bfs2toolsfms_barcode_filelistpy">2. The FMS filelist tool — bfs2/tools/fms_barcode_filelist.py</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../process-datasets/#usage">Usage</a>
     </li>
@@ -540,7 +540,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#5-running-the-processing">5. Running the processing</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#5b-label-free-training-ranked-scriptslabelfree_trainpy">5b. Label-free training (ranked) — scripts/labelfree_train.py</a>
+    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#5b-label-free-training-ranked-bfs2toolslabelfree_trainpy">5b. Label-free training (ranked) — bfs2/tools/labelfree_train.py</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#6-interactive-mode-process-datasets">6. Interactive mode — /process-datasets</a>
     </li>
@@ -2781,8 +2781,8 @@ this page tells you exactly what to run, in what order, with the decisions alrea
   Claude Code is <strong>not Linux‑only</strong> — it runs natively on Windows, WSL, macOS, and Linux. "Linux"
   is not the requirement; <strong>Claude Code + the repo checkout</strong> is.</li>
 <li><strong>Without Claude Code — installer only — you can still run the entire pipeline</strong>, just not
-  conversationally: you invoke <code>scripts/fms_barcode_filelist.py</code>, <code>bfs tune analyze</code>, <code>bfs batch</code>,
-  and <code>scripts/labelfree_train.py</code> yourself (§4–§7 below are the exact commands), or you install the
+  conversationally: you invoke <code>bfs2/tools/fms_barcode_filelist.py</code>, <code>bfs tune analyze</code>, <code>bfs batch</code>,
+  and <code>bfs2/tools/labelfree_train.py</code> yourself (§4–§7 below are the exact commands), or you install the
   headless <strong>watcher</strong> (<code>scripts/watcher_tick.sh</code> + cron/systemd — pure bash/Python, no Claude). You
   lose the prompting, nothing else.</li>
 </ul>
@@ -2850,7 +2850,7 @@ vs Claude Code":</p>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># PowerShell: $env:Path = &quot;C:\dev\BFS2_2.26.1_3.14\BFS\.venv\Scripts;&quot; + $env:Path</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>which<span class="w"> </span>bfs<span class="w">   </span><span class="c1"># -&gt; the 2.26.1 one</span>
 </code></pre></div>
-   <code>scripts/labelfree_train.py</code> and the batch step shell out to whichever <code>bfs</code> is first on <code>PATH</code>,
+   <code>bfs2/tools/labelfree_train.py</code> and the batch step shell out to whichever <code>bfs</code> is first on <code>PATH</code>,
    so this is all it takes to run the released 2.26.1 engine while driving from the source checkout.</li>
 </ol>
 <blockquote>
@@ -2881,7 +2881,7 @@ install <code>aicsfiles</code> into <code>$BFS/.venv</code> and then invoke <cod
 <h2 id="1b-one-time-prerequisites">1b. One-time prerequisites<a class="headerlink" href="#1b-one-time-prerequisites" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong><code>aicsfiles</code> importable</strong> in the env you build filelists from (the source checkout's <code>bfs2</code> env
-  already has it): <code>python "$SRC/scripts/fms_barcode_filelist.py" --help</code> must not error on import.</li>
+  already has it): <code>python -m bfs2.tools.fms_barcode_filelist --help</code> must not error on import.</li>
 <li><strong>LabKey login</strong> done once in a browser (<code>http://aics/labkey</code>) so <code>fms.find()</code> is authorized, and
   <code>\\allen</code> mapped on the workstation.</li>
 <li><strong>A tuned <code>processing_parameters.csv</code></strong> — the contract. The installer ships one at
@@ -2997,12 +2997,12 @@ interactive mode (in <code>--auto</code>/watcher mode those same gates become au
 <h2 id="4-build-the-filelist-per-barcode-params-fms-query">4. Build the filelist + per-barcode params (FMS query)<a class="headerlink" href="#4-build-the-filelist-per-barcode-params-fms-query" title="Permanent link">&para;</a></h2>
 <p>The skill calls this for you; here it is explicitly (Windows paths shown).</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># 4a. Preview — how many positions? writes nothing. THIS is where you learn the stack count.</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SRC</span><span class="s2">/scripts/fms_barcode_filelist.py&quot;</span><span class="w"> </span>--issue-title<span class="w"> </span><span class="s2">&quot;3500008771&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.fms_barcode_filelist<span class="w"> </span>--issue-title<span class="w"> </span><span class="s2">&quot;3500008771&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span>--issue-body<span class="w"> </span><span class="s2">&quot;&lt;paste issue #69 body, or pass --barcode/--br-path/--br-fms-id&gt;&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span>--file-type<span class="w"> </span>nd2,czi<span class="w"> </span>--dry-run-count
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1"># 4b. Write filelist + per-barcode params, channel indices remapped to THIS plate&#39;s layout</span>
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>python<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SRC</span><span class="s2">/scripts/fms_barcode_filelist.py&quot;</span><span class="w"> </span>--issue-title<span class="w"> </span><span class="s2">&quot;3500008771&quot;</span><span class="w"> </span>--issue-body<span class="w"> </span><span class="s2">&quot;&lt;...&gt;&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.fms_barcode_filelist<span class="w"> </span>--issue-title<span class="w"> </span><span class="s2">&quot;3500008771&quot;</span><span class="w"> </span>--issue-body<span class="w"> </span><span class="s2">&quot;&lt;...&gt;&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span>--file-type<span class="w"> </span>nd2,czi<span class="w"> </span>--variants<span class="w"> </span>windows,linux,beaker<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">    </span>--base-params<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$BFS</span><span class="s2">/configs/processing_parameters.csv&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">    </span>--output-dir<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$BFS</span><span class="s2">/project/3500008771&quot;</span>
@@ -3044,7 +3044,7 @@ the <strong>provenance</strong> you need for training:</p>
 <h2 id="7-fine-tune-the-label-free-model">7. Fine-tune the label-free model<a class="headerlink" href="#7-fine-tune-the-label-free-model" title="Permanent link">&para;</a></h2>
 <h3 id="7a-smoke-prove-the-wiring-minutes-not-gpu-days">7a. Smoke (prove the wiring — minutes, not GPU-days)<a class="headerlink" href="#7a-smoke-prove-the-wiring-minutes-not-gpu-days" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nv">ZOO</span><span class="o">=</span><span class="nv">$BFS</span>/models/labelfree
-<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>python<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SRC</span><span class="s2">/scripts/labelfree_train.py&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.labelfree_train<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span>--projects<span class="w"> </span><span class="s2">&quot;3500008771=</span><span class="nv">$BFS</span><span class="s2">/project/3500008771&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">    </span>--init-nuclei<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">    </span>--init-cell<span class="w">   </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/cell/epoch_707.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
@@ -3059,7 +3059,7 @@ the wiring is good.</p>
 <h3 id="7b-real-per-barcode-run-this-plate">7b. Real per-barcode run (this plate)<a class="headerlink" href="#7b-real-per-barcode-run-this-plate" title="Permanent link">&para;</a></h3>
 <p>Rank all three case checkpoints (+ auto from‑scratch) on the plate's own held‑out split:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nv">ZOO</span><span class="o">=</span><span class="nv">$BFS</span>/models/labelfree
-<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>python<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SRC</span><span class="s2">/scripts/labelfree_train.py&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.labelfree_train<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">    </span>--projects<span class="w"> </span><span class="s2">&quot;3500008771=</span><span class="nv">$BFS</span><span class="s2">/project/3500008771&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="w">    </span>--init-nuclei<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="w">    </span>--init-cell<span class="w">   </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/cell/epoch_707.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case2/cell/epoch_707.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case3/cell/epoch_707.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
@@ -3089,7 +3089,7 @@ layout at the Step‑3 prompt):</p>
 <p>Then train the <strong>pooled</strong> model over every processed project — the biggest training set, the best
 generalizer:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="nv">ZOO</span><span class="o">=</span><span class="nv">$BFS</span>/models/labelfree<span class="p">;</span><span class="w"> </span><span class="nv">P</span><span class="o">=</span><span class="nv">$BFS</span>/project
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>python<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$SRC</span><span class="s2">/scripts/labelfree_train.py&quot;</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.labelfree_train<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span>--projects<span class="w"> </span><span class="s2">&quot;3500008771=</span><span class="nv">$P</span><span class="s2">/3500008771,3500008806=</span><span class="nv">$P</span><span class="s2">/3500008806,3500008807=</span><span class="nv">$P</span><span class="s2">/3500008807,3500008808=</span><span class="nv">$P</span><span class="s2">/3500008808,3500008811=</span><span class="nv">$P</span><span class="s2">/3500008811,3500008816=</span><span class="nv">$P</span><span class="s2">/3500008816,3500008817=</span><span class="nv">$P</span><span class="s2">/3500008817,3500008847=</span><span class="nv">$P</span><span class="s2">/3500008847,3500008848=</span><span class="nv">$P</span><span class="s2">/3500008848&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">    </span>--init-nuclei<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">    </span>--init-cell<span class="w">   </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/cell/epoch_707.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case2/cell/epoch_707.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case3/cell/epoch_707.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
@@ -3107,7 +3107,7 @@ generalizer:</p>
   reasoning per tick, GitHub via MCP; dies with the session (good for "watch the queue with me today").</li>
 <li><strong>Durable cron/systemd</strong> — the only tier that survives a closed laptop. Runs headless <strong>on this same
   workstation/GPU host</strong> (the cloud can't run <code>bfs batch</code>), so there's no MCP: GitHub state goes
-  through <code>scripts/github_issue_state.py</code> (REST + a <code>GITHUB_TOKEN</code> SSO‑authorized PAT). Copy
+  through <code>bfs2/tools/github_issue_state.py</code> (REST + a <code>GITHUB_TOKEN</code> SSO‑authorized PAT). Copy
   <code>scripts/templates/bfs-issue-watcher.config.json</code> → <code>~/.bfs-issue-watcher/config.json</code>, copy
   <code>scripts/watcher_tick.sh</code>, and install a <code>flock -n</code>‑guarded cron line. The config's <code>training</code> block
   chains §7 automatically after each <code>bfs batch</code>.<blockquote>

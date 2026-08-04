@@ -524,7 +524,7 @@
     <ul class="current">
     <li class="toctree-l2"><a class="reference internal" href="#1-prerequisites">1. Prerequisites</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#2-the-fms-filelist-tool-scriptsfms_barcode_filelistpy">2. The FMS filelist tool — scripts/fms_barcode_filelist.py</a>
+    <li class="toctree-l2"><a class="reference internal" href="#2-the-fms-filelist-tool-bfs2toolsfms_barcode_filelistpy">2. The FMS filelist tool — bfs2/tools/fms_barcode_filelist.py</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="#usage">Usage</a>
     </li>
@@ -540,7 +540,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#5-running-the-processing">5. Running the processing</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="#5b-label-free-training-ranked-scriptslabelfree_trainpy">5b. Label-free training (ranked) — scripts/labelfree_train.py</a>
+    <li class="toctree-l2"><a class="reference internal" href="#5b-label-free-training-ranked-bfs2toolslabelfree_trainpy">5b. Label-free training (ranked) — bfs2/tools/labelfree_train.py</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#6-interactive-mode-process-datasets">6. Interactive mode — /process-datasets</a>
     </li>
@@ -2752,7 +2752,7 @@ column and channel handling correct for that plate's layout), and hands off to t
 <ul>
 <li><strong>Interactively</strong> — the <code>/process-datasets</code> Claude Code skill asks a few questions and drives the run.</li>
 <li><strong>On a cadence (watcher)</strong> — under <code>/loop</code>, or as a durable <code>cron</code> / <code>systemd</code> timer.</li>
-<li><strong>Directly</strong> — call <code>scripts/fms_barcode_filelist.py</code> yourself and run <code>bfs batch</code>.</li>
+<li><strong>Directly</strong> — call <code>bfs2/tools/fms_barcode_filelist.py</code> yourself and run <code>bfs batch</code>.</li>
 </ul>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>GitHub issue (title = barcode, body = BR fms-id + VAST path)
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  └─ fms.find({&quot;Plate Barcode&quot;: &lt;barcode&gt;})            → one single-scene ND2 per position
@@ -2794,17 +2794,17 @@ column and channel handling correct for that plate's layout), and hands off to t
 </tbody>
 </table>
 <hr />
-<h2 id="2-the-fms-filelist-tool-scriptsfms_barcode_filelistpy">2. The FMS filelist tool — <code>scripts/fms_barcode_filelist.py</code><a class="headerlink" href="#2-the-fms-filelist-tool-scriptsfms_barcode_filelistpy" title="Permanent link">&para;</a></h2>
+<h2 id="2-the-fms-filelist-tool-bfs2toolsfms_barcode_filelistpy">2. The FMS filelist tool — <code>bfs2/tools/fms_barcode_filelist.py</code><a class="headerlink" href="#2-the-fms-filelist-tool-bfs2toolsfms_barcode_filelistpy" title="Permanent link">&para;</a></h2>
 <p>Standalone tool (not imported by <code>bfs2</code>, so it never makes BFS un-installable for the public
 mirror). It queries FMS by plate barcode and writes a full BFS filelist per run target.</p>
 <h3 id="usage">Usage<a class="headerlink" href="#usage" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Preview: how many positions + sample paths + channel layout, writes nothing</span>
-<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>python<span class="w"> </span>scripts/fms_barcode_filelist.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.fms_barcode_filelist<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span>--issue-title<span class="w"> </span><span class="s1">&#39;3500008771&#39;</span><span class="w"> </span>--issue-body<span class="w"> </span><span class="s2">&quot;</span><span class="k">$(</span>gh<span class="w"> </span>issue<span class="w"> </span>view<span class="w"> </span><span class="m">69</span><span class="w"> </span>...<span class="w"> </span>--json<span class="w"> </span>body<span class="w"> </span>-q<span class="w"> </span>.body<span class="k">)</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">    </span>--dry-run-count
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="c1"># Full: filelists (windows/linux/beaker) + a per-barcode params CSV</span>
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>python<span class="w"> </span>scripts/fms_barcode_filelist.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.fms_barcode_filelist<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="w">    </span>--issue-title<span class="w"> </span><span class="s1">&#39;3500008771&#39;</span><span class="w"> </span>--issue-body<span class="w"> </span><span class="s2">&quot;&lt;issue body&gt;&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a><span class="w">    </span>--base-params<span class="w"> </span>/path/to/tuned/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-10" name="__codelineno-1-10" href="#__codelineno-1-10"></a><span class="w">    </span>--output-dir<span class="w"> </span>out/3500008771<span class="w"> </span><span class="se">\</span>
@@ -2907,7 +2907,7 @@ tiff_layout_json</code>.</p>
 <code>&lt;barcode&gt;.processing_parameters.csv</code> with every channel-index param <strong>remapped by name</strong> —
 <code>nuclei_channel_index</code>, <code>cyto_channel_index</code>, <code>bf_channel_index</code>, <code>channels_to_process</code>,
 <code>blackref/zatt/denoise/crop_z_detect_channels</code>, <code>crop_roi_channel</code>, and <code>ch*_name</code>/<code>channel_count</code>.</p>
-<p>Roles live in <code>CHANNEL_ROLE_SETS</code> in <code>scripts/fms_barcode_filelist.py</code>:</p>
+<p>Roles live in <code>CHANNEL_ROLE_SETS</code> in <code>bfs2/tools/fms_barcode_filelist.py</code>:</p>
 <table>
 <thead>
 <tr>
@@ -3034,7 +3034,7 @@ invalid and hide the inspector). Prefer the <code>beaker/</code> variant when ev
 <a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>bfs<span class="w"> </span>beaker<span class="w"> </span>submit<span class="w"> </span>out/3500008771/beaker-spec.yaml<span class="w"> </span>--workspace<span class="w"> </span>ai2/&lt;ws&gt;
 </code></pre></div>
 <hr />
-<h2 id="5b-label-free-training-ranked-scriptslabelfree_trainpy">5b. Label-free training (ranked) — <code>scripts/labelfree_train.py</code><a class="headerlink" href="#5b-label-free-training-ranked-scriptslabelfree_trainpy" title="Permanent link">&para;</a></h2>
+<h2 id="5b-label-free-training-ranked-bfs2toolslabelfree_trainpy">5b. Label-free training (ranked) — <code>bfs2/tools/labelfree_train.py</code><a class="headerlink" href="#5b-label-free-training-ranked-bfs2toolslabelfree_trainpy" title="Permanent link">&para;</a></h2>
 <p>Once a barcode is processed into a project folder, fine-tune + <strong>rank</strong> label-free virtual-staining
 models over it. This wraps PR #477's <code>bfs train_labelfree_select</code>: it fine-tunes every base checkpoint
 you give it (plus an automatic from-scratch candidate) on the <strong>same</strong> held-out split and ranks them by
@@ -3076,7 +3076,7 @@ established, on that project:</p>
 </tbody>
 </table>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nv">ZOO</span><span class="o">=</span>models/labelfree
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span>scripts/labelfree_train.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.labelfree_train<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">    </span>--projects<span class="w"> </span><span class="s1">&#39;3500008771=out/3500008771,3500008806=out/3500008806&#39;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">    </span>--init-nuclei<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case2/nuclei/epoch_1165.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case3/nuclei/epoch_1219.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">    </span>--init-cell<span class="w">   </span><span class="s2">&quot;</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case1/cell/epoch_707.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case2/cell/epoch_707.ckpt,</span><span class="nv">$ZOO</span><span class="s2">/Nikon_40x_WI_case3/cell/epoch_707.ckpt&quot;</span><span class="w"> </span><span class="se">\</span>
@@ -3125,7 +3125,7 @@ writes filelists + the remapped params CSV → <code>bfs tune analyze</code> →
 <li><strong>Durable OS timer (unattended)</strong> — install <code>scripts/watcher_tick.sh</code> and a <code>cron</code> line or
   <code>systemd --user</code> timer that runs it <strong>headless</strong> on the GPU/data host (only the local host has
   the GPU + <code>\\allen</code> mounts; the cloud can't run <code>bfs batch</code>). No Claude session, so GitHub state
-  goes through <code>scripts/github_issue_state.py</code> + <code>GITHUB_TOKEN</code>. Wrap each tick in <code>flock -n</code> so a
+  goes through <code>bfs2/tools/github_issue_state.py</code> + <code>GITHUB_TOKEN</code>. Wrap each tick in <code>flock -n</code> so a
   long batch never double-launches:</li>
 </ul>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>0 6 * * * GITHUB_TOKEN=ghp_... flock -n ~/.bfs-issue-watcher/.lock \
@@ -3177,7 +3177,7 @@ GUI-produced headless runs), each with a regression test:</p>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="k">for</span><span class="w"> </span>N<span class="w"> </span><span class="k">in</span><span class="w"> </span><span class="m">69</span><span class="w"> </span><span class="m">70</span><span class="w"> </span><span class="m">71</span><span class="w"> </span><span class="m">72</span><span class="w"> </span><span class="m">73</span><span class="w"> </span><span class="m">74</span><span class="w"> </span><span class="m">75</span><span class="w"> </span><span class="m">76</span><span class="p">;</span><span class="w"> </span><span class="k">do</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nv">BODY</span><span class="o">=</span><span class="k">$(</span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import json,sys; ...&quot;</span><span class="k">)</span><span class="w">   </span><span class="c1"># or via the GitHub MCP tools</span>
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nv">TITLE</span><span class="o">=</span><span class="k">$(</span>...<span class="k">)</span><span class="w">                               </span><span class="c1"># issue title = barcode</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span>python<span class="w"> </span>scripts/fms_barcode_filelist.py<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.fms_barcode_filelist<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">      </span>--issue-title<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$TITLE</span><span class="s2">&quot;</span><span class="w"> </span>--issue-body<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$BODY</span><span class="s2">&quot;</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">      </span>--base-params<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$BASE</span><span class="s2">&quot;</span><span class="w"> </span>--output-dir<span class="w"> </span>out/<span class="s2">&quot;</span><span class="nv">$TITLE</span><span class="s2">&quot;</span>
 <a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="k">done</span>

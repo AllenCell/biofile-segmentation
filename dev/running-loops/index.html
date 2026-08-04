@@ -524,7 +524,7 @@
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#1-prerequisites">1. Prerequisites</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#2-the-fms-filelist-tool-scriptsfms_barcode_filelistpy">2. The FMS filelist tool — scripts/fms_barcode_filelist.py</a>
+    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#2-the-fms-filelist-tool-bfs2toolsfms_barcode_filelistpy">2. The FMS filelist tool — bfs2/tools/fms_barcode_filelist.py</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../process-datasets/#usage">Usage</a>
     </li>
@@ -540,7 +540,7 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#5-running-the-processing">5. Running the processing</a>
     </li>
-    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#5b-label-free-training-ranked-scriptslabelfree_trainpy">5b. Label-free training (ranked) — scripts/labelfree_train.py</a>
+    <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#5b-label-free-training-ranked-bfs2toolslabelfree_trainpy">5b. Label-free training (ranked) — bfs2/tools/labelfree_train.py</a>
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../process-datasets/#6-interactive-mode-process-datasets">6. Interactive mode — /process-datasets</a>
     </li>
@@ -2842,7 +2842,7 @@
 </code></pre></div>
 <p><code>--auto</code> reads <code>~/.bfs-issue-watcher/config.json</code> (below) and applies the <strong>auto-skip</strong> policy instead of stopping to ask. Because it runs in a session it uses the GitHub MCP tools. Dies with the session (7-day cap) — for "watch the queue with me today."</p>
 <h3 id="a3-autonomous-durable-watcher-cron-systemd-full-walkthrough">A3. Autonomous durable watcher (cron / systemd) — full walkthrough<a class="headerlink" href="#a3-autonomous-durable-watcher-cron-systemd-full-walkthrough" title="Permanent link">&para;</a></h3>
-<p>This is the only tier that survives a closed laptop. It runs <strong>headless on the GPU/data host</strong> (where <code>bfs</code>, the <code>\\allen</code> mounts, and the GPU live — the cloud can't run <code>bfs batch</code>), so there is <strong>no Claude session and no MCP</strong>: GitHub state goes through <code>scripts/github_issue_state.py</code> (REST + a <code>GITHUB_TOKEN</code>), and every interactive stop-and-ask is replaced by an auto-skip policy.</p>
+<p>This is the only tier that survives a closed laptop. It runs <strong>headless on the GPU/data host</strong> (where <code>bfs</code>, the <code>\\allen</code> mounts, and the GPU live — the cloud can't run <code>bfs batch</code>), so there is <strong>no Claude session and no MCP</strong>: GitHub state goes through <code>bfs2/tools/github_issue_state.py</code> (REST + a <code>GITHUB_TOKEN</code>), and every interactive stop-and-ask is replaced by an auto-skip policy.</p>
 <h4 id="prerequisites">Prerequisites<a class="headerlink" href="#prerequisites" title="Permanent link">&para;</a></h4>
 <table>
 <thead>
@@ -3025,11 +3025,11 @@
 <h4 id="github_issue_statepy-the-no-mcp-github-layer"><code>github_issue_state.py</code> (the no-MCP GitHub layer)<a class="headerlink" href="#github_issue_statepy-the-no-mcp-github-layer" title="Permanent link">&para;</a></h4>
 <p>The durable tier can't use the MCP tools, so the tick script calls this REST helper (it needs <code>GITHUB_TOKEN</code>):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="c1"># List processable open issues as JSON (what the tick consumes)</span>
-<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>python<span class="w"> </span>scripts/github_issue_state.py<span class="w"> </span>list<span class="w"> </span>--repo<span class="w"> </span>&lt;owner/repo&gt;<span class="w"> </span>--label<span class="w"> </span>dataset<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.github_issue_state<span class="w"> </span>list<span class="w"> </span>--repo<span class="w"> </span>&lt;owner/repo&gt;<span class="w"> </span>--label<span class="w"> </span>dataset<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">    </span>--skip-done<span class="w"> </span>--state-file<span class="w"> </span>~/.bfs-issue-watcher/processed.json
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>
 <a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="c1"># Record an outcome (status label + comment) on an issue</span>
-<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>python<span class="w"> </span>scripts/github_issue_state.py<span class="w"> </span>record<span class="w"> </span>--repo<span class="w"> </span>&lt;owner/repo&gt;<span class="w"> </span>--number<span class="w"> </span><span class="m">70</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.github_issue_state<span class="w"> </span>record<span class="w"> </span>--repo<span class="w"> </span>&lt;owner/repo&gt;<span class="w"> </span>--number<span class="w"> </span><span class="m">70</span><span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">    </span>--outcome<span class="w"> </span><span class="k">done</span><span class="w"> </span>--comment<span class="w"> </span><span class="s2">&quot;processed -&gt; /data/project/3500008806&quot;</span>
 </code></pre></div>
 <p><code>--outcome</code> is one of <code>claim</code> (adds <code>bfs-processing</code>), <code>done</code> (swaps to <code>bfs-done</code>), or <code>failed</code> (swaps to <code>bfs-failed</code>).</p>
