@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 import re
 import ssl
 import subprocess
@@ -1105,23 +1106,47 @@ class TestPreinstallOpencvPy314:
         log_messages = [str(c) for c in installer.log.call_args_list]
         assert any("Skipping opencv-python-headless cp314t" in m for m in log_messages)
 
-    def test_preinstall_opencv_raises_when_sha_unpinned(self, tmp_path):
-        """Supported platform with no pinned SHA raises pointing at the constants."""
+    def test_preinstall_opencv_skips_when_sha_unpinned(self, tmp_path):
+        """A supported platform with no pinned SHA skips — it must NOT abort.
+
+        Regression guard: this used to raise, and because
+        OPENCV_CP314T_SHA256["manylinux_2_39_x86_64"] is empty, that took down
+        every Linux 3.14t install before the free-threaded wheels ran.
+        """
         installer = _make_installer()
         installer.log = MagicMock()
         with (
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
-            patch.object(inst_mod, "IS_WINDOWS", True),
-            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
             patch.object(inst_mod, "IS_MACOS", False),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(inst_mod, "OPENCV_CP314T_SHA256", {}),
-            pytest.raises(
-                RuntimeError,
-                match=r"No SHA256 pinned for opencv-python-headless cp314t.*OPENCV_CP314T_SHA256",
-            ),
+            patch.object(inst_mod, "_run") as mock_run,
         ):
             installer._preinstall_opencv_py314(tmp_path, tmp_path)
+
+        log_messages = " ".join(str(c) for c in installer.log.call_args_list)
+        assert "Skipping opencv-python-headless cp314t" in log_messages
+        assert "source build" in log_messages
+        assert "OPENCV_CP314T_SHA256" in log_messages, "must stay actionable for maintainers"
+        mock_run.assert_not_called()
+
+    def test_preinstall_opencv_linux_missing_pin_does_not_abort_the_install(self, tmp_path):
+        """The real constant has an empty manylinux pin — Linux 3.14t must survive it."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        assert inst_mod.OPENCV_CP314T_SHA256.get("manylinux_2_39_x86_64") == "", (
+            "test premise: the Linux cp314t opencv wheel is still unpublished"
+        )
+        with (
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_MACOS", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+        ):
+            installer._preinstall_opencv_py314(tmp_path, tmp_path)  # must not raise
 
     def test_preinstall_opencv_installs_when_sha_matches(self, tmp_path):
         """Supported cp314t platform installs the wheel when pinned SHA matches."""
@@ -2849,3 +2874,723 @@ class TestStepInstallNonBundledPath:
         assert all("--no-deps" not in c for c in project_cmds)
         # No separate filtered-deps install happens on the plain path.
         assert not any("numpy>=2.4" in c for c in cmds)
+
+
+# ---------------------------------------------------------------------------
+# uv interpreter resolution under a hostile python-preference
+#
+# Field failure these guard: on a workstation with uv's python-preference pinned
+# to "only-system", `uv python install 3.14` succeeds but `uv python list` hides
+# every managed install, so the old list-only resolution returned None, the
+# caller fell back to the bare "3.14" string, and `uv venv --python 3.14`
+# refused the interpreter uv had just downloaded.
+# ---------------------------------------------------------------------------
+
+
+def _make_managed_python(root: Path, key: str, *, windows: bool, exe_name: str) -> Path:
+    """Create a fake uv-managed Python tree and return the interpreter path."""
+    base = root / key
+    exe = base / exe_name if windows else base / "bin" / exe_name
+    exe.parent.mkdir(parents=True, exist_ok=True)
+    exe.write_text("")
+    return exe
+
+
+@pytest.mark.unit
+class TestManagedPythonExecutable:
+    """_managed_python_executable finds uv's interpreter without asking uv."""
+
+    def test_windows_gil_returns_python_exe(self, tmp_path):
+        exe = _make_managed_python(tmp_path, "cpython-3.14.5-windows-x86_64-none", windows=True, exe_name="python.exe")
+        with patch.object(inst_mod, "IS_WINDOWS", True):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") == str(exe)
+
+    def test_windows_freethreaded_falls_back_to_t_suffixed_exe(self, tmp_path):
+        """uv omits python.exe from some free-threaded builds; python3.14t.exe is the fallback."""
+        exe = _make_managed_python(
+            tmp_path,
+            "cpython-3.14.5+freethreaded-windows-x86_64-none",
+            windows=True,
+            exe_name="python3.14t.exe",
+        )
+        with patch.object(inst_mod, "IS_WINDOWS", True):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14t") == str(exe)
+
+    def test_posix_gil_returns_bin_python_minor(self, tmp_path):
+        exe = _make_managed_python(tmp_path, "cpython-3.14.5-linux-x86_64-gnu", windows=False, exe_name="python3.14")
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") == str(exe)
+
+    def test_posix_freethreaded_returns_t_suffixed_binary(self, tmp_path):
+        exe = _make_managed_python(
+            tmp_path,
+            "cpython-3.14.5+freethreaded-linux-x86_64-gnu",
+            windows=False,
+            exe_name="python3.14t",
+        )
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14t") == str(exe)
+
+    def test_gil_request_ignores_freethreaded_build(self, tmp_path):
+        """Requesting 3.14 must never resolve to the cp314t build.
+
+        That substitution is what put cp314t fork wheels into installs where the
+        user had picked the GIL build.
+        """
+        _make_managed_python(
+            tmp_path,
+            "cpython-3.14.5+freethreaded-linux-x86_64-gnu",
+            windows=False,
+            exe_name="python3.14t",
+        )
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") is None
+
+    def test_freethreaded_request_ignores_gil_build(self, tmp_path):
+        _make_managed_python(tmp_path, "cpython-3.14.5-linux-x86_64-gnu", windows=False, exe_name="python3.14")
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14t") is None
+
+    def test_picks_highest_patch_version(self, tmp_path):
+        _make_managed_python(tmp_path, "cpython-3.14.2-linux-x86_64-gnu", windows=False, exe_name="python3.14")
+        newest = _make_managed_python(
+            tmp_path, "cpython-3.14.10-linux-x86_64-gnu", windows=False, exe_name="python3.14"
+        )
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") == str(newest)
+
+    def test_prefers_final_release_over_prerelease(self, tmp_path):
+        """An older uv resolves "3.14" to an rc; a final build of the same patch wins."""
+        _make_managed_python(tmp_path, "cpython-3.14.0rc2-linux-x86_64-gnu", windows=False, exe_name="python3.14")
+        final = _make_managed_python(tmp_path, "cpython-3.14.0-linux-x86_64-gnu", windows=False, exe_name="python3.14")
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") == str(final)
+
+    def test_resolves_prerelease_when_only_option(self, tmp_path):
+        exe = _make_managed_python(tmp_path, "cpython-3.14.0rc2-linux-x86_64-gnu", windows=False, exe_name="python3.14")
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") == str(exe)
+
+    def test_prefers_install_subdir_when_present(self, tmp_path):
+        """Older python-build-standalone extractions nest under install/."""
+        base = tmp_path / "cpython-3.14.5-linux-x86_64-gnu" / "install" / "bin"
+        base.mkdir(parents=True)
+        (base / "python3.14").write_text("")
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") == str(base / "python3.14")
+
+    def test_other_minor_version_returns_none(self, tmp_path):
+        _make_managed_python(tmp_path, "cpython-3.13.7-linux-x86_64-gnu", windows=False, exe_name="python3.13")
+        with patch.object(inst_mod, "IS_WINDOWS", False):
+            assert inst_mod._managed_python_executable(tmp_path, "3.14") is None
+
+    def test_missing_install_dir_returns_none(self, tmp_path):
+        assert inst_mod._managed_python_executable(tmp_path / "nope", "3.14") is None
+
+
+@pytest.mark.unit
+class TestIsPythonDiscoveryFailure:
+    """_is_python_discovery_failure gates the system-Python fallback."""
+
+    def test_group_policy_returns_true(self):
+        assert inst_mod._is_python_discovery_failure("failed to create directory: os error 1260")
+
+    def test_no_interpreter_found_returns_true(self):
+        """Verbatim first line from the reported 3.14 failure."""
+        assert inst_mod._is_python_discovery_failure(
+            "error: No interpreter found for Python 3.14 in search path or registry"
+        )
+
+    def test_preference_hint_returns_true(self):
+        """Verbatim hint line from the reported 3.14 failure."""
+        assert inst_mod._is_python_discovery_failure(
+            "hint: A managed Python download is available for Python 3.14, but the "
+            "Python preference is set to 'only system'"
+        )
+
+    def test_unrelated_error_returns_false(self):
+        """A disk/permission error must not divert into the system-Python fallback."""
+        assert not inst_mod._is_python_discovery_failure("error: No space left on device (os error 28)")
+
+
+@pytest.mark.unit
+class TestResolveUvPythonPath:
+    """_resolve_uv_python_path prefers the on-disk scan over `uv python list`."""
+
+    def _installer(self, tmp_path, monkeypatch):
+        installer = _make_installer()
+        installer._uv = "uv"
+        installer.log = MagicMock()
+        monkeypatch.setitem(inst_mod.os.environ, "UV_PYTHON_INSTALL_DIR", str(tmp_path))
+        return installer
+
+    def test_prefers_disk_scan_over_uv_list(self, tmp_path, monkeypatch):
+        """The disk scan is immune to python-preference filtering; the list is not."""
+        installer = self._installer(tmp_path, monkeypatch)
+        exe = _make_managed_python(tmp_path, "cpython-3.14.5-linux-x86_64-gnu", windows=False, exe_name="python3.14")
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with patch.object(inst_mod, "IS_WINDOWS", False), patch.object(inst_mod, "_run", return_value=ok) as mock_run:
+            assert installer._resolve_uv_python_path("3.14") == str(exe)
+
+        cmds = [c.args[0] for c in mock_run.call_args_list]
+        assert not any("list" in c for c in cmds), "uv python list must not be needed"
+
+    def test_falls_back_to_uv_list_when_nothing_on_disk(self, tmp_path, monkeypatch):
+        installer = self._installer(tmp_path, monkeypatch)
+        listed = tmp_path / "elsewhere" / "python3.14"
+        listed.parent.mkdir(parents=True)
+        listed.write_text("")
+
+        def fake_run(cmd, *a, **k):
+            if "list" in cmd:
+                return subprocess.CompletedProcess(
+                    args=cmd,
+                    returncode=0,
+                    stdout=f"cpython-3.14.5-linux-x86_64-gnu    {listed}",
+                    stderr="",
+                )
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+        with patch.object(inst_mod, "IS_WINDOWS", False), patch.object(inst_mod, "_run", side_effect=fake_run):
+            assert installer._resolve_uv_python_path("3.14") == str(listed)
+
+    def test_warns_when_uv_python_install_fails(self, tmp_path, monkeypatch):
+        """A failed download must be surfaced, not swallowed — it was invisible before."""
+        installer = self._installer(tmp_path, monkeypatch)
+
+        def fake_run(cmd, *a, **k):
+            if "install" in cmd:
+                return subprocess.CompletedProcess(args=cmd, returncode=1, stdout="boom", stderr="boom")
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run):
+            assert installer._resolve_uv_python_path("3.14") is None
+
+        logged = " ".join(str(c) for c in installer.log.call_args_list)
+        assert "WARNING" in logged and "uv python install 3.14" in logged
+
+    def test_freethreaded_request_rejects_gil_list_entry(self, tmp_path, monkeypatch):
+        installer = self._installer(tmp_path, monkeypatch)
+
+        def fake_run(cmd, *a, **k):
+            if "list" in cmd:
+                return subprocess.CompletedProcess(
+                    args=cmd,
+                    returncode=0,
+                    stdout="cpython-3.14.5-linux-x86_64-gnu    /usr/bin/python3.14",
+                    stderr="",
+                )
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run):
+            assert installer._resolve_uv_python_path("3.14t") is None
+
+    def test_returns_none_when_no_source_matches(self, tmp_path, monkeypatch):
+        installer = self._installer(tmp_path, monkeypatch)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+        with patch.object(inst_mod, "_run", return_value=ok):
+            assert installer._resolve_uv_python_path("3.14") is None
+
+
+@pytest.mark.unit
+class TestFindSystemPython:
+    """_find_system_python honours the version and floor it is given."""
+
+    def test_uses_passed_version_not_installer_attribute(self, tmp_path):
+        """The CP3 env must not be handed the main env's 3.14t interpreter."""
+        installer = _make_installer()
+        installer.python_version = "3.14t"
+        queried: list[str] = []
+
+        def fake_which(name):
+            queried.append(name)
+            return None
+
+        with (
+            patch.object(inst_mod.shutil, "which", side_effect=fake_which),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+        ):
+            assert installer._find_system_python("3.12", (3, 12)) is None
+
+        assert "python3.12" in queried
+        assert not any("3.14" in name for name in queried)
+
+    def test_freethreaded_request_tries_t_suffixed_binary_first(self, tmp_path):
+        installer = _make_installer()
+        queried: list[str] = []
+
+        def fake_which(name):
+            queried.append(name)
+            return None
+
+        with (
+            patch.object(inst_mod.shutil, "which", side_effect=fake_which),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+        ):
+            installer._find_system_python("3.14t", (3, 13))
+
+        assert queried[0] == "python3.14t"
+        assert queried[1] == "python3.14"
+
+    def test_rejects_interpreter_below_minimum(self, tmp_path):
+        """A 3.12 system Python cannot satisfy the main env (requires-python >=3.13)."""
+        installer = _make_installer()
+        fake_exe = tmp_path / "python3.12"
+        fake_exe.write_text("")
+
+        probe = subprocess.CompletedProcess(args=[], returncode=0, stdout="Python 3.12.7", stderr="")
+        with (
+            patch.object(inst_mod.shutil, "which", return_value=str(fake_exe)),
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod.subprocess, "run", return_value=probe),
+        ):
+            assert installer._find_system_python("3.13", (3, 13)) is None
+            assert installer._find_system_python("3.12", (3, 12)) == str(fake_exe)
+
+
+# Shared by the venv-fallback test classes below: uv's verbatim refusal when the
+# machine pins python-preference to only-system, plus the installer stub both
+# need. Module-level so a change to the stubs lands once.
+PREFERENCE_FAILURE = (
+    "error: No interpreter found for Python 3.14 in search path or registry\n"
+    "hint: A managed Python download is available for Python 3.14, but the "
+    "Python preference is set to 'only system'"
+)
+
+
+def _fallback_installer(tmp_path, python_version):
+    """Installer stubbed down to just the venv-creation path."""
+    installer = _make_installer()
+    installer.log = MagicMock()
+    installer._uv = "uv"
+    installer.install_dir = tmp_path
+    installer.python_version = python_version
+    installer._resolve_uv_python_path = lambda _v: None  # type: ignore[method-assign]
+    installer._ensure_pip = MagicMock()  # type: ignore[method-assign]
+    installer._validate_venv_python = MagicMock()  # type: ignore[method-assign]
+    installer._warn_if_venv_variant_mismatch = MagicMock()  # type: ignore[method-assign]
+    return installer
+
+
+def _preference_failure_run(calls: list[list[str]] | None = None, *, only_first: bool = False):
+    """Return a `_run` stub whose venv creation fails with uv's preference refusal.
+
+    `only_first=True` fails just the first venv attempt, so the system-Python
+    retry can succeed; the default fails every attempt.
+    """
+
+    def fake_run(cmd, *a, **k):
+        if calls is not None:
+            calls.append(cmd)
+        first_attempt = not only_first or len([c for c in (calls or []) if "venv" in c]) == 1
+        if "venv" in cmd and first_attempt:
+            return subprocess.CompletedProcess(
+                args=cmd, returncode=1, stdout=PREFERENCE_FAILURE, stderr=PREFERENCE_FAILURE
+            )
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    return fake_run
+
+
+@pytest.mark.unit
+class TestVenvCreationFallbackPolicy:
+    """Only the default version may be substituted; 3.14/3.14t abort instead."""
+
+    _installer = staticmethod(_fallback_installer)
+
+    def test_step_create_main_env_aborts_without_substituting_for_free_threaded_request(self, tmp_path):
+        """A deliberate 3.14t pick must never be silently downgraded to 3.13.
+
+        The user's cp314t wheels would no longer match the environment. The
+        search still runs (a real 3.14t may be installed somewhere uv can't
+        discover) — what must not happen is a 3.13 being accepted for it.
+        """
+        installer = self._installer(tmp_path, "3.14t")
+        installer._find_system_python = MagicMock(return_value="/usr/bin/python3.13")  # type: ignore[method-assign]
+        installer._interpreter_minor_tag = MagicMock(return_value="3.13")  # type: ignore[method-assign]
+
+        calls: list[list[str]] = []
+
+        with (
+            patch.object(inst_mod, "_run", side_effect=_preference_failure_run(calls)),
+            pytest.raises(RuntimeError, match="UV_PYTHON_PREFERENCE"),
+        ):
+            installer._step_create_main_env()
+
+        assert not any("/usr/bin/python3.13" in c for c in calls if "venv" in c)
+
+    def test_step_create_main_env_falls_back_to_system_python_for_default_version(self, tmp_path):
+        installer = self._installer(tmp_path, inst_mod.DEFAULT_PYTHON)
+        installer._find_system_python = MagicMock(return_value="/usr/bin/python3.13")  # type: ignore[method-assign]
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, *a, **k):
+            calls.append(cmd)
+            venv_attempts = [c for c in calls if "venv" in c]
+            if "venv" in cmd and len(venv_attempts) == 1:
+                return subprocess.CompletedProcess(
+                    args=cmd, returncode=1, stdout=PREFERENCE_FAILURE, stderr=PREFERENCE_FAILURE
+                )
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run):
+            installer._step_create_main_env()
+
+        installer._find_system_python.assert_called_once_with(inst_mod.DEFAULT_PYTHON, (3, 13))
+        assert any("/usr/bin/python3.13" in c for c in calls if "venv" in c)
+
+    def test_step_create_main_env_error_names_python_preference_when_no_system_python(self, tmp_path):
+        installer = self._installer(tmp_path, inst_mod.DEFAULT_PYTHON)
+        installer._find_system_python = MagicMock(return_value=None)  # type: ignore[method-assign]
+
+        with (
+            patch.object(inst_mod, "_run", side_effect=_preference_failure_run()),
+            pytest.raises(RuntimeError) as excinfo,
+        ):
+            installer._step_create_main_env()
+
+        message = str(excinfo.value)
+        assert "UV_PYTHON_PREFERENCE" in message
+        assert "UV_NO_MANAGED_PYTHON" in message
+        assert "uv.toml" in message
+
+    def test_step_create_main_env_unrelated_failure_does_not_try_system_python(self, tmp_path):
+        installer = self._installer(tmp_path, inst_mod.DEFAULT_PYTHON)
+        installer._find_system_python = MagicMock(return_value="/usr/bin/python3.13")  # type: ignore[method-assign]
+
+        def fake_run(cmd, *a, **k):
+            if "venv" in cmd:
+                return subprocess.CompletedProcess(
+                    args=cmd, returncode=1, stdout="error: No space left on device", stderr="disk full"
+                )
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run), pytest.raises(RuntimeError):
+            installer._step_create_main_env()
+
+        installer._find_system_python.assert_not_called()
+
+
+@pytest.mark.unit
+def test_step_create_cp3_env_requests_cp3_python_for_system_fallback(tmp_path):
+    """CP3's fallback asks for 3.12, not the main env's version.
+
+    cellpose 3 caps numpy<2.1, which has no cp313+ wheel — a 3.14t interpreter
+    here would defeat the reason the CP3 env is split out at all.
+    """
+    installer = _make_installer()
+    installer.log = MagicMock()
+    installer._uv = "uv"
+    installer.install_dir = tmp_path
+    installer.gpu = False
+    installer.python_version = "3.14t"
+    installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+    installer._resolve_uv_python_path = lambda _v: None  # type: ignore[method-assign]
+    installer._validate_venv_python = MagicMock()  # type: ignore[method-assign]
+    installer._warn_if_venv_variant_mismatch = MagicMock()  # type: ignore[method-assign]
+    installer._remove_pytorch_packages = MagicMock()  # type: ignore[method-assign]
+    installer._verify_cp3_env = MagicMock()  # type: ignore[method-assign]
+    installer._verify_cp3_torch_is_cuda = MagicMock()  # type: ignore[method-assign]
+    installer._update_cp3_config = MagicMock()  # type: ignore[method-assign]
+    installer._find_system_python = MagicMock(return_value="/usr/bin/python3.12")  # type: ignore[method-assign]
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, *a, **k):
+        calls.append(cmd)
+        venv_attempts = [c for c in calls if "venv" in c]
+        if "venv" in cmd and len(venv_attempts) == 1:
+            blocked = "error: No interpreter found for Python 3.12 in search path"
+            return subprocess.CompletedProcess(args=cmd, returncode=1, stdout=blocked, stderr=blocked)
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    installer._interpreter_minor_tag = MagicMock(return_value=inst_mod.CP3_PYTHON)  # type: ignore[method-assign]
+
+    with patch.object(inst_mod, "_run", side_effect=fake_run):
+        installer._step_create_cp3_env()
+
+    installer._find_system_python.assert_called_once_with(inst_mod.CP3_PYTHON, (3, 12))
+    assert any("/usr/bin/python3.12" in c for c in calls if "venv" in c)
+
+
+@pytest.mark.unit
+def test_step_create_cp3_env_rejects_system_python_newer_than_cp3_python(tmp_path):
+    """A 3.13+ interpreter must never build the CP3 env.
+
+    (3, 12) is only a floor, and _find_system_python's candidate list falls
+    through to python3.13/python3/python — so on a box without 3.12 the search
+    returns something newer. cellpose 3 caps numpy<2.1, which has no cp313
+    wheel, so accepting it would fail much later as an opaque resolve error.
+    """
+    installer = _make_installer()
+    installer.log = MagicMock()
+    installer._uv = "uv"
+    installer.install_dir = tmp_path
+    installer.gpu = False
+    installer.python_version = "3.13"
+    installer._venv_python = lambda _v: "cp3-python"  # type: ignore[method-assign]
+    installer._resolve_uv_python_path = lambda _v: None  # type: ignore[method-assign]
+    installer._validate_venv_python = MagicMock()  # type: ignore[method-assign]
+    installer._warn_if_venv_variant_mismatch = MagicMock()  # type: ignore[method-assign]
+    installer._find_system_python = MagicMock(return_value="/usr/bin/python3.13")  # type: ignore[method-assign]
+    installer._interpreter_minor_tag = MagicMock(return_value="3.13")  # type: ignore[method-assign]
+
+    calls: list[list[str]] = []
+
+    def fake_run(cmd, *a, **k):
+        calls.append(cmd)
+        if "venv" in cmd:
+            blocked = "error: No interpreter found for Python 3.12 in search path"
+            return subprocess.CompletedProcess(args=cmd, returncode=1, stdout=blocked, stderr=blocked)
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    with patch.object(inst_mod, "_run", side_effect=fake_run), pytest.raises(RuntimeError) as excinfo:
+        installer._step_create_cp3_env()
+
+    assert not any("/usr/bin/python3.13" in c for c in calls if "venv" in c)
+    assert inst_mod.CP3_PYTHON in str(excinfo.value)
+    assert "--no-cp3" in str(excinfo.value)
+
+
+@pytest.mark.unit
+class TestVerifiedSystemPythonFallback:
+    """A non-default version may still use a system interpreter — if it matches.
+
+    uv's discovery misses the locations _find_system_python probes explicitly
+    (C:\\Python314, %LOCALAPPDATA%\\Programs\\Python\\Python314), so aborting
+    without looking would strand a user who has the right interpreter installed.
+    What must never happen is accepting a *different* version.
+    """
+
+    _installer = staticmethod(_fallback_installer)
+
+    def test_step_create_main_env_accepts_system_python_matching_requested_free_threaded(self, tmp_path):
+        """A real 3.14t on disk is used — that is not a downgrade."""
+        installer = self._installer(tmp_path, "3.14t")
+        installer._find_system_python = MagicMock(return_value="/usr/bin/python3.14t")  # type: ignore[method-assign]
+        installer._interpreter_minor_tag = MagicMock(return_value="3.14t")  # type: ignore[method-assign]
+
+        calls: list[list[str]] = []
+        with patch.object(inst_mod, "_run", side_effect=_preference_failure_run(calls, only_first=True)):
+            installer._step_create_main_env()
+
+        installer._find_system_python.assert_called_once_with("3.14t", (3, 13))
+        assert any("/usr/bin/python3.14t" in c for c in calls if "venv" in c)
+
+    def test_step_create_main_env_rejects_system_python_of_wrong_abi(self, tmp_path):
+        """A GIL 3.14 must not satisfy a 3.14t request — the wheel ABIs differ.
+
+        _find_system_python falls through to plain `python3.14`, and the Windows
+        install paths carry no free-threaded marker, so the interpreter itself
+        has to be asked.
+        """
+        installer = self._installer(tmp_path, "3.14t")
+        installer._find_system_python = MagicMock(return_value="/usr/bin/python3.14")  # type: ignore[method-assign]
+        installer._interpreter_minor_tag = MagicMock(return_value="3.14")  # type: ignore[method-assign]
+
+        calls: list[list[str]] = []
+        with (
+            patch.object(inst_mod, "_run", side_effect=_preference_failure_run(calls, only_first=True)),
+            pytest.raises(RuntimeError, match="UV_PYTHON_PREFERENCE"),
+        ):
+            installer._step_create_main_env()
+
+        assert not any("/usr/bin/python3.14" in c for c in calls if "venv" in c)
+
+    def test_step_create_main_env_rejects_system_python_that_cannot_be_probed(self, tmp_path):
+        """An unprobeable interpreter is not proof of a match, so refuse it."""
+        installer = self._installer(tmp_path, "3.14")
+        installer._find_system_python = MagicMock(return_value="/usr/bin/python3.14")  # type: ignore[method-assign]
+        installer._interpreter_minor_tag = MagicMock(return_value=None)  # type: ignore[method-assign]
+
+        calls: list[list[str]] = []
+        with (
+            patch.object(inst_mod, "_run", side_effect=_preference_failure_run(calls, only_first=True)),
+            pytest.raises(RuntimeError),
+        ):
+            installer._step_create_main_env()
+
+    def test_step_create_main_env_does_not_probe_for_default_version(self, tmp_path):
+        """The default may take any system Python >= 3.13, so no ABI check runs."""
+        installer = self._installer(tmp_path, inst_mod.DEFAULT_PYTHON)
+        installer._find_system_python = MagicMock(return_value="/usr/bin/python3.13")  # type: ignore[method-assign]
+        installer._interpreter_minor_tag = MagicMock(return_value="3.13")  # type: ignore[method-assign]
+
+        calls: list[list[str]] = []
+        with patch.object(inst_mod, "_run", side_effect=_preference_failure_run(calls, only_first=True)):
+            installer._step_create_main_env()
+
+        installer._interpreter_minor_tag.assert_not_called()
+
+
+@pytest.mark.unit
+class TestPythonUnavailableMessage:
+    """The remediation must fit the environment that failed."""
+
+    def test_main_env_suggests_default_version(self):
+        installer = _make_installer()
+        message = installer._python_unavailable_message("3.14t", "uv said no", is_main_env=True)
+
+        assert f"--python {inst_mod.DEFAULT_PYTHON}" in message
+        assert "--no-cp3" not in message
+
+    def test_cp3_does_not_suggest_python_flag(self):
+        """--python never reaches the CP3 env; suggesting it sends the user in a circle."""
+        installer = _make_installer()
+        message = installer._python_unavailable_message(inst_mod.CP3_PYTHON, "uv said no", is_main_env=False)
+
+        assert f"--python {inst_mod.DEFAULT_PYTHON}" not in message
+        assert "--no-cp3" in message
+
+    def test_names_every_lockdown_cause(self):
+        installer = _make_installer()
+        message = installer._python_unavailable_message("3.14", "uv said no", is_main_env=True)
+
+        for cause in ("UV_PYTHON_PREFERENCE", "UV_NO_MANAGED_PYTHON", "uv.toml", "os error 1260"):
+            assert cause in message
+
+
+@pytest.mark.unit
+class TestTritonWindowsResolveSkip:
+    """The post-resolve triton step must not fight the pre-installed cp314t wheel.
+
+    TRITON_WINDOWS_VERSION is the fork wheel that _preinstall_triton_py314 puts in
+    place; pyproject's [compile] extra pins a newer version with no cp314t wheel on
+    PyPI. Resolving it on 3.14t could only ever fail, and did — printing a WARNING
+    on every free-threaded Windows GPU install while the fork wheel sat there
+    working.
+    """
+
+    def _installer(self):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer.gpu = True
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        return installer
+
+    def test_skips_when_fork_wheel_already_preinstalled(self, tmp_path):
+        installer = self._installer()
+        installer._preinstalled_dist_names = {inst_mod._dist_name("triton-windows")}
+
+        with patch.object(inst_mod, "IS_WINDOWS", True), patch.object(inst_mod, "_run") as mock_run:
+            installer._install_triton_windows(tmp_path, tmp_path)
+
+        mock_run.assert_not_called()
+        assert any("already pre-installed" in str(c) for c in installer.log.call_args_list)
+
+    def test_still_resolves_on_gil_builds(self, tmp_path):
+        """3.13 / 3.14 have PyPI wheels and no pre-install, so the resolve must run."""
+        installer = self._installer()
+        installer._preinstalled_dist_names = set()
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "BFS2_OPTIONAL_DEPS", {"compile": ["triton-windows==3.7.1.post27"]}),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._install_triton_windows(tmp_path, tmp_path)
+
+        cmds = [c.args[0] for c in mock_run.call_args_list]
+        assert any("triton-windows==3.7.1.post27" in c for c in cmds)
+
+    def test_does_not_fall_back_to_the_fork_version(self, tmp_path):
+        """With no [compile] pin, skip — never pin the fork version, PyPI lacks it."""
+        installer = self._installer()
+        installer._preinstalled_dist_names = set()
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "BFS2_OPTIONAL_DEPS", {}),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            installer._install_triton_windows(tmp_path, tmp_path)
+
+        mock_run.assert_not_called()
+        logged = " ".join(str(c) for c in installer.log.call_args_list)
+        assert inst_mod.TRITON_WINDOWS_VERSION not in logged
+
+
+@pytest.mark.unit
+def test_preinstall_mahotas_bundled_wheel_marks_preinstalled(tmp_path):
+    """The bundled path must mark mahotas too, or the main resolve source-builds it.
+
+    Only the download path marked it, so a bundled install left `mahotas>=1.4`
+    (features extra) in the resolve — reintroducing the compiler dependency the
+    bundled wheel exists to remove.
+    """
+    installer = _make_installer()
+    installer.log = MagicMock()
+    installer._uv = "uv"
+    installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+
+    bundled = tmp_path / "mahotas-1.4.18-cp314-cp314t-win_amd64.whl"
+    bundled.write_bytes(b"wheel")
+    ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+    with (
+        patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+        patch.object(inst_mod, "IS_WINDOWS", True),
+        patch.object(inst_mod, "IS_X86_64", True),
+        patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=bundled),
+        patch.object(inst_mod, "_run", return_value=ok),
+    ):
+        installer._preinstall_mahotas(tmp_path, tmp_path)
+
+    assert inst_mod._dist_name("mahotas") in installer._preinstalled_dist_names
+    # And the resolve actually drops it as a result.
+    assert installer._drop_preinstalled_requirements(["mahotas>=1.4", "numpy>=2.4"]) == ["numpy>=2.4"]
+
+
+@pytest.mark.unit
+def test_find_system_python_prefers_requested_version_over_lower_windows_install():
+    """The requested version's install dir must be probed before older ones.
+
+    The Windows locations were collected with `candidates.insert(0, ...)` inside a
+    loop over [base, "3.13", "3.12"], which reversed them — so a box with both
+    Python314 and Python313 probed 3.13 first, it cleared minimum=(3, 13), and
+    _step_create_main_env then rejected it on the exact-tag check and aborted even
+    though the requested 3.14 was installed.
+    """
+    installer = _make_installer()
+    installer.python_version = "3.14"
+    queried: list[str] = []
+
+    def fake_which(name):
+        queried.append(name)
+        return None
+
+    # Answer only for the three install-location shapes _find_system_python builds,
+    # leaving every other Path.exists call real: a blanket stub would let this test
+    # keep passing if the probe ever switched to is_file()/stat() while the ordering
+    # silently regressed.
+    windows_pythons = {
+        str(Path(prefix) / f"Python{v}" / "python.exe")
+        for v in ("313", "314")
+        for prefix in (
+            Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Python",
+            Path("C:/"),
+            Path("C:/Program Files"),
+        )
+    }
+    real_exists = inst_mod.Path.exists
+
+    def fake_exists(self):
+        return str(self) in windows_pythons or real_exists(self)
+
+    with (
+        patch.object(inst_mod, "IS_WINDOWS", True),
+        patch.object(inst_mod.Path, "exists", fake_exists),
+        patch.object(inst_mod.shutil, "which", side_effect=fake_which),
+    ):
+        installer._find_system_python("3.14", (3, 13))
+
+    windows_probes = [q for q in queried if "Python31" in q]
+    assert windows_probes, "expected the Windows install locations to be probed"
+    assert "Python314" in windows_probes[0], f"requested 3.14 must be probed first, got {windows_probes[0]}"
+    first_313 = next((i for i, q in enumerate(windows_probes) if "Python313" in q), None)
+    first_314 = next((i for i, q in enumerate(windows_probes) if "Python314" in q), None)
+    assert first_314 is not None and first_313 is not None
+    assert first_314 < first_313, "3.14 paths must all precede 3.13 paths"

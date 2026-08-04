@@ -141,3 +141,96 @@ def test_direct_postprocess_preserves_sharding_arguments(tmp_path):
     params = captured["params"]
     assert params["post_sharding_enabled"] == "True"
     assert params["post_shard_z_blocks"] == "4"
+
+
+@pytest.mark.unit
+def test_align_summary_prints_na_for_a_row_missing_metrics(monkeypatch, capsys, tmp_path):
+    """A channel skipped by skip_missing_channels has no metrics, and `:.3f` on the missing
+    value used to raise TypeError AFTER alignment had already written its artifacts — the user
+    saw a traceback instead of the report path."""
+    from bfs2.cli_entry import BFS2Console
+
+    def fake_align_projects(*_args, **_kwargs):
+        return {
+            "projects": [
+                {
+                    "barcode": "3500008771",
+                    "rows": [
+                        {"channel": "488", "reference": "638", "n_beads": 12, "pre_median_um": None},
+                    ],
+                    "qc_written": False,
+                    "qc_dir": "",
+                }
+            ],
+            "failed": [],
+            "report_path": str(tmp_path / "alignment_report.csv"),
+        }
+
+    monkeypatch.setattr("bfs2.preprocessing.alignment_run.align_projects", fake_align_projects)
+
+    exit_code = BFS2Console().align(project_root=str(tmp_path))
+    out = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "n/a" in out
+    assert "alignment_report.csv" in out
+
+
+@pytest.mark.unit
+def test_align_summary_survives_a_result_without_a_report_path(monkeypatch, capsys, tmp_path):
+    """`result['report_path']` was read unconditionally, so a run that produced no rows
+    raised KeyError on the very last line instead of reporting the outcome."""
+    from bfs2.cli_entry import BFS2Console
+
+    monkeypatch.setattr(
+        "bfs2.preprocessing.alignment_run.align_projects",
+        lambda *_a, **_k: {"projects": [], "failed": []},
+    )
+
+    exit_code = BFS2Console().align(project_root=str(tmp_path))
+    out = capsys.readouterr().out
+
+    assert exit_code == 0
+    assert "No alignment report written" in out
+
+
+@pytest.mark.unit
+def test_align_summary_rejects_bools_and_non_finite_metrics(monkeypatch, capsys, tmp_path):
+    """bool is an int subclass, so True would print as "1.000", and a failed fit yields
+    nan/inf — both read as real measurements rather than missing ones."""
+    from bfs2.cli_entry import BFS2Console
+
+    monkeypatch.setattr(
+        "bfs2.preprocessing.alignment_run.align_projects",
+        lambda *_a, **_k: {
+            "projects": [
+                {
+                    "barcode": "B1",
+                    "rows": [
+                        {
+                            "channel": "488",
+                            "reference": "638",
+                            "n_beads": 3,
+                            "pre_median_um": True,
+                            "post_median_um": float("nan"),
+                            "ncc_pre": float("inf"),
+                            "ncc_post": 0.5,
+                        }
+                    ],
+                    "qc_written": False,
+                    "qc_dir": "",
+                }
+            ],
+            "failed": [],
+            "report_path": str(tmp_path / "r.csv"),
+        },
+    )
+
+    BFS2Console().align(project_root=str(tmp_path))
+    out = capsys.readouterr().out
+
+    assert "1.000" not in out
+    assert "nan" not in out
+    assert "inf" not in out
+    assert out.count("n/a") == 3
+    assert "0.500" in out  # the one real metric still renders

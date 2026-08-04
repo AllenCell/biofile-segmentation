@@ -558,6 +558,83 @@ def _uv_dir_env(bfs_dir: Path) -> dict[str, str]:
     }
 
 
+def _managed_python_executable(install_dir: Path, requested: str) -> str | None:
+    """Return the interpreter path of a uv-managed Python matching ``requested``.
+
+    We set UV_PYTHON_INSTALL_DIR ourselves, so after ``uv python install`` the
+    interpreter is at a deterministic location and we can find it without
+    asking uv. That matters because ``uv python list`` filters its output by
+    the machine's ``python-preference``: on a workstation pinned to
+    ``only-system`` every uv-managed install is invisible, so the list scan
+    finds nothing right after a successful download (the 3.14 install failure
+    this function was written for).
+
+    uv's layout (crates/uv-python/src/managed.rs):
+      <install_dir>/cpython-<X.Y.Z>[+freethreaded]-<os>-<arch>-<libc|none>/
+      then "install/" if that subdir exists, else the key dir itself, then
+        Windows      python.exe          (free-threaded: python3.14t.exe if
+                                          python.exe is absent)
+        Unix         bin/python<X.Y>     (free-threaded: bin/python<X.Y>t)
+
+    Prerelease keys (``cpython-3.14.0rc2-...``) are matched too — an older uv
+    resolves "3.14" to an rc — but any final release outranks any prerelease,
+    and highest patch wins within each group. That is deliberately coarser than
+    a real version comparison, which this does not need to be.
+    """
+    is_freethreaded = requested.endswith("t")
+    base_version = requested[:-1] if is_freethreaded else requested
+
+    # groups: patch digits, prerelease remainder ("" when final), +freethreaded
+    pattern = re.compile(
+        r"^cpython-" + re.escape(base_version) + r"\.(\d+)([^-+]*)(\+freethreaded)?-",
+    )
+    # (is_final, patch) so a final release always outranks a prerelease, and the
+    # highest patch wins within each group.
+    matches: list[tuple[bool, int, Path]] = []
+    try:
+        entries = list(install_dir.iterdir())
+    except OSError:
+        return None
+    for entry in entries:
+        m = pattern.match(entry.name)
+        if not m or (m.group(3) is not None) != is_freethreaded:
+            continue
+        matches.append((m.group(2) == "", int(m.group(1)), entry))
+
+    suffix = "t" if is_freethreaded else ""
+    for _is_final, _patch, entry in sorted(matches, key=lambda item: item[:2], reverse=True):
+        root = entry / "install" if (entry / "install").is_dir() else entry
+        if IS_WINDOWS:
+            candidates = [root / "python.exe", root / f"python{base_version}{suffix}.exe"]
+        else:
+            candidates = [root / "bin" / f"python{base_version}{suffix}"]
+        for candidate in candidates:
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+def _is_python_discovery_failure(output: str) -> bool:
+    """True when uv failed to *find or provision* an interpreter.
+
+    Covers both lockdown flavors we've seen in the field: the AppData write
+    block (os error 1260) and a ``python-preference`` pinned to ``only-system``,
+    which makes uv refuse the managed interpreter it just downloaded. Callers
+    use this to decide whether a system-Python fallback is worth attempting —
+    an unrelated failure (disk full, permissions) must NOT divert into it.
+    """
+    lowered = output.lower()
+    return any(
+        marker in lowered
+        for marker in (
+            "group policy",
+            "os error 1260",
+            "no interpreter found",
+            "python preference is set to",
+        )
+    )
+
+
 # ---------------------------------------------------------------------------
 # Core installer logic
 # ---------------------------------------------------------------------------
@@ -575,7 +652,6 @@ class BFS2Installer:
         log_fn=None,
     ):
         self.install_dir = Path(install_dir).resolve()
-        self.requested_python_version = python_version
         self.python_version = python_version
         self.gpu = gpu
         self.install_cp3 = install_cp3
@@ -717,6 +793,27 @@ class BFS2Installer:
         self.log(f"    UV_PYTHON_INSTALL_DIR = {env['UV_PYTHON_INSTALL_DIR']}")
         self.log(f"    UV_CACHE_DIR          = {env['UV_CACHE_DIR']}")
         self.log(f"    TMP/TEMP              = {env['TMP']}")
+
+        # A machine-level python-preference of "only-system" makes uv refuse the
+        # managed interpreter it just downloaded ("No interpreter found for
+        # Python 3.14 ... the Python preference is set to 'only system'"), which
+        # breaks 3.14/3.14t outright since no system build of those exists.
+        # "managed" is uv's own default: prefer managed, still allow the system
+        # interpreters the fallback paths below hand to `uv venv`.
+        #
+        # UV_MANAGED_PYTHON / UV_NO_MANAGED_PYTHON are the newer spelling of the
+        # same setting and uv rejects EITHER of them alongside a preference
+        # ("the argument '--python-preference' cannot be used with
+        # '--managed-python'"), on presence rather than value — so leaving one
+        # set would break every uv command, not just this one. Drop them first.
+        for conflicting in ("UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON"):
+            os.environ.pop(conflicting, None)
+        previous_preference = os.environ.get("UV_PYTHON_PREFERENCE")
+        os.environ["UV_PYTHON_PREFERENCE"] = "managed"
+        if previous_preference and previous_preference != "managed":
+            self.log(f"    UV_PYTHON_PREFERENCE  = managed (overriding '{previous_preference}')")
+        else:
+            self.log("    UV_PYTHON_PREFERENCE  = managed")
 
     def run_all(self) -> bool:
         """Execute the full installation. Returns True on success."""
@@ -1216,14 +1313,22 @@ class BFS2Installer:
         if result.returncode != 0:
             raise RuntimeError(f"git clone failed (exit {result.returncode})")
 
-    def _find_system_python(self) -> str | None:
-        """Find a system-installed Python >= 3.12, preferring the requested version."""
-        # Candidate executable names, ordered by preference. If the user requested
-        # a free-threaded build (e.g. "3.14t"), try the t-suffixed binary first
+    def _find_system_python(self, desired: str, minimum: tuple[int, int]) -> str | None:
+        """Find a system-installed Python >= ``minimum``, preferring ``desired``.
+
+        ``desired`` is passed in rather than read off self.python_version because
+        the CP3 env needs CP3_PYTHON (3.12), not the main env's version — hunting
+        for the main env's 3.14t there would defeat the whole point of the split.
+        ``minimum`` differs for the same reason: the main env must clear
+        pyproject's ``requires-python = ">=3.13"`` or the bfs2 wheel refuses to
+        install, while CP3 legitimately wants 3.12.
+        """
+        # Candidate executable names, ordered by preference. If a free-threaded
+        # build (e.g. "3.14t") was requested, try the t-suffixed binary first
         # since it's a distinct interpreter from the GIL build.
         candidates: list[str] = []
-        is_free_threaded = self.python_version.endswith("t")
-        base = self.python_version.replace("t", "")
+        is_free_threaded = desired.endswith("t")
+        base = desired[:-1] if is_free_threaded else desired
         major_minor = base.split(".")
         if len(major_minor) == 2:
             if is_free_threaded:
@@ -1231,7 +1336,13 @@ class BFS2Installer:
             candidates.append(f"python{base}")
         candidates += ["python3.13", "python3.12", "python3", "python"]
         if IS_WINDOWS:
-            # Also check common Windows install locations
+            # Also check common Windows install locations, most-preferred first.
+            # Collect then prepend as a block: inserting at index 0 inside the
+            # loop reversed the list, so `desired` ended up probed LAST and a
+            # lower version that merely cleared `minimum` won. With the exact-tag
+            # check in _step_create_main_env that turned "3.14 is installed at
+            # C:\Python314" into an abort.
+            windows_candidates: list[str] = []
             for ver in [base, "3.13", "3.12"]:
                 ver_nodot = ver.replace(".", "")
                 for prefix in [
@@ -1241,7 +1352,8 @@ class BFS2Installer:
                 ]:
                     exe = prefix / "python.exe"
                     if exe.exists():
-                        candidates.insert(0, str(exe))
+                        windows_candidates.append(str(exe))
+            candidates = windows_candidates + candidates
 
         for name in candidates:
             path = shutil.which(name) or (name if Path(name).is_file() else None)
@@ -1256,11 +1368,53 @@ class BFS2Installer:
                 ).stdout.strip()
                 # e.g. "Python 3.13.1"
                 m = re.search(r"(\d+)\.(\d+)", out)
-                if m and (int(m.group(1)), int(m.group(2))) >= (3, 12):
+                if m and (int(m.group(1)), int(m.group(2))) >= minimum:
                     return path
             except Exception:
                 continue
         return None
+
+    def _python_unavailable_message(self, requested: str, uv_output: str, *, is_main_env: bool) -> str:
+        """Actionable error for "uv could not give us Python <requested>".
+
+        Names every lockdown that produces this, because the uv message alone
+        ("No interpreter found ... the Python preference is set to 'only system'")
+        does not say where the preference came from.
+
+        ``is_main_env`` picks the closing suggestion: the CP3 env is pinned to
+        CP3_PYTHON regardless of ``--python``, so telling that caller to re-run
+        with a different version would send the user in a circle.
+        """
+        message = (
+            f"Could not provision Python {requested}.\n\n"
+            f"uv reported:\n{uv_output.strip() or '(no output)'}\n\n"
+            "Common causes and fixes:\n"
+            "  1. uv is restricted to system interpreters. Clear whichever of these "
+            "is set, then re-run:\n"
+            "       UV_PYTHON_PREFERENCE (must not be 'only-system'/'system')\n"
+            "       UV_NO_MANAGED_PYTHON / UV_MANAGED_PYTHON\n"
+            "       the `python-preference` key in uv.toml "
+            "(%APPDATA%\\uv\\uv.toml on Windows, ~/.config/uv/uv.toml otherwise)\n"
+            "  2. Group policy blocks uv's Python directory (os error 1260). Ask IT to "
+            "whitelist the install dir's .uv-python folder.\n"
+            "  3. Python downloads are disabled (UV_PYTHON_DOWNLOADS=never). Unset it, or "
+            f"install Python {requested} from https://www.python.org/downloads/ first."
+        )
+        if not is_main_env:
+            # `--python` does not reach the CP3 env — it is pinned to CP3_PYTHON.
+            message += (
+                f"\n\nPython {CP3_PYTHON} is required by the Cellpose 3 denoising environment "
+                "specifically (cellpose 3 caps numpy<2.1, which has no wheel for newer "
+                "Python). To finish the install without denoising, re-run with `--no-cp3`."
+            )
+        elif requested != DEFAULT_PYTHON:
+            # Only worth suggesting when it is actually a different choice — the
+            # default is the one version allowed to accept a different system build.
+            message += (
+                f"\n\nYou can also re-run the installer with `--python {DEFAULT_PYTHON}`, "
+                "which is allowed to fall back to a different system interpreter."
+            )
+        return message
 
     def _step_create_main_env(self):
         bfs_dir = self.install_dir / "BFS"
@@ -1277,16 +1431,27 @@ class BFS2Installer:
             log_fn=self.log,
         )
 
-        group_policy_blocked = result.returncode != 0 and (
-            "group policy" in (result.stderr or "").lower()
-            or "os error 1260" in (result.stderr or "").lower()
-            or "group policy" in (result.stdout or "").lower()
-            or "os error 1260" in (result.stdout or "").lower()
-        )
-
-        if result.returncode != 0 and group_policy_blocked:
-            self.log("  uv-managed Python blocked by group policy. Searching for a system-installed Python...")
-            system_py = self._find_system_python()
+        if result.returncode != 0 and _is_python_discovery_failure(result.stdout or ""):
+            self.log("  uv could not provide a Python interpreter. Searching for a system-installed Python...")
+            # Search for the version that was actually requested: uv's discovery
+            # misses interpreters that _find_system_python probes explicitly
+            # (C:\Python314, %LOCALAPPDATA%\Programs\Python\Python314, ...), so a
+            # correct 3.14 install is still reachable when .uv-python is blocked.
+            system_py = self._find_system_python(self.python_version, (3, 13))
+            if system_py and self.python_version != DEFAULT_PYTHON:
+                # Accepting a *different* version is only OK for the default.
+                # Someone who deliberately picked 3.14 or 3.14t did so for the
+                # ABI, and silently handing them 3.13 would invalidate any
+                # cp314/cp314t wheels built to match. The candidate list falls
+                # through to other versions and the Windows paths carry no
+                # free-threaded marker, so verify by asking the interpreter.
+                found = self._interpreter_minor_tag(system_py)
+                if found != self.python_version:
+                    self.log(
+                        f"  Ignoring system Python {system_py}: it reports "
+                        f"{found or 'an unknown version'}, not the requested {self.python_version}."
+                    )
+                    system_py = None
             if system_py:
                 self.log(f"  Found system Python: {system_py}")
                 # Clean up failed venv attempt
@@ -1300,11 +1465,7 @@ class BFS2Installer:
                     raise RuntimeError(f"Failed to create venv with system Python ({system_py}): {result.stderr}")
             else:
                 raise RuntimeError(
-                    "uv-managed Python is blocked by group policy (os error 1260) "
-                    "and no system Python >= 3.12 was found.\n"
-                    "Fix: install Python from https://www.python.org/downloads/ "
-                    "or ask IT to whitelist "
-                    "C:\\Users\\<you>\\AppData\\Roaming\\uv\\python\\**"
+                    self._python_unavailable_message(self.python_version, result.stdout or "", is_main_env=True)
                 )
         elif result.returncode != 0:
             raise RuntimeError(f"Failed to create venv: {result.stderr}")
@@ -1474,24 +1635,43 @@ class BFS2Installer:
           1. ``uv python install <requested>`` — uv treats "3.14" and "3.14t"
              as distinct requests here, so this downloads the missing variant
              if needed and is a no-op when already present.
-          2. ``uv python list --only-installed`` — every uv-managed
-             interpreter with its full identifier:
+          2. Scan UV_PYTHON_INSTALL_DIR on disk (``_managed_python_executable``).
+             We own that directory, so the interpreter uv just installed is at a
+             known path — and unlike ``uv python list`` this cannot be filtered
+             out by the machine's ``python-preference``.
+          3. Fall back to ``uv python list --only-installed``, which also covers
+             interpreters installed outside our directory:
                cpython-3.14.5-windows-x86_64-none              (GIL)
                cpython-3.14.5+freethreaded-windows-x86_64-none (free-threaded)
-          3. Pick the line whose version matches AND whose ``+freethreaded``
+             Pick the line whose version matches AND whose ``+freethreaded``
              suffix matches the ``t`` in ``requested``.
 
         Returning the concrete path makes ``uv venv --python <path>`` byte-
-        exact — no substitution possible. Returns None when no match is
-        found; callers fall back to passing the version string and let uv
-        do whatever it wants (with a post-creation warning if the variant
-        diverges).
+        exact — no substitution possible, and immune to python-preference
+        (uv checks explicit paths directly instead of running discovery).
+        Returns None when no match is found; callers fall back to passing the
+        version string and let uv do whatever it wants (with a post-creation
+        warning if the variant diverges).
         """
         is_freethreaded = requested.endswith("t")
         base_version = requested[:-1] if is_freethreaded else requested
 
         self.log(f"  Ensuring uv-managed Python {requested} is available...")
-        _run([self._uv, "python", "install", requested], log_fn=self.log)
+        install_result = _run([self._uv, "python", "install", requested], log_fn=self.log)
+        if install_result.returncode != 0:
+            # Not fatal: a suitable interpreter may already exist somewhere uv
+            # can see. Surface it though — a silent failure here is what made
+            # the original 3.14 breakage so hard to diagnose.
+            self.log(
+                f"  WARNING: `uv python install {requested}` failed "
+                f"(exit {install_result.returncode}); looking for an existing interpreter."
+            )
+
+        install_dir = os.environ.get("UV_PYTHON_INSTALL_DIR")
+        if install_dir:
+            on_disk = _managed_python_executable(Path(install_dir), requested)
+            if on_disk:
+                return on_disk
 
         result = _run(
             [self._uv, "python", "list", "--only-installed"],
@@ -1562,13 +1742,23 @@ class BFS2Installer:
         py = self._venv_python(venv_dir)
         if not py or not Path(py).exists():
             return None
+        return self._interpreter_minor_tag(py)
+
+    def _interpreter_minor_tag(self, python_exe: str) -> str | None:
+        """Return any interpreter's "major.minor[t]" tag by asking it directly.
+
+        Used both for venvs and for bare system interpreters, where the file
+        name is not trustworthy — a `python3.14` on PATH can be a relabelled
+        build, and the Windows install locations carry no free-threaded marker
+        at all, so the name alone cannot tell cp314 from cp314t.
+        """
         probe = (
             "import sys, sysconfig; "
             "t = 't' if sysconfig.get_config_var('Py_GIL_DISABLED') else ''; "
             "print(f'{sys.version_info.major}.{sys.version_info.minor}{t}')"
         )
         try:
-            result = _run([py, "-c", probe], log_fn=lambda _msg: None)
+            result = _run([python_exe, "-c", probe], log_fn=lambda _msg: None)
         except (OSError, subprocess.SubprocessError):
             return None
         if result.returncode != 0:
@@ -2016,13 +2206,21 @@ class BFS2Installer:
 
         expected_sha = OPENCV_CP314T_SHA256.get(platform_tag)
         if not expected_sha:
-            raise RuntimeError(
-                f"No SHA256 pinned for opencv-python-headless {abi_tag} / "
-                f"'{platform_tag}'. Repackage the abi3 wheel from PyPI with the "
-                "Tag rewritten to cp314-cp314t, publish it to "
-                f"{OPENCV_CP314_RELEASE}, and add the SHA256 to "
-                "OPENCV_CP314T_SHA256 in bfs2_installer.py."
+            # Skip, don't abort. An empty pin means "no wheel published yet",
+            # which is the same condition FREETHREADED_WHEELS treats as
+            # skip-with-warning, and what install.sh already does here. Raising
+            # instead took down the whole install: on Linux 3.14t this fired
+            # before the free-threaded wheels ran, so `--python 3.14t` could
+            # never complete on Linux at all.
+            self.log(
+                f"  Skipping opencv-python-headless {abi_tag} pre-install: no wheel "
+                f"pinned for '{platform_tag}'. uv will fall back to a source build, "
+                "which needs cmake and a C++ toolchain and can take a long time.\n"
+                f"    To pin one: repackage the abi3 wheel from PyPI with the Tag "
+                f"rewritten to cp314-{abi_tag}, publish it to {OPENCV_CP314_RELEASE}, "
+                "and add the SHA256 to OPENCV_CP314T_SHA256 in bfs2_installer.py."
             )
+            return
 
         # PEP 427: dist name 'opencv-python-headless' → 'opencv_python_headless'.
         wheel_filename = f"opencv_python_headless-{OPENCV_CP314T_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
@@ -2301,6 +2499,10 @@ class BFS2Installer:
             )
             if result.returncode != 0:
                 raise RuntimeError(f"mahotas {abi_tag} bundled wheel install failed: {result.stderr}")
+            # Same marking as the download path below: without it `mahotas>=1.4`
+            # (features extra) stays in the main resolve and uv can source-build
+            # it — the exact compiler dependency bundling the wheel removes.
+            self._mark_preinstalled("mahotas")
             return
 
         wheel_url = f"{MAHOTAS_WHEEL_RELEASE}/{wheel_filename}"
@@ -2417,8 +2619,8 @@ class BFS2Installer:
         would break the free-threaded resolve (see pyproject [compile]).
 
         - 3.13 / 3.14: resolve `triton-windows` from PyPI (cp313/cp314 wheels).
-        - 3.14t: already satisfied by _preinstall_triton_py314's retagged wheel
-          (this resolve is then a no-op), or skipped if that wheel isn't pinned.
+        - 3.14t: skipped — _preinstall_triton_py314 already installed the retagged
+          cp314t wheel, which is the only cp314t artifact that exists.
 
         GPU-only and NON-FATAL: torch.compile degrades to eager, so a hiccup never
         aborts the install (mirrors _install_tensorrt_stack).
@@ -2426,10 +2628,20 @@ class BFS2Installer:
         if not self.gpu or not IS_WINDOWS:
             return  # Linux gets triton via torch; nothing to do off-Windows
 
-        specs = self._resolve_extra_requirements(["compile"]) or [
-            f"triton-windows=={TRITON_WINDOWS_VERSION}; platform_system == 'Windows'"
-        ]
+        if _dist_name("triton-windows") in self._preinstalled_dist_names:
+            # The cp314t fork wheel (TRITON_WINDOWS_VERSION) is already in place.
+            # pyproject [compile] pins a newer version that has no cp314t wheel on
+            # PyPI, so resolving it here can only fail — it used to print a WARNING
+            # on every 3.14t GPU install while the fork wheel sat there working.
+            self.log("  triton-windows already pre-installed from the cp314t fork wheel; skipping resolve.")
+            return
+
+        # No hardcoded fallback: TRITON_WINDOWS_VERSION is the cp314t *fork wheel*
+        # version and does not exist on PyPI, so using it here would pin a version
+        # the resolve can never satisfy. pyproject [compile] is the only source.
+        specs = self._resolve_extra_requirements(["compile"])
         if not specs:
+            self.log("  No triton-windows pin in the [compile] extra; skipping (torch.compile falls back to eager).")
             return
 
         self.log("  Installing triton-windows (torch.compile / TensorRT kernel backend)...")
@@ -2913,10 +3125,27 @@ class BFS2Installer:
         )
 
         if result.returncode != 0:
-            output = (result.stderr or "") + (result.stdout or "")
-            if "group policy" in output.lower() or "os error 1260" in output.lower():
-                self.log("  uv-managed Python blocked by group policy. Trying system Python for CP3...")
-                system_py = self._find_system_python()
+            if _is_python_discovery_failure(result.stdout or ""):
+                self.log("  uv could not provide a Python interpreter. Trying system Python for CP3...")
+                # CP3_PYTHON, not self.python_version: this env exists precisely
+                # because cellpose 3 caps numpy<2.1, which has no cp313+ wheel.
+                system_py = self._find_system_python(cp3_python_version, (3, 12))
+                if system_py:
+                    # CP3 needs EXACTLY 3.12 — (3, 12) is only a floor, and the
+                    # candidate list falls through to python3.13/python3/python,
+                    # so on a box without 3.12 the search happily returns 3.13+.
+                    # The main env tolerates a different version for the default;
+                    # CP3 never can, because cellpose 3's numpy<2.1 cap has no
+                    # cp313 wheel and the failure would surface much later as an
+                    # opaque resolve error.
+                    found = self._interpreter_minor_tag(system_py)
+                    if found != cp3_python_version:
+                        self.log(
+                            f"  Ignoring system Python {system_py}: it reports "
+                            f"{found or 'an unknown version'}, and CP3 requires exactly "
+                            f"Python {cp3_python_version}."
+                        )
+                        system_py = None
                 if system_py:
                     self.log(f"  Found system Python: {system_py}")
                     if cp3_dir.exists():
@@ -2929,8 +3158,7 @@ class BFS2Installer:
                         raise RuntimeError(f"Failed to create CP3 venv with system Python: {result.stderr}")
                 else:
                     raise RuntimeError(
-                        "uv-managed Python blocked by group policy and no system "
-                        "Python >= 3.12 found. Install Python from python.org."
+                        self._python_unavailable_message(cp3_python_version, result.stdout or "", is_main_env=False)
                     )
             else:
                 raise RuntimeError(f"Failed to create CP3 venv: {result.stderr}")
