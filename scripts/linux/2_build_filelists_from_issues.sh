@@ -12,12 +12,29 @@ SRC="${SRC:-$HOME/BFS2_main_source_aicsfiles/BFS}"
 BFS="${BFS:-$HOME/BFS2_2.26.1_3.14/BFS}"
 REPO="${REPO:-AllenCell/lumenoid-program}"
 LABEL="${LABEL:-dataset}"
-BASE_PARAMS="${BASE_PARAMS:-$BFS/configs/processing_parameters.csv}"
 OUTPUT_ROOT="${OUTPUT_ROOT:-$BFS/project}"
 
 PY="$BFS/.venv/bin/python"; [ -x "$PY" ] || PY="$(command -v python3 || true)"
 [ -n "$PY" ] && [ -x "$PY" ] || { echo "ERROR: no python found (set BFS or activate your env)"; exit 1; }
 [ -f "$SRC/scripts/build_filelists_from_issues.py" ] || { echo "ERROR: driver not found under $SRC/scripts"; exit 1; }
+
+# No installer creates $BFS/configs/ — the shipped canonical CSV lives inside the package
+# (install.sh patches it with the CP3 paths). Defaulting to that path alone made the
+# existence check below hard-exit on a stock install. Prefer a tuned copy under
+# $BFS/configs/ if the user made one, then the source checkout, then the installed
+# package. Resolved after PY so the packaged path can be asked of the interpreter.
+if [ -z "${BASE_PARAMS:-}" ]; then
+  for cand in "$BFS/configs/processing_parameters.csv" \
+              "$SRC/bfs2/config/processing_parameters.csv" \
+              "$BFS/bfs2/config/processing_parameters.csv"; do
+    [ -f "$cand" ] && { BASE_PARAMS="$cand"; break; }
+  done
+fi
+if [ -z "${BASE_PARAMS:-}" ]; then
+  BASE_PARAMS="$("$PY" -c \
+    "import bfs2.config,pathlib;print(pathlib.Path(bfs2.config.__file__).parent/'processing_parameters.csv')" \
+    2>/dev/null || true)"
+fi
 
 echo "Which issues to build?  blank=all '$LABEL' issues;  69-76 range;  69,71,74 list;  69-76,!70;  or a barcode"
 read -rp "  Issues [all]: " ISSUES
@@ -27,6 +44,11 @@ read -rp "  Base params CSV [$BASE_PARAMS]: " x; BASE_PARAMS="${x:-$BASE_PARAMS}
 [ -f "$BASE_PARAMS" ] || { echo "ERROR: base params CSV not found: $BASE_PARAMS"; exit 1; }
 read -rp "  Output root [$OUTPUT_ROOT]: " x; OUTPUT_ROOT="${x:-$OUTPUT_ROOT}"
 read -rp "  Stacks per plate [all]: " SELECT_FIRST
+# Blank = all. Otherwise a positive integer: --select-first 0 selects nothing, which is a
+# silently empty run rather than the shorter one the prompt advertises.
+if [ -n "$SELECT_FIRST" ] && ! [[ "$SELECT_FIRST" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: Stacks must be a positive integer (got '$SELECT_FIRST')"; exit 1
+fi
 
 # GitHub SSO token: reuse GITHUB_TOKEN, else prompt and offer to persist.
 if [ -z "${GITHUB_TOKEN:-}" ]; then

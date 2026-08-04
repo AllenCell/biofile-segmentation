@@ -34,8 +34,15 @@ echo "for mitotic DNA so its predicted probability stays above interphase."
 read -rp "  Headroom [0.20]: " HEADROOM; HEADROOM="${HEADROOM:-0.20}"
 read -rp "Dry run (compute + report only, do NOT edit params)? [y/N] " DRY
 DRY_ARG=(); [ "${DRY,,}" = "y" ] && DRY_ARG=(--dry-run)
+# batch_norm.py refuses to run on fewer than 2 barcodes without --allow-single, since
+# "normalizing" one plate against itself is a no-op the caller probably did not intend.
+# Without this prompt a single-plate project root could never be run at all.
+echo "Normalize even if only ONE plate is found? (single-plate runs are a no-op unless"
+echo "you are deliberately re-casting that plate's range) [y/N]"
+read -rp "  Allow single [N]: " ALLOW_SINGLE
+SINGLE_ARG=(); [ "${ALLOW_SINGLE,,}" = "y" ] && SINGLE_ARG=(--allow-single)
 
 "$PY" "$SRC/scripts/batch_norm.py" --project-root "$PROJ_ROOT" --barcodes "$BARCODES" \
-    --headroom "$HEADROOM" "${DRY_ARG[@]}" || { echo "Batch-norm reported problems"; exit 1; }
+    --headroom "$HEADROOM" "${DRY_ARG[@]}" "${SINGLE_ARG[@]}" || { echo "Batch-norm reported problems"; exit 1; }
 echo "Done. See $PROJ_ROOT/batch_norm_report.csv and $PROJ_ROOT/batch_norm_zscore.csv"
 echo "If applied, RE-RUN denoise (3 or 5) so the new const_ch recast takes effect."

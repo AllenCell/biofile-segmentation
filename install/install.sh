@@ -7,7 +7,7 @@
 # Options:
 #   --no-gpu      Skip GPU/CUDA dependencies
 #   --dev         Include development dependencies
-#   --python VER  Specify Python version (skips interactive selection)
+#   --python VER  Specify Python version: 3.13, 3.14, 3.14t (skips the prompt)
 #   --no-prompt   Skip all interactive prompts (use defaults)
 #   --no-cp3      Skip creating the Cellpose 3 denoising environment
 #   --help        Show this help message
@@ -44,6 +44,22 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --python)
+            # Validated like --models-path below: without a presence/flag check,
+            # `install.sh --python --no-gpu` sets the version to "--no-gpu" AND swallows
+            # the real flag. The allowlist is the three versions the header documents.
+            if [ $# -lt 2 ] || [ -z "$2" ] || [[ "$2" == --* ]]; then
+                echo -e "${RED}ERROR: --python requires a version argument (3.13, 3.14, 3.14t)${NC}"
+                exit 1
+            fi
+            case "$2" in
+                # 3.12 is deliberately absent: pyproject sets requires-python = ">=3.13",
+                # so a 3.12 venv builds and then fails at `uv pip install -e .`.
+                3.13|3.14|3.14t) ;;
+                *)
+                    echo -e "${RED}ERROR: --python must be one of 3.13, 3.14, 3.14t (got '$2')${NC}"
+                    exit 1
+                    ;;
+            esac
             PYTHON_VERSION="$2"
             shift 2
             ;;
@@ -83,42 +99,36 @@ show_python_dialog() {
     echo -e "${CYAN}║${NC}           ${BOLD}Select Python Version for BFS2${NC}                     ${CYAN}║${NC}"
     echo -e "${CYAN}╠══════════════════════════════════════════════════════════════╣${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  ${GREEN}1)${NC} Python 3.12.8  - Stable, widely tested                  ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  ${GREEN}2)${NC} Python 3.13.1  - Current stable (recommended)           ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  ${GREEN}3)${NC} Python 3.14.2  - Latest stable                          ${CYAN}║${NC}"
-    echo -e "${CYAN}║${NC}  ${GREEN}4)${NC} Python 3.14.2t - Free-threading (no GIL), experimental  ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  ${GREEN}1)${NC} Python 3.13.1  - Current stable (recommended)           ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  ${GREEN}2)${NC} Python 3.14.2  - Latest stable                          ${CYAN}║${NC}"
+    echo -e "${CYAN}║${NC}  ${GREEN}3)${NC} Python 3.14.2t - Free-threading (no GIL), experimental  ${CYAN}║${NC}"
     echo -e "${CYAN}║${NC}                                                              ${CYAN}║${NC}"
     echo -e "${CYAN}╚══════════════════════════════════════════════════════════════╝${NC}"
     echo ""
 
     while true; do
-        read -p "Enter your choice [1-4] (default: 2): " choice
-        choice=${choice:-2}  # Default to option 2
+        read -r -p "Enter your choice [1-3] (default: 1): " choice
+        choice=${choice:-1}  # Default to option 1 (3.13, the recommended build)
 
         case $choice in
             1)
-                PYTHON_VERSION="3.12"
-                echo -e "${GREEN}Selected: Python 3.12.8${NC}"
-                break
-                ;;
-            2)
                 PYTHON_VERSION="3.13"
                 echo -e "${GREEN}Selected: Python 3.13.1 (recommended)${NC}"
                 break
                 ;;
-            3)
+            2)
                 PYTHON_VERSION="3.14"
                 echo -e "${GREEN}Selected: Python 3.14.2${NC}"
                 break
                 ;;
-            4)
+            3)
                 PYTHON_VERSION="3.14t"
                 echo -e "${GREEN}Selected: Python 3.14.2t (free-threading, no GIL)${NC}"
                 echo -e "${YELLOW}Note: Free-threading is experimental and some packages may not be compatible.${NC}"
                 break
                 ;;
             *)
-                echo -e "${RED}Invalid choice. Please enter 1, 2, 3, or 4.${NC}"
+                echo -e "${RED}Invalid choice. Please enter 1, 2, or 3.${NC}"
                 ;;
         esac
     done
@@ -348,7 +358,6 @@ install_freethreaded_python() {
     local base_version="${PYTHON_VERSION%t}"  # Remove 't' suffix
     # Map to full version numbers
     case "$base_version" in
-        "3.12") local full_version="3.12.8" ;;
         "3.13") local full_version="3.13.1" ;;
         "3.14") local full_version="3.14.2" ;;
         *) local full_version="${base_version}.0" ;;
