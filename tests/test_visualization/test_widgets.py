@@ -258,6 +258,33 @@ class TestWidgetCreation:
         assert hasattr(widget, "track_id")
         assert callable(widget)
 
+    def test_scene_load_clears_previous_tracking_json_path(self):
+        """A scene switch must not leave the previous scene's tracking JSON path.
+
+        It is only assigned on the zarr branch, and the load bails out early when
+        the scene has no data -- so without an explicit reset the lineage tree's
+        volume shading (which prefers this path) would shade the new scene with
+        the previous scene's volumes.
+        """
+        from bfs2.visualization.widgets import create_position_selector_widget
+
+        class _FakeDims:
+            ndisplay = 2
+
+        class _FakeViewer:
+            def __init__(self):
+                self.dims = _FakeDims()
+                self.layers = []
+
+        state = VisualizationState()
+        state.viewer = _FakeViewer()
+        state.current_tracking_json_path = "/stale/scene_A/tracking_data.json"
+
+        widget = create_position_selector_widget(state, ["pos1"])
+        widget(scene_id="pos1")  # no data on disk -> bails out after the reset
+
+        assert state.current_tracking_json_path is None
+
 
 @pytest.mark.unit
 class TestTrackFilterUpdate:

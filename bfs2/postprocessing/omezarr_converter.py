@@ -1808,7 +1808,13 @@ def build_single_level_ome_metadata(
             )
         return multiscales, None, build_image_label_metadata()
 
-    labels = channel_labels if channel_labels else [f"C{i}" for i in range(max(int(n_channels), 1))]
+    # omero.channels must enumerate every channel on the array axis. Callers may
+    # pass a single label (e.g. a channel token parsed from the filename) for a
+    # multi-channel array; a short list would otherwise hide the extra channels
+    # from readers that size the channel axis off this block.
+    n_labels = max(int(n_channels), 1)
+    supplied = channel_labels or []
+    labels = [supplied[i] if i < len(supplied) else f"C{i}" for i in range(n_labels)]
     omero_channels = [build_omero_channel(label=str(lbl), dtype=dtype, index=idx) for idx, lbl in enumerate(labels)]
     omero = {
         "id": 1,
@@ -3325,6 +3331,7 @@ def _convert_position_worker(
             pipeline_steps=pipeline_steps,
             channel_metadata=channel_metadata,
             acquisition_metadata=acquisition_metadata,
+            source_channels=orig_channels,
         )
         return pos_name, True, f"SUCCESS: {zarr_out_path.name}"
 
@@ -3394,6 +3401,22 @@ def _organize_position_files(
         time_idx = time_map[time_raw]
         organized[(chan_idx, time_idx)] = f
 
+    # Two files mapping to the same (channel, timepoint) slot means one overwrote
+    # the other — almost always a channel/time regex that does not match the
+    # filenames, which collapses every channel onto index 0 and yields a
+    # single-channel zarr from multi-channel input. Fail rather than continue:
+    # the caller would otherwise report SUCCESS for a store that is missing data.
+    if len(organized) < len(raw_data):
+        raise ValueError(
+            f"Dropped {len(raw_data) - len(organized)} of {len(raw_data)} files for this "
+            f"position: several mapped to the same (channel, timepoint) slot, so the zarr "
+            f"would be written with input data missing. Resolved channels="
+            f"{unique_channels}, timepoints={len(unique_timepoints)}. Fix the patterns so "
+            f"each file gets a distinct slot: channel_regex="
+            f"{getattr(chan_re, 'pattern', chan_re)!r}, "
+            f"time_regex={getattr(time_re, 'pattern', time_re)!r}."
+        )
+
     return organized, unique_channels, unique_timepoints
 
 
@@ -3423,6 +3446,7 @@ def _convert_position_to_zarr(
     pipeline_steps: list[str] | None = None,
     channel_metadata: list[dict[str, Any]] | None = None,
     acquisition_metadata: dict[str, Any] | None = None,
+    source_channels: list[int] | None = None,
 ) -> None:
     """
     Convert organized position files to a single OME-Zarr.
@@ -3467,6 +3491,16 @@ def _convert_position_to_zarr(
     # Determine dimensions from 0-based indices
     n_channels = max(c for c, t in organized.keys()) + 1 if organized else 1
     n_timepoints = max(t for c, t in organized.keys()) + 1 if organized else 1
+
+    # source_channels is a positional mapping onto the output C axis, so a
+    # wrong-length list would persist provenance that pairs a mask with the
+    # wrong raw channel. Reject it here, before any output store is created.
+    if source_channels is not None and len(source_channels) != n_channels:
+        raise ValueError(
+            f"source_channels has {len(source_channels)} entries but the output has "
+            f"{n_channels} channel(s); it must carry one original channel index per "
+            f"output channel. Got {list(source_channels)}."
+        )
 
     if output_callback:
         output_callback(f"  Organizing: {len(organized)} files -> T={n_timepoints}, C={n_channels}")
@@ -3797,7 +3831,13 @@ def _convert_position_to_zarr(
             "rdefs": {"defaultT": 0, "defaultZ": z_size // 2, "model": "color"},
         }
 
-    # BFS pipeline provenance block (additional key permitted by spec)
+    # BFS pipeline provenance block (additional key permitted by spec).
+    # source_channels records the ORIGINAL channel indices parsed from the input
+    # filenames. _organize_position_files renumbers channels densely per folder,
+    # so a mask folder holding only _C1_ files becomes a 1-channel store at index
+    # 0; without this, a reader pairing raw and mask stores positionally attaches
+    # that mask to raw C0. Masks carry no omero to hold the mapping, so it lives
+    # here for both image and mask stores.
     acq = acquisition_metadata or {}
     bfs_block = build_bfs_provenance(
         pipeline_steps=pipeline_steps,
@@ -3805,6 +3845,7 @@ def _convert_position_to_zarr(
         acquisition_date=acq.get("acquisition_date"),
         instrument=acq.get("instrument"),
         objective=acq.get("objective"),
+        extra={"source_channels": [int(c) for c in source_channels]} if source_channels else None,
     )
 
     write_ome_metadata(root, [multiscales_entry], omero_meta, bfs=bfs_block, image_label=image_label)

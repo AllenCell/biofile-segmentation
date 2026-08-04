@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Iterator
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,77 @@ import zarr
 logger = logging.getLogger(__name__)
 
 
+def _iter_zarr_stores(directory: Path) -> Iterator[Path]:
+    """Yield the ``.zarr`` stores under *directory*, descending one level if needed.
+
+    Postprocessing emits two layouts: flat (``ZarrOut/tracked/<scene>.zarr``) and
+    container (``ZarrOut/tracked/<base>_tracked/<scene>.zarr``). Looking only at
+    immediate children misses the container layout, so fall back to the children's
+    children. Lazy so callers that only need existence stop after the first hit --
+    the descent stats every file of every subfolder, which is expensive on the TIF
+    directories ``detect_source_type`` is also asked about.
+
+    Yields nothing when the directory holds no stores either way. Order is
+    unspecified; callers that need determinism sort their own output.
+    """
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return
+
+    subdirs = [p for p in entries if p.is_dir()]
+    stores = [p for p in subdirs if p.suffix == ".zarr"]
+    if stores:
+        yield from stores
+        return
+
+    for child in subdirs:
+        try:
+            yield from (p for p in child.iterdir() if p.is_dir() and p.suffix == ".zarr")
+        except OSError:
+            continue
+
+
+def _source_channel_index_map(metadata: dict[str, Any]) -> dict[int, int]:
+    """Map source channel number -> array index for a store's channel axis.
+
+    The converter renumbers channels densely per folder, so a mask folder holding
+    only ``_C1_`` files becomes a 1-channel store whose array index is 0. When it
+    recorded the original indices (``bfs.source_channels``) use them, so a raw and
+    a mask store are paired on the channel the mask was actually segmented from.
+    Falls back to the identity mapping for stores written without that block,
+    which preserves the previous positional behaviour.
+    """
+    n_channels = len(metadata.get("channels") or [])
+    source_channels = metadata.get("source_channels")
+    if isinstance(source_channels, list) and len(source_channels) == n_channels:
+        return {int(source): index for index, source in enumerate(source_channels)}
+    return {index: index for index in range(n_channels)}
+
+
+def find_position_zarr(directory: str, position: str) -> Path | None:
+    """Locate ``{position}.zarr`` under *directory*, or under one of its children.
+
+    Mirrors :func:`discover_positions_zarr` so the flat and container layouts are
+    accepted in the same places. An exact stem match wins; failing that the scene
+    is matched on its normalized ``S<n>`` token, so an additional source whose
+    stems were produced by a different conversion run (``S0`` vs ``Position_S0``)
+    still resolves instead of silently contributing no layers.
+    Returns ``None`` when no such store exists.
+    """
+    from bfs2.analytics.track_data import norm_scene_value
+
+    stores = list(_iter_zarr_stores(Path(directory)))
+    exact = next((store for store in stores if store.stem == position), None)
+    if exact is not None:
+        return exact
+
+    token = norm_scene_value(position)
+    if not token:
+        return None
+    return next((store for store in stores if norm_scene_value(store.stem) == token), None)
+
+
 def discover_positions_zarr(zarr_dir: str) -> list[str]:
     """
     Discover available positions by scanning for .zarr folders.
@@ -39,7 +111,8 @@ def discover_positions_zarr(zarr_dir: str) -> list[str]:
     ----------
     zarr_dir : str
         Directory containing position .zarr folders
-        (e.g., ``project/ZarrOut/tracked/``)
+        (e.g., ``project/ZarrOut/tracked/``). A container directory whose
+        children hold the ``.zarr`` stores is also accepted.
 
     Returns
     -------
@@ -51,12 +124,7 @@ def discover_positions_zarr(zarr_dir: str) -> list[str]:
         print(f"[WARN] Zarr directory does not exist: {zarr_dir}")
         return []
 
-    positions = []
-    for entry in zarr_dir_path.iterdir():
-        if entry.is_dir() and entry.suffix == ".zarr":
-            positions.append(entry.stem)
-
-    positions.sort()
+    positions = sorted({store.stem for store in _iter_zarr_stores(zarr_dir_path)})
     print(f"[INFO] Discovered {len(positions)} zarr positions in {zarr_dir}")
     return positions
 
@@ -83,6 +151,9 @@ def read_zarr_metadata(zarr_path: str) -> dict[str, Any]:
         - ``shape`` : tuple[int, ...] — full array shape at level 0 (T, C, Z, Y, X)
         - ``n_levels`` : int — number of pyramid levels
         - ``axes`` : list[str] — axis names (e.g., ["t", "c", "z", "y", "x"])
+        - ``source_channels`` : list[int] | None — original channel indices from
+          the input filenames, one per array channel, or None when the store
+          predates the ``bfs.source_channels`` provenance block
     """
     root = _open_zarr_readonly(zarr_path)
     attrs: dict[str, Any] = dict(root.attrs)
@@ -123,20 +194,43 @@ def read_zarr_metadata(zarr_path: str) -> dict[str, Any]:
     for ch in omero.get("channels") or []:
         channels.append(str(ch.get("label", f"C{len(channels)}")))
 
-    # Get array shape from level 0
+    # Get array shape from level 0. The NGFF spec lets datasets[].path be any
+    # relative string, so prefer the metadata over assuming a "0" member.
+    level0_key = str(datasets[0]["path"]) if datasets and "path" in datasets[0] else "0"
     shape: tuple[int, ...] = ()
-    if "0" in root:
-        level0 = root["0"]
+    if level0_key in root:
+        level0 = root[level0_key]
         level0_shape = getattr(level0, "shape", None)
         if level0_shape is not None:
             shape = tuple(int(d) for d in level0_shape)
 
-    # If no channel labels from omero, infer from shape
-    if not channels and len(shape) >= 5:
+    # The array is authoritative for how many channels exist; omero supplies
+    # labels only. Mask stores carry an "image-label" block and no omero at
+    # all, and the converter can emit an omero list shorter than the channel
+    # axis, so a label list must never cap the channel count.
+    if len(shape) >= 5:
         n_channels = shape[1]  # (T, C, Z, Y, X)
-        channels = [f"C{i}" for i in range(n_channels)]
+    elif shape:
+        n_channels = 1  # (Z, Y, X) or (T, Z, Y, X) — no channel axis
+    else:
+        n_channels = len(channels)
+    channels = [channels[i] if i < len(channels) else f"C{i}" for i in range(n_channels)]
 
     n_levels = len(datasets) if datasets else 1
+
+    # The converter renumbers channels densely per folder, so array index 0 is
+    # not necessarily source channel 0. It records the original indices in the
+    # bfs provenance block; keep them so raw and mask stores can be paired on
+    # the source channel rather than on position. Absent for stores written
+    # before this was added, in which case pairing stays positional.
+    bfs_block: dict[str, Any] = ome.get("bfs") or attrs.get("bfs") or {}
+    raw_source_channels = bfs_block.get("source_channels")
+    source_channels: list[int] | None = None
+    if isinstance(raw_source_channels, list) and len(raw_source_channels) == n_channels:
+        try:
+            source_channels = [int(c) for c in raw_source_channels]
+        except (TypeError, ValueError):
+            source_channels = None
 
     metadata = {
         "voxel_size": voxel_size,
@@ -144,6 +238,7 @@ def read_zarr_metadata(zarr_path: str) -> dict[str, Any]:
         "shape": shape,
         "n_levels": n_levels,
         "axes": axes,
+        "source_channels": source_channels,
     }
     print(f"[INFO] Zarr metadata: shape={shape}, voxel={voxel_size}, channels={channels}, levels={n_levels}")
     return metadata
@@ -232,7 +327,9 @@ def load_zarr_channel_multiscale(
     # The spec defines each resolution via datasets[].path which can be
     # any relative string (not necessarily numeric), so we prefer the metadata
     # over filtering root.keys() for digit-only names.
-    multiscales_meta = root.attrs.get("multiscales", None)
+    # NGFF 0.5 wraps under "ome" key; 0.4 uses top-level attrs
+    ome_meta = root.attrs.get("ome") or {}
+    multiscales_meta = ome_meta.get("multiscales") or root.attrs.get("multiscales", None)
     if multiscales_meta and isinstance(multiscales_meta, list) and multiscales_meta:
         datasets = multiscales_meta[0].get("datasets", [])
         level_keys = [str(ds["path"]) for ds in datasets if "path" in ds]
@@ -312,6 +409,24 @@ def find_tracking_json_for_zarr(
             print(f"[INFO] Found tracking JSON: {candidate}")
             return str(candidate)
 
+    # The postprocessed layout is <project>/ZarrOut/tracked/<base>_tracked/<scene>.zarr,
+    # so the real JSON at <project>/tracked/<base>_tracked/<scene>/tracking_data.json is
+    # three levels up plus a <base>_tracked component — beyond what the candidates above
+    # can express. Walk up for the project root (the output dir name is configurable via
+    # post_output_dir_name, so look for a ``tracked/`` sibling rather than "ZarrOut") and
+    # reuse the Data Viewer's resolver, which matches the scene on its normalized token.
+    from bfs2.analytics.lineage import resolve_lineage_json
+
+    # Bounded: the deepest supported layout needs 3 levels; stop well before the
+    # filesystem root so an unrelated ancestor can never be scanned.
+    for ancestor in list(zarr_dir_path.parents)[:4]:
+        if not (ancestor / "tracked").is_dir():
+            continue
+        resolved = resolve_lineage_json(ancestor, position)
+        if resolved:
+            print(f"[INFO] Found tracking JSON: {resolved}")
+            return resolved
+
     print(f"[WARN] No tracking_data.json found for position '{position}' near {zarr_dir}")
     return None
 
@@ -368,26 +483,28 @@ def load_position_data_zarr(
     # --- Load raw image data ---
     raw_metadata = None
     raw_channels_available: list[int] = []
+    raw_index_of: dict[int, int] = {}
     if os.path.isdir(raw_zarr_path):
         try:
             raw_metadata = read_zarr_metadata(raw_zarr_path)
             resolved_voxel_size = raw_metadata["voxel_size"]
-            n_raw_channels = len(raw_metadata["channels"])
-            raw_channels_available = list(range(n_raw_channels))
+            raw_index_of = _source_channel_index_map(raw_metadata)
+            raw_channels_available = sorted(raw_index_of)
         except Exception as e:
-            print(f"[WARN] Could not read raw zarr metadata: {e}")
+            print(f"[WARN] Could not read raw zarr metadata at {raw_zarr_path}: {type(e).__name__}: {e}")
     else:
         print(f"[INFO] No raw zarr found at {raw_zarr_path}")
 
     # --- Load mask data ---
     mask_metadata = None
     mask_channels_available: list[int] = []
+    mask_index_of: dict[int, int] = {}
     is_tracked = False
     if os.path.isdir(mask_zarr_path):
         try:
             mask_metadata = read_zarr_metadata(mask_zarr_path)
-            n_mask_channels = len(mask_metadata["channels"])
-            mask_channels_available = list(range(n_mask_channels))
+            mask_index_of = _source_channel_index_map(mask_metadata)
+            mask_channels_available = sorted(mask_index_of)
             # If no raw metadata, get voxel size from masks
             if raw_metadata is None:
                 resolved_voxel_size = mask_metadata["voxel_size"]
@@ -395,7 +512,7 @@ def load_position_data_zarr(
             parent_name = Path(mask_zarr_dir).name.lower()
             is_tracked = "track" in parent_name
         except Exception as e:
-            print(f"[WARN] Could not read mask zarr metadata: {e}")
+            print(f"[WARN] Could not read mask zarr metadata at {mask_zarr_path}: {type(e).__name__}: {e}")
     else:
         print(f"[INFO] No mask zarr found at {mask_zarr_path}")
 
@@ -417,20 +534,33 @@ def load_position_data_zarr(
     channels_to_load_raw = image_channels or raw_channels_available
     channels_to_load_mask = mask_channels or mask_channels_available
 
-    # Build the unified channel set (using raw channels as primary)
+    # Mirror the TIF safety net in load_position_data(): when a store exists but
+    # its metadata yielded no channels, still attempt channel 0. This has to be
+    # applied to the gating lists — falling back on the merged ``all_channels``
+    # alone is useless because the per-source membership tests below reject it.
+    if not channels_to_load_raw and os.path.isdir(raw_zarr_path):
+        print(f"[WARN] No channels resolved from raw zarr metadata; trying channel 0 at {raw_zarr_path}")
+        channels_to_load_raw = [0]
+        raw_index_of = {0: 0}
+    if not channels_to_load_mask and os.path.isdir(mask_zarr_path):
+        print(f"[WARN] No channels resolved from mask zarr metadata; trying channel 0 at {mask_zarr_path}")
+        channels_to_load_mask = [0]
+        mask_index_of = {0: 0}
+
+    # Build the unified channel set (using raw channels as primary). Keys are
+    # SOURCE channel numbers; raw_index_of/mask_index_of translate them into the
+    # per-store array index, which differs whenever the converter densified a
+    # folder that did not start at channel 0.
     all_channels = sorted(set(channels_to_load_raw) | set(channels_to_load_mask))
-    if not all_channels:
-        # If nothing found, try channel 0 as fallback
-        all_channels = [0]
 
     for ch in all_channels:
         img_data = None
         lbl_data = None
 
         # Load raw channel — all pyramid levels
-        if ch in channels_to_load_raw and os.path.isdir(raw_zarr_path):
+        if ch in channels_to_load_raw and ch in raw_index_of and os.path.isdir(raw_zarr_path):
             try:
-                img_data = load_zarr_channel_multiscale(raw_zarr_path, ch)
+                img_data = load_zarr_channel_multiscale(raw_zarr_path, raw_index_of[ch])
             except Exception as e:
                 print(f"[WARN] Could not load raw channel {ch}: {e}")
 
@@ -439,9 +569,9 @@ def load_position_data_zarr(
         # the same label volume to be duplicated across every raw channel for
         # multi-channel datasets with a single-channel mask, producing
         # duplicate labels layers and breaking annotation/filtering behavior.
-        if ch in channels_to_load_mask and os.path.isdir(mask_zarr_path):
+        if ch in channels_to_load_mask and ch in mask_index_of and os.path.isdir(mask_zarr_path):
             try:
-                lbl_data = load_zarr_channel_multiscale(mask_zarr_path, ch)
+                lbl_data = load_zarr_channel_multiscale(mask_zarr_path, mask_index_of[ch])
             except Exception as e:
                 print(f"[WARN] Could not load mask channel {ch}: {e}")
 
@@ -466,17 +596,14 @@ def detect_source_type(directory: str) -> str:
     Returns
     -------
     str
-        ``"zarr"`` if .zarr directories found, ``"tif"`` otherwise
+        ``"zarr"`` if .zarr directories are found directly under *directory* or
+        one level below it (the container layout), ``"tif"`` otherwise
     """
     dir_path = Path(directory)
     if not dir_path.exists():
         return "tif"
 
-    for entry in dir_path.iterdir():
-        if entry.is_dir() and entry.suffix == ".zarr":
-            return "zarr"
-
-    return "tif"
+    return "zarr" if next(_iter_zarr_stores(dir_path), None) is not None else "tif"
 
 
 def discover_zarr_subdirs(zarr_out_root: str) -> dict[str, str]:

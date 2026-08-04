@@ -814,6 +814,20 @@ def _disable_layer_thumbnail(layer) -> None:
     layer._update_thumbnail = lambda *args, **kwargs: None
 
 
+def _unwrap_single_level(data):
+    """Return the sole array of a one-element pyramid list, else *data* unchanged.
+
+    ``load_position_data_zarr`` always returns ``list[da.Array]``, but the
+    postprocessing default is ``pyramid_levels=0`` — one level. Passing that
+    one-element list as ``multiscale=True`` declares a pyramid that does not
+    exist and pulls the layer into ResolutionScaleWidget's management for a
+    resolution it cannot actually switch.
+    """
+    if isinstance(data, list) and len(data) == 1:
+        return data[0]
+    return data
+
+
 def add_image_layer(
     viewer,
     img_dask,
@@ -865,7 +879,10 @@ def add_image_layer(
         colormap = "gray"
         print(f"[INFO] Using gray colormap for channel {channel}")
 
-    # Detect multiscale (list of arrays = pyramid levels)
+    # Detect multiscale (list of arrays = pyramid levels). The zarr loaders
+    # always return a list, and pyramid_levels=0 is the postprocessing default,
+    # so unwrap a single-level list rather than declaring a one-level pyramid.
+    img_dask = _unwrap_single_level(img_dask)
     is_multiscale = isinstance(img_dask, list)
     ref_arr = img_dask[0] if is_multiscale else img_dask
 
@@ -975,7 +992,8 @@ def add_labels_layer(
     No contrast limits applied to preserve original segmentation values.
     Uses translucent rendering for better 3D viewing.
     """
-    # Detect multiscale (list of arrays = pyramid levels)
+    # Detect multiscale (list of arrays = pyramid levels); see add_image_layer
+    lbl_dask = _unwrap_single_level(lbl_dask)
     is_multiscale = isinstance(lbl_dask, list)
     ref_arr = lbl_dask[0] if is_multiscale else lbl_dask
 

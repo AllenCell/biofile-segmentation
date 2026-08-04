@@ -340,3 +340,32 @@ class TestDataLoading:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+@pytest.mark.unit
+class TestUnwrapSingleLevel:
+    """Test that a one-element pyramid list is not declared multiscale."""
+
+    def test_single_element_list_is_unwrapped(self):
+        """The zarr loaders always return a list; pyramid_levels=0 gives one level."""
+        from bfs2.visualization.napari_viewer import _unwrap_single_level
+
+        arr = np.zeros((2, 4, 8, 8), dtype=np.uint16)
+        assert _unwrap_single_level([arr]) is arr
+
+    def test_multi_element_list_is_preserved(self):
+        """A genuine pyramid stays a list so napari renders it multiscale."""
+        from bfs2.visualization.napari_viewer import _unwrap_single_level
+
+        levels = [
+            np.zeros((2, 4, 8, 8), dtype=np.uint16),
+            np.zeros((2, 4, 4, 4), dtype=np.uint16),
+        ]
+        assert _unwrap_single_level(levels) is levels
+
+    def test_bare_array_is_passed_through(self):
+        """A non-list input (the TIF path) is returned unchanged."""
+        from bfs2.visualization.napari_viewer import _unwrap_single_level
+
+        arr = np.zeros((2, 4, 8, 8), dtype=np.uint16)
+        assert _unwrap_single_level(arr) is arr

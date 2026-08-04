@@ -91,6 +91,7 @@ _LAZY_IMPORTS = {
     "validate_file_alignment": (".dask_loaders", "validate_file_alignment"),
     # Zarr loaders (OME-Zarr postprocessed datasets)
     "discover_positions_zarr": (".zarr_loaders", "discover_positions_zarr"),
+    "find_position_zarr": (".zarr_loaders", "find_position_zarr"),
     "read_zarr_metadata": (".zarr_loaders", "read_zarr_metadata"),
     "load_zarr_channel": (".zarr_loaders", "load_zarr_channel"),
     "load_zarr_channel_multiscale": (".zarr_loaders", "load_zarr_channel_multiscale"),

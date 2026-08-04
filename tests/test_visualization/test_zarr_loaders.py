@@ -20,6 +20,7 @@ from bfs2.visualization.zarr_loaders import (
     detect_source_type,
     discover_positions_zarr,
     discover_zarr_subdirs,
+    find_position_zarr,
     find_tracking_json_for_zarr,
     load_position_data_zarr,
     load_zarr_channel,
@@ -32,14 +33,37 @@ from bfs2.visualization.zarr_loaders import (
 # ---------------------------------------------------------------------------
 
 
+def _clear_lineage_cache() -> None:
+    """Reset resolve_lineage_json's LRU cache between cases reusing a project root."""
+    from bfs2.analytics.lineage import _resolve_lineage_json_cached
+
+    _resolve_lineage_json_cached.cache_clear()
+
+
+def _chunks_for(shape: tuple[int, ...]) -> tuple[int, ...]:
+    """One chunk per non-spatial index, full extent over the trailing Z/Y/X."""
+    return (1,) * (len(shape) - 3) + tuple(shape[-3:])
+
+
 def _make_ome_zarr(
     path: Path,
-    shape: tuple[int, int, int, int, int] = (2, 2, 4, 16, 16),
+    shape: tuple[int, ...] = (2, 2, 4, 16, 16),
     voxel_size: tuple[float, float, float] = (0.5, 0.16, 0.16),
     channel_labels: list[str] | None = None,
     dtype: type = np.uint16,
+    write_omero: bool = True,
+    ngff_version: str = "0.4",
+    source_channels: list[int] | None = None,
 ) -> Path:
-    """Create a minimal OME-Zarr v2 (NGFF 0.4) dataset on disk for testing."""
+    """Create a minimal OME-Zarr dataset on disk for testing.
+
+    ``write_omero=False`` reproduces what the BFS2 converter emits for mask
+    stores: an ``image-label`` block and no ``omero`` channel metadata at all.
+    ``ngff_version="0.5"`` nests every metadata block under the ``ome`` key,
+    as the converter does for zarr v3 output.
+    ``source_channels`` writes the ``bfs.source_channels`` provenance block that
+    records the original channel indices before the converter densified them.
+    """
     path = Path(path)
     path.mkdir(parents=True, exist_ok=True)
 
@@ -51,37 +75,36 @@ def _make_ome_zarr(
         name="0",
         shape=shape,
         dtype=dtype,
-        chunks=(1, 1, shape[2], shape[3], shape[4]),
+        chunks=_chunks_for(shape),
     )
     arr[:] = data
 
     # Create downsampled pyramid levels (2x downsampling in Z, Y, X)
+    leading = [1.0] * (len(shape) - 3)
     datasets_meta = [
         {
             "path": "0",
             "coordinateTransformations": [
                 {
                     "type": "scale",
-                    "scale": [1.0, 1.0, voxel_size[0], voxel_size[1], voxel_size[2]],
+                    "scale": [*leading, voxel_size[0], voxel_size[1], voxel_size[2]],
                 }
             ],
         }
     ]
     prev_shape = shape
     for lvl in range(1, 3):
-        ds_shape = (
-            prev_shape[0],
-            prev_shape[1],
-            max(1, prev_shape[2] // 2),
-            max(1, prev_shape[3] // 2),
-            max(1, prev_shape[4] // 2),
+        ds_shape = prev_shape[:-3] + (
+            max(1, prev_shape[-3] // 2),
+            max(1, prev_shape[-2] // 2),
+            max(1, prev_shape[-1] // 2),
         )
         ds_data = np.random.randint(0, 100, size=ds_shape).astype(dtype)
         ds_arr = root.create_array(
             name=str(lvl),
             shape=ds_shape,
             dtype=dtype,
-            chunks=(1, 1, ds_shape[2], ds_shape[3], ds_shape[4]),
+            chunks=_chunks_for(ds_shape),
         )
         ds_arr[:] = ds_data
         scale_factor = 2**lvl
@@ -105,21 +128,26 @@ def _make_ome_zarr(
         prev_shape = ds_shape
 
     # Build OME-NGFF metadata
-    n_channels = shape[1]
+    n_channels = shape[1] if len(shape) >= 5 else 1
     if channel_labels is None:
         channel_labels = [f"C{i}" for i in range(n_channels)]
+
+    # (Z, Y, X) plus a time axis at 4-D and a channel axis at 5-D
+    axes = [
+        {"name": "z", "type": "space", "unit": "micrometer"},
+        {"name": "y", "type": "space", "unit": "micrometer"},
+        {"name": "x", "type": "space", "unit": "micrometer"},
+    ]
+    if len(shape) >= 4:
+        axes.insert(0, {"name": "t", "type": "time", "unit": "second"})
+    if len(shape) >= 5:
+        axes.insert(1, {"name": "c", "type": "channel"})
 
     multiscales = [
         {
             "version": "0.4",
             "name": path.stem,
-            "axes": [
-                {"name": "t", "type": "time", "unit": "second"},
-                {"name": "c", "type": "channel"},
-                {"name": "z", "type": "space", "unit": "micrometer"},
-                {"name": "y", "type": "space", "unit": "micrometer"},
-                {"name": "x", "type": "space", "unit": "micrometer"},
-            ],
+            "axes": axes,
             "datasets": datasets_meta,
         }
     ]
@@ -140,8 +168,27 @@ def _make_ome_zarr(
         ],
     }
 
-    root.attrs["multiscales"] = multiscales
-    root.attrs["omero"] = omero
+    bfs = {"version": "test", "source_channels": list(source_channels)} if source_channels else None
+
+    if ngff_version == "0.5":
+        # zarr v3 / NGFF 0.5: every block nests under the "ome" key
+        ome_attrs: dict = {"version": "0.5", "multiscales": multiscales}
+        if write_omero:
+            ome_attrs["omero"] = omero
+        else:
+            ome_attrs["image-label"] = {"version": "0.4"}
+        if bfs:
+            ome_attrs["bfs"] = bfs
+        root.attrs["ome"] = ome_attrs
+    else:
+        root.attrs["multiscales"] = multiscales
+        if write_omero:
+            root.attrs["omero"] = omero
+        else:
+            # Mask stores carry image-label instead of channel display info
+            root.attrs["image-label"] = {"version": "0.4"}
+        if bfs:
+            root.attrs["bfs"] = bfs
 
     return path
 
@@ -218,6 +265,14 @@ class TestDiscoverPositionsZarr:
         positions = discover_positions_zarr(str(d))
         assert positions == ["Real"]
 
+    def test_discover_positions_container_layout(self, tmp_path: Path):
+        """Test discovery when the stores sit one level below the given dir."""
+        container = tmp_path / "ZarrOut" / "tracked"
+        (container / "masks_tracked").mkdir(parents=True)
+        _make_ome_zarr(container / "masks_tracked" / "Position_S0.zarr")
+        _make_ome_zarr(container / "masks_tracked" / "Position_S1.zarr")
+        assert discover_positions_zarr(str(container)) == ["Position_S0", "Position_S1"]
+
 
 @pytest.mark.unit
 class TestReadZarrMetadata:
@@ -245,6 +300,93 @@ class TestReadZarrMetadata:
         path = _make_ome_zarr(tmp_path / "vox.zarr", voxel_size=(1.0, 0.25, 0.25))
         metadata = read_zarr_metadata(str(path))
         assert metadata["voxel_size"] == (1.0, 0.25, 0.25)
+
+    def test_read_metadata_truncated_omero_pads_from_shape(self, tmp_path: Path):
+        """Test that a short omero channel list does not cap the channel count.
+
+        The converter can emit a single omero label (a channel token parsed from
+        the filename) for a multi-channel array; the array axis must win.
+        """
+        path = _make_ome_zarr(
+            tmp_path / "truncated.zarr",
+            shape=(2, 3, 4, 16, 16),
+            channel_labels=["membrane"],
+        )
+        metadata = read_zarr_metadata(str(path))
+        assert metadata["channels"] == ["membrane", "C1", "C2"]
+
+    def test_read_metadata_omero_longer_than_axis_is_truncated(self, tmp_path: Path):
+        """Test that extra omero labels beyond the channel axis are dropped."""
+        path = _make_ome_zarr(
+            tmp_path / "overlong.zarr",
+            shape=(1, 1, 4, 16, 16),
+            channel_labels=["a", "b"],
+        )
+        metadata = read_zarr_metadata(str(path))
+        assert metadata["channels"] == ["a"]
+
+    def test_read_metadata_mask_store_without_omero_uses_shape(self, tmp_path: Path):
+        """Test that an image-label mask store enumerates channels from the array.
+
+        Mask stores written by the converter carry image-label and no omero.
+        """
+        path = _make_ome_zarr(
+            tmp_path / "mask.zarr",
+            shape=(2, 1, 4, 16, 16),
+            dtype=np.uint32,
+            write_omero=False,
+        )
+        metadata = read_zarr_metadata(str(path))
+        assert metadata["channels"] == ["C0"]
+        assert metadata["shape"] == (2, 1, 4, 16, 16)
+
+    def test_read_metadata_4d_store_reports_single_channel(self, tmp_path: Path):
+        """Test that a store with no channel axis reports exactly one channel."""
+        path = _make_ome_zarr(
+            tmp_path / "four_d.zarr",
+            shape=(2, 4, 16, 16),
+            write_omero=False,
+        )
+        metadata = read_zarr_metadata(str(path))
+        assert metadata["channels"] == ["C0"]
+        assert metadata["axes"] == ["t", "z", "y", "x"]
+
+    def test_read_metadata_exposes_source_channels(self, tmp_path: Path):
+        """Test that bfs.source_channels is surfaced for raw/mask pairing."""
+        path = _make_ome_zarr(
+            tmp_path / "src_ch.zarr",
+            shape=(2, 1, 4, 16, 16),
+            write_omero=False,
+            source_channels=[1],
+        )
+        assert read_zarr_metadata(str(path))["source_channels"] == [1]
+
+    def test_read_metadata_source_channels_none_when_absent(self, tmp_path: Path):
+        """Test that stores without the provenance block report None."""
+        path = _make_ome_zarr(tmp_path / "no_src_ch.zarr", shape=(2, 1, 4, 16, 16))
+        assert read_zarr_metadata(str(path))["source_channels"] is None
+
+    def test_read_metadata_source_channels_ignored_when_length_mismatches(self, tmp_path: Path):
+        """Test that a provenance block disagreeing with the array is discarded."""
+        path = _make_ome_zarr(
+            tmp_path / "bad_src_ch.zarr",
+            shape=(2, 2, 4, 16, 16),
+            source_channels=[1],
+        )
+        assert read_zarr_metadata(str(path))["source_channels"] is None
+
+    def test_read_metadata_ngff_05_ome_wrapped(self, tmp_path: Path):
+        """Test that NGFF 0.5 metadata nested under the "ome" key is read."""
+        path = _make_ome_zarr(
+            tmp_path / "ngff05.zarr",
+            shape=(2, 2, 4, 16, 16),
+            channel_labels=["DAPI", "GFP"],
+            ngff_version="0.5",
+        )
+        metadata = read_zarr_metadata(str(path))
+        assert metadata["channels"] == ["DAPI", "GFP"]
+        assert metadata["voxel_size"] == (0.5, 0.16, 0.16)
+        assert metadata["n_levels"] == 3
 
 
 @pytest.mark.unit
@@ -298,6 +440,18 @@ class TestLoadZarrChannelMultiscale:
         levels = load_zarr_channel_multiscale(str(sample_zarr), channel=0)
         single = load_zarr_channel(str(sample_zarr), channel=0, level=0)
         np.testing.assert_array_equal(levels[0].compute(), single.compute())
+
+    def test_levels_resolved_from_ngff_05_metadata(self, tmp_path: Path):
+        """Test that pyramid levels are found when multiscales is under "ome"."""
+        path = _make_ome_zarr(
+            tmp_path / "ngff05_levels.zarr",
+            shape=(2, 2, 4, 16, 16),
+            ngff_version="0.5",
+        )
+        levels = load_zarr_channel_multiscale(str(path), channel=1)
+        assert len(levels) == 3
+        for arr in levels:
+            assert arr.ndim == 4
 
 
 @pytest.mark.unit
@@ -367,6 +521,158 @@ class TestLoadPositionDataZarr:
         )
         assert channel_data == {}
 
+    def test_truncated_omero_raw_loads_every_channel(self, tmp_path: Path):
+        """Test that all raw channels load when omero under-reports them.
+
+        Also pins the deliberate behavior that a single-channel mask attaches to
+        channel 0 only, instead of being broadcast across every raw channel.
+        """
+        raw_dir = tmp_path / "ZarrOut" / "Raw"
+        mask_dir = tmp_path / "ZarrOut" / "tracked"
+        raw_dir.mkdir(parents=True)
+        mask_dir.mkdir(parents=True)
+        _make_ome_zarr(raw_dir / "Position_S0.zarr", shape=(2, 3, 4, 16, 16), channel_labels=["membrane"])
+        _make_ome_zarr(
+            mask_dir / "Position_S0.zarr",
+            shape=(2, 1, 4, 16, 16),
+            dtype=np.uint32,
+            write_omero=False,
+        )
+
+        channel_data, _ = load_position_data_zarr(
+            position="Position_S0",
+            raw_zarr_dir=str(raw_dir),
+            mask_zarr_dir=str(mask_dir),
+        )
+        assert set(channel_data) == {0, 1, 2}
+        assert all(channel_data[ch][0] is not None for ch in (0, 1, 2))
+        assert channel_data[0][1] is not None
+        assert channel_data[1][1] is None
+        assert channel_data[2][1] is None
+
+    def test_mask_attaches_to_its_source_channel(self, tmp_path: Path):
+        """Test that a mask segmented from C1 attaches to raw C1, not raw C0.
+
+        The converter renumbers channels densely per folder, so a mask folder
+        holding only _C1_ files becomes a 1-channel store at array index 0.
+        Pairing positionally hung that mask off the wrong raw channel.
+        """
+        raw_dir = tmp_path / "ZarrOut" / "Raw"
+        mask_dir = tmp_path / "ZarrOut" / "tracked"
+        raw_dir.mkdir(parents=True)
+        mask_dir.mkdir(parents=True)
+        _make_ome_zarr(
+            raw_dir / "Position_S0.zarr",
+            shape=(2, 3, 4, 16, 16),
+            source_channels=[0, 1, 2],
+        )
+        _make_ome_zarr(
+            mask_dir / "Position_S0.zarr",
+            shape=(2, 1, 4, 16, 16),
+            dtype=np.uint32,
+            write_omero=False,
+            source_channels=[1],
+        )
+
+        channel_data, _ = load_position_data_zarr(
+            position="Position_S0",
+            raw_zarr_dir=str(raw_dir),
+            mask_zarr_dir=str(mask_dir),
+        )
+        assert set(channel_data) == {0, 1, 2}
+        assert channel_data[1][1] is not None, "labels must attach to source channel 1"
+        assert channel_data[0][1] is None
+        assert channel_data[2][1] is None
+
+    def test_positional_pairing_when_source_channels_absent(self, tmp_path: Path):
+        """Test that stores without provenance keep the previous positional pairing."""
+        raw_dir = tmp_path / "ZarrOut" / "Raw"
+        mask_dir = tmp_path / "ZarrOut" / "tracked"
+        raw_dir.mkdir(parents=True)
+        mask_dir.mkdir(parents=True)
+        _make_ome_zarr(raw_dir / "Position_S0.zarr", shape=(2, 3, 4, 16, 16))
+        _make_ome_zarr(
+            mask_dir / "Position_S0.zarr",
+            shape=(2, 1, 4, 16, 16),
+            dtype=np.uint32,
+            write_omero=False,
+        )
+
+        channel_data, _ = load_position_data_zarr(
+            position="Position_S0",
+            raw_zarr_dir=str(raw_dir),
+            mask_zarr_dir=str(mask_dir),
+        )
+        assert channel_data[0][1] is not None
+        assert channel_data[1][1] is None
+
+    def test_omero_less_mask_loads_labels_layer(self, tmp_path: Path):
+        """Test that an image-label mask store still produces a labels layer."""
+        raw_dir = tmp_path / "ZarrOut" / "Raw"
+        mask_dir = tmp_path / "ZarrOut" / "tracked"
+        raw_dir.mkdir(parents=True)
+        mask_dir.mkdir(parents=True)
+        _make_ome_zarr(
+            mask_dir / "Position_S0.zarr",
+            shape=(2, 1, 4, 16, 16),
+            dtype=np.uint32,
+            write_omero=False,
+        )
+
+        channel_data, _ = load_position_data_zarr(
+            position="Position_S0",
+            raw_zarr_dir=str(raw_dir),
+            mask_zarr_dir=str(mask_dir),
+        )
+        assert channel_data[0][1] is not None
+        assert channel_data[0][3] is True
+
+    def test_unreadable_metadata_falls_back_to_channel_zero(self, tmp_path: Path, monkeypatch):
+        """Test that a store whose metadata yields no channels still loads C0."""
+        raw_dir = tmp_path / "ZarrOut" / "Raw"
+        mask_dir = tmp_path / "ZarrOut" / "tracked"
+        raw_dir.mkdir(parents=True)
+        mask_dir.mkdir(parents=True)
+        _make_ome_zarr(raw_dir / "Position_S0.zarr", shape=(2, 1, 4, 16, 16))
+
+        import bfs2.visualization.zarr_loaders as zl
+
+        monkeypatch.setattr(
+            zl,
+            "read_zarr_metadata",
+            lambda _p: {"voxel_size": (0.5, 0.16, 0.16), "channels": [], "shape": (), "n_levels": 1, "axes": []},
+        )
+
+        channel_data, _ = load_position_data_zarr(
+            position="Position_S0",
+            raw_zarr_dir=str(raw_dir),
+            mask_zarr_dir=str(mask_dir),
+        )
+        assert channel_data[0][0] is not None
+
+    def test_explicit_mask_channels_are_respected(self, tmp_path: Path):
+        """Test that an explicit mask_channels selection overrides discovery."""
+        raw_dir = tmp_path / "ZarrOut" / "Raw"
+        mask_dir = tmp_path / "ZarrOut" / "tracked"
+        raw_dir.mkdir(parents=True)
+        mask_dir.mkdir(parents=True)
+        _make_ome_zarr(raw_dir / "Position_S0.zarr", shape=(2, 3, 4, 16, 16))
+        _make_ome_zarr(
+            mask_dir / "Position_S0.zarr",
+            shape=(2, 2, 4, 16, 16),
+            dtype=np.uint32,
+            write_omero=False,
+        )
+
+        channel_data, _ = load_position_data_zarr(
+            position="Position_S0",
+            raw_zarr_dir=str(raw_dir),
+            mask_zarr_dir=str(mask_dir),
+            mask_channels=[1],
+        )
+        assert channel_data[0][1] is None
+        assert channel_data[1][1] is not None
+
 
 @pytest.mark.unit
 class TestDetectSourceType:
@@ -383,6 +689,62 @@ class TestDetectSourceType:
 
     def test_detect_nonexistent_dir(self, tmp_path: Path):
         assert detect_source_type(str(tmp_path / "missing")) == "tif"
+
+    def test_detect_zarr_in_container_layout(self, tmp_path: Path):
+        """Test that a container dir one level above the stores detects as zarr.
+
+        Postprocessing emits ZarrOut/tracked/<base>_tracked/<scene>.zarr; looking
+        only at immediate children misclassified that whole tree as TIF.
+        """
+        container = tmp_path / "ZarrOut" / "tracked"
+        (container / "masks_tracked").mkdir(parents=True)
+        _make_ome_zarr(container / "masks_tracked" / "Position_S0.zarr")
+        assert detect_source_type(str(container)) == "zarr"
+
+
+@pytest.mark.unit
+class TestFindPositionZarr:
+    """Test per-position store lookup across flat and container layouts."""
+
+    def test_find_position_flat_layout(self, zarr_dir_with_positions: Path):
+        found = find_position_zarr(str(zarr_dir_with_positions), "Position_S1")
+        assert found is not None
+        assert found.name == "Position_S1.zarr"
+
+    def test_find_position_container_layout(self, tmp_path: Path):
+        container = tmp_path / "ZarrOut" / "tracked"
+        (container / "masks_tracked").mkdir(parents=True)
+        _make_ome_zarr(container / "masks_tracked" / "Position_S0.zarr")
+        found = find_position_zarr(str(container), "Position_S0")
+        assert found is not None
+        assert found == container / "masks_tracked" / "Position_S0.zarr"
+
+    def test_find_position_missing_returns_none(self, zarr_dir_with_positions: Path):
+        assert find_position_zarr(str(zarr_dir_with_positions), "Position_S99") is None
+
+    def test_find_position_matches_on_normalized_token(self, tmp_path: Path):
+        """Test that differing stems still resolve via the S<n> token.
+
+        An additional source produced by a different conversion run can name the
+        store 'S0' where the primary names it 'Position_S0'; an exact-stem-only
+        lookup silently contributed no layers.
+        """
+        d = tmp_path / "tracked"
+        d.mkdir()
+        _make_ome_zarr(d / "S0.zarr")
+        found = find_position_zarr(str(d), "Position_S0")
+        assert found is not None
+        assert found.name == "S0.zarr"
+
+    def test_find_position_prefers_exact_stem_over_token(self, tmp_path: Path):
+        """Test that an exact match wins when both are present."""
+        d = tmp_path / "tracked"
+        d.mkdir()
+        _make_ome_zarr(d / "S0.zarr")
+        _make_ome_zarr(d / "Position_S0.zarr")
+        found = find_position_zarr(str(d), "Position_S0")
+        assert found is not None
+        assert found.name == "Position_S0.zarr"
 
 
 @pytest.mark.unit
@@ -469,9 +831,7 @@ class TestLoadAdditionalLayersDispatch:
         assert callable(getattr(widgets, "_load_additional_zarr_mask", None))
         assert callable(getattr(widgets, "_load_additional_zarr_image", None))
 
-    def test_load_additional_layers_dispatches_to_zarr_helper(
-        self, monkeypatch, zarr_dir_with_positions: Path
-    ):
+    def test_load_additional_layers_dispatches_to_zarr_helper(self, monkeypatch, zarr_dir_with_positions: Path):
         """load_additional_layers must route zarr dirs to the zarr helper."""
         from types import SimpleNamespace
 
@@ -503,6 +863,56 @@ class TestLoadAdditionalLayersDispatch:
         assert zarr_mask_calls == [str(zarr_dir_with_positions)]
         assert tif_mask_calls == []
 
+    def test_additional_zarr_mask_passes_cache_true(self, tmp_path: Path):
+        """cache=True is required for napari 3D-mode support with Dask arrays."""
+        from bfs2.visualization.widgets import _load_additional_zarr_mask
+
+        mask_dir = tmp_path / "tracked"
+        mask_dir.mkdir()
+        _make_ome_zarr(
+            mask_dir / "Position_S0.zarr",
+            shape=(2, 1, 4, 16, 16),
+            dtype=np.uint32,
+            write_omero=False,
+        )
+
+        captured: list = []
+
+        class _CaptureViewer:
+            """Records the kwargs the loader passes to add_labels."""
+
+            def add_labels(self, data, **kwargs):
+                """Capture the layer kwargs instead of building a napari layer."""
+                captured.append(kwargs)
+
+        _load_additional_zarr_mask(_CaptureViewer(), str(mask_dir), "Position_S0", (0.5, 0.16, 0.16))
+
+        assert len(captured) == 1
+        assert captured[0]["cache"] is True
+        assert captured[0]["multiscale"] is True
+
+    def test_additional_zarr_image_passes_cache_true(self, tmp_path: Path):
+        """cache=True is required for napari 3D-mode support with Dask arrays."""
+        from bfs2.visualization.widgets import _load_additional_zarr_image
+
+        raw_dir = tmp_path / "Raw"
+        raw_dir.mkdir()
+        _make_ome_zarr(raw_dir / "Position_S0.zarr", shape=(2, 2, 4, 16, 16))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            """Records the kwargs the loader passes to add_image."""
+
+            def add_image(self, data, **kwargs):
+                """Capture the layer kwargs instead of building a napari layer."""
+                captured.append(kwargs)
+
+        _load_additional_zarr_image(_CaptureViewer(), str(raw_dir), "Position_S0", (0.5, 0.16, 0.16))
+
+        assert len(captured) == 2  # one layer per channel
+        assert all(kw["cache"] is True for kw in captured)
+
 
 @pytest.mark.unit
 class TestFindTrackingJson:
@@ -523,4 +933,46 @@ class TestFindTrackingJson:
         zarr_dir = tmp_path / "tracked"
         zarr_dir.mkdir()
         _make_ome_zarr(zarr_dir / "Position_S0.zarr")
+        # No <project>/tracked/<base>_tracked/<scene>/ tree exists either.
         assert find_tracking_json_for_zarr(str(zarr_dir), "Position_S0") is None
+
+    def test_find_in_postprocessed_container_layout(self, tmp_path: Path):
+        """Test that the real ZarrOut layout resolves back to the tracked tree.
+
+        Postprocessing writes <project>/ZarrOut/tracked/<base>_tracked/<scene>.zarr
+        while tracking writes <project>/tracked/<base>_tracked/<scene>/tracking_data.json
+        -- three levels up plus a <base>_tracked component.
+        """
+        _clear_lineage_cache()
+        scene = "exp_H2B_S0"
+        zarr_dir = tmp_path / "ZarrOut" / "tracked" / "masks_tracked"
+        zarr_dir.mkdir(parents=True)
+        _make_ome_zarr(zarr_dir / f"{scene}.zarr")
+
+        scene_dir = tmp_path / "tracked" / "masks_tracked" / scene
+        scene_dir.mkdir(parents=True)
+        json_path = scene_dir / "tracking_data.json"
+        json_path.write_text("{}")
+
+        found = find_tracking_json_for_zarr(str(zarr_dir), scene)
+        assert found is not None
+        assert Path(found) == json_path
+
+    def test_find_matches_scene_on_normalized_token(self, tmp_path: Path):
+        """Test that a normalized 'S0' matches a long scene folder name.
+
+        The dashboard and IPC pass the normalized token while the zarr selector
+        holds the long stem, so matching must not be string equality.
+        """
+        _clear_lineage_cache()
+        zarr_dir = tmp_path / "ZarrOut" / "tracked" / "masks_tracked"
+        zarr_dir.mkdir(parents=True)
+
+        scene_dir = tmp_path / "tracked" / "masks_tracked" / "20260220_H2B_lumenoid_long_S0"
+        scene_dir.mkdir(parents=True)
+        json_path = scene_dir / "tracking_data.json"
+        json_path.write_text("{}")
+
+        found = find_tracking_json_for_zarr(str(zarr_dir), "S0")
+        assert found is not None
+        assert Path(found) == json_path
