@@ -31,6 +31,9 @@ set "GPU_DEVICES=0"
 for /f %%i in ('nvidia-smi -L 2^>nul ^| find /c "GPU"') do if %%i GEQ 2 set "GPU_DEVICES=0,1"
 
 set "PY=%BFS%\.venv\Scripts\python.exe"
+REM  labelfree_train.py shells out to the `bfs` CLI; put the venv's Scripts dir on PATH
+REM  the way 3_/5_ do (it also resolves `bfs` next to the interpreter as a fallback).
+set "PATH=%BFS%\.venv\Scripts;%PATH%"
 
 REM  Set BFS_NONINTERACTIVE=1 to suppress the pauses (exit codes unchanged) for unattended runs.
 set "PAUSE=pause"
@@ -67,7 +70,40 @@ for /d %%D in ("%PROJ_ROOT%\*") do (
     if exist "%%D\configs\processing_parameters.csv" (
         if /I not "%PARAMS_VARIANT%"=="default" (
             if exist "%%D\configs\processing_parameters_%PARAMS_VARIANT%.csv" (
+                REM  This overwrites the canonical CSV; back it up first so a wrong
+                REM  variant choice is recoverable (nothing else restores it). An
+                REM  unchecked copy would let a failed backup through and the
+                REM  overwrite below would be unrecoverable, so abort instead.
+                REM  `if errorlevel N` and not a comparison against the ERRORLEVEL
+                REM  variable: this sits inside a for /d ( ) block, where variables
+                REM  are expanded once at parse time and would read stale.
+                if not exist "%%D\configs\processing_parameters.canonical_backup.csv" (
+                    copy /Y "%%D\configs\processing_parameters.csv" "%%D\configs\processing_parameters.canonical_backup.csv" >nul
+                    if errorlevel 1 (
+                        echo ERROR: could not back up "%%D\configs\processing_parameters.csv".
+                        echo        Refusing to overwrite it with the %PARAMS_VARIANT% variant.
+                        %PAUSE% & exit /b 1
+                    )
+                )
                 copy /Y "%%D\configs\processing_parameters_%PARAMS_VARIANT%.csv" "%%D\configs\processing_parameters.csv" >nul
+                if errorlevel 1 (
+                    echo ERROR: could not activate the %PARAMS_VARIANT% variant for "%%D".
+                    echo        The canonical CSV is preserved at processing_parameters.canonical_backup.csv
+                    %PAUSE% & exit /b 1
+                )
+            )
+        ) else (
+            REM  "default" means the CANONICAL params, but a previous variant run
+            REM  replaced processing_parameters.csv in place. Without restoring the
+            REM  backup, a "default" run silently trains on whichever variant ran
+            REM  last while the console reports "default".
+            if exist "%%D\configs\processing_parameters.canonical_backup.csv" (
+                copy /Y "%%D\configs\processing_parameters.canonical_backup.csv" "%%D\configs\processing_parameters.csv" >nul
+                if errorlevel 1 (
+                    echo ERROR: could not restore the canonical params for "%%D".
+                    echo        Refusing to train on a stale variant labelled default.
+                    %PAUSE% & exit /b 1
+                )
             )
         )
         if defined PROJECTS (

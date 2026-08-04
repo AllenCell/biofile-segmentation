@@ -25,7 +25,10 @@ REM  Beaker (cloud) settings - used only if you choose target=beaker below.
 set "BEAKER_CLUSTER=ai2/jupiter-cirrascale-2"
 set "BEAKER_BUDGET=ai2/bfs2"
 set "BEAKER_WORKSPACE=ai2/bfs2"
-if not defined STAGES set "STAGES=preprocess,segment,features,track,postprocess"
+REM  BFS_STAGES (not STAGES): a bare STAGES is generic enough that an unrelated
+REM  value already in the environment would silently change the pipeline.
+if not defined BFS_STAGES set "BFS_STAGES=preprocess,segment,features,track,plugins,postprocess"
+set "STAGES=%BFS_STAGES%"
 
 REM  ---- training knobs (defaults: 30 epochs / test_split 0.2 = production recipe) ----
 set "N_EPOCHS=30"

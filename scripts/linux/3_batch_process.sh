@@ -8,7 +8,7 @@ set -uo pipefail
 
 SRC="${SRC:-$HOME/BFS2_main_source_aicsfiles/BFS}"
 BFS="${BFS:-$HOME/BFS2_2.26.1_3.14/BFS}"
-STAGES="${STAGES:-preprocess,segment,features,track,postprocess}"
+STAGES="${STAGES:-preprocess,segment,features,track,plugins,postprocess}"
 
 PROJ_ROOT="$BFS/project"
 [ -f "$HOME/.bfs_labelfree_root" ] && PROJ_ROOT="$(cat "$HOME/.bfs_labelfree_root")"

@@ -107,7 +107,7 @@ seg_save_3d_masks,True,segment,Save 3D segmentation masks
 seg_skip_if_exists,False,segment,Skip if output exists
 seg_verbose_logging,True,segment,Enable verbose logging
 seg_debug_mode,True,segment,Enable debug mode
-track_method,hybrid,track,Method: overlap, hungarian, hybrid
+track_method,hybrid,track,"Method: overlap, hungarian, hybrid"
 track_search_radius,auto,track,Search radius (auto or pixels)
 track_search_radius_um,25.0,track,Search radius in micrometers (physical units)
 track_max_gap_dist,100.0,track,Max gap closing distance (pixels)
@@ -172,8 +172,6 @@ track_save_mitosis_masks,False,track,Save mitotic-nuclei masks for inspection
 track_export_geff,True,track,Export tracking lineage graph as geff (Graph Exchange File Format) Zarr store
 track_verbose_logging,False,track,Verbose logging
 track_debug_mode,False,track,Debug mode
-track_async_io,True,track,Async I/O operations
-track_io_workers,4,track,I/O worker threads
 feat_channels,0,features,Channels to measure
 voxel_xy_um,0.16,features,XY voxel size (um)
 voxel_z_um,0.5,features,Z voxel size (um)
@@ -186,23 +184,6 @@ seg_roi_source,channel,segment,ROI source: auto|nuclei|cyto|channel|max
 seg_roi_source_channel_index,1,segment,Channel index for ROI detection when seg_roi_source=channel
 seg_cyto_channel_index,0,segment,Cytoplasm channel index (segment-stage override of cyto_channel_index)
 seg_nuclei_channel_index,1,segment,Nuclei channel index (segment-stage override of nuclei_channel_index)
-pp_enabled,False,postprocessing,Enable postprocessing stage
-pp_xy_chunk,1024,postprocessing,XY chunk size for zarr output
-pp_z_chunk,64,postprocessing,Z chunk size for zarr output
-pp_clevel,1,postprocessing,Compression level (1-9)
-pp_workers,8,postprocessing,Parallel workers for conversion
-pp_threads,8,postprocessing,Threads per worker for compression
-pp_channel_pattern,_C(\d+)_,postprocessing,Regex pattern to extract channel index from filename
-pp_time_pattern,_T(\d+),postprocessing,Regex pattern to extract timepoint from filename
-pp_output_dir,ZarrOut,postprocessing,Output directory name within project
-pp_overwrite,False,postprocessing,Overwrite existing zarr outputs
-pp_network_path,,postprocessing,Network base path for copying zarr files (UNC path)
-pp_manifest_output_path,,postprocessing,Path for manifest file output
-pp_copy_workers,8,postprocessing,Parallel workers for network copy
-pp_manifest_format,yaml,postprocessing,Manifest format: yaml|csv
-pp_manifest_name,,postprocessing,Manifest name (short descriptor for output type)
-pp_include_images,True,postprocessing,Include image zarrs in conversion/copy
-pp_include_masks,True,postprocessing,Include mask zarrs in conversion/copy
 track_fps,10,visualization,Track video FPS
 track_tail,10,visualization,Track tail length
 track_color_by,track_id,visualization,Track coloring

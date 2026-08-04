@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import batch_norm  # sibling script: float_stats sidecar reader + recast compute logic
+from _bfs_exe import resolve_bfs_argv  # sibling script: bfs CLI resolution
 
 # Which processing_parameters.csv variant to run with (see batch_norm.py).
 PARAMS_VARIANTS: dict[str, str] = {
@@ -43,9 +44,10 @@ RESERVED_RUN_DIRS: frozenset[str] = frozenset(
     {"no_batch_norm", "batch_norm", "gui", "runs", "beaker_specs", "training", "logs"}
 )
 
-# Canonical pipeline stage order for `bfs batch --stages`. Source of truth:
-# bfs2/tuning/analyze.py::_STAGE_ORDER. Mirrored here (not imported) so this standalone
-# script stays free of the heavy `import bfs2` dependency.
+# Canonical pipeline stage order + default for `bfs batch --stages`. Source of truth:
+# bfs2/config/stages.py. Mirrored here (not imported) so this standalone script stays
+# free of the heavy `import bfs2` dependency; tests/test_tools/test_process_and_train.py
+# asserts the two stay identical.
 CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "preprocess",
     "segment",
@@ -55,6 +57,7 @@ CANONICAL_STAGE_ORDER: tuple[str, ...] = (
     "plugins",
     "postprocess",
 )
+DEFAULT_WORKFLOW_STAGES = "preprocess,segment,features,track,plugins,postprocess"
 
 
 def normalize_stages(stages: str) -> str:
@@ -246,25 +249,6 @@ def write_limited_filelist(filelist: Path, n: int) -> Path:
     with open(out, "w", newline="") as fh:
         csv.writer(fh, quoting=csv.QUOTE_MINIMAL).writerows(limit_selected(rows, n))
     return out
-
-
-def bfs_executable() -> str:
-    """Full path to the ``bfs`` CLI next to the running interpreter, so it runs whether this
-    script is launched via the bat (which prepends .venv\\Scripts to PATH) or directly (which
-    doesn't — a bare ``bfs`` then fails with FileNotFoundError). Falls back to the bare name."""
-    scripts_dir = Path(sys.executable).parent
-    for name in ("bfs.exe", "bfs"):
-        cand = scripts_dir / name
-        if cand.exists():
-            return str(cand)
-    return "bfs"
-
-
-def resolve_bfs_argv(argv: list[str]) -> list[str]:
-    """Replace a leading bare ``bfs`` with its resolved full path for actual execution."""
-    if argv and argv[0] == "bfs":
-        return [bfs_executable(), *argv[1:]]
-    return argv
 
 
 def build_batch_argv(project: ProjectRef, *, stages: str, gpu: bool, filelist: Path | None = None) -> list[str]:
@@ -573,7 +557,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--project-root", required=True, help="Root holding <barcode>/ project folders.")
     p.add_argument("--barcodes", default="all", help="Comma list of barcodes to process, or 'all'.")
     p.add_argument("--variant", default="windows", choices=["windows", "linux", "beaker"], help="Filelist variant.")
-    p.add_argument("--stages", default="preprocess,segment,features,track,postprocess")
+    p.add_argument("--stages", default=DEFAULT_WORKFLOW_STAGES)
     p.add_argument(
         "--params-variant",
         default="default",

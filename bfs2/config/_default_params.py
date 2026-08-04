@@ -1196,9 +1196,12 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_use_bfloat16",
-        "Value": "False",
+        "Value": "True",
         "Stage": "segment",
-        "Description": "Use bfloat16 precision for TRT engine (vs fp16)",
+        "Description": (
+            "Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 "
+            "default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM)"
+        ),
     },
     {
         "Parameter": "seg_generate_performance_report",
@@ -1927,7 +1930,6 @@ DEFAULT_PARAMS = [
         "Description": "Use cropped data for segmentation",
     },
     # Segmentation - I/O and Performance
-    {"Parameter": "seg_workers", "Value": "4", "Stage": "segment", "Description": "Parallel workers for segmentation"},
     {
         "Parameter": "seg_save_individual_slices",
         "Value": "False",
@@ -2329,6 +2331,18 @@ DEFAULT_PARAMS = [
     {"Parameter": "feat_io_workers", "Value": "4", "Stage": "features", "Description": "I/O workers"},
     {"Parameter": "feat_compute_workers", "Value": "8", "Stage": "features", "Description": "Compute workers"},
     {"Parameter": "feat_prefetch", "Value": "16", "Stage": "features", "Description": "Prefetch queue size"},
+    {
+        "Parameter": "feat_chunk_size",
+        "Value": "4",
+        "Stage": "features",
+        "Description": "Timepoints per feature-extraction chunk",
+    },
+    {
+        "Parameter": "feat_memory_limit",
+        "Value": "32",
+        "Stage": "features",
+        "Description": "Feature-extraction memory budget in GB",
+    },
     # Tracking - Core Settings
     {
         "Parameter": "track_method",
@@ -2680,8 +2694,6 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "track_verbose_logging", "Value": "False", "Stage": "track", "Description": "Verbose logging"},
     {"Parameter": "track_debug_mode", "Value": "False", "Stage": "track", "Description": "Debug mode"},
-    {"Parameter": "track_async_io", "Value": "True", "Stage": "track", "Description": "Async I/O operations"},
-    {"Parameter": "track_io_workers", "Value": "4", "Stage": "track", "Description": "I/O worker threads"},
     # Classification - Core Settings
     {
         "Parameter": "classify_n_estimators",
@@ -2694,6 +2706,12 @@ DEFAULT_PARAMS = [
         "Value": "random_forest",
         "Stage": "classification",
         "Description": "Classifier model type",
+    },
+    {
+        "Parameter": "classify_use_gpu",
+        "Value": "True",
+        "Stage": "classification",
+        "Description": "Use GPU acceleration for classifier training and inference",
     },
     {"Parameter": "cls_cv_folds", "Value": "5", "Stage": "classification", "Description": "Cross-validation folds"},
     {
@@ -3128,7 +3146,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "post_prefetch_readers",
-        "Value": "2",
+        "Value": "4",
         "Stage": "postprocess",
         "Description": "Prefetch reader count",
     },
@@ -3278,7 +3296,7 @@ DEFAULT_PARAMS = [
         "Parameter": "post_manifest_grouping",
         "Value": "per_scene",
         "Stage": "postprocess",
-        "Description": "Manifest grouping mode: per_scene, single, per_position",
+        "Description": "Manifest grouping mode: per_scene, per_type (anything else groups per_scene)",
     },
     {
         "Parameter": "post_include_performance_report_artifacts",

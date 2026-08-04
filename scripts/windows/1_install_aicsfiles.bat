@@ -12,6 +12,7 @@ REM  Defaults (press Enter at each prompt to accept). Prefer the saved 0_configu
 set "BFS=C:\dev\BFS2_2.26.1_3.14\BFS"
 if defined BFS_INSTALL_PATH set "BFS=%BFS_INSTALL_PATH%"
 set "AICSFILES_SRC=C:\dev\aicsfiles-python\aicsfiles-python"
+if defined BFS_AICSFILES_SRC set "AICSFILES_SRC=%BFS_AICSFILES_SRC%"
 
 echo BFS installer folder (contains .venv\Scripts\python.exe).
 set /p "BFS=  BFS path [%BFS%]: "
@@ -57,11 +58,11 @@ if errorlevel 1 ( echo aicsfiles import still failing. & pause & exit /b 1 )
 echo.
 echo Installing imaging deps used by the filelist/alignment/QC scripts
 echo    (bioio, bioio-nd2, scikit-image, scipy, matplotlib)...
-"%PY%" -m pip install bioio bioio-nd2 scikit-image scipy matplotlib
+"%PY%" -m pip install --upgrade-strategy only-if-needed bioio bioio-nd2 scikit-image scipy matplotlib
 if errorlevel 1 (
     echo.
     echo Imaging-deps install failed. Re-run, or install manually:
-    echo    "%PY%" -m pip install bioio bioio-nd2 scikit-image scipy matplotlib
+    echo    "%PY%" -m pip install --upgrade-strategy only-if-needed bioio bioio-nd2 scikit-image scipy matplotlib
     pause & exit /b 1
 )
 

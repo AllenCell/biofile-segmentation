@@ -378,11 +378,235 @@ def test_direct_postprocess_args_route_through_pipeline_engine(tmp_path):
     assert exit_code == 0
     assert captured["stages"] == ["postprocess"]
     params = captured["params"]
-    assert params["pp_enabled"] == "True"
-    assert params["pp_xy_chunk"] == "512"
-    assert params["pp_z_chunk"] == "32"
-    assert params["pp_zarr_format"] == "3"
-    assert params["pp_overwrite"] == "True"
+    # post_* is what the postprocess stage reads. These used to be written as pp_*,
+    # which nothing reads and nothing registers, so every flag was silently discarded.
+    assert params["post_xy_chunk"] == "512"
+    assert params["post_z_chunk"] == "32"
+    assert params["post_zarr_format"] == "3"
+    assert params["post_overwrite"] == "True"
+
+
+@pytest.mark.unit
+def test_direct_postprocess_flags_reach_the_postprocess_stage(tmp_path):
+    """Assert the values `_do_postprocess` actually receives, not just the params dict,
+    so a future key rename can't silently kill the flags again."""
+    from bfs2.cli_entry import BFS2Console
+
+    project = tmp_path / "project"
+    project.mkdir()
+    cli = BFS2Console()
+    captured: dict = {}
+    # The stage calls self._do_postprocess on the BASE CLI, which the console composes.
+    cli._base._do_postprocess = lambda **kwargs: captured.update(kwargs) or True  # type: ignore[method-assign]
+
+    exit_code = cli.postprocess(
+        project_dir=str(project),
+        xy_chunk=512,
+        z_chunk=32,
+        workers=16,
+        threads=24,
+        clevel=4,
+        copy_workers=12,
+        manifest_name="explicit_name",
+        overwrite=True,
+    )
+
+    assert exit_code == 0
+    assert captured["xy_chunk"] == 512
+    assert captured["z_chunk"] == 32
+    assert captured["workers"] == 16
+    assert captured["threads"] == 24
+    assert captured["clevel"] == 4
+    assert captured["copy_workers"] == 12
+    assert captured["manifest_name"] == "explicit_name"
+    assert captured["overwrite"] is True
+
+
+@pytest.mark.unit
+def test_direct_cli_produces_no_pp_prefixed_keys(tmp_path):
+    """The pp_/post_ split is the root of this whole class of bug."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+    cli._run_batch_pipeline = lambda **kwargs: captured.update(kwargs) or {"success": True}  # type: ignore[method-assign]
+
+    cli.postprocess(project_dir=str(tmp_path / "project"), xy_chunk=512)
+
+    assert [k for k in captured["params"] if k.startswith("pp_")] == []
+
+
+@pytest.mark.unit
+def test_default_param_rows_prefer_the_registry_over_the_packaged_csv():
+    """The packaged CSV is a checked-in working file carrying one machine's paths and
+    debug flags; the registry is what a fresh project is seeded with."""
+    from bfs2.cli_parity import _default_params
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    registry = {str(p["Parameter"]): str(p["Value"]) for p in DEFAULT_PARAMS}
+    defaults = _default_params()
+
+    for key, value in registry.items():
+        if key in {"cp3_python", "cp3_env_path"}:
+            continue
+        assert defaults[key] == value, f"{key} was overridden by the packaged CSV"
+    assert defaults["project_root"] == ""
+    assert defaults["seg_debug_mode"] == "False"
+
+
+@pytest.mark.unit
+def test_default_param_rows_keep_the_installer_patched_cp3_paths():
+    """install.ps1 rewrites these two in the packaged CSV with absolute paths."""
+    import csv as _csv
+    from pathlib import Path
+
+    import bfs2.config
+    from bfs2.cli_parity import _default_params
+
+    csv_path = Path(bfs2.config.__file__).parent / "processing_parameters.csv"
+    with csv_path.open("r", encoding="utf-8", newline="") as handle:
+        packaged = {r["Parameter"].strip(): r["Value"] for r in _csv.DictReader(handle) if r.get("Parameter")}
+
+    defaults = _default_params()
+    for key in ("cp3_python", "cp3_env_path"):
+        if key in packaged:
+            assert defaults[key] == packaged[key]
+
+
+@pytest.mark.unit
+def test_default_param_rows_still_carry_csv_only_keys():
+    """Keys the registry does not define must survive the merge."""
+    from bfs2.cli_parity import _default_params
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    registry = {str(p["Parameter"]) for p in DEFAULT_PARAMS}
+    defaults = _default_params()
+    assert set(defaults) - registry, "the packaged CSV contributes rows of its own"
+
+
+@pytest.mark.unit
+def test_direct_gpu_flags_reach_the_per_stage_keys(tmp_path):
+    """Segmentation and features read their own prefixed keys; the generic gpu_* ones
+    only reach preprocessing."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    params = cli._build_params_from_cli(
+        input_path=str(tmp_path / "in.nd2"),
+        output_dir=str(tmp_path / "project"),
+        stage="segment",
+        gpu=True,
+        gpu_devices="0,1",
+        gpu_slots_per_device=4,
+    )
+
+    assert params["seg_gpu_devices"] == "0,1"
+    assert params["seg_gpu_slots_per_device"] == "4"
+    assert params["feat_gpu_device"] == "0,1"
+    assert params["feat_gpu_slots"] == "4"
+    assert params["track_gpu_devices"] == "0,1"
+
+
+@pytest.mark.unit
+def test_singular_gpu_device_reaches_the_per_stage_keys(tmp_path):
+    """--gpu-device is a single index, --gpu-devices a CSV string. Gating the per-stage
+    keys on the plural form left `--gpu-device 1` segmenting on GPU 0."""
+    from bfs2.cli_entry import BFS2Console
+
+    params = BFS2Console()._build_params_from_cli(
+        input_path=str(tmp_path / "in.nd2"),
+        output_dir=str(tmp_path / "project"),
+        stage="segment",
+        gpu=True,
+        gpu_device=1,
+    )
+
+    assert params["seg_gpu_devices"] == "1"
+    assert params["feat_gpu_device"] == "1"
+    assert params["track_gpu_devices"] == "1"
+    # params_adapter builds the request's gpu_device from these SINGULAR keys. They ship
+    # as "auto" and _get_param swallows the int("auto") ValueError into 0, so leaving
+    # them alone kept the request on GPU 0.
+    assert params["seg_gpu_device"] == "1"
+    assert params["track_gpu_device"] == "1"
+
+
+@pytest.mark.unit
+def test_singular_gpu_device_keys_take_the_first_of_a_device_list(tmp_path):
+    """seg_gpu_device/track_gpu_device hold ONE index; params_adapter int()s them, so a
+    whole "0,1" list there would fail the cast and silently fall back to 0."""
+    from bfs2.cli_entry import BFS2Console
+
+    params = BFS2Console()._build_params_from_cli(
+        input_path=str(tmp_path / "in.nd2"),
+        output_dir=str(tmp_path / "project"),
+        stage="segment",
+        gpu=True,
+        gpu_devices="2,3",
+    )
+
+    assert params["seg_gpu_devices"] == "2,3"
+    assert params["seg_gpu_device"] == "2"
+    assert params["track_gpu_device"] == "2"
+
+
+@pytest.mark.unit
+def test_non_numeric_gpu_device_leaves_the_singular_keys_alone(tmp_path):
+    """A non-index value must not be written over the registry default."""
+    from bfs2.cli_entry import BFS2Console
+
+    params = BFS2Console()._build_params_from_cli(
+        input_path=str(tmp_path / "in.nd2"),
+        output_dir=str(tmp_path / "project"),
+        stage="segment",
+        gpu=True,
+        gpu_device="auto",
+    )
+
+    assert params["seg_gpu_device"] == "auto"
+
+
+@pytest.mark.unit
+def test_no_gpu_disables_every_stage_gpu_toggle(tmp_path):
+    """An exported params CSV must not claim GPU for a run built with --no-gpu."""
+    from bfs2.cli_entry import BFS2Console
+
+    params = BFS2Console()._build_params_from_cli(
+        input_path=str(tmp_path / "in.nd2"),
+        output_dir=str(tmp_path / "project"),
+        stage="pipeline",
+        gpu=False,
+    )
+
+    for key in (
+        "crop_use_gpu",
+        "zatt_use_gpu",
+        "denoise_use_gpu",
+        "seg_use_gpu",
+        "feature_use_gpu",
+        "cp_use_gpu",
+        "classify_use_gpu",
+        "track_use_gpu",
+    ):
+        assert params[key] == "False", f"{key} still enables GPU under --no-gpu"
+
+
+@pytest.mark.unit
+def test_track_gpu_auto_tune_follows_gpu_auto_tune_not_gpu(tmp_path):
+    """It sat in the use_gpu loop while its seg_/feat_ siblings read gpu_auto_tune."""
+    from bfs2.cli_entry import BFS2Console
+
+    params = BFS2Console()._build_params_from_cli(
+        input_path=str(tmp_path / "in.nd2"),
+        output_dir=str(tmp_path / "project"),
+        stage="track",
+        gpu=True,
+        gpu_auto_tune=False,
+    )
+
+    assert params["track_gpu_auto_tune"] == "False"
+    assert params["seg_gpu_auto_tune"] == "False"
+    assert params["feat_gpu_auto_tune"] == "False"
 
 
 @pytest.mark.unit

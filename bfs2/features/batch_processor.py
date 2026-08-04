@@ -2114,6 +2114,26 @@ def _emit_separate_compartment_tables(
     return out
 
 
+def _parse_mem_budget_gb(params: dict | None) -> float | None:
+    """``feat_memory_limit`` as a usable GPU budget in GB, or None for "unset".
+
+    ``feat_memory_limit`` is registered, documented and exposed in the GUI, but the GPU
+    loop was called with a hardcoded ``mem_budget_gb=None``, so the configured budget
+    never took effect and the stage could exceed the limit the user selected.
+
+    Only finite positive values pass: ``float()`` accepts ``"nan"`` and ``"inf"`` and
+    both survive a truthiness check, but ``_run_gpu_features_flat`` casts the budget
+    with ``int()``, where they raise and abort the whole stage.
+    """
+    if params is None:
+        return None
+    try:
+        candidate = float(str(params.get("feat_memory_limit", "")).strip())
+    except (TypeError, ValueError):
+        return None
+    return candidate if math.isfinite(candidate) and candidate > 0 else None
+
+
 def run_feature_extraction_pipeline(
     masks_dir: Path,
     raw_dir: Path,
@@ -2179,13 +2199,13 @@ def run_feature_extraction_pipeline(
     # Detect scenes (subdirectories) to process
     scenes = _detect_scenes(masks_dir, raw_dir)
     if not scenes:
-        sys.stderr.write(f"[warn] No scenes found in {masks_dir} and {raw_dir}\n")
-        return {
-            "num_objects": 0,
-            "num_features": 0,
-            "feature_names": [],
-            "output_path": output_dir / "features.csv",
-        }
+        # Same reason as the selection guard below: a 0-object success let the batch
+        # runner checkpoint the stage as complete, so it never ran again.
+        raise ValueError(
+            f"No scenes found in {masks_dir} and {raw_dir}. "
+            "Run segmentation first, or point feat_input_source at the directory holding "
+            "the per-scene mask folders."
+        )
 
     # Filelist scene selection: keep only scene subdirectories whose name
     # matches the selected set. None = no filter (process all scenes).
@@ -2201,15 +2221,15 @@ def run_feature_extraction_pipeline(
                 f"({dropped} not in selected scene set)\n"
             )
         if not scenes:
-            sys.stderr.write(
-                f"[warn] No scene subdirectories match the filelist 'selected' set ({sorted(selected_set)})\n"
+            # Fail loudly, like tracking's equivalent guard (tracking/orchestrator.py).
+            # Returning a 0-object success let the batch runner write a completion
+            # checkpoint, so the stage was then skipped forever on every re-run.
+            raise ValueError(
+                "No scene subdirectories match the filelist 'selected' scene set "
+                f"({sorted(selected_set)}). "
+                "Mark at least one row selected, or run preprocessing/segmentation "
+                "for one of the selected scenes first."
             )
-            return {
-                "num_objects": 0,
-                "num_features": 0,
-                "feature_names": [],
-                "output_path": output_dir / "features.csv",
-            }
 
     sys.stderr.write(f"[info] Detected {len(scenes)} scene(s): {scenes}\n")
 
@@ -2640,6 +2660,11 @@ def run_feature_extraction_pipeline(
         f"{len(scenes)} scenes × {len(compartments)} compartments\n"
     )
 
+    # feat_memory_limit is registered, documented and exposed in the GUI, but a hardcoded
+    # None here meant the configured budget never reached the GPU loop — the stage could
+    # exceed the limit the user selected.
+    _mem_budget_gb = _parse_mem_budget_gb(params)
+
     # --- GPU feature extraction: single flat queue ---
     t0_gpu_all = time.perf_counter()
     gpu_results = _run_gpu_features_flat(
@@ -2648,7 +2673,7 @@ def run_feature_extraction_pipeline(
         gpu_slots_per_device=_gpu_slots,
         workers=_workers,
         prefetch=_prefetch,
-        mem_budget_gb=None,
+        mem_budget_gb=_mem_budget_gb,
         project_root=None,
     )
     sys.stderr.write(f"[timing] GPU features total: {time.perf_counter() - t0_gpu_all:.2f}s\n")

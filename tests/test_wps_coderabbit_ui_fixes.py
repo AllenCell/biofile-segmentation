@@ -18,8 +18,7 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from bfs2.config.params_io import get_param
-from bfs2.ui.streamlit_app.pages.features import deserialize_mask_sets
+from bfs2.config.params_io import deserialize_mask_sets, get_param
 from bfs2.ui.streamlit_app.pages.pipeline import _filter_dataset_paths_by_scene
 
 

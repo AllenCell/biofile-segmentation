@@ -300,24 +300,6 @@ def test_main_stamps_classifier_model_into_plate_params(tmp_path, monkeypatch):
     assert rows["cls_model_file"] == "/models/mitotic_rf.pkl"
 
 
-def test_resolve_bfs_argv_resolves_bare_bfs(tmp_path, monkeypatch):
-    # a leading bare "bfs" is replaced with the full path next to the interpreter
-    scripts = tmp_path / "Scripts"
-    scripts.mkdir()
-    exe = scripts / "bfs.exe"
-    exe.write_text("")
-    monkeypatch.setattr(pat.sys, "executable", str(scripts / "python.exe"))
-    resolved = pat.resolve_bfs_argv(["bfs", "batch", "x"])
-    assert resolved == [str(exe), "batch", "x"]
-    # non-bfs argv is passed through untouched
-    assert pat.resolve_bfs_argv(["python", "-V"]) == ["python", "-V"]
-
-
-def test_bfs_executable_falls_back_to_bare_name(tmp_path, monkeypatch):
-    monkeypatch.setattr(pat.sys, "executable", str(tmp_path / "nope" / "python.exe"))
-    assert pat.bfs_executable() == "bfs"  # nothing next to the interpreter -> PATH lookup
-
-
 def test_build_beaker_spec_argv_uses_beaker_filelist(tmp_path):
     _build_plate(tmp_path, "3500008771")
     d = tmp_path / "3500008771"

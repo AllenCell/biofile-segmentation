@@ -9,7 +9,7 @@
   "_help_params_csv": "Tuned processing_parameters.csv (from /tune-pipeline). Required.",
   "params_csv": "/allen/aics/.../configs/processing_parameters.csv",
 
-  "stages": "preprocess,segment,features,track,postprocess",
+  "stages": "preprocess,segment,features,track,plugins,postprocess",
   "output_root": "/data/project",
   "target": "local",
   "file_types": "nd2,czi",

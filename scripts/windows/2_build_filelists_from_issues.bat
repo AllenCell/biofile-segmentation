@@ -18,7 +18,19 @@ set "BFS=C:\dev\BFS2_2.26.1_3.14\BFS"
 if defined BFS_INSTALL_PATH set "BFS=%BFS_INSTALL_PATH%"
 set "REPO=AllenCell/lumenoid-program"
 set "LABEL=dataset"
+REM  No installer creates %BFS%\configs\ — the shipped canonical CSV is the one inside
+REM  the package (which install.ps1 patches with the CP3 paths). Prefer a tuned copy
+REM  under %BFS%\configs\ if the user made one, then the source checkout, then the
+REM  installed package.
 set "BASE_PARAMS=%BFS%\configs\processing_parameters.csv"
+if not exist "%BASE_PARAMS%" set "BASE_PARAMS=%SRC%\bfs2\config\processing_parameters.csv"
+if not exist "%BASE_PARAMS%" set "BASE_PARAMS=%BFS%\bfs2\config\processing_parameters.csv"
+REM  The backquoted command runs through `cmd /c`, which — when the line starts with
+REM  a quote — strips that leading quote AND the last quote on the line. That would
+REM  leave the interpreter path half-quoted and the -c source unterminated, so the
+REM  fallback could never resolve. The documented workaround is an extra outer pair
+REM  around the whole command, which is what cmd then consumes.
+if not exist "%BASE_PARAMS%" for /f "usebackq delims=" %%P in (`""%BFS%\.venv\Scripts\python.exe" -c "import bfs2.config,pathlib;print(pathlib.Path(bfs2.config.__file__).parent/'processing_parameters.csv')" 2^>nul"`) do set "BASE_PARAMS=%%P"
 set "OUTPUT_ROOT=%BFS%\project"
 set "SELECT_FIRST="
 set "CHANNELS_SCOPE=fl+bf"
@@ -40,12 +52,29 @@ echo    3500008771 = a single plate barcode
 set "ISSUES="
 set /p "ISSUES=  Issues [all]: "
 REM  ---- Validate ISSUES before it is interpolated into commands ----
-REM  Blank = all. Otherwise allow only digits, commas, hyphens, '!' and whitespace;
-REM  reject anything with shell metacharacters (& | > < " etc). findstr returns 0
-REM  when it FINDS a disallowed char, so that branch is the reject path.
-if not "%ISSUES%"=="" (
-    echo %ISSUES%| findstr /r /c:"[^0-9,!-]" >nul && ( echo ERROR: Issues may contain only digits, commas, hyphens and '!'. & pause & exit /b 1 )
-)
+REM  Blank = all. Otherwise allow only digits, commas, hyphens and '!'; reject
+REM  anything with shell metacharacters (& | > < " etc). findstr returns 0 when it
+REM  FINDS a disallowed char, so that branch is the reject path.
+REM  Strip quotes FIRST, before %ISSUES% is expanded anywhere else. Quoting the echo
+REM  is not enough when the value can supply its own quote: `1"&calc&"2` closes the
+REM  quotes of the very next `if not "%ISSUES%"==""` and runs calc before findstr
+REM  ever sees the value. With quotes gone, the surrounding ones keep every remaining
+REM  metacharacter inert.
+set "ISSUES=%ISSUES:"=%"
+REM  Validate through PowerShell reading $env:ISSUES, so the value is never placed on
+REM  a cmd command line at all. The previous `echo "%ISSUES%"| findstr ... >nul && (...)`
+REM  carried FIVE quotes: cmd was still inside the quoted region when it reached the
+REM  redirection and the conditional, so both became literal findstr arguments and the
+REM  rejection branch never fired. Escaping a quote inside a findstr class cannot be
+REM  made to balance on one line, so the pipe is gone entirely.
+REM  The guard is FLAT (goto + label), NOT an `if not "%ISSUES%"=="" ( ... )` block:
+REM  cmd parses a ( ) block as one unit, so a label inside it is unreachable. That
+REM  means there is no paren to close after :issues_ok - a leftover ")" here is a
+REM  hard syntax error that aborts the whole script on the very first run.
+if "%ISSUES%"=="" goto :issues_ok
+powershell -NoProfile -Command "exit ([int]($env:ISSUES -notmatch '^[0-9,!-]+$'))"
+if errorlevel 1 ( echo ERROR: Issues may contain only digits, commas, hyphens and '!'. & pause & exit /b 1 )
+:issues_ok
 
 REM  ---- Prompt: the TUNED base params CSV ----
 echo.
@@ -67,9 +96,12 @@ echo.
 echo Stacks (positions) per plate to select. Blank = all; e.g. 5 for a quick run.
 set /p "SELECT_FIRST=  Stacks per plate [all]: "
 REM  ---- Validate SELECT_FIRST before it is interpolated into commands ----
-REM  Blank = all. Otherwise it must be a positive integer (digits only).
+REM  Blank = all. Otherwise it must be a positive integer. Dequoted first for the
+REM  same reason as ISSUES above. [1-9][0-9]* rather than [0-9][0-9]*: 0 stacks is
+REM  not a shorter run, it selects nothing.
+set "SELECT_FIRST=%SELECT_FIRST:"=%"
 if not "%SELECT_FIRST%"=="" (
-    echo %SELECT_FIRST%| findstr /r "^[0-9][0-9]*$" >nul || ( echo ERROR: Stacks must be a positive integer. & pause & exit /b 1 )
+    echo "%SELECT_FIRST%"| findstr /r "^\"[1-9][0-9]*\"$" >nul || ( echo ERROR: Stacks must be a positive integer. & pause & exit /b 1 )
 )
 
 REM  channels_to_process = fl+bf (all fluorescent + brightfield). The black-reference,

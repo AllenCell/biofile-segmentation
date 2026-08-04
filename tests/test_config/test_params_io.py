@@ -7,11 +7,13 @@ coercion, and the legacy post_zarr_pyramid -> post_pyramid_* migration.
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
+import bfs2.config
 from bfs2.config.params_io import (
     _infer_stage_from_name,
     _validate_params_columns,
@@ -319,3 +321,59 @@ class TestUpdateParamsInCsv:
         update_params_in_csv(csv_path, {"zzz_unknown_a": "1"})  # touch nothing
         second = csv_path.read_text(encoding="utf-8")
         assert first == second
+
+
+PACKAGED_PARAMS_CSV = Path(bfs2.config.__file__).parent / "processing_parameters.csv"
+
+
+@pytest.mark.unit
+class TestPackagedParamsCsvIntegrity:
+    """Guards the shipped processing_parameters.csv against CSV-quoting damage.
+
+    An unquoted comma in any column makes pandas see more fields than the
+    4-column header declares. ``migrate_params_csv`` then raises ParserError and
+    ``load_params_csv`` swallows it and returns {} -- so a headless ``bfs batch``
+    run loads 0 parameters and never reaches any stage.
+    """
+
+    def test_packaged_csv_exists(self) -> None:
+        assert PACKAGED_PARAMS_CSV.is_file()
+
+    def test_every_row_has_exactly_four_fields(self) -> None:
+        with PACKAGED_PARAMS_CSV.open(newline="", encoding="utf-8") as fh:
+            malformed = [(lineno, len(row)) for lineno, row in enumerate(csv.reader(fh), 1) if row and len(row) != 4]
+        assert malformed == [], f"Rows with != 4 CSV fields (quote any Description containing a comma): {malformed}"
+
+    def test_pandas_parses_packaged_csv(self) -> None:
+        df = pd.read_csv(PACKAGED_PARAMS_CSV)
+        assert list(df.columns) == ["Parameter", "Value", "Stage", "Description"]
+
+    def test_load_params_csv_returns_non_empty_dict(self) -> None:
+        params = load_params_csv(PACKAGED_PARAMS_CSV)
+        assert params, "load_params_csv returned {} -- the packaged CSV failed to parse"
+        assert len(params) > 100
+
+    @pytest.mark.parametrize(
+        "key",
+        ["track_method", "track_search_radius", "seg_model_nuc", "denoise_channels", "tp_range"],
+    )
+    def test_expected_keys_present(self, key: str) -> None:
+        assert key in load_params_csv(PACKAGED_PARAMS_CSV)
+
+    def test_comma_bearing_description_survives_round_trip(self) -> None:
+        # The exact row that broke: commas inside Description must stay in Description.
+        df = pd.read_csv(PACKAGED_PARAMS_CSV)
+        row = df.loc[df["Parameter"] == "track_method"].iloc[0]
+        assert row["Stage"] == "track"
+        assert row["Description"] == "Method: overlap, hungarian, hybrid"
+
+    def test_migrate_params_csv_does_not_raise(self, tmp_path: Path) -> None:
+        # migrate_params_csv is called unguarded on the batch path; a ParserError
+        # there aborts the run before any stage executes.
+        scratch = tmp_path / "processing_parameters.csv"
+        scratch.write_bytes(PACKAGED_PARAMS_CSV.read_bytes())
+        migrate_params_csv(scratch)
+        assert load_params_csv(scratch)
+
+    def test_uses_lf_line_endings(self) -> None:
+        assert b"\r\n" not in PACKAGED_PARAMS_CSV.read_bytes()

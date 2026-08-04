@@ -249,6 +249,32 @@ These bugs only surface by running the built image (not unit tests). Test with `
 - If a function is too tightly coupled to Streamlit to test, extract the logic into a testable pure function
 - **Tests that import a heavy/optional dep MUST `pytest.importorskip("<dep>")`** — the CI Test job installs the lightweight `install/requirements/requirements-ci.txt` then `uv pip install -e . --no-deps`, so pyproject-only deps (e.g. `geff`, and anything excluded from `requirements-ci.txt` like torch/cupy/napari) are **absent in CI**. A test that does real work with such a dep (not just monkeypatching its import) passes locally but reds Test (Linux) + Test (Windows). Guard the dep-requiring path with `pytest.importorskip("geff")` at the top of that test, like `tests/test_tracking/test_geff_export.py::test_write_geff_roundtrips`. Tests that only exercise the *failure* path (missing input, monkeypatched ImportError) don't need the guard — they never reach the import. First hit: PR #490 (geff export-failure tests).
 
+### `.bat` Guards — parse-state bugs CI cannot catch (CRITICAL)
+No CI job runs `.bat` files and there is no cmd.exe in the dev container, so a broken
+guard ships green. Every edit to `scripts/windows/*.bat` or `install/*.bat` must be
+re-read against cmd's *parse* rules, not just its runtime semantics. Hit three times in
+one PR (#578), each time while "fixing" the previous one:
+- **Count the quotes on every line you touch.** An ODD number leaves cmd inside a quoted
+  region for the rest of the line, so `>nul`, `&&` and `&` become literal arguments and
+  the guard silently never fires. `echo("%~2"| findstr /b /c:"\"-" >nul && goto x` has
+  five quotes and is completely inert. A quote inside a `findstr` character class cannot
+  be made to balance on one line — drop the pipe and read the value out-of-band instead
+  (`powershell -NoProfile -Command "exit ([int]($env:VAR -notmatch '^[0-9,!-]+$'))"`).
+- **Converting an `if ... ( ... )` block to a `goto`/label guard leaves an orphan `)`.**
+  A bare `)` is a hard syntax error that aborts the script on its first line of real
+  work — strictly worse than the bug being fixed. cmd parses a `( )` block as one unit,
+  so a label inside it is unreachable; that is *why* the guard must be flat, and it means
+  there is no paren to close after the label. **After any `.bat` edit, run a paren-balance
+  scan** (ignore `REM`/`::` lines, don't count parens inside quotes) and require depth 0
+  with no intermediate negative.
+- **Use `%PAUSE%`, never bare `pause`, in new failure paths** when the script defines
+  `set "PAUSE=pause"` / `if defined BFS_NONINTERACTIVE set "PAUSE=rem"` — a bare `pause`
+  hangs unattended runs forever.
+- **`if errorlevel 1`, not `"%ERRORLEVEL%"=="0"`, inside a `for /d ... do ( )` block** —
+  `%ERRORLEVEL%` is expanded once at parse time and reads stale.
+- **A script that overwrites a canonical file per-variant must restore it on the default
+  path too**, or "default" silently runs the last variant while reporting `default`.
+
 ### Line Endings (CRITICAL - Windows Development)
 - **ALWAYS use LF (Linux) line endings** - never CRLF (Windows)
 - This repo uses LF even though developed on Windows

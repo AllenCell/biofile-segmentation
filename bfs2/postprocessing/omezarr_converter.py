@@ -4084,6 +4084,7 @@ def _convert_with_time_combine(
                 compression_backend=compression_backend,
                 is_mask=is_mask,
                 voxel_size_um=voxel_size_um,
+                overwrite=overwrite,
             )
             concat_success += 1
             if output_callback:
@@ -4126,11 +4127,16 @@ def _concatenate_timepoint_zarrs(
     compression_backend: str,
     is_mask: bool = False,
     voxel_size_um: tuple[float, float, float] | None = None,
+    overwrite: bool = False,
 ) -> None:
     """
     Concatenate individual timepoint zarrs into single time series.
 
     Uses Dask for parallel I/O with locking for Windows compatibility.
+
+    ``overwrite`` is honoured here the same way the per-file path honours it: with
+    ``overwrite=False`` an existing combined series is left alone rather than deleted
+    and rebuilt, so a re-run cannot destroy output the caller asked to keep.
     """
     # Build paths to zarr files
     zarr_paths = []
@@ -4158,6 +4164,10 @@ def _concatenate_timepoint_zarrs(
     # Create combined output
     out_name = f"{base_name}.zarr" if not channel_token else f"{base_name}_C{channel_token}.zarr"
     combined_path = out_dir / out_name
+
+    if combined_path.exists() and not overwrite:
+        logger.info("Combined series already exists, skipping (overwrite=False): %s", combined_path)
+        return
 
     if len(zarr_paths) == 1:
         source_path = zarr_paths[0]

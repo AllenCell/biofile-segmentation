@@ -2254,3 +2254,45 @@ def test_convert_folder_time_combine_honors_zarr_format_v3(tmp_path):
     # (v3 groups carry a root zarr.json; v2 would carry .zgroup).
     for z in zarrs:
         assert (z / "zarr.json").exists(), f"{z.name} is not Zarr v3 (no root zarr.json)"
+
+
+@pytest.mark.unit
+def test_convert_folder_time_combine_respects_overwrite_false(tmp_path):
+    """overwrite=False must not destroy an existing combined time series.
+
+    _concatenate_timepoint_zarrs dropped the flag: it rmtree'd the combined path and
+    rebuilt it regardless, so a re-run wiped output the caller asked to keep.
+    """
+    import tifffile
+
+    from bfs2.postprocessing.omezarr_converter import convert_folder
+
+    in_dir = tmp_path / "tracked"
+    in_dir.mkdir()
+    for t in range(3):
+        tifffile.imwrite(str(in_dir / f"mask_T{t:03d}.tif"), np.random.randint(0, 30, (6, 24, 24), dtype=np.uint16))
+
+    out_dir = tmp_path / "out"
+    common = {
+        "input_dir": str(in_dir),
+        "output_dir": str(out_dir),
+        "patterns": "*.tif",
+        "workers": 1,
+        "combine_time": True,
+        "preserve_structure": False,
+        "is_mask": True,
+        "voxel_xy_um": 0.5,
+        "voxel_z_um": 2.0,
+    }
+    convert_folder(overwrite=True, **common)
+
+    combined = sorted(out_dir.glob("*.zarr"))
+    assert combined, "expected a combined series from the first pass"
+    sentinel = combined[0] / "SENTINEL"
+    sentinel.write_text("keep me")
+
+    # Second pass with overwrite=False must leave the existing series untouched.
+    convert_folder(overwrite=False, **common)
+
+    assert sentinel.exists(), "overwrite=False rebuilt the combined series"
+    assert sentinel.read_text() == "keep me"

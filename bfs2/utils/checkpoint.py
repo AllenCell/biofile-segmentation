@@ -42,16 +42,21 @@ def _checkpoint_path(output_dir: str | Path, stage: str, file_stem: str) -> Path
     return _checkpoint_dir(output_dir, stage) / f"{file_stem}.done"
 
 
-def has_checkpoint(output_dir: str | Path, stage: str, file_stem: str) -> bool:
+def has_checkpoint(output_dir: str | Path, stage: str, file_stem: str, *, config_hash: str = "") -> bool:
     """Check if a file has a completion checkpoint for a stage.
 
     Args:
         output_dir: Base output directory for the batch run.
         stage: Pipeline stage name (preprocess, segment, etc.).
         file_stem: Input file stem (e.g. "image_001" from "image_001.nd2").
+        config_hash: Hash of the parameters this run will use. When given, a marker
+            recorded under a *different* hash is stale and reported as absent, so
+            editing a parameter re-runs the stage instead of skipping it forever.
+            A marker with no recorded hash predates this check and is still honoured,
+            so an in-flight resume is never invalidated by upgrading.
 
     Returns:
-        True if a valid .done marker exists for this file+stage.
+        True if a valid, current .done marker exists for this file+stage.
     """
     cp = _checkpoint_path(output_dir, stage, file_stem)
     if not cp.exists():
@@ -60,9 +65,14 @@ def has_checkpoint(output_dir: str | Path, stage: str, file_stem: str) -> bool:
     try:
         with open(cp) as f:
             data = json.load(f)
-        return data.get("success", False) is True
     except (json.JSONDecodeError, OSError):
         return False
+    if data.get("success", False) is not True:
+        return False
+    recorded = data.get("config_hash") or ""
+    if config_hash and recorded and recorded != config_hash:
+        return False
+    return True
 
 
 def write_checkpoint(

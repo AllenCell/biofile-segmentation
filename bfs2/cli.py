@@ -23,6 +23,7 @@ import re
 import signal
 import sys
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -47,6 +48,14 @@ from .api import (
     run_segmentation,
     run_tracking,
     run_training,
+)
+from .config.params_io import deserialize_mask_sets
+from .config.stages import (
+    DEFAULT_BATCH_STAGES,
+    DEFAULT_WORKFLOW_STAGES,
+    PIPELINE_STAGES,
+    PROJECT_CHECKPOINT_STEM,
+    PROJECT_SCOPED_STAGES,
 )
 from .types import (
     ClassificationRequest,
@@ -262,6 +271,204 @@ def _scene_file_stem(path: str) -> str:
     return scene_stem(path)
 
 
+#: Process-level cache of the segmentation GPU scheduler + Cellpose model pool, keyed by
+#: everything that defines them. ``batch`` calls ``_run_batch_pipeline`` once per file,
+#: and ``preload_segmentation_models`` has no cache of its own, so without this every
+#: scene paid a fresh model load + ``.to(device)`` (+ any torch.compile / TensorRT build)
+#: — the GUI builds both ONCE for all scenes (pages/segment.py). It also stabilises the
+#: slot autotune, which reads live free VRAM: re-running it per file, with the previous
+#: pool still resident in torch's caching allocator, ratcheted the slot count down as the
+#: run progressed.
+_SEG_RUNTIME_CACHE: dict[tuple, tuple[Any, Any]] = {}
+
+
+def _segmentation_runtime_key(params: dict, devices: list[int], slots: int, use_gpu: bool) -> tuple:
+    """Cache key for the segmentation scheduler + model pool.
+
+    The scheduler axes (devices, slots, GPU on/off) plus every param baked into the
+    pooled models, so a run whose models, precision or compilation differ never reuses
+    another's pool. That is what ``preload_segmentation_models`` reads directly
+    (``seg_run_nuclei``, ``seg_run_cyto``, ``seg_model_nuc``, ``seg_model_cyto``) AND
+    what it passes on to ``_maybe_compile_model`` (``seg_use_bfloat16``,
+    ``seg_compile_model``, ``seg_use_tensorrt``, ``seg_batch_size``) — a TensorRT engine
+    is built into the pooled instance, not chosen per call.
+    """
+    return (
+        tuple(devices),
+        int(slots),
+        bool(use_gpu),
+        str(params.get("seg_run_nuclei", "True")).lower(),
+        str(params.get("seg_run_cyto", "False")).lower(),
+        str(params.get("seg_model_nuc", "")).strip(),
+        str(params.get("seg_model_cyto", "")).strip(),
+        str(params.get("seg_use_bfloat16", "False")).lower(),
+        str(params.get("seg_compile_model", "False")).lower(),
+        str(params.get("seg_use_tensorrt", "False")).lower(),
+        str(params.get("seg_batch_size", "64")).strip(),
+    )
+
+
+def _release_segmentation_runtime() -> None:
+    """Drop the cached Cellpose pools and return their VRAM to the driver.
+
+    The cache is a module-level strong reference, so without this the model weights stay
+    resident for the process lifetime and the postprocess stage's
+    ``free_all_blocks()`` / ``empty_cache()`` (omezarr_converter) cannot reclaim them —
+    nvcomp/CuPy then compress with less VRAM than before the cache existed. Same rule as
+    CLAUDE.md's "free full-volume GPU temporaries BEFORE free_all_blocks()": a
+    still-referenced allocation is "in use" and can't be returned.
+    """
+    if not _SEG_RUNTIME_CACHE:
+        return
+    _SEG_RUNTIME_CACHE.clear()
+    try:  # pragma: no cover - requires a CUDA build
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:  # noqa: BLE001 - best-effort reclaim
+        pass
+
+
+def _segmentation_batch_workers(seg_batch_workers: int, n_gpus: int, use_gpu: bool) -> int:
+    """Worker count for segmentation, auto-scaled to the GPU count at the default.
+
+    Mirrors the GUI (``pages/segment.py``): left at the default 1 on a multi-GPU box, a
+    single worker leaves every other GPU idle.
+    """
+    if seg_batch_workers == 1 and use_gpu and n_gpus > 1:
+        return n_gpus
+    return max(1, seg_batch_workers)
+
+
+def _segmentation_worker_count(batch_workers: int, slots_per_device: int, n_gpus: int, use_gpu: bool) -> int:
+    """Thread count for the segmentation executor, capped to the total GPU slots.
+
+    Each worker must borrow a model from the pool, so workers beyond the pool size just
+    block in ``_borrow_model_from_pool`` — which POLLS every 30 s, so a thread that
+    misses the queue idles well past the model becoming free. Headless previously used a
+    flat ``3 * n_gpus`` and ignored ``seg_batch_workers`` altogether.
+    """
+    total_gpu_slots = slots_per_device * n_gpus if use_gpu else 1
+    return max(1, min(batch_workers, total_gpu_slots))
+
+
+#: Which ``Stage`` values in ``DEFAULT_PARAMS`` feed each pipeline stage. The CSV's
+#: vocabulary is finer than ``PIPELINE_STAGES`` (denoise and preprocessing both feed
+#: preprocess), so map explicitly rather than assume the names line up.
+_STAGE_PARAM_GROUPS: dict[str, frozenset[str]] = {
+    "preprocess": frozenset({"preprocessing", "denoise"}),
+    "segment": frozenset({"segment"}),
+    "features": frozenset({"features"}),
+    "classify": frozenset({"classification"}),
+    "track": frozenset({"track"}),
+    "plugins": frozenset({"plugins"}),
+    "postprocess": frozenset({"postprocess"}),
+}
+
+#: Params that identify the inputs rather than one stage's behaviour, so a change to
+#: them invalidates every stage. ``visualization``/``debug``/``analytics`` are absent
+#: on purpose: they cannot change what a stage writes.
+_SHARED_PARAM_STAGES = frozenset({"io", "load_data", "metadata", "general", "state", "pipeline"})
+
+
+@lru_cache(maxsize=1)
+def _param_stage_index() -> dict[str, str]:
+    """``{parameter_name: declared Stage}`` from the packaged parameter registry."""
+    from .config._default_params import DEFAULT_PARAMS
+
+    return {str(row["Parameter"]): str(row.get("Stage", "")) for row in DEFAULT_PARAMS if row.get("Parameter")}
+
+
+def _params_config_hash(params: dict, stage: str) -> str:
+    """Hash the params ``stage`` reads, so edited parameters invalidate its checkpoint.
+
+    Without this a stage that once completed is skipped on every re-run no matter what
+    the CSV now says, and the only recovery is deleting ``.checkpoints/`` by hand.
+
+    Scoped per stage: hashing the whole dict would make an edit to one stage's
+    parameter re-run every OTHER stage too, so tweaking a tracking value would discard
+    finished preprocessing and segmentation on a resume.
+    """
+    from .io.manifest import hash_dict
+
+    index = _param_stage_index()
+    own = _STAGE_PARAM_GROUPS.get(stage, frozenset())
+    relevant: dict[str, str] = {}
+    for key, value in params.items():
+        name = str(key)
+        declared = index.get(name)
+        if declared is None:
+            # Unregistered: dynamic plugin_<id>_<key> rows belong to plugins, anything
+            # else is of unknown provenance and is treated as shared (conservative).
+            declared = "plugins" if name.startswith("plugin_") else "io"
+        if declared in own or declared in _SHARED_PARAM_STAGES:
+            relevant[name] = str(value)
+    return hash_dict(relevant)
+
+
+def _project_checkpoint_stem(file_infos: list[dict]) -> str:
+    """Checkpoint key for a project-scoped stage, qualified by the files it covered.
+
+    These stages have no per-file identity, but a bare per-stage marker would make an
+    incremental rerun — same output dir, more positions appended to the file list —
+    report "SKIPPED (checkpointed)" and silently leave the new positions unprocessed.
+    Hashing the covered stems invalidates the marker whenever the run's scope changes.
+    """
+    import hashlib
+
+    stems = sorted(str(info.get("checkpoint_stem", "")) for info in file_infos)
+    digest = hashlib.sha256("\n".join(stems).encode("utf-8")).hexdigest()[:12]
+    return f"{PROJECT_CHECKPOINT_STEM}_{digest}"
+
+
+def _batch_checkpoint_stem(file_stem: str, scene: str | None) -> str:
+    """Checkpoint key for one file-list row, qualified by scene when there is one.
+
+    ``_scene_file_stem`` deliberately omits the ``_S{n}`` suffix because it names the
+    *scene folder's* prefix. Real file lists carry one row per scene with a shared
+    ``path`` (plus ``scene_index``), so keying checkpoints on the bare stem makes every
+    scene of a multi-scene ND2 collide: row 0 writes the marker and rows 1..N are then
+    skipped for every stage. Qualify with the scene so the key matches the
+    ``{stem}_S{n}`` convention used for the on-disk folders.
+    """
+    if scene is None or not str(scene).strip():
+        return file_stem
+    return f"{file_stem}_S{str(scene).strip()}"
+
+
+def _batch_selected_scene_keys(file_infos: list[dict]) -> list[str] | None:
+    """Scene-folder keys (``{stem}_S{n}``) for the rows this batch run will process.
+
+    The project-scoped stages see every scene present under ``segmented/``, so they
+    need the same file-list scene filter the GUI passes. ``file_infos`` is the
+    authoritative post-filter list: it already reflects the ``selected`` column and
+    ``--shard-index``/``--num-shards``, and its stem/scene values come from the same
+    namers that produced the on-disk folders.
+
+    Derived here rather than via ``get_selected_scene_keys`` because that helper
+    requires a column literally named ``path``, while ``batch()`` also accepts
+    ``scene_path``/``file_path``/``input_path`` — it would silently return ``None`` on
+    most real file lists.
+
+    Returns ``None`` (no filter, process every scene) when any row lacks a resolvable
+    integer scene, matching ``get_selected_scene_keys``' contract. An empty
+    ``file_infos`` yields ``None`` for the same reason; ``batch()`` already errors out
+    before that point when the filters leave no rows.
+    """
+    keys: list[str] = []
+    for info in file_infos:
+        scene = info.get("params", {}).get("scene")
+        if scene is None or not str(scene).strip():
+            return None
+        try:
+            scene_index = int(float(str(scene).strip()))
+        except (TypeError, ValueError):
+            return None
+        keys.append(f"{info['stem']}_S{scene_index}")
+    return sorted(set(keys)) or None
+
+
 def _batch_scene_selection(row) -> str | None:
     """Resolve the per-row ``scene`` selection for ``bfs batch`` from a file-list row.
 
@@ -442,6 +649,15 @@ def _resolve_tracking_masks_dir(
         if resolved is not None:
             return resolved
 
+    # Auto-discover the segmentation variant, the same fallback feature extraction uses.
+    # Without it, `bfs batch --stages track` on a project whose CSV never recorded a
+    # segmentation folder resolves to a bare `masks/` that no stage writes, and fails.
+    seg_dir = project_root / "segmented"
+    if seg_dir.is_dir():
+        for subdir in sorted(seg_dir.iterdir()):
+            if subdir.is_dir() and any(subdir.rglob("*_cp_masks*.tif")):
+                return subdir
+
     return project_root / "masks"
 
 
@@ -524,6 +740,74 @@ def _find_existing_features_output(
     return None
 
 
+def _segmentation_variant_dir(project_root: Path, masks_dir: Path) -> Path:
+    """Return the segmentation VARIANT dir (``{project}/segmented/{seg_folder}``).
+
+    The segment stage hands downstream stages a PER-SCENE dir
+    (``{project}/segmented/{seg_folder}/{STEM_S0}``) because tracking runs per scene.
+    Project-scoped consumers need the variant dir instead: feature extraction's
+    ``_detect_scenes`` intersects SUBDIRECTORY names under masks_dir and raw_dir, so a
+    flat per-scene masks dir against a nested ``preprocessed/{variant}`` raw dir yields
+    zero scenes and features silently measures nothing; tracking handed a scene dir
+    would track that one position only.
+
+    Returns ``masks_dir`` unchanged when it isn't under ``segmented/`` (tracked masks,
+    absolute user paths).
+    """
+    try:
+        variant = masks_dir.resolve().relative_to((project_root / "segmented").resolve()).parts[0]
+    except (ValueError, IndexError, OSError):
+        return masks_dir
+    return project_root / "segmented" / variant
+
+
+def _feature_compartments(
+    project_root: Path,
+    masks_dir: Path,
+    mask_sets: list[tuple[str, str, str]],
+) -> list[dict[str, str]] | None:
+    """Build the ``compartments`` list for a FeatureRequest from configured mask sets.
+
+    Mirrors the GUI's ``run_features_action``: every selected mask set is measured, not
+    just the primary one. ``None`` (no mask sets configured) lets the adapter apply its
+    ``["nuclei"]`` default.
+
+    The FIRST entry must be the project-relative form of ``masks_dir``:
+    ``batch_processor._resolve_comp_masks_dir_for`` infers the project root by walking
+    ``masks_dir`` up ``len(Path(compartments[0]["dir"]).parts)`` levels, so a primary
+    entry that disagrees with the dir actually passed resolves every secondary
+    compartment to a nonexistent path.
+
+    ``masks_dir`` is chosen upstream (usually the segmentation artifact) and need not be
+    ``mask_sets[0]``, so the primary's pattern/label are taken from whichever configured
+    set POINTS AT it, falling back to ``mask_sets[0]`` when none does. Always reusing
+    ``mask_sets[0]``'s would mislabel the primary and drop the set it actually named —
+    e.g. a nuclei-only segment run against ``[cell, nuclei]`` measured nuclei twice, one
+    of them labelled "cell".
+    """
+    if not mask_sets:
+        return None
+    try:
+        primary_rel = masks_dir.resolve().relative_to(project_root.resolve()).as_posix()
+    except (ValueError, OSError):
+        primary_rel = masks_dir.name
+
+    def _same_dir(dir_name: str) -> bool:
+        return str(dir_name).replace("\\", "/").strip("/") == primary_rel
+
+    # No configured set names masks_dir (a stale CSV dir, or an auto-discovered hint):
+    # fall back to the CSV's own primary, whose pattern/label still describe the masks
+    # being measured. Only its dir is replaced — re-adding it as a secondary would
+    # measure a path that is not where the masks actually are.
+    primary_idx = next((i for i, (d, _p, _l) in enumerate(mask_sets) if _same_dir(d)), 0)
+    _d, primary_pattern, primary_label = mask_sets[primary_idx]
+    remainder = [ms for i, ms in enumerate(mask_sets) if i != primary_idx]
+
+    compartments = [{"dir": primary_rel, "pattern": primary_pattern, "label": primary_label or "nuclei"}]
+    compartments += [{"dir": d, "pattern": p, "label": label or "nuclei"} for d, p, label in remainder]
+    return compartments
+
+
 def _resolve_features_raw_dir(
     output_path: Path,
     feat_input_source: str,
@@ -551,10 +835,7 @@ def _resolve_features_raw_dir(
         # masks_dir may be the seg variant dir OR a per-scene subdir under it
         # (segmentation passes the scene dir; the features-only fallback passes the
         # variant dir). Take the variant = first path component under segmented/.
-        try:
-            variant = (masks_dir.resolve().relative_to((output_path / "segmented").resolve())).parts[0]
-        except (ValueError, IndexError):
-            variant = masks_dir.name
+        variant = _segmentation_variant_dir(output_path, masks_dir).name
         variant = re.sub(r"_(3d|2d)_flows$|_flows$|_masks$", "", variant)
         matched = output_path / "preprocessed" / variant
         if matched.is_dir():
@@ -582,7 +863,8 @@ def _extract_plugin_params(
     """Convert CSV string values to correct Python types using widget definitions.
 
     Reads ``plugin_<id>_<key>`` entries from the params dict and converts them
-    to the types implied by each widget's type and step attributes.
+    to the types the GUI hands the plugin, implied by each widget's type and
+    the declared default's type.
     Falls back to widget defaults for missing keys. ``project_root`` is passed to
     ``get_widgets_for_render`` so context-aware defaults (e.g. voxel spacing
     seeded from the CSV, auto-detected tracking JSON) match the GUI exactly.
@@ -599,18 +881,36 @@ def _extract_plugin_params(
 
         if widget.widget_type == "checkbox":
             widget_params[widget.key] = raw.lower() in ("true", "1", "yes")
+        elif widget.widget_type == "multiselect":
+            # GUI hands the plugin a list; the CSV stores it comma-joined.
+            widget_params[widget.key] = [v.strip() for v in raw.split(",") if v.strip()]
+        elif widget.widget_type == "range_slider":
+            # GUI hands the plugin an int (lo, hi) tuple; the CSV stores "lo,hi".
+            bounds: list[int] = []
+            for piece in raw.split(","):
+                try:
+                    bounds.append(int(float(piece)))
+                except ValueError:
+                    continue
+            widget_params[widget.key] = tuple(bounds[:2]) if len(bounds) >= 2 else widget.default
         elif widget.widget_type in ("number_input", "slider"):
-            # Use int if step is int-like, else float
+            # Same int-vs-float rule as the GUI's _coerce_numeric_widget_args
+            # (ui/streamlit_app/pages/plugins.py): a float anywhere among
+            # default/min/max/step makes the widget float. Keying on `step` alone
+            # truncated 1.0-step micron params (47.35 -> 47); keying on `default`
+            # alone diverged from the GUI for an int default with a float step.
+            is_float = any(
+                isinstance(v, float) for v in (widget.default, widget.min_value, widget.max_value, widget.step)
+            )
             try:
                 val = float(raw)
-                if widget.step is not None and widget.step == int(widget.step):
-                    widget_params[widget.key] = int(val)
-                else:
-                    widget_params[widget.key] = val
             except ValueError:
                 widget_params[widget.key] = widget.default
+            else:
+                widget_params[widget.key] = val if is_float else int(val)
         else:
-            # selectbox, text_input, file_path
+            # selectbox, text_input, file_path, gpu_multiselect (GUI stores a
+            # comma-joined device-id string too)
             widget_params[widget.key] = raw
 
     return widget_params
@@ -3282,12 +3582,13 @@ class BFS2CLI:
         self,
         params_csv: str,
         dataset_csv: str,
-        stages: str = "preprocess,segment,features,classify,track",
+        stages: str = DEFAULT_BATCH_STAGES,
         output_dir: str = "project",
         gpu: bool = True,
         verbose: bool = False,
         shard_index: int | None = None,
         num_shards: int | None = None,
+        force: bool = False,
     ) -> int:
         """
         Run batch processing from CSV files.
@@ -3315,6 +3616,9 @@ class BFS2CLI:
                          Auto-detected from BEAKER_REPLICA_RANK env var if not set.
             num_shards: Total number of shards to split dataset into.
                         Auto-detected from BEAKER_REPLICA_COUNT env var if not set.
+            force: Clear completion checkpoints for the selected stages before running,
+                so those stages re-run
+                   from scratch instead of resuming.
 
         Examples:
             bfs batch params.csv dataset.csv --stages preprocess,segment
@@ -3385,6 +3689,26 @@ class BFS2CLI:
             stage_list = [s.strip() for s in stages]
         else:
             stage_list = [s.strip() for s in str(stages).split(",")]
+        stage_list = [s for s in stage_list if s]
+
+        # Reject typos here rather than silently running nothing: an unrecognized
+        # stage matches no `if "<stage>" in stages:` block, so the run would report
+        # success and write a .done checkpoint for a stage that never executed.
+        unknown_stages = [s for s in stage_list if s not in PIPELINE_STAGES]
+        if unknown_stages:
+            print(f"Error: unknown stage(s): {', '.join(unknown_stages)}")
+            print(f"Valid stages: {', '.join(PIPELINE_STAGES)}")
+            return 1
+        # Re-emit in canonical order (and de-duplicate), matching
+        # scripts/process_and_train.py::normalize_stages. The dispatch loop below runs
+        # one stage per _run_batch_pipeline call, so that function's canonical block
+        # ordering never applies: `--stages track,classify` would run tracking before
+        # classification and silently drop phenotype splitting.
+        requested = set(stage_list)
+        stage_list = [s for s in PIPELINE_STAGES if s in requested]
+        if not stage_list:
+            print(f"Error: no stages selected. Valid stages: {', '.join(PIPELINE_STAGES)}")
+            return 1
 
         # --- Dataset sharding for multi-node (Beaker/distributed) ---
         import os
@@ -3393,6 +3717,23 @@ class BFS2CLI:
             shard_index = int(os.environ["BEAKER_REPLICA_RANK"])
             num_shards = int(os.environ.get("BEAKER_REPLICA_COUNT", "1"))
             print(f"  Auto-detected Beaker replica: rank={shard_index}, count={num_shards}")
+
+        if num_shards is not None and num_shards > 1:
+            # Every replica sees the whole project, so a project-scoped stage would have
+            # each of them write the same features table and the same OME-Zarr —
+            # last writer wins, silently.
+            conflicting = [s for s in stage_list if s in PROJECT_SCOPED_STAGES]
+            if conflicting:
+                print(
+                    f"Error: project-scoped stage(s) {', '.join(conflicting)} cannot run with "
+                    f"--num-shards={num_shards}: every replica would write the same "
+                    "features/classification/OME-Zarr output."
+                )
+                print(
+                    "  Run the sharded job with --stages preprocess,segment, then run "
+                    "--stages features,classify,track,plugins,postprocess once on a single node."
+                )
+                return 1
 
         if shard_index is not None and num_shards is not None:
             if shard_index < 0 or shard_index >= num_shards:
@@ -3462,6 +3803,7 @@ class BFS2CLI:
                 {
                     "input_path": file_path,
                     "output_dir": str(Path(output_dir)),
+                    "checkpoint_stem": _batch_checkpoint_stem(file_stem, _scene),
                     "params": file_params,
                     "stem": file_stem,
                     "masks_path": None,
@@ -3471,16 +3813,31 @@ class BFS2CLI:
             )
 
         failed_files = set()
+        project_stage_failures: list[str] = []
         stopped = False
         last_processed_idx = -1
 
-        from .utils.checkpoint import checkpoint_summary, has_checkpoint, write_checkpoint
+        # Scenes this invocation covers, after the `selected` filter and sharding. The
+        # project-scoped stages see the whole project on disk, so without this filter
+        # they would also measure/track positions from earlier runs.
+        selected_scene_keys = _batch_selected_scene_keys(file_infos)
+        if selected_scene_keys is not None:
+            print(f"  Scene filter: {len(selected_scene_keys)} scene(s) from the file list")
+
+        from .utils.checkpoint import checkpoint_summary, clear_checkpoints, has_checkpoint, write_checkpoint
         from .utils.stop_flag import StopProcessing, clear_stop, is_stop_requested
 
         # Clear any stale stop flag from previous runs
         clear_stop()
 
         # Report checkpoint status on startup (helps see resume progress)
+        if force:
+            # Scoped to the stages actually requested: an unscoped clear made
+            # `--stages track --force` delete the preprocess/segment markers too, so the
+            # next resume re-ran finished segmentation the user never asked to redo.
+            cleared = sum(clear_checkpoints(output_dir, stage) for stage in stage_list)
+            print(f"  --force: cleared {cleared} checkpoint(s); the selected stage(s) will re-run")
+
         existing_checkpoints = checkpoint_summary(output_dir)
         if existing_checkpoints:
             print("  Resuming from checkpoints:")
@@ -3492,8 +3849,27 @@ class BFS2CLI:
                 print("\n  [STOP] Skipping remaining stages (stop requested)")
                 break
 
+            if stage in PROJECT_SCOPED_STAGES:
+                stopped = self._run_project_scoped_stage(
+                    stage,
+                    output_dir=output_dir,
+                    file_infos=file_infos,
+                    params=params,
+                    gpu=gpu,
+                    verbose=verbose,
+                    selected_scene_keys=selected_scene_keys,
+                    failures=project_stage_failures,
+                )
+                continue
+
             # Count how many files can be skipped via checkpoints
-            skip_count = sum(1 for info in file_infos if has_checkpoint(output_dir, stage, info["stem"]))
+            skip_count = sum(
+                1
+                for info in file_infos
+                if has_checkpoint(
+                    output_dir, stage, info["checkpoint_stem"], config_hash=_params_config_hash(info["params"], stage)
+                )
+            )
             remaining = total_files - skip_count
 
             print(f"\n{'=' * 60}")
@@ -3510,16 +3886,18 @@ class BFS2CLI:
                     break
 
                 if file_idx in failed_files:
-                    print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (prior failure): {info['stem']}")
+                    print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (prior failure): {info['checkpoint_stem']}")
                     continue
 
                 # Skip files that already have a valid checkpoint
-                if has_checkpoint(output_dir, stage, info["stem"]):
+                if has_checkpoint(
+                    output_dir, stage, info["checkpoint_stem"], config_hash=_params_config_hash(info["params"], stage)
+                ):
                     if verbose:
-                        print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (checkpointed): {info['stem']}")
+                        print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (checkpointed): {info['checkpoint_stem']}")
                     continue
 
-                print(f"\n  [{file_idx + 1}/{total_files}] {stage}: {info['stem']}")
+                print(f"\n  [{file_idx + 1}/{total_files}] {stage}: {info['checkpoint_stem']}")
                 _file_start = time.time()
                 try:
                     result = self._run_batch_pipeline(
@@ -3545,7 +3923,8 @@ class BFS2CLI:
                         write_checkpoint(
                             output_dir,
                             stage,
-                            info["stem"],
+                            info["checkpoint_stem"],
+                            config_hash=_params_config_hash(info["params"], stage),
                             duration_seconds=time.time() - _file_start,
                         )
                     elif not result:
@@ -3555,7 +3934,8 @@ class BFS2CLI:
                         write_checkpoint(
                             output_dir,
                             stage,
-                            info["stem"],
+                            info["checkpoint_stem"],
+                            config_hash=_params_config_hash(info["params"], stage),
                             duration_seconds=time.time() - _file_start,
                         )
                 except StopProcessing:
@@ -3571,13 +3951,30 @@ class BFS2CLI:
             stopped_count = sum(1 for idx in range(total_files) if idx not in failed_files and idx > last_processed_idx)
         else:
             stopped_count = 0
+        # A stop during a project-scoped stage never advances last_processed_idx. In a
+        # project-only run it is still -1, so every file counts as stopped and the exit
+        # code is already 1; but in a mixed run where the per-file stages all completed
+        # the sum is 0, and without this flag a stopped, incomplete run would exit 0 and
+        # look like a clean success to the calling .bat/CI.
+        stopped_during_project_stage = stopped and stopped_count == 0
         success_count = total_files - len(failed_files) - stopped_count
         fail_count = len(failed_files)
 
         print(f"\n{'=' * 60}")
-        summary = f"Batch Complete: {success_count}/{total_files} succeeded, {fail_count} failed"
-        if stopped_count > 0:
+        # Per-file counts only mean something when a per-file stage ran; a run of only
+        # project-scoped stages would otherwise report "N/N succeeded" for files that
+        # were never individually processed.
+        ran_per_file_stage = any(stage not in PROJECT_SCOPED_STAGES for stage in stage_list)
+        if ran_per_file_stage:
+            summary = f"Batch Complete: {success_count}/{total_files} succeeded, {fail_count} failed"
+        else:
+            summary = f"Batch Complete: {total_files} file(s) over {len(stage_list)} stage(s)"
+        if stopped_count > 0 and ran_per_file_stage:
             summary += f", {stopped_count} stopped"
+        elif stopped:
+            summary += " — STOPPED before completion"
+        if project_stage_failures:
+            summary += f", stage(s) failed: {', '.join(project_stage_failures)}"
         print(summary)
         print(f"{'=' * 60}")
 
@@ -3593,7 +3990,110 @@ class BFS2CLI:
         if frozen_fl is not None:
             print(f"  Froze crop box into source file list: {frozen_fl}")
 
-        return 0 if fail_count == 0 and stopped_count == 0 else 1
+        return (
+            0
+            if fail_count == 0
+            and stopped_count == 0
+            and not stopped_during_project_stage
+            and not project_stage_failures
+            else 1
+        )
+
+    def _run_project_scoped_stage(
+        self,
+        stage: str,
+        *,
+        output_dir: str,
+        file_infos: list[dict],
+        params: dict,
+        gpu: bool,
+        verbose: bool,
+        selected_scene_keys: list[str] | None,
+        failures: list[str],
+    ) -> bool:
+        """Run one whole-project stage exactly once. Returns True if the run was stopped.
+
+        Uses the GLOBAL params, not ``file_infos[0]["params"]``: the per-row overrides
+        (``tp_*``, ``crop_*``, ``channels``, ``scene``, ``const_ch*``) are
+        position-specific, and applying position 0's crop box or timepoint window to a
+        whole-project pass is silently wrong. Every key these stages read is global.
+
+        A failure is recorded against the run, not against individual files — adding to
+        ``failed_files`` would poison-pill those files out of the remaining per-file
+        stages, cancelling e.g. tracking because classification failed.
+        """
+        import time
+
+        from .utils.checkpoint import has_checkpoint, write_checkpoint
+        from .utils.stop_flag import StopProcessing, is_stop_requested
+
+        print(f"\n{'=' * 60}")
+        print(f"Stage: {stage} (project-scoped, 1 pass over {len(file_infos)} file(s))")
+        print(f"{'=' * 60}")
+
+        # Key the marker on the set of files this run covers. A bare per-stage marker
+        # would make an incremental rerun (same output dir, positions appended to the
+        # file list) skip the stage entirely and silently leave the new positions out.
+        checkpoint_stem = _project_checkpoint_stem(file_infos)
+        if has_checkpoint(output_dir, stage, checkpoint_stem, config_hash=_params_config_hash(params, stage)):
+            print("  SKIPPED (checkpointed)")
+            return False
+
+        # Segmentation hands back per-scene dirs; the consumers narrow to the variant.
+        masks_hint = next((info.get("masks_path") for info in file_infos if info.get("masks_path")), None)
+        features_hint = next((info.get("features_path") for info in file_infos if info.get("features_path")), None)
+        predictions_hint = next(
+            (info.get("predictions_path") for info in file_infos if info.get("predictions_path")), None
+        )
+
+        started = time.time()
+        try:
+            result = self._run_batch_pipeline(
+                # These stages never read input_path, so pass empty rather than row 0's
+                # file: a future edit that starts reading it fails loudly instead of
+                # silently processing one position's worth of a whole-project pass.
+                input_path="",
+                output_dir=str(Path(output_dir)),
+                stages=[stage],
+                params=params,
+                gpu=gpu,
+                verbose=verbose,
+                masks_path_hint=masks_hint,
+                features_path_hint=features_hint,
+                predictions_path_hint=predictions_hint,
+                selected_scene_keys=selected_scene_keys,
+            )
+        except StopProcessing:
+            print("    [STOP] Processing stopped by user")
+            return True
+        except Exception as exc:  # noqa: BLE001 — one bad stage must not abort the rest
+            print(f"    Error: {exc}")
+            failures.append(stage)
+            return False
+
+        if isinstance(result, dict):
+            # Fan artifacts out to every file so the per-file stages that follow (track
+            # reads predictions_path for phenotype splitting) find them.
+            for info in file_infos:
+                for key in ("masks_path", "features_path", "predictions_path"):
+                    if result.get(key):
+                        info[key] = result[key]
+            if result.get("skipped"):
+                # Nothing was done, so nothing is complete — checkpointing here would
+                # skip the stage forever once it is configured.
+                return is_stop_requested()
+        elif not result:
+            failures.append(stage)
+            return False
+
+        write_checkpoint(
+            output_dir,
+            stage,
+            checkpoint_stem,
+            config_hash=_params_config_hash(params, stage),
+            duration_seconds=time.time() - started,
+        )
+        return is_stop_requested()
 
     def _run_batch_pipeline(
         self,
@@ -3606,8 +4106,15 @@ class BFS2CLI:
         masks_path_hint: Path | None = None,
         features_path_hint: Path | None = None,
         predictions_path_hint: Path | None = None,
+        selected_scene_keys: list[str] | None = None,
     ) -> bool | dict:
-        """Run pipeline for a single file in batch mode.
+        """Run pipeline for one batch unit — a single file, or the whole project for
+        the project-scoped stages (see ``PROJECT_SCOPED_STAGES``).
+
+        ``selected_scene_keys`` restricts the project-scoped stages to the scenes this
+        run actually covers (``--limit-stacks``, the file list's ``selected`` column,
+        ``--shard-index``); ``None`` means no filter, matching the GUI when the file
+        list carries no scene columns.
 
         Returns True/False for success/failure, or a dict with
         'success', 'masks_path', 'features_path', 'predictions_path' keys when paths are produced.
@@ -3693,6 +4200,9 @@ class BFS2CLI:
         features_path_from_run: Path | None = features_path_hint
         masks_path_from_run: Path | None = masks_path_hint
         predictions_path_from_run: Path | None = predictions_path_hint
+        # Set when a stage had nothing to do; suppresses the completion checkpoint so
+        # the stage runs for real once it is configured.
+        stage_skipped = False
 
         # Run preprocessing if in stages
         if "preprocess" in stages:
@@ -3844,11 +4354,21 @@ class BFS2CLI:
             nuclei_cellprob_threshold = require_param_float("seg_nuclei_cellprob_threshold")
             nuclei_min_size = require_param_int("seg_nuclei_min_size")
             nuclei_stitch_threshold = require_param_float("seg_nuclei_stitch_threshold")
-            anisotropy = (
-                require_param_float("seg_anisotropy_override_value")
-                if require_param_bool("seg_anisotropy_override")
-                else require_param_float("anisotropy_ratio")
-            )
+            # Without an explicit override, derive the ratio through the shared
+            # resolver instead of require_param: a blank anisotropy_ratio cell is
+            # recoverable from voxel_z_um / voxel_xy_um. This is the same precedence
+            # bfs2.segmentation.orchestrator and params_adapter already apply, so the
+            # CLI and the in-process path can't disagree on Z anisotropy, and the
+            # resolver raises an actionable error only when no sampling exists at all.
+            # optional_param_bool, not require_param_bool: the row is registered and migration
+            # backfills it, but an EXISTING project CSV can still carry a blank cell, and a
+            # blank override is "not overriding" — not a reason to abort the stage.
+            if optional_param_bool("seg_anisotropy_override", default=False):
+                anisotropy = require_param_float("seg_anisotropy_override_value")
+            else:
+                from bfs2.config.voxel_sampling import resolve_anisotropy_ratio
+
+                anisotropy = resolve_anisotropy_ratio(params)
             # Parity with the GUI (segment.py): default both methods to "3d_flows"
             # when the CSV omits them (silent, no require_param abort), while still
             # honoring the legacy "seg_method" key for nuclei. The GUI defaults
@@ -3953,6 +4473,7 @@ class BFS2CLI:
 
                 # Pre-load models + GPU scheduler (same as GUI segment.py lines 2055-2084)
                 from bfs2.segmentation.orchestrator import (
+                    ModelDependencyError,
                     extract_timepoint_from_filename,
                     preload_segmentation_models,
                 )
@@ -3961,6 +4482,7 @@ class BFS2CLI:
                     autotune_gpu_slots_per_device,
                     resolve_gpu_devices,
                 )
+                from bfs2.utils.stop_flag import is_stop_requested
 
                 seg_gpu_devices = parse_gpu_devices_param("seg_gpu_devices") or [0]
                 seg_gpu_devices = resolve_gpu_devices(seg_gpu_devices, fallback=0, use_gpu=gpu)
@@ -3969,32 +4491,53 @@ class BFS2CLI:
                 # Use batch_workers from CSV (same as GUI segment.py) for autotune cap
                 seg_batch_workers = optional_param_int("seg_batch_workers", default=1) or 1
                 n_gpus = len(seg_gpu_devices) if gpu else 1
-                batch_workers = max(seg_batch_workers, 3 * n_gpus)
-                if gpu and seg_auto_tune and seg_gpu_devices:
-                    tuned = [autotune_gpu_slots_per_device(seg_slots, batch_workers, dev) for dev in seg_gpu_devices]
-                    if tuned:
-                        seg_slots = max(1, min(tuned))
+                batch_workers = _segmentation_batch_workers(seg_batch_workers, n_gpus, gpu)
 
-                shared_scheduler = GPUDeviceScheduler(
-                    devices=seg_gpu_devices,
-                    slots_per_device=seg_slots,
-                    use_gpu=gpu,
-                    label="cli_segmentation",
-                )
-                print(f"  GPU scheduler: {len(seg_gpu_devices)} GPU(s), {seg_slots} slots/device")
+                _runtime_key = _segmentation_runtime_key(params, seg_gpu_devices, seg_slots, gpu)
+                _cached_runtime = _SEG_RUNTIME_CACHE.get(_runtime_key)
+                if _cached_runtime is not None:
+                    shared_scheduler, model_cache = _cached_runtime
+                    seg_slots = shared_scheduler.slots_per_device if shared_scheduler.enabled else seg_slots
+                else:
+                    if gpu and seg_auto_tune and seg_gpu_devices:
+                        tuned = [
+                            autotune_gpu_slots_per_device(seg_slots, batch_workers, dev) for dev in seg_gpu_devices
+                        ]
+                        if tuned:
+                            seg_slots = max(1, min(tuned))
 
-                model_cache = None
-                try:
-                    nuclei_pool, cyto_pool = preload_segmentation_models(
-                        params=params,
+                    shared_scheduler = GPUDeviceScheduler(
                         devices=seg_gpu_devices,
-                        use_gpu=gpu,
                         slots_per_device=seg_slots,
+                        use_gpu=gpu,
+                        label="cli_segmentation",
+                        stop_check=is_stop_requested,
                     )
-                    model_cache = (nuclei_pool, cyto_pool)
-                    print(f"  Model cache: nuclei={list(nuclei_pool.keys())}, cyto={list(cyto_pool.keys())}")
-                except Exception as pool_err:
-                    print(f"  Warning: model pre-load failed, will load per-call: {pool_err}")
+                    print(f"  GPU scheduler: {len(seg_gpu_devices)} GPU(s), {seg_slots} slots/device")
+
+                    model_cache = None
+                    try:
+                        nuclei_pool, cyto_pool = preload_segmentation_models(
+                            params=params,
+                            devices=seg_gpu_devices,
+                            use_gpu=gpu,
+                            slots_per_device=seg_slots,
+                        )
+                        model_cache = (nuclei_pool, cyto_pool)
+                        print(f"  Model cache: nuclei={list(nuclei_pool.keys())}, cyto={list(cyto_pool.keys())}")
+                    except ModelDependencyError:
+                        # Fatal, as in the GUI: falling back to per-call loading silently
+                        # substitutes a model and runs ~10x slower, which reads as "headless
+                        # is just slow" rather than a misconfiguration.
+                        raise
+                    except Exception as pool_err:
+                        print(f"  Warning: model pre-load failed, will load per-call: {pool_err}")
+                    # Cached against the whole key, so the next scene in this process reuses
+                    # the loaded models instead of paying the load again. Only on success:
+                    # caching a None pool would pin every later scene in the process to
+                    # per-call loading, even when the failure was transient.
+                    if model_cache is not None:
+                        _SEG_RUNTIME_CACHE[_runtime_key] = (shared_scheduler, model_cache)
 
                 # Build work items (same as GUI segment.py Phase 1, lines 2319-2334)
                 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -4281,11 +4824,15 @@ class BFS2CLI:
                 _seg_log_path = write_processing_log(_seg_log_request, "segmentation", output_path)
                 _seg_start_time = time.perf_counter()
 
-                # Phase 2: ThreadPoolExecutor (same as GUI segment.py lines 2337-2404)
-                # 3x GPU count workers: while one runs Cellpose, others do CPU pre/post
-                seg_gpu_devices = parse_gpu_devices_param("seg_gpu_devices") or [0]
+                # Phase 2: ThreadPoolExecutor, capped to the total GPU slots exactly as
+                # the GUI does. Each worker needs a model from the pool, so surplus
+                # workers just block in _borrow_model_from_pool — which POLLS every 30s,
+                # so a thread that misses the queue idles well past the model becoming
+                # free. The old `3 * n_gpus` also ignored seg_batch_workers entirely.
                 n_gpus = len(seg_gpu_devices) if gpu else 1
-                n_workers = max(1, 3 * n_gpus) if len(work_items) > 1 else 1
+                n_workers = (
+                    _segmentation_worker_count(batch_workers, seg_slots, n_gpus, gpu) if len(work_items) > 1 else 1
+                )
 
                 print(f"  Processing {len(work_items)} timepoints with {n_workers} workers on {n_gpus} GPU(s)")
 
@@ -4361,35 +4908,40 @@ class BFS2CLI:
         # Run features if in stages (before classify and track, matching GUI order)
         if "features" in stages:
             print("  Running feature extraction...")
-            if masks_path_from_run:
-                masks_dir = Path(masks_path_from_run)
-            else:
-                # Use indexed mask params from GUI (feat_mask_dir_0, feat_mask_dir_1, ...)
-                # This ensures headless mode uses the same masks as the GUI
-                mask_dirs: list[str] = []
-                try:
-                    masks_count = optional_param_int("feat_masks_count", default=0) or 0
-                except (ValueError, TypeError):
-                    # Malformed value in a headless CSV must not abort the run; fall
-                    # back to 0 (then the feat_mask_sets blob / auto-discovery below).
-                    masks_count = 0
-                if masks_count > 0:
-                    mask_dirs = [optional_param(f"feat_mask_dir_{idx}", default="") or "" for idx in range(masks_count)]
-                if not any(d for d in mask_dirs):
-                    # Indexed feat_mask_dir_{i} rows are unregistered and get pruned on a
-                    # fresh-defaults reload; the registered feat_mask_sets JSON blob survives.
-                    blob = optional_param("feat_mask_sets", default="", allow_empty=True) or ""
-                    if blob.strip():
-                        import json
+            # Mask sets configured in the GUI, as (dir, pattern, label). Parsed
+            # unconditionally so every compartment reaches feature extraction, not just
+            # the primary dir — otherwise headless measures nuclei only while the GUI
+            # measures every selected mask set.
+            mask_sets: list[tuple[str, str, str]] = []
+            try:
+                masks_count = optional_param_int("feat_masks_count", default=0) or 0
+            except (ValueError, TypeError):
+                # Malformed value in a headless CSV must not abort the run; fall
+                # back to 0 (then the feat_mask_sets blob / auto-discovery below).
+                masks_count = 0
+            for idx in range(masks_count):
+                indexed_dir = optional_param(f"feat_mask_dir_{idx}", default="") or ""
+                if not indexed_dir:
+                    continue
+                mask_sets.append(
+                    (
+                        indexed_dir,
+                        optional_param(f"feat_mask_pattern_{idx}", default="*.tif") or "*.tif",
+                        optional_param(f"feat_mask_label_{idx}", default="nuclei") or "nuclei",
+                    )
+                )
+            if not mask_sets:
+                # Indexed feat_mask_dir_{i} rows are unregistered and get pruned on a
+                # fresh-defaults reload; the registered feat_mask_sets JSON blob survives.
+                mask_sets = deserialize_mask_sets(optional_param("feat_mask_sets", default="", allow_empty=True) or "")
 
-                        try:
-                            entries = json.loads(blob)
-                        except (ValueError, TypeError):
-                            entries = []
-                        if isinstance(entries, list):
-                            mask_dirs = [str(e.get("dir", "")) for e in entries if isinstance(e, dict) and e.get("dir")]
+            if masks_path_from_run:
+                # Segmentation hands back a PER-SCENE dir; features measures a whole
+                # variant (see _segmentation_variant_dir).
+                masks_dir = _segmentation_variant_dir(output_path, Path(masks_path_from_run))
+            else:
                 masks_dir = None
-                for dir_name in mask_dirs:
+                for dir_name, _pattern, _label in mask_sets:
                     if dir_name and (output_path / dir_name).is_dir():
                         masks_dir = output_path / dir_name
                         break  # Use first valid mask dir as primary
@@ -4406,7 +4958,11 @@ class BFS2CLI:
                                 break
                     else:
                         masks_dir = output_path / "masks"
-            feat_input_source = require_param("feat_input_source")
+            # Optional, not required: the GUI derives the source from
+            # scan_preprocessing_directories when the CSV is blank (features.py
+            # render path), and _resolve_features_raw_dir already prefers the
+            # variant matching masks_dir — so a blank cell must not abort the run.
+            feat_input_source = optional_param("feat_input_source", default="", allow_empty=True) or ""
             raw_dir = _resolve_features_raw_dir(
                 output_path,
                 feat_input_source,
@@ -4429,7 +4985,23 @@ class BFS2CLI:
                 )
                 channels = [c.strip() for c in channels_str.split(",") if c.strip()]
 
-                request = params_to_feature_request(params, masks_dir, raw_dir, output_path, channels, use_gpu_flag=gpu)
+                # Compartments, matching the GUI's run_features_action. The FIRST entry
+                # must be the project-relative form of the masks_dir actually passed:
+                # batch_processor._resolve_comp_masks_dir_for infers the project root by
+                # walking masks_dir up len(compartments[0]["dir"].parts) levels, so a
+                # stale CSV entry there would resolve every other compartment to garbage.
+                compartments = _feature_compartments(output_path, masks_dir, mask_sets)
+
+                request = params_to_feature_request(
+                    params,
+                    masks_dir,
+                    raw_dir,
+                    output_path,
+                    channels,
+                    use_gpu_flag=gpu,
+                    compartments=compartments,
+                    selected_scene_keys=selected_scene_keys,
+                )
 
                 result = run_features(request, progress_callback=_progress_callback if verbose else None)
                 if not result.success:
@@ -4446,24 +5018,38 @@ class BFS2CLI:
             if not features_file and features_path_from_run:
                 features_file = str(features_path_from_run)
             if not features_file:
-                # Auto-detect features file from output using configured format
-                feat_dir = output_path / "FEATURES"
-                if feat_dir.exists():
-                    fmt = require_param("feature_output_format")
-                    ext_map = {"parquet": "*.parquet", "csv": "*.csv", "hdf5": "*.h5"}
-                    pattern = ext_map.get(fmt, "*.parquet")
-                    candidates = sorted(feat_dir.glob(pattern))
-                    if not candidates:
-                        # Fallback: try all supported formats
-                        for fallback_pattern in ("*.parquet", "*.csv", "*.h5"):
-                            candidates = sorted(feat_dir.glob(fallback_pattern))
-                            if candidates:
-                                break
-                    if candidates:
-                        features_file = str(candidates[-1])
+                # Auto-detect features file from output using configured format.
+                # run_features writes to features/ (api.py); FEATURES/ is the legacy
+                # spelling. Probe both, like the GUI (classification.py), so this
+                # works on case-sensitive filesystems too.
+                # optional_param, not require_param: the features stage reads this same
+                # key with a "parquet" default, so a blank cell that features tolerates
+                # must not abort classify. The fallback below probes every supported
+                # extension anyway, so this only picks the preferred pattern.
+                fmt = optional_param("feature_output_format", default="parquet") or "parquet"
+                ext_map = {"parquet": "*.parquet", "csv": "*.csv", "hdf5": "*.h5"}
+                pattern = ext_map.get(fmt, "*.parquet")
+
+                # Pick by mtime across BOTH dirs and, in the fallback, across all formats.
+                # The table name is prefixed with feat_input_source, so name order picks by
+                # variant rather than by recency; and stopping at the first dir or the
+                # first extension that has any match would let an older table beat a newer
+                # one just for being in features/ rather than FEATURES/, or .parquet
+                # rather than .csv.
+                feat_dirs = [d for d in (output_path / "features", output_path / "FEATURES") if d.exists()]
+                candidates = [path for feat_dir in feat_dirs for path in feat_dir.glob(pattern)]
+                if not candidates:
+                    candidates = [
+                        path
+                        for feat_dir in feat_dirs
+                        for fallback_pattern in ("*.parquet", "*.csv", "*.h5")
+                        for path in feat_dir.glob(fallback_pattern)
+                    ]
+                if candidates:
+                    features_file = str(max(candidates, key=lambda p: p.stat().st_mtime))
 
             if not features_file:
-                print("  Classification failed: no features file found in FEATURES/")
+                print("  Classification failed: no features file found in features/ or FEATURES/")
                 return False
             else:
                 cls_request = ClassificationRequest(
@@ -4494,7 +5080,14 @@ class BFS2CLI:
         # Run tracking if in stages (after features and classify, matching GUI order)
         if "track" in stages:
             print("  Running tracking...")
-            masks_dir = _resolve_tracking_masks_dir(output_path, params, masks_path_from_run)
+            # Narrow a per-scene segmentation artifact to its variant dir:
+            # _resolve_tracking_masks_dir returns the hint verbatim, and tracking runs
+            # once for the project (scene filtering is selected_scene_keys' job), so a
+            # scene dir here would silently track a single position.
+            _track_masks_hint = (
+                _segmentation_variant_dir(output_path, Path(masks_path_from_run)) if masks_path_from_run else None
+            )
+            masks_dir = _resolve_tracking_masks_dir(output_path, params, _track_masks_hint)
             track_output_dir = _resolve_tracking_output_dir(output_path, masks_dir)
             track_skip_existing = optional_param_bool("track_skip_existing", default=False)
             _skip_track = False
@@ -4508,43 +5101,55 @@ class BFS2CLI:
                 voxel_z_um = optional_param_float("voxel_z_um")
                 use_physical_units = optional_param_bool("track_physical_units", default=False)
 
+                # track_defaults is only used to read scalar field defaults; pass
+                # the real track_output_dir so BaseRequest's absolute-path validation
+                # doesn't reject the placeholder.
+                track_defaults = TrackingRequest(output_dir=track_output_dir)
+
                 if use_physical_units:
                     if voxel_xy_um in (None, 0):
                         raise ValueError(
                             "track_physical_units is enabled, but voxel_xy_um is missing from processing_parameters.csv."
                         )
-                    search_radius = require_param_float("track_search_radius_um") / voxel_xy_um
-                    max_gap_distance = require_param_float("track_max_gap_dist_um") / voxel_xy_um
+                    # Blank-cell fallbacks are the GUI's (pages/track.py), not the
+                    # TrackingRequest defaults: those are pixel-domain, so reusing
+                    # max_gap_distance=100.0 here would divide a pixel count by
+                    # voxel_xy_um and silently double the gate.
+                    search_radius = optional_param_float("track_search_radius_um", default=25.0) / voxel_xy_um
+                    max_gap_distance = optional_param_float("track_max_gap_dist_um", default=50.0) / voxel_xy_um
                 else:
                     search_radius_raw = require_param("track_search_radius")
                     if search_radius_raw.lower() == "auto":
                         search_radius = "auto"
                     else:
                         search_radius = require_param_float("track_search_radius")
-                    max_gap_distance = require_param_float("track_max_gap_dist")
-
-                # track_defaults is only used to read scalar field defaults; pass
-                # the real track_output_dir so BaseRequest's absolute-path validation
-                # doesn't reject the placeholder.
-                track_defaults = TrackingRequest(output_dir=track_output_dir)
+                    max_gap_distance = optional_param_float(
+                        "track_max_gap_dist", default=track_defaults.max_gap_distance
+                    )
                 # z_scale is derived from voxel_z_um/voxel_xy_um when
                 # anisotropy_ratio is blank, and raises if sampling is undefined
                 # — never a silent isotropic (z_scale=1) fallback on 3D data.
                 from bfs2.config.voxel_sampling import resolve_track_z_scale
 
                 track_z_scale = resolve_track_z_scale(params)
+                # Same precedence as the GUI's _get_tracking_mask_channel_index
+                # (ui/streamlit_app/pages/track.py): an explicit
+                # track_mask_channel_index wins, then lf_nuclei_channel_index when the
+                # masks come from a label-free source — segment writes those masks at
+                # the virtual nuclei channel, not at nuclei_channel_index.
+                track_mask_channel_index = optional_param_int("track_mask_channel_index")
+                if track_mask_channel_index is None and "labelfree" in masks_dir.name.lower():
+                    track_mask_channel_index = optional_param_int("lf_nuclei_channel_index")
+                if track_mask_channel_index is None:
+                    track_mask_channel_index = optional_param_int("nuclei_channel_index")
                 request = TrackingRequest(
                     masks_dir=masks_dir,
                     output_dir=track_output_dir,
-                    nuclei_channel_index=optional_param_int(
-                        "track_mask_channel_index", default=optional_param_int("nuclei_channel_index")
-                    ),
+                    nuclei_channel_index=track_mask_channel_index,
                     search_radius=search_radius,
                     max_displacement=max_gap_distance,
-                    gap_frames=optional_param_int("track_gap_frames", default=track_defaults.gap_frames)
-                    or track_defaults.gap_frames,
-                    min_track_length=optional_param_int("track_min_length", default=track_defaults.min_track_length)
-                    or track_defaults.min_track_length,
+                    gap_frames=optional_param_int("track_gap_frames", default=track_defaults.gap_frames),
+                    min_track_length=optional_param_int("track_min_length", default=track_defaults.min_track_length),
                     max_gap_distance=max_gap_distance,
                     physical_units=use_physical_units,
                     search_radius_um=(
@@ -4559,22 +5164,17 @@ class BFS2CLI:
                     auto_anisotropy=True,
                     max_jump_factor=optional_param_float(
                         "track_max_jump_factor", default=track_defaults.max_jump_factor
-                    )
-                    or track_defaults.max_jump_factor,
-                    max_z_step=optional_param_int("track_max_z_step", default=5),
+                    ),
+                    max_z_step=optional_param_float("track_max_z_step", default=track_defaults.max_z_step),
                     z_scale=track_z_scale,
                     dist_weight_in_cost=optional_param_float(
                         "track_dist_weight_in_cost", default=track_defaults.dist_weight_in_cost
-                    )
-                    or track_defaults.dist_weight_in_cost,
+                    ),
                     min_overlap_fraction=optional_param_float(
                         "track_min_overlap_fraction", default=track_defaults.min_overlap_fraction
-                    )
-                    or track_defaults.min_overlap_fraction,
-                    size_weight=optional_param_float("track_size_weight", default=track_defaults.size_weight)
-                    or track_defaults.size_weight,
-                    motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight)
-                    or track_defaults.motion_weight,
+                    ),
+                    size_weight=optional_param_float("track_size_weight", default=track_defaults.size_weight),
+                    motion_weight=optional_param_float("track_motion_weight", default=track_defaults.motion_weight),
                     allow_division=optional_param_bool("track_allow_division", default=track_defaults.allow_division),
                     # Mitosis / continuation-merge / min-volume families — single
                     # source of truth shared with the GUI, pipeline and REST API so
@@ -4594,8 +5194,9 @@ class BFS2CLI:
                     or track_defaults.must_start_before,
                     must_end_after=optional_param_int("track_end_after", default=track_defaults.must_end_after)
                     or track_defaults.must_end_after,
-                    max_gap_fraction=optional_param_float("track_max_gap_frac", default=track_defaults.max_gap_fraction)
-                    or track_defaults.max_gap_fraction,
+                    max_gap_fraction=optional_param_float(
+                        "track_max_gap_frac", default=track_defaults.max_gap_fraction
+                    ),
                     remove_edge=optional_param_bool("track_remove_edge", default=track_defaults.remove_edge),
                     remove_incomplete=optional_param_bool(
                         "track_remove_incomplete", default=track_defaults.remove_incomplete
@@ -4603,18 +5204,20 @@ class BFS2CLI:
                     remove_division_artifacts=optional_param_bool(
                         "track_remove_div_artifacts", default=track_defaults.remove_division_artifacts
                     ),
-                    global_window=optional_param_int("track_global_window", default=track_defaults.global_window)
-                    or track_defaults.global_window,
+                    global_window=optional_param_int("track_global_window", default=track_defaults.global_window),
                     split_on_outlier_step=optional_param_bool(
                         "track_split_on_outlier_step", default=track_defaults.split_on_outlier_step
                     ),
                     outlier_k_sigma=optional_param_float(
                         "track_outlier_k_sigma", default=track_defaults.outlier_k_sigma
-                    )
-                    or track_defaults.outlier_k_sigma,
+                    ),
                     use_gpu=gpu and optional_param_bool("track_use_gpu", default=track_defaults.use_gpu),
-                    gpu_device=optional_param_int("track_gpu_device", default=track_defaults.gpu_device)
-                    or track_defaults.gpu_device,
+                    # track_gpu_device ships as "auto", which optional_param_int cannot
+                    # parse — resolve it the way the segment block does and take the
+                    # primary device, so a stock CSV doesn't abort the tracking stage.
+                    gpu_device=(
+                        parse_gpu_devices_param("track_gpu_device", "track_gpu_devices") or [track_defaults.gpu_device]
+                    )[0],
                     gpu_devices=parse_gpu_devices_param("track_gpu_devices"),
                     gpu_slots_per_device=optional_param_int(
                         "track_gpu_slots_per_device", default=track_defaults.gpu_slots_per_device or 1
@@ -4647,6 +5250,8 @@ class BFS2CLI:
                     )
                     or "",
                     phenotype_split_confidence=optional_param_float("phenotype_split_confidence", default=0.5) or 0.5,
+                    # Restrict to this run's scenes, matching the GUI track page.
+                    selected_scene_keys=selected_scene_keys,
                 )
 
                 result = run_tracking(request, progress_callback=_progress_callback if verbose else None)
@@ -4675,7 +5280,16 @@ class BFS2CLI:
             raw_selected = optional_param("plugin_selected", default=None)
             selected_names = [n.strip() for n in str(raw_selected).split(",") if n.strip()] if raw_selected else []
             if not selected_names:
-                print("  Skipping plugins: no plugin_selected in CSV")
+                # Not a failure: `plugins` is in DEFAULT_WORKFLOW_STAGES, and a plate
+                # with no plugins configured is a normal run, not a broken one. But
+                # flag the result as skipped so the batch runner writes NO checkpoint
+                # — otherwise the stage stays skipped forever once the CSV is fixed.
+                print(
+                    "  Skipping plugins: no plugins selected. Set `plugin_selected` in "
+                    "processing_parameters.csv to a comma-separated list of plugin names "
+                    "to enable this stage."
+                )
+                stage_skipped = True
             else:
                 from bfs2.api import run_plugins
                 from bfs2.plugins import builtin_plugins_dir, discover_all_plugins
@@ -4724,6 +5338,9 @@ class BFS2CLI:
         # Run postprocessing if in stages
         if "postprocess" in stages:
             print("  Running postprocessing (OME-Zarr conversion)...")
+            # Segmentation is done by now; hand its VRAM back before the converter's
+            # GPU compression, which frees pools that a live model reference pins.
+            _release_segmentation_runtime()
             from .utils.processing_log import complete_processing_log as _complete_post_log
 
             # Parse CSV postprocessing selections
@@ -4754,6 +5371,11 @@ class BFS2CLI:
                 _xy_chunk = _FULL_EXTENT_SENTINEL
             if optional_param_bool("post_full_z_chunk", default=False):
                 _z_chunk = _FULL_EXTENT_SENTINEL
+            # A blank manifest name falls back to the project dir name, same as the
+            # GUI (postprocessing.py) — there is no static default to register.
+            _manifest_name = (
+                optional_param("post_manifest_name", default="", allow_empty=True) or ""
+            ).strip() or output_path.name
 
             # Build a lightweight log of postprocess parameters
             _post_params = {
@@ -4779,7 +5401,7 @@ class BFS2CLI:
                 "layer_name_components": _layer_components_raw,
                 "network_base": require_param("post_network_base", allow_empty=True),
                 "manifest_format": require_param("post_manifest_format"),
-                "manifest_name": require_param("post_manifest_name"),
+                "manifest_name": _manifest_name,
             }
             _post_log_path = self._write_simple_processing_log(output_path, "postprocessing", _post_params, params)
             _post_start = time.perf_counter()
@@ -4801,7 +5423,7 @@ class BFS2CLI:
                 manifest_always=True,
                 manifest_output=require_param("post_manifest_output", allow_empty=True),
                 manifest_format=require_param("post_manifest_format"),
-                manifest_name=require_param("post_manifest_name"),
+                manifest_name=_manifest_name,
                 include_image_folders=require_param_bool("post_include_image_folders"),
                 include_mask_folders=require_param_bool("post_include_mask_folders"),
                 include_image_zarrs=require_param_bool("post_include_image_zarrs"),
@@ -4841,6 +5463,7 @@ class BFS2CLI:
 
         return {
             "success": True,
+            "skipped": stage_skipped,
             "masks_path": masks_path_from_run,
             "features_path": features_path_from_run,
             "predictions_path": predictions_path_from_run,
@@ -5080,7 +5703,7 @@ class BeakerCommands:
         shared_memory: str = "16GiB",
         cpu_count: float = 32.0,
         num_nodes: int = 1,
-        stages: str = "preprocess,segment,features,track",
+        stages: str = "preprocess,segment,features,track",  # cloud runs stay classify-free
         output: str = "beaker-spec.yaml",
         input_data: str = "",
         input_mount: str = "/input",
@@ -5493,7 +6116,7 @@ class TuneCommands:
         self,
         params_csv: str,
         dataset_csv: str = "",
-        stages: str = "preprocess,segment,features,track,postprocess",
+        stages: str = DEFAULT_WORKFLOW_STAGES,
         project_root: str = "",
     ) -> int:
         """Check a params CSV (and optional project outputs) for problems.

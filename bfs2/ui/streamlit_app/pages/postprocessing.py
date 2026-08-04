@@ -1245,6 +1245,7 @@ def render_postprocessing_page():
                 enable_sharding=bool(sm.get("post_sharding_enabled", False)),
                 shard_z_blocks=int(sm.get("post_shard_z_blocks", 0)) or None,
                 source_image_path=(get_param(params, "raw", "") or None),
+                overwrite=bool(sm.get("post_overwrite", False)),
             )
 
     st.divider()
@@ -1561,6 +1562,7 @@ def render_postprocessing_page():
                     s.strip() for s in str(get_param(params, "post_selected_zarr_dirs", "")).split("|") if s.strip()
                 ],
                 source_image_path=(get_param(params, "raw", "") or None),
+                overwrite=bool(sm.get("post_overwrite", False)),
             )
             # Step 2: Network copy
             _network_base = sm.get("post_network_base", "")
@@ -1622,6 +1624,7 @@ def _run_zarr_conversion(
     enable_sharding: bool = False,
     shard_z_blocks: int | None = None,
     source_image_path: str | None = None,
+    overwrite: bool = False,
 ) -> None:
     """Run OME-Zarr conversion for selected TIFF folders."""
     from bfs2.postprocessing.omezarr_converter import convert_folder
@@ -1774,7 +1777,7 @@ def _run_zarr_conversion(
                     voxel_z_um=voxel_z,
                     layer_name_prefix=built_prefix,
                     include_position_in_prefix=include_position,
-                    overwrite=False,
+                    overwrite=overwrite,
                     progress_callback=_progress_cb,
                     output_callback=_output_cb,
                     pyramid_levels=pyramid_levels,

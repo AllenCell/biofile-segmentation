@@ -13,14 +13,12 @@ from __future__ import annotations
 import pytest
 
 from bfs2.config.params_io import (
+    deserialize_mask_sets,
     ensure_default_params,
     get_param,
     load_params_csv,
-    update_params_in_csv,
-)
-from bfs2.ui.streamlit_app.pages.features import (
-    deserialize_mask_sets,
     serialize_mask_sets,
+    update_params_in_csv,
 )
 
 
@@ -164,3 +162,60 @@ def test_crop_enable_typo_reads_default_only(tmp_path):
     params = _persist_reload(tmp_path, {"crop_enabled": "true"})
     # crop_enable (typo) is absent -> always default False, regardless of crop_enabled.
     assert get_param(params, "crop_enable", False) is False
+
+
+@pytest.mark.unit
+def test_feat_memory_limit_reaches_the_gpu_feature_loop():
+    """feat_memory_limit is registered and has a GUI widget, but the GPU loop was called
+    with a hardcoded mem_budget_gb=None, so the configured budget did nothing."""
+    import ast
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[2] / "bfs2" / "features" / "batch_processor.py"
+    tree = ast.parse(source.read_text(encoding="utf-8"))
+    calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_run_gpu_features_flat"
+    ]
+    assert calls, "expected the GPU feature loop to be invoked"
+    for call in calls:
+        budget = next((kw.value for kw in call.keywords if kw.arg == "mem_budget_gb"), None)
+        assert budget is not None, "_run_gpu_features_flat must receive mem_budget_gb"
+        assert not (isinstance(budget, ast.Constant) and budget.value is None), (
+            "mem_budget_gb must come from feat_memory_limit, not a hardcoded None"
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("8", 8.0),
+        ("8.5", 8.5),
+        ("  12  ", 12.0),
+        ("", None),
+        ("   ", None),
+        ("abc", None),
+        ("0", None),
+        ("-4", None),
+        ("nan", None),
+        ("inf", None),
+        ("-inf", None),
+        ("Infinity", None),
+    ],
+)
+def test_parse_mem_budget_gb_accepts_only_finite_positive_values(raw, expected):
+    """float() accepts "nan"/"inf" and both survive a truthiness check, but the GPU loop
+    casts the budget with int(), where they raise and abort the whole features stage."""
+    from bfs2.features.batch_processor import _parse_mem_budget_gb
+
+    assert _parse_mem_budget_gb({"feat_memory_limit": raw}) == expected
+
+
+@pytest.mark.unit
+def test_parse_mem_budget_gb_handles_missing_params_and_key():
+    from bfs2.features.batch_processor import _parse_mem_budget_gb
+
+    assert _parse_mem_budget_gb(None) is None
+    assert _parse_mem_budget_gb({}) is None

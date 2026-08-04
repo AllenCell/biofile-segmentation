@@ -907,7 +907,7 @@ class TrackingRequest(BaseRequest):
     nuclei_channel_index: int | None = None  # e.g., 1 for C1 channel masks
 
     # Linking parameters
-    search_radius: float = 50.0
+    search_radius: float | str = 50.0  # "auto" estimates the radius from the masks
     max_displacement: float = 100.0
     gap_frames: int = 2
     min_track_length: int = 1

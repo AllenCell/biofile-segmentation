@@ -10,7 +10,7 @@ set -uo pipefail
 SRC="${SRC:-$HOME/BFS2_main_source_aicsfiles/BFS}"
 BFS="${BFS:-$HOME/BFS2_2.26.1_3.14/BFS}"
 ZOO="${ZOO:-$BFS/models/labelfree}"
-STAGES="${STAGES:-preprocess,segment,features,track,postprocess}"
+STAGES="${STAGES:-preprocess,segment,features,track,plugins,postprocess}"
 N_EPOCHS="${N_EPOCHS:-5}"
 SCOPE="${SCOPE:-per-barcode}"
 # Auto-detect GPUs: dual -> train nuclei+cell in PARALLEL (0,1); single -> SEQUENTIAL (0).

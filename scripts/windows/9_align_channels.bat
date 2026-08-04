@@ -34,11 +34,39 @@ echo to load each issue's bead image and score it (no processing needed) -- good
 echo cross-scope record. Leave blank to align the PROCESSED projects instead.
 set "ISSUES="
 set /p "ISSUES=  Issues [blank=processed]: "
+REM  Strip quotes FIRST, before %ISSUES% is expanded anywhere else. A typed value
+REM  like 1"&calc&"2 closes the quotes of the very next `if not "%ISSUES%"==""` and
+REM  runs calc before any validation happens — quoting the echo below is not enough
+REM  when the value can supply its own quote. With quotes gone, the surrounding ones
+REM  keep every remaining metacharacter inert. Same guard as 2_build_filelists.
+set "ISSUES=%ISSUES:"=%"
+REM  Validate through PowerShell reading $env:ISSUES, so the value is never placed on
+REM  a cmd command line at all. The previous `echo "%ISSUES%"| findstr ... >nul && (...)`
+REM  carried FIVE quotes: cmd was still inside the quoted region when it reached the
+REM  redirection and the conditional, so both became literal findstr arguments and the
+REM  rejection branch never fired. Escaping a quote inside a findstr class cannot be
+REM  made to balance on one line, so the pipe is gone entirely.
+REM  The guard is FLAT (goto + label), NOT an `if not "%ISSUES%"=="" ( ... )` block:
+REM  cmd parses a ( ) block as one unit, so a label inside it is unreachable. That
+REM  means there is no paren to close after :issues_ok - a leftover ")" here is a
+REM  hard syntax error that aborts the whole script on the very first run.
+if "%ISSUES%"=="" goto :issues_ok
+powershell -NoProfile -Command "exit ([int]($env:ISSUES -notmatch '^[0-9,!-]+$'))"
+if errorlevel 1 ( echo ERROR: Issues may contain only digits, commas, hyphens and '!'. & pause & exit /b 1 )
+:issues_ok
 set "ISSUES_ARG="
-if not "%ISSUES%"=="" (
-    set "ISSUES_ARG=--issues %ISSUES%"
-    if "%GITHUB_TOKEN%"=="" set /p GITHUB_TOKEN=Enter GitHub SSO token (fine-grained PAT):
-)
+REM  Quote the value at the call site too, so whitespace can't split the argument.
+if not "%ISSUES%"=="" set "ISSUES_ARG=--issues "%ISSUES%""
+REM  The prompt and its check must NOT sit inside a ( ) block: cmd expands a whole
+REM  parenthesised block in one pass, so the %GITHUB_TOKEN% written by the `for`
+REM  would still read as its pre-block (empty) value and the run would abort even
+REM  after a valid PAT was typed. Plain gotos keep each line expanded as it runs.
+if "%ISSUES%"=="" goto :have_token
+if not "%GITHUB_TOKEN%"=="" goto :have_token
+REM  Masked prompt: set /p would echo the PAT in plaintext.
+for /f "usebackq delims=" %%p in (`powershell -NoProfile -Command "$s=Read-Host -AsSecureString 'Enter GitHub SSO token (fine-grained PAT)'; [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))"`) do set "GITHUB_TOKEN=%%p"
+if "%GITHUB_TOKEN%"=="" ( echo ERROR: no token given. & pause & exit /b 1 )
+:have_token
 echo.
 echo Project root - where the PROCESSED (denoised) plate folders live (ignored in issues mode).
 set /p "PROJ_ROOT=  Project root [%PROJ_ROOT%]: "

@@ -20,11 +20,11 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **579** — io: 19, preprocessing: 72, denoise: 30, segment: 173, track: 54, features: 67, analytics: 3, visualization: 50, classification: 20, debug: 3, general: 1, load_data: 23, metadata: 4, pipeline: 11, plugins: 1, postprocess: 47, state: 1_
+_Total parameters: **674** — io: 21, preprocessing: 82, denoise: 42, segment: 188, track: 69, features: 76, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 31, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
-_19 parameter(s) in stage `io`._
+_21 parameter(s) in stage `io`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -39,7 +39,9 @@ _19 parameter(s) in stage `io`._
 | `bf_channel_index` | `_(empty)_` | Brightfield channel index for label-free prediction (set in Load Data) |
 | `channel_count` | `0` | Number of channels in raw data |
 | `br_path` | `_(empty)_` | Path to black reference file |
+| `channel_name_map` | `_(empty)_` | JSON blob mapping channel index -> name (used for BR channel matching) |
 | `file_list_csv` | `_(empty)_` | Path to file list CSV for multi-file mode |
+| `csv_filepath` | `_(empty)_` | Path to the input CSV-of-paths selected on the Pipeline tab (mirrors file_list_csv) |
 | `ch0_name` | `_(empty)_` | Channel 0 name |
 | `ch1_name` | `_(empty)_` | Channel 1 name |
 | `ch2_name` | `_(empty)_` | Channel 2 name |
@@ -50,7 +52,7 @@ _19 parameter(s) in stage `io`._
 
 ## Preprocessing
 
-_72 parameter(s) in stage `preprocessing`._
+_82 parameter(s) in stage `preprocessing`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -61,7 +63,6 @@ _72 parameter(s) in stage `preprocessing`._
 | `blackref_mode` | `offset` | Mode: offset or image |
 | `blackref_channels` | `all` | Channels to correct (comma-separated or 'all') |
 | `blackref_pixel_offset` | `100` | Fixed pixel offset value |
-| `blackref_auto_detect` | `True` | Auto-detect BR files |
 | `blackref_nd2_pattern` | `*_BR*` | BR file glob pattern |
 | `blackref_save_projections` | `True` | Save median-projected BR images |
 | `blackref_skip_if_exists` | `True` | Skip if output exists |
@@ -72,7 +73,6 @@ _72 parameter(s) in stage `preprocessing`._
 | `zatt_time_model` | `auto` | Time model: auto, exp, ma, none |
 | `zatt_time_window` | `7` | Moving average window |
 | `zatt_max_gain` | `10.0` | Maximum allowed gain factor |
-| `zatt_boost_only` | `True` | Only boost (never attenuate) |
 | `zatt_save_plots` | `True` | Save diagnostic plots |
 | `zatt_save_fits` | `True` | Save fit data |
 | `zatt_skip_if_exists` | `True` | Skip if output exists |
@@ -83,21 +83,32 @@ _72 parameter(s) in stage `preprocessing`._
 | `zatt_time_edge_trim` | `3` | Trim edge timepoints |
 | `zatt_time_auto_exp_margin` | `0.98` | Auto-exposure margin (0.98 = exp must be 2% better) |
 | `zatt_boost_only_z` | `True` | Boost only Z (not time) |
-| `zatt_boost_only_t` | `True` | Boost only time (not Z) |
+| `zatt_boost_only_t` | `auto` | Boost only along time: True \| False \| auto (auto -> True for falling stats, False for rising) |
 | `zatt_target_percentile` | `60.0` | Target percentile for normalization |
+| `zatt_z_fit_end_auto` | `occupancy` | How to find z_fit_end, the object z-extent above which the exp fit stops and the gain is pinned to 1 (so the out-of-focus slices above the objects are not boosted, which amplifies the noise floor). 'occupancy' (recommended) = deepest slice with enough above-noise pixels; 'snr' = SNR floor; 'frac' = fraction-of-peak signal; 'none' = disable. |
+| `zatt_trust_crop_extent` | `True` | When the input's Z was object-count 3D-bbox cropped (crop_enabled=True, not crop_xy_only, crop_z_obj_count=True), the cropped Z already IS the object extent (the crop trims to the last slice with a compact object + crop_z_obj_pad). Trust it: fit and boost the z-gain across the FULL cropped stack instead of re-detecting z_fit_end via occupancy. The two detectors disagree — a few dim nuclei near the top cover <1% of the frame area, so occupancy (an areal fraction) truncates z_fit_end early even though the crop's compact-object count kept those slices — which left the dim top uncorrected and inflated the target over the truncated bright band (~1.5x over-boost of the lower band). Only affects object-count Z-cropped, non-LLS inputs without a manual z_fit_end/nuclei-range override; set False to always re-detect z_fit_end. |
+| `zatt_occ_k` | `4.0` | Occupancy object threshold = global_bg + zatt_occ_k * global_noise. Pixels above this count as object. Lower to include dimmer objects (deeper z_fit_end), raise to require brighter objects. |
+| `zatt_occ_floor` | `0.01` | Minimum above-noise pixel fraction (1% = fraction of a slice above the object-noise threshold) for a slice to still count as containing objects. z_fit_end is the deepest slice above this floor; higher cuts z_fit_end lower (at the object thin-out), lower runs z_fit_end to the top of the stack and boosts empty/dim top slices. Robust to a single small/dim nucleus (which barely moves a percentile), so full gain is kept through dim object slices and only the truly empty top is cut. |
+| `zatt_gain_taper` | `True` | Positional boundary taper: ease the z-gain to 1 over the last zatt_gain_taper_width slices below z_fit_end so there is no hard seam. Unlike a signal-level taper it never reduces gain inside the object range — dim object slices keep full normalization. |
+| `zatt_gain_taper_width` | `4` | Number of z-slices below z_fit_end over which the gain is eased to 1 (0 = hard cut at the boundary). Keep small so full gain is preserved through the object range. |
+| `zatt_debris_mask` | `True` | Mask compact bright apoptotic/mitotic objects from the per-slice signal used for the z-attenuation exp fit. Apoptotic bodies / mitotic figures are small, very-bright condensed blobs that inflate a slice's p99.5 signal where they sit, tilting the gain fit (deep slices, where interphase signal is dim, are hit hardest -> the fit tail flattens -> deep gain drops -> the top of the stack is under-boosted/too dim). They overlap bright interphase nuclei in intensity but are morphologically compact. When True, per slice: threshold bright pixels at bg + zatt_debris_bright_k*(p90-bg), label connected components, drop those with area <= zatt_debris_area_max (compact), and compute the signal on the rest. Nuclei-specific (membrane channels have no such outliers). |
+| `zatt_debris_bright_k` | `2.0` | Only used when zatt_debris_mask=True: bright-pixel threshold for apoptotic/mitotic detection = bg + zatt_debris_bright_k * (p90 - bg), where p90 is the interphase-robust bright-nucleus anchor (the sparse apoptotic fraction can't move it). Lower to catch dimmer outliers (risks interphase); raise to only catch the brightest. |
+| `zatt_debris_area_max` | `60` | Only used when zatt_debris_mask=True: maximum connected-component area (pixels, at processing resolution) for a bright object to be treated as apoptotic/mitotic and masked. Compact blobs (<= this) are apoptotic bodies / mitotic figures; larger bright components are interphase nuclei and are kept. Raise if apoptotic objects are larger at your resolution; lower to be more conservative. |
+| `zatt_snr_end` | `0.30` | Only used when zatt_z_fit_end_auto='snr': z_fit_end SNR floor. Fraction of per-volume peak SNR when zatt_snr_relative=True (default), else absolute. |
+| `zatt_snr_relative` | `True` | Only used when zatt_z_fit_end_auto='snr': interpret zatt_snr_end as a fraction of per-volume peak SNR (real data never reaches SNR~0 at the out-of-focus top, so an absolute floor never fires). Set False for an absolute SNR. |
+| `zatt_time_fit_auto` | `max` | Time exp fit window: max -> fit on decay tail from smoothed peak; none -> full series |
+| `zatt_nuclei_zrange_auto` | `True` | Lattice-lightsheet only: auto-detect bright-nuclei z range to restrict the z exp fit (keeps the dim background slabs outside the wedge from flattening the fit). Ignored for epifluorescence, which fits/applies the exp across the full stack so the gain stays a continuous monotonic inverse of the depth decay. |
+| `zatt_nuclei_hi_frac` | `0.5` | Threshold fraction of max per-z hi for auto nuclei range detection |
+| `zatt_nuclei_z_lo` | `_(empty)_` | Manual lower z bound for nuclei range (blank = auto) |
+| `zatt_nuclei_z_hi` | `_(empty)_` | Manual upper z bound for nuclei range (blank = auto) |
+| `dataset_modality` | `epifluorescence` | Dataset modality: epifluorescence \| lattice_lightsheet (LLS enables oblique-axis attenuation correction) |
+| `zatt_lattice_n_t_bins` | `64` | Number of bins along the oblique beam axis for LLS attenuation profile |
 | `zatt_z_chunk` | `32` | Z chunking for processing |
 | `zatt_prepass_fast` | `True` | Fast prepass mode |
 | `zatt_xy_stride` | `16` | XY stride for sampling |
 | `zatt_save_z_fits` | `True` | Save Z fit data separately |
-| `zatt_nz_samples` | `5` | Number of Z samples for prepass |
-| `zatt_full_xy_stride` | `2` | XY stride for full pass stats |
-| `zatt_z_apply_chunk` | `16` | Z chunk size for apply step |
-| `zatt_safety_headroom` | `0.98` | Anti-clip safety headroom |
-| `zatt_snr_lo_q` | `16.0` | SNR low quantile |
-| `zatt_snr_hi_q` | `84.0` | SNR high quantile |
 | `zatt_stream_write` | `True` | Stream write output |
-| `zatt_read_memmap` | `True` | Use memory mapping for reads |
-| `zatt_tiff_compress` | `True` | Compress output TIFFs |
+| `zatt_input_source` | `auto` | Z-attenuation input source override: auto, raw, blackref_corrected, denoised, custom |
 | `label_free_enabled` | `False` | Enable label-free prediction from brightfield |
 | `label_free_backend` | `pytorch` | Label-free inference backend (pytorch or tensorrt) |
 | `label_free_model_dir` | `models/labelfree` | Directory containing label-free model subdirectories |
@@ -110,6 +121,7 @@ _72 parameter(s) in stage `preprocessing`._
 | `lf_cell_ckpt_path` | `_(empty)_` | Full path to cell label-free model checkpoint (for provenance) |
 | `lf_nuclei_channel_index` | `_(empty)_` | Virtual channel index for label-free nuclei (auto-set) |
 | `lf_cell_channel_index` | `_(empty)_` | Virtual channel index for label-free cell (auto-set) |
+| `lf_models_to_run` | `both` | Which label-free compartments to run: both, nuclei, or cell |
 | `lf_rescale_mode` | `dynamic` | Label-free rescaling method: dynamic (percentile) or constant (user-set thresholds) |
 | `lf_ch0_out_min` | `0.0` | Label-free nuclei (ch0) output float min threshold |
 | `lf_ch0_out_max` | `1.0` | Label-free nuclei (ch0) output float max threshold |
@@ -121,7 +133,7 @@ _72 parameter(s) in stage `preprocessing`._
 | `cpu_workers` | `8` | CPU workers for black ref/z-attenuation |
 | `gpu_workers` | `2` | GPU workers for denoising |
 | `gpu_device` | `0` | Primary GPU device ID |
-| `gpu_devices` | `0` | GPU device IDs (comma-separated) |
+| `gpu_devices` | `auto` | GPU device IDs (comma-separated, or 'auto' for all) |
 | `gpu_slots_per_device` | `1` | Max concurrent GPU tasks per device |
 | `gpu_auto_tune` | `True` | Auto-tune GPU slots per device |
 | `parallel_scenes` | `4` | Scenes to process in parallel per stage (higher = more memory) |
@@ -129,7 +141,7 @@ _72 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_30 parameter(s) in stage `denoise`._
+_42 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -143,10 +155,22 @@ _30 parameter(s) in stage `denoise`._
 | `denoise_channels` | `0` | Channels to denoise |
 | `denoise_skip_if_exists` | `True` | Skip if output exists |
 | `denoise_use_gpu` | `True` | Use GPU for denoising |
+| `align_enabled` | `False` | Apply bead channel alignment (moving FL -> reference/brightfield) after denoise |
+| `align_transform_path` | `configs/channel_alignment.json` | Per-barcode channel-alignment transforms JSON (relative to project root) |
+| `align_interp_order` | `1` | Interpolation order for the channel-alignment warp (1 = linear) |
+| `align_edge_crop` | `True` | Crop all channels to their common valid FOV after warping (no zero rim) |
+| `align_crop_siblings` | `True` | Propagate the bead-aligned edge-crop to the other preprocessing crop dirs (Raw_Crop, BROffsetCorrected_Crop, AttenuationCorrected_Crop, ...) so every preprocessing output shares the same Z/XY dims. Crop-only (intermediates are not re-warped). |
 | `denoise_input_source` | `raw` | Input source: raw, blackref_corrected, zatt_corrected, custom |
 | `denoise_input_path` | `_(empty)_` | Custom input path (used when input_source=custom) |
-| `denoise_black_offset` | `0` | Black offset value |
-| `denoise_save_raw` | `False` | Save raw alongside denoised |
+| `denoise_compression` | `zstd` | TIFF compression codec for denoised output: zstd, zlib, none |
+| `denoise_save_queue_depth` | `0` | Save queue depth (0 = auto: file_workers * 2) |
+| `denoise_max_inflight` | `0` | Max in-flight GPU tasks (0 = auto: gpu_slots + 2) |
+| `denoise_force_device_sharding` | `true` | Use single subprocess with fair slot queue across GPUs |
+| `denoise_cudnn_benchmark` | `true` | Enable cuDNN benchmark autotune (one-time cost, faster subsequent inference) |
+| `denoise_use_bfloat16` | `False` | Use bfloat16 precision for denoise inference |
+| `denoise_compile_model` | `False` | Use torch.compile for the denoise net |
+| `denoise_use_tensorrt` | `False` | Use ONNX->TensorRT engine for denoise net (cached .plan) |
+| `denoise_trt_cache_dir` | `_(empty)_` | Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH) |
 | `cp3_python` | `_(empty)_` | Cellpose 3 Python executable path (takes priority) |
 | `cp3_env_name` | `bfs2-cp3` | Environment name for CP3 |
 | `cp3_env_type` | `venv` | Environment type: conda, uv, or venv |
@@ -166,7 +190,7 @@ _30 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_173 parameter(s) in stage `segment`._
+_188 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -174,7 +198,14 @@ _173 parameter(s) in stage `segment`._
 | `seg_cell_input_source` | `Fixed Offset Corrected` | Input source for cell segmentation (non-denoised for brightfield) |
 | `seg_structure_enable` | `False` | Enable structure segmentation (Nellie) |
 | `seg_structure_input_source` | `Raw (no preprocessing)` | Input source for structure segmentation |
-| `seg_structure_channel_index` | `0` | Channel index for structure segmentation input |
+| `seg_structure_channel_index` | `0` | Channel index for structure segmentation input (legacy single-channel) |
+| `seg_structure_channels` | `_(empty)_` | Selected FL channels for structure segmentation (comma list, one mask per channel) |
+| `seg_structure_model` | `nellie` | Structure segmentation engine: nellie or megaseg |
+| `megaseg_model_path` | `models/megaseg` | Path to MegaSeg CytoDL checkpoint dir (or .ckpt file) |
+| `megaseg_threshold` | `0.5` | MegaSeg sigmoid probability threshold for the binary structure mask |
+| `megaseg_overlap` | `0.25` | MegaSeg sliding-window overlap ratio (0.0-0.5) |
+| `megaseg_sw_batch_size` | `1` | MegaSeg sliding-window batch size (tiles per forward pass) |
+| `megaseg_roi_size` | `_(empty)_` | Optional MegaSeg patch size override 'Z,Y,X' (blank uses checkpoint value) |
 | `seg_nellie_label_level` | `organelle` | Nellie label level: organelle, branch |
 | `seg_nellie_device` | `auto` | Nellie execution backend: auto, cpu, gpu |
 | `seg_nellie_low_memory` | `False` | Use Nellie low-memory execution paths |
@@ -211,7 +242,7 @@ _173 parameter(s) in stage `segment`._
 | `seg_gpu_auto_tune` | `True` | Auto-tune segmentation GPU slots |
 | `seg_use_tensorrt` | `False` | Use TensorRT optimization for faster Cellpose inference |
 | `seg_compile_model` | `False` | Use torch.compile with max-autotune (ignored if TRT enabled) |
-| `seg_use_bfloat16` | `False` | Use bfloat16 precision for TRT engine (vs fp16) |
+| `seg_use_bfloat16` | `True` | Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM) |
 | `seg_generate_performance_report` | `False` | Generate performance report CSV after segmentation |
 | `seg_obj_filtering` | `False` | Enable object filtering |
 | `seg_min_z_slices` | `4` | Minimum Z slices per object |
@@ -269,9 +300,7 @@ _173 parameter(s) in stage `segment`._
 | `seg_roi_percentile_value` | `85.0` | ROI percentile threshold value |
 | `seg_roi_padding` | `5,8,8` | ROI padding (z,y,x pixels) |
 | `seg_roi_min_size` | `1000` | Minimum ROI size (voxels) |
-| `seg_roi_timeout` | `300` | ROI detection timeout (seconds) |
 | `seg_roi_top_z_include_margin` | `5` | Include margin at top Z |
-| `seg_skip_roi_if_slow` | `True` | Skip ROI if too slow |
 | `seg_gpu_roi` | `True` | Use GPU for ROI detection |
 | `seg_save_roi_visualization` | `False` | Save ROI visualization images |
 | `seg_save_roi_binary_mask` | `False` | Save ROI binary masks |
@@ -280,8 +309,6 @@ _173 parameter(s) in stage `segment`._
 | `seg_multi_roi_max_components` | `5` | Maximum ROI components |
 | `seg_multi_roi_min_gap_vox` | `50` | Minimum gap between ROIs (voxels) |
 | `seg_multi_roi_open_radius` | `3` | Morphological opening radius |
-| `seg_roi_temporal_smoothing` | `False` | Smooth ROI across time |
-| `seg_roi_smoothing_window` | `3` | Temporal smoothing window size |
 | `seg_stitch_percentile_low` | `1.0` | Stitched method percentile low |
 | `seg_stitch_percentile_high` | `90.0` | Stitched method percentile high |
 | `seg_stitch_norm3d` | `True` | Stitched method normalize 3D |
@@ -298,12 +325,24 @@ _173 parameter(s) in stage `segment`._
 | `seg_flow_enable_percentile_stretch` | `True` | 3D flows enable stretch |
 | `seg_flow_noise_floor_enable` | `False` | 3D flows noise floor |
 | `seg_flow_noise_floor_value` | `0.0` | 3D flows noise floor value |
+| `seg_cell_stitch_percentile_low` | `1.0` | Cell stitched method percentile low |
+| `seg_cell_stitch_percentile_high` | `90.0` | Cell stitched method percentile high |
+| `seg_cell_stitch_norm3d` | `True` | Cell stitched method normalize 3D |
+| `seg_cell_stitch_invert` | `False` | Cell stitched method invert intensity |
+| `seg_cell_stitch_stretch_method` | `Percentile Stretch` | Cell stitched method stretch type |
+| `seg_cell_stitch_enable_percentile_stretch` | `True` | Cell stitched method enable stretch |
+| `seg_cell_stitch_noise_floor_enable` | `False` | Cell stitched method noise floor |
+| `seg_cell_stitch_noise_floor_value` | `0.0` | Cell stitched method noise floor value |
+| `seg_cell_flow_percentile_low` | `1.0` | Cell 3D flows percentile low |
+| `seg_cell_flow_percentile_high` | `90.0` | Cell 3D flows percentile high |
+| `seg_cell_flow_norm3d` | `True` | Cell 3D flows normalize 3D |
+| `seg_cell_flow_invert` | `False` | Cell 3D flows invert intensity |
+| `seg_cell_flow_stretch_method` | `Percentile Stretch` | Cell 3D flows stretch type |
+| `seg_cell_flow_enable_percentile_stretch` | `True` | Cell 3D flows enable stretch |
+| `seg_cell_flow_noise_floor_enable` | `False` | Cell 3D flows noise floor |
+| `seg_cell_flow_noise_floor_value` | `0.0` | Cell 3D flows noise floor value |
 | `seg_flow3d_smooth` | `2.0` | 3D flow smoothing factor |
 | `seg_enable_merged` | `False` | Enable merged cell detection |
-| `seg_merged_threshold` | `2.0` | Merged detection volume threshold |
-| `seg_merged_min_volume` | `5000` | Minimum volume for merge check |
-| `seg_merged_max_volume` | `100000` | Maximum volume for merge check |
-| `seg_merged_reseg_method` | `watershed` | Re-segmentation method: watershed, cellpose |
 | `seg_merged_volume_threshold` | `2.0` | Volume threshold ratio for merge detection |
 | `seg_merged_z_peak_threshold` | `2` | Z-axis peak threshold for merge detection |
 | `seg_merged_score_threshold` | `0.4` | Detection score threshold |
@@ -330,23 +369,23 @@ _173 parameter(s) in stage `segment`._
 | `seg_save_merged_analysis` | `True` | Save merged cell analysis data |
 | `seg_save_merged_crops` | `True` | Save merged cell crop images |
 | `seg_use_cropped` | `False` | Use cropped data for segmentation |
-| `seg_workers` | `4` | Parallel workers for segmentation |
-| `seg_io_max_workers` | `4` | I/O worker threads |
-| `seg_write_async` | `True` | Async mask writing |
 | `seg_save_individual_slices` | `False` | Save individual 2D slices |
 | `seg_save_3d_masks` | `True` | Save 3D mask volumes |
 | `seg_use_gpu_filtering` | `True` | Use GPU for mask filtering |
-| `seg_resize_method` | `nearest` | Mask resize method: nearest, linear |
 | `seg_skip_if_exists` | `False` | Skip if output exists |
 | `seg_verbose_logging` | `False` | Verbose logging |
 | `seg_debug_mode` | `False` | Debug mode |
 | `seg_save_preprocess_crops` | `False` | Save preprocessed crops |
 | `seg_save_preprocess_seg_crops` | `False` | Save segmentation masks at preprocessed crop resolution |
+| `seg_load_from_seg_crops` | `false` | Load segmentation input from previously saved preprocessed crops |
+| `seg_fix_fragments_before` | `false` | Fix fragmented masks before merge detection |
+| `seg_fix_fragments_after` | `false` | Fix fragmented masks after merge detection |
+| `seg_fragment_max_pct` | `10` | Maximum fragment size (percent of parent) to merge |
 | `seg_output_folder` | `_(empty)_` | Custom output folder |
 
 ## Tracking
 
-_54 parameter(s) in stage `track`._
+_69 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -364,13 +403,13 @@ _54 parameter(s) in stage `track`._
 | `track_max_gap` | `3` | Maximum gap length |
 | `track_gap_frames` | `2` | Max frames to skip when linking |
 | `track_anisotropy` | `True` | Enable anisotropy correction |
-| `track_size_weight` | `0.0` | Weight for size similarity in cost function |
+| `track_size_weight` | `0.3` | Weight for size similarity in cost function |
 | `track_motion_weight` | `0.0` | Weight for motion prediction in cost function |
-| `track_global_window` | `5` | Global tracking window size |
-| `track_max_jump_factor` | `1.8` | Max jump multiplier for search radius |
-| `track_max_z_step` | `10` | Max Z movement per frame (µm). Converted to voxels using voxel_z_um. |
-| `track_dist_weight_in_cost` | `0.03` | Distance weight in cost function |
-| `track_min_overlap_fraction` | `0.05` | Minimum overlap fraction for linking |
+| `track_global_window` | `6` | Global tracking window size |
+| `track_max_jump_factor` | `1.5` | Max jump multiplier for search radius |
+| `track_max_z_step` | `5.0` | Max Z movement per frame (µm). Converted to voxels using voxel_z_um. |
+| `track_dist_weight_in_cost` | `0.10` | Distance weight in cost function |
+| `track_min_overlap_fraction` | `0.03` | Minimum overlap fraction for linking |
 | `track_split_on_outlier_step` | `True` | Split tracks on outlier steps |
 | `track_outlier_k_sigma` | `3.0` | Outlier detection threshold (sigma) |
 | `phenotype_split` | `False` | Enable phenotype-based track splitting using classifier predictions |
@@ -378,16 +417,23 @@ _54 parameter(s) in stage `track`._
 | `phenotype_split_transitions` | `_(empty)_` | Phenotype transitions that trigger splits (e.g. mitotic:interphase) |
 | `phenotype_split_confidence` | `0.5` | Minimum prediction confidence for phenotype splitting |
 | `track_allow_division` | `True` | Enable tracking of dividing cells |
-| `track_min_length` | `3` | Minimum track length (frames) |
+| `track_mitosis_cost_threshold` | `0.7` | Mitosis: both parent→daughter link costs must be below this to call a division (lower = stricter) |
+| `track_daughter_max_distance_factor` | `2.0` | Mitosis: max daughter-from-parent distance as a factor of the base link distance |
+| `track_daughter_volume_ratio_max` | `3.0` | Mitosis: max allowed volume ratio between the two daughters |
+| `track_mitosis_volume_percentile` | `25.0` | Mitosis: percentile of a track's volumes defining its normal pre-division volume |
+| `track_min_track_length_for_mitosis` | `3` | Mitosis: a parent must persist at least this many frames before it may divide |
+| `track_mitosis_phenotype_validation` | `False` | Mitosis: use the classifier phenotype (metaphase/anaphase) as an orthogonal check to recover under-segmented daughters / reject volume-only false divisions (reuses phenotype_split_predictions) |
+| `track_min_length` | `1` | Minimum track length (frames); 1=disabled |
 | `track_max_length` | `0` | Maximum track length (0=unlimited) |
 | `track_min_displacement` | `0.0` | Minimum total displacement (pixels) |
 | `track_max_displacement` | `0.0` | Maximum total displacement (0=unlimited) |
+| `track_min_volume_um3` | `0.0` | Drop nuclei below this volume (µm³) at extraction; 0=no filter |
 | `track_start_before` | `0` | Must start before this frame (0=disabled) |
 | `track_end_after` | `0` | Must end after this frame (0=disabled) |
-| `track_max_gap_frac` | `0.2` | Max fraction of track that can be gaps |
-| `track_remove_edge` | `True` | Remove tracks touching image edges |
+| `track_max_gap_frac` | `1.0` | Max fraction of track that can be gaps |
+| `track_remove_edge` | `False` | Remove tracks touching image edges |
 | `track_remove_incomplete` | `False` | Remove tracks not spanning full series |
-| `track_remove_div_artifacts` | `True` | Remove short daughter tracks |
+| `track_remove_div_artifacts` | `False` | Remove short daughter tracks |
 | `track_use_gpu` | `True` | GPU acceleration for tracking |
 | `track_gpu_device` | `auto` | GPU device ID |
 | `track_gpu_devices` | `auto` | GPU device IDs (comma-separated, or 'auto' for all) |
@@ -397,20 +443,31 @@ _54 parameter(s) in stage `track`._
 | `track_output_format` | `csv` | Output format: parquet, csv, hdf5 |
 | `track_skip_existing` | `False` | Skip if tracking output exists |
 | `track_debug` | `False` | Debug mode for tracking |
+| `track_dump_diagnostics` | `False` | Write per-link track_link_diagnostics.parquet (cost matrix + chosen links) for the lineage-QC export; no effect on tracking results |
+| `track_merge_continuations` | `False` | Post-tracking cleanup: merge single-child continuation-relabel tracks (fragmentation) into one track. Only clean relabels merge; ratio~0.5 half-divisions are left alone |
+| `track_continuation_max_gap` | `2` | Continuation merge: max frame gap between parent end and child start |
+| `track_continuation_ratio_lo` | `0.7` | Continuation merge: min child/parent volume ratio to treat a single-child link as a relabel |
+| `track_continuation_ratio_hi` | `1.4` | Continuation merge: max child/parent volume ratio to treat a single-child link as a relabel |
+| `track_continuation_max_dist_um` | `15.0` | Continuation merge: max parent-child centroid distance (micrometers) to merge |
 | `track_save_visualization` | `True` | Save tracking visualizations |
+| `track_save_tracked_masks` | `True` | Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed) |
 | `track_save_data` | `True` | Save tracking data files |
 | `track_save_csv` | `True` | Save tracking CSV output |
+| `track_save_merged_masks` | `False` | Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection) |
+| `track_save_mitosis_masks` | `False` | Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection) |
+| `track_export_geff` | `True` | Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff) |
 | `track_verbose_logging` | `False` | Verbose logging |
 | `track_debug_mode` | `False` | Debug mode |
-| `track_async_io` | `True` | Async I/O operations |
-| `track_io_workers` | `4` | I/O worker threads |
 
 ## Feature Extraction
 
-_67 parameter(s) in stage `features`._
+_76 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
+| `feat_struct_volume` | `True` | Measure structure volume (voxels, um3, fraction) per compartment from *_megaseg/nellie_masks |
+| `feat_struct_intensity` | `True` | Measure structure-channel intensity stats within structure-compartment overlap |
+| `feat_struct_instances` | `True` | Count structure instances per compartment + per-object size stats (3D connected components) |
 | `feat_gpu_basic_enabled` | `True` | Enable GPU basic measurements (fast intensity stats) |
 | `feat_basic_metrics` | `voxels,int_mean,int_std` | GPU intensity statistics to compute |
 | `feat_position_metrics` | `centroid,bbox` | Position metrics: centroid, bbox |
@@ -467,6 +524,10 @@ _67 parameter(s) in stage `features`._
 | `feat_compartment_encoding` | `Column prefix (nuclei_Area, cyto_Area)` | Multi-compartment column encoding |
 | `feature_output_format` | `parquet` | Output format: parquet, csv, hdf5 |
 | `feat_output_add_timestamp` | `False` | Add timestamp to output filename |
+| `feat_csv_compression` | `none` | CSV output compression: none, gzip, bz2 |
+| `feat_skip_if_exists` | `false` | Skip feature extraction if output already exists |
+| `feat_masks_count` | `0` | Number of configured mask sets (see feat_mask_sets) |
+| `feat_mask_sets` | `_(empty)_` | JSON blob of mask sets: [{"dir":..., "pattern":..., "label":...}, ...] |
 | `feat_split_tp` | `False` | Split output by timepoint |
 | `feat_split_scene` | `False` | Split output by scene |
 | `feat_include_meta` | `True` | Include metadata columns |
@@ -478,6 +539,8 @@ _67 parameter(s) in stage `features`._
 | `feat_io_workers` | `4` | I/O workers |
 | `feat_compute_workers` | `8` | Compute workers |
 | `feat_prefetch` | `16` | Prefetch queue size |
+| `feat_chunk_size` | `4` | Timepoints per feature-extraction chunk |
+| `feat_memory_limit` | `32` | Feature-extraction memory budget in GB |
 
 ## Analytics
 
@@ -491,7 +554,7 @@ _3 parameter(s) in stage `analytics`._
 
 ## Visualization
 
-_50 parameter(s) in stage `visualization`._
+_66 parameter(s) in stage `visualization`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -501,6 +564,22 @@ _50 parameter(s) in stage `visualization`._
 | `viz_label_colormap` | `default` | Labels colormap |
 | `viz_tracks_display` | `both` | Track display mode |
 | `viz_outlines` | `False` | Show label outlines only |
+| `viz_image_sources` | `_(empty)_` | Comma-separated napari image source picks |
+| `viz_mask_sources` | `_(empty)_` | Comma-separated napari mask source picks |
+| `viz_data_source` | `Local TIFs` | Napari data source: Local TIFs, OME-Zarr (Postprocessed), Network OME-Zarr Path |
+| `viz_network_zarr_root` | `_(empty)_` | Network ZarrOut root path for Network OME-Zarr data source |
+| `viz_network_image_sources` | `_(empty)_` | Comma-separated network napari image source picks |
+| `viz_network_mask_sources` | `_(empty)_` | Comma-separated network napari mask source picks |
+| `viz_enable_annotations` | `False` | Enable annotation mode in the napari launch |
+| `viz_template_source` | `Mitotic Stages (Default)` | Annotation template source for napari |
+| `viz_template_name` | `custom_annotation_template` | Custom annotation template name |
+| `viz_template_format` | `JSON` | Annotation template save format: JSON, CSV |
+| `viz_annotation_save_name` | `annotations` | Annotation output file name |
+| `viz_ann_add_timestamp` | `True` | Add timestamp to annotation output file |
+| `viz_custom_classes` | `_(empty)_` | Comma-separated custom annotation class labels |
+| `viz_export_name` | `training_annotations` | Annotation training-export file name |
+| `viz_export_format` | `CSV` | Annotation training-export format: CSV, JSON |
+| `viz_export_add_timestamp` | `True` | Add timestamp to annotation training-export file |
 | `preview_source` | `_(empty)_` | Preview data source |
 | `preview_z` | `50` | Preview Z slice |
 | `preview_channel` | `0` | Preview channel |
@@ -548,13 +627,13 @@ _50 parameter(s) in stage `visualization`._
 
 ## Classification
 
-_20 parameter(s) in stage `classification`._
+_22 parameter(s) in stage `classification`._
 
 | Parameter | Default | Description |
 |---|---|---|
-| `classify_type` | `random_forest` | Classifier type |
 | `classify_n_estimators` | `100` | Number of estimators |
 | `cls_model_type` | `random_forest` | Classifier model type |
+| `classify_use_gpu` | `True` | Use GPU acceleration for classifier training and inference |
 | `cls_cv_folds` | `5` | Cross-validation folds |
 | `cls_normalize` | `standard` | Feature normalization: standard, minmax, none |
 | `cls_template_type` | `default` | Classification template type |
@@ -563,11 +642,13 @@ _20 parameter(s) in stage `classification`._
 | `cls_n_top_features` | `50` | Number of top features to use |
 | `cls_min_confidence` | `0.5` | Minimum classification confidence |
 | `cls_template_source` | `Mitotic Stages (Default)` | Annotation template source |
-| `cls_annotation_image_source` | `_(empty)_` | Annotation image source |
-| `cls_annotation_mask_source` | `_(empty)_` | Annotation mask source |
 | `cls_annotation_save_name` | `annotations` | Annotation file name |
 | `cls_ann_add_timestamp` | `True` | Add timestamp to annotation file |
+| `cls_use_balanced_weights` | `False` | Use class-balanced sample weights during training |
+| `cls_ann_file_mode` | `New annotation file` | Annotation file mode: New annotation file or Existing annotation file |
+| `cls_ann_existing_file` | `_(empty)_` | Path to existing annotation file (used when cls_ann_file_mode selects existing) |
 | `cls_model_file` | `_(empty)_` | Path to trained model file |
+| `classification_model_dir` | `models/classification` | Directory of bundled classifiers resolved by name (project-local models take priority) |
 | `cls_features_file` | `_(empty)_` | Path to features file for classification |
 | `cls_annotations_file` | `_(empty)_` | Path to annotations file for training |
 | `cls_annotation_image_sources` | `_(empty)_` | Image sources for annotation (comma-separated) |
@@ -593,20 +674,28 @@ _1 parameter(s) in stage `general`._
 
 ## Load_Data
 
-_23 parameter(s) in stage `load_data`._
+_31 parameter(s) in stage `load_data`._
 
 | Parameter | Default | Description |
 |---|---|---|
 | `crop_enabled` | `False` | Enable 3D bounding box cropping |
 | `crop_use_label_free` | `False` | Use label-free prediction for crop ROI detection |
 | `crop_save_outputs` | `False` | Save ROI visualization and histogram stats to LoadData folder |
-| `crop_percentage` | `20` | Crop percentage (10-50%) |
+| `crop_percentage` | `115` | Crop percentage (5-200%, >100% pads ROI) |
 | `crop_xy_only` | `False` | Crop XY only |
 | `crop_remove_zero_padding` | `False` | Remove zero-padded borders |
 | `crop_use_specific_timepoint` | `False` | Use specific timepoint for crop |
 | `crop_timepoint` | `0` | Timepoint for crop calculation |
 | `crop_roi_channel` | `0` | Channel for ROI detection |
 | `crop_z_detect_channels` | `_(empty)_` | Comma-separated channel indices for Z-extent detection |
+| `crop_z_obj_count` | `True` | 3D-bbox Z-extent from a per-slice OBJECT count instead of a pixel fraction: count compact bright connected components per slice and set the Z end at the last slice with any. Robust to autofluorescence / out-of-focus scatter, which stays above the noise floor well past the objects (fooling a pixel-fraction) but forms no compact objects. Computed on the original volumes before the BR rescale. GPU-accelerated (batched in-slice connected components). |
+| `crop_z_obj_min_area` | `30` | Only used when crop_z_obj_count=True: minimum connected-component area (px) to count as a nucleus/membrane object. Excludes single-pixel noise specks. Lower to keep dimmer/smaller boundary objects. |
+| `crop_z_obj_max_area` | `4000` | Only used when crop_z_obj_count=True: maximum connected-component area (px) to count as an object. Excludes very large diffuse blobs. Raise if objects are larger at your resolution. |
+| `crop_z_obj_min_count` | `1` | Only used when crop_z_obj_count=True: minimum number of compact objects a slice must have to be inside the Z-extent. 1 = most inclusive (stop at the last slice with any object). |
+| `crop_z_obj_pad` | `4` | Only used when crop_z_obj_count=True: extend the object-count Z bounds by this many slices on each side (clamped to the stack). A small generous margin so dim boundary slices just past the last countable object are kept (bias toward more slices, never crop too early). |
+| `crop_xy_mip_stretch_pct` | `98.5` | XY-crop detection: high percentile for contrast-stretching the ROI-channel Z-MIP before a low Otsu threshold finds the tissue edge. A LOW value (98-99) blows out the brightest few % of pixels so the DIM membrane edge survives — missing dim edge signal (cropping into tissue) is worse than saturating hot pixels. Robust to granular out-of-focus scatter that makes a raw percentile/robust threshold blow the XY box up to the full frame. |
+| `crop_xy_mip_close_iter` | `10` | XY-crop detection: binary_closing iterations to consolidate the fragmented membrane MIP mask into a solid tissue region before taking its largest-connected-component bbox. Larger = fills bigger gaps in the membrane network. |
+| `crop_xy_mip_open_iter` | `3` | XY-crop detection: binary_opening iterations to drop isolated scatter specks from the membrane MIP mask before the largest-connected-component bbox. Larger = removes bigger specks (raise if peripheral scatter still inflates the XY box). |
 | `crop_use_gpu` | `True` | Use GPU for crop calculation |
 | `crop_mode` | `auto` | Crop mode: auto, manual, none |
 | `crop_apply_br` | `True` | Apply BR subtraction before ROI detection |
@@ -634,7 +723,7 @@ _4 parameter(s) in stage `metadata`._
 
 ## Pipeline
 
-_11 parameter(s) in stage `pipeline`._
+_14 parameter(s) in stage `pipeline`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -645,10 +734,13 @@ _11 parameter(s) in stage `pipeline`._
 | `pipeline_run_track` | `True` | Run tracking |
 | `pipeline_run_plugins` | `False` | Run selected plugins (custom analyses) |
 | `pipeline_run_postprocess` | `False` | Run postprocessing |
+| `pipeline_run_visualize` | `False` | Run visualization stage |
 | `pipeline_dry_run` | `False` | Validate configuration without running |
 | `pipeline_force_rerun` | `False` | Force rerun ignoring existing outputs |
 | `pipeline_continue_from` | `beginning` | Resume from stage: beginning, last_completed, or stage name |
 | `pipeline_checkpoints` | `True` | Save state after each stage |
+| `pipeline_selected_scenes` | `_(empty)_` | Comma-separated scenes to process (empty = all) |
+| `pipeline_scenes` | `_(empty)_` | Comma-separated scene multiselect state (mirrors pipeline_selected_scenes) |
 
 ## Plugins
 
@@ -660,7 +752,7 @@ _1 parameter(s) in stage `plugins`._
 
 ## Postprocess
 
-_47 parameter(s) in stage `postprocess`._
+_50 parameter(s) in stage `postprocess`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -686,7 +778,7 @@ _47 parameter(s) in stage `postprocess`._
 | `post_threads` | `8` | Threads per worker |
 | `post_workers` | `4` | Parallel workers |
 | `post_gpu_batch_size` | `8` | Volumes per GPU batch encode (nvCOMP). Higher=faster but more VRAM. 4=safe, 8=balanced, 12=aggressive. |
-| `post_prefetch_readers` | `2` | Prefetch reader count |
+| `post_prefetch_readers` | `4` | Prefetch reader count |
 | `post_zarr_format` | `2` | Zarr format version (2 or 3) |
 | `post_output_dir_name` | `ZarrOut` | Output subdirectory for zarr files |
 | `post_nvcomp_devices` | `_(empty)_` | GPU devices for nvCOMP compression |
@@ -711,6 +803,9 @@ _47 parameter(s) in stage `postprocess`._
 | `post_include_feature_artifacts` | `True` | Include feature artifacts |
 | `post_include_classification_artifacts` | `True` | Include classification artifacts |
 | `post_include_tracking_artifacts` | `True` | Include tracking artifacts |
+| `post_manifest_grouping` | `per_scene` | Manifest grouping mode: per_scene, per_type (anything else groups per_scene) |
+| `post_include_performance_report_artifacts` | `false` | Include performance report artifacts in packaging |
+| `post_include_config_artifacts` | `true` | Include config artifacts in packaging |
 
 ## State
 

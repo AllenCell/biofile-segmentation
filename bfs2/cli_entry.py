@@ -13,6 +13,7 @@ from bfs2.api import load_params_csv
 from bfs2.cli_parity import CSVParityBFS2CLI as _CSVParityBFS2CLI
 from bfs2.cli_parity import _default_param_rows
 from bfs2.config.parameter_schema import CropParameters
+from bfs2.config.stages import DEFAULT_BATCH_STAGES
 from bfs2.io.filelist_generator import (
     generate_filelist_from_paths_csv,
     generate_filelist_from_single_path,
@@ -203,22 +204,25 @@ class BFS2Console(_CSVParityBFS2CLI):
             print("Error: project_dir is required unless --params-csv is supplied")
             return 1
 
+        # These MUST be the post_* keys the postprocess stage actually reads
+        # (bfs2/cli.py). The old pp_* spelling is registered nowhere and read by
+        # nothing, so every flag on this command was silently discarded and the run
+        # used CSV defaults instead.
         overrides = {
-            "pp_enabled": True,
-            "pp_output_dir": output_dir_name,
-            "pp_xy_chunk": xy_chunk,
-            "pp_z_chunk": z_chunk,
-            "pp_clevel": clevel,
-            "pp_threads": threads,
-            "pp_workers": workers,
-            "pp_zarr_format": zarr_format,
-            "pp_network_path": network_base,
-            "pp_copy_workers": copy_workers,
-            "pp_enable_sharding": enable_sharding,
-            "pp_shard_z_blocks": shard_z_blocks if shard_z_blocks is not None else "",
-            "pp_overwrite": overwrite,
-            "pp_manifest_format": manifest_format,
-            "pp_manifest_name": manifest_name,
+            "post_output_dir_name": output_dir_name,
+            "post_xy_chunk": xy_chunk,
+            "post_z_chunk": z_chunk,
+            "post_clevel": clevel,
+            "post_threads": threads,
+            "post_workers": workers,
+            "post_zarr_format": zarr_format,
+            "post_network_base": network_base,
+            "post_copy_workers": copy_workers,
+            "post_sharding_enabled": enable_sharding,
+            "post_shard_z_blocks": shard_z_blocks if shard_z_blocks is not None else "",
+            "post_overwrite": overwrite,
+            "post_manifest_format": manifest_format,
+            "post_manifest_name": manifest_name,
             **kwargs,
         }
         params = self._build_params_from_cli(
@@ -246,7 +250,7 @@ class BFS2Console(_CSVParityBFS2CLI):
         br_path: str = "",
         params_csv: str = "",
         output_dir: str = "project",
-        stages: str = "preprocess,segment,features,classify,track",
+        stages: str = DEFAULT_BATCH_STAGES,
         crop: bool | None = None,
         crop_percentage: int | None = None,
         crop_xy_only: bool | None = None,

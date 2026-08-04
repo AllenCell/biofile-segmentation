@@ -286,7 +286,6 @@ def collect_segment_widgets() -> dict[str, str]:
         # Use cropped input
         "seg_use_cropped",
         # I/O and performance
-        "seg_workers",
         "seg_save_individual_slices",
         "seg_save_3d_masks",
         "seg_use_gpu",
@@ -549,8 +548,6 @@ def collect_track_widgets() -> dict[str, str]:
         "track_save_csv",
         "track_verbose_logging",
         "track_debug_mode",
-        "track_async_io",
-        "track_io_workers",
         # Phenotype splitting (canonical registry keys consumed by the orchestrator)
         "phenotype_split_predictions",
         "phenotype_split_transitions",
