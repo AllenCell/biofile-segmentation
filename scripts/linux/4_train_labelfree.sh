@@ -39,7 +39,58 @@ PROJECTS=""
 for d in "$PROJ_ROOT"/*/; do
   [ -f "$d/configs/processing_parameters.csv" ] || continue
   if [ "$PARAMS_VARIANT" != "default" ] && [ -f "$d/configs/processing_parameters_${PARAMS_VARIANT}.csv" ]; then
-    cp -f "$d/configs/processing_parameters_${PARAMS_VARIANT}.csv" "$d/configs/processing_parameters.csv"
+    # This overwrites the canonical CSV; back it up first so a wrong variant choice is
+    # recoverable (nothing else restores it). Both copies are checked: this script runs
+    # `set -uo pipefail` WITHOUT -e, so an unchecked failure would not stop the loop and
+    # the next plate would be processed having already clobbered this one.
+    #
+    # Each copy goes to a temp file in the SAME directory, is verified, and is then moved
+    # into place — `cp` truncates its destination before writing, so a failure part-way
+    # leaves a partial file. A partial backup is worse than no backup: the `-f` guard
+    # below would accept it on the next run and let the real canonical be overwritten.
+    # mktemp in the same directory keeps the `mv` a rename, hence atomic.
+    cfg="$d/configs"
+    if [ ! -f "$cfg/processing_parameters.canonical_backup.csv" ]; then
+      tmp="$(mktemp "$cfg/.canonical_backup.XXXXXX")" ||
+        { echo "ERROR: could not create a temp file in $cfg"; exit 1; }
+      chmod 644 "$tmp"   # mktemp is 600; the params CSVs are world-readable
+      if ! cp -f "$cfg/processing_parameters.csv" "$tmp" ||
+         ! cmp -s "$cfg/processing_parameters.csv" "$tmp" ||
+         ! mv -f "$tmp" "$cfg/processing_parameters.canonical_backup.csv"; then
+        rm -f "$tmp"
+        echo "ERROR: could not back up $cfg/processing_parameters.csv"
+        echo "       Refusing to overwrite it with the $PARAMS_VARIANT variant."
+        exit 1
+      fi
+    fi
+    tmp="$(mktemp "$cfg/.processing_parameters.XXXXXX")" ||
+      { echo "ERROR: could not create a temp file in $cfg"; exit 1; }
+    chmod 644 "$tmp"
+    if ! cp -f "$cfg/processing_parameters_${PARAMS_VARIANT}.csv" "$tmp" ||
+       ! cmp -s "$cfg/processing_parameters_${PARAMS_VARIANT}.csv" "$tmp" ||
+       ! mv -f "$tmp" "$cfg/processing_parameters.csv"; then
+      rm -f "$tmp"
+      echo "ERROR: could not activate the $PARAMS_VARIANT variant in $cfg/"
+      echo "       The canonical CSV is preserved at processing_parameters.canonical_backup.csv"
+      exit 1
+    fi
+  elif [ "$PARAMS_VARIANT" = "default" ] && [ -f "$d/configs/processing_parameters.canonical_backup.csv" ]; then
+    # "default" means the CANONICAL params, but a previous variant run replaced
+    # processing_parameters.csv in place. Without restoring the backup, a "default" run
+    # silently trains on whichever variant ran last while the console reports "default".
+    # Same atomic temp-then-rename as above, and for the same reason.
+    cfg="$d/configs"
+    tmp="$(mktemp "$cfg/.processing_parameters.XXXXXX")" ||
+      { echo "ERROR: could not create a temp file in $cfg"; exit 1; }
+    chmod 644 "$tmp"
+    if ! cp -f "$cfg/processing_parameters.canonical_backup.csv" "$tmp" ||
+       ! cmp -s "$cfg/processing_parameters.canonical_backup.csv" "$tmp" ||
+       ! mv -f "$tmp" "$cfg/processing_parameters.csv"; then
+      rm -f "$tmp"
+      echo "ERROR: could not restore the canonical params in $cfg/"
+      echo "       Refusing to train on a stale variant labelled default."
+      exit 1
+    fi
   fi
   bc="$(basename "$d")"; PROJECTS="${PROJECTS:+$PROJECTS,}$bc=${d%/}"
 done
