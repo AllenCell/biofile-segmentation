@@ -455,6 +455,11 @@ def _get_selected_denoise_channels(params: dict, project_root: Path) -> list[int
     return parsed or [0]
 
 
+def _recast_uses_tile_levels(params: dict) -> bool:
+    """Opt-in toggle for tile-norm recast endpoints (CSV strings are truthy)."""
+    return str(get_param(params, "denoise_recast_use_tile_levels", "False")).strip().lower() in ("true", "1", "yes")
+
+
 def _gui_contrast_roles(params: dict) -> dict[str, int]:
     """Nuclei/cyto ``roles`` for the optimize-contrast recast, resolved from the page's
     ``nuclei_channel_index`` / ``cyto_channel_index`` params. Shared by the per-plate and
@@ -484,7 +489,12 @@ def gui_optimize_contrast_edits(project_dir: Path, params: dict) -> dict[str, st
     from bfs2.preprocessing.denoise_contrast import DEFAULT_HEADROOM, compute_optimize_contrast_edits
 
     roles = _gui_contrast_roles(params)
-    return compute_optimize_contrast_edits(Path(project_dir), roles, headroom=DEFAULT_HEADROOM)
+    return compute_optimize_contrast_edits(
+        Path(project_dir),
+        roles,
+        headroom=DEFAULT_HEADROOM,
+        use_tile_levels=_recast_uses_tile_levels(params),
+    )
 
 
 def gui_write_per_position_contrast(
@@ -504,7 +514,12 @@ def gui_write_per_position_contrast(
 
     roles = _gui_contrast_roles(params)
     written = write_per_position_contrast(
-        Path(project_dir), Path(filelist_path), roles, headroom=DEFAULT_HEADROOM, params_csv=Path(params_csv)
+        Path(project_dir),
+        Path(filelist_path),
+        roles,
+        headroom=DEFAULT_HEADROOM,
+        params_csv=Path(params_csv),
+        use_tile_levels=_recast_uses_tile_levels(params),
     )
     return written, sorted(fl_channels(roles))
 

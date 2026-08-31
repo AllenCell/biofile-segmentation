@@ -868,7 +868,7 @@ def uncrop_and_upsample_masks(
 
 
 def find_all_input_files(
-    raw_path: str, project_root: str, use_denoised: bool, use_raw: bool, custom_input_path: str, channel_index: int
+    raw_path: str, project_root: str, use_denoised: bool, use_raw: bool, channel_index: int
 ) -> list[Path]:
     """
     Find ALL input files for batch processing.
@@ -879,32 +879,11 @@ def find_all_input_files(
     logger.info(f"[find_all_input_files] raw_path={raw_path}")
     logger.info(f"[find_all_input_files] project_root={project_root}")
     logger.info(f"[find_all_input_files] use_denoised={use_denoised}, use_raw={use_raw}")
-    logger.info(f"[find_all_input_files] custom_input_path='{custom_input_path}'")
     logger.info(f"[find_all_input_files] channel_index={channel_index}")
 
     project_root = Path(project_root)
 
-    # Priority 1: Custom path
-    if custom_input_path and custom_input_path.strip() and str(custom_input_path).lower() not in ["", "nan", "none"]:
-        custom_path = Path(custom_input_path)
-        if custom_path.is_file():
-            return [custom_path]
-        elif custom_path.is_dir():
-            # Search recursively to find files in scene subfolders (e.g., filename_S0/)
-            # Use set() to deduplicate (Windows case-insensitive filesystem can match same file multiple times)
-            files = sorted(
-                set(
-                    list(custom_path.rglob(f"*_C{channel_index}_*.tif"))
-                    + list(custom_path.rglob(f"*_C{channel_index}_*.tiff"))
-                )
-            )
-            if files:
-                return files
-            # Fallback to all tiffs
-            files = sorted(set(list(custom_path.rglob("*.tif")) + list(custom_path.rglob("*.tiff"))))
-            return files if files else []
-
-    # Priority 2: Denoised
+    # Priority 1: Denoised
     if use_denoised:
         denoised_dir = project_root / "Denoised"
         if denoised_dir.exists() and denoised_dir.is_dir():
@@ -925,7 +904,7 @@ def find_all_input_files(
                 logger.warning(f"No channel-specific files found, using {len(files)} generic TIFF files")
                 return files
 
-    # Priority 3: Raw
+    # Priority 2: Raw
     if use_raw:
         raw_dir = project_root / "Raw"
         if raw_dir.exists() and raw_dir.is_dir():
@@ -945,8 +924,8 @@ def find_all_input_files(
                 logger.warning(f"No channel-specific files found, using {len(files)} generic TIFF files")
                 return files
 
-    # Priority 4: Original raw path
-    logger.info("[find_all_input_files] Trying Priority 4: raw_path")
+    # Priority 3: Original raw path
+    logger.info("[find_all_input_files] Trying Priority 3: raw_path")
     # Bind to a new name: rebinding the str-annotated parameter to a Path hides
     # the real type, so `return [raw_path]` looked like list[str].
     raw_dir = Path(raw_path)
@@ -2242,7 +2221,6 @@ def run_segmentation(
     # Parse parameters
     use_denoised = params.get("seg_use_denoised", "True").lower() == "true"
     use_raw = params.get("seg_use_raw", "False").lower() == "true"
-    custom_path = params.get("seg_custom_input_path", "").strip()  # Legacy, kept for backwards compatibility
     nuclei_model = params.get("seg_model_nuc", "")
     cyto_model = params.get("seg_model_cyto", "")
     run_nuclei = params.get("seg_run_nuclei", "True").lower() == "true"
@@ -2577,7 +2555,6 @@ def run_segmentation(
                 project_root=project_root,
                 use_denoised=use_denoised,
                 use_raw=use_raw,
-                custom_input_path=custom_path,
                 channel_index=nuclei_channel,
             )
         except Exception:
@@ -2847,7 +2824,6 @@ def run_segmentation(
             project_root=project_root,
             use_denoised=use_denoised,
             use_raw=use_raw,
-            custom_input_path=custom_path,
             channel_index=nuclei_channel,
         )
         logger.info(f"Loading nuclei channel from: {nuclei_input_path}")
@@ -2874,7 +2850,6 @@ def run_segmentation(
                 project_root=project_root,
                 use_denoised=use_denoised,
                 use_raw=use_raw,
-                custom_input_path=custom_path,
                 channel_index=cyto_channel,
             )
             logger.info(f"Loading cytoplasm channel from: {cyto_input_path}")
@@ -4548,7 +4523,6 @@ def run_segmentation_batch(
     # Parse input selection parameters
     use_denoised = params.get("seg_use_denoised", "True").lower() == "true"
     use_raw = params.get("seg_use_raw", "False").lower() == "true"
-    custom_path = params.get("seg_custom_input_path", "").strip()
     run_nuclei = params.get("seg_run_nuclei", "True").lower() == "true"
     run_cyto = params.get("seg_run_cyto", "True").lower() == "true"
 
@@ -4558,7 +4532,6 @@ def run_segmentation_batch(
         project_root=str(project_root),
         use_denoised=use_denoised,
         use_raw=use_raw,
-        custom_input_path=custom_path,
         channel_index=nuclei_channel,
     )
 
@@ -4606,7 +4579,6 @@ def run_segmentation_batch(
             project_root=str(project_root),
             use_denoised=use_denoised,
             use_raw=use_raw,
-            custom_input_path=custom_path,
             channel_index=cyto_channel,
         )
 
@@ -4854,7 +4826,6 @@ def run_segmentation_batch(
                         cyt_model = cyto_model_pool[model_key].get()
 
                     temp_params = params.copy()
-                    temp_params.pop("seg_custom_input_path", None)
                     temp_params["seg_use_denoised"] = "False"
                     temp_params["seg_use_raw"] = "False"
                     if assigned_device is not None:

@@ -1325,3 +1325,25 @@ class TestRunSegmentationPipelineChannelIndex:
     def test_run_segmentation_pipeline_unparseable_channel_defaults_to_zero(self, tmp_path):
         """A non-numeric channel name falls back to nuclei_channel=0."""
         assert self._run_and_capture("DAPI", tmp_path) == 0
+
+
+@pytest.mark.unit
+def test_find_all_input_files_falls_back_to_raw_path(tmp_path):
+    """With no Denoised/Raw project folders, discovery lands on the original raw_path
+    (the custom-path priority was removed with the unreachable seg_custom_input_path)."""
+    import tifffile
+
+    from bfs2.segmentation.orchestrator import find_all_input_files
+
+    raw_dir = tmp_path / "acq"
+    raw_dir.mkdir()
+    for t in (2, 1):
+        tifffile.imwrite(raw_dir / f"exp_C0_T{t:04d}.tif", np.zeros((4, 4), np.uint16))
+    files = find_all_input_files(
+        raw_path=str(raw_dir),
+        project_root=str(tmp_path / "proj"),
+        use_denoised=False,
+        use_raw=False,
+        channel_index=0,
+    )
+    assert [f.name for f in files] == ["exp_C0_T0001.tif", "exp_C0_T0002.tif"]

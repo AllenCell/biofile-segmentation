@@ -242,7 +242,6 @@ def collect_segment_widgets() -> dict[str, str]:
         # Multi-ROI
         "seg_multi_roi_enable",
         "seg_multi_roi_max_components",
-        "seg_multi_roi_min_gap_vox",
         "seg_multi_roi_open_radius",
         # Merge detection
         "seg_enable_merged",
@@ -272,8 +271,6 @@ def collect_segment_widgets() -> dict[str, str]:
         # Use cropped input
         "seg_use_cropped",
         # I/O and performance
-        "seg_save_individual_slices",
-        "seg_save_3d_masks",
         "seg_use_gpu",
         "seg_gpu_device",
         "seg_gpu_devices",
@@ -667,8 +664,6 @@ def collect_features_widgets() -> dict[str, str]:
         "cp_neighbor_expand_distance",
         "cp_neighbor_mask_path",
         "cp_neighbor_mask_pattern",
-        # Mask settings
-        "feat_mask_type",
         # Output settings
         "feat_output_add_timestamp",
         "feat_compartment_encoding",

@@ -45,6 +45,7 @@ _REGISTERED_READ_KEYS = (
     ("denoise_stall_timeout_s", "1800", "denoise"),
     ("denoise_vram_per_slot_gb", "8.0", "denoise"),
     ("denoise_cuda_visible_devices", "", "denoise"),
+    ("denoise_recast_use_tile_levels", "False", "denoise"),
     ("blackref_glob", "*.tif*", "preprocessing"),
     ("blackref_compression", "zlib", "preprocessing"),
     ("blackref_compresslevel", "6", "preprocessing"),
@@ -343,10 +344,22 @@ def test_stretch_extra_kwargs_cell_falls_back_to_nuclei():
 
 @pytest.mark.unit
 def test_migrate_heals_dead_registered_rows(tmp_path):
-    """Audit-B1 keys (zero readers anywhere) are removed from existing CSVs on migrate."""
+    """Audit B1/B2 dead keys are removed from existing CSVs on migrate."""
     from bfs2.config.params_io import load_params_csv, migrate_params_csv, save_params_csv
 
-    dead = ["crop_mode", "pipeline_run_visualize", "pipeline_scenes", "seg_lf_nuclei", "seg_lf_cell"]
+    dead = [
+        "crop_mode",
+        "pipeline_run_visualize",
+        "pipeline_scenes",
+        "seg_lf_nuclei",
+        "seg_lf_cell",
+        "seg_multi_roi_min_gap_vox",
+        "seg_save_individual_slices",
+        "seg_save_3d_masks",
+        "pipeline_checkpoints",
+        "feat_mask_type",
+        "seg_custom_input_path",
+    ]
     live = {"Parameter": "pipeline_selected_scenes", "Value": "scene-1", "Stage": "pipeline", "Description": ""}
     csv_path = tmp_path / "old.csv"
     save_params_csv(

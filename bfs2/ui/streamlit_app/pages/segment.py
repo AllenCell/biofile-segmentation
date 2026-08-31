@@ -1198,7 +1198,7 @@ def render_roi_settings(params: dict):
     # Multi-ROI Configuration
     with st.expander("Multi-ROI (Multi-Colony) Configuration"):
         st.markdown("**Multi-Colony Detection**")
-        multi_cols = st.columns(4)
+        multi_cols = st.columns(3)
 
         with multi_cols[0]:
             sm.checkbox("Enable Multi-ROI", "seg_multi_roi_enable", default=True)
@@ -1212,14 +1212,6 @@ def render_roi_settings(params: dict):
             )
 
         with multi_cols[2]:
-            sm.number_input(
-                "Min Gap Voxels",
-                "seg_multi_roi_min_gap_vox",
-                default=0,
-                min_value=0,
-            )
-
-        with multi_cols[3]:
             sm.number_input(
                 "Open Radius",
                 "seg_multi_roi_open_radius",
@@ -1679,18 +1671,6 @@ def render_performance_settings(params: dict):
                 "and different tuning settings."
             ),
         )
-
-    perf_cols = st.columns(2)
-
-    with perf_cols[0]:
-        sm.checkbox(
-            "Save Individual Slices",
-            "seg_save_individual_slices",
-            default=False,
-        )
-
-    with perf_cols[1]:
-        sm.checkbox("Save 3D Masks", "seg_save_3d_masks", default=True)
 
     # Debug Configuration
     with st.expander("Debug Configuration"):

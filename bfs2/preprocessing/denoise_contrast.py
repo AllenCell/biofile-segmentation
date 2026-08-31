@@ -90,6 +90,8 @@ def read_float_stats_sidecars(project_dir: Path, ch: int) -> dict[str, float] | 
     out_mode: list[float] = []
     in_p999: list[float] = []
     in_msp99: list[float] = []
+    tile_lows: list[float] = []
+    tile_highs: list[float] = []
     if denoise_dir.is_dir():
         for scene in sorted(p for p in denoise_dir.iterdir() if p.is_dir()):
             f = scene / f"float_stats_ch{ch}.json"
@@ -103,6 +105,10 @@ def read_float_stats_sidecars(project_dir: Path, ch: int) -> dict[str, float] | 
                 out_p99.append(float(d["p99"]))
             if "mode" in d:
                 out_mode.append(float(d["mode"]))
+            if d.get("tile_low") is not None:
+                tile_lows.append(float(d["tile_low"]))
+            if d.get("tile_high") is not None:
+                tile_highs.append(float(d["tile_high"]))
             ins = d.get("input_stats", {})
             if "p99.9" in ins:
                 in_p999.append(float(ins["p99.9"]))
@@ -115,6 +121,14 @@ def read_float_stats_sidecars(project_dir: Path, ch: int) -> dict[str, float] | 
         "out_mode": median(out_mode) if out_mode else 0.0,
         "in_p99_9": median(in_p999) if in_p999 else float("nan"),
         "in_median_slice_p99": median(in_msp99) if in_msp99 else float("nan"),
+        # Tile-norm levels (sidecars from BFS >= the #688 denoise): floor =
+        # median of the scene floors, ceiling = the brightest scene's ceiling.
+        # Finite-filtered like median(): Python's max() is order-dependent with
+        # NaN, so one corrupt scene would otherwise poison the plate ceiling.
+        "tile_low": median(tile_lows) if tile_lows else float("nan"),
+        "tile_high": max(finite_highs)
+        if (finite_highs := [v for v in tile_highs if math.isfinite(v)])
+        else float("nan"),
     }
 
 
@@ -165,6 +179,26 @@ def float_stats_recast(fs: dict[str, float], headroom: float, raw_max_val: float
         "out_max": float(fs["out_p99"]) * (1.0 + float(headroom)),
         "raw_max": float(max(1.0, round(raw_max_val))),
     }
+
+
+def apply_tile_levels_recast(recast: dict[str, float], fs: dict[str, float], headroom: float) -> bool:
+    """Overwrite ``out_min``/``out_max`` with the sidecar tile-norm levels, if present.
+
+    Opt-in alternative to the mode/P99.99 endpoints: ``out_min`` = the tile floor
+    (median per-tile P1 — the typical local background, robust to spatial
+    gradients) and ``out_max`` = the tile ceiling (brightest tile's P99) x
+    (1+headroom). Returns True when applied; False (recast untouched) when the
+    sidecars predate the tile stats or the levels are degenerate.
+    """
+    tile_low = float(fs.get("tile_low", float("nan")))
+    tile_high = float(fs.get("tile_high", float("nan")))
+    # isfinite, not just not-NaN: an inf from a corrupt sidecar would otherwise
+    # sail through the comparison and land as an invalid out_max.
+    if not math.isfinite(tile_low) or not math.isfinite(tile_high) or tile_high <= tile_low:
+        return False
+    recast["out_min"] = tile_low
+    recast["out_max"] = tile_high * (1.0 + float(headroom))
+    return True
 
 
 def cap_black_point(recast: dict[str, float], max_frac: float = DEFAULT_BLACK_POINT_MAX_FRAC) -> dict[str, float]:
@@ -220,6 +254,7 @@ def compute_optimize_contrast_edits(
     roles: dict[str, int],
     headroom: float = DEFAULT_HEADROOM,
     out_max_percentile: float = DEFAULT_OUT_MAX_PERCENTILE,
+    use_tile_levels: bool = False,
     raw_max_mult: dict[str, float] | None = None,
     raw_max_mult_default: float = DEFAULT_RAW_MAX_MULT_DEFAULT,
 ) -> dict[str, str]:
@@ -255,6 +290,10 @@ def compute_optimize_contrast_edits(
         omb = float_stats_out_max_base(project_dir, ch, out_max_percentile)
         if omb is not None:
             recast["out_max"] = omb * (1.0 + headroom)
+        if use_tile_levels:
+            # Opt-in: tile-norm levels replace the mode/percentile endpoints
+            # (falls through to them when the sidecars predate the tile stats).
+            apply_tile_levels_recast(recast, fs, headroom)
         cap_black_point(recast)
         edits.update(const_ch_edits(ch, recast))
     return edits
@@ -306,6 +345,8 @@ def read_float_stats_single_scene(scene_dir: Path, ch: int) -> dict[str, float] 
         "out_mode": float(d["mode"]) if "mode" in d else 0.0,
         "in_p99_9": float(ins["p99.9"]) if "p99.9" in ins else float("nan"),
         "in_median_slice_p99": float(ins["median_slice_p99"]) if "median_slice_p99" in ins else float("nan"),
+        "tile_low": float(d["tile_low"]) if d.get("tile_low") is not None else float("nan"),
+        "tile_high": float(d["tile_high"]) if d.get("tile_high") is not None else float("nan"),
     }
 
 
@@ -333,6 +374,7 @@ def compute_optimize_contrast_edits_per_scene(
     roles: dict[str, int],
     headroom: float = DEFAULT_HEADROOM,
     out_max_percentile: float = DEFAULT_OUT_MAX_PERCENTILE,
+    use_tile_levels: bool = False,
     raw_max_mult: dict[str, float] | None = None,
     raw_max_mult_default: float = DEFAULT_RAW_MAX_MULT_DEFAULT,
 ) -> dict[str, str]:
@@ -362,6 +404,8 @@ def compute_optimize_contrast_edits_per_scene(
         omb = float_stats_out_max_base_single_scene(scene_dir, ch, out_max_percentile)
         if omb is not None:
             recast["out_max"] = omb * (1.0 + headroom)
+        if use_tile_levels:
+            apply_tile_levels_recast(recast, fs, headroom)
         cap_black_point(recast)
         edits.update(const_ch_edits(ch, recast))
     return edits
@@ -427,6 +471,7 @@ def write_per_position_contrast(
     roles: dict[str, int],
     headroom: float = DEFAULT_HEADROOM,
     params_csv: Path | None = None,
+    use_tile_levels: bool = False,
 ) -> dict[int, dict[str, str]]:
     """Compute the per-position (per-scene) recast and write it as PER-ROW filelist columns.
 
@@ -457,7 +502,9 @@ def write_per_position_contrast(
     rows = df.to_dict(orient="records")
     written: dict[int, dict[str, str]] = {}
     for scene_dir, ridx in iter_scene_dir_rows(project_dir, rows):
-        edits = compute_optimize_contrast_edits_per_scene(scene_dir, roles, headroom=headroom)
+        edits = compute_optimize_contrast_edits_per_scene(
+            scene_dir, roles, headroom=headroom, use_tile_levels=use_tile_levels
+        )
         # Only the const_ch thresholds go per-row; denoise_method stays global in the params CSV.
         row_edits = {k: v for k, v in edits.items() if k != "denoise_method"}
         if not row_edits:

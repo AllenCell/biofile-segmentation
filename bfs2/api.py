@@ -1835,9 +1835,9 @@ def run_features(
                     # Detailed measurement categories
                     "basic_metrics": getattr(request, "basic_metrics", "voxels,int_mean,int_std"),
                     "position_metrics": getattr(request, "position_metrics", "centroid,bbox"),
-                    "percentiles": getattr(request, "percentiles", "p25,p50,p75"),
-                    "shape_basic": getattr(request, "shape_basic", "volume,surface_area,sphericity"),
-                    "shape_advanced": getattr(request, "shape_advanced", "major_axis,minor_axis"),
+                    "percentiles": getattr(request, "percentiles", ""),
+                    "shape_basic": getattr(request, "shape_basic", ""),
+                    "shape_advanced": getattr(request, "shape_advanced", ""),
                     # CellProfiler measurements
                     "cp_enabled": getattr(request, "cp_enabled", False),
                     # Individual measurement enable flags (from UI checkboxes)

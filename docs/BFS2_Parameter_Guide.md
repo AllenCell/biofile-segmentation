@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **726** — io: 21, preprocessing: 87, denoise: 49, segment: 202, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **723** — io: 21, preprocessing: 87, denoise: 50, segment: 199, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -146,7 +146,7 @@ _87 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_49 parameter(s) in stage `denoise`._
+_50 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -183,6 +183,7 @@ _49 parameter(s) in stage `denoise`._
 | `denoise_stall_timeout_s` | `1800` | Denoise watchdog: kill a shard after this many seconds without output |
 | `denoise_vram_per_slot_gb` | `8.0` | Denoise sharding: VRAM budget per GPU slot in GB |
 | `denoise_cuda_visible_devices` | `_(empty)_` | Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device) |
+| `denoise_recast_use_tile_levels` | `False` | Optimize-contrast recast from sidecar tile-norm levels (floor/ceiling) instead of mode/P99.99 |
 | `cp3_python` | `_(empty)_` | Cellpose 3 Python executable path (takes priority) |
 | `cp3_env_name` | `bfs2-cp3` | Environment name for CP3 |
 | `cp3_env_type` | `venv` | Environment type: conda, uv, or venv |
@@ -202,7 +203,7 @@ _49 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_202 parameter(s) in stage `segment`._
+_199 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -293,7 +294,6 @@ _202 parameter(s) in stage `segment`._
 | `seg_roi_viz_every_n` | `10` | ROI viz frequency (every N slices) |
 | `seg_multi_roi_enable` | `False` | Enable multi-ROI (multiple disconnected regions) |
 | `seg_multi_roi_max_components` | `5` | Maximum ROI components |
-| `seg_multi_roi_min_gap_vox` | `50` | Minimum gap between ROIs (voxels) |
 | `seg_multi_roi_open_radius` | `3` | Morphological opening radius |
 | `seg_stitch_percentile_low` | `1.0` | Stitched method percentile low |
 | `seg_stitch_percentile_high` | `99.0` | Stitched method percentile high |
@@ -391,8 +391,6 @@ _202 parameter(s) in stage `segment`._
 | `seg_save_merged_analysis` | `True` | Save merged cell analysis data |
 | `seg_save_merged_crops` | `True` | Save merged cell crop images |
 | `seg_use_cropped` | `False` | Use cropped data for segmentation |
-| `seg_save_individual_slices` | `False` | Save individual 2D slices |
-| `seg_save_3d_masks` | `True` | Save 3D mask volumes |
 | `seg_use_gpu_filtering` | `True` | Use GPU for mask filtering |
 | `seg_skip_if_exists` | `False` | Skip if output exists |
 | `seg_verbose_logging` | `False` | Verbose logging |
@@ -492,7 +490,7 @@ _74 parameter(s) in stage `track`._
 
 ## Feature Extraction
 
-_91 parameter(s) in stage `features`._
+_90 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -566,7 +564,6 @@ _91 parameter(s) in stage `features`._
 | `cp_neighbor_expand_distance` | `5` | Neighbor expansion distance (pixels) |
 | `cp_neighbor_mask_path` | `_(empty)_` | Relative path to neighbor detection mask directory |
 | `cp_neighbor_mask_pattern` | `_(empty)_` | Glob pattern for neighbor mask files |
-| `feat_mask_type` | `nuclei` | Mask compartment type: nuclei, cytoplasm, cell |
 | `feat_compartment_encoding` | `Column prefix (nuclei_Area, cyto_Area)` | Multi-compartment column encoding |
 | `feature_output_format` | `parquet` | Output format: parquet, csv, hdf5 |
 | `feat_output_add_timestamp` | `False` | Add timestamp to output filename |
@@ -764,18 +761,19 @@ _34 parameter(s) in stage `load_data`._
 
 ## Metadata
 
-_4 parameter(s) in stage `metadata`._
+_5 parameter(s) in stage `metadata`._
 
 | Parameter | Default | Description |
 |---|---|---|
 | `voxel_xy_um` | `_(empty)_` | XY pixel size in micrometers |
+| `frame_interval_min` | `_(empty)_` | Minutes per frame (time axis for exports/metrics; blank = label frames by index) |
 | `voxel_z_um` | `_(empty)_` | Z step size in micrometers |
 | `pixel_size_xy` | `_(empty)_` | XY pixel size in micrometers (alias for voxel_xy_um) |
 | `anisotropy_ratio` | `_(empty)_` | Z/XY anisotropy ratio |
 
 ## Pipeline
 
-_14 parameter(s) in stage `pipeline`._
+_13 parameter(s) in stage `pipeline`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -791,7 +789,6 @@ _14 parameter(s) in stage `pipeline`._
 | `pipeline_continue_on_error` | `False` | Pipeline page: continue with remaining files after a failure |
 | `pipeline_force_rerun` | `False` | Force rerun ignoring existing outputs |
 | `pipeline_continue_from` | `beginning` | Resume from stage: beginning, last_completed, or stage name |
-| `pipeline_checkpoints` | `True` | Save state after each stage |
 | `pipeline_selected_scenes` | `_(empty)_` | Comma-separated scenes to process (empty = all) |
 
 ## Plugins

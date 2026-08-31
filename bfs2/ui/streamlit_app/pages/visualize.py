@@ -21,6 +21,7 @@ from bfs2.classification.annotations import DEFAULT_MITOTIC_STAGES
 from bfs2.types.requests import (
     MONTAGE_TYPES,
     PROJECTION_TYPES,
+    TRACK_COLOR_MODES,
     FeatureHeatmapExportRequest,
     MaxProjectionExportRequest,
     MontageExportRequest,
@@ -1752,11 +1753,12 @@ def render_track_overlay_options(params: dict):
         )
 
     with col2:
-        track_color_options = ["track_id", "velocity", "class", "custom"]
+        # Offer exactly the modes the exporter implements (TRACK_COLOR_MODES),
+        # so the widget and the request validator cannot drift apart.
         sm.selectbox(
             "Color Tracks By",
             "track_color_by",
-            options=track_color_options,
+            options=list(TRACK_COLOR_MODES),
             default="track_id",
         )
 
@@ -3100,6 +3102,123 @@ def _write_projection_image(output_file: Path, array: np.ndarray) -> None:
     iio.imwrite(str(output_file), scaled.astype(np.uint16))
 
 
+def _to_display_rgb(array: np.ndarray) -> np.ndarray:
+    """Normalize any projection to a uint8 RGB render for annotation burning."""
+    import numpy as np
+
+    norm = normalize_image(np.asarray(array))
+    return np.stack([norm, norm, norm], axis=-1).astype(np.uint8)
+
+
+def _blend_label_overlay(rgb: np.ndarray, labels: np.ndarray, opacity: float) -> np.ndarray:
+    """Alpha-blend per-label colors onto a uint8 RGB image where labels > 0."""
+    import numpy as np
+
+    label_ids = np.unique(labels)
+    label_ids = label_ids[label_ids > 0]
+    if label_ids.size == 0 or opacity <= 0:
+        return rgb
+    # One vectorized pass: map every pixel's label to its palette row instead
+    # of scanning the full image once per label (thousands of nuclei add up).
+    palette = get_distinct_colors(min(int(label_ids.size), 64))
+    colors = np.array(
+        [[c * 255 for c in palette[i % len(palette)][:3]] for i in range(label_ids.size)],
+        dtype=np.float32,
+    )
+    slot = np.searchsorted(label_ids, labels)
+    slot = np.clip(slot, 0, label_ids.size - 1)
+    hit = label_ids[slot] == labels
+    out = rgb.astype(np.float32)
+    out[hit] = (1.0 - opacity) * out[hit] + opacity * colors[slot][hit]
+    return np.clip(out, 0, 255).astype(np.uint8)
+
+
+def _nice_scalebar_um(target_um: float) -> float:
+    """Largest 1/2/5 x 10^k length in micrometers not exceeding the target."""
+    import math
+
+    if target_um <= 0:
+        return 1.0
+    base = 10.0 ** math.floor(math.log10(target_um))
+    for mantissa in (5.0, 2.0):
+        if mantissa * base <= target_um:
+            return mantissa * base
+    return base
+
+
+def _draw_scalebar(rgb: np.ndarray, um_per_px: float) -> np.ndarray:
+    """Burn a white scale bar (with a µm label when PIL is present) bottom-right."""
+    import numpy as np
+
+    out = np.array(rgb, copy=True)
+    height, width = out.shape[:2]
+    bar_um = _nice_scalebar_um(width * um_per_px * 0.25)
+    bar_px = max(1, int(round(bar_um / um_per_px)))
+    bar_px = min(bar_px, max(1, width - 2))
+    thickness = max(2, height // 80)
+    margin = max(4, height // 40)
+    y0 = height - margin - thickness
+    x1 = width - margin
+    x0 = x1 - bar_px
+    out[y0 : y0 + thickness, max(0, x0) : x1] = 255
+    label = f"{bar_um:g} um"
+    try:
+        from PIL import Image, ImageDraw
+
+        img = Image.fromarray(out)
+        draw = ImageDraw.Draw(img)
+        text_y = max(0, y0 - margin - 8)
+        draw.text((max(0, x0), text_y), label, fill=(255, 255, 255))
+        out = np.asarray(img)
+    except Exception:  # noqa: BLE001 -- the unlabeled bar is still a scale bar
+        pass
+    return out
+
+
+def _load_label_projection(project_root: Path) -> np.ndarray | None:
+    """Max-project the first tracked (else segmented) mask stack to 2D labels."""
+    import numpy as np
+    import tifffile
+
+    for data_type in ("tracked", "segmented"):
+        mask_files = find_image_files(project_root, data_type)
+        if mask_files:
+            labels = np.asarray(tifffile.imread(str(mask_files[0])))
+            while labels.ndim > 2:
+                labels = labels.max(axis=0)
+            return labels
+    return None
+
+
+def _annotate_projection(request: MaxProjectionExportRequest, projected: np.ndarray) -> np.ndarray:
+    """Apply the requested burned-in annotations, or return the data unchanged.
+
+    With neither annotation requested the exact projection values pass through
+    (TIFF keeps them bit-exact). Any annotation turns the export into a uint8
+    RGB display render — a burned-in overlay or scale bar is inherently a
+    display product, not measurement data.
+    """
+    if not (request.proj_overlay_masks or (request.export_scalebar and request.scalebar_um_per_px)):
+        if request.export_scalebar and not request.scalebar_um_per_px:
+            print("[EXPORT] Scale bar requested but no XY pixel size is set (voxel_xy_um); skipping the bar")
+        return projected
+    rgb = _to_display_rgb(projected)
+    if request.proj_overlay_masks:
+        labels = _load_label_projection(request.project_root)
+        if labels is not None and labels.shape == rgb.shape[:2]:
+            rgb = _blend_label_overlay(rgb, labels, float(request.proj_opacity))
+        elif labels is None:
+            print("[EXPORT] Mask overlay requested but no tracked/segmented masks were found; exporting without it")
+        else:
+            print(
+                f"[EXPORT] Mask overlay skipped: mask shape {labels.shape} does not match "
+                f"projection shape {rgb.shape[:2]}"
+            )
+    if request.export_scalebar and request.scalebar_um_per_px:
+        rgb = _draw_scalebar(rgb, float(request.scalebar_um_per_px))
+    return rgb
+
+
 def export_max_projection(request: MaxProjectionExportRequest) -> None:
     """Export a Z projection.
 
@@ -3130,7 +3249,7 @@ def export_max_projection(request: MaxProjectionExportRequest) -> None:
 
     data = tifffile.imread(str(tiff_files[0]))
     if data.ndim < 3:
-        _write_projection_image(output_file, data)
+        _write_projection_image(output_file, _annotate_projection(request, data))
         return
 
     z_axis = -3 if data.ndim > 3 else 0
@@ -3180,7 +3299,7 @@ def export_max_projection(request: MaxProjectionExportRequest) -> None:
             if projected.size and float(np.nanmax(np.abs(projected))) <= info_max:
                 projected = projected.astype(narrowed)
 
-    _write_projection_image(output_file, projected)
+    _write_projection_image(output_file, _annotate_projection(request, projected))
 
 
 def export_zstack_movie(request: ZStackMovieExportRequest) -> None:
@@ -3260,13 +3379,153 @@ def export_zstack_movie(request: ZStackMovieExportRequest) -> None:
         iio.imwrite(str(output_file), frames, fps=fps)
 
 
-def export_track_overlay(request: TrackOverlayExportRequest) -> None:
-    """Export track overlay video.
+def _track_color_map(tracks: dict, color_by: str) -> dict:
+    """Per-track RGB (floats in [0,1]) for the requested coloring mode.
 
-    Parameters used: track_fps, track_tail, track_color_by, track_show_ids
+    "track_id" assigns each track a distinct hue; "velocity" colormaps each
+    track by its mean per-frame step distance (px/frame), so faster tracks
+    stand apart from slower ones.
+    """
+    import numpy as np
+
+    track_ids = sorted(tracks.keys())
+    if color_by != "velocity":
+        colors = get_distinct_colors(len(track_ids))
+        return {tid: colors[i][:3] for i, tid in enumerate(track_ids)}
+
+    speeds = {}
+    for tid in track_ids:
+        points = sorted(tracks[tid])  # (t, z, y, x) sorts by t first
+        steps = []
+        for (t0, _z0, y0, x0), (t1, _z1, y1, x1) in zip(points, points[1:], strict=False):
+            dt = t1 - t0
+            if dt > 0:
+                steps.append(float(np.hypot(y1 - y0, x1 - x0)) / dt)
+        speeds[tid] = float(np.mean(steps)) if steps else 0.0
+
+    vmax = max(speeds.values(), default=0.0)
+    from matplotlib import colormaps
+
+    cmap = colormaps["viridis"]
+    return {tid: tuple(cmap(speeds[tid] / vmax if vmax > 0 else 0.0)[:3]) for tid in track_ids}
+
+
+def _format_frame_timestamp(t: int, frame_interval_min: float | None) -> str:
+    """Timestamp label for frame ``t``: elapsed time when the interval is known."""
+    if frame_interval_min is None:
+        return f"t={t}"
+    total_min = t * frame_interval_min
+    if total_min >= 60:
+        # Round to whole minutes BEFORE splitting: rounding the remainder
+        # alone turns 119.7 min into "1:60 h".
+        total = round(total_min)
+        return f"{total // 60}:{total % 60:02d} h"
+    return f"{total_min:g} min"
+
+
+def _draw_frame_annotations(frame: np.ndarray, id_labels: list, timestamp_text: str | None) -> np.ndarray:
+    """Burn track-id labels and/or a timestamp into a uint8 RGB frame via PIL."""
+    import numpy as np
+
+    if not id_labels and not timestamp_text:
+        return frame
+    try:
+        from PIL import Image, ImageDraw
+    except ImportError:
+        print("[EXPORT] Pillow is not installed; skipping track-id/timestamp labels")
+        return frame
+
+    img = Image.fromarray(frame)
+    draw = ImageDraw.Draw(img)
+    height, width = frame.shape[:2]
+    for text, y, x in id_labels:
+        tx = min(max(0, int(x) + 5), max(0, width - 8 * len(text)))
+        ty = min(max(0, int(y) - 12), max(0, height - 12))
+        draw.text((tx, ty), text, fill=(255, 255, 255))
+    if timestamp_text:
+        draw.text((6, 4), timestamp_text, fill=(255, 255, 255))
+    return np.asarray(img)
+
+
+def _build_track_overlay_frames(
+    request: TrackOverlayExportRequest,
+    tracks: dict,
+    track_colors: dict,
+    image_files: list,
+    n_frames: int,
+) -> list:
+    """Render the track-overlay frames: image MIP, trails, markers, annotations.
+
+    Extracted from ``export_track_overlay`` so the drawing loop is testable
+    without imageio (only the final video write needs it).
     """
     import numpy as np
     import tifffile
+
+    tail_length = request.track_tail
+    frames = []
+    for t in range(n_frames):
+        # Load and max-project image
+        img_data = tifffile.imread(str(image_files[t]))
+        if img_data.ndim > 2:
+            img_2d = img_data.max(axis=tuple(range(img_data.ndim - 2)))
+        else:
+            img_2d = img_data
+
+        # Normalize to RGB
+        img_norm = normalize_image(img_2d)
+        frame = np.stack([img_norm, img_norm, img_norm], axis=-1).astype(np.float32)
+
+        # Draw tracks
+        id_labels: list[tuple[str, float, float]] = []
+        for tid, points in tracks.items():
+            # Filter points for this timepoint and tail
+            relevant = [(pt[2], pt[3]) for pt in points if t - tail_length <= pt[0] <= t]
+            if len(relevant) < 1:
+                continue
+
+            color = track_colors[tid]
+            color_rgb = [int(c * 255) for c in color[:3]]
+
+            # Draw trail
+            for i in range(len(relevant) - 1):
+                y1, x1 = int(relevant[i][0]), int(relevant[i][1])
+                y2, x2 = int(relevant[i + 1][0]), int(relevant[i + 1][1])
+
+                # Simple line drawing (Bresenham-like)
+                dy, dx = abs(y2 - y1), abs(x2 - x1)
+                steps = max(dy, dx, 1)
+                for s in range(steps + 1):
+                    yy = int(y1 + (y2 - y1) * s / steps)
+                    xx = int(x1 + (x2 - x1) * s / steps)
+                    if 0 <= yy < frame.shape[0] and 0 <= xx < frame.shape[1]:
+                        frame[yy, xx] = color_rgb
+
+            # Draw current position marker (circle)
+            current = [(pt[2], pt[3]) for pt in points if pt[0] == t]
+            if current:
+                cy, cx = int(current[0][0]), int(current[0][1])
+                for dy in range(-3, 4):
+                    for dx in range(-3, 4):
+                        if dy * dy + dx * dx <= 9:  # Circle radius 3
+                            yy, xx = cy + dy, cx + dx
+                            if 0 <= yy < frame.shape[0] and 0 <= xx < frame.shape[1]:
+                                frame[yy, xx] = color_rgb
+                if request.track_show_ids:
+                    id_labels.append((str(tid), cy, cx))
+
+        frame_u8 = frame.astype(np.uint8)
+        timestamp_text = _format_frame_timestamp(t, request.frame_interval_min) if request.export_timestamp else None
+        frames.append(_draw_frame_annotations(frame_u8, id_labels, timestamp_text))
+    return frames
+
+
+def export_track_overlay(request: TrackOverlayExportRequest) -> None:
+    """Export track overlay video.
+
+    Parameters used: track_fps, track_tail, track_color_by, track_show_ids,
+    export_timestamp, frame_interval_min
+    """
 
     if not HAS_IMAGEIO:
         st.error("imageio not installed. Install with: pip install imageio[ffmpeg]")
@@ -3274,7 +3533,6 @@ def export_track_overlay(request: TrackOverlayExportRequest) -> None:
 
     output_file = request.output_file
     fps = request.track_fps
-    tail_length = request.track_tail
 
     # Load tracking data
     tracking_data = load_tracking_data(request.project_root)
@@ -3318,10 +3576,8 @@ def export_track_overlay(request: TrackOverlayExportRequest) -> None:
         st.error("No tracks found in tracking data.")
         return
 
-    # Assign colors to tracks
-    track_ids = sorted(tracks.keys())
-    colors = get_distinct_colors(len(track_ids))
-    track_colors = {tid: colors[i] for i, tid in enumerate(track_ids)}
+    # Assign colors to tracks per the requested mode
+    track_colors = _track_color_map(tracks, request.track_color_by)
 
     # Determine number of timepoints
     max_t = max(max(pt[0] for pt in pts) for pts in tracks.values()) + 1
@@ -3332,55 +3588,7 @@ def export_track_overlay(request: TrackOverlayExportRequest) -> None:
         print(f"[EXPORT] Capping export to first {MAX_EXPORT_FRAMES} of {n_frames} frames (U6 memory bound)")
         n_frames = MAX_EXPORT_FRAMES
 
-    frames = []
-    for t in range(n_frames):
-        # Load and max-project image
-        img_data = tifffile.imread(str(image_files[t]))
-        if img_data.ndim > 2:
-            img_2d = img_data.max(axis=tuple(range(img_data.ndim - 2)))
-        else:
-            img_2d = img_data
-
-        # Normalize to RGB
-        img_norm = normalize_image(img_2d)
-        frame = np.stack([img_norm, img_norm, img_norm], axis=-1).astype(np.float32)
-
-        # Draw tracks
-        for tid, points in tracks.items():
-            # Filter points for this timepoint and tail
-            relevant = [(pt[2], pt[3]) for pt in points if t - tail_length <= pt[0] <= t]
-            if len(relevant) < 1:
-                continue
-
-            color = track_colors[tid]
-            color_rgb = [int(c * 255) for c in color[:3]]
-
-            # Draw trail
-            for i in range(len(relevant) - 1):
-                y1, x1 = int(relevant[i][0]), int(relevant[i][1])
-                y2, x2 = int(relevant[i + 1][0]), int(relevant[i + 1][1])
-
-                # Simple line drawing (Bresenham-like)
-                dy, dx = abs(y2 - y1), abs(x2 - x1)
-                steps = max(dy, dx, 1)
-                for s in range(steps + 1):
-                    yy = int(y1 + (y2 - y1) * s / steps)
-                    xx = int(x1 + (x2 - x1) * s / steps)
-                    if 0 <= yy < frame.shape[0] and 0 <= xx < frame.shape[1]:
-                        frame[yy, xx] = color_rgb
-
-            # Draw current position marker (circle)
-            current = [(pt[2], pt[3]) for pt in points if pt[0] == t]
-            if current:
-                cy, cx = int(current[0][0]), int(current[0][1])
-                for dy in range(-3, 4):
-                    for dx in range(-3, 4):
-                        if dy * dy + dx * dx <= 9:  # Circle radius 3
-                            yy, xx = cy + dy, cx + dx
-                            if 0 <= yy < frame.shape[0] and 0 <= xx < frame.shape[1]:
-                                frame[yy, xx] = color_rgb
-
-        frames.append(frame.astype(np.uint8))
+    frames = _build_track_overlay_frames(request, tracks, track_colors, image_files, n_frames)
 
     # Write video
     suffix = output_file.suffix.lower()

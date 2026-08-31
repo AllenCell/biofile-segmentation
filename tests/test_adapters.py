@@ -124,9 +124,26 @@ class TestParamsAdapter:
         assert r.end_timepoint == -1  # was CLI 999999
         assert r.n_rings == 5  # was CLI 3
         assert r.cp_neighbor_expand_distance == 5  # was CLI 0
-        assert r.cp_intensity == "IntegratedIntensity,MeanIntensity,StdIntensity"  # was CLI ""
-        assert r.cp_areashape == "Area,Perimeter,FormFactor"  # was CLI ""
+        # CP-computed metric lists are empty opt-in (audit Track D / #686 canon):
+        # a non-empty default force-enabled CellProfiler with cp_enabled=False.
+        assert r.cp_intensity == ""
+        assert r.cp_areashape == ""
         assert r.basic_metrics == "voxels,int_mean,int_std"  # was CLI volume,surface_area,sphericity
+
+    def test_params_to_feature_request_empty_csv_does_not_force_cellprofiler(self, tmp_path):
+        """A defaults-only CSV must leave every CP auto-enable trigger empty:
+        batch_processor enables CP when shape_basic/shape_advanced/percentiles
+        are non-empty, which made feat_cp_enabled=False ineffective."""
+        from bfs2.adapters import params_to_feature_request
+
+        r = params_to_feature_request({}, Path("m"), Path("r"), tmp_path, ["C0"])
+        assert r.cp_enabled is False
+        assert r.shape_basic == ""
+        assert r.shape_advanced == ""
+        assert r.percentiles == ""
+        # explicit CSV opt-in still flows through
+        r = params_to_feature_request({"feat_shape_basic": "volume,sphericity"}, Path("m"), Path("r"), tmp_path, ["C0"])
+        assert r.shape_basic == "volume,sphericity"
 
     def test_params_to_preprocess_request_single_source(self, tmp_path):
         """The preprocess mapper reads black_reference_path from CSV 'br_path'
@@ -425,8 +442,10 @@ class TestFeatureAdapterRuntimeFields:
             tmp_path,
             ["C0"],
             input_source="srcA",
-            compartments=[{"dir": "nuc", "pattern": "*_cp_masks*.tif", "label": "nuclei"},
-                          {"dir": "cyto", "pattern": "*_cell*.tif", "label": "cyto"}],
+            compartments=[
+                {"dir": "nuc", "pattern": "*_cp_masks*.tif", "label": "nuclei"},
+                {"dir": "cyto", "pattern": "*_cell*.tif", "label": "cyto"},
+            ],
             selected_scene_keys=["s1", "s2"],
         )
         assert r.input_source == "srcA"  # F2

@@ -834,6 +834,12 @@ DEFAULT_PARAMS = [
         "Description": "Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device)",
     },
     {
+        "Parameter": "denoise_recast_use_tile_levels",
+        "Value": "False",
+        "Stage": "denoise",
+        "Description": "Optimize-contrast recast from sidecar tile-norm levels (floor/ceiling) instead of mode/P99.99",
+    },
+    {
         "Parameter": "cp3_python",
         "Value": "",
         "Stage": "denoise",
@@ -991,6 +997,12 @@ DEFAULT_PARAMS = [
     },
     # Pixel sizes
     {"Parameter": "voxel_xy_um", "Value": "", "Stage": "metadata", "Description": "XY pixel size in micrometers"},
+    {
+        "Parameter": "frame_interval_min",
+        "Value": "",
+        "Stage": "metadata",
+        "Description": "Minutes per frame (time axis for exports/metrics; blank = label frames by index)",
+    },
     {"Parameter": "voxel_z_um", "Value": "", "Stage": "metadata", "Description": "Z step size in micrometers"},
     # TIFF-folder input parsing (see bfs2/io/tiff_folder.py)
     {
@@ -1503,12 +1515,6 @@ DEFAULT_PARAMS = [
         "Value": "5",
         "Stage": "segment",
         "Description": "Maximum ROI components",
-    },
-    {
-        "Parameter": "seg_multi_roi_min_gap_vox",
-        "Value": "50",
-        "Stage": "segment",
-        "Description": "Minimum gap between ROIs (voxels)",
     },
     {
         "Parameter": "seg_multi_roi_open_radius",
@@ -2090,13 +2096,6 @@ DEFAULT_PARAMS = [
     },
     # Segmentation - I/O and Performance
     {
-        "Parameter": "seg_save_individual_slices",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Save individual 2D slices",
-    },
-    {"Parameter": "seg_save_3d_masks", "Value": "True", "Stage": "segment", "Description": "Save 3D mask volumes"},
-    {
         "Parameter": "seg_use_gpu_filtering",
         "Value": "True",
         "Stage": "segment",
@@ -2531,13 +2530,6 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "features",
         "Description": "Glob pattern for neighbor mask files",
-    },
-    # Features - Compartment/Mask Settings
-    {
-        "Parameter": "feat_mask_type",
-        "Value": "nuclei",
-        "Stage": "features",
-        "Description": "Mask compartment type: nuclei, cytoplasm, cell",
     },
     # Features - Output Settings
     {
@@ -3434,12 +3426,6 @@ DEFAULT_PARAMS = [
         "Value": "beginning",
         "Stage": "pipeline",
         "Description": "Resume from stage: beginning, last_completed, or stage name",
-    },
-    {
-        "Parameter": "pipeline_checkpoints",
-        "Value": "True",
-        "Stage": "pipeline",
-        "Description": "Save state after each stage",
     },
     {
         "Parameter": "pipeline_selected_scenes",
