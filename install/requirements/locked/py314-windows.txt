@@ -182,7 +182,7 @@ fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.32.3
+filelock==3.32.4
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -804,7 +804,7 @@ termcolor==3.3.0
     # via fire
 threadpoolctl==3.6.0
     # via scikit-learn
-tifffile==2026.8.16
+tifffile==2026.8.23
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
