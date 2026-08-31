@@ -518,7 +518,7 @@ packaging==26.3
     #   vispy
     #   xarray
     #   zarr
-pandas==2.3.3
+pandas==3.0.5
     # via
     #   bfs2 (pyproject.toml)
     #   napari
@@ -667,8 +667,6 @@ python-multipart==0.0.32
     # via streamlit
 pythonnet==3.1.0
     # via pywebview
-pytz==2026.3.post1
-    # via pandas
 pywebview==6.2.1
     # via bfs2 (pyproject.toml)
 pywin32==312

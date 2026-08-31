@@ -155,7 +155,12 @@ class TestRoundTripDataFlow:
         assert raw_load(csv_path)["lf_ch0_out_min"] == "0.0"
 
         # User edits externally (as if in Excel)
-        df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
+        # dtype=str keeps "Value" as object. Without it pandas infers float64
+        # from the all-numeric column, and assigning a str into a float64 column
+        # is a TypeError on pandas 3 (it was a FutureWarning on 2.x). A params
+        # CSV is text end to end -- the loader hands back strings -- so reading
+        # it as text is also the faithful simulation of an external edit.
+        df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""], dtype=str)
         df.loc[df["Parameter"] == "lf_ch0_out_min", "Value"] = "0.5"
         df.loc[df["Parameter"] == "lf_ch0_out_max", "Value"] = "2.5"
         df.to_csv(csv_path, index=False)
