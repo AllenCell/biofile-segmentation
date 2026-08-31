@@ -120,6 +120,12 @@ def render_sidebar():
         if project_root != current_project:
             set_state("project_root", project_root)
             save_last_project_root(project_root)
+            # Capture the loaded file list BEFORE reset_project_state() clears
+            # csv_filepath. Reading it afterwards always yields None, so the new
+            # project's CSV was written with an empty file_list_csv and the Load
+            # Data page -- which only auto-loads when that value is set -- came up
+            # blank even though a file list was open a moment earlier.
+            carried_file_list = get_state("csv_filepath")
             # Clear all project-specific state from previous project
             reset_project_state()
             # Reinitialize params from the new project location
@@ -129,7 +135,7 @@ def render_sidebar():
             # Ensure the new project's CSV exists and has the correct
             # project_root BEFORE init_params() reads it, so a stale
             # project_root row in a copied CSV cannot mislead the app.
-            ensure_project_dir_synced(project_root, file_list_csv=get_state("csv_filepath"))
+            ensure_project_dir_synced(project_root, file_list_csv=carried_file_list)
             init_params()
             # Save project_root to params
             set_param("project_root", project_root, save=True)
@@ -171,6 +177,8 @@ def render_sidebar():
                     # reads the new CSV location (not the previous project's).
                     set_state("project_root", str(browse_dir))
                     save_last_project_root(str(browse_dir))
+                    # Capture before the reset clears it — see the typed-input flow.
+                    carried_file_list = get_state("csv_filepath")
                     # Clear all project-specific state from previous project
                     reset_project_state()
                     # Reinitialize params from the new project location
@@ -178,7 +186,7 @@ def render_sidebar():
 
                     # Pre-empt stale project_root rows in the target CSV,
                     # mirroring the typed-input flow above.
-                    ensure_project_dir_synced(str(browse_dir), file_list_csv=get_state("csv_filepath"))
+                    ensure_project_dir_synced(str(browse_dir), file_list_csv=carried_file_list)
                     init_params()
                     set_param("project_root", str(browse_dir), save=True)
                     # Auto-detect completed stages from the new project directory
