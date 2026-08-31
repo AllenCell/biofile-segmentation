@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.31.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.31.0...v2.31.1) (2026-08-23)
+
+
+### Fixed
+
+* **docker:** install crun and set XDG_RUNTIME_DIR for rootless podman on runner ([#704](https://github.com/AllenCell/biofile-segmentation/issues/704)) ([156b9c9](https://github.com/AllenCell/biofile-segmentation/commit/156b9c91366efa2135585ab12f8b8222e938baec))
+* **installer:** re-pin centrosome manylinux cp314/cp314t hashes after wheel rebuild ([#702](https://github.com/AllenCell/biofile-segmentation/issues/702)) ([3f383c8](https://github.com/AllenCell/biofile-segmentation/commit/3f383c8191fcbeebed960872b1852adc570cf5be))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([f513543](https://github.com/AllenCell/biofile-segmentation/commit/f51354372231e89a12e1875b74f2b83ba4373b52))
+
 ## [2.31.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.30.3...v2.31.0) (2026-08-23)
 
 
