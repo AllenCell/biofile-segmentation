@@ -17,12 +17,15 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
 import streamlit as st
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "init_state",
@@ -705,36 +708,57 @@ def restore_completed_stages_from_disk(project_root: Path | str | None = None) -
         project_root = get_state("project_root", "project")
     project = Path(project_root) if isinstance(project_root, str) else project_root
 
-    completed = []
-
-    # First, try to load from params CSV
-    try:
-        from .params import get_param, get_params
-
-        params = get_params()
-        saved_stages = get_param(params, "stages_completed", "")
-        if saved_stages:
-            completed = [s.strip() for s in saved_stages.split(",") if s.strip()]
-    except Exception:
-        pass
-
-    # Then, auto-detect from disk and merge
+    # The OUTPUT TREE decides, not the parameters CSV.
+    #
+    # This used to seed `completed` from the CSV's `stages_completed` and then
+    # UNION the disk detection into it. Nothing tied that CSV value to this
+    # project, so reusing a parameters CSV against a new output path carried the
+    # previous project's completed stages across: a brand-new empty project
+    # reported preprocessing/segmentation/tracking as done, and the merged list
+    # was written back to the CSV, making the false state permanent.
+    #
+    # auto_detect_completed_stages covers every stage the pipeline produces
+    # (preprocessing, load_data, segmentation, tracking, features,
+    # classification), so disk evidence alone is sufficient as well as
+    # authoritative. A CSV claim that this project's tree does not corroborate is
+    # exactly what must NOT survive.
     detected = auto_detect_completed_stages(project)
-    for stage in detected:
-        if stage not in completed:
-            completed.append(stage)
+    completed = list(detected)
 
     # Update session state
     set_state("stages_completed", completed)
 
-    # Save back to CSV if we detected new stages
-    if detected:
-        try:
-            from .params import set_param
+    # Write back unconditionally. The previous `if detected:` guard meant an empty
+    # result left the CSV untouched, so a stale value survived the very run meant
+    # to reset it.
+    #
+    # A failure here must NOT be swallowed. This write is now the mechanism that
+    # clears stale state, so losing it silently reinstates the bug this function
+    # exists to prevent: the session would show the right stages while the CSV
+    # kept the wrong ones and reasserted them on the next load. Not raised,
+    # because all five callers are Streamlit render paths in app.py and an
+    # exception there takes the page down; surfaced instead, so it cannot pass
+    # unnoticed.
+    try:
+        from .params import set_param
 
-            set_param("stages_completed", ",".join(completed), save=True)
-        except Exception:
-            pass
+        set_param("stages_completed", ",".join(completed), save=True)
+    except Exception as exc:
+        logger.error(
+            "Could not write stages_completed=%r back to the parameters CSV for project %s: %s. "
+            "The stage list shown is correct for this run, but the CSV still holds the previous "
+            "value and will reassert it on the next load. Fix the CSV's permissions or path, then "
+            "reselect the project.",
+            ",".join(completed),
+            project,
+            exc,
+        )
+        st.error(
+            f"Could not save the completed-stage list to the parameters CSV for {project}. "
+            f"The stages shown are correct for this run, but the CSV still holds the previous "
+            f"value and will reassert it next time this project is opened. "
+            f"Check the CSV's location and permissions, then reselect the project. ({exc})"
+        )
 
     return completed
 
