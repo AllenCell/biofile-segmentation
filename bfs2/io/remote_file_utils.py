@@ -909,6 +909,45 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
         wrapped.close()
 
 
+def scenes_present_in_file(
+    declared_scenes: int,
+    num_timepoints: int,
+    num_z: int,
+    channel_factor: int,
+    sequence_count: int,
+) -> int:
+    """Clamp a declared scene count to the scenes the file can actually serve.
+
+    ``XYPosLoop`` records the positions NIS-Elements was *configured* to acquire.
+    That is not the same as the positions a given file holds: an interrupted
+    acquisition, or one split across several ``.nd2`` parts, carries the full
+    configured count in every part while each part stores a fraction of the
+    frames. Advertising a scene that cannot be read is strictly worse than
+    reporting the true count -- the index computed for it runs past the end of
+    the chunkmap and the read dies with a bare "Frame not found", after the UI
+    has already offered the scene and expanded a row for it.
+
+    Returns ``declared_scenes`` unchanged when the frame count is unknown
+    (``sequence_count`` of 0) or already consistent, so a file whose metadata is
+    trustworthy is never altered.
+    """
+    frames_per_scene = num_timepoints * num_z * channel_factor
+    if frames_per_scene <= 0 or sequence_count <= 0:
+        return declared_scenes
+    present = sequence_count // frames_per_scene
+    if present == 0:
+        # Fewer frames than one whole scene: the file is truncated mid-scene.
+        # Reported as a single (incomplete) scene rather than zero -- the frames
+        # that exist are readable and worth salvaging, `_get_frame_index` coerces
+        # a zero scene count back to 1 anyway, and `metadata_extractor` builds its
+        # scene list with `range(num_scenes)`, so zero would hide the partial data
+        # entirely while the reader still indexed as though one scene existed.
+        return min(declared_scenes, 1) if declared_scenes > 0 else declared_scenes
+    if declared_scenes > present:
+        return present
+    return declared_scenes
+
+
 class RemoteND2Reader:
     """Read ND2 files from S3/HTTP using byte-range requests, or from local/network paths.
 
@@ -1412,30 +1451,55 @@ class RemoteND2Reader:
                         self.num_timepoints = int(possible_t)  # Ensure native Python int
                         logger.debug(f"Inferred timepoints: {self.num_timepoints}")
 
-            # Validate num_scenes against actual frame count — but only if num_scenes
-            # was NOT set by the authoritative XYPosLoop in ImageMetadataLV!.
-            # XYPosLoop count reflects NIS-Elements configuration and should be trusted
-            # even if sequence_count is lower (e.g., interrupted acquisition).
+            # Validate num_scenes against the frames the file actually holds.
+            #
+            # XYPosLoop in ImageMetadataLV! records the positions NIS-Elements was
+            # CONFIGURED to acquire, which is not the same as the positions this file
+            # contains: an interrupted acquisition, or one split across several .nd2
+            # parts, carries the full configured count in every part. This used to be
+            # exempted from the check on the grounds that XYPosLoop is authoritative,
+            # but advertising a scene that cannot be read is strictly worse than
+            # reporting the true count -- `_get_frame_index` then computes an index
+            # past the end of the chunkmap and the read dies with a bare
+            # "Frame not found ... Available frames: 0-N", after the UI has already
+            # offered the scene, listed it, and expanded a per-scene row for it.
+            #
+            # The frame count wins. Scenes that were configured but never written are
+            # not readable by any code path, so trimming to what exists loses nothing
+            # and keeps every consumer (preview, scene picker, per-scene expansion)
+            # agreeing with the file.
             frames_per_scene = self.num_timepoints * self.num_z * channel_factor
-            if frames_per_scene > 0 and self.sequence_count > 0 and not scenes_from_loop:
-                actual_scenes = self.sequence_count // frames_per_scene
-                if actual_scenes > 0 and self.num_scenes > actual_scenes:
-                    logger.warning(
-                        f"Correcting num_scenes from {self.num_scenes} to {actual_scenes} "
-                        f"(sequence_count={self.sequence_count}, frames_per_scene={frames_per_scene})"
+            actual_scenes = scenes_present_in_file(
+                self.num_scenes,
+                self.num_timepoints,
+                self.num_z,
+                channel_factor,
+                self.sequence_count,
+            )
+            if actual_scenes != self.num_scenes:
+                logger.warning(
+                    f"Correcting num_scenes from {self.num_scenes} to {actual_scenes} "
+                    f"(sequence_count={self.sequence_count}, frames_per_scene={frames_per_scene})"
+                    + (
+                        " — the file declares more positions than it contains, which is "
+                        "normal for an interrupted acquisition or one split across "
+                        "several .nd2 parts."
+                        if scenes_from_loop
+                        else ""
                     )
-                    self.num_scenes = actual_scenes
-                    # Trim scene-related lists to match
-                    if hasattr(self, "scene_names") and len(self.scene_names) > self.num_scenes:
-                        self.scene_names = self.scene_names[: self.num_scenes]
-                    if hasattr(self, "scene_positions") and len(self.scene_positions) > self.num_scenes:
-                        self.scene_positions = self.scene_positions[: self.num_scenes]
-                    if (
-                        hasattr(self, "estimated_well_ids")
-                        and self.estimated_well_ids
-                        and len(self.estimated_well_ids) > self.num_scenes
-                    ):
-                        self.estimated_well_ids = self.estimated_well_ids[: self.num_scenes]
+                )
+                self.num_scenes = actual_scenes
+                # Trim scene-related lists to match
+                if hasattr(self, "scene_names") and len(self.scene_names) > self.num_scenes:
+                    self.scene_names = self.scene_names[: self.num_scenes]
+                if hasattr(self, "scene_positions") and len(self.scene_positions) > self.num_scenes:
+                    self.scene_positions = self.scene_positions[: self.num_scenes]
+                if (
+                    hasattr(self, "estimated_well_ids")
+                    and self.estimated_well_ids
+                    and len(self.estimated_well_ids) > self.num_scenes
+                ):
+                    self.estimated_well_ids = self.estimated_well_ids[: self.num_scenes]
 
         # If XYPosLoop gave a higher scene count than position clustering found,
         # rebuild scene lists from position arrays using the known num_z chunk size
