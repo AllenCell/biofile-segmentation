@@ -1388,6 +1388,13 @@ def extract_scenes_to_tiff(
 
     # Check if this is a remote ND2 file
     is_remote_nd2 = is_url_path(raw_path_str) and is_nd2
+    # Same condition the pixel read path uses (see `use_nd2_reader` above): any ND2
+    # goes through RemoteND2Reader unless the local reader is explicitly disabled.
+    # Metadata used to be the one step that still opened local/UNC ND2s with
+    # BioImage, which routes through the `nd2` package -- and `nd2` raises
+    # NotImplementedError on a file whose experiment record never finalized
+    # (LoopType.Unknown), killing files whose pixel data reads back fine.
+    use_nd2_reader = is_remote_nd2 or (is_nd2 and use_nd2_reader_local)
 
     # Create a simple dims-like object for compatibility with crop code
     class SimpleDims:
@@ -1410,19 +1417,24 @@ def extract_scenes_to_tiff(
         img = None  # Don't need img when using cache
     else:
         # Load image metadata using the optimal reader for each format:
-        # - Remote ND2: RemoteND2Reader (streams metadata via HTTP byte-range)
+        # - ND2 (local, UNC or remote): RemoteND2Reader (byte-range, no BioImage)
         # - CZI: CZIReader (fast pylibczirw metadata, no BioImage overhead)
         # - Other: BioImage (generic fallback)
-        if is_remote_nd2:
-            with PerformanceTimer("Loading remote ND2 metadata via byte-range", debug_mode):
-                logger.info("Using RemoteND2Reader for S3/HTTP streaming (no file download)")
-                nd2_reader = RemoteND2Reader(raw_path_str)
-                num_scenes = nd2_reader.num_scenes
-                num_channels = nd2_reader.num_channels
-                num_timepoints = nd2_reader.num_timepoints
-                num_z = nd2_reader.num_z
-                dims = SimpleDims(num_channels, num_timepoints, num_z, nd2_reader.height, nd2_reader.width)
-                nd2_reader.close()
+        if use_nd2_reader:
+            with PerformanceTimer("Loading ND2 metadata via byte-range", debug_mode):
+                logger.info(
+                    "Using RemoteND2Reader for ND2 metadata (%s)",
+                    "S3/HTTP streaming, no file download" if is_remote_nd2 else "local/UNC",
+                )
+                # Context-managed like the CZI branch below and the read path:
+                # a raising property read must still close the handle, which a
+                # trailing .close() skips.
+                with RemoteND2Reader(raw_path_str) as nd2_reader:
+                    num_scenes = nd2_reader.num_scenes
+                    num_channels = nd2_reader.num_channels
+                    num_timepoints = nd2_reader.num_timepoints
+                    num_z = nd2_reader.num_z
+                    dims = SimpleDims(num_channels, num_timepoints, num_z, nd2_reader.height, nd2_reader.width)
                 img = None
         elif use_czi_reader:
             with PerformanceTimer("Loading CZI metadata via pylibczirw", debug_mode):

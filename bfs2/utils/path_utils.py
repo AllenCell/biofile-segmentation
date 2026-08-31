@@ -24,6 +24,7 @@ import glob as glob_module
 import os
 import platform
 import re
+import time
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from urllib.parse import urlparse
@@ -36,6 +37,33 @@ from urllib.parse import urlparse
 def is_windows() -> bool:
     """Check if running on Windows."""
     return platform.system() == "Windows"
+
+
+def atomic_replace(src: str | Path, dst: str | Path, *, attempts: int = 100, delay: float = 0.02) -> None:
+    r"""``os.replace`` with a bounded retry, for Windows.
+
+    POSIX rename-over is unconditional. Windows ``MoveFileEx`` instead fails with
+    ``PermissionError`` (WinError 5) while any other handle has the destination
+    open -- which is precisely the concurrent-reader case an atomic write exists
+    to serve. A reader holding ``processing_parameters.csv`` open for a few
+    milliseconds is enough to break the swap, so the replace is retried briefly
+    rather than surfacing as a hard failure mid-run.
+
+    Both paths go through :func:`win_safe_path`, since ``configs/`` and
+    ``cache/`` can sit past ``MAX_PATH``. Raises the last ``PermissionError`` if
+    the destination stays locked for the whole window (~2s by default).
+    """
+    safe_src = win_safe_path(src)
+    safe_dst = win_safe_path(dst)
+    for attempt in range(attempts):
+        try:
+            os.replace(safe_src, safe_dst)
+            return
+        except PermissionError:
+            # Windows-only: a reader still holds the destination. Retry.
+            if os.name != "nt" or attempt == attempts - 1:
+                raise
+            time.sleep(delay)
 
 
 def win_safe_path(p: str | Path) -> str:

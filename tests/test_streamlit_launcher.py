@@ -127,3 +127,46 @@ def test_main_registers_teardown_and_propagates_returncode(monkeypatch):
 
     assert exc.value.code == 7
     assert any(fn is launcher._terminate_tree for fn, _ in registered)
+
+
+@pytest.mark.unit
+def test_build_command_raises_the_disconnected_session_ttl():
+    """A long run must survive a browser disconnect, whatever the launch CWD.
+
+    Streamlit reaps a disconnected session after ``disconnectedSessionTTL``
+    (120s by default) and stops the script -- which for BFS2 kills the pipeline
+    run executing inside it. ``.streamlit/config.toml`` covers the launchers
+    that ``cd`` to the install root first, but the ``bfs2-ui`` console script
+    inherits the shortcut's CWD, so it has to pass the override explicitly.
+    """
+    cmd = launcher._build_command()
+
+    assert "--server.disconnectedSessionTTL" in cmd, (
+        "bfs2-ui no longer raises the session TTL; an overnight pipeline run would be "
+        "reaped 2 minutes after the browser disconnects."
+    )
+    ttl = cmd[cmd.index("--server.disconnectedSessionTTL") + 1]
+    assert int(ttl) == 86400, (
+        f"expected the documented 24h TTL, got {ttl}s. The value is load-bearing: it is what\n"
+        f"lets an overnight run outlast a browser disconnect, and .streamlit/config.toml is\n"
+        f"pinned to the same number."
+    )
+    # The entrypoint must still come before any option, and user args after.
+    assert cmd.index("--server.disconnectedSessionTTL") > 4
+
+
+@pytest.mark.unit
+def test_launcher_ttl_matches_the_shipped_config_toml():
+    """The two mechanisms must agree, or the launch path silently changes behaviour."""
+    import re
+    from pathlib import Path
+
+    config_toml = Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml"
+    assert config_toml.exists(), f"missing {config_toml}; CWD-based launchers lose the TTL override"
+
+    match = re.search(r"^disconnectedSessionTTL\s*=\s*(\d+)", config_toml.read_text(), re.MULTILINE)
+    assert match, "disconnectedSessionTTL is not set in .streamlit/config.toml"
+    assert int(match.group(1)) == launcher._DISCONNECTED_SESSION_TTL_SECONDS, (
+        "config.toml and streamlit_launcher disagree on the session TTL, so the two launch "
+        "paths would behave differently for the same run."
+    )

@@ -948,6 +948,60 @@ def scenes_present_in_file(
     return declared_scenes
 
 
+def z_slices_from_unlabeled_frames(
+    loop_counts: dict[str, int],
+    num_timepoints: int,
+    num_z: int,
+    frames_per_tz: int,
+    sequence_count: int,
+    *,
+    stub_experiment_record: bool,
+) -> int:
+    """Return the Z count for frames a *corrupt* experiment record left unlabelled, else 0.
+
+    NIS-Elements writes the experiment record when an acquisition closes. One
+    that never finalized leaves a typeless stub -- ``ImageMetadataLV!`` is
+    present but decodes to ``eType=0`` (``LoopType.Unknown``) carrying a bare
+    ``uiCount`` and no nesting -- so no loop survives and nothing states whether
+    the frames are Z slices or timepoints. (``nd2`` itself refuses such a file
+    outright: ``LoopType.Unknown`` passes its ``loop_type > max(LoopType)``
+    guard, matches no branch, and raises ``NotImplementedError``.)
+
+    Charge those frames to Z rather than T. These are 3D acquisitions, and
+    reading a Z stack as an N-timepoint movie collapses it to ``Z=1`` and drops
+    the whole volume -- the values are right but the axis labels are swapped.
+    Z *spacing* dies with the loop and must come from ``voxel_z_um``.
+
+    ``stub_experiment_record`` is load-bearing and means specifically: an
+    ``ImageMetadataLV!`` chunk exists, and every loop in it was typeless. It has
+    to distinguish three cases that all leave ``loop_counts`` empty:
+
+    * **no record at all** -- the long-supported 2D-timelapse case, where the
+      unexplained frames really are timepoints. Must not be touched.
+    * **a record carrying a loop of a real type we don't map to an axis**
+      (PolarLoop, CustomLoop) -- a valid file, likewise not a stub.
+    * **a record whose loops are all eType=0** -- the truncated 3D acquisition
+      this exists for.
+
+    Returns 0 whenever it does not apply, so the caller keeps its own value --
+    and a file that recorded any loop, notably a real timelapse whose
+    ``TimeLoop`` / ``NETimeLoop`` / ``ManTimeLoop`` lands in ``loop_counts`` as
+    ``T``, is never touched.
+    """
+    if not stub_experiment_record or loop_counts:
+        return 0
+    if num_timepoints != 1 or num_z != 1:
+        return 0
+    if frames_per_tz <= 0 or sequence_count <= 0:
+        return 0
+    # Floor division on purpose: a file truncated mid-group keeps its complete
+    # Z slices and drops the partial one. Refusing to answer for a non-divisible
+    # count would fall through to the caller's `num_timepoints == 1` branch,
+    # which infers the same number as *timepoints* -- the exact swap this fixes.
+    possible_z = sequence_count // frames_per_tz
+    return possible_z if possible_z > 1 else 0
+
+
 class RemoteND2Reader:
     """Read ND2 files from S3/HTTP using byte-range requests, or from local/network paths.
 
@@ -1299,6 +1353,13 @@ class RemoteND2Reader:
 
         self._loop_order = []
         self._loop_counts = {}
+        # A loop whose type we recognise as real but do not map to an axis
+        # (PolarLoop, CustomLoop, ...). Tracked separately from _loop_counts so
+        # such a file is never mistaken for an unfinalized stub, whose defining
+        # feature is that every loop it carries is *typeless* (eType=0).
+        unparsed_loop_type_seen = False
+        # Set when an eType=0 loop with a real count is actually observed.
+        typeless_loop_seen = False
 
         # Method 1: Try JobrunFrameLoopInfoZJSON for timepoints
         timepoints_from_json = self._parse_loop_info_json()
@@ -1401,7 +1462,22 @@ class RemoteND2Reader:
                         self._loop_counts["W"] = count
                         logger.info(f"Wavelength loop found: count={count}, type={loop_type_str}")
                     elif loop_type_str and loop_type_str not in ("0", ""):
+                        # A real loop we simply don't map to an axis. The file is
+                        # NOT an unfinalized stub, so the Z fallback below must
+                        # not claim its frames.
+                        nonlocal unparsed_loop_type_seen
+                        unparsed_loop_type_seen = True
                         logger.debug(f"Unknown loop type: {loop_type_str} with count {count}")
+                    elif loop_type_str in ("0", "") and count > 0:
+                        # LoopType.Unknown carrying a real count: the typeless
+                        # stub NIS leaves when an acquisition never finalized.
+                        # Recorded positively rather than inferred from "no loop
+                        # matched" -- an ImageMetadataLV! that fails to decode,
+                        # or holds no loop at all, also leaves _loop_counts empty
+                        # but is not this, and must not have frames claimed as Z.
+                        nonlocal typeless_loop_seen
+                        typeless_loop_seen = True
+                        logger.debug(f"Typeless (eType=0) loop with count {count}")
 
                     # Recurse into nested loops (ppNextLevelEx)
                     next_levels = loop_dict.get("ppNextLevelEx", {})
@@ -1436,7 +1512,30 @@ class RemoteND2Reader:
                     frames_per_tz *= self.num_scenes
 
                 # Try to infer missing dimension
-                if self.num_timepoints > 1 and self.num_z == 1:
+                unlabeled_z = z_slices_from_unlabeled_frames(
+                    self._loop_counts,
+                    self.num_timepoints,
+                    self.num_z,
+                    frames_per_tz,
+                    self.sequence_count,
+                    # A typeless (eType=0) loop was actually seen, and no loop of
+                    # a real type was. Both halves matter: without the first, an
+                    # ImageMetadataLV! that fails to decode or holds no loop
+                    # would be read as a stub; without the second, a valid file
+                    # whose only loop is one we don't map to an axis (PolarLoop,
+                    # CustomLoop) would be, and either would have its frames
+                    # wrongly claimed as Z.
+                    stub_experiment_record=(typeless_loop_seen and not unparsed_loop_type_seen),
+                )
+                if unlabeled_z:
+                    self.num_z = int(unlabeled_z)  # Ensure native Python int
+                    logger.warning(
+                        f"{Path(getattr(self, 'url', '<unknown>')).name}: ND2 experiment metadata is unusable (no loop "
+                        f"survived; the file was likely never finalized). Assigning its "
+                        f"{self.num_z} frames to Z, not T. Z spacing is not recoverable from "
+                        f"this file -- set voxel_z_um in processing_parameters.csv."
+                    )
+                elif self.num_timepoints > 1 and self.num_z == 1:
                     # Z might be missing, calculate it
                     possible_z = self.sequence_count // (self.num_timepoints * channel_factor)
                     if hasattr(self, "num_scenes") and self.num_scenes > 1:

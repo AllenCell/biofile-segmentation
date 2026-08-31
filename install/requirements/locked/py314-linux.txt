@@ -414,7 +414,7 @@ numcodecs==0.15.1
     #   geff
     #   kerchunk
     #   zarr
-numpy==2.5.1
+numpy==2.5.2
     # via
     #   bfs2 (pyproject.toml)
     #   bioio

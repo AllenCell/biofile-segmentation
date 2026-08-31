@@ -681,6 +681,17 @@ def _is_python_discovery_failure(output: str) -> bool:
 # ---------------------------------------------------------------------------
 # Core installer logic
 # ---------------------------------------------------------------------------
+# Keep in step with bfs2/ui/streamlit_launcher._DISCONNECTED_SESSION_TTL_SECONDS
+# and .streamlit/config.toml. A pipeline run executes inside the Streamlit
+# script run, so reaping a disconnected session kills the run -- and Streamlit
+# signals that with StopException, which derives from BaseException and so slips
+# past every `except Exception`. The generated launchers run
+# `python -m streamlit run`, which reads .streamlit/config.toml relative to the
+# CWD; that file is not shipped in the wheel, so the override is passed on the
+# command line instead.
+_STREAMLIT_TTL_FLAG = "--server.disconnectedSessionTTL 86400"
+
+
 class BFS2Installer:
     """Handles the full BFS2 installation."""
 
@@ -3478,7 +3489,7 @@ class BFS2Installer:
             "@echo off\n"
             f'cd /d "{bfs_dir}"\n'
             f'call "{bfs_dir}\\.venv\\Scripts\\activate.bat"\n'
-            f'python -m streamlit run "{streamlit_launcher}"\n',
+            f'python -m streamlit run "{streamlit_launcher}" {_STREAMLIT_TTL_FLAG}\n',
         )
         self.log(f"  Created: {ui_bat}")
 
@@ -3487,7 +3498,7 @@ class BFS2Installer:
         ui_ps1.write_text(
             f'Set-Location -LiteralPath "{bfs_dir}"\n'
             f'& "{bfs_dir}\\.venv\\Scripts\\Activate.ps1"\n'
-            f'python -m streamlit run "{streamlit_launcher}"\n',
+            f'python -m streamlit run "{streamlit_launcher}" {_STREAMLIT_TTL_FLAG}\n',
         )
         self.log(f"  Created: {ui_ps1}")
 
@@ -3526,7 +3537,7 @@ class BFS2Installer:
             "#!/bin/bash\n"
             f'cd "{bfs_dir}"\n'
             f'source "{bfs_dir}/.venv/bin/activate"\n'
-            f'python -m streamlit run "{streamlit_launcher}"\n',
+            f'python -m streamlit run "{streamlit_launcher}" {_STREAMLIT_TTL_FLAG}\n',
         )
         ui_sh.chmod(0o755)
         self.log(f"  Created: {ui_sh}")

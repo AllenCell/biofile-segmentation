@@ -1,0 +1,24 @@
+# Streamlit server settings for the BFS2 UI.
+#
+# Read from the *current working directory* at server start, which is the
+# install root for the generated .bat/.ps1 launchers (they `cd` there first)
+# and the repo root for `streamlit run BFS.py`. The console-script launcher
+# (`bfs2-ui`) cannot rely on CWD, so it passes the same override on the
+# command line -- see bfs2/ui/streamlit_launcher.py::_build_command.
+
+[server]
+# How long a disconnected browser session survives before Streamlit reaps it
+# and stops the script (default: 120 seconds).
+#
+# A pipeline run is executed *inside* the Streamlit script run, so reaping the
+# session kills the run. Streamlit signals this by raising StopException from
+# the next st.* call -- and that derives from BaseException, so no
+# `except Exception` in the pipeline or the stage actions sees it: the run
+# unwinds silently, writing no run history and no log line.
+#
+# Observed on a 10h47m preprocess of 379 ND2s: preprocessing finished cleanly
+# and wrote its provenance, then the overnight browser disconnect meant
+# segmentation and features never started and nothing recorded why. 24h keeps
+# an unattended overnight batch alive across a closed laptop or a dropped VPN.
+# For runs longer than that, use `bfs batch` rather than the UI.
+disconnectedSessionTTL = 86400

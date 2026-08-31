@@ -7,6 +7,7 @@ scene selection, and full pipeline execution.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,42 @@ import streamlit as st
 from ..params import get_param, get_params, set_param
 from ..state import STAGES, add_completed_stage, get_state, is_stage_completed, reset_all_stages, set_state
 from ..state_manager import sm
+
+logger = logging.getLogger(__name__)
+
+
+def _script_control_exceptions() -> tuple[type[BaseException], ...]:
+    """Return Streamlit's script-control exception types, or () if unavailable.
+
+    Streamlit stops a script run by raising ``StopException`` (and reruns with
+    ``RerunException``) from the first widget write after the browser session is
+    reaped -- ``server.disconnectedSessionTTL``, 120s by default. Both derive
+    from ``BaseException``, *not* ``Exception``, so every ``except Exception``
+    in this module and in the stage actions is blind to them: a multi-hour
+    pipeline whose browser tab closed mid-run unwinds past all of them at the
+    next ``st.*`` call, writing no run history and no log line. Naming the types
+    lets us record what happened before letting Streamlit have its exception.
+
+    Import-guarded because the module path has moved between Streamlit versions;
+    an empty tuple simply disables the special-casing.
+    """
+    try:
+        from streamlit.runtime.scriptrunner_utils.exceptions import ScriptControlException
+
+        return (ScriptControlException,)
+    except ImportError:  # pragma: no cover - depends on the installed Streamlit
+        try:
+            from streamlit.runtime.scriptrunner.script_runner import (  # type: ignore[attr-defined]
+                RerunException,
+                StopException,
+            )
+
+            return (StopException, RerunException)
+        except ImportError:
+            return ()
+
+
+_SCRIPT_CONTROL_EXCEPTIONS = _script_control_exceptions()
 
 
 def _as_bool(value: str | bool | None, default: bool = True) -> bool:
@@ -944,11 +981,16 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
 
     overall_success = True
     stopped = False
+    outcome_recorded = False
 
     try:
         for stage in stages:
             if get_state("pipeline_stop_requested", False):
-                status_text.warning("Stopped by user")
+                # No status write here: the terminal block below records the
+                # "stopped" outcome *before* rendering it. Writing to st.* first
+                # gives a reaped session a chance to raise, after which the
+                # teardown handler would file the run as "aborted" instead of
+                # honouring the stop the user actually asked for.
                 stopped = True
                 break
 
@@ -956,6 +998,7 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
             state_stage = _STAGE_STATE_NAMES.get(stage, stage)
 
             if stage in action_runners:
+                logger.info("[pipeline] stage %s starting (%d/%d)", stage, step + 1, total_steps)
                 status_text.text(f"Running {stage} ({step + 1}/{total_steps})")
                 stage_params = dict(params)
                 if force_rerun:
@@ -963,10 +1006,12 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                 try:
                     action_runners[stage](stage_params)
                 except Exception as e:  # noqa: BLE001
-                    status_text.error(f"{stage} error: {e}")
+                    logger.exception("[pipeline] stage %s raised", stage)
                     save_run_history(project_root, stages, f"failed: {stage}: {e}")
+                    status_text.error(f"{stage} error: {e}")
                     overall_success = False
                     if not continue_on_error:
+                        outcome_recorded = True
                         return
                 else:
                     # Actions call add_completed_stage themselves on success; if
@@ -974,23 +1019,33 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     # won't be marked complete. We still advance the progress
                     # bar either way so the user gets feedback.
                     if not is_stage_completed(state_stage):
-                        status_text.error(f"{stage} did not complete (see messages above)")
+                        logger.error("[pipeline] stage %s returned without marking itself complete", stage)
                         save_run_history(project_root, stages, f"failed: {stage}")
+                        status_text.error(f"{stage} did not complete (see messages above)")
                         overall_success = False
                         if not continue_on_error:
+                            outcome_recorded = True
                             return
+                    else:
+                        logger.info("[pipeline] stage %s complete", stage)
                 step += 1
-                progress_bar.progress(min(1.0, step / total_steps))
+                # The last stage's update is left to the terminal block below, which
+                # records the outcome first. Rendering 100% here would put an st.*
+                # write — where a reaped session raises — ahead of that record, and
+                # a fully completed run would be filed as "aborted".
+                if step < total_steps:
+                    progress_bar.progress(step / total_steps)
                 continue
 
             # Fallback path for classify / postprocess — still per-file.
             from bfs2.cli import BFS2CLI
 
+            logger.info("[pipeline] stage %s starting (%d file(s), fallback path)", stage, len(file_infos))
             cli = BFS2CLI()
             stage_ok = True
             for info in file_infos:
                 if get_state("pipeline_stop_requested", False):
-                    status_text.warning("Stopped by user")
+                    # See above: recorded and rendered by the terminal block.
                     stopped = True
                     break
                 status_text.text(f"Running {stage}: {info['stem']} ({step + 1}/{total_steps})")
@@ -1010,10 +1065,12 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                         predictions_path_hint=info.get("predictions_path"),
                     )
                 except Exception as e:  # noqa: BLE001
-                    status_text.error(f"{stage} error on {info['stem']}: {e}")
+                    logger.exception("[pipeline] stage %s raised on %s", stage, info["input_path"])
                     save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}: {e}")
+                    status_text.error(f"{stage} error on {info['stem']}: {e}")
                     overall_success = False
                     if not continue_on_error:
+                        outcome_recorded = True
                         return
                     result = False
 
@@ -1028,31 +1085,71 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                 if not success:
                     stage_ok = False
                     overall_success = False
-                    status_text.error(f"{stage} failed on {info['stem']}")
+                    logger.error("[pipeline] stage %s failed on %s", stage, info["input_path"])
                     save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}")
+                    status_text.error(f"{stage} failed on {info['stem']}")
                     if not continue_on_error:
+                        outcome_recorded = True
                         return
 
                 step += 1
-                progress_bar.progress(min(1.0, step / total_steps))
+                if step < total_steps:
+                    progress_bar.progress(step / total_steps)
 
             if stopped:
                 break
             if stage_ok:
                 add_completed_stage(state_stage)
+                logger.info("[pipeline] stage %s complete", stage)
 
+        # Record the outcome BEFORE rendering it: a status write is the point at
+        # which a reaped Streamlit session raises, and losing the history entry
+        # is what made the previous silent abort undiagnosable.
         if stopped:
-            status_text.warning("Pipeline stopped by user")
             save_run_history(project_root, stages, "stopped")
+            outcome_recorded = True
+            logger.info("[pipeline] stopped by user")
+            status_text.warning("Pipeline stopped by user")
         elif overall_success:
-            status_text.success("Pipeline completed successfully!")
             save_run_history(project_root, stages, "completed")
+            outcome_recorded = True
+            logger.info("[pipeline] completed: %s", ", ".join(stages))
+            status_text.success("Pipeline completed successfully!")
         else:
-            status_text.warning("Pipeline finished with errors")
             save_run_history(project_root, stages, "partial")
+            outcome_recorded = True
+            logger.warning("[pipeline] finished with errors: %s", ", ".join(stages))
+            status_text.warning("Pipeline finished with errors")
+        progress_bar.progress(1.0)
+    except _SCRIPT_CONTROL_EXCEPTIONS:
+        # The browser session went away (tab closed, machine slept, VPN dropped)
+        # and Streamlit is tearing the script down. This is the only handler that
+        # sees it -- the per-stage `except Exception` above cannot, since these
+        # derive from BaseException -- and it covers both the action-runner and
+        # the classify/postprocess fallback paths. Nothing further can touch
+        # st.*, so the remaining stages cannot run; record why, then re-raise so
+        # Streamlit completes its own teardown instead of running on against a
+        # session it has already reaped.
+        aborted_stage = get_state("current_stage") or "?"
+        logger.error(
+            "[pipeline] aborted during %s: the Streamlit session ended (browser disconnected). "
+            "Completed stages are recorded — resume with continue_from=%s. For unattended runs "
+            "longer than server.disconnectedSessionTTL, use `bfs batch` instead of the UI.",
+            aborted_stage,
+            aborted_stage,
+        )
+        # Only if the run had no outcome yet. The terminal branches record before
+        # rendering, so a session reaped on that last status write has already
+        # been filed as completed/stopped/partial — appending "aborted" there
+        # would overwrite a true outcome with a false one.
+        if not outcome_recorded:
+            save_run_history(project_root, stages, f"aborted: UI session ended during {aborted_stage}")
+        raise
     except Exception as e:  # noqa: BLE001
-        status_text.error(f"Pipeline error: {e}")
         save_run_history(project_root, stages, f"failed: {e}")
+        outcome_recorded = True
+        logger.exception("[pipeline] failed: %s", e)
+        status_text.error(f"Pipeline error: {e}")
     finally:
         set_state("current_stage", None)
 
