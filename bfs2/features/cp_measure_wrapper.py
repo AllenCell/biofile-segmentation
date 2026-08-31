@@ -1305,6 +1305,10 @@ def run_cp_measurements(
                 maximum_radius=config.radial_max_radius,
             )
             results.update(radial_results)
+        except NotImplementedError as e:
+            # N08: an unsupported input shape is not a failure. Say "skipped",
+            # so a 3D run stops looking like a broken measurement.
+            logger.info(f"Radial distribution skipped (unsupported input): {e}")
         except Exception as e:
             _abort_if_fatal_cuda(e, context="radial_distribution")
             logger.warning(f"Radial distribution measurement failed: {e}")
@@ -1320,6 +1324,11 @@ def run_cp_measurements(
                 zernike_degree=config.zernike_degree,
             )
             results.update(radial_zern_results)
+        except NotImplementedError as e:
+            # N07: previously this returned silently-wrong values for 3D masks
+            # (Z read as y, Y read as x). Now it is refused, and reported as
+            # skipped rather than failed.
+            logger.info(f"Radial Zernikes skipped (unsupported input): {e}")
         except Exception as e:
             _abort_if_fatal_cuda(e, context="radial_zernikes")
             logger.warning(f"Radial Zernikes measurement failed: {e}")

@@ -106,13 +106,20 @@ def compute_trajectories_batch_gpu(
 
     n_pairs = len(nuclei_with_parents)
 
-    # Build batch arrays for GPU computation
-    curr_centroids = xp.zeros((n_pairs, 3), dtype=xp.float32)
-    prev_centroids = xp.zeros((n_pairs, 3), dtype=xp.float32)
+    # Build batch arrays on the HOST first, then transfer once.
+    # N09: assigning row-by-row into a device array costs one host->device
+    # round-trip per nucleus. The staging buffers are deliberately numpy (this
+    # is the host side of the transfer); the values are bit-identical because
+    # both paths store the same float32 rounding of the centroid tuples.
+    curr_host = np.zeros((n_pairs, 3), dtype=np.float32)
+    prev_host = np.zeros((n_pairs, 3), dtype=np.float32)
 
     for i, (curr, prev) in enumerate(nuclei_with_parents):
-        curr_centroids[i] = xp.asarray(curr.centroid, dtype=xp.float32)
-        prev_centroids[i] = xp.asarray(prev.centroid, dtype=xp.float32)
+        curr_host[i] = curr.centroid
+        prev_host[i] = prev.centroid
+
+    curr_centroids = xp.asarray(curr_host)
+    prev_centroids = xp.asarray(prev_host)
 
     # GPU batch computation: trajectory = curr - prev
     trajectories = curr_centroids - prev_centroids  # (n_pairs, 3)
@@ -200,7 +207,10 @@ def compute_track_statistics_gpu(
 
     # all_centroids[i] = centroid of nucleus i (flat across tracks);
     # track_boundaries[t] = (track_id, start_idx, end_idx) for track t.
-    all_centroids = xp.zeros((total_nuclei, 3), dtype=xp.float32)
+    # N09: fill on the HOST, then transfer once. Row-by-row assignment into a
+    # device array costs one host->device round-trip per nucleus. Nuclei with a
+    # missing centroid keep the all-zero row, exactly as before.
+    all_centroids_host = np.zeros((total_nuclei, 3), dtype=np.float32)
     # (track_id, start, end, sorted_nuclei) — carry the nuclei list so the
     # per-track loop below doesn't do an O(T) scan of track_data per track.
     track_boundaries: list[tuple[int, int, int, list[Nucleus]]] = []
@@ -210,9 +220,11 @@ def compute_track_statistics_gpu(
         start_idx = idx
         for nucleus in sorted_nuclei:
             if nucleus.centroid is not None:
-                all_centroids[idx] = xp.asarray(nucleus.centroid, dtype=xp.float32)
+                all_centroids_host[idx] = nucleus.centroid
             idx += 1
         track_boundaries.append((track_id, start_idx, idx, sorted_nuclei))
+
+    all_centroids = xp.asarray(all_centroids_host)
 
     # Scale centroids by voxel spacing for physical distance computation
     spacing = xp.asarray(spacing_zyx, dtype=xp.float32)

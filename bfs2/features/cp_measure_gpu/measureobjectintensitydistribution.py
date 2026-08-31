@@ -31,6 +31,31 @@ from cp_measure.core.measureobjectintensitydistribution import (
 )
 
 
+def _require_2d(labels: np.ndarray, feature: str) -> None:
+    """Reject non-2D input for the 2D-only radial measurements.
+
+    N07/N08: both radial measurements are defined on a single plane. The GPU
+    Zernike implementation used to read ``coords[0]``/``coords[1]`` as y/x, so
+    on a ``(Z, Y, X)`` volume it silently substituted Z for y and Y for x and
+    dropped X entirely -- wrong numbers, no error. The radial-distribution
+    implementation builds a 2-axis ``mgrid`` and always died with a bare
+    ``IndexError`` that the caller logged as "measurement failed".
+
+    Upstream ``cp_measure`` does not support 3D here either: measured against the
+    installed build, ``get_radial_zernikes`` and ``get_radial_distribution`` both
+    return an empty dict on a ``(Z, Y, X)`` mask. There is therefore no reference
+    implementation a 3D result could be matched against, and no answer to fall
+    back to -- so fail loudly and say what to do instead, rather than returning
+    columns nobody can validate or silently emitting none.
+    """
+    if labels.ndim != 2:
+        raise NotImplementedError(
+            f"{feature} is a 2D-only measurement but got a {labels.ndim}D mask of shape "
+            f"{labels.shape}. cp_measure has no 3D definition for it. Either disable this "
+            f"feature for 3D data, or call it per Z-plane (e.g. labels[z], pixels[z])."
+        )
+
+
 def _distance_to_edge_gpu(labels: "cp.ndarray") -> "cp.ndarray":
     """
     Compute distance to edge for each pixel within labeled regions.
@@ -123,6 +148,8 @@ def get_radial_distribution_gpu(
     dict
         Dictionary of radial distribution measurements
     """
+    _require_2d(labels, "radial_distribution")
+
     if use_gpu is None:
         use_gpu = GPU_AVAILABLE
     elif use_gpu and not GPU_AVAILABLE:
@@ -259,6 +286,8 @@ def get_radial_zernikes_gpu(
     dict
         Dictionary of Zernike magnitude and phase measurements
     """
+    _require_2d(labels, "radial_zernikes")
+
     if use_gpu is None:
         use_gpu = GPU_AVAILABLE
     elif use_gpu and not GPU_AVAILABLE:

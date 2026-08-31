@@ -242,6 +242,64 @@ def minmax_stretch(
         return volume
 
 
+def _check_percentile_values_flags(
+    volume: np.ndarray,
+    *,
+    normalize: bool,
+    norm3D: bool,
+    percentile_values: tuple[float, float] | None,
+) -> None:
+    """Reject or flag the normalization flags the ``percentile_values`` branch cannot honour.
+
+    N01. When ``percentile_values`` is supplied, ``normalize_then_filter`` does the
+    contrast stretch itself instead of calling ``transforms.normalize_img``, and
+    that manual path used to ignore both ``normalize`` and ``norm3D`` without a
+    word. ``preprocess_flow_volume`` / ``preprocess_stitched_volume`` always pass
+    ``percentile_values``, so the dead branch is taken on every production
+    preprocess.
+
+    What each flag actually means here, measured against cellpose 4.2.1.1:
+
+    * ``normalize=False`` — genuinely dropped: the volume is stretched anyway.
+      Mirroring cellpose is not an option either; ``normalize_img(normalize=False)``
+      zeroes every channel (``cgood`` stays False) and returns an all-zero volume.
+      So refuse the combination rather than pick one of two wrong answers.
+    * ``norm3D=False`` on a 3D ``(Z, Y, X)`` volume — *not* a behaviour loss.
+      ``normalize_img`` branches on ``if img_norm.ndim == 3 or norm3D``, i.e. it
+      reads a 3D array as YXC and normalises it as one block regardless. The flag
+      has never done anything for 3D input in either branch, so warn (the knob is
+      inert) instead of failing or inventing a per-Z stretch nobody has ever had.
+    * ``norm3D=False`` on 4D ``(Z, Y, X, C)`` — a real divergence: cellpose
+      normalises per Z-slice there. Refuse rather than silently whole-volume it.
+    """
+    if percentile_values is None:
+        return
+
+    if not normalize:
+        raise ValueError(
+            "normalize=False cannot be honoured together with percentile_values: the "
+            "pre-computed values force a manual contrast stretch, so the volume would be "
+            "normalized anyway. Pass percentile_values=None to let cellpose handle "
+            "normalize=False, or leave normalize=True."
+        )
+
+    if not norm3D:
+        if volume.ndim >= 4:
+            raise ValueError(
+                f"norm3D=False cannot be honoured together with percentile_values on a "
+                f"{volume.ndim}D volume of shape {volume.shape}: cellpose would normalize per "
+                f"Z-slice, but pre-computed percentile values describe the whole volume. Pass "
+                f"percentile_values=None to get the per-slice normalization, or set norm3D=True."
+            )
+        logger.warning(
+            "norm3D=False has no effect on a %dD volume: cellpose 4.2.1.1 normalize_img treats a "
+            "3D array as YXC and normalizes it as one block regardless of norm3D, so this run is "
+            "whole-volume normalized either way. Set norm3D=True to silence this, or supply a 4D "
+            "(Z, Y, X, C) volume with percentile_values=None for genuine per-slice normalization.",
+            volume.ndim,
+        )
+
+
 def normalize_then_filter(
     volume: np.ndarray,
     *,
@@ -322,6 +380,10 @@ def normalize_then_filter(
     >>> normed_smooth.shape == vol.shape
     True
     """
+    # N01: validate BEFORE the try/except below — that handler logs a warning and
+    # returns the untouched volume, which would silently swallow these errors.
+    _check_percentile_values_flags(volume, normalize=normalize, norm3D=norm3D, percentile_values=percentile_values)
+
     try:
         from cellpose import transforms
 
