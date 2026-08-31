@@ -5,6 +5,27 @@ early_access: false
 reviews:
   profile: "chill"
   request_changes_workflow: false
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    # Pause incremental auto-review after 1 reviewed commit. Claude pushes many
+    # commits per PR; each push otherwise spends a PR review from the hourly
+    # quota. Resume with `@coderabbitai review` once the local CLI pass and CI
+    # are clean.
+    auto_pause_after_reviewed_commits: 1
+    # Bot-authored and WIP PRs are not worth an auto-review; request one by hand
+    # if ever needed.
+    ignore_title_keywords:
+      - "WIP"
+      - "[skip review]"
+      - "chore(main): release"
+      - "deps(deps)"
+      - "deps-dev(deps-dev)"
+    # Negative-only filter: label a PR `do-not-review` to exclude it. This does
+    # NOT switch the repo to label opt-in — every other PR still gets its
+    # initial review.
+    labels:
+      - "!do-not-review"
   high_level_summary: true
   high_level_summary_placeholder: "@coderabbitai summary"
   auto_title_placeholder: "@coderabbitai"
