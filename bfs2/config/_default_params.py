@@ -153,6 +153,24 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "crop_roi_channel", "Value": "0", "Stage": "load_data", "Description": "Channel for ROI detection"},
     {
+        "Parameter": "crop_min_roi_x",
+        "Value": "256",
+        "Stage": "load_data",
+        "Description": "3D crop: minimum ROI width in X voxels",
+    },
+    {
+        "Parameter": "crop_min_roi_y",
+        "Value": "256",
+        "Stage": "load_data",
+        "Description": "3D crop: minimum ROI height in Y voxels",
+    },
+    {
+        "Parameter": "crop_min_roi_z",
+        "Value": "10",
+        "Stage": "load_data",
+        "Description": "3D crop: minimum ROI depth in Z voxels",
+    },
+    {
         "Parameter": "crop_z_detect_channels",
         "Value": "",
         "Stage": "load_data",
@@ -311,6 +329,24 @@ DEFAULT_PARAMS = [
         "Value": "True",
         "Stage": "preprocessing",
         "Description": "Skip if output exists",
+    },
+    {
+        "Parameter": "blackref_glob",
+        "Value": "*.tif*",
+        "Stage": "preprocessing",
+        "Description": "Black reference: filename glob for input frames",
+    },
+    {
+        "Parameter": "blackref_compression",
+        "Value": "zlib",
+        "Stage": "preprocessing",
+        "Description": "Black reference: TIFF compression codec",
+    },
+    {
+        "Parameter": "blackref_compresslevel",
+        "Value": "6",
+        "Stage": "preprocessing",
+        "Description": "Black reference: TIFF compression level",
     },
     # Z-Attenuation - Core Settings
     {
@@ -773,6 +809,30 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "denoise",
         "Description": "Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)",
+    },
+    {
+        "Parameter": "denoise_max_runtime_s",
+        "Value": "0",
+        "Stage": "denoise",
+        "Description": "Denoise watchdog: kill a shard after this many seconds (0 = no limit)",
+    },
+    {
+        "Parameter": "denoise_stall_timeout_s",
+        "Value": "1800",
+        "Stage": "denoise",
+        "Description": "Denoise watchdog: kill a shard after this many seconds without output",
+    },
+    {
+        "Parameter": "denoise_vram_per_slot_gb",
+        "Value": "8.0",
+        "Stage": "denoise",
+        "Description": "Denoise sharding: VRAM budget per GPU slot in GB",
+    },
+    {
+        "Parameter": "denoise_cuda_visible_devices",
+        "Value": "",
+        "Stage": "denoise",
+        "Description": "Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device)",
     },
     {
         "Parameter": "cp3_python",
@@ -2085,6 +2145,12 @@ DEFAULT_PARAMS = [
         "Description": "Input source directory for feature extraction",
     },
     {
+        "Parameter": "track_input_source",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto)",
+    },
+    {
         "Parameter": "feat_masks_selected",
         "Value": "",
         "Stage": "features",
@@ -2668,6 +2734,24 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "track_workers", "Value": "8", "Stage": "track", "Description": "Worker threads for tracking"},
     {
+        "Parameter": "track_use_features",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Use extracted features to refine tracking costs",
+    },
+    {
+        "Parameter": "track_min_division_separation",
+        "Value": "5",
+        "Stage": "track",
+        "Description": "Minimum frames between successive divisions of one track",
+    },
+    {
+        "Parameter": "track_output_folder",
+        "Value": "",
+        "Stage": "track",
+        "Description": "Explicit tracking output folder override (empty = auto)",
+    },
+    {
         "Parameter": "track_output_format",
         "Value": "csv",
         "Stage": "track",
@@ -2740,6 +2824,54 @@ DEFAULT_PARAMS = [
         "Value": "True",
         "Stage": "track",
         "Description": "Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff)",
+    },
+    {
+        "Parameter": "post_filter",
+        "Value": "False",
+        "Stage": "track",
+        "Description": "Enable trajectory post-filtering after tracking",
+    },
+    {
+        "Parameter": "post_filter_batch_size",
+        "Value": "1000",
+        "Stage": "track",
+        "Description": "Post-filter: tracks per processing batch",
+    },
+    {
+        "Parameter": "post_filter_min_track_len",
+        "Value": "10",
+        "Stage": "track",
+        "Description": "Post-filter: min length for tracks starting after the early-timepoint threshold",
+    },
+    {
+        "Parameter": "post_filter_early_tp",
+        "Value": "10",
+        "Stage": "track",
+        "Description": "Post-filter: timepoint threshold separating early from late track starts",
+    },
+    {
+        "Parameter": "post_filter_max_dpf",
+        "Value": "50.0",
+        "Stage": "track",
+        "Description": "Post-filter: max displacement per frame",
+    },
+    {
+        "Parameter": "post_filter_max_total",
+        "Value": "300.0",
+        "Stage": "track",
+        "Description": "Post-filter: max total displacement",
+    },
+    {
+        "Parameter": "post_filter_max_area_cv",
+        "Value": "0.5",
+        "Stage": "track",
+        "Description": "Post-filter: max area coefficient of variation",
+    },
+    {
+        "Parameter": "post_filter_max_disp_cv",
+        "Value": "1.0",
+        "Stage": "track",
+        "Description": "Post-filter: max displacement coefficient of variation",
     },
     # Classification - Core Settings
     {

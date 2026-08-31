@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **677** — io: 21, preprocessing: 84, denoise: 45, segment: 192, track: 63, features: 75, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 32, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **699** — io: 21, preprocessing: 87, denoise: 49, segment: 192, track: 74, features: 76, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -52,7 +52,7 @@ _21 parameter(s) in stage `io`._
 
 ## Preprocessing
 
-_84 parameter(s) in stage `preprocessing`._
+_87 parameter(s) in stage `preprocessing`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -68,6 +68,9 @@ _84 parameter(s) in stage `preprocessing`._
 | `blackref_qc_per_position` | `False` | BR QC scope: False = one set per BR file (default), True = one set per position (shows each position's own crop / fixed-pattern noise). Only applies when blackref_save_projections is on. |
 | `blackref_save_projections` | `False` | Save BR QC outputs (median projection, column-profile TIFF/MP4, sensor metrics). Written once per BR file, not per image. |
 | `blackref_skip_if_exists` | `True` | Skip if output exists |
+| `blackref_glob` | `*.tif*` | Black reference: filename glob for input frames |
+| `blackref_compression` | `zlib` | Black reference: TIFF compression codec |
+| `blackref_compresslevel` | `6` | Black reference: TIFF compression level |
 | `zatt_enabled` | `False` | Enable z-attenuation correction |
 | `zatt_use_gpu` | `True` | Use GPU acceleration |
 | `zatt_z_model` | `exp` | Z model: exp, ma, none |
@@ -143,7 +146,7 @@ _84 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_45 parameter(s) in stage `denoise`._
+_49 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -176,6 +179,10 @@ _45 parameter(s) in stage `denoise`._
 | `denoise_compile_model` | `False` | Use torch.compile for the denoise net |
 | `denoise_use_tensorrt` | `False` | Use ONNX->TensorRT engine for denoise net (cached .plan) |
 | `denoise_trt_cache_dir` | `_(empty)_` | Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH) |
+| `denoise_max_runtime_s` | `0` | Denoise watchdog: kill a shard after this many seconds (0 = no limit) |
+| `denoise_stall_timeout_s` | `1800` | Denoise watchdog: kill a shard after this many seconds without output |
+| `denoise_vram_per_slot_gb` | `8.0` | Denoise sharding: VRAM budget per GPU slot in GB |
+| `denoise_cuda_visible_devices` | `_(empty)_` | Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device) |
 | `cp3_python` | `_(empty)_` | Cellpose 3 Python executable path (takes priority) |
 | `cp3_env_name` | `bfs2-cp3` | Environment name for CP3 |
 | `cp3_env_type` | `venv` | Environment type: conda, uv, or venv |
@@ -394,7 +401,7 @@ _192 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_63 parameter(s) in stage `track`._
+_74 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -448,6 +455,9 @@ _63 parameter(s) in stage `track`._
 | `track_gpu_slots_per_device` | `1` | Max concurrent tracking tasks per GPU |
 | `track_gpu_auto_tune` | `True` | Auto-tune tracking GPU slots |
 | `track_workers` | `8` | Worker threads for tracking |
+| `track_use_features` | `False` | Use extracted features to refine tracking costs |
+| `track_min_division_separation` | `5` | Minimum frames between successive divisions of one track |
+| `track_output_folder` | `_(empty)_` | Explicit tracking output folder override (empty = auto) |
 | `track_output_format` | `csv` | Output format: parquet, csv, hdf5 |
 | `track_skip_existing` | `False` | Skip if tracking output exists |
 | `track_debug` | `False` | Debug mode for tracking |
@@ -461,10 +471,18 @@ _63 parameter(s) in stage `track`._
 | `track_save_merged_masks` | `False` | Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection) |
 | `track_save_mitosis_masks` | `False` | Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection) |
 | `track_export_geff` | `True` | Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff) |
+| `post_filter` | `False` | Enable trajectory post-filtering after tracking |
+| `post_filter_batch_size` | `1000` | Post-filter: tracks per processing batch |
+| `post_filter_min_track_len` | `10` | Post-filter: min length for tracks starting after the early-timepoint threshold |
+| `post_filter_early_tp` | `10` | Post-filter: timepoint threshold separating early from late track starts |
+| `post_filter_max_dpf` | `50.0` | Post-filter: max displacement per frame |
+| `post_filter_max_total` | `300.0` | Post-filter: max total displacement |
+| `post_filter_max_area_cv` | `0.5` | Post-filter: max area coefficient of variation |
+| `post_filter_max_disp_cv` | `1.0` | Post-filter: max displacement coefficient of variation |
 
 ## Feature Extraction
 
-_75 parameter(s) in stage `features`._
+_76 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -482,6 +500,7 @@ _75 parameter(s) in stage `features`._
 | `feat_gpu_slots` | `2` | Concurrent GPU slots |
 | `feat_gpu_auto_tune` | `True` | Auto-tune feature GPU slot count |
 | `feat_input_source` | `_(empty)_` | Input source directory for feature extraction |
+| `track_input_source` | `_(empty)_` | Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto) |
 | `feat_masks_selected` | `_(empty)_` | Selected mask directories (comma-separated) |
 | `feat_all_channels` | `true` | Extract features from all channels |
 | `feat_selected_channels` | `_(empty)_` | Selected channel names (comma-separated) |
@@ -676,7 +695,7 @@ _1 parameter(s) in stage `general`._
 
 ## Load_Data
 
-_32 parameter(s) in stage `load_data`._
+_35 parameter(s) in stage `load_data`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -689,6 +708,9 @@ _32 parameter(s) in stage `load_data`._
 | `crop_use_specific_timepoint` | `False` | Use specific timepoint for crop |
 | `crop_timepoint` | `0` | Timepoint for crop calculation |
 | `crop_roi_channel` | `0` | Channel for ROI detection |
+| `crop_min_roi_x` | `256` | 3D crop: minimum ROI width in X voxels |
+| `crop_min_roi_y` | `256` | 3D crop: minimum ROI height in Y voxels |
+| `crop_min_roi_z` | `10` | 3D crop: minimum ROI depth in Z voxels |
 | `crop_z_detect_channels` | `_(empty)_` | Comma-separated channel indices for Z-extent detection |
 | `crop_z_obj_count` | `True` | 3D-bbox Z-extent from a per-slice OBJECT count instead of a pixel fraction: count compact bright connected components per slice and set the Z end at the last slice with any. Robust to autofluorescence / out-of-focus scatter, which stays above the noise floor well past the objects (fooling a pixel-fraction) but forms no compact objects. Computed on the original volumes before the BR rescale. GPU-accelerated (batched in-slice connected components). |
 | `crop_z_obj_min_area` | `30` | Only used when crop_z_obj_count=True: minimum connected-component area (px) to count as a nucleus/membrane object. Excludes single-pixel noise specks. Lower to keep dimmer/smaller boundary objects. |

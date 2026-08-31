@@ -53,6 +53,33 @@ def _coerce_bool(raw: object, default: bool = False) -> bool:
     return s in ("true", "1", "yes")
 
 
+def _resolve_post_filter_config(params: dict) -> tuple[bool, dict]:
+    """Resolve the trajectory post-filter enable flag and its parameters.
+
+    ``post_filter`` arrives as a CSV string once registered, and ``"False"`` is
+    truthy — coerce it, or every project would run the post-filter.
+    """
+    def _num(key, default, cast):
+        # Blank CSV cells (Excel edits) must fall back, not abort tracking.
+        v = params.get(key, default)
+        try:
+            return cast(v) if str(v).strip() != "" else default
+        except (TypeError, ValueError):
+            return default
+
+    enabled = _coerce_bool(params.get("post_filter", False))
+    filter_params = {
+        "batch_size": _num("post_filter_batch_size", 1000, int),
+        "min_track_length_later": _num("post_filter_min_track_len", 10, int),
+        "early_timepoint_threshold": _num("post_filter_early_tp", 10, int),
+        "max_displacement_per_frame": _num("post_filter_max_dpf", 50.0, float),
+        "max_total_displacement": _num("post_filter_max_total", 300.0, float),
+        "max_area_cv": _num("post_filter_max_area_cv", 0.5, float),
+        "max_displacement_cv": _num("post_filter_max_disp_cv", 1.0, float),
+    }
+    return enabled, filter_params
+
+
 def _resolve_mask_flags(params: dict) -> tuple[bool, bool, bool]:
     """Resolve ``(save_tracked_masks, save_merged_masks, save_mitosis_masks)``.
 
@@ -516,16 +543,7 @@ def process_position_group(
         else split_on_outlier_raw
     )
     outlier_k_sigma = float(params.get("outlier_k_sigma", 3.0))
-    post_filter = params.get("post_filter", False)
-    post_filter_params = {
-        "batch_size": int(params.get("post_filter_batch_size", 1000)),
-        "min_track_length_later": int(params.get("post_filter_min_track_len", 10)),
-        "early_timepoint_threshold": int(params.get("post_filter_early_tp", 10)),
-        "max_displacement_per_frame": float(params.get("post_filter_max_dpf", 50.0)),
-        "max_total_displacement": float(params.get("post_filter_max_total", 300.0)),
-        "max_area_cv": float(params.get("post_filter_max_area_cv", 0.5)),
-        "max_displacement_cv": float(params.get("post_filter_max_disp_cv", 1.0)),
-    }
+    post_filter, post_filter_params = _resolve_post_filter_config(params)
 
     # WPS-H7 track quality post-filters (10 keys forwarded end-to-end but, until
     # now, dropped by every tracking consumer). Read empty-safe + coerced; each
