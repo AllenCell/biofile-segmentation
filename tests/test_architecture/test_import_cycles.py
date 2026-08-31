@@ -568,3 +568,59 @@ def test_module_scope_import_nodes_ignores_a_typing_alias_bound_in_a_function():
     assert "bfs2.leaked" in modules, (
         f"A typing alias bound inside a function body must not defer a module-level guard; collected {sorted(modules)}."
     )
+
+
+@pytest.mark.unit
+def test_tach_declares_every_subpackage_bfs2_types_imports():
+    """Test that tach.toml's ``bfs2.types`` entry matches what the code imports.
+
+    ``tach.toml`` is the repo's declared architecture and nothing in CI runs
+    ``tach check`` (it ships in the optional ``dev-graph`` extra), so a
+    declaration only stays true if something asserts it. ``bfs2/types`` reaches
+    ``bfs2.config.params_io`` for the CSV coercion helpers, which has to be
+    declared even though the imports are function-local: tach models an edge
+    either way, and the point of the file is to record which packages may
+    depend on which.
+
+    Scope is deliberately one module. The wider graph has pre-existing drift in
+    most of its entries and only ``bfs2.types`` is in this PR's diff. The
+    ``bfs2`` root module is excluded for the same reason: ``bfs2.types``
+    reaches ``bfs2.training.sampling``, and ``bfs2.training`` has no entry of
+    its own, so tach folds it into the root -- undeclared on ``main`` already
+    and not something to change here.
+    """
+    import tomllib
+
+    repo_root = BFS2_ROOT.parent
+    config = tomllib.loads((repo_root / "tach.toml").read_text(encoding="utf-8"))
+    declared_modules = {module["path"] for module in config["modules"]}
+    declared_deps = next(
+        set(module.get("depends_on", [])) for module in config["modules"] if module["path"] == "bfs2.types"
+    )
+
+    imported: set[str] = set()
+    for source in sorted((BFS2_ROOT / "types").rglob("*.py")):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            elif isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            else:
+                continue
+            for name in names:
+                parts = name.split(".")
+                if len(parts) < 2 or parts[0] != "bfs2":
+                    continue
+                package = f"bfs2.{parts[1]}"
+                # Only packages tach models as their own module; anything else
+                # belongs to the bfs2 root, which is out of scope (see above).
+                if package in declared_modules and package != "bfs2.types":
+                    imported.add(package)
+
+    missing = sorted(imported - declared_deps)
+    assert not missing, (
+        f"bfs2/types imports {missing}, but tach.toml declares "
+        f"bfs2.types depends_on = {sorted(declared_deps)}. Add the package(s) there, "
+        f"or move the import so the declaration stays true."
+    )

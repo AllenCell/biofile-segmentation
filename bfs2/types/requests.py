@@ -14,6 +14,8 @@ Design Principles:
 
 from __future__ import annotations
 
+import math
+import numbers
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -33,6 +35,15 @@ __all__ = [
     "ClassificationRequest",
     "PluginsRequest",
     "NullModelRequest",
+    "PROJECTION_TYPES",
+    "MONTAGE_TYPES",
+    "VisualizationExportRequest",
+    "MaxProjectionExportRequest",
+    "ZStackMovieExportRequest",
+    "TrackOverlayExportRequest",
+    "FeatureHeatmapExportRequest",
+    "MontageExportRequest",
+    "TimepointSeriesExportRequest",
     "PipelineRequest",
 ]
 
@@ -47,6 +58,96 @@ def _generate_run_id() -> str:
 def _generate_analysis_id() -> str:
     """Generate a unique analysis identifier."""
     return f"analysis_{uuid.uuid4().hex[:12]}"
+
+
+#: Reductions the Max Projection export can apply along Z. Each name is also the
+#: numpy function the exporter calls, so the two cannot drift apart.
+PROJECTION_TYPES = ("max", "mean", "sum", "std")
+
+#: What a Montage's panels are. Each name is a branch in ``export_montage``, so
+#: an unlisted value would build an empty panel list and export nothing.
+MONTAGE_TYPES = ("timepoints", "z_slices", "channels", "cells")
+
+#: The single ``Path`` instance ``BaseRequest``'s default_factory hands out. A
+#: subclass that derives its own output_dir tells "the caller passed one" from
+#: "nobody did" by IDENTITY (``is``), never equality: an explicitly passed
+#: ``Path("project")`` is a different object and must count as supplied.
+_DEFAULT_OUTPUT_DIR = Path("project")
+
+#: Lower bound and fix text for every whole-number visualization-export
+#: parameter. One table, so the raw-cell check in ``from_params`` and the
+#: coerced-field check in ``__post_init__`` cannot state different limits.
+_EXPORT_INT_BOUNDS: dict[str, tuple[int, str]] = {
+    "zstack_fps": (1, "the playback rate in frames per second"),
+    "zstack_loops": (0, "the GIF loop count (0 to loop forever)"),
+    "track_fps": (1, "the playback rate in frames per second"),
+    "track_tail": (0, "how many previous frames of trail to draw (0 for none)"),
+    "montage_cols": (1, "a positive whole number of columns"),
+    "montage_spacing": (0, "the gap in pixels between panels (0 for no gap)"),
+    "series_step": (1, "the number of timepoints to advance between frames"),
+    "series_num": (0, "how many frames to export, or 0 to export all"),
+}
+
+
+def _require_at_least(request: BaseRequest, name: str) -> None:
+    """Reject an out-of-range integer field, naming the fix.
+
+    Every visualization-export bound is a lower bound, so one helper covers them
+    all and keeps the message shape identical across parameters. This catches
+    values that arrive already typed; a raw CSV cell is checked by
+    ``_int_param`` before ``get_param`` can truncate it.
+    """
+    minimum, meaning = _EXPORT_INT_BOUNDS[name]
+    value = getattr(request, name)
+    # Whole-number, not merely "not below the bound": a value passed straight to
+    # the constructor never met _int_param's raw-cell check, and a fractional
+    # montage_cols would reach the grid arithmetic as a float. bool is an int in
+    # Python, but True is not a column count.
+    if isinstance(value, bool) or not isinstance(value, numbers.Integral):
+        raise ValueError(
+            f"{name} is {value!r}, but it must be a whole number {minimum} or greater. "
+            f"Set {name} to {meaning} in configs/processing_parameters.csv."
+        )
+    if value < minimum:
+        raise ValueError(
+            f"{name} is {value}, but it must be {minimum} or greater. "
+            f"Set {name} to {meaning} in configs/processing_parameters.csv."
+        )
+
+
+def _int_param(params: dict[str, str], name: str, default: int) -> int:
+    """Read a whole-number export parameter from a ``processing_parameters.csv`` mapping.
+
+    ``get_param`` coerces ints with ``int(float(val))``, which truncates TOWARD
+    ZERO — and the truncated value is often a legal setting that means something
+    else entirely: "-0.5" becomes 0, which passes ``series_num >= 0`` as "export
+    ALL frames" and ``montage_spacing >= 0`` as "no gap", and "1.5" becomes a
+    one-column montage. By the time the dataclass sees the field the original
+    cell is gone, so the fractional value has to be rejected here, where the raw
+    text still exists.
+
+    A cell that is not a number at all keeps ``get_param``'s documented
+    fall-back to the default.
+    """
+    from bfs2.config.params_io import get_param
+
+    minimum, meaning = _EXPORT_INT_BOUNDS[name]
+    # Not `params.get(name, "") or ""`: a numeric 0 is falsy and would read as
+    # a blank cell. Absent/None is the only "nothing here" case.
+    value = params.get(name)
+    raw = "" if value is None else str(value).strip()
+    if raw:
+        try:
+            numeric = float(raw)
+        except ValueError:
+            numeric = None
+        if numeric is not None and not (math.isfinite(numeric) and numeric == int(numeric)):
+            truncated = f", and it would be truncated to {int(numeric)}" if math.isfinite(numeric) else ""
+            raise ValueError(
+                f"{name} is {raw!r}, but it must be a whole number {minimum} or greater{truncated}. "
+                f"Set {name} to {meaning} in configs/processing_parameters.csv."
+            )
+    return get_param(params, name, default)
 
 
 @dataclass
@@ -68,7 +169,7 @@ class BaseRequest:
     run_id: str = field(default_factory=_generate_run_id)
     config_path: Path | None = None
     config_hash: str | None = None
-    output_dir: Path | str = field(default_factory=lambda: Path("project"))
+    output_dir: Path | str = field(default_factory=lambda: _DEFAULT_OUTPUT_DIR)
     project_root: Path | str | None = None
     dry_run: bool = False
 
@@ -1375,6 +1476,332 @@ class NullModelRequest(BaseRequest):
             )
         if self.tau_min <= 0:
             raise ValueError(f"tau_min must be positive (Dr = 1/tau); got {self.tau_min!r}.")
+
+
+@dataclass
+class VisualizationExportRequest(BaseRequest):
+    """
+    Base contract for the Visualize page's export operations.
+
+    Every exporter writes into one project tree, so the base carries the
+    destination and inherits ``project_root`` from ``BaseRequest``.
+    ``output_dir`` is bound to the destination's parent so the inherited
+    absolute-path rule applies to the directory actually written to.
+
+    Attributes:
+        export_type: The Export Type label the UI dispatched on
+        output_file: Full destination path, including name and extension. Five
+            of the six exports write exactly this file; Timepoint Series uses
+            it as the base for a ``<stem>/`` directory of frames.
+    """
+
+    export_type: str = ""
+    # There is no usable default: a dataclass cannot declare a required field
+    # after BaseRequest's defaulted ones, so the Path() sentinel stays and
+    # __post_init__ rejects it rather than deriving output_dir from the CWD.
+    output_file: Path | str = field(default_factory=Path)
+
+    def __post_init__(self):
+        if self.project_root is None:
+            raise ValueError(
+                "project_root is required for a visualization export: it is the project tree the "
+                "exporter reads images, masks and features from. Pass the active project root."
+            )
+        if isinstance(self.output_file, str):
+            self.output_file = Path(self.output_file)
+        if self.output_file == Path():
+            # The dataclass sentinel (``Path()`` -> ".") is not a destination:
+            # its parent is the CWD's parent, a directory outside the project.
+            raise ValueError(
+                "output_file is required for a visualization export: it is the destination file, "
+                "including name and extension. Pass output_file=<directory>/<name>.<extension>."
+            )
+        # An export writes at output_file, so output_dir IS the file's parent.
+        # Reject a caller-supplied directory that says otherwise rather than
+        # silently discarding it. ``is`` and not ``==``: a caller that spells
+        # out Path("project") passed a value and deserves the check.
+        supplied_output_dir = self.output_dir is not _DEFAULT_OUTPUT_DIR
+        if isinstance(self.output_dir, str):
+            self.output_dir = Path(self.output_dir)
+        if supplied_output_dir and self.output_dir != self.output_file.parent:
+            raise ValueError(
+                f"output_dir={str(self.output_dir)!r} does not contain "
+                f"output_file={str(self.output_file)!r}. An export writes at output_file, so output_dir "
+                f"is derived from it: pass output_file alone, or an output_dir that is its parent."
+            )
+        self.output_dir = self.output_file.parent
+        # BaseRequest validates project_root (a relative one re-introduces the
+        # CWD fallback #613 closed) and anchors a relative output_dir to it.
+        super().__post_init__()
+        self.output_dir = Path(self.output_dir).resolve()
+        self.output_file = self.output_dir / self.output_file.name
+
+
+@dataclass
+class MaxProjectionExportRequest(VisualizationExportRequest):
+    """
+    Request for the Max Projection export.
+
+    Attributes:
+        proj_type: Reduction applied along Z ("max", "mean", "sum", "std")
+        proj_z_range: Inclusive (start, end) Z indices, or None for the full stack
+    """
+
+    proj_type: str = "max"
+    proj_z_range: tuple[int, int] | None = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.proj_type not in PROJECTION_TYPES:
+            raise ValueError(
+                f"proj_type is {self.proj_type!r}, but it must be one of "
+                f"{', '.join(PROJECTION_TYPES)}. Set proj_type to one of those in "
+                f"configs/processing_parameters.csv."
+            )
+        if self.proj_z_range is not None:
+            # Shape and integrality first: int() on a directly-passed (0.9, 1.1)
+            # silently truncates to (0, 1) -- a different slice -- and a
+            # one-element tuple raised a bare IndexError. from_params gets this
+            # from parse_z_range, which already refuses anything else.
+            try:
+                bounds = tuple(self.proj_z_range)
+            except TypeError:
+                # A bare number is not a range; say so instead of letting
+                # tuple() raise "'int' object is not iterable" at the caller.
+                bounds = ()
+            if len(bounds) != 2 or any(isinstance(v, bool) or not isinstance(v, numbers.Integral) for v in bounds):
+                raise ValueError(
+                    f"proj_z_range is {self.proj_z_range!r}, but it must be exactly two whole-number Z "
+                    f"indices as (start, end). Set proj_z_range to a range like '10-50' in "
+                    f"configs/processing_parameters.csv."
+                )
+            start, end = (int(bounds[0]), int(bounds[1]))
+            if start < 0:
+                raise ValueError(
+                    f"proj_z_range starts at {start}, but Z indices must be 0 or greater. "
+                    f"Set proj_z_range to a range like '10-50' in configs/processing_parameters.csv."
+                )
+            if start > end:
+                raise ValueError(
+                    f"proj_z_range start {start} is after end {end}, which selects no Z slices. "
+                    f"Set proj_z_range to a range like '10-50' (start first) in "
+                    f"configs/processing_parameters.csv."
+                )
+            self.proj_z_range = (start, end)
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> MaxProjectionExportRequest:
+        """Build the request from a ``processing_parameters.csv`` mapping."""
+        from bfs2.config.params_io import parse_z_range
+
+        return cls(
+            export_type="Max Projection",
+            output_file=output_file,
+            project_root=project_root,
+            proj_type=str(params.get("proj_type", "max") or "max").lower(),
+            proj_z_range=parse_z_range(str(params.get("proj_z_range", "") or "")),
+        )
+
+
+@dataclass
+class ZStackMovieExportRequest(VisualizationExportRequest):
+    """
+    Request for the Z-Stack Movie export.
+
+    Attributes:
+        zstack_fps: Playback rate in frames per second
+        zstack_bounce: Append the reversed frames so playback ping-pongs
+        zstack_loops: GIF loop count (0 = loop forever)
+        export_scale: Per-frame resize factor (1.0 = native resolution)
+    """
+
+    zstack_fps: int = 10
+    zstack_bounce: bool = False
+    zstack_loops: int = 0
+    export_scale: float = 1.0
+
+    def __post_init__(self):
+        super().__post_init__()
+        _require_at_least(self, "zstack_fps")
+        _require_at_least(self, "zstack_loops")
+        # A real number, finite, and > 0. get_scale_factor already delivers one
+        # from a CSV cell; this covers a value passed straight to the
+        # constructor, where "1x" would otherwise raise TypeError out of
+        # math.isfinite, True would pass as 1, and float("nan")/float("inf")
+        # would pass a bare `<= 0` check and reach the frame resize as a
+        # meaningless factor.
+        scale_is_real = not isinstance(self.export_scale, bool) and isinstance(self.export_scale, numbers.Real)
+        if not scale_is_real or not math.isfinite(self.export_scale) or self.export_scale <= 0:
+            raise ValueError(
+                f"export_scale is {self.export_scale!r}, but it must be a finite number greater than 0. "
+                f"Set export_scale to a positive resize factor such as '1x' or '0.5x' in "
+                f"configs/processing_parameters.csv."
+            )
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> ZStackMovieExportRequest:
+        """Build the request from a ``processing_parameters.csv`` mapping."""
+        from bfs2.config.params_io import get_param, get_scale_factor
+
+        return cls(
+            export_type="Z-Stack Movie",
+            output_file=output_file,
+            project_root=project_root,
+            zstack_fps=_int_param(params, "zstack_fps", 10),
+            zstack_bounce=get_param(params, "zstack_bounce", False),
+            zstack_loops=_int_param(params, "zstack_loops", 0),
+            export_scale=get_scale_factor(get_param(params, "export_scale", "1x")),
+        )
+
+
+@dataclass
+class TrackOverlayExportRequest(VisualizationExportRequest):
+    """
+    Request for the Track Overlay Video export.
+
+    Attributes:
+        track_fps: Playback rate in frames per second
+        track_tail: How many previous frames of each track to draw behind it
+    """
+
+    track_fps: int = 10
+    track_tail: int = 10
+
+    def __post_init__(self):
+        super().__post_init__()
+        _require_at_least(self, "track_fps")
+        _require_at_least(self, "track_tail")
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> TrackOverlayExportRequest:
+        """Build the request from a ``processing_parameters.csv`` mapping."""
+        return cls(
+            export_type="Track Overlay Video",
+            output_file=output_file,
+            project_root=project_root,
+            track_fps=_int_param(params, "track_fps", 10),
+            track_tail=_int_param(params, "track_tail", 10),
+        )
+
+
+@dataclass
+class FeatureHeatmapExportRequest(VisualizationExportRequest):
+    """
+    Request for the Feature Heatmap export.
+
+    Attributes:
+        heatmap_feature: Feature column to paint onto the mask ("" = first numeric)
+        heatmap_cmap: Matplotlib colormap name
+        heatmap_normalize: Rescale values to the 2nd-98th percentile before colouring
+    """
+
+    heatmap_feature: str = ""
+    heatmap_cmap: str = "viridis"
+    heatmap_normalize: bool = True
+
+    def __post_init__(self):
+        super().__post_init__()
+        if not self.heatmap_cmap:
+            # Not reachable from the CSV: get_param substitutes the default for
+            # a blank cell, so only a direct construction can land here. Name
+            # that cause rather than sending the user to a CSV cell that cannot
+            # produce it.
+            raise ValueError(
+                "heatmap_cmap is empty, but it must name a matplotlib colormap such as 'viridis'. "
+                "This request was constructed with heatmap_cmap=''; pass a colormap name "
+                "(from_params already substitutes 'viridis' for a blank CSV cell)."
+            )
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> FeatureHeatmapExportRequest:
+        """Build the request from a ``processing_parameters.csv`` mapping."""
+        from bfs2.config.params_io import get_param
+
+        return cls(
+            export_type="Feature Heatmap",
+            output_file=output_file,
+            project_root=project_root,
+            heatmap_feature=get_param(params, "heatmap_feature", ""),
+            heatmap_cmap=get_param(params, "heatmap_cmap", "viridis"),
+            heatmap_normalize=get_param(params, "heatmap_normalize", True),
+        )
+
+
+@dataclass
+class MontageExportRequest(VisualizationExportRequest):
+    """
+    Request for the Montage export.
+
+    Attributes:
+        montage_cols: Panels per row in the grid
+        montage_spacing: Gap in pixels between panels
+        montage_type: What the panels are ("timepoints", "z_slices", "channels", "cells")
+    """
+
+    montage_cols: int = 4
+    montage_spacing: int = 5
+    montage_type: str = "timepoints"
+
+    def __post_init__(self):
+        super().__post_init__()
+        # A mistyped CSV value would otherwise reach the grid math as 0 or
+        # negative: (n_panels + n_cols - 1) // n_cols raises ZeroDivisionError,
+        # and a negative spacing builds a bad canvas.
+        _require_at_least(self, "montage_cols")
+        _require_at_least(self, "montage_spacing")
+        if self.montage_type not in MONTAGE_TYPES:
+            # An unlisted value matches no branch in export_montage, so it
+            # collects no panels and the export writes nothing at all.
+            raise ValueError(
+                f"montage_type is {self.montage_type!r}, but it must be one of "
+                f"{', '.join(MONTAGE_TYPES)}. Set montage_type to one of those in "
+                f"configs/processing_parameters.csv."
+            )
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> MontageExportRequest:
+        """Build the request from a ``processing_parameters.csv`` mapping."""
+        from bfs2.config.params_io import get_param
+
+        return cls(
+            export_type="Montage",
+            output_file=output_file,
+            project_root=project_root,
+            montage_cols=_int_param(params, "montage_cols", 4),
+            montage_spacing=_int_param(params, "montage_spacing", 5),
+            montage_type=str(get_param(params, "montage_type", "timepoints")).lower(),
+        )
+
+
+@dataclass
+class TimepointSeriesExportRequest(VisualizationExportRequest):
+    """
+    Request for the Timepoint Series export.
+
+    Attributes:
+        series_step: Timepoints to advance between exported frames
+        series_num: How many frames to export (0 = all)
+    """
+
+    series_step: int = 1
+    series_num: int = 0
+
+    def __post_init__(self):
+        super().__post_init__()
+        # A step below 1 breaks range().
+        _require_at_least(self, "series_step")
+        _require_at_least(self, "series_num")
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> TimepointSeriesExportRequest:
+        """Build the request from a ``processing_parameters.csv`` mapping."""
+        return cls(
+            export_type="Timepoint Series",
+            output_file=output_file,
+            project_root=project_root,
+            series_step=_int_param(params, "series_step", 1),
+            series_num=_int_param(params, "series_num", 0),
+        )
 
 
 @dataclass

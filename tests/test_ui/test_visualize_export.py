@@ -14,12 +14,18 @@ pytest.importorskip("tifffile")
 
 import tifffile  # noqa: E402
 
+from bfs2.types.requests import MaxProjectionExportRequest, MontageExportRequest  # noqa: E402
 from bfs2.ui.streamlit_app.pages.visualize import (  # noqa: E402
     export_max_projection,
     find_image_files,
 )
 
 pytestmark = pytest.mark.unit
+
+
+def _build_projection_request(out, project_root, **overrides):
+    """Build the typed request export_max_projection now takes."""
+    return MaxProjectionExportRequest(output_file=out, project_root=project_root, **overrides)
 
 
 def _write_project(root, scenes=("exp_S1", "exp_S0"), channels=(0, 1), timepoints=3, shape=(6, 16, 16)):
@@ -122,7 +128,7 @@ def test_projection_type_is_honoured(tmp_path, proj_type):
     tifffile.imwrite(d / "exp_S0_C0_T0001.tif", volume)
 
     out = tmp_path / f"{proj_type}.tif"
-    export_max_projection(out, {"proj_type": proj_type, "proj_z_range": ""}, tmp_path)
+    export_max_projection(_build_projection_request(out, tmp_path, proj_type=proj_type))
 
     expected = {"max": volume.max, "mean": volume.mean, "sum": volume.sum, "std": volume.std}[proj_type](axis=0)
     assert np.allclose(tifffile.imread(out), expected)
@@ -140,7 +146,7 @@ def test_projections_differ_from_each_other(tmp_path):
     means = set()
     for proj_type in ("max", "mean", "sum", "std"):
         out = tmp_path / f"{proj_type}.tif"
-        export_max_projection(out, {"proj_type": proj_type, "proj_z_range": ""}, tmp_path)
+        export_max_projection(_build_projection_request(out, tmp_path, proj_type=proj_type))
         means.add(round(float(tifffile.imread(out).mean()), 6))
     assert len(means) == 4, "the four projection types must not collapse to one result"
 
@@ -153,7 +159,7 @@ def test_z_range_restricts_the_projection(tmp_path):
     tifffile.imwrite(d / "exp_S0_C0_T0001.tif", volume)
 
     out = tmp_path / "sub.tif"
-    export_max_projection(out, {"proj_type": "max", "proj_z_range": "0-1"}, tmp_path)
+    export_max_projection(_build_projection_request(out, tmp_path, proj_type="max", proj_z_range=(0, 1)))
     assert np.allclose(tifffile.imread(out), volume[0:2].max(axis=0))
     assert tifffile.imread(out).max() < volume.max(), "the z-range was ignored"
 
@@ -169,28 +175,26 @@ def test_z_range_beyond_the_stack_is_rejected(tmp_path):
     tifffile.imwrite(d / "exp_S0_C0_T0001.tif", np.zeros((4, 8, 8), np.uint16))
 
     with pytest.raises(ValueError, match="selects no Z slices"):
-        export_max_projection(tmp_path / "x.tif", {"proj_type": "sum", "proj_z_range": "10-20"}, tmp_path)
+        export_max_projection(
+            _build_projection_request(tmp_path / "x.tif", tmp_path, proj_type="sum", proj_z_range=(10, 20))
+        )
 
 
 @pytest.mark.parametrize("bad", ["not-a-range", "5-", "3-1"])
 def test_invalid_z_range_is_rejected(tmp_path, bad):
-    """Test that a malformed range fails loudly rather than being ignored."""
-    d = tmp_path / "preprocessed" / "exp_S0"
-    d.mkdir(parents=True)
-    tifffile.imwrite(d / "exp_S0_C0_T0001.tif", np.zeros((4, 8, 8), np.uint16))
+    """Test that a malformed range fails loudly rather than being ignored.
 
-    with pytest.raises(ValueError):
-        export_max_projection(tmp_path / "x.tif", {"proj_type": "max", "proj_z_range": bad}, tmp_path)
+    Now rejected when the request is built, so the exporter never sees it and
+    no source image is needed to provoke it.
+    """
+    with pytest.raises(ValueError, match="proj_z_range"):
+        MaxProjectionExportRequest.from_params({"proj_type": "max", "proj_z_range": bad}, tmp_path / "x.tif", tmp_path)
 
 
 def test_unknown_projection_type_is_rejected(tmp_path):
     """Test that an unrecognised type names the valid ones."""
-    d = tmp_path / "preprocessed" / "exp_S0"
-    d.mkdir(parents=True)
-    tifffile.imwrite(d / "exp_S0_C0_T0001.tif", np.zeros((4, 8, 8), np.uint16))
-
-    with pytest.raises(ValueError, match="Unknown proj_type"):
-        export_max_projection(tmp_path / "x.tif", {"proj_type": "median"}, tmp_path)
+    with pytest.raises(ValueError, match="proj_type is 'median'"):
+        MaxProjectionExportRequest.from_params({"proj_type": "median"}, tmp_path / "x.tif", tmp_path)
 
 
 # --------------------------------------------------------------------- N21
@@ -202,7 +206,7 @@ def test_missing_input_raises_instead_of_writing_nothing(tmp_path):
     and a path that did not exist.
     """
     with pytest.raises(FileNotFoundError, match="No preprocessed images"):
-        export_max_projection(tmp_path / "out.tif", {"proj_type": "max"}, tmp_path)
+        export_max_projection(_build_projection_request(tmp_path / "out.tif", tmp_path, proj_type="max"))
 
 
 def _capture_streamlit(monkeypatch):
@@ -267,8 +271,8 @@ def test_success_when_the_exporter_writes_the_file(tmp_path, monkeypatch):
 
     calls = _capture_streamlit(monkeypatch)
 
-    def _write(output_file, params, project_root):
-        output_file.write_bytes(b"real output")
+    def _write(request):
+        request.output_file.write_bytes(b"real output")
 
     monkeypatch.setattr(visualize, "export_max_projection", _write)
 
@@ -320,11 +324,11 @@ def test_success_detection_does_not_depend_on_the_wall_clock(tmp_path, monkeypat
 
     calls = _capture_streamlit(monkeypatch)
 
-    def _write_with_backdated_mtime(output_file, params, project_root):
-        output_file.write_bytes(b"real output")
+    def _write_with_backdated_mtime(request):
+        request.output_file.write_bytes(b"real output")
         # 10 s in the past: far beyond any plausible clock granularity
         past = time.time() - 10
-        os.utime(output_file, (past, past))
+        os.utime(request.output_file, (past, past))
 
     monkeypatch.setattr(visualize, "export_max_projection", _write_with_backdated_mtime)
     visualize.run_export("Max Projection", "TIFF", str(tmp_path), "out", {}, tmp_path)
@@ -428,7 +432,7 @@ def test_non_max_projections_are_narrowed_to_32_bit(tmp_path, proj_type, expecte
     tifffile.imwrite(src / "s_C0_T0001.tif", (rng.random((6, 16, 16)) * 4000).astype(np.uint16))
 
     out = tmp_path / f"proj_{proj_type}.tif"
-    visualize.export_max_projection(out, {"proj_type": proj_type}, tmp_path)
+    visualize.export_max_projection(_build_projection_request(out, tmp_path, proj_type=proj_type))
 
     written = tifffile.imread(out)
     assert written.dtype.name == expected, f"{proj_type} wrote {written.dtype}, expected {expected}"
@@ -469,6 +473,84 @@ def test_max_projection_formats_are_raster_only():
     formats = get_formats_for_type("Max Projection")
     assert formats == ["PNG", "TIFF"]
     assert "SVG" not in formats and "PDF" not in formats
+
+
+@pytest.mark.unit
+def test_projection_type_widget_follows_the_validated_reductions(monkeypatch):
+    """Test that the Projection Type picker reads PROJECTION_TYPES, not its own copy.
+
+    The widget and the validator that accepts its value now live in different
+    modules, so a second hard-coded list would let the picker offer a reduction
+    ``MaxProjectionExportRequest`` refuses -- or hide one it accepts. Patching
+    the constant proves the widget FOLLOWS it, rather than merely agreeing with
+    it today.
+    """
+    import bfs2.ui.streamlit_app.pages.visualize as viz
+    from bfs2.types.requests import PROJECTION_TYPES
+
+    assert getattr(viz, "PROJECTION_TYPES", None) is PROJECTION_TYPES, (
+        "the page must read the shared PROJECTION_TYPES rather than keep its own copy"
+    )
+
+    offered: dict[str, list] = {}
+
+    def record_selectbox(label, key, options=None, default=None, **kwargs):
+        offered[key] = list(options or [])
+        return default
+
+    monkeypatch.setattr(viz.sm, "selectbox", record_selectbox)
+    monkeypatch.setattr(viz.sm, "text_input", lambda *a, **k: "")
+    monkeypatch.setattr(viz.sm, "checkbox", lambda *a, **k: False)
+    monkeypatch.setattr(viz.sm, "get", lambda *a, **k: False)
+    monkeypatch.setattr(viz, "PROJECTION_TYPES", ("max", "median"))
+
+    viz.render_max_projection_options({})
+
+    assert offered["proj_type"] == ["max", "median"], (
+        f"the picker must offer exactly the reductions the request validates; got {offered['proj_type']}"
+    )
+
+
+@pytest.mark.unit
+def test_montage_type_widget_follows_the_validated_panel_sources(monkeypatch, tmp_path):
+    """Test that the Montage Type picker reads MONTAGE_TYPES, not its own copy.
+
+    Every value the picker offers must be one ``MontageExportRequest`` accepts:
+    an unlisted montage_type collects no panels, so the export writes nothing.
+    The shared-tuple assertion comes first so that a page still keeping its own
+    list fails on the behaviour, not on an import.
+    """
+    import bfs2.ui.streamlit_app.pages.visualize as viz
+
+    assert "MONTAGE_TYPES" in vars(viz), "the page must read the shared MONTAGE_TYPES rather than keep its own copy"
+
+    from bfs2.types.requests import MONTAGE_TYPES
+
+    assert viz.MONTAGE_TYPES is MONTAGE_TYPES, (
+        "the page's MONTAGE_TYPES must BE the request's tuple, not a copy that agrees with it today"
+    )
+
+    offered: dict[str, list] = {}
+
+    def record_selectbox(label, key, options=None, default=None, **kwargs):
+        offered[key] = list(options or [])
+        return default
+
+    monkeypatch.setattr(viz.sm, "selectbox", record_selectbox)
+    monkeypatch.setattr(viz.sm, "number_input", lambda *a, **k: 0)
+
+    viz.render_montage_options({})
+
+    assert offered["montage_type"], "the picker must offer the panel sources"
+    for name in offered["montage_type"]:
+        # Must not raise: every offered value has to build.
+        MontageExportRequest.from_params({"montage_type": name}, tmp_path / "m.png", tmp_path)
+
+    monkeypatch.setattr(viz, "MONTAGE_TYPES", ("timepoints", "mosaic"))
+    viz.render_montage_options({})
+    assert offered["montage_type"] == ["timepoints", "mosaic"], (
+        f"the picker must follow the shared tuple; got {offered['montage_type']}"
+    )
 
 
 @pytest.mark.unit
@@ -514,8 +596,8 @@ def test_export_name_with_glob_metacharacters_is_matched_literally(tmp_path, mon
 
     calls = _capture_streamlit(monkeypatch)
 
-    def _write(output_file, params, project_root):
-        output_file.write_bytes(b"real output")
+    def _write(request):
+        request.output_file.write_bytes(b"real output")
 
     monkeypatch.setattr(visualize, "export_max_projection", _write)
 

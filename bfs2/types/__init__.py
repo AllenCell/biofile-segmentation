@@ -29,6 +29,13 @@ _LAZY_IMPORTS = {
     "TrackingRequest": (".requests", "TrackingRequest"),
     "FeatureRequest": (".requests", "FeatureRequest"),
     "ClassificationRequest": (".requests", "ClassificationRequest"),
+    "VisualizationExportRequest": (".requests", "VisualizationExportRequest"),
+    "MaxProjectionExportRequest": (".requests", "MaxProjectionExportRequest"),
+    "ZStackMovieExportRequest": (".requests", "ZStackMovieExportRequest"),
+    "TrackOverlayExportRequest": (".requests", "TrackOverlayExportRequest"),
+    "FeatureHeatmapExportRequest": (".requests", "FeatureHeatmapExportRequest"),
+    "MontageExportRequest": (".requests", "MontageExportRequest"),
+    "TimepointSeriesExportRequest": (".requests", "TimepointSeriesExportRequest"),
     "PipelineRequest": (".requests", "PipelineRequest"),
     # Results
     "BaseResult": (".results", "BaseResult"),
@@ -40,6 +47,7 @@ _LAZY_IMPORTS = {
     "FeatureResult": (".results", "FeatureResult"),
     "ClassificationResult": (".results", "ClassificationResult"),
     "DiagnosticReportResult": (".results", "DiagnosticReportResult"),
+    "VisualizationExportResult": (".results", "VisualizationExportResult"),
     "PipelineResult": (".results", "PipelineResult"),
     "ArtifactManifest": (".results", "ArtifactManifest"),
     # Protocols
@@ -59,13 +67,20 @@ if TYPE_CHECKING:
     from .requests import (
         BaseRequest,
         ClassificationRequest,
+        FeatureHeatmapExportRequest,
         FeatureRequest,
         LabelFreeTrainingRequest,
+        MaxProjectionExportRequest,
+        MontageExportRequest,
         PipelineRequest,
         PreprocessRequest,
         SegmentationRequest,
+        TimepointSeriesExportRequest,
         TrackingRequest,
+        TrackOverlayExportRequest,
         TrainingRequest,
+        VisualizationExportRequest,
+        ZStackMovieExportRequest,
     )
     from .results import (
         ArtifactManifest,
@@ -79,6 +94,7 @@ if TYPE_CHECKING:
         SegmentationResult,
         TrackingResult,
         TrainingResult,
+        VisualizationExportResult,
     )
 
 

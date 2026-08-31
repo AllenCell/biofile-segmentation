@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 from datetime import datetime
 from pathlib import Path
@@ -33,8 +34,10 @@ __all__ = [
     "deserialize_mask_sets",
     "ensure_default_params",
     "get_param",
+    "get_scale_factor",
     "load_params_csv",
     "migrate_params_csv",
+    "parse_z_range",
     "save_params_csv",
     "serialize_mask_sets",
     "update_params_in_csv",
@@ -449,6 +452,48 @@ def get_param(params: dict[str, str], name: str, default: Any) -> Any:
         return val
     except Exception:
         return default
+
+
+def get_scale_factor(scale_str: str) -> float:
+    """Convert '2x' to 2.0, '0.5x' to 0.5, etc.
+
+    A cell that is not a number keeps the documented 1.0 fall-back -- including
+    "nan"/"inf", which ``float`` accepts without raising. A non-finite factor is
+    not a resize: it survives an ``export_scale > 0`` check and then reaches
+    the frame resize as a meaningless size.
+    """
+    if not scale_str:
+        return 1.0
+    scale_str = str(scale_str).lower().strip()
+    # At most ONE trailing suffix: replacing every "x" turned "2x3" into 23.0 --
+    # a 23x resize from a cell that is not a scale at all -- and "x2" into 2.0.
+    if scale_str.endswith("x"):
+        scale_str = scale_str[:-1].strip()
+    try:
+        value = float(scale_str)
+    except ValueError:
+        return 1.0
+    return value if math.isfinite(value) else 1.0
+
+
+def parse_z_range(z_range: str) -> tuple[int, int] | None:
+    """Parse a ``"10-50"`` Z range cell into inclusive (start, end) indices.
+
+    Returns None for a blank cell, meaning "project the whole stack". Ordering
+    and bounds are checked by the request that holds the parsed value; this only
+    rejects text that is not a range at all.
+    """
+    text = str(z_range or "").strip()
+    if not text:
+        return None
+    match = re.match(r"^\s*(\d+)\s*-\s*(\d+)\s*$", text)
+    if not match:
+        raise ValueError(
+            f"proj_z_range is {text!r}, but it must look like '10-50' (two whole numbers "
+            f"separated by a dash), or be empty to project the whole stack. Set proj_z_range "
+            f"in configs/processing_parameters.csv."
+        )
+    return (int(match.group(1)), int(match.group(2)))
 
 
 def dual_nuclei_configured(params: dict[str, str]) -> bool:
