@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **674** — io: 21, preprocessing: 82, denoise: 42, segment: 188, track: 69, features: 76, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 31, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **678** — io: 21, preprocessing: 83, denoise: 45, segment: 188, track: 69, features: 76, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 31, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -52,12 +52,13 @@ _21 parameter(s) in stage `io`._
 
 ## Preprocessing
 
-_82 parameter(s) in stage `preprocessing`._
+_83 parameter(s) in stage `preprocessing`._
 
 | Parameter | Default | Description |
 |---|---|---|
 | `nuclei_merge_enabled` | `False` | Merge two nuclei channels into a synthetic channel after preprocessing |
 | `nuclei_merge_method` | `sum` | Method to merge nuclei channels: sum \| max \| mean |
+| `merged_nuclei_channel_index` | `_(empty)_` | Synthetic merged nuclei channel index written by preprocessing (dual nuclei mode) |
 | `debug_mode_preproc` | `False` | Enable debug mode for preprocessing |
 | `blackref_enabled` | `False` | Enable black reference correction |
 | `blackref_mode` | `offset` | Mode: offset or image |
@@ -141,7 +142,7 @@ _82 parameter(s) in stage `preprocessing`._
 
 ## Denoising (Cellpose 3)
 
-_42 parameter(s) in stage `denoise`._
+_45 parameter(s) in stage `denoise`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -157,9 +158,12 @@ _42 parameter(s) in stage `denoise`._
 | `denoise_use_gpu` | `True` | Use GPU for denoising |
 | `align_enabled` | `False` | Apply bead channel alignment (moving FL -> reference/brightfield) after denoise |
 | `align_transform_path` | `configs/channel_alignment.json` | Per-barcode channel-alignment transforms JSON (relative to project root) |
+| `align_transform_kind` | `affine` | Transform model fit from the bead stack: affine (default; full 3D, also corrects rotation/scale/shear) or translation (rigid only). Affine on per-scene cropped stacks is rebased by each scene's crop origin. |
+| `align_ref_camera_channels` | `_(empty)_` | Channel names (comma-separated, as they appear in the image metadata) sharing the reference camera. These are never warped — they are co-registered by construction. Blank = auto-derive from the channel-role table (brightfield + nuclei). |
+| `align_ref_channel` | `_(empty)_` | Which reference-camera channel is the fixed volume every moving channel is registered against. Must be a fluorescence channel (beads are bright point sources there; in brightfield they are rings the fit would chase). Blank = auto-derive (nuclei, else brightfield). |
 | `align_interp_order` | `1` | Interpolation order for the channel-alignment warp (1 = linear) |
 | `align_edge_crop` | `True` | Crop all channels to their common valid FOV after warping (no zero rim) |
-| `align_crop_siblings` | `True` | Propagate the bead-aligned edge-crop to the other preprocessing crop dirs (Raw_Crop, BROffsetCorrected_Crop, AttenuationCorrected_Crop, ...) so every preprocessing output shares the same Z/XY dims. Crop-only (intermediates are not re-warped). |
+| `align_crop_siblings` | `True` | Propagate the bead-aligned edge-crop to the other preprocessing outputs (Raw, BROffsetCorrected, AttenuationCorrected, LabelFree, ... with whatever crop suffix is in use) so every preprocessing output shares the same Z/XY dims. Crop-only (intermediates are not re-warped). |
 | `denoise_input_source` | `raw` | Input source: raw, blackref_corrected, zatt_corrected, custom |
 | `denoise_input_path` | `_(empty)_` | Custom input path (used when input_source=custom) |
 | `denoise_compression` | `zstd` | TIFF compression codec for denoised output: zstd, zlib, none |

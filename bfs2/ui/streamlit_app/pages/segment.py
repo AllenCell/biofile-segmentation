@@ -13,6 +13,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from bfs2.config.params_io import resolve_merged_nuclei_channel_index
+from bfs2.segmentation.channel_utils import nuclei_mask_stem
 from bfs2.utils.folder_naming import get_seg_folder_name, is_label_free_source
 from bfs2.utils.scene_selection import get_selected_scene_keys
 
@@ -678,13 +680,27 @@ def render_input_model_settings(params: dict):
                 else:
                     st.warning("Label-Free nuclei channel index not set — run preprocessing first")
             else:
-                nuclei_ch_idx_raw = get_param(params, "nuclei_channel_index", None)
+                # Dual nuclei mode: segmentation runs one pass on the synthetic
+                # merged channel written by preprocessing, not on the primary.
+                _merged_nuc_idx = resolve_merged_nuclei_channel_index(params)
+                nuclei_ch_idx_raw = (
+                    _merged_nuc_idx if _merged_nuc_idx is not None else get_param(params, "nuclei_channel_index", None)
+                )
                 if nuclei_ch_idx_raw is not None and nuclei_ch_idx_raw != "":
                     nuclei_ch_idx = int(nuclei_ch_idx_raw)
                     nuclei_ch_name = get_param(params, f"ch{nuclei_ch_idx}_name", f"C{nuclei_ch_idx}")
                     st.text_input("Nuclei FL Channel", value=f"{nuclei_ch_name} (idx: {nuclei_ch_idx})", disabled=True)
                 else:
                     st.warning("Nuclei FL channel not configured - run Load Data first")
+
+                if _merged_nuc_idx is not None:
+                    st.caption(
+                        f"Dual nuclei mode: synthetic merge of "
+                        f"C{get_param(params, 'nuclei_channel_index', 0)} + "
+                        f"C{get_param(params, 'nuclei_channel_index_secondary', -1)} "
+                        f"({get_param(params, 'nuclei_merge_method', 'sum')}) — "
+                        f"run Preprocessing first so this channel exists."
+                    )
 
     # ==================== CELL SETTINGS ====================
     if run_cyto_current and col_cell is not None:
@@ -2500,7 +2516,17 @@ def run_segmentation_action(params: dict):
         nuclei_idx_raw = lf_nuclei_idx
         has_fluorescent = True
     else:
-        nuclei_idx_raw = get_param(params, "nuclei_channel_index", None)
+        # Dual nuclei mode: one segmentation pass on the synthetic merged channel.
+        _merged_nuclei_idx = resolve_merged_nuclei_channel_index(params)
+        if _merged_nuclei_idx is not None:
+            nuclei_idx_raw = _merged_nuclei_idx
+            st.info(
+                f"Dual nuclei mode — segmenting the merged nuclei channel C{_merged_nuclei_idx} "
+                f"(C{get_param(params, 'nuclei_channel_index', 0)} + "
+                f"C{get_param(params, 'nuclei_channel_index_secondary', -1)})"
+            )
+        else:
+            nuclei_idx_raw = get_param(params, "nuclei_channel_index", None)
         has_fluorescent = nuclei_idx_raw is not None and nuclei_idx_raw != ""
 
     # Resolve cell channel: use LF virtual index when cell source is Label-Free
@@ -3032,7 +3058,9 @@ def run_segmentation_action(params: dict):
             scene_output_dir = seg_output_dir
 
         # Collect existing mask output files for per-file skip.
-        # Segmentation outputs are named {input_stem}_cp_masks.tif, so check
+        # Segmentation outputs are named {nuclei_mask_stem(input_stem)}_cp_masks.tif
+        # (the stem is the input's, except in dual nuclei mode where the merged
+        # channel's mask is written under the primary channel's token), so check
         # for that specific pattern rather than matching raw stems.
         existing_mask_stems: set[str] = set()
         if skip_existing and scene_output_dir.exists():
@@ -3084,8 +3112,10 @@ def run_segmentation_action(params: dict):
                 elif len(structure_files) > 0:
                     structure_input_file = structure_files[0]
 
-            # Per-file skip: check if mask output for this file already exists
-            if existing_mask_stems and nuclei_input_file.stem in existing_mask_stems:
+            # Per-file skip: check if mask output for this file already exists.
+            # Masks are named via nuclei_mask_stem (dual nuclei mode writes the
+            # merged channel's mask under the primary channel's token).
+            if existing_mask_stems and nuclei_mask_stem(nuclei_input_file.stem, params) in existing_mask_stems:
                 _skipped_count += 1
                 continue
 

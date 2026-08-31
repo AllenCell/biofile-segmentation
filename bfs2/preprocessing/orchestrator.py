@@ -1735,6 +1735,10 @@ def _process_single_stage(
         file_params["tp_range"] = file_tp_range
     if file_channels:
         file_params["channels_to_process"] = file_channels
+    # Re-inject after the per-row channel override: this is the last writer of
+    # channels_to_process on the stage-by-stage path, so a row selecting only the
+    # primary nuclei channel would otherwise starve the dual-nuclei merge.
+    _ensure_dual_nuclei_stage_channels(file_params)
 
     # Get per-file crop coordinates from CSV columns
     crop_cols = ["crop_z_min", "crop_z_max", "crop_y_min", "crop_y_max", "crop_x_min", "crop_x_max"]
@@ -2433,6 +2437,11 @@ def _process_csv_batch(
 
     logger.info(f"Processing {len(df)} files from CSV")
 
+    # Dual nuclei auto-injection: both nuclei channels must appear in every
+    # per-stage channel list before any stage runs, otherwise the merge below
+    # has nothing to combine. Mirrors _process_single_raw_file.
+    _ensure_dual_nuclei_stage_channels(params)
+
     # Pre-calculate crop coordinates for rows that don't have them yet
     crop_enabled = str(params.get("crop_enabled", "false")).lower() in ("true", "1", "yes")
     if crop_enabled:
@@ -2589,6 +2598,9 @@ def _process_csv_batch(
                             row_params_dn["channels_to_process"] = ",".join(
                                 c.strip() for c in ch_val.split(",") if c.strip()
                             )
+                    # Re-inject after this row's channel override so the batched
+                    # denoise call still covers both nuclei channels.
+                    _ensure_dual_nuclei_stage_channels(row_params_dn)
 
                     file_path_dn = row[path_col]
                     file_stem_dn = scene_stem(str(file_path_dn))
@@ -3140,19 +3152,30 @@ def _process_csv_batch(
                 f"(stages_run={stages_run}). Check the logs above for the failing stage."
             )
 
-        return {
+        # Dual nuclei merge runs on the final stage output, after every scene
+        # finished every stage (the stage-by-stage path never touches
+        # _process_single_raw_file, so it must merge here itself).
+        merged_idx, merge_method = _run_dual_nuclei_merge(final_output, params, stages_run)
+
+        batch_result: dict[str, Any] = {
             "output_dir": final_output,
             "stages_run": stages_run,
             "channels_processed": [],
             "success": success,
             "files_processed": len(df),
         }
+        if merged_idx is not None:
+            batch_result["merged_nuclei_channel_index"] = merged_idx
+            batch_result["nuclei_merge_method"] = merge_method
+        return batch_result
 
     # Sequential processing for different source files (original behavior).
     # Each file is independent, so one file's failure (e.g. a missing CP3 denoise
     # environment) must not abort the remaining files. This mirrors the resilient
     # stage-by-stage path above, which already logs per-row errors and continues.
     failed_files: list[tuple[str, str]] = []
+    row_merged_idx: int | None = None
+    row_merge_method: str | None = None
     for idx, row in df.iterrows():
         _check_preprocess_stop(params)  # issue #242 — abort before the next file
         file_path = row[path_col]
@@ -3189,6 +3212,11 @@ def _process_csv_batch(
         if result.get("success"):
             all_outputs.append(result.get("output_dir"))
             stages_run = result.get("stages_run", [])
+            # Every row merges into the same synthetic channel index, so the last
+            # successful row's value describes the whole batch.
+            if result.get("merged_nuclei_channel_index") is not None:
+                row_merged_idx = int(result["merged_nuclei_channel_index"])
+                row_merge_method = result.get("nuclei_merge_method")
         else:
             failed_files.append((str(file_path), str(result.get("error", "unknown error"))))
 
@@ -3197,7 +3225,7 @@ def _process_csv_batch(
         for fp, err in failed_files:
             logger.warning(f"  {Path(fp).name}: {err}")
 
-    return {
+    seq_result: dict[str, Any] = {
         "output_dir": output_dir,
         "stages_run": stages_run,
         "channels_processed": [],
@@ -3205,6 +3233,10 @@ def _process_csv_batch(
         "files_processed": len(all_outputs),
         "failed_files": failed_files,
     }
+    if row_merged_idx is not None:
+        seq_result["merged_nuclei_channel_index"] = row_merged_idx
+        seq_result["nuclei_merge_method"] = row_merge_method
+    return seq_result
 
 
 def _run_stage_row(
@@ -3224,10 +3256,16 @@ def _run_stage_row(
 
 def _ensure_dual_nuclei_stage_channels(params: dict) -> None:
     """When dual nuclei merge is enabled, force both nuclei channels into every
-    per-stage channel list so neither is accidentally excluded from preprocessing.
+    channel list so neither is accidentally excluded from preprocessing.
+
+    Covers ``channels_to_process`` (which gates raw extraction — a filelist row
+    selecting only the primary channel would otherwise leave the merge with
+    nothing to combine) as well as the per-stage lists. Must therefore run AFTER
+    any per-row override of ``channels_to_process``, not only once per batch.
 
     Operates in place on ``params``. No-op if the feature is disabled, the
-    secondary channel is unset, or the user explicitly requested ``all``.
+    secondary channel is unset, or the list is empty / ``all`` / unparseable
+    (notably the ``none`` sentinel, which means "process no channels").
     """
     merge_enabled = str(params.get("nuclei_merge_enabled", "False")).lower() in (
         "true",
@@ -3245,7 +3283,7 @@ def _ensure_dual_nuclei_stage_channels(params: dict) -> None:
         return
 
     required = {primary, secondary}
-    for key in ("blackref_channels", "zatt_channels", "denoise_channels"):
+    for key in ("channels_to_process", "blackref_channels", "zatt_channels", "denoise_channels"):
         current = str(params.get(key, "")).strip()
         if not current or current.lower() == "all":
             continue
@@ -3262,6 +3300,83 @@ def _ensure_dual_nuclei_stage_channels(params: dict) -> None:
             f"[dual-nuclei] Auto-included nuclei channels {sorted(required)} "
             f"in {key} (was: {current}, now: {params[key]})"
         )
+
+
+def _run_dual_nuclei_merge(
+    final_output: Path,
+    params: dict,
+    stages_run: list[str],
+) -> tuple[int | None, str | None]:
+    """Merge both nuclei channels into a synthetic channel under ``final_output``.
+
+    Runs after every other preprocessing stage so the merge combines fully
+    corrected/denoised data. Appends ``"dual_nuclei_merge"`` to ``stages_run``
+    when at least one scene produced merged TIFFs.
+
+    Returns ``(merged_channel_index, method)``, or ``(None, None)`` when the
+    feature is disabled, misconfigured, or nothing could be merged.
+    """
+    from bfs2.config.params_io import resolve_merged_nuclei_channel_index
+
+    if str(params.get("nuclei_merge_enabled", "False")).lower() not in ("true", "1", "yes"):
+        return None, None
+
+    try:
+        primary_nuc = int(params.get("nuclei_channel_index", 0) or 0)
+        secondary_nuc = int(params.get("nuclei_channel_index_secondary", -1) or -1)
+    except (TypeError, ValueError):
+        primary_nuc, secondary_nuc = 0, -1
+
+    merged_idx = resolve_merged_nuclei_channel_index(params)
+    if merged_idx is None:
+        logger.info(
+            "[dual-nuclei] nuclei_merge_enabled but the two nuclei channels are not both set "
+            f"(primary={primary_nuc}, secondary={secondary_nuc}); skipping merge."
+        )
+        return None, None
+
+    from bfs2.preprocessing.channel_merger import (
+        MergeMethod,
+        iter_scene_dirs,
+        merge_nuclei_channels,
+    )
+
+    valid_methods: dict[str, MergeMethod] = {"sum": "sum", "max": "max", "mean": "mean"}
+    method_raw = str(params.get("nuclei_merge_method", "sum")).lower()
+    if method_raw not in valid_methods:
+        logger.warning(f"Unknown nuclei_merge_method '{method_raw}', falling back to 'sum'")
+    method: MergeMethod = valid_methods.get(method_raw, "sum")
+
+    logger.info(
+        f"[dual-nuclei] Merging C{primary_nuc} + C{secondary_nuc} -> C{merged_idx} (method={method}) in {final_output}"
+    )
+
+    scene_dirs = iter_scene_dirs(final_output)
+    if not scene_dirs:
+        logger.warning(f"[dual-nuclei] No scene directories or TIFFs found in {final_output}; skipping merge.")
+        return None, None
+
+    merged_any = False
+    for scene_dir in scene_dirs:
+        try:
+            written = merge_nuclei_channels(
+                scene_dir=scene_dir,
+                primary_channel_idx=primary_nuc,
+                secondary_channel_idx=secondary_nuc,
+                merged_channel_idx=merged_idx,
+                method=method,
+            )
+            if written:
+                merged_any = True
+                logger.info(f"[dual-nuclei] Wrote {len(written)} merged TIFF(s) in {scene_dir.name}")
+        except ValueError as e:
+            logger.error(f"[dual-nuclei] Merge failed for scene {scene_dir.name}: {e}")
+
+    if not merged_any:
+        return None, None
+
+    stages_run.append("dual_nuclei_merge")
+    return merged_idx, method
 
 
 def _process_single_raw_file(
@@ -4186,64 +4301,7 @@ def _process_single_raw_file(
         stages_run.append("denoise")
 
     # --- Dual nuclei channel merge (runs after ALL preprocessing stages) ---
-    merged_nuclei_channel_index: int | None = None
-    nuclei_merge_method: str | None = None
-    if str(params.get("nuclei_merge_enabled", "False")).lower() in ("true", "1", "yes"):
-        try:
-            primary_nuc = int(params.get("nuclei_channel_index", 0) or 0)
-            secondary_nuc = int(params.get("nuclei_channel_index_secondary", -1) or -1)
-        except (TypeError, ValueError):
-            primary_nuc, secondary_nuc = 0, -1
-
-        if secondary_nuc >= 0 and secondary_nuc != primary_nuc:
-            from bfs2.preprocessing.channel_merger import (
-                iter_scene_dirs,
-                merge_nuclei_channels,
-            )
-
-            try:
-                channel_count = int(params.get("channel_count", 0) or 0)
-            except (TypeError, ValueError):
-                channel_count = 0
-            merged_idx = max(channel_count, primary_nuc + 1, secondary_nuc + 1)
-            method = str(params.get("nuclei_merge_method", "sum")).lower()
-            if method not in ("sum", "max", "mean"):
-                logger.warning(f"Unknown nuclei_merge_method '{method}', falling back to 'sum'")
-                method = "sum"
-
-            logger.info(
-                f"[dual-nuclei] Merging C{primary_nuc} + C{secondary_nuc} -> "
-                f"C{merged_idx} (method={method}) in {current_input}"
-            )
-
-            scene_dirs = iter_scene_dirs(current_input)
-            if not scene_dirs:
-                logger.warning(f"[dual-nuclei] No scene directories or TIFFs found in {current_input}; skipping merge.")
-            else:
-                merged_any = False
-                for scene_dir in scene_dirs:
-                    try:
-                        written = merge_nuclei_channels(
-                            scene_dir=scene_dir,
-                            primary_channel_idx=primary_nuc,
-                            secondary_channel_idx=secondary_nuc,
-                            merged_channel_idx=merged_idx,
-                            method=method,
-                        )
-                        if written:
-                            merged_any = True
-                            logger.info(f"[dual-nuclei] Wrote {len(written)} merged TIFF(s) in {scene_dir.name}")
-                    except ValueError as e:
-                        logger.error(f"[dual-nuclei] Merge failed for scene {scene_dir.name}: {e}")
-                if merged_any:
-                    merged_nuclei_channel_index = merged_idx
-                    nuclei_merge_method = method
-                    stages_run.append("dual_nuclei_merge")
-        else:
-            logger.info(
-                "[dual-nuclei] nuclei_merge_enabled but secondary channel not set "
-                f"(primary={primary_nuc}, secondary={secondary_nuc}); skipping merge."
-            )
+    merged_nuclei_channel_index, nuclei_merge_method = _run_dual_nuclei_merge(current_input, params, stages_run)
 
     logger.info(f"Preprocessing complete: {current_input}")
 
@@ -4291,6 +4349,10 @@ def _process_tiff_directory(
     current_input = tiff_dir
     total_stages = sum([black_reference, z_attenuation, denoise])
     current_stage = 0
+
+    # Both nuclei channels must survive every stage's channel filter so the
+    # dual-nuclei merge below has two channels to combine.
+    _ensure_dual_nuclei_stage_channels(params)
 
     try:
         # Stage 1: Black Reference / Pixel Offset
@@ -4840,12 +4902,18 @@ def _process_tiff_directory(
         if progress_callback:
             progress_callback("preprocessing", total_stages, total_stages, "Preprocessing complete")
 
-        return {
+        merged_idx, merge_method = _run_dual_nuclei_merge(current_input, params, stages_run)
+
+        tiff_result: dict[str, Any] = {
             "output_dir": current_input,
             "stages_run": stages_run,
             "channels_processed": [],
             "success": True,
         }
+        if merged_idx is not None:
+            tiff_result["merged_nuclei_channel_index"] = merged_idx
+            tiff_result["nuclei_merge_method"] = merge_method
+        return tiff_result
 
     except Exception as e:
         logger.error(f"Preprocessing failed: {e}")

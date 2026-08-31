@@ -43,6 +43,7 @@ from bfs2.utils.timer import performance_timer
 from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 from .channel_utils import (
     create_composite_image,
+    nuclei_mask_stem,
     resolve_roi_detection_volume,
     select_segmentation_input_path,
     sibling_channel_index,
@@ -4276,6 +4277,7 @@ def _filter_skip_if_exists(
     cyto_files: list[Path],
     output_dir: Path,
     run_cyto: bool,
+    params: dict[str, Any] | None = None,
 ) -> tuple[list[Path], list[Path], list[tuple[str, int]]]:
     """Filter input files whose mask outputs already exist on disk.
 
@@ -4335,7 +4337,11 @@ def _filter_skip_if_exists(
         return output_dir / scene_name
 
     def _mask_exists(p: Path) -> bool:
-        return (_scene_output_dir_for(p) / f"{p.stem}_cp_masks.tif").exists()
+        # Must mirror save-time naming, which renames a merged-channel nuclei
+        # stem to the primary nuclei channel in dual nuclei mode — otherwise
+        # every timepoint looks unsegmented and gets redone on each run.
+        stem = nuclei_mask_stem(p.stem, params) if params else p.stem
+        return (_scene_output_dir_for(p) / f"{stem}_cp_masks.tif").exists()
 
     for key in sorted(bucketed_nuc.keys() | bucketed_cyto.keys()):
         nuc_entries = bucketed_nuc.get(key, [])
@@ -4499,6 +4505,7 @@ def run_segmentation_batch(
             cyto_files=cyto_files,
             output_dir=output_dir,
             run_cyto=run_cyto,
+            params=params,
         )
 
         if skipped_keys:
@@ -4755,7 +4762,10 @@ def run_segmentation_batch(
                         output_dir_override=str(_scene_output_dir),
                     )
 
-                    nuclei_stem = nuclei_file.stem
+                    # In dual nuclei mode the merged channel is segmented but the
+                    # mask is named after the primary nuclei channel, so tracking
+                    # and features resolve it through nuclei_channel_index.
+                    nuclei_stem = nuclei_mask_stem(nuclei_file.stem, temp_params)
                     cyto_stem = cyto_file.stem if cyto_file else nuclei_stem
                     save_segmentation_results(
                         nuclei_masks=nuclei_masks,
@@ -5769,6 +5779,9 @@ def run_segmentation_pipeline(
         )
 
         # Save results OUTSIDE the acquire block so GPU slot is released during I/O
+        # Dual nuclei mode names the mask after the primary nuclei channel — see
+        # nuclei_mask_stem.
+        nuclei_stem = nuclei_mask_stem(nuclei_stem, params)
         save_segmentation_results(
             nuclei_masks=nuclei_masks,
             cyto_masks=cyto_masks,

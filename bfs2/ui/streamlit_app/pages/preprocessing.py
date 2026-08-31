@@ -3228,30 +3228,32 @@ def run_preprocessing_action(params: dict):
                 set_param("preproc_output_folder", output_folder)
                 set_state("preproc_output_folder", output_folder)
 
-                # Dual nuclei merge: register the synthetic merged channel so
-                # segmentation / features pages can see it and default to it.
+                # Dual nuclei merge: register the synthetic merged channel so the
+                # segment page routes to it. `channel_count` is deliberately NOT
+                # bumped — it counts the real acquired channels, and label-free
+                # derives its own virtual indices from it (channel_count,
+                # channel_count + 1), which would drift if it grew here.
                 merged_idx = (result.summary_metrics or {}).get("merged_nuclei_channel_index")
                 if merged_idx is not None:
                     merged_idx = int(merged_idx)
                     method = (result.summary_metrics or {}).get("nuclei_merge_method", "sum")
                     from ..params import batch_update_params
 
-                    current_count = int(get_param(params, "channel_count", 0))
-                    new_count = max(current_count, merged_idx + 1)
-                    updates: dict[str, str] = {
-                        f"ch{merged_idx}_name": "nuclei_merged",
-                        f"ch{merged_idx}_description": f"Merged nuclei channel (method={method})",
-                        "seg_nuclei_channel_index": str(merged_idx),
-                    }
-                    if new_count != current_count:
-                        updates["channel_count"] = str(new_count)
-                    # Persist all merged-channel metadata in a single CSV write
-                    batch_update_params(updates, save=True, backup=False)
+                    _primary_nuc_idx = int(get_param(params, "nuclei_channel_index", 0))
+                    batch_update_params(
+                        {
+                            f"ch{merged_idx}_name": "nuclei_merged",
+                            f"ch{merged_idx}_description": f"Merged nuclei channel (method={method})",
+                            "merged_nuclei_channel_index": str(merged_idx),
+                        },
+                        save=True,
+                        backup=False,
+                    )
                     st.info(
                         f"Dual nuclei merge complete: merged channel is C{merged_idx} "
-                        f"(nuclei_merged, method={method}). Segmentation will default "
-                        f"to this channel. Per-channel originals remain available for "
-                        f"classification."
+                        f"(nuclei_merged, method={method}). Segmentation will run one pass "
+                        f"on it and write the masks as C{_primary_nuc_idx}, so tracking, "
+                        f"features and classification keep using the per-channel originals."
                     )
 
                 # Store label-free virtual channel indices if LabelFree output exists

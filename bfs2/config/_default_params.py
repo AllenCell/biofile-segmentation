@@ -51,6 +51,12 @@ DEFAULT_PARAMS = [
         "Description": "Method to merge nuclei channels: sum | max | mean",
     },
     {
+        "Parameter": "merged_nuclei_channel_index",
+        "Value": "",
+        "Stage": "preprocessing",
+        "Description": "Synthetic merged nuclei channel index written by preprocessing (dual nuclei mode)",
+    },
+    {
         "Parameter": "cyto_channel_index",
         "Value": "",
         "Stage": "io",
