@@ -595,8 +595,18 @@ class BFS2Console(_CSVParityBFS2CLI):
 
 
 def main() -> None:
-    """Run the BFS2 console."""
-    fire.Fire(BFS2Console)
+    """Run the BFS2 console.
+
+    Fire returns a command's return value but never turns it into a process exit
+    status, so a command that reports failure by returning a non-zero int would
+    still exit 0. Propagate it, so wrappers that gate on the exit code (the
+    tuner, the Windows .bat installers, CI jobs, the process-datasets watcher)
+    can tell a failed run from a successful one.
+    """
+    rc = fire.Fire(BFS2Console)
+    # bool is a subclass of int: a command returning True must not exit 1.
+    if isinstance(rc, int) and not isinstance(rc, bool) and rc != 0:
+        sys.exit(rc)
 
 
 if __name__ == "__main__":
