@@ -701,6 +701,10 @@ class FeatureExtractionParameters:
     # Size/shape parameters
     cp_sizeshape_advanced: bool = True  # Calculate moment-based features
     cp_sizeshape_new_features: bool = True  # Include non-CP4 features
+    # Emit the 192 moment/inertia features the CPU path always returns. Off by
+    # default because they roughly triple the size/shape cost; ON is what makes
+    # the GPU and CPU feature sets identical (#654).
+    cp_enable_sizeshape_moments: bool = False
 
 
 # ============================================================================

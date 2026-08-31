@@ -495,6 +495,7 @@ def params_to_feature_request(
         cp_granularity_spectrum_length=_get_param(params, "cp_granularity_spectrum_length", 16),
         cp_sizeshape_advanced=_get_param(params, "cp_sizeshape_advanced", True),
         cp_sizeshape_new_features=_get_param(params, "cp_sizeshape_new_features", True),
+        cp_enable_sizeshape_moments=_get_param(params, "cp_enable_sizeshape_moments", False),
         cp_zernike_degree=_get_param(params, "cp_zernike_degree", 9),
         cp_zernike_3d_mode=_get_param(params, "cp_zernike_3d_mode", "projections"),
         cp_radial_scaled=_get_param(params, "cp_radial_scaled", True),

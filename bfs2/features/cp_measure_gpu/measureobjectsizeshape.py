@@ -1205,9 +1205,7 @@ def _compute_sizeshape_3d_gpu(
         t_mom = time.perf_counter()
         from bfs2.features.cp_measure_gpu.sizeshape_moments import compute_moments_3d
 
-        moment_features = compute_moments_3d(
-            masks_gpu, (zmin_all, ymin_all, xmin_all), unique_labels, max_label, cp
-        )
+        moment_features = compute_moments_3d(masks_gpu, (zmin_all, ymin_all, xmin_all), unique_labels, max_label, cp)
         _log("moments", t_mom, f"features={len(moment_features)}")
     else:
         moment_features = {}
@@ -1249,6 +1247,70 @@ def _compute_sizeshape_3d_gpu(
 
     _log("total_gpu_3d", t_total, f"objects={nobjects}")
     return results
+
+
+def _normalize_cpu_fallback(results_cpu: dict, spacing: tuple | None, *, is_3d: bool, include_moments: bool) -> dict:
+    """Make a CPU result carry exactly the columns the GPU path would have returned.
+
+    Every CPU branch goes through here -- the forced ``use_gpu=False`` path and the
+    OOM fallback alike -- because which one runs depends on configuration and on how
+    much VRAM happened to be free, and a schema that varies with either is the bug
+    #654 is about.
+
+    Three differences have to be reconciled, all 3D-only (the 2D path already matches):
+
+    * cp_measure has no ``Sphericity`` and no micron centroids; the GPU path adds both.
+    * cp_measure ALWAYS returns the 192 moment features; the GPU path emits them only
+      when ``include_moments`` is set, so they are dropped here when it is not.
+    * spacing is normalized first, so an uncalibrated ``(0, 0, 0)`` behaves like the
+      GPU path's unit spacing rather than yielding a zero sphericity.
+    """
+    if not is_3d:
+        return results_cpu
+    _add_gpu_only_features_to_cpu(results_cpu, _normalize_spacing_3d(spacing))
+    if not include_moments:
+        from bfs2.features.cp_measure_gpu.sizeshape_moments import moment_feature_names
+
+        for name in moment_feature_names():
+            results_cpu.pop(name, None)
+    return results_cpu
+
+
+def _add_gpu_only_features_to_cpu(results_cpu: dict, spacing: tuple | None) -> None:
+    """Give the CPU fallback the columns the GPU path adds, so the two schemas match.
+
+    cp_measure has no Sphericity and no micron centroids; ``_compute_sizeshape_3d_gpu``
+    emits both. Without this the fallback returns a DIFFERENT column set for the same
+    masks and settings, and which one you get depends on how much GPU memory happened to
+    be free (#654).
+
+    The micron centroids are added only when spacing is real calibration, mirroring the
+    GPU path's ``_has_calibration`` guard — with (1, 1, 1) the GPU omits them too.
+    """
+    results_cpu[F_SPHERICITY] = _sphericity_from_cpu(results_cpu, spacing)
+
+    sz, sy, sx = _normalize_spacing_3d(spacing)
+    if sz == 1.0 and sy == 1.0 and sx == 1.0:
+        return  # uncalibrated: the GPU path omits the µm centroids as well
+    for axis, scale in (("X", sx), ("Y", sy), ("Z", sz)):
+        key = f"Center_{axis}"
+        if key in results_cpu:
+            results_cpu[f"Center_{axis}_um"] = np.asarray(results_cpu[key], dtype=float) * scale
+
+
+def _sphericity_from_cpu(results_cpu: dict, spacing: tuple | None) -> np.ndarray:
+    """Sphericity for the CPU fallback, matching :func:`_compute_sizeshape_3d_gpu` exactly.
+
+    cp_measure returns ``Volume`` as a raw VOXEL COUNT (unscaled by spacing) but
+    ``SurfaceArea`` in physical units, so the volume must be multiplied by the voxel
+    volume before the ratio -- the same conversion the GPU path applies. Zero where
+    surface area is zero, as on the GPU side.
+    """
+    voxel_volume = float(np.prod(spacing)) if spacing is not None else 1.0
+    volume = np.asarray(results_cpu["Volume"], dtype=float) * voxel_volume
+    surface_area = np.asarray(results_cpu["SurfaceArea"], dtype=float)
+    num = (np.pi ** (1.0 / 3.0)) * np.power(6.0 * volume, 2.0 / 3.0)
+    return np.where(surface_area > 0, num / np.where(surface_area > 0, surface_area, 1.0), 0.0)
 
 
 def get_sizeshape_gpu(
@@ -1313,6 +1375,9 @@ def get_sizeshape_gpu(
         from cp_measure.core.measureobjectsizeshape import get_sizeshape
 
         results_cpu = get_sizeshape(masks, pixels, calculate_advanced, new_features, spacing)
+        results_cpu = _normalize_cpu_fallback(
+            results_cpu, spacing, is_3d=np.asarray(masks).ndim == 3, include_moments=include_moments
+        )
         reason = "forced_cpu" if requested_mode is False else "gpu_unavailable"
         _log_timing("cpu_fallback", t_stage, f"reason={reason}")
         _log_timing("total", t_total)
@@ -1365,6 +1430,7 @@ def get_sizeshape_gpu(
                 new_features,
                 spacing,
             )
+            results_cpu = _normalize_cpu_fallback(results_cpu, spacing, is_3d=True, include_moments=include_moments)
             _log_timing("cpu_fallback", t_cpu, "reason=gpu_3d_error")
             _log_timing("total", t_total, f"objects={nobjects} ndim={masks_gpu.ndim}")
             return results_cpu

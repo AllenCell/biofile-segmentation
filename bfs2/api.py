@@ -1870,6 +1870,7 @@ def run_features(
                     "cp_granularity_spectrum_length": getattr(request, "cp_granularity_spectrum_length", 16),
                     "cp_sizeshape_advanced": getattr(request, "cp_sizeshape_advanced", True),
                     "cp_sizeshape_new_features": getattr(request, "cp_sizeshape_new_features", True),
+                    "cp_enable_sizeshape_moments": getattr(request, "cp_enable_sizeshape_moments", False),
                     "cp_zernike_degree": getattr(request, "cp_zernike_degree", 9),
                     "cp_zernike_3d_mode": _cp_zernike_3d_mode,
                     # Radial distribution parameters
