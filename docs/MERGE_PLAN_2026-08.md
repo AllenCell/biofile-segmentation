@@ -42,7 +42,7 @@ preserve both        -> 3 failed, 60 passed
 drop #605's CLI gate -> 63 passed          <- the tempting, green, INSECURE one
 ```
 
-#605's tests call `require_api_key_for_host()` as a bare function; **nothing
+`#605`'s tests call `require_api_key_for_host()` as a bare function; **nothing
 exercises it through `BFS2CLI().service()`**. So deleting the enforcement breaks
 no test. This is verbatim the project's recurring failure: *a test that passes
 while never executing the branch it claims to cover.*
@@ -83,7 +83,7 @@ resolves silently and greenly by deleting the auth gate.
 
 ### Process
 8 PRs have no genuine CodeRabbit review: **#602, #605, #606, #607, #617, #618,
-#619, #620**. Confirm by reading the **live body** of the earliest
+`#619`, `#620`**. Confirm by reading the **live body** of the earliest
 `coderabbitai[bot]` issue comment for "Review limit reached" — that comment is
 edited in place, so a stale sighting proves nothing.
 
@@ -100,8 +100,41 @@ the method to the risk:
 | GPU/CPU divergence | #619 (N03), #609 | little | same volume through both paths, compare masks |
 | UI/napari | #610, #620 | nothing | `/verify-app` + napari on a real `preprocessed/` tree |
 | Silent success → hard failure | #608 (3 `strict=True`), #617 (`SystemExit`), #602 (exit codes) | partial | one full `bfs batch` on real data |
-| Large-volume/OOM | #608 (`z_attenuation`) | nothing | a large acquisition |
+| ~~Large-volume/OOM~~ **misfiled** | #608 (`z_attenuation`) | **all of it** | nothing further — see below |
 | Pure logic/config | #604, #616, #618, #617 | most of it | CI is sufficient |
+
+**GPU/real-data verification is now done** — see `GPU_VERIFICATION_RUNBOOK_2026-08.md`.
+Every correctness item that can be verified on this machine has been, against
+`F:\Test_AdversarialVerify_GPU`: `#606` (N15, N16, N17, N19), `#609` (M01/M02, on GPU),
+`#612` (C23), `#619` (N03, N04, N09, N10, N32). The "you must run" column above is
+satisfied for those rows.
+
+**Three of `#619`'s items are REFUSALS, not corrected behaviour — counted separately.**
+N01, N07 and N08 make the code raise on input it previously mishandled. The probes
+confirm the refusal is safe and legible; they do NOT show a 3D radial measurement
+being computed correctly, because it is not computed at all. Disabling a
+measurement is not fixing it, so these must not be read as verified correctness:
+
+| Item | What the probe actually shows |
+|---|---|
+| N01 | `norm3D=False` + `percentile_values` on a 4D volume now raises instead of being silently ignored |
+| N07 | 3D radial Zernikes refuse rather than returning axis-swapped numbers |
+| N08 | 3D radial distribution refuses rather than raising a swallowed `IndexError` |
+
+N08's refusal is superseded by `#626`, which implements 3D radial distribution for
+real. N07 remains a refusal: Zernikes are a basis on the unit disk and the 3D
+analogue is a different feature family with no reference to validate against.
+
+**`z_attenuation` was misfiled as an OOM item.** The `strict=True` site is a *list-length
+invariant*, not a memory path: a short cached gains array left trailing files on a fallback
+gain of 1.0 — uncorrected — while the run reported success. That is reproducible with four
+8x8 TIFFs. It is now covered by a unit test verified in both directions, so **no large
+acquisition is required and the hold is released**. The separate, genuine z-attenuation OOM
+issue on >10 GB volumes is a pre-existing item in `CLAUDE.md` and is not what #608 touches.
+
+**N17/N19 needed no timing.** Both are I/O-reduction fixes, and read counts are exact
+integers even where wall-clock is not: main 16 reads / 109.1 MB → branch 8 / 54.5 MB.
+Prefer counting operations wherever a "performance" item is really an operation-count item.
 
 **Three rules earned the hard way this session:**
 
@@ -129,7 +162,7 @@ Clear each PR's own blockers first. Then:
 | 4 | **#618** | After #602 (its own note), **before #605** so the security conflict fails loudly |
 | 5 | **#605** | Its rebase reds three of #618's bind tests — that is the forcing function. Resolve toward enforcement, delete #618's now-false docstring, collapse the duplicate loopback predicates |
 | 6 | **#616** | Before #608, so #608 can drop `bfs2.segmentation.steps` from the `call-arg` grandfather |
-| 7 | **#608** *(split)* | Config + the 92 mechanical `strict=False` only. **Hold the three `strict=True` sites** (`z_attenuation`, `omezarr_converter`, `report_generator`) for real-data verification |
+| 7 | **#608** *(split)* | Config + the 92 mechanical `strict=False`, **plus `z_attenuation`** — its `strict=True` site is now unit-tested in both directions (raises on unfixed code, passes fixed), and #608 also fixes M03 in the same file. **Hold the remaining two `strict=True` sites** (`omezarr_converter`, `report_generator`) for real-data verification |
 | 8 | **#619** | Resolve `iou_matching.py`: keep #619's `cost_np` hoist **and** #608's three `strict=False` |
 | 9 | **#620** | Must give `dask_loaders.py:234` an explicit, deliberate `strict=` |
 | 10 | **#617**, then **#610, #612, #606, #607** | Once their own blockers clear |
