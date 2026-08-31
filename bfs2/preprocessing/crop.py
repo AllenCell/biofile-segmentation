@@ -496,6 +496,19 @@ def calculate_test_crop_coords(
         raise RuntimeError("ROI detection returned None - no signal detected in volume")
 
     # roi format: (z_min, z_max, y_min, y_max, x_min, x_max)
+    #
+    # Checked, not assumed. detect_roi_gpu is declared to return EITHER that 6-tuple or
+    # a (bounds, ndarray) pair depending on its arguments, so everything below -- the
+    # slice bounds, the min-size expansion -- is indexing a union. Asserting the shape
+    # here makes the invariant the comment already claims a real one, and a pair leaking
+    # through fails with its shape named instead of slicing an array by an ndarray.
+    if len(roi) != 6 or not all(isinstance(v, (int, np.integer)) for v in roi):
+        raise RuntimeError(
+            f"ROI detection returned {roi!r:.80} — expected a 6-tuple of ints "
+            f"(z_min, z_max, y_min, y_max, x_min, x_max). This is a detector contract "
+            f"violation, not a data problem; report it with the failing volume."
+        )
+    roi = tuple(int(v) for v in roi)
 
     # XY bounding box from the contrast-stretched Z-MIP of the ROI (membrane) channel — the PRIMARY
     # XY-crop method (issue #540). The percentile/robust detector above blows the XY box up to the

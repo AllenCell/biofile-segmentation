@@ -222,7 +222,18 @@ class LabelFreePredictor:
             logger.debug("Could not fully resolve config interpolations, continuing with partial resolution")
 
         # ---- Extract inference args ----
-        inf_args = OmegaConf.to_container(model_cfg.get("inference_args", {}), resolve=True)
+        # to_container's return is a union (dict | list | str | None | Any), so the
+        # dict operations below are unchecked without narrowing it. A config whose
+        # inference_args is a scalar or list would otherwise fail on the first
+        # subscript with a bare TypeError naming neither the config nor the key.
+        raw_inf_args = OmegaConf.to_container(model_cfg.get("inference_args", {}), resolve=True)
+        if not isinstance(raw_inf_args, dict):
+            raise TypeError(
+                f"Label-free config 'inference_args' must be a mapping, got "
+                f"{type(raw_inf_args).__name__} ({raw_inf_args!r:.60}). Fix the "
+                f"inference_args block in the model config."
+            )
+        inf_args: dict[str, Any] = dict(raw_inf_args)
         # Apply user overrides from UI (always take precedence)
         if roi_size_override is not None:
             inf_args["roi_size"] = roi_size_override

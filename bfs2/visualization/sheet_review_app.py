@@ -69,7 +69,10 @@ def numpy_to_pixmap(image: np.ndarray) -> QPixmap:
     if array.ndim == 2:
         array = np.stack([array] * 3, axis=-1)
     height, width = array.shape[:2]
-    qimage = QImage(array.data, width, height, 3 * width, QImage.Format.Format_RGB888)
+    # PySide6's stubs list no memoryview overload, but the buffer form is the one that
+    # avoids a copy and the docstring above depends on it: the array must outlive the
+    # QImage. bytes(array.data) would type-check and silently copy every frame instead.
+    qimage = QImage(array.data, width, height, 3 * width, QImage.Format.Format_RGB888)  # type: ignore[call-overload]
     return QPixmap.fromImage(qimage.copy())
 
 

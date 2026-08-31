@@ -217,7 +217,10 @@ def load_volume(
 
             with RemoteND2Reader(str(path)) as reader:
                 data = reader.read_zstack(t=0, c=channel_index, s=scene_index or 0)
-                metadata = {
+                # Explicitly heterogeneous across both branches: str, PhysicalPixelSizes
+                # and list[str]. Without the annotation mypy infers a narrow value type
+                # here and then rejects the bioio branch's physical_pixel_sizes.
+                metadata: dict[str, Any] = {
                     "reader": "RemoteND2Reader",
                     "dims": f"T={reader.num_timepoints} C={reader.num_channels} Z={reader.num_z}",
                     "physical_pixel_sizes": None,

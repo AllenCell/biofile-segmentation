@@ -355,7 +355,10 @@ def match_channels_guided(
         if float(win.flat[flat]) <= thresh:
             continue
         dz, dy, dx = np.unravel_index(flat, win.shape)
-        mv.append([z0 + dz, y0 + dy, x0 + dx])
+        # float(): np.unravel_index yields numpy signedinteger, and `mv` is declared
+        # list[list[float]]. The array below is float64 either way, so this only
+        # makes the declared element type true.
+        mv.append([float(z0 + dz), float(y0 + dy), float(x0 + dx)])
         keep.append(fpt)
     return (np.asarray(mv, dtype=np.float64).reshape(-1, 3), np.asarray(keep, dtype=np.float64).reshape(-1, 3))
 
