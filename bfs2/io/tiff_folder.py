@@ -30,7 +30,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -300,7 +300,22 @@ def read_tiff_channel_names(path: Path, n_channels: int) -> list[str] | None:
     return [names.get(i, f"Channel_{i}") for i in range(n_channels)]
 
 
-def read_tiff_voxel_sizes(path: Path) -> dict[str, float | tuple[str, float] | None]:
+class VoxelSizes(TypedDict):
+    """What :func:`read_tiff_voxel_sizes` returns.
+
+    A TypedDict, not ``dict[str, float | tuple[str, float] | None]``: that union
+    named a tuple variant this function never produces, and it made every
+    consumer's ``detected["x"]`` a union it then had to re-narrow. The three
+    axes are µm floats; ``source`` names which metadata block they came from.
+    """
+
+    x: float | None
+    y: float | None
+    z: float | None
+    source: str | None
+
+
+def read_tiff_voxel_sizes(path: Path) -> VoxelSizes:
     """Peek at one TIFF and return whatever physical pixel sizes we can find.
 
     Tries three sources in order:
@@ -321,6 +336,10 @@ def read_tiff_voxel_sizes(path: Path) -> dict[str, float | tuple[str, float] | N
     """
     import tifffile
 
+    # Built as a plain dict because the OME and TIFF-tag branches assign
+    # through a loop variable, and a TypedDict requires literal keys. The
+    # cast at each return is where the dynamic construction meets the
+    # static contract; the keys written are exactly VoxelSizes'.
     result: dict[str, Any] = {"x": None, "y": None, "z": None, "source": None}
 
     try:
@@ -338,7 +357,7 @@ def read_tiff_voxel_sizes(path: Path) -> dict[str, float | tuple[str, float] | N
                         pass
                 if any(result[k] is not None for k in ("x", "y", "z")):
                     result["source"] = "ome_xml"
-                    return result
+                    return cast(VoxelSizes, result)
 
             # 2) ImageJ metadata. ``unit`` applies to spacing AND to the
             # XResolution/YResolution tags (ImageJ leaves ResolutionUnit=none).
@@ -385,7 +404,7 @@ def read_tiff_voxel_sizes(path: Path) -> dict[str, float | tuple[str, float] | N
     except Exception as exc:  # noqa: BLE001 — best-effort metadata read
         logger.debug("read_tiff_voxel_sizes(%s) failed: %s", path, exc)
 
-    return result
+    return cast(VoxelSizes, result)
 
 
 def read_tiff_time_interval_ms(path: Path) -> float | None:

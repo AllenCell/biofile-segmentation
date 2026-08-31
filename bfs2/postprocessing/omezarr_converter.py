@@ -1723,7 +1723,10 @@ def _lazy_tiff_volume_to_dask(
     import tifffile
 
     if chunks_zyx is not None:
-        chunks_zyx = tuple(min(int(chunk), int(size)) for chunk, size in zip(chunks_zyx, shape, strict=False))
+        # Rebuilt element-wise: tuple(genexpr) is tuple[int, ...], and this is
+        # declared a 3-tuple.
+        _clamped = [min(int(chunk), int(size)) for chunk, size in zip(chunks_zyx, shape, strict=False)]
+        chunks_zyx = (_clamped[0], _clamped[1], _clamped[2])
 
     # If we have a prefetch cache, skip memmap and use the cache directly.
     # Files that fail memmap (tracked masks) are the common case, and the

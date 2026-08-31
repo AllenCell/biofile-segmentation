@@ -282,8 +282,8 @@ shared workflow file, merge them into one lane.
 |---|---|---|---|---|---|
 | C19 | High | **CONFIRMED** | `pyproject.toml:409` | 967 blind `except Exception` handlers; `BLE001` not enabled in ruff config | Same: targeted narrowing, then enable `BLE` for `bfs2/service/` and `bfs2/segmentation/` first. |
 | C20 | High | **CONFIRMED** | `pyproject.toml:416` | 96 `zip()` without `strict=`, explicitly ignored by config | Remove the `B905` ignore; fix the 96 sites (worst file is `preprocessing/channel_alignment.py`, 9). |
-| C26 | High | **CONFIRMED** | `pyproject.toml:438` | mypy configured to a near-no-op: **8** error codes disabled, all global (13a removed four of the original 18, 13b cleared six more and deleted every per-module override), `disallow_untyped_defs = false` | Staged re-enable — see **§7**. Stages 13a and 13b are done (10 of 18 codes now gated, no grandfathering); 13c/13d/13e remain. mypy is BLOCKING in CI as of #691. |
-| C17 | Medium | **CONFIRMED** | `pyproject.toml:438` | **454** mypy errors suppressed by configuration (8 codes, 68 files) after stage 13b, measured under the flags CI actually passes; it was 560 before 13b, and is **1025 / 120 files** under mypy's stricter defaults. Against the strict-flag baselines (887/94 at `b515f91f`, 612/78 before that) the debt had been GROWING | Same action as C26; this is the measurement, C26 is the cause. Both flag sets and the per-stage split are in **§7** — a count without its flags is meaningless here. |
+| C26 | High | **RESOLVED** (2026-08-23) | `pyproject.toml:438` | mypy was configured to a near-no-op: 18 error codes disabled, plus per-module overrides | **Done.** 16 codes enabled, `[[tool.mypy.overrides]]` gone entirely, mypy BLOCKING since #691. Only `annotation-unchecked` and `import-untyped` remain, deliberately — see **§7**. |
+| C17 | Medium | **RESOLVED** (2026-08-23) | `pyproject.toml:438` | **454** suppressed errors at the start of stage 13 (gate flags, every suppression stripped) | **Done.** 454 → 0, no inline `# type: ignore` added. Strict-flag `strict_optional` findings (244) are a separate axis — **§7**. |
 | C29 | Medium | **CONFIRMED** | `pytest.ini:1` | `pytest.ini` and `pyproject.toml` both configure pytest; `pytest.ini` wins, so `[tool.pytest.ini_options]` is dead config and the two already disagree | Delete `pytest.ini`, port its `addopts`/markers into `pyproject.toml`. |
 | C30 | Medium | **CONFIRMED** | `pyproject.toml:55` | Every core dependency is an unbounded `>=` floor (zero `<` in the block) | Add upper bounds for the ones that break on major bumps (`numpy`, `zarr`, `cellpose`). |
 
@@ -750,84 +750,74 @@ churn, unreviewable, or a regression.
 
 ---
 
-## 7. Mypy re-enablement (lane 02, staged)
+## 7. Mypy re-enablement (lane 02) — **COMPLETE**
 
-The project disables **8** mypy error codes, all globally (`[tool.mypy] disable_error_code`).
-Stage 13a removed four of the original 18; stage 13b cleared the other six and deleted all 15
-`[[tool.mypy.overrides]]` blocks with them, so **there is no per-module grandfathering left** —
-every remaining suppression is repo-wide and visible in one list.
+**Stages 13a–13e are all done.** `mypy bfs2/ --ignore-missing-imports
+--no-strict-optional` — the command CI and `.pre-commit-config.yaml` both run — is clean with
+**16 of the original 18 error codes enabled** and **zero `[[tool.mypy.overrides]]` blocks**.
+There is no per-module grandfathering left anywhere in the repo.
 
-**Re-measured 2026-08-23**, every suppression stripped. Two numbers, because the flags matter:
+| Stage | Codes | Base | Cleared in |
+|---|---|---:|---|
+| 13a | `no-any-return`, `truthy-function`, `valid-type`, `list-item` | ~4 | #608 |
+| 13b | `index`, `var-annotated`, `no-redef`, `return-value`, `call-overload`, `call-arg` | 79 | #695 |
+| 13c | `union-attr`, `operator`, `misc` | 81 | #698 |
+| 13d | `attr-defined` | 83 | #699 |
+| 13e | `assignment`, `arg-type` | 211 | #699 |
 
-| Measurement | Command | Before 13b | **After 13b (#695)** |
-|---|---|---:|---:|
-| **Gate** — what CI and `.pre-commit-config.yaml` actually run | `mypy bfs2/ --ignore-missing-imports --no-strict-optional` | 560 errors, 81 files | **454 errors, 68 files** |
-| **Strict** — mypy's defaults | `mypy bfs2/` | 1025 errors, 120 files | not re-measured |
+Two codes remain disabled, deliberately — neither says anything about BFS2's own code:
 
-The strict column is the *before* state throughout this section: it is what the growth analysis
-and the per-stage `Now (strict)` column below are keyed to, and re-taking it post-13b would
-break that comparison. Every *current* number here is a Gate number.
+- **`annotation-unchecked`** is a *note*, not an error ("the bodies of untyped functions are not
+  checked"). Enabling it emits one note per untyped def and fails nothing.
+- **`import-untyped`** is missing THIRD-PARTY stubs (pyyaml, requests). Clearing it means adding
+  `types-PyYAML` / `types-requests` to the Lint job's install line, not changing code here.
 
-`--no-strict-optional` alone hides **465 errors (45%)**. Never quote a mypy count for this
-repo without the flags it was taken under. The `b515f91f` baseline of **887 / 94 files** and its
-predecessor **612 / 78** were strict-flag measurements, so the growth column below is
-strict-vs-strict and comparable; the *Gate* column is what a stage actually has to clear to be
-un-grandfathered.
+**Zero inline `# type: ignore` were added across the whole stage.** The tree has one fewer than
+it started with (79 → 78).
 
-| Stage | Codes | Base (strict) | Now (strict) | **Now (gate)** | Recommendation |
-|---|---|---:|---:|---:|---|
-| 13a | `no-any-return`, `truthy-function`, `valid-type`, `list-item` | ~4 | **0** | **0** | DONE — clean under both flag sets, and deliberately absent from the disable list |
-| 13b | `index`, `var-annotated`, `no-redef`, `return-value`, `call-overload`, `call-arg` | 128 | 107 | **0** | **DONE** (#695). All 79 fixed, all 15 override blocks deleted; these six are now gated |
-| 13c | `union-attr` 21, `operator` 32, `misc` 28 | 249 | 204 | **81** | One code per PR. `misc` nearly halved as a side effect of 13b |
-| 13d | `attr-defined` | 102 | 127 | **108** | **Per-module override**, not global — most are dynamic numpy/cupy attributes |
-| 13e | `assignment` 83, `arg-type` 177 | 404 | 585 | **260** | **Do not do as one PR.** Scope per package; heavily numpy-driven |
+### What it found
 
-Stage 13b was `index` 9, `var-annotated` 24, `no-redef` 24, `return-value` 14, `call-overload` 7,
-`call-arg` 1 = 79, all now zero. Remaining Gate debt is 81 + 108 + 260 = 449, plus 5
-`import-untyped` = **454**.
+The suppressions were not hiding annotation noise. Defects that had been sitting behind them:
 
-That is **not** 560 − 79. Subtracting would have given 481; the tree actually measures 454,
-because the other codes moved too — annotating a container or de-shadowing a name lets mypy
-resolve expressions it previously gave up on. Most moved down (`misc` 52 → 28, `assignment`
-102 → 83, `operator` 35 → 32, `union-attr` 25 → 21), but **`attr-defined` rose 83 → 108**: with
-concrete types in place mypy can finally see attribute accesses that were hiding behind
-`object`. Those 25 are newly *visible*, not newly *introduced* — which is the same lesson as the
-strict/gate split above. **Re-measure; do not compute.**
+| | |
+|---|---|
+| `crop.py` | `if "BFS" in sys.modules: from BFS import get_param` — BFS.py defines exactly one top-level name, so this always raised ImportError into a blanket `except Exception` and ran the identical fallback. Only the fallback ever executed. |
+| `z_attenuation.py` | The unsupported-shape path did `del arr` then `raise ValueError(f"… {arr.shape} …")`, raising UnboundLocalError instead and never naming the offending file. |
+| `OutputCallbackType` | Declared `Callable[[str, str], None]`. Every call site passes one argument and every implementation takes one — the declared form would raise TypeError on first call. |
+| `SegmentationRequest` | `__post_init__` derives `use_3d = (nuclei_method == "3d_flows")` with nothing validating the string, so a typo silently selected 2-D segmentation while every log line named 3-D. Tracking's `output_format` behaved the same way, silently yielding CSV. |
+| `cli.py` | One `result` and one `request` name reused across five pipeline stages, so attributes were read off whatever type was bound first. |
+| `create_annotation_widgets` | Declared a 3-tuple, returns 8. |
+| `parse_ome_sizes` | Declared its DimensionOrder string as an int. |
+| `join_paths` | Rebinds its own `str | Path` vararg, so every `.replace(a, b)` resolved to one-argument `Path.replace`. |
+| `remote_file_utils` | Five `chunk_info` lists declared 3-tuples while all five append 4-tuples. |
+| `AnnotationState` | 34 attributes attached from other modules and declared nowhere — the condition that produced #651's `_protected_row` / `_pending_row_selection` confusion. |
 
-**What 13b actually found.** Four of the 79 were wrong code or a wrong contract, not annotation
-noise: `create_annotation_widgets` declared a 3-tuple and returns 8; `parse_ome_sizes` declared
-its DimensionOrder string as an int; `join_paths` rebound its `str | Path` vararg to `list[str]`,
-so every `.replace(a, b)` in it resolved to one-argument `Path.replace` (this is the
-`path_utils.py` "false positive" the old note below predicted — it was real); and seven modules
-wrapped a first-party import in an `except ImportError` that shadowed `PerformanceTimer` with a
-no-op. The rest were shadowed names and un-annotated empty containers.
+**The dominant pattern, by a wide margin, was one name bound to two different types in one
+function** — mypy keeps the first and every later use goes unchecked. `result`, `request`, `key`,
+`fut`, `order`, `used`, `suffix`, `block`, `grid`, `value`, `f`, `proc`, `ex`, `requested`,
+`shape`, `first`. Nearly all of them in functions long enough that the two bindings were hundreds
+of lines apart.
 
-`call-arg` fell **27 → 1** as predicted once C12/C13/C15 landed. Under strict flags the other
-five are near-flat (`index` +2, `return-value` +3, the rest unchanged) — this stage is not
-drifting.
+### Reproducing
 
-**The growth is in the three ungated numpy-heavy codes** (strict-vs-strict): `arg-type` +124,
-`assignment` +57, `attr-defined` +25 = **+206**, against −88 across the codes that shrank. Those
-three are where a dtype or shape mismatch hides, and they grew *while nothing was checking them*
-— the same dynamic that let #683's 25 findings accumulate behind a crashed checker (#682), two of
-which were real defects. The growth is the signal here, not the total.
+Copy `pyproject.toml`, empty `disable_error_code`, then run `mypy bfs2/ --config-file <copy>`
+**with the flags you intend to quote** — add `--ignore-missing-imports --no-strict-optional` for
+the gate number, omit them for strict. **Verify the output ends in a `Found N errors` line before
+trusting it**: reading a partially-written run is how an earlier attempt reported 99/23 and
+concluded the debt had collapsed. And **re-measure, never subtract** — clearing one code changes
+the others, because better types let mypy resolve expressions it had given up on.
 
-**Reproducing the measurement.** Copy `pyproject.toml`, empty `disable_error_code`, strip every
-`[[tool.mypy.overrides]]` block, then run `mypy bfs2/ --config-file <copy>` **with the same flags
-you intend to quote** — add `--ignore-missing-imports --no-strict-optional` for the *Gate* row,
-omit them for *Strict*. **Verify the output ends in a `Found N errors` line before trusting it**:
-reading a partially-written run is how an earlier attempt reported 99/23 and concluded the debt
-had collapsed. It had not.
+### What is left
 
-**This procedure removes configuration suppressions only.** The 79 inline `# type: ignore`
-comments in `bfs2/` (70 of them code-qualified) are invisible to it and are not counted anywhere
-above — they are a separate, smaller debt.
+Under mypy's **strict** defaults the tree still reports **244 errors**. Those are `strict_optional`
+(None-safety) findings, on an axis the gate has never enforced — `--no-strict-optional` is passed
+by both CI and pre-commit. That is a separate piece of work, not stage 13 residue, and it should
+be scoped on its own before anyone considers dropping the flag.
 
-`annotation-unchecked` and `import-untyped` are **not** diagnostic about our code and stay off.
+Do **not** add a code back to `disable_error_code`, and do not reintroduce
+`[[tool.mypy.overrides]]`, to silence a new failure. mypy is BLOCKING in CI as of #691; a new
+error is a new defect.
 
-`call-arg` is enabled, so lane 01's security work lands on a tree where mypy checks call sites.
-The predicted `path_utils.py` false positive was not one — see above — and needed no
-`# type: ignore`. Stage 13b added **zero** new inline suppressions.
 
 ---
 
@@ -858,7 +848,7 @@ corroboration — do not create a second entry.
 | Lane | Branch | Status | PR | Owner |
 |---|---|---|---|---|
 | 01 | `fix/service-api-hardening` | ☑ implemented | #605 | — |
-| 02 | `fix/tooling-config` | ◐ partial (C29; mypy 13a/13b/13c done) | #608, #691, #695, #698 | — |
+| 02 | `fix/tooling-config` | ◐ partial (C29 open; mypy stage 13 COMPLETE) | #608, #691, #695, #698, #699 | — |
 | 03 | `fix/omezarr-converter` | ☑ implemented | #606 | — |
 | 04 | `fix/segmentation-steps-api` | ☐ not started | — | — |
 | 05 | `fix/cli-exit-codes` | ☑ implemented | #602 | — |

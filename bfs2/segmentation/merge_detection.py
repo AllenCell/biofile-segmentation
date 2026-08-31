@@ -188,7 +188,7 @@ def analyze_z_intensity_profile_gpu(
 
         # Calculate peak statistics
         peak_count = len(peaks)
-        mean_peak_distance = 0
+        mean_peak_distance = 0.0
         if peak_count > 1:
             peak_distances = cp.diff(peaks)
             mean_peak_distance = float(cp.mean(peak_distances))

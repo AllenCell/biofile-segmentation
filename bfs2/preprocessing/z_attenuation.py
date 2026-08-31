@@ -2271,7 +2271,7 @@ def _regenerate_plots_from_diag(
 
 # ---------------- main internal run function ----------------
 def _run_z_normalization(
-    input_dir: str,
+    input_dir: str | Path,
     output_dir: str,
     pattern: str = "*_T*.tif",
     recursive: bool = False,
@@ -3278,8 +3278,10 @@ def _run_z_normalization(
             "by_chan_keys": list(by_chan.keys()),  # Just the channel names
             "time_window": time_window,
         }
-        with open(win_safe_path(diag_path), "wb") as f:
-            pickle.dump(diag_data, f)
+        # `fh`: `f` is a text handle elsewhere in this function, and this one
+        # is opened "wb".
+        with open(win_safe_path(diag_path), "wb") as fh:
+            pickle.dump(diag_data, fh)
         logging.info(
             f"Saved diagnostic data -> {diag_path} (use regenerate_plots_only=True to regenerate PDF without reprocessing)"
         )
@@ -3664,7 +3666,7 @@ def _run_z_normalization(
 
 # ---------------- Public API wrapper ----------------
 def run_z_attenuation_correction(
-    input_dir: str,
+    input_dir: str | Path,
     output_dir: str | Path,
     pattern: str = "*_T*.tif",
     use_gpu: bool = True,
@@ -3874,7 +3876,9 @@ def run_z_attenuation_correction(
     # Prepare parameters for the internal run function
     # Route diagnostic outputs to QC_Diagnostics/
     log_step("Preparing parameters for z-normalization", debug_mode)
-    params = {
+    # dict[str, Any]: splatted into _run_z_normalization's ~40 parameters,
+    # and a joined value union matches none of them.
+    params: dict[str, Any] = {
         "input_dir": str(input_dir),
         "output_dir": str(output_dir),
         "pattern": pattern,

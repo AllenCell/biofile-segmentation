@@ -2195,7 +2195,7 @@ def run_structure_segmentation_action(params: dict):
 def run_segmentation_action(params: dict):
     """Run segmentation with current parameters."""
     from bfs2.api import run_segmentation
-    from bfs2.types import SegmentationRequest
+    from bfs2.types import SegmentationRequest, as_literal
 
     from ..params import batch_update_params
     from ..widget_collectors import collect_segment_widgets
@@ -2789,7 +2789,14 @@ def run_segmentation_action(params: dict):
                 output_dir=scene_output_dir,
                 # Structure segmentation (Nellie / MegaSeg)
                 seg_structure_enable=seg_structure_enable and structure_input_file is not None,
-                seg_structure_model=seg_structure_model,
+                seg_structure_model=as_literal(
+                    seg_structure_model,
+                    (
+                        "nellie",
+                        "megaseg",
+                    ),
+                    field="seg_structure_model",
+                ),
                 megaseg_model_path=get_param(params, "megaseg_model_path", "models/megaseg") or "models/megaseg",
                 megaseg_threshold=float(get_param(params, "megaseg_threshold", 0.5) or 0.5),
                 megaseg_overlap=float(get_param(params, "megaseg_overlap", 0.25) or 0.25),
@@ -2826,7 +2833,14 @@ def run_segmentation_action(params: dict):
                 model_nuc=get_param(params, "seg_model_nuc", ""),
                 model_cyto=get_param(params, "seg_model_cyto", ""),
                 # Nuclei Cellpose parameters
-                nuclei_method=nuclei_method,
+                nuclei_method=as_literal(
+                    nuclei_method,
+                    (
+                        "2d_stitched",
+                        "3d_flows",
+                    ),
+                    field="nuclei_method",
+                ),
                 nuclei_flow_threshold=get_param(params, "seg_nuclei_flow_threshold", 0.0),
                 nuclei_cellprob_threshold=get_param(params, "seg_nuclei_cellprob_threshold", 0.0),
                 nuclei_flow3d_smooth_z=get_param(params, "seg_nuclei_flow3d_smooth_z", 3.0),
@@ -2834,7 +2848,14 @@ def run_segmentation_action(params: dict):
                 nuclei_min_size=get_param(params, "seg_nuclei_min_size", 1000),
                 nuclei_stitch_threshold=get_param(params, "seg_nuclei_stitch_threshold", 0.5),
                 # Cell Cellpose parameters
-                cell_method=cell_method,
+                cell_method=as_literal(
+                    cell_method,
+                    (
+                        "2d_stitched",
+                        "3d_flows",
+                    ),
+                    field="cell_method",
+                ),
                 cell_flow_threshold=get_param(params, "seg_cell_flow_threshold", 0.0),
                 cell_cellprob_threshold=get_param(params, "seg_cell_cellprob_threshold", 0.0),
                 cell_flow3d_smooth_z=get_param(params, "seg_cell_flow3d_smooth_z", 3.0),

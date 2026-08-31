@@ -116,7 +116,7 @@ class ParameterManager:
     def __init__(self, config: BFS2Configuration):
         self.config = config
 
-    def save_csv(self, path: str, include_descriptions: bool = True):
+    def save_csv(self, path: str | Path, include_descriptions: bool = True):
         """
         Save configuration to CSV.
 
@@ -207,7 +207,7 @@ class ParameterManager:
         print(f"  Total parameters: {len(rows) - 1}")
 
     @classmethod
-    def load_csv(cls, path: str) -> BFS2Configuration:
+    def load_csv(cls, path: str | Path) -> BFS2Configuration:
         """
         Load configuration from CSV.
 

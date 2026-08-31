@@ -43,6 +43,7 @@ import functools
 import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Any
 
 from .query import _validate_column_names
 
@@ -348,7 +349,9 @@ def _merge_spec(
     fresh spec when ``spec`` is ``None``).
     """
     base = spec or FilterSpec()
-    overrides: dict[str, object] = {}
+    # dict[str, Any], not object: this is splatted into dataclasses.replace,
+    # whose parameters are all differently typed.
+    overrides: dict[str, Any] = {}
     if scene is not None:
         overrides["scene"] = scene
     if track_ids is not None:

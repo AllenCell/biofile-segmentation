@@ -68,6 +68,7 @@ from .types import (
     SegmentationRequest,
     TrackingRequest,
     TrainingRequest,
+    as_literal,
 )
 
 
@@ -1477,7 +1478,14 @@ class BFS2CLI:
             dataset_dirs=dirs,
             output_dir=Path(output_dir).resolve(),
             masks_dir=Path(masks_dir).resolve() if masks_dir else None,
-            compartment=compartment,
+            compartment=as_literal(
+                compartment,
+                (
+                    "nuclei",
+                    "cell",
+                ),
+                field="compartment",
+            ),
             channel=None if int(channel) < 0 else int(channel),
             base_model=base_model,
             model_name=model_name,
@@ -1501,7 +1509,15 @@ class BFS2CLI:
             classification_csv=classification_csv,
             class_min_confidence=class_min_confidence,
             test_split=test_split,
-            eval_mode=eval_mode,
+            eval_mode=as_literal(
+                eval_mode,
+                (
+                    "slice",
+                    "volume",
+                    "both",
+                ),
+                field="eval_mode",
+            ),
             save_eval_masks=save_eval_masks,
             save_iou_masks=save_iou_masks,
             save_cnr_masks=save_cnr_masks,
@@ -1833,9 +1849,24 @@ class BFS2CLI:
         request = LabelFreeTrainingRequest(
             project_dirs=projects,
             training_csv=Path(training_csv) if training_csv else None,
-            compartment=compartment,
+            compartment=as_literal(
+                compartment,
+                (
+                    "nuclei",
+                    "cell",
+                ),
+                field="compartment",
+            ),
             fl_source=fl_source,
-            use_aligned=use_aligned,
+            use_aligned=as_literal(
+                use_aligned,
+                (
+                    "auto",
+                    "aligned",
+                    "unaligned",
+                ),
+                field="use_aligned",
+            ),
             dataset_dirs=dirs,
             base_ckpt=ckpt_path,
             from_scratch=from_scratch,
@@ -1847,7 +1878,14 @@ class BFS2CLI:
             roi_size=roi_tuple,
             overlap=overlap,
             sw_batch_size=sw_batch_size,
-            patch_sampling=patch_sampling,
+            patch_sampling=as_literal(
+                patch_sampling,
+                (
+                    "tile",
+                    "random",
+                ),
+                field="patch_sampling",
+            ),
             tile_overlap=tile_overlap,
             gpu_resident_stacks=gpu_resident_stacks,
             prefetch=prefetch,
@@ -1856,7 +1894,16 @@ class BFS2CLI:
             aug_flip=aug_flip,
             aug_rot90=aug_rot90,
             aug_noise_std=aug_noise_std,
-            lr_schedule=lr_schedule,
+            lr_schedule=as_literal(
+                lr_schedule,
+                (
+                    "cosine",
+                    "plateau",
+                    "constant",
+                    "exponential",
+                ),
+                field="lr_schedule",
+            ),
             warmup_frac=warmup_frac,
             lr_peak=lr_peak,
             min_lr_ratio=min_lr_ratio,
@@ -1867,7 +1914,18 @@ class BFS2CLI:
             weight_decay=weight_decay,
             batch_size=batch_size,
             patches_per_volume=patches_per_volume,
-            loss=loss,
+            loss=as_literal(
+                loss,
+                (
+                    "l1",
+                    "mse",
+                    "l1_msssim",
+                    "l1_grad",
+                    "l1_boundary",
+                    "l1grad_boundary",
+                ),
+                field="loss",
+            ),
             msssim_weight=msssim_weight,
             msssim_warmup_epochs=msssim_warmup_epochs,
             grad_weight=grad_weight,
@@ -1879,7 +1937,14 @@ class BFS2CLI:
             tversky_alpha=tversky_alpha,
             tversky_beta=tversky_beta,
             dice_foreground_pctl=dice_foreground_pctl,
-            tversky_gate=tversky_gate,
+            tversky_gate=as_literal(
+                tversky_gate,
+                (
+                    "intensity",
+                    "mask",
+                ),
+                field="tversky_gate",
+            ),
             deep_supervision=deep_supervision,
             deep_supr_num=deep_supr_num,
             torch_compile=torch_compile,
@@ -2135,14 +2200,36 @@ class BFS2CLI:
         request = LabelFreeTrainingRequest(
             project_dirs=projects,
             training_csv=Path(training_csv) if training_csv else None,
-            compartment=compartment,
+            compartment=as_literal(
+                compartment,
+                (
+                    "nuclei",
+                    "cell",
+                ),
+                field="compartment",
+            ),
             fl_source=fl_source,
-            use_aligned=use_aligned,
+            use_aligned=as_literal(
+                use_aligned,
+                (
+                    "auto",
+                    "aligned",
+                    "unaligned",
+                ),
+                field="use_aligned",
+            ),
             from_scratch=True,  # placeholder so construction validates; overridden per candidate
             output_dir=_resolve_labelfree_output_dir(output_dir, projects, [], training_csv=training_csv),
             model_name=model_name,
             roi_size=roi_tuple,
-            patch_sampling=patch_sampling,
+            patch_sampling=as_literal(
+                patch_sampling,
+                (
+                    "tile",
+                    "random",
+                ),
+                field="patch_sampling",
+            ),
             tile_overlap=tile_overlap,
             gpu_resident_stacks=gpu_resident_stacks,
             prefetch=prefetch,
@@ -2151,7 +2238,16 @@ class BFS2CLI:
             aug_flip=aug_flip,
             aug_rot90=aug_rot90,
             aug_noise_std=aug_noise_std,
-            lr_schedule=lr_schedule,
+            lr_schedule=as_literal(
+                lr_schedule,
+                (
+                    "cosine",
+                    "plateau",
+                    "constant",
+                    "exponential",
+                ),
+                field="lr_schedule",
+            ),
             warmup_frac=warmup_frac,
             lr_peak=lr_peak,
             min_lr_ratio=min_lr_ratio,
@@ -2162,12 +2258,30 @@ class BFS2CLI:
             weight_decay=weight_decay,
             batch_size=batch_size,
             patches_per_volume=patches_per_volume,
-            loss=loss,
+            loss=as_literal(
+                loss,
+                (
+                    "l1",
+                    "mse",
+                    "l1_msssim",
+                    "l1_grad",
+                    "l1_boundary",
+                    "l1grad_boundary",
+                ),
+                field="loss",
+            ),
             dice_weight=dice_weight,
             tversky_alpha=tversky_alpha,
             tversky_beta=tversky_beta,
             dice_foreground_pctl=dice_foreground_pctl,
-            tversky_gate=tversky_gate,
+            tversky_gate=as_literal(
+                tversky_gate,
+                (
+                    "intensity",
+                    "mask",
+                ),
+                field="tversky_gate",
+            ),
             deep_supervision=deep_supervision,
             deep_supr_num=deep_supr_num,
             torch_compile=torch_compile,
@@ -2286,7 +2400,14 @@ class BFS2CLI:
         request = TrainingRequest(
             dataset_dirs=dirs,
             output_dir=resolved_output_dir,
-            compartment=compartment,
+            compartment=as_literal(
+                compartment,
+                (
+                    "nuclei",
+                    "cell",
+                ),
+                field="compartment",
+            ),
             channel=None if int(channel) < 0 else int(channel),
             base_model=base_model,
             model_name=model_name,
@@ -2294,7 +2415,15 @@ class BFS2CLI:
             planes=plane_tuple,
             total_slices=total_slices,
             num_workers=num_workers,
-            eval_mode=eval_mode,
+            eval_mode=as_literal(
+                eval_mode,
+                (
+                    "slice",
+                    "volume",
+                    "both",
+                ),
+                field="eval_mode",
+            ),
             n_epochs=n_epochs,
             learning_rate=learning_rate,
             weight_decay=weight_decay,
@@ -3021,8 +3150,10 @@ class BFS2CLI:
         plugins = describe_installed_plugins()
         print("\nInstalled bioio reader plugins:")
         if plugins:
-            for name, ver, exts in plugins:
-                print(f"  {name} {ver} -> {', '.join(exts)}")
+            # plugin_exts: `exts` above is a list[str] from the extras maps,
+            # while describe_installed_plugins yields tuples.
+            for name, ver, plugin_exts in plugins:
+                print(f"  {name} {ver} -> {', '.join(plugin_exts)}")
         else:
             print("  (none detected - is bioio installed?)")
 
@@ -3225,10 +3356,12 @@ class BFS2CLI:
                 # acquisition keeps each scene's original index, so its 22nd file
                 # holds scene 21 alone and range(1) would ask it for scene 0.
                 present = scene_indices(file_path)
-                requested = self._parse_scene_indices(scene)
-                if requested is None:
-                    requested = present
-                for scene_index in requested:
+                # requested_indices: `requested` holds the raw scene STRING
+                # earlier in this class.
+                requested_indices = self._parse_scene_indices(scene)
+                if requested_indices is None:
+                    requested_indices = present
+                for scene_index in requested_indices:
                     if scene_index not in present:
                         print(f"{name}: scene {scene_index} not present (file holds {present}); skipping")
                         continue
@@ -4692,7 +4825,7 @@ class BFS2CLI:
         # Run preprocessing if in stages
         if "preprocess" in stages:
             print("  Running preprocessing...")
-            request = params_to_preprocess_request(
+            preprocess_request = params_to_preprocess_request(
                 params,
                 _coerce_input_path(input_path),
                 output_path,
@@ -4721,15 +4854,17 @@ class BFS2CLI:
                 except Exception as e:
                     print(f"  Warning: could not query timepoint count for clamping: {e}")
                 if _tp_s <= _tp_e:
-                    request.timepoints = list(range(_tp_s, _tp_e + 1))
+                    preprocess_request.timepoints = list(range(_tp_s, _tp_e + 1))
 
-            result = run_preprocessing(request, progress_callback=_progress_callback if verbose else None)
-            if not result.success:
-                print(f"  Preprocessing failed: {result.error_message}")
+            preprocess_result = run_preprocessing(
+                preprocess_request, progress_callback=_progress_callback if verbose else None
+            )
+            if not preprocess_result.success:
+                print(f"  Preprocessing failed: {preprocess_result.error_message}")
                 return False
             # getattr: the result is only ever read for this optional report, so a
             # caller passing a lighter stand-in must not break the run.
-            _summary = getattr(result, "summary_metrics", None) or {}
+            _summary = getattr(preprocess_result, "summary_metrics", None) or {}
             _merged_idx = _summary.get("merged_nuclei_channel_index")
             if _merged_idx is not None:
                 _merge_method = _summary.get("nuclei_merge_method", "sum")
@@ -5072,7 +5207,7 @@ class BFS2CLI:
                     cyto_file: Path | None,
                     structure_file: Path | None,
                 ):
-                    request = SegmentationRequest(
+                    segmentation_request = SegmentationRequest(
                         input_path=seg_input_path,
                         channel=channel,
                         output_dir=scene_output_dir,
@@ -5140,8 +5275,22 @@ class BFS2CLI:
                         run_cyto=require_param_bool("seg_run_cyto") if cyto_file else False,
                         model_nuc=optional_param("seg_model_nuc", default="", allow_empty=True) or "",
                         model_cyto=optional_param("seg_model_cyto", default="", allow_empty=True) or "",
-                        nuclei_method=nuclei_method,
-                        cell_method=cell_method,
+                        nuclei_method=as_literal(
+                            nuclei_method,
+                            (
+                                "2d_stitched",
+                                "3d_flows",
+                            ),
+                            field="nuclei_method",
+                        ),
+                        cell_method=as_literal(
+                            cell_method,
+                            (
+                                "2d_stitched",
+                                "3d_flows",
+                            ),
+                            field="cell_method",
+                        ),
                         nuclei_flow_threshold=nuclei_flow_threshold,
                         nuclei_cellprob_threshold=nuclei_cellprob_threshold,
                         nuclei_flow3d_smooth_z=require_param_float("seg_nuclei_flow3d_smooth_z"),
@@ -5183,8 +5332,25 @@ class BFS2CLI:
                         save_merged_analysis=require_param_bool("seg_save_merged_analysis"),
                         save_merged_crops=require_param_bool("seg_save_merged_crops"),
                         reseg_batch_size=require_param_int("seg_reseg_batch_size"),
-                        relabel_mode=optional_param("seg_relabel_mode", default="cell_by_nuclei") or "cell_by_nuclei",
-                        boundary_mode=optional_param("seg_boundary_mode", default="none") or "none",
+                        relabel_mode=as_literal(
+                            optional_param("seg_relabel_mode", default="cell_by_nuclei") or "cell_by_nuclei",
+                            (
+                                "cell_by_nuclei",
+                                "nuclei_by_cell",
+                                "nuclei_by_cell_expand",
+                                "none",
+                            ),
+                            field="relabel_mode",
+                        ),
+                        boundary_mode=as_literal(
+                            optional_param("seg_boundary_mode", default="none") or "none",
+                            (
+                                "none",
+                                "shave",
+                                "reassign",
+                            ),
+                            field="boundary_mode",
+                        ),
                         keep_unmatched=optional_param_bool("seg_keep_unmatched", default=False),
                         ensure_sequential=optional_param_bool("seg_ensure_sequential", default=True),
                         nuclei_percentile_low=optional_param_float(f"{nuc_preproc_prefix}percentile_low", default=1.0)
@@ -5221,14 +5387,14 @@ class BFS2CLI:
                         extra_params=params,
                     )
 
-                    result = run_segmentation(
-                        request,
+                    segmentation_result = run_segmentation(
+                        segmentation_request,
                         gpu_scheduler=shared_scheduler,
                         model_cache=model_cache,
                     )
-                    if result.success:
-                        return (file_idx, nuclei_file.name, True, result.num_objects, None)
-                    return (file_idx, nuclei_file.name, False, 0, result.error_message)
+                    if segmentation_result.success:
+                        return (file_idx, nuclei_file.name, True, segmentation_result.num_objects, None)
+                    return (file_idx, nuclei_file.name, False, 0, segmentation_result.error_message)
 
                 # Write project-level processing log for segmentation.
                 # (run_segmentation writes a per-scene log to scene_output_dir, but the
@@ -5244,8 +5410,22 @@ class BFS2CLI:
                     model_nuc=optional_param("seg_model_nuc", default="", allow_empty=True) or "",
                     model_cyto=optional_param("seg_model_cyto", default="", allow_empty=True) or "",
                     model_type=optional_param("seg_model_type", default="cpsam") or "cpsam",
-                    nuclei_method=nuclei_method,
-                    cell_method=cell_method,
+                    nuclei_method=as_literal(
+                        nuclei_method,
+                        (
+                            "2d_stitched",
+                            "3d_flows",
+                        ),
+                        field="nuclei_method",
+                    ),
+                    cell_method=as_literal(
+                        cell_method,
+                        (
+                            "2d_stitched",
+                            "3d_flows",
+                        ),
+                        field="cell_method",
+                    ),
                     nuclei_flow_threshold=nuclei_flow_threshold,
                     nuclei_cellprob_threshold=nuclei_cellprob_threshold,
                     nuclei_flow3d_smooth_z=require_param_float("seg_nuclei_flow3d_smooth_z"),
@@ -5287,8 +5467,25 @@ class BFS2CLI:
                     save_merged_analysis=require_param_bool("seg_save_merged_analysis"),
                     save_merged_crops=require_param_bool("seg_save_merged_crops"),
                     reseg_batch_size=require_param_int("seg_reseg_batch_size"),
-                    relabel_mode=optional_param("seg_relabel_mode", default="cell_by_nuclei") or "cell_by_nuclei",
-                    boundary_mode=optional_param("seg_boundary_mode", default="none") or "none",
+                    relabel_mode=as_literal(
+                        optional_param("seg_relabel_mode", default="cell_by_nuclei") or "cell_by_nuclei",
+                        (
+                            "cell_by_nuclei",
+                            "nuclei_by_cell",
+                            "nuclei_by_cell_expand",
+                            "none",
+                        ),
+                        field="relabel_mode",
+                    ),
+                    boundary_mode=as_literal(
+                        optional_param("seg_boundary_mode", default="none") or "none",
+                        (
+                            "none",
+                            "shave",
+                            "reassign",
+                        ),
+                        field="boundary_mode",
+                    ),
                     keep_unmatched=optional_param_bool("seg_keep_unmatched", default=False),
                     ensure_sequential=optional_param_bool("seg_ensure_sequential", default=True),
                     nuclei_percentile_low=optional_param_float(f"{nuc_preproc_prefix}percentile_low", default=1.0)
@@ -5491,7 +5688,7 @@ class BFS2CLI:
                 # stale CSV entry there would resolve every other compartment to garbage.
                 compartments = _feature_compartments(output_path, masks_dir, mask_sets)
 
-                request = params_to_feature_request(
+                features_request = params_to_feature_request(
                     params,
                     masks_dir,
                     raw_dir,
@@ -5502,12 +5699,16 @@ class BFS2CLI:
                     selected_scene_keys=selected_scene_keys,
                 )
 
-                result = run_features(request, progress_callback=_progress_callback if verbose else None)
-                if not result.success:
-                    print(f"  Feature extraction failed: {result.error_message}")
+                features_result = run_features(
+                    features_request, progress_callback=_progress_callback if verbose else None
+                )
+                if not features_result.success:
+                    print(f"  Feature extraction failed: {features_result.error_message}")
                     return False
-                features_path_from_run = getattr(result, "features_path", None)
-                print(f"  Features complete: {result.num_objects} objects, {result.num_features} features")
+                features_path_from_run = getattr(features_result, "features_path", None)
+                print(
+                    f"  Features complete: {features_result.num_objects} objects, {features_result.num_features} features"
+                )
 
         # Run classification if in stages
         if "classify" in stages:
@@ -5569,12 +5770,14 @@ class BFS2CLI:
                     use_gpu=gpu and require_param_bool("classify_use_gpu"),
                 )
 
-                result = run_classification(cls_request, progress_callback=_progress_callback if verbose else None)
-                if not result.success:
-                    print(f"  Classification failed: {result.error_message}")
+                classification_result = run_classification(
+                    cls_request, progress_callback=_progress_callback if verbose else None
+                )
+                if not classification_result.success:
+                    print(f"  Classification failed: {classification_result.error_message}")
                     return False
                 print("  Classification complete")
-                predictions_path_from_run = getattr(result, "predictions_path", None)
+                predictions_path_from_run = getattr(classification_result, "predictions_path", None)
 
         # Run tracking if in stages (after features and classify, matching GUI order)
         if "track" in stages:
@@ -5605,6 +5808,9 @@ class BFS2CLI:
                 # doesn't reject the placeholder.
                 track_defaults = TrackingRequest(output_dir=track_output_dir)
 
+                # Declared across both arms: the pixel branch can assign the
+                # "auto" sentinel, the physical-units branch only a float.
+                search_radius: float | str
                 if use_physical_units:
                     if voxel_xy_um in (None, 0):
                         raise ValueError(
@@ -5641,7 +5847,7 @@ class BFS2CLI:
                     track_mask_channel_index = optional_param_int("lf_nuclei_channel_index")
                 if track_mask_channel_index is None:
                     track_mask_channel_index = optional_param_int("nuclei_channel_index")
-                request = TrackingRequest(
+                tracking_request = TrackingRequest(
                     masks_dir=masks_dir,
                     output_dir=track_output_dir,
                     nuclei_channel_index=track_mask_channel_index,
@@ -5730,8 +5936,12 @@ class BFS2CLI:
                     or track_defaults.chunk_frames,
                     prefetch=optional_param_int("track_prefetch", default=track_defaults.prefetch)
                     or track_defaults.prefetch,
-                    output_format=optional_param("track_output_format", default=track_defaults.output_format)
-                    or track_defaults.output_format,
+                    output_format=as_literal(
+                        optional_param("track_output_format", default=track_defaults.output_format)
+                        or track_defaults.output_format,
+                        ("parquet", "csv", "hdf5"),
+                        field="output_format",
+                    ),
                     save_lineage=optional_param_bool("track_save_lineage", default=track_defaults.save_lineage),
                     save_tracked_masks=optional_param_bool(
                         "track_save_tracked_masks", default=track_defaults.save_tracked_masks
@@ -5753,18 +5963,20 @@ class BFS2CLI:
                     selected_scene_keys=selected_scene_keys,
                 )
 
-                result = run_tracking(request, progress_callback=_progress_callback if verbose else None)
-                if not result.success:
-                    print(f"  Tracking failed: {result.error_message}")
+                tracking_result = run_tracking(
+                    tracking_request, progress_callback=_progress_callback if verbose else None
+                )
+                if not tracking_result.success:
+                    print(f"  Tracking failed: {tracking_result.error_message}")
                     return False
-                print(f"  Tracking complete: {result.num_tracks} tracks")
+                print(f"  Tracking complete: {tracking_result.num_tracks} tracks")
 
                 # Write project-level manifest so it lands under
                 # {project}/manifest_logs/ instead of inside tracked/subfolder/.
                 from .io.manifest import write_run_manifest
 
                 try:
-                    write_run_manifest(request, result, output_dir=output_path)
+                    write_run_manifest(tracking_request, tracking_result, output_dir=output_path)
                 except Exception as e:
                     print(f"  Warning: failed to write tracking manifest: {e}")
 

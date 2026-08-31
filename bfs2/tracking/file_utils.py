@@ -17,6 +17,7 @@ import logging
 import os
 import re
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -66,35 +67,30 @@ def parse_filename(filename: str) -> dict[str, Any] | None:
     basename = Path(filename).stem
 
     # Remove _cp_masks suffix if present
-    if basename.endswith('_cp_masks'):
+    if basename.endswith("_cp_masks"):
         basename = basename[:-9]  # Remove '_cp_masks'
 
     # Pattern 1: Full format with position, channel, and timepoint
     # Example: 3500006851_B3_P0_C2_T001
-    pattern1 = r'^(.+)_(P\d+)_(C\d+)_[Tt](\d+)$'
+    pattern1 = r"^(.+)_(P\d+)_(C\d+)_[Tt](\d+)$"
     match = re.match(pattern1, basename)
 
     if match:
-        prefix = match.group(1)      # e.g., "3500006851_B3"
-        position = match.group(2)    # e.g., "P0"
-        channel = match.group(3)     # e.g., "C2"
+        prefix = match.group(1)  # e.g., "3500006851_B3"
+        position = match.group(2)  # e.g., "P0"
+        channel = match.group(3)  # e.g., "C2"
         timepoint = int(match.group(4))  # e.g., "001" -> 1
 
         # Full position identifier includes prefix and position
         full_position = f"{prefix}_{position}"
 
-        return {
-            'position': position,
-            'channel': channel,
-            'timepoint': timepoint,
-            'full_position': full_position
-        }
+        return {"position": position, "channel": channel, "timepoint": timepoint, "full_position": full_position}
 
     # Pattern 2: Try to extract S# (scene), P# (position), C# (channel), and T# (timepoint)
-    scene_match = re.search(r'_(S\d+)', basename)
-    position_match = re.search(r'_(P\d+)', basename)
+    scene_match = re.search(r"_(S\d+)", basename)
+    position_match = re.search(r"_(P\d+)", basename)
     channel_token = find_channel_token(basename)
-    timepoint_match = re.search(r'_[Tt](\d+)', basename)
+    timepoint_match = re.search(r"_[Tt](\d+)", basename)
 
     if timepoint_match:
         timepoint = int(timepoint_match.group(1))
@@ -129,23 +125,18 @@ def parse_filename(filename: str) -> dict[str, Any] | None:
                 tp_idx = basename.find(f"_t{timepoint_match.group(1)}")
             full_position = basename[:tp_idx] if tp_idx > 0 else basename
 
-        return {
-            'position': position,
-            'channel': channel,
-            'timepoint': timepoint,
-            'full_position': full_position
-        }
+        return {"position": position, "channel": channel, "timepoint": timepoint, "full_position": full_position}
 
     # Pattern 3: Just extract timepoint if nothing else works
-    timepoint_match = re.search(r'(\d{3,})', basename)
+    timepoint_match = re.search(r"(\d{3,})", basename)
     if timepoint_match:
         timepoint = int(timepoint_match.group(1))
 
         return {
-            'position': 'P0',
-            'channel': 'C0',
-            'timepoint': timepoint,
-            'full_position': basename.split('_')[0] if '_' in basename else basename
+            "position": "P0",
+            "channel": "C0",
+            "timepoint": timepoint,
+            "full_position": basename.split("_")[0] if "_" in basename else basename,
         }
 
     logger.warning(f"Could not parse filename: {filename}")
@@ -174,9 +165,9 @@ def extract_timepoint_from_filename(filename: str) -> int | None:
     """
     # Common patterns: _T001_, _t001_, _time001_, etc.
     patterns = [
-        r'_[Tt](\d+)',      # _T001_ or _t001_
-        r'_time(\d+)',      # _time001_
-        r'_(\d{3,})',       # _001_ (3+ digits)
+        r"_[Tt](\d+)",  # _T001_ or _t001_
+        r"_time(\d+)",  # _time001_
+        r"_(\d{3,})",  # _001_ (3+ digits)
     ]
 
     for pattern in patterns:
@@ -200,6 +191,7 @@ def sort_files_by_timepoint(file_list: list[str]) -> list[str]:
     List[str]
         Sorted list of file paths by timepoint.
     """
+
     def get_timepoint_key(filepath):
         filename = os.path.basename(filepath)
         timepoint = extract_timepoint_from_filename(filename)
@@ -208,7 +200,9 @@ def sort_files_by_timepoint(file_list: list[str]) -> list[str]:
     return sorted(file_list, key=get_timepoint_key)
 
 
-def group_files_by_position_and_channel(file_list: list[str]) -> dict[tuple[str, str], list[tuple[str, int]]]:
+def group_files_by_position_and_channel(
+    file_list: Sequence[str | Path],
+) -> dict[tuple[str, str], list[tuple[str, int]]]:
     """Group files by position and channel.
 
     Parameters
@@ -229,6 +223,15 @@ def group_files_by_position_and_channel(file_list: list[str]) -> dict[tuple[str,
     >>> list(grouped.keys())
     [('data_P0', 'C1')]
     """
+    # A bare str is itself a Sequence[str], so it would iterate character by
+    # character and silently produce nothing. Reject it where the mistake is
+    # visible rather than returning an empty grouping.
+    if isinstance(file_list, (str, Path)):
+        raise TypeError(
+            f"group_files_by_position_and_channel takes a sequence of paths, not a single "
+            f"{type(file_list).__name__}. Pass [path] rather than path."
+        )
+
     grouped_files = defaultdict(list)
 
     for file_path in file_list:
@@ -236,8 +239,10 @@ def group_files_by_position_and_channel(file_list: list[str]) -> dict[tuple[str,
         parsed = parse_filename(filename)
 
         if parsed:
-            key = (parsed['full_position'], parsed['channel'])
-            grouped_files[key].append((file_path, parsed['timepoint']))
+            key = (parsed["full_position"], parsed["channel"])
+            # str(): the declared return is list[tuple[str, int]], and Path
+            # elements are accepted on the way in.
+            grouped_files[key].append((str(file_path), parsed["timepoint"]))
 
     # Sort files within each group by timepoint
     for key in grouped_files:
@@ -283,7 +288,7 @@ def load_single_mask(file_path: str, debug_mode: bool = False) -> np.ndarray | N
             mask = mask.astype(np.uint16, copy=False)
 
         if debug_mode:
-            size_mb = getattr(mask, 'nbytes', 0) / 1e6
+            size_mb = getattr(mask, "nbytes", 0) / 1e6
             logger.info(f"Loaded mask {file_path}: shape={mask.shape}, dtype={mask.dtype}, size={size_mb:.2f}MB")
 
         return mask
@@ -404,9 +409,11 @@ def estimate_search_radius(
     # A good search radius is typically 2-3x the average diameter
     search_radius = avg_diameter * 2.5
 
-    logger.info(f"Estimated average nucleus diameter: {avg_diameter:.2f} pixels "
-                f"(anisotropy_ratio={anisotropy_ratio}). "
-                f"Setting search_radius to {search_radius:.2f} pixels.")
+    logger.info(
+        f"Estimated average nucleus diameter: {avg_diameter:.2f} pixels "
+        f"(anisotropy_ratio={anisotropy_ratio}). "
+        f"Setting search_radius to {search_radius:.2f} pixels."
+    )
 
     return float(search_radius)
 
@@ -777,6 +784,7 @@ def analyze_mask_population(
     if len(centroids) >= 2:
         try:
             from scipy.spatial import cKDTree
+
             centroids_array = np.array(centroids)
             tree = cKDTree(centroids_array)
             # Find nearest neighbor for each point (excluding self)
@@ -808,31 +816,24 @@ def analyze_mask_population(
         total_objects=len(volumes),
         objects_per_frame=float(np.mean(objects_per_frame)),
         objects_per_frame_std=float(np.std(objects_per_frame)),
-
         median_volume=median_volume,
         mean_volume=mean_volume,
         std_volume=std_volume,
         volume_cv=volume_cv,
         volume_percentiles=volume_percentiles,
-
         median_diameter=median_diameter,
         mean_diameter=mean_diameter,
         std_diameter=std_diameter,
-
         median_z_extent=median_z_extent,
         mean_z_extent=mean_z_extent,
         median_xy_extent=median_xy_extent,
         effective_3d_diameter=effective_3d_diameter,
-
         median_spacing=median_spacing,
         mean_spacing=mean_spacing,
         density_per_volume=density_per_volume,
-
         recommended_search_radius=recommended_search_radius,
         recommended_max_gap_distance=recommended_max_gap_distance,
         estimated_anisotropy_ratio=estimated_aniso,
-
         is_3d=is_3d,
         mask_shape=mask_shape or (),
     )
-

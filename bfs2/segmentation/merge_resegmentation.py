@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 def create_merged_nucleus_crop_gpu(
     volume: np.ndarray, mask: np.ndarray, merged_info: dict[str, Any], padding: tuple[int, int, int] = (1, 1, 1)
-) -> tuple[np.ndarray | None, np.ndarray | None, tuple[int, ...] | None]:
+) -> tuple[np.ndarray | None, np.ndarray | None, tuple[int, int, int, int, int, int] | None]:
     """
     GPU-accelerated cropping around a merged nucleus for re-segmentation.
 

@@ -548,7 +548,7 @@ def create_output_histogram_figure(
     mode_val = int(bin_centers[mode_idx])
 
     # Calculate pixel counts in each region based on out_min/out_max
-    pixel_stats = {"below_min": 0, "in_range": 0, "above_max": 0, "total": int(np.sum(counts))}
+    pixel_stats: dict[str, float] = {"below_min": 0, "in_range": 0, "above_max": 0, "total": int(np.sum(counts))}
     if current_out_min is not None and current_out_max is not None:
         below_mask = bin_centers < current_out_min
         above_mask = bin_centers > current_out_max
@@ -681,7 +681,7 @@ def create_float_histogram_figure(
     bin_width = bin_centers[1] - bin_centers[0] if len(bin_centers) > 1 else 0.01
 
     # Calculate pixel counts in each region using bin edges for accuracy
-    pixel_stats = {"below_min": 0, "in_range": 0, "above_max": 0, "total": int(np.sum(counts))}
+    pixel_stats: dict[str, float] = {"below_min": 0, "in_range": 0, "above_max": 0, "total": int(np.sum(counts))}
     if current_out_min is not None and current_out_max is not None:
         # Use bin edges if available for more accurate classification
         if len(bin_edges) == len(counts) + 1:

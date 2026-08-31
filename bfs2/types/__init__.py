@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING
 _LAZY_IMPORTS = {
     # Requests
     "BaseRequest": (".requests", "BaseRequest"),
+    # Narrows a CSV/CLI string to a request field's Literal, with validation.
+    "as_literal": (".requests", "as_literal"),
     "PreprocessRequest": (".requests", "PreprocessRequest"),
     "SegmentationRequest": (".requests", "SegmentationRequest"),
     "TrainingRequest": (".requests", "TrainingRequest"),

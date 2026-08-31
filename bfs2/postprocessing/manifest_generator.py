@@ -28,7 +28,7 @@ import csv
 import logging
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -121,7 +121,7 @@ def compute_zarr_size_mb(zarr_path: str | Path) -> float:
     return round(total / (1024 * 1024), 2)
 
 
-def _resolve_item_size_mb(item: dict[str, Any], src_path: Path) -> float:
+def _resolve_item_size_mb(item: Mapping[str, Any], src_path: Path) -> float:
     """Size of a copy item in MB, tolerating items with no precomputed ``size_mb``.
 
     Plugin per-label artifacts (``.npy`` thickness maps, theta profiles, etc.) are
@@ -141,7 +141,7 @@ def _resolve_item_size_mb(item: dict[str, Any], src_path: Path) -> float:
 
 
 def generate_manifest(
-    zarr_items: list[dict[str, Any]],
+    zarr_items: Sequence[Mapping[str, Any]],
     output_path: str | Path,
     format: str = "yaml",
     network_base_path: str | None = None,
@@ -400,7 +400,7 @@ def _parallel_copy_directory(
 def copy_to_network(
     source_dir: str | Path,
     network_path: str | Path,
-    zarr_items: list[dict[str, Any]] | None = None,
+    zarr_items: Sequence[Mapping[str, Any]] | None = None,
     overwrite: bool = False,
     n_workers: int = 8,
     progress_callback: Callable[[int, int, str], None] | None = None,
@@ -463,8 +463,8 @@ def copy_to_network(
     total = len(zarr_items)
     success_count = 0
     failed_items = []
-    total_bytes = 0
-    total_time = 0
+    total_bytes = 0.0
+    total_time = 0.0
 
     if output_callback:
         output_callback(f"Copying {total} package items to {network_path}")

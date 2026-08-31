@@ -9,7 +9,6 @@ Ported from legacy classification_page.py with all features intact.
 
 from __future__ import annotations
 
-import platform
 import subprocess
 import sys
 import time
@@ -742,7 +741,8 @@ def render_pool_projects_tab(params: dict, project_root: Path):
         st.error(f"Multi-project training unavailable: {exc}")
         return
 
-    normalize: str | bool = {"auto": "auto", "on": True, "off": False}[batch_normalize]
+    _normalize_modes: dict[str, str | bool] = {"auto": "auto", "on": True, "off": False}
+    normalize: str | bool = _normalize_modes[batch_normalize]
 
     with st.spinner("Loading projects, measuring the batch effect, training..."):
         try:
@@ -1313,7 +1313,10 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
 
                     log_file, log_fh = open_new_log_file(project_root / "logs", "annotator_launch_")
                     try:
-                        if platform.system() == "Windows":
+                        # sys.platform, not platform.system(): the checker treats
+                        # the former as a platform guard, so CREATE_NEW_CONSOLE
+                        # resolves.
+                        if sys.platform == "win32":
                             proc = subprocess.Popen(
                                 cmd,
                                 stdout=log_fh,

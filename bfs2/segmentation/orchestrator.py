@@ -2133,7 +2133,7 @@ def _run_merge_detection_and_resegmentation(
 
 def run_segmentation(
     raw_path: str,
-    project_root: str,
+    project_root: str | Path,
     params: dict[str, str],
     nuclei_channel: int = 0,
     cyto_channel: int = 1,
@@ -2257,7 +2257,8 @@ def run_segmentation(
     nuclei_flow3D_smooth_z = float(params.get("seg_nuclei_flow3d_smooth_z", "3.0"))
     nuclei_flow3D_smooth_xy = float(params.get("seg_nuclei_flow3d_smooth_xy", "0.0"))
     if nuclei_flow3D_smooth_z == 0 and nuclei_flow3D_smooth_xy == 0:
-        nuclei_flow3D_smooth = 0  # No smoothing
+        # Scalar 0 / isotropic value OR a per-axis [z, y, x] list.
+        nuclei_flow3D_smooth: float | list[float] = 0  # No smoothing
     elif nuclei_flow3D_smooth_z == nuclei_flow3D_smooth_xy:
         nuclei_flow3D_smooth = nuclei_flow3D_smooth_z  # Isotropic (scalar)
     else:
@@ -2276,7 +2277,8 @@ def run_segmentation(
     cell_flow3D_smooth_z = float(params.get("seg_cell_flow3d_smooth_z", "3.0"))
     cell_flow3D_smooth_xy = float(params.get("seg_cell_flow3d_smooth_xy", "0.0"))
     if cell_flow3D_smooth_z == 0 and cell_flow3D_smooth_xy == 0:
-        cell_flow3D_smooth = 0  # No smoothing
+        # Scalar 0 / isotropic value OR a per-axis [z, y, x] list.
+        cell_flow3D_smooth: float | list[float] = 0  # No smoothing
     elif cell_flow3D_smooth_z == cell_flow3D_smooth_xy:
         cell_flow3D_smooth = cell_flow3D_smooth_z  # Isotropic (scalar)
     else:
@@ -2449,7 +2451,7 @@ def run_segmentation(
     merged_peak_height_ratio = 0.15
     merged_peak_prominence_ratio = 0.1
     merged_peak_distance = 4
-    merged_padding: tuple[int, ...] = (1, 1, 1)
+    merged_padding: tuple[int, int, int] = (1, 1, 1)
     merged_min_overlap_ratio = 0.5
     save_merged_analysis_enabled = True
     save_merged_crops_enabled = True
@@ -2465,7 +2467,14 @@ def run_segmentation(
         merged_peak_height_ratio = float(params.get("seg_merged_peak_height_ratio", "0.15"))
         merged_peak_prominence_ratio = float(params.get("seg_merged_peak_prominence_ratio", "0.1"))
         merged_peak_distance = int(params.get("seg_merged_peak_distance", "4"))
-        merged_padding = tuple(int(x.strip()) for x in params.get("seg_merged_padding", "1,1,1").split(","))
+        _merged_pad_parts = tuple(int(x.strip()) for x in params.get("seg_merged_padding", "1,1,1").split(","))
+        if len(_merged_pad_parts) != 3:
+            raise ValueError(
+                f"seg_merged_padding must be three comma-separated integers (z,y,x); got "
+                f"{params.get('seg_merged_padding', '1,1,1')!r}, which parsed to "
+                f"{len(_merged_pad_parts)} value(s). Example: 1,1,1"
+            )
+        merged_padding = (_merged_pad_parts[0], _merged_pad_parts[1], _merged_pad_parts[2])
         merged_min_overlap_ratio = float(params.get("seg_merged_min_overlap_ratio", "0.5"))
         save_merged_analysis_enabled = params.get("seg_save_merged_analysis", "True").lower() == "true"
         save_merged_crops_enabled = params.get("seg_save_merged_crops", "True").lower() == "true"
@@ -4939,8 +4948,10 @@ def run_segmentation_batch(
                     logger.error(f"[{failed_count}] Failed: {filename} ({error_msg})")
                 if is_stop_requested():
                     logger.info("[STOP] Stop requested — cancelling remaining timepoints")
-                    for f in futures:
-                        f.cancel()
+                    # `fut`, not `f`: this function already iterates nuclei_files
+                    # and cyto_files with `f` bound to a Path.
+                    for fut in futures:
+                        fut.cancel()
                     raise StopProcessing("Processing stopped by user request")
     else:
         # tp_key, not key: `key` already holds the int model-pool key from the
@@ -4995,7 +5006,7 @@ def _narrow_label_dtype(masks: np.ndarray) -> np.ndarray:
 def save_segmentation_results(
     nuclei_masks: np.ndarray | None,
     cyto_masks: np.ndarray | None,
-    output_dir: str,
+    output_dir: str | Path,
     nuclei_filename: str = "scene_001",
     cyto_filename: str | None = None,
 ) -> None:

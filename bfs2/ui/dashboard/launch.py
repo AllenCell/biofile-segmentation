@@ -20,6 +20,7 @@ import socket
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 from bfs2.analytics.track_data import TrackDataStore, discover_sources
@@ -118,8 +119,10 @@ def build_config(args: argparse.Namespace) -> DashboardConfig:
 
 def resolve_debug(args: argparse.Namespace, env: dict[str, str] | None = None) -> bool:
     """Resolve the effective debug flag from ``--debug`` OR ``BFS_DV_DEBUG`` (pure)."""
-    env = os.environ if env is None else env
-    return bool(getattr(args, "debug", False)) or debug_env_enabled(env.get("BFS_DV_DEBUG"))
+    # A new name: the parameter is dict[str, str] | None and os.environ is
+    # os._Environ[str], so reassigning the parameter widens it.
+    effective_env: Mapping[str, str] = os.environ if env is None else env
+    return bool(getattr(args, "debug", False)) or debug_env_enabled(effective_env.get("BFS_DV_DEBUG"))
 
 
 def resolve_log_dir(cfg: DashboardConfig) -> Path:

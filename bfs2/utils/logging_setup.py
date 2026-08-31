@@ -21,7 +21,7 @@ import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 # Check if structlog is available (optional dependency)
 try:
@@ -76,7 +76,9 @@ class JSONLFileWriter:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.log_path = self.log_dir / f"{prefix}_{timestamp}.jsonl"
-        self._file = None
+        # Declared, not just initialised to None: __call__ opens it lazily and
+        # then writes, which is unverifiable if the only binding says None.
+        self._file: TextIO | None = None
 
     def __call__(self, logger: Any, method_name: str, event_dict: EventDict) -> str:
         """Write event to JSONL file and return formatted string."""

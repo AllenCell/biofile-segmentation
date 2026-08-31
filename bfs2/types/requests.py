@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from bfs2.utils.path_utils import is_url_path
 
@@ -173,6 +173,22 @@ def _optional_positive_float(params: dict[str, str], *names: str) -> float | Non
         if math.isfinite(numeric) and numeric > 0:
             return numeric
     return None
+
+
+def as_literal[LiteralT: str](value: str, allowed: tuple[LiteralT, ...], *, field: str) -> LiteralT:
+    """Narrow a CSV/CLI string to one of ``allowed``, or raise naming the options.
+
+    The request dataclasses type these fields as ``Literal[...]``, but every
+    caller reads them from a CSV cell, a CLI flag or a Streamlit widget -- all
+    of which hand back a plain ``str``. Passing that through unchecked was not
+    merely a typing gap: nothing validated the value at any layer, and
+    SegmentationRequest.__post_init__ derives ``use_3d`` as
+    ``nuclei_method == "3d_flows"``, so a typo like ``"3dflows"`` silently
+    selected 2-D segmentation while every log line named the 3-D method.
+    """
+    if value not in allowed:
+        raise ValueError(f"{field}={value!r} is not a recognised value. Expected one of: {', '.join(allowed)}.")
+    return cast(LiteralT, value)
 
 
 @dataclass
@@ -1604,6 +1620,19 @@ class VisualizationExportRequest(BaseRequest):
         super().__post_init__()
         self.output_dir = Path(self.output_dir).resolve()
         self.output_file = self.output_dir / self.output_file.name
+
+    @classmethod
+    def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> VisualizationExportRequest:
+        """Build a concrete export request from CSV parameters.
+
+        Every concrete subclass overrides this. It is declared here because the
+        UI dispatches through a `request_type` variable holding one of them, and
+        without a base declaration that call site cannot be checked.
+        """
+        raise NotImplementedError(
+            f"{cls.__name__} does not implement from_params(). Every concrete "
+            f"VisualizationExportRequest subclass must override it."
+        )
 
 
 @dataclass

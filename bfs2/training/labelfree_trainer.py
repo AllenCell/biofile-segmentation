@@ -553,7 +553,7 @@ def _stack_tile_order(
 
 def _random_tile_starts(
     spatial: tuple[int, ...],
-    roi: tuple[int, ...],
+    roi: tuple[int, int, int],
     patches_per_volume: int,
     rng: np.random.Generator,
 ) -> list[tuple[int, ...]]:
@@ -642,8 +642,12 @@ def _stack_oversample_flags(  # pragma: no cover - exercised only with real proj
     label_class_map = load_label_class_map(predictions_csv, timepoint, scene, min_confidence)
 
     flags: list[bool] = []
-    for start in tile_starts(tuple(mask.shape), tuple(roi), overlap):
-        counts = tile_class_counts(centroids, label_class_map, start, tuple(roi))
+    # `roi`, not tuple(roi): roi is already a 3-tuple and re-wrapping it
+    # widens it back to tuple[int, ...].
+    for start in tile_starts(tuple(mask.shape), roi, overlap):
+        # start comes back as tuple[int, ...] from tile_starts; rebuild it at
+        # the 3-D width tile_class_counts declares.
+        counts = tile_class_counts(centroids, label_class_map, (start[0], start[1], start[2]), roi)
         flags.append(is_oversample_tile(counts, interphase_class, rules))
     return flags
 
@@ -1282,7 +1286,7 @@ def finetune_labelfree(
         Tversky footprint composes with non-boundary base losses under random sampling too).
         """
         spatial = tuple(stack_in.shape[1:])
-        coords = _random_tile_starts(spatial, tuple(roi), request.patches_per_volume, rng)
+        coords = _random_tile_starts(spatial, roi, request.patches_per_volume, rng)
         for chunk in _chunk_coords(coords, request.batch_size, drop_last=drop_last):
             xs, ys, fgs = [], [], []
             for combo in chunk:
@@ -1589,7 +1593,7 @@ def finetune_labelfree(
         if request.patch_sampling == "tile":
             order = _stack_tile_order(coords, flags or None, eff_oversample_fraction, _stat_rng)
         else:
-            order = _random_tile_starts(spatial, tuple(roi), request.patches_per_volume, _stat_rng)
+            order = _random_tile_starts(spatial, roi, request.patches_per_volume, _stat_rng)
         n_trained = sum(len(c) for c in _chunk_coords(order, request.batch_size, drop_last=drop_partial))
         stack_stats.append(
             StackStat(

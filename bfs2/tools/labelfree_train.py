@@ -585,10 +585,12 @@ def main(argv: list[str] | None = None) -> int:
         for res in results:
             tag = res.job.barcode or "pooled"
             print(f"\n=== running [{res.job.compartment}/{tag}] ===")
-            proc = subprocess.run(resolve_bfs_argv(res.command))  # noqa: S603 — argv list, no shell
+            # `completed`, not `proc`: subprocess.run returns a CompletedProcess,
+            # and `proc` holds a Popen elsewhere in this file.
+            completed = subprocess.run(resolve_bfs_argv(res.command))  # noqa: S603 — argv list, no shell
             res.started = True
-            res.returncode = proc.returncode
-            rc_all = rc_all or proc.returncode
+            res.returncode = completed.returncode
+            rc_all = rc_all or completed.returncode
             _report(res)
     return rc_all
 

@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import glob
 import os
+from typing import Any
 
 import numpy as np
 from bioio import BioImage
@@ -118,7 +119,10 @@ def normalize(arr: np.ndarray, mode: str, p_low: float, p_high: float) -> np.nda
     return rescale_intensity(arr, in_range=(p0, p1), out_range=(0.0, 1.0)).astype(np.float32)
 
 
-def as_zyx_from_any(fr: object, path: str) -> np.ndarray:
+# `Any`, not `object`: the payload is an xarray.DataArray OR an ndarray, as
+# the docstring says, and `object` understated that -- every `.dims` /
+# `.expand_dims` / `.transpose` on the xarray branch read as missing.
+def as_zyx_from_any(fr: Any, path: str) -> np.ndarray:
     """
     Convert BioImage .data payload to ZYX numpy array.
 

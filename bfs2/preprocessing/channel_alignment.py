@@ -700,7 +700,11 @@ def generate_channel_alignment(
     is_remote = str(bead_path).lower().startswith(("http://", "https://", "s3://"))
     if not is_remote and not bead.exists():
         raise FileNotFoundError(f"Bead calibration image not found: {bead_path}")
-    voxel = tuple(voxel_um) if voxel_um is not None else (1.0, 1.0, 1.0)
+    # Rebuilt element-wise: tuple(seq) is tuple[float, ...] and the consumers
+    # below take a (z, y, x) triple.
+    voxel: tuple[float, float, float] = (
+        (float(voxel_um[0]), float(voxel_um[1]), float(voxel_um[2])) if voxel_um is not None else (1.0, 1.0, 1.0)
+    )
     moving = parse_channel_list(moving_channels)
 
     vols = load_channels(str(bead_path), channel_names)

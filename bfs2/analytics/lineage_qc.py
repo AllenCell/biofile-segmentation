@@ -610,7 +610,7 @@ def _g(x: object) -> str:
     if x is None:
         return "—"
     try:
-        return f"{float(x):g}"
+        return f"{float(str(x)):g}"
     except (TypeError, ValueError):
         return str(x)
 

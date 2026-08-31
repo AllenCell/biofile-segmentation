@@ -20,6 +20,7 @@ can drift.
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -376,7 +377,7 @@ def discover_poolable_projects(search_dir: str | Path) -> list[Path]:
 
 
 def manifest_from_projects(
-    project_roots: list[str | Path],
+    project_roots: Sequence[str | Path],
     features_name: str = "features.csv",
     annotations_name: str = "",
 ) -> TrainingManifest:

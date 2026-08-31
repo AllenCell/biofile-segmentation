@@ -22,6 +22,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
 from . import ipc
@@ -386,8 +387,8 @@ napari.run()
 
 def launch_napari(
     project_root: str | Path,
-    image_dirs: list[str | Path],
-    mask_dirs: list[str | Path],
+    image_dirs: Sequence[str | Path],
+    mask_dirs: Sequence[str | Path],
     source_type: str = "tif",
     *,
     session_id: str | None = None,

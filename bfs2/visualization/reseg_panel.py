@@ -322,12 +322,15 @@ class ResegSettingsPanel(QGroupBox):
         # boundary modes at all -- the orchestrator only acts on shave/reassign,
         # so anything else was a silent no-op.
         self.relabel_mode = QComboBox()
-        for value, label in RELABEL_OPTIONS.items():
-            self.relabel_mode.addItem(label, value)
+        # mode_value/mode_label: `value` already holds a tuple[str, ...] in the
+        # compartment loop above -- and note that loop unpacks (label, value),
+        # the reverse of these.
+        for mode_value, mode_label in RELABEL_OPTIONS.items():
+            self.relabel_mode.addItem(mode_label, mode_value)
         set_combo_value(self.relabel_mode, settings.relabel_mode)
         self.boundary_mode = QComboBox()
-        for value, label in BOUNDARY_OPTIONS.items():
-            self.boundary_mode.addItem(label, value)
+        for mode_value, mode_label in BOUNDARY_OPTIONS.items():
+            self.boundary_mode.addItem(mode_label, mode_value)
         set_combo_value(self.boundary_mode, settings.boundary_mode)
         self.keep_unmatched = QCheckBox("Keep unmatched cells")
         self.keep_unmatched.setChecked(settings.keep_unmatched)
@@ -354,9 +357,9 @@ class ResegSettingsPanel(QGroupBox):
             ("Y", self.pad_y, int(settings.padding[1])),
             ("X", self.pad_x, int(settings.padding[2])),
         ]
-        for axis, box, value in axes:
+        for axis, box, pad_value in axes:
             box.setRange(0, 512)
-            box.setValue(value)
+            box.setValue(pad_value)
             box.setToolTip(
                 f"Voxels of context added on each side in {axis} before re-segmenting. "
                 "Widen it when a fragment of the object sits just outside its bounding box."

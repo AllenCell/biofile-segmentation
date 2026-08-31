@@ -914,23 +914,13 @@ def get_crop_suffix(params: dict[str, str]) -> str:
     >>> get_crop_suffix(params)
     ''
     """
-    # Import get_param locally to avoid circular import
-    try:
-        # Try to import from BFS if running in that context
-        import sys
-
-        if "BFS" in sys.modules:
-            from BFS import get_param
-
-            crop_enabled = get_param(params, "crop_enabled", False)
-        else:
-            # Fallback: direct dictionary access with type conversion
-            crop_enabled_str = params.get("crop_enabled", "False")
-            crop_enabled = crop_enabled_str in ["True", "true", "1", True]
-    except Exception:
-        # Fallback: direct dictionary access
-        crop_enabled_str = params.get("crop_enabled", "False")
-        crop_enabled = crop_enabled_str in ["True", "true", "1", True]
+    # This used to try `from BFS import get_param` when "BFS" was in
+    # sys.modules, falling back to direct dict access otherwise. BFS.py defines
+    # exactly one top-level name -- run_streamlit_ui -- so that import always
+    # raised ImportError, was swallowed by a blanket `except Exception`, and
+    # landed on the very same fallback. Only the fallback ever ran.
+    crop_enabled_str = params.get("crop_enabled", "False")
+    crop_enabled = crop_enabled_str in ["True", "true", "1", True]
 
     if crop_enabled:
         return "_Crop"

@@ -4911,17 +4911,18 @@ def _batch_process(
             # Avoid the ``with`` context manager: it forces
             # ``shutdown(wait=True)`` on exit, which hangs when
             # ``_drain_with_timeout`` abandoned futures on a stuck worker.
-            ex = ProcessPoolExecutor(max_workers=workers)
+            # `pool_ex`: `ex` above holds a _DaemonThreadPoolExecutor.
+            pool_ex = ProcessPoolExecutor(max_workers=workers)
             try:
                 futs = []
                 fut_to_path = {}
                 for a in args_list:
-                    fut = ex.submit(_process_file_mp, a)
+                    fut = pool_ex.submit(_process_file_mp, a)
                     futs.append(fut)
                     fut_to_path[fut] = a[0]
                 _drain_with_timeout(futs, fut_to_path)
             finally:
-                ex.shutdown(wait=False)
+                pool_ex.shutdown(wait=False)
     else:
         for i, a in enumerate(args_list, 1):
             csv_path, rows, compartment_rows = _process_file(*a)

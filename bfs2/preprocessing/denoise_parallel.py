@@ -1203,7 +1203,9 @@ def denoise_cp3_parallel(
     # Build per-channel parameters. Constant mode carries the fixed (raw_max, out_min, out_max)
     # recast; dynamic mode carries per-stack self-calibration (mult, out_min_pct, out_max_pct)
     # that the runner resolves at runtime (raw_max = mult x median-per-slice-p99 of each volume).
-    channel_params = {}
+    # Declared: constant mode stores (int, float, float) and dynamic mode
+    # (float, float, float), so the first branch alone would fix the type.
+    channel_params: dict[int, tuple[float, float, float]] = {}
     for ch in channel_tasks.keys():
         if is_constant:
             ch_raw_max = int(params.get(f"const_ch{ch}_raw_max", 2000))
@@ -1279,7 +1281,9 @@ def denoise_cp3_parallel(
     # haven't pre-scanned here, so fall back to range-only behavior there.
     forwarded_channel_tasks = channel_tasks if not (scene_manifest and len(scene_manifest) > 1) else None
 
-    common_kwargs = {
+    # dict[str, Any]: splatted into denoise_all_channels_task's ~20 parameters,
+    # and a joined value union matches none of them.
+    common_kwargs: dict[str, Any] = {
         "raw_path": raw_path,
         "output_dir": str(output_dir),
         "tp_start": global_tp_start,
@@ -1412,7 +1416,9 @@ def denoise_cp3_parallel(
             futs = []
             assert gpu_devices is not None
             for shard_offset, dev_id in enumerate(gpu_devices):
-                shard_kwargs = dict(common_kwargs)
+                # dict[str, Any]: this is splatted into a 20-parameter call,
+                # and a joined value union matches none of them.
+                shard_kwargs: dict[str, Any] = dict(common_kwargs)
                 shard_kwargs.update(
                     {
                         "channels": channels_to_process,
