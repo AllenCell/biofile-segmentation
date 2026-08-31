@@ -226,21 +226,89 @@ class CSVParityBFS2CLI:
         self.tune = self._base.tune
 
     def __getattr__(self, name: str) -> Any:
-        """Delegate unimplemented legacy commands such as ``info`` and ``version``."""
+        """Delegate attribute access for base-CLI internals to the composed instance.
+
+        This reaches shared helpers, not commands: Fire routes only what
+        ``dir()`` reports, and a name answered here alone is absent from it.
+        Every command therefore needs an explicit wrapper below.
+        """
         return getattr(self._base, name)
 
     def batch(self, *args: Any, **kwargs: Any) -> int:
         """Run the legacy CSV batch command through the composed base CLI."""
         return self._base.batch(*args, **kwargs)
 
+    def formats(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate the ``formats`` supported-format report to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.formats(*args, **kwargs)
+
+    def info(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate the ``info`` environment summary to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.info(*args, **kwargs)
+
     def merge_fragments(self, *args: Any, **kwargs: Any) -> int:
         """Delegate the ``merge-fragments`` post-segmentation CLI to ``BFS2CLI``.
 
-        Fire only exposes commands that are explicitly defined on the
-        composed console class, so the ``__getattr__`` fallback used for
-        ``info``/``version`` is not enough to surface this command.
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
         """
         return self._base.merge_fragments(*args, **kwargs)
+
+    def profile_timing(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate the ``profile-timing`` timelapse interval CLI to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.profile_timing(*args, **kwargs)
+
+    def query(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate the ``query`` feature-catalog SQL CLI to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.query(*args, **kwargs)
+
+    def review_sheets(self, *args: Any, **kwargs: Any) -> int | None:
+        """Delegate the ``review-sheets`` contact-sheet review CLI to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.review_sheets(*args, **kwargs)
+
+    def service(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate the ``service`` REST API server command to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.service(*args, **kwargs)
+
+    def version(self, *args: Any, **kwargs: Any) -> None:
+        """Delegate the ``version`` command to ``BFS2CLI``.
+
+        Fire only exposes commands that are explicitly defined on the composed
+        console class, so ``__getattr__`` alone is not enough to surface this
+        command.
+        """
+        return self._base.version(*args, **kwargs)
 
     def train_labelfree(self, *args: Any, **kwargs: Any) -> int:
         """Delegate label-free model training to ``BFS2CLI``.

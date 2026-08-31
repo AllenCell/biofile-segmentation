@@ -10,7 +10,7 @@ BFS2 installs three console scripts, defined in `pyproject.toml` `[project.scrip
 | `bfs2-cli` | `bfs2.cli_launcher:main` | Same as `bfs`, but launches with a guaranteed environment activation (used by the standalone installer's `bfs2-cli.bat` / `bfs2-cli.sh`) |
 | `bfs2-ui` | `bfs2.ui.streamlit_launcher:main` | Launch the Streamlit GUI |
 
-`bfs` covers everything below. `bfs --help` lists the top-level subcommands; the most important are `preprocess`, `segment`, `track`, `features`, `classify`, `pipeline`, `postprocess`, `batch`, `service`, `info`, `version`, `analytics` (catalog), `query` (legacy per-project SQL), and `beaker` (cluster spec/submit).
+`bfs` covers everything below. `bfs --help` lists the top-level subcommands; the most important are `preprocess`, `segment`, `track`, `features`, `classify`, `pipeline`, `postprocess`, `batch`, `service`, `info`, `version`, `profile-timing` (measured ND2/CZI timelapse intervals), `analytics` (catalog), `query` (legacy per-project SQL), and `beaker` (cluster spec/submit).
 
 ## Execution styles
 
@@ -755,6 +755,148 @@ By default the catalog lives at `~/.bfs2/catalog`. Resolution precedence
 
 The legacy per-project `bfs query` command remains available for ad-hoc SQL
 on a single project's features directory.
+
+---
+
+## Timelapse interval profiling (ND2 and CZI)
+
+The interval a file reports in its metadata (ND2 `TimeLoop.dPeriod`, shown in the
+UI as the time interval; CZI `Interval/Increment`) is the interval the
+acquisition was *configured* with. When a stack takes longer to acquire than that
+period, the acquisition software starts the next timepoint late and keeps
+advertising the configured period, so the nominal interval overstates the
+temporal resolution of the data.
+
+`bfs profile-timing` reads the acquisition times the microscope actually
+recorded — from the ND2 `CustomData|AcqTimesCache!` chunk, or from CZI subblock
+metadata — and reports what the run did:
+
+| Format | Timing record | Cost |
+|---|---|---|
+| ND2 | the `AcqTimesCache!` chunk — one float64 elapsed ms per frame | one small chunk read per file |
+| CZI | the `TimeStamps` (`CZTIMS`) attachment — a bare array of seconds | two small reads, whatever the file's size |
+| CZI (fallback) | `METADATA/Tags/AcquisitionTime` — a wall-clock stamp in each subblock's own metadata, sampled from the first subblock of each timepoint | the subblock directory, plus one read per timepoint of the profiled scene |
+
+The report names which record it used (`Measured from:`), and the CSV carries it
+in a `source` column.
+
+```bash
+bfs profile-timing experiment.nd2                       # scene 0
+bfs profile-timing experiment.czi --scene all
+bfs profile-timing D:\Timelapses --scene 0 --output-csv timing.csv
+bfs profile-timing file_list.csv --output-csv timing.csv        # a BFS file list
+bfs profile-timing manifest.csv --path-column "File Path (Local VAST)"
+```
+
+A `.csv` input is read as a file list or FMS manifest. **Each row is read from the
+fastest source it has**, in this order:
+
+1. the VAST mount path — `File Path (Local VAST)` or `local_path`
+2. `scene_path`, `path`, `file_path`, `input_path` (the order `bfs batch` uses)
+3. `cloud_path`
+
+The fallback is per row, not per file, because FMS leaves the local path empty
+for files whose content-store leaf never materialized on `/allen` — so one
+manifest can read most files off the share and stream the rest. A `/allen/...`
+path is converted to the UNC form (`\\allen\...`) on Windows, which is the form
+that mounts there. `--path-column` pins the run to a single column instead.
+
+The `selected` column is honored if present, and repeated paths are profiled
+once, so a per-scene file list does not re-read the same file per row. The run
+reports where its paths came from:
+
+```text
+manifest.csv: 580 file(s) to profile (454 from 'File Path (Local VAST)', 126 from 'file_path')
+```
+
+```text
+20260101_timelapse.nd2  [scene 0 of 4]
+  Dimensions:       30T x 2C x 41Z
+  Measured from:    AcqTimesCache
+  Nominal interval: 600.00 s  (from metadata)
+  Measured:         median 656.00 s | min 600.00 | max 712.00 | first 600.00 | last 712.00
+  Median vs nominal: +9.3% (+56.00 s per timepoint)
+  Interval drift:   +4.000 s per timepoint (least-squares slope)
+  Stack duration:   median 87.25 s | first 80.00 | last 94.50
+  Total elapsed:    5.28 h over 30 timepoints
+  vs nominal total: 4.83 h  (+9.3%)
+```
+
+- **Interval drift** is the number to watch: positive means each timepoint waits
+  longer than the one before it.
+- **Stack duration** is how long one Z-stack took to acquire; growth here points
+  at the acquisition itself (autofocus, stage settling, storage) rather than at
+  a scheduling delay between timepoints.
+- `--output-csv` writes one row per timepoint (`file, format, source, scene,
+  timepoint, start_s, interval_s, stack_duration_s, nominal_interval_s`) — the
+  `format` column is what lets one CSV pool Nikon and Zeiss runs for comparison.
+- `--report-html` renders those rows as plots; see below.
+
+A directory is swept for both formats, so a mixed folder profiles in one pass.
+Profiling is metadata-only — no pixel data is read — and works on local, UNC, and
+`https://`/`s3://` paths. A file that carries no per-plane timing at all (some
+JOBS-generated ND2s; a CZI with neither subblock stamps nor a usable `TimeStamps`
+attachment) is reported as such and skipped.
+
+### HTML report
+
+`--report-html` writes a standalone report of the run — interval over time with
+each file normalised by its own median, the distribution of drift across the
+cohort, measured median against declared interval, and a per-file table sorted by
+drift. ND2 and CZI are coloured apart, so one report answers whether a drift is a
+Zeiss trait or a timelapse trait.
+
+```bash
+bfs profile-timing manifest.csv --output-csv timing.csv --report-html timing.html
+bfs profile-timing timing.csv --report-html timing.html    # re-render, no re-reading
+```
+
+Passing a CSV that `--output-csv` wrote re-renders from the saved rows instead of
+profiling the files again — the profiling is a network round-trip per file, which
+over a share or S3 is the whole cost of the run. A file list and a saved rows CSV
+are told apart by their columns, never by their name.
+
+The plots are inline SVG, so the report needs neither matplotlib nor plotly and
+opens anywhere, including on an acquisition workstation.
+
+The same measurement is available in Python:
+
+```python
+from bfs2.io.timelapse_timing import profile_timing
+
+profile = profile_timing("experiment.czi", scene=0)   # .nd2 or .czi
+print(profile.drift_s_per_timepoint, profile.intervals_s)
+```
+
+**CZI caveats:**
+
+- ZEN writes the per-subblock timestamps, but `pylibczirw` (the CZI reader BFS2
+  uses elsewhere) exposes subblock *coordinates* only, so
+  `bfs2/io/czi_timing.py` walks the ZISRAW segment structure directly to reach
+  subblock metadata.
+- **The attachment is read first because reading a stamp per subblock does not
+  scale.** A 929 GB lattice time-lapse holds 398,898 of them, and reading all of
+  them had not finished a single file after 11 minutes over S3. The attachment is
+  one read, ~0.6 s at any file size; the fallback now samples the first subblock
+  of each timepoint, which brought that same file down to 7.7 s. Where a file carries both in
+  full they have been measured to agree exactly (0.0000 s maximum difference
+  across 149 and 36 intervals), and `profile.source` always names which record
+  produced the numbers.
+- The attachment carries no coordinates — just an array of seconds — so it is
+  used only when the count says unambiguously what each entry is: one stamp per
+  subblock (mapped in file order, which is acquisition order; full timing
+  including stack durations), or one stamp per timepoint in a
+  single-scene file (intervals only, durations reported as zero and the stack
+  duration line omitted). Any other count sends the file to the per-subblock
+  sampling rather than being guessed at, since a wrong mapping yields plausible
+  intervals attributed to the wrong timepoints. Only a per-subblock attachment
+  mapping carries stack durations; both per-timepoint paths report zero, so
+  check the `source` column before comparing durations across files.
+- **Sampling assumes a file stamps all of its subblocks or none**, which is what
+  the LLS7 cohort shows (4650/4650 and 7400/7400 stamped; the two largest
+  unstamped files return nothing from a random 800-subblock sample). A partially
+  stamped file would report `cannot profile` where reading every subblock would
+  have found the stamps.
 
 ---
 

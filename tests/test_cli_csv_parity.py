@@ -737,3 +737,91 @@ def test_console_train_sweep_delegates_to_base(monkeypatch):
 
     assert rc == 0
     assert captured["kwargs"]["channel"] == 2
+
+
+# Every BFS2CLI command is currently routed. Anything added here is a command
+# users cannot run, so an entry needs a reason to exist -- not just a green
+# suite.
+UNROUTED_COMMANDS: frozenset[str] = frozenset()
+
+
+@pytest.mark.unit
+def test_console_exposes_every_base_command_to_fire():
+    """Every BFS2CLI command must be defined on the console class, not just reachable.
+
+    Fire lists what `dir()` reports, so a command that BFS2Console inherits only
+    via `__getattr__` is unreachable from the command line: `bfs <command>` exits
+    with "Could not consume arg". Each such command therefore needs an explicit
+    delegating wrapper, and forgetting one ships a command that never runs --
+    tests that call BFS2CLI directly cannot catch it.
+    """
+    from bfs2.cli import BFS2CLI
+    from bfs2.cli_entry import BFS2Console
+
+    base = BFS2CLI()
+    console = BFS2Console()
+
+    base_commands = {name for name in dir(base) if not name.startswith("_") and callable(getattr(base, name, None))}
+    routed = {name for name in dir(console) if not name.startswith("_")}
+
+    missing = base_commands - routed - UNROUTED_COMMANDS
+    assert not missing, (
+        f"BFS2CLI command(s) {sorted(missing)} are not defined on BFS2Console, so Fire cannot "
+        f"route them and `bfs {sorted(missing)[0].replace('_', '-')}` fails. Add a delegating "
+        f"wrapper on CSVParityBFS2CLI alongside merge_fragments."
+    )
+
+
+@pytest.mark.unit
+def test_console_profile_timing_delegates_to_base(monkeypatch):
+    """BFS2Console.profile_timing forwards its arguments to BFS2CLI.profile_timing."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+
+    def fake_profile_timing(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+
+    monkeypatch.setattr(cli._base, "profile_timing", fake_profile_timing)
+
+    cli.profile_timing("manifest.csv", scene="all", path_column="file_path")
+
+    assert captured["args"] == ("manifest.csv",)
+    assert captured["kwargs"] == {"scene": "all", "path_column": "file_path"}
+
+
+@pytest.mark.unit
+def test_console_review_sheets_delegates_to_base(monkeypatch):
+    """BFS2Console.review_sheets forwards its arguments to BFS2CLI.review_sheets."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    captured: dict = {}
+
+    def fake_review_sheets(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = kwargs
+        return 0
+
+    monkeypatch.setattr(cli._base, "review_sheets", fake_review_sheets)
+
+    assert cli.review_sheets("index.csv", "annotations.json", reviewer="dt") == 0
+    assert captured["args"] == ("index.csv", "annotations.json")
+    assert captured["kwargs"] == {"reviewer": "dt"}
+
+
+@pytest.mark.unit
+def test_console_formats_delegates_to_base(monkeypatch):
+    """BFS2Console.formats forwards to BFS2CLI.formats."""
+    from bfs2.cli_entry import BFS2Console
+
+    cli = BFS2Console()
+    called: list[bool] = []
+
+    monkeypatch.setattr(cli._base, "formats", lambda *a, **k: called.append(True))
+
+    cli.formats()
+
+    assert called == [True]

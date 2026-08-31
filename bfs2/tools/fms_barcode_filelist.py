@@ -61,6 +61,11 @@ import pandas as pd
 # bfs2 (single source of truth) and is re-imported here so this tool and the pipeline never diverge.
 from bfs2.preprocessing.channel_alignment import CHANNEL_ROLE_SETS, classify_channel
 
+# Share-path helpers live in utils/path_utils so a caller that only needs to
+# normalize a path -- `bfs profile-timing` reading a manifest -- does not pull in
+# this module's dependencies. Imported (not redefined) so the two cannot drift.
+from bfs2.utils.path_utils import looks_like_vast_path, normalize_vast_path
+
 # ---------------------------------------------------------------------------
 # Filelist schema -- must stay in sync with
 # bfs2/io/filelist_generator.py:CSV_COLUMN_ORDER (asserted by a unit test).
@@ -134,7 +139,9 @@ class GenerationResult:
     written: dict[str, Path] = field(default_factory=dict)  # variant -> csv path
 
 
-PathStyle = str  # "unc" | "posix" | "preserve"
+# `normalize_vast_path` and `looks_like_vast_path` moved to
+# bfs2.utils.path_utils and are imported above; they are re-exported from here
+# because this module was their original home and other tools import them from it.
 
 
 # ---------------------------------------------------------------------------
@@ -186,45 +193,6 @@ def scene_sort_key(pos: PositionFile) -> tuple[int, int, str]:
     if p:
         return (1, 0, p)
     return (2, 0, "")
-
-
-def normalize_vast_path(raw: str, style: PathStyle = "unc") -> str:
-    r"""Normalize a VAST/UNC path's leading form and separators.
-
-    Handles ``\\allen`` (proper UNC), a single ``\allen`` (malformed), and
-    ``//allen`` / ``/allen`` (forward-slash mount), plus mixed separators.
-
-    ``style``:
-      * ``"unc"``     -> ``\\allen\programs\...`` (Windows share form)
-      * ``"posix"``   -> ``/allen/programs/...`` (single leading slash, matches
-        ``FMSFile.local_path``)
-      * ``"preserve"``-> keep the given separators; only repair a malformed single
-        leading backslash to a double one.
-    """
-    if raw is None:
-        raise ValueError("Cannot normalize a None path.")
-    s = raw.strip()
-    if not s:
-        raise ValueError("Cannot normalize an empty path.")
-
-    m = re.match(r"^([\\/]*)(.*)$", s)
-    assert m is not None
-    remainder = m.group(2)
-
-    if style == "preserve":
-        lead = m.group(1)
-        if lead == "\\":
-            lead = "\\\\"
-        return lead + remainder
-    if style == "posix":
-        return "/" + remainder.replace("\\", "/")
-    # unc
-    return "\\\\" + remainder.replace("/", "\\")
-
-
-def looks_like_vast_path(path: str) -> bool:
-    r"""True for an ``\\allen`` / ``\allen`` / ``//allen`` / ``/allen`` share path."""
-    return bool(re.match(r"^[\\/]{1,2}allen[\\/]", (path or "").strip(), re.IGNORECASE))
 
 
 # Section headers in the issue body. The FMS-id / VAST-path regexes are section-agnostic

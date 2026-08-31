@@ -218,3 +218,63 @@ class TestPreprocessingOrchestratorSelectedFiltering:
         )
         mask = coerce_bool_series(pd.Series(df["selected"]))
         assert df.loc[mask, "path"].tolist() == ["/a.czi", "/d.czi"]
+
+
+@pytest.mark.unit
+class TestResolvePathColumns:
+    """A file list or manifest names its input paths in one of several columns.
+
+    An FMS manifest names the same file twice -- the VAST share and an S3 URL --
+    so resolution returns an ordered preference rather than a single column, and
+    the caller falls back per row. Reading off the share is much faster, and FMS
+    leaves the local path empty for files that never materialized on /allen.
+    """
+
+    def test_local_share_column_outranks_every_remote_one(self):
+        """Test that the VAST path is preferred over the S3 URL."""
+        from bfs2.utils.scene_selection import resolve_path_columns
+
+        columns = ["file_path", "path", "File Path (Local VAST)", "cloud_path"]
+        assert resolve_path_columns(columns)[0] == "File Path (Local VAST)"
+
+    def test_returns_remote_columns_as_fallbacks_in_order(self):
+        """Test that every present candidate is offered, local first."""
+        from bfs2.utils.scene_selection import resolve_path_columns
+
+        columns = ["cloud_path", "file_path", "local_path", "barcode"]
+        assert resolve_path_columns(columns) == ["local_path", "file_path", "cloud_path"]
+
+    def test_prefers_scene_path_among_the_conventional_columns(self):
+        """Test that the batch convention still decides between the four classic names."""
+        from bfs2.utils.scene_selection import resolve_path_columns
+
+        columns = ["input_path", "file_path", "path", "scene_path"]
+        assert resolve_path_columns(columns) == ["scene_path", "path", "file_path", "input_path"]
+
+    @pytest.mark.parametrize("column", ["scene_path", "path", "file_path", "input_path"])
+    def test_accepts_each_conventional_column(self, column: str):
+        """Test that every documented column name is recognized."""
+        from bfs2.utils.scene_selection import resolve_path_columns
+
+        assert resolve_path_columns(["barcode", column]) == [column]
+
+    def test_override_pins_the_run_to_one_column(self):
+        """Test that an explicit column bypasses the preference order entirely."""
+        from bfs2.utils.scene_selection import resolve_path_columns
+
+        columns = ["File Path (Local VAST)", "file_path"]
+        assert resolve_path_columns(columns, "file_path") == ["file_path"]
+
+    def test_missing_override_column_raises_naming_what_is_available(self):
+        """Test that a misspelled override is refused rather than falling back."""
+        from bfs2.utils.scene_selection import resolve_path_columns
+
+        with pytest.raises(ValueError, match="'Local Path' not in the CSV"):
+            resolve_path_columns(["file_path"], "Local Path")
+
+    def test_no_path_column_raises_listing_the_candidates(self):
+        """Test that the error names the columns a caller could add."""
+        from bfs2.utils.scene_selection import resolve_path_columns
+
+        with pytest.raises(ValueError, match="scene_path, path, file_path, input_path"):
+            resolve_path_columns(["barcode", "notes"])

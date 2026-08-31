@@ -132,3 +132,60 @@ def persist_selection_to_csv(dataset_df: pd.DataFrame | None, csv_path: str | Pa
         return True
     except OSError:
         return False
+
+
+# Path column names a BFS file list or an FMS manifest may use, in the order
+# `bfs batch` and the pipeline page resolve them (both carry their own inline
+# copy of this order; this is the shared one for new callers).
+PATH_COLUMN_CANDIDATES = ("scene_path", "path", "file_path", "input_path")
+
+
+# Columns holding the VAST mount path (``/allen/...``). Preferred over any
+# remote column: reading off the share beats streaming the same file from S3.
+# ``File Path (Local VAST)`` is the FMS manifest's spelling of it, ``local_path``
+# the one ``bfs2.tools.fms_barcode_filelist.PositionFile`` uses.
+LOCAL_PATH_COLUMN_CANDIDATES = ("File Path (Local VAST)", "local_path")
+
+# Remote-only column names, tried after the conventional ones. ``cloud_path`` is
+# ``PositionFile``'s https:// URL.
+REMOTE_PATH_COLUMN_CANDIDATES = ("cloud_path",)
+
+
+def resolve_path_columns(columns: Any, override: str = "") -> list[str]:
+    """Columns to read a row's input path from, fastest source first.
+
+    An FMS manifest carries the same file twice: the VAST mount path and an S3
+    URL. The share is far faster to read, but FMS leaves the local path empty for
+    files whose content-store leaf never materialized on ``/allen``, so the
+    choice belongs to the row, not the file -- the caller walks this list and
+    takes the first value that row actually has. This mirrors
+    ``fms_barcode_filelist``, which reads ``(local_path, cloud_path)`` in that
+    same order.
+
+    Args:
+        columns: The frame's column names.
+        override: A single column to use, bypassing the preference order, for
+            pinning a run to one source regardless of what else is present.
+
+    Returns:
+        Every candidate column present, local ones first.
+
+    Raises:
+        ValueError: If ``override`` is absent, or no candidate column is.
+    """
+    available = list(columns)
+    if override:
+        if override not in available:
+            raise ValueError(f"Column {override!r} not in the CSV. Found: {available}")
+        return [override]
+
+    ordered = [
+        candidate
+        for group in (LOCAL_PATH_COLUMN_CANDIDATES, PATH_COLUMN_CANDIDATES, REMOTE_PATH_COLUMN_CANDIDATES)
+        for candidate in group
+        if candidate in available
+    ]
+    if not ordered:
+        every = (*LOCAL_PATH_COLUMN_CANDIDATES, *PATH_COLUMN_CANDIDATES, *REMOTE_PATH_COLUMN_CANDIDATES)
+        raise ValueError(f"No path column found. Expected one of: {', '.join(every)}. Found: {available}")
+    return ordered

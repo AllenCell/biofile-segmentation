@@ -1131,6 +1131,11 @@ class RemoteND2Reader:
 
         # Time info
         self.time_interval_ms: float | None = None  # Interval between timepoints in ms
+        # Where time_interval_ms came from: "dPeriod" is the interval the
+        # acquisition was *configured* with, "AcqTimesCache" is the first
+        # interval it actually achieved. Callers that contrast configured
+        # against measured timing must not mistake the second for the first.
+        self.time_interval_source: str | None = None
 
         # Physical voxel sizes in micrometers (parsed during init, None if absent).
         # Parsed here so callers don't reopen the file via get_nd2_metadata_remote().
@@ -1181,6 +1186,7 @@ class RemoteND2Reader:
             self.scene_positions = cached["scene_positions"]
             self.estimated_well_ids = cached["estimated_well_ids"]
             self.time_interval_ms = cached["time_interval_ms"]
+            self.time_interval_source = cached.get("time_interval_source")
             self.voxel_size_x_um = cached.get("voxel_size_x_um")
             self.voxel_size_y_um = cached.get("voxel_size_y_um")
             self.voxel_size_z_um = cached.get("voxel_size_z_um")
@@ -1258,6 +1264,7 @@ class RemoteND2Reader:
             "scene_positions": self.scene_positions,
             "estimated_well_ids": self.estimated_well_ids,
             "time_interval_ms": self.time_interval_ms,
+            "time_interval_source": self.time_interval_source,
             "voxel_size_x_um": self.voxel_size_x_um,
             "voxel_size_y_um": self.voxel_size_y_um,
             "voxel_size_z_um": self.voxel_size_z_um,
@@ -1762,6 +1769,7 @@ class RemoteND2Reader:
                         period = loops.get("dPeriod")
                         if period is not None and period > 0:
                             self.time_interval_ms = float(period)
+                            self.time_interval_source = "dPeriod"
                             logger.debug(f"Time interval from ImageMetadataLV! dPeriod: {self.time_interval_ms} ms")
                             return
 
@@ -1776,13 +1784,21 @@ class RemoteND2Reader:
                                     period = loop_pars.get("dPeriod")
                                     if period is not None and period > 0:
                                         self.time_interval_ms = float(period)
+                                        self.time_interval_source = "dPeriod"
                                         logger.debug(f"Time interval from nested loop: {self.time_interval_ms} ms")
                                         return
 
             except Exception as e:
                 logger.debug(f"Failed to parse time interval from ImageMetadataLV!: {e}")
 
-        # Method 2: Try AcqTimesCache for actual acquisition times
+        # Method 2: Try AcqTimesCache for actual acquisition times.
+        #
+        # Reads the chunk directly rather than through frame_times_ms(): this
+        # runs during _initialize, where the file handle is already open and the
+        # reader is only half-built, while frame_times_ms() is a public accessor
+        # that opens the file itself and trims to sequence_count. Only the first
+        # two timepoints are needed here, so the trim buys nothing and the extra
+        # state it depends on would couple init to it for no gain.
         if b"CustomData|AcqTimesCache!" in self._chunkmap and self.num_timepoints > 1:
             try:
                 offset, _ = self._chunkmap[b"CustomData|AcqTimesCache!"]
@@ -1801,11 +1817,64 @@ class RemoteND2Reader:
                         interval = times[frames_per_t] - times[0]
                         if interval > 0:
                             self.time_interval_ms = float(interval)
+                            self.time_interval_source = "AcqTimesCache"
                             logger.debug(f"Time interval from AcqTimesCache: {self.time_interval_ms} ms")
                             return
 
             except Exception as e:
                 logger.debug(f"Failed to parse time interval from AcqTimesCache: {e}")
+
+    def frame_times_ms(self) -> np.ndarray | None:
+        """Per-frame acquisition times in ms, elapsed from the start of the experiment.
+
+        Read from ``CustomData|AcqTimesCache!``, the array NIS-Elements appends to
+        as each frame lands -- what the acquisition *actually did*, as opposed to
+        :attr:`time_interval_ms`, which is the interval it was *configured* with
+        (``TimeLoop.dPeriod``). The two diverge whenever the microscope cannot keep
+        up with the requested period.
+
+        Indices are linear frame indices, the same ones :meth:`_get_frame_index`
+        returns, so a timepoint's frames are looked up exactly as its pixels are.
+
+        Returns:
+            Float64 array of length ``sequence_count``, or ``None`` when the file
+            carries no acquisition-time cache (some JOBS-generated ND2s).
+        """
+        from nd2._parse._chunk_decode import read_nd2_chunk
+
+        key = b"CustomData|AcqTimesCache!"
+        if key not in self._chunkmap:
+            logger.debug(f"No {key.decode()} chunk in {self.url}; per-frame times unavailable")
+            return None
+
+        try:
+            self._ensure_file_open()
+            offset, _ = self._chunkmap[key]
+            data = read_nd2_chunk(self._file, offset)
+        except Exception as e:
+            logger.warning(f"Failed to read acquisition times from {self.url}: {e}")
+            return None
+
+        # Trailing bytes past the last whole double are padding, and the cache is
+        # allocated for the *planned* frame count -- a run stopped early leaves the
+        # tail zeroed, so trim to the frames the file actually holds (matches
+        # nd2's own `_cached_frame_times`).
+        usable = (len(data) // 8) * 8
+        times = np.frombuffer(data[:usable], dtype=np.float64)
+        if self.sequence_count > 0:
+            times = times[: self.sequence_count]
+        return np.array(times, dtype=np.float64)
+
+    def stack_frame_indices(self, t: int, s: int = 0) -> list[int]:
+        """Linear frame indices making up one Z-stack: every channel and Z at ``(t, s)``.
+
+        Deduplicated and sorted, so interleaved files (where all channels share a
+        frame) return one index per Z rather than one per channel per Z.
+        """
+        num_z = self.num_z if self.num_z > 0 else 1
+        num_c = self.num_channels if self.num_channels > 0 else 1
+        indices = {self._get_frame_index(t, c, z, s) for c in range(num_c) for z in range(num_z)}
+        return sorted(indices)
 
     def _verify_channel_mapping(self) -> None:
         """Verify and correct channel-to-component mapping for HTTP byte-range reads.
