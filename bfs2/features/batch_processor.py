@@ -2240,6 +2240,43 @@ def _parse_mem_budget_gb(params: dict | None) -> float | None:
     return candidate if math.isfinite(candidate) and candidate > 0 else None
 
 
+def _read_scene_csvs(scene_csvs: list[tuple[int, Path]]) -> list[pd.DataFrame]:
+    """Read every per-scene feature CSV, refusing to return a partial set.
+
+    Each entry was appended immediately after its CSV was written, so a path that is
+    missing or unreadable here means that scene's features are GONE. Both cases used to
+    be swallowed -- a missing file silently, an unreadable one with a ``[warn]`` -- and
+    the caller then logged ``Combined N scene(s)`` for whatever survived and exited 0.
+    One observed run combined 13 of 25 scenes and reported success (#654).
+
+    Raises ``RuntimeError`` naming the lost scenes rather than shipping a partial table.
+    """
+    dfs: list[pd.DataFrame] = []
+    missing: list[str] = []
+    unreadable: list[str] = []
+    for _, csv_path in scene_csvs:
+        if not safe_path_exists(csv_path):
+            missing.append(str(csv_path))
+            continue
+        try:
+            dfs.append(pd.read_csv(win_safe_path(csv_path)))
+        except Exception as exc:
+            unreadable.append(f"{csv_path}: {type(exc).__name__}: {exc}")
+    if missing or unreadable:
+        lost = len(missing) + len(unreadable)
+        detail = "\n  ".join([f"missing: {m}" for m in missing[:10]] + [f"unreadable: {u}" for u in unreadable[:10]])
+        more = "" if lost <= 20 else f"\n  ... and {lost - 20} more"
+        raise RuntimeError(
+            f"Feature combination would drop {lost} of {len(scene_csvs)} scene(s), keeping only "
+            f"{len(dfs)}. Per-scene CSVs are written immediately before being recorded, so a "
+            f"missing or unreadable one means those features were lost -- writing the combined "
+            f"table anyway would silently ship a partial result.\n  {detail}{more}\n"
+            f"Check the log above for the failing scene(s), free disk space, then re-run "
+            f"feature extraction for this project."
+        )
+    return dfs
+
+
 def run_feature_extraction_pipeline(
     masks_dir: Path,
     raw_dir: Path,
@@ -2419,6 +2456,7 @@ def run_feature_extraction_pipeline(
                 granularity_spectrum_length=params.get("cp_granularity_spectrum_length", 16),
                 sizeshape_advanced=bool(shape_advanced) or is_enabled(params.get("cp_sizeshape_advanced", True)),
                 sizeshape_new_features=is_enabled(params.get("cp_sizeshape_new_features", True)),
+                sizeshape_moments=is_enabled(params.get("cp_enable_sizeshape_moments", False)),
                 zernike_degree=params.get("cp_zernike_degree", 9),
                 zernike_3d_mode=params.get("cp_zernike_3d_mode", "projections"),
                 radial_scaled=is_enabled(params.get("cp_radial_scaled", True)),
@@ -2798,11 +2836,18 @@ def run_feature_extraction_pipeline(
 
     # --- Assemble per-scene CSVs from flat results ---
     scene_csvs: list[tuple[int, Path]] = []
+    scenes_without_primary: list[str] = []
     for scene_idx, (scene, _smd, _srd) in enumerate(scene_info):
         # Primary compartment
         primary_label = compartments[0]["label"]
         primary_dfs = gpu_results.get((scene_idx, primary_label), [])
         if not primary_dfs:
+            # No rows for the primary compartment. That is legitimate for a scene with
+            # no objects, and also what a FAILED GPU task looks like -- gpu_results
+            # carries no failure marker, so the two are indistinguishable here. The
+            # scene never reaches scene_csvs, so _read_scene_csvs cannot see it either;
+            # surface it by name rather than let it vanish silently.
+            scenes_without_primary.append(str(scene))
             continue
         scene_df = pd.concat(primary_dfs, ignore_index=True)
 
@@ -3132,16 +3177,19 @@ def run_feature_extraction_pipeline(
             sys.stderr.write(f"[error] CP measurement section failed: {_cp_err}\n")
             sys.stderr.write("[warn] Proceeding with GPU-only features (no CP columns)\n")
 
+    if scenes_without_primary:
+        sys.stderr.write(
+            f"[warn] {len(scenes_without_primary)} of {len(scene_info)} scene(s) produced no "
+            f"'{compartments[0]['label']}' rows and are absent from the combined table. This is "
+            f"expected only if those scenes truly contain no objects; a failed GPU task looks "
+            f"identical here. Scenes: {', '.join(scenes_without_primary[:10])}"
+            f"{' ...' if len(scenes_without_primary) > 10 else ''}\n"
+        )
+
     # --- Concatenate per-scene CSVs into final output ---
     scene_csvs.sort(key=lambda x: x[0])
     if scene_csvs:
-        _dfs = []
-        for _, _csv_path in scene_csvs:
-            if safe_path_exists(_csv_path):
-                try:
-                    _dfs.append(pd.read_csv(win_safe_path(_csv_path)))
-                except Exception as _e:
-                    sys.stderr.write(f"[warn] Failed to read scene CSV {_csv_path}: {_e}\n")
+        _dfs = _read_scene_csvs(scene_csvs)
         if _dfs:
             _final_df = pd.concat(_dfs, ignore_index=True)
             # Skip-if-exists removed the already-measured (scene, timepoint) pairs

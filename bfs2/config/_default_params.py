@@ -2282,6 +2282,12 @@ DEFAULT_PARAMS = [
         "Description": "CP: Include features not in CellProfiler 4",
     },
     {
+        "Parameter": "cp_enable_sizeshape_moments",
+        "Value": "False",
+        "Stage": "features",
+        "Description": "CP: Emit 3D moment/inertia features (matches CPU schema; ~3x sizeshape cost)",
+    },
+    {
         "Parameter": "cp_coloc_threshold",
         "Value": "15",
         "Stage": "features",

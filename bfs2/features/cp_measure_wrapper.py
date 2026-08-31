@@ -581,6 +581,9 @@ class CPMeasureConfig:
     # Size/shape parameters
     sizeshape_advanced: bool = True
     sizeshape_new_features: bool = True
+    # Emit the 192 moment/inertia features the CPU path always returns, so a GPU
+    # run and a CPU fallback produce the SAME columns (#654).
+    sizeshape_moments: bool = False
 
     # Physical calibration (for 3D surface area)
     spacing: tuple[float, float, float] | None = None
@@ -698,6 +701,7 @@ class CPMeasureConfig:
             "coloc_threshold": self.coloc_threshold,
             "sizeshape_advanced": self.sizeshape_advanced,
             "sizeshape_new_features": self.sizeshape_new_features,
+            "sizeshape_moments": self.sizeshape_moments,
             "use_gpu": self.use_gpu,
             "timing_logs": self.timing_logs,
         }
@@ -779,6 +783,7 @@ class CPMeasureConfig:
             coloc_threshold=int(get_param_func(params, "cp_coloc_threshold", 15)),
             sizeshape_advanced=str(get_param_func(params, "cp_sizeshape_advanced", "True")) == "True",
             sizeshape_new_features=str(get_param_func(params, "cp_sizeshape_new_features", "True")) == "True",
+            sizeshape_moments=str(get_param_func(params, "cp_enable_sizeshape_moments", "False")) == "True",
             spacing=(
                 float(get_param_func(params, "voxel_z_um", None) or 0),
                 float(get_param_func(params, "voxel_xy_um", None) or 0),
@@ -1236,6 +1241,10 @@ def run_cp_measurements(
                     sizeshape_kwargs["timing_label"] = timing_context
                 if "timing_logs" in sig.parameters:
                     sizeshape_kwargs["timing_logs"] = timing_enabled
+                # Only the GPU implementation takes this; cp_measure's CPU function
+                # always returns the moment features and would reject the kwarg.
+                if "include_moments" in sig.parameters:
+                    sizeshape_kwargs["include_moments"] = config.sizeshape_moments
             except (TypeError, ValueError):
                 pass
 
