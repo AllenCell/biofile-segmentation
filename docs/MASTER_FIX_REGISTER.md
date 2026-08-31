@@ -69,6 +69,83 @@ arithmetic, not measurement.
 
 ---
 
+## 2a. GPU verification status (2026-08-07)
+
+Run with `scripts/gpu_ab_verify.py`; full method and caveats in
+`docs/GPU_VERIFICATION_RUNBOOK_2026-08.md`. Each item ran both variants in separate
+subprocesses with `bfs2` resolved from its own worktree (asserted, not assumed), with all
+worktrees confirmed in-sync with their pushed branches.
+
+Fourteen probes, all reporting PASS. **A PASS is not one kind of evidence.** `VERIFIED-GPU`
+below means numbers were compared and behaved as the fix requires. `BEHAVIOUR-ONLY` means the
+probe established that a code path now raises — which is *not* a correctness verdict and is
+not sufficient to call the underlying measurement fixed.
+
+| Item(s) | PR | Probe | Verdict | Evidence |
+|---|---|---|---|---|
+| N32 | #619 | `n32_detect_gpus` | **VERIFIED-GPU** | main `"CUDA Device 0"` / 0 bytes → branch real name / 51.3 GB |
+| C23 | #612 | `c23_manders`, `c23_rwc`, `c23_costes` | **VERIFIED-GPU** | 140 objects, `max\|delta\| = 0` on all three |
+| N03, N04 | #619 | `n0304_neighbor_labels` | **VERIFIED-GPU** | 47 labels, identical set |
+| N09 | #619 | `n09_track_stats` | **VERIFIED-GPU** | 219 tracks x 6 fields = 1314 values, identical |
+| N10 | #619 | `n10_hungarian` | **VERIFIED-GPU** | real data: 61236 cost values + 243+243 matched ids, identical |
+| N15 | #606 | `n15_zarr_zero_chunks` | **VERIFIED-GPU** | real data: main published a zero-filled timepoint and reported `success=1 failed=0`; branch refuses (`success=0 failed=1`) |
+| N16 | #606 | `n16_thin_z_pyramid` | **VERIFIED-GPU** | real data (derived): main returns Z=0 (sum 0); branch returns Z=1 (sum 89511) |
+| N17, N19 | #606 | `n1719_io_counts`, `n19_mask_prescan_io` | **VERIFIED-GPU** | real data, **counted not timed**: 16 → 8 reads, 109.1 → 54.5 MB |
+| N07 | #619 | `n07_radial_zernikes` | **BEHAVIOUR-ONLY — measure DISABLED** | main returns wrong numbers; branch raises `NotImplementedError`. The 3D Zernikes are not computed at all; the wrapper logs "skipped" at INFO and the columns are absent. **Not accepted as a correctness fix** — needs product sign-off on losing the measurement |
+| N08 | #619 | `n08_radial_distribution` | **BEHAVIOUR-ONLY — measure DISABLED** | 3D refused on **both** sides; only the message improved (cryptic `IndexError` → legible `NotImplementedError`). No measurement gained. **Not a correctness fix** |
+| N01 | #619 | `n01_norm3d` | **BEHAVIOUR-ONLY** | main silently accepts; branch raises on the contradictory 4D case. The guard is unreachable unless `percentile_values` is supplied |
+
+**N07/N08 follow-up:** a real 3D implementation is attempted separately on
+`fix/radial-3d-measures` (lane 13, **not started**). It may return *not feasible* —
+`cp_measure` has no 3D definition for either measure, so there is no reference to validate a
+3D result against. Until that lane lands, treat 3D radial distribution and 3D radial Zernikes
+as **unavailable**, and do not count N07/N08 toward #619's correctness gate.
+
+**Not verified — do not read absence as evidence:** M01/M02 (#609 — run the phase-3 tests on
+a GPU box), `z_attenuation` (#608 — needs a >10 GB volume, though see the runbook: the actual
+`strict=True` change is a list-length invariant testable with small files). An earlier
+revision of this section also listed N10, N15, N16, N17 and N19 here; they were subsequently
+covered on real data and are in the table above.
+
+### UI verification (`/verify-app`, 2026-08-07, real data)
+
+Both apps started clean against `F:\Test_AdversarialVerify_GPU` — no exceptions, 678/679
+parameters hydrated, GPU detected.
+
+| Item | PR | Status | Evidence |
+|---|---|---|---|
+| N23 scene discovery | #610 | **VERIFIED-APP** | "No TIF image directories found" cleared; Image/Mask Source selectors populated from the real nested layout |
+| N22 projection params | #610 | **VERIFIED-APP** | same input exported twice: `mean` → float64, mean=21.48, max=97.4; `max` → uint16, mean=62.48, max=408 |
+| N21 export success | #610 | **VERIFIED-APP** | reported success *and* the file was on disk |
+| N26 fake TIFF metadata | #620 | **VERIFIED** | `main` returns hardcoded `(101, 1400, 1640)` uint16 for an unreadable file; #620 raises `OSError` |
+| N25 lazy-stack shapes | #620 | **INCONCLUSIVE** | every mask in the dataset shares a shape, so the differing-shape path never executed — not a pass |
+| N24 contact-sheet memory | #620 | **NOT VERIFIED** | behind a napari launch |
+| N27 overlay alignment | #620 | **NOT VERIFIED** | behind a napari launch |
+
+**#620's napari surface remains unverified.** napari 0.7.0 imports and `DISPLAY` is available
+(WSLg), but a native Qt window cannot be driven through the browser tools. It needs a human
+at the keyboard, and it is where N24 and N27 actually live.
+
+Two new defects fell out of this run: **M07** (Format selector ignored) and **M08** (float64
+projections). A third apparent finding — an absolute Export Directory being concatenated onto
+the project root — was **operator error, not a defect**: the field is pre-seeded with
+`default=str(project_root / "visualizations")` and the new value was typed without clearing it,
+so it appended. Recorded here because a plausible-looking bug report that turns out to be a
+mis-typed field is exactly the kind of thing that wastes a later reader's afternoon.
+
+### Performance regressions are NOT verifiable on this machine
+
+A null A/A run — `main` against **itself** — produced a median ratio of 1.041x with a range
+of **0.974 to 3.309x** and **224% round-to-round spread**, while the contention canary read
+clean at 0.4%. The machine reports `main` as up to 3.3x faster than `main`.
+
+**Nothing below roughly a 2x effect is measurable here.** Every performance figure attached
+to C23, N04, N09, N10, N17 and N19 in this register is therefore **unproven** — those items
+are confirmed not to change results and are not confirmed to have made anything faster.
+Establishing that needs a machine with exclusive GPU access.
+
+---
+
 ## 3. Conflict matrix — files owned by more than one item
 
 These force serialization; items sharing a row are always in the same lane.
@@ -106,7 +183,7 @@ Ordered by severity. `Verify`: `CI` provable in CI · `GPU` needs a local GPU ru
 | 04 | `fix/segmentation-steps-api` | segmentation | C15, N02 | High | CI |
 | 05 | `fix/cli-exit-codes` | cli | N29 | High | CI |
 | 06 | `fix/classifier-train-api` | api | C13 | High | CI |
-| 07 | `fix/perf-object-scans` | features | C23 | High | **CONFIRMED (re-scoped)** | `bfs2/features/cp_measure_gpu/measurecolocalization.py:159` | Per-object `mask == id` full-volume scans. **The previously cited site is DEAD CODE** — see the lane-07 note below | Vectorise the *live* sites in `measurecolocalization.py` (3 fns, 4 callers each). |
+| 07 | `fix/perf-object-scans` | features | C23 | High | GPU |
 | 08 | `fix/cross-cutting-c18` | chore | C18 | High | CI |
 | 09 | `fix/visualize-export` | ui | N20, N21, N22, N23 | Medium | APP |
 | 10 | `fix/sql-injection-guard` | api | C3, C4 | Critical | CI |
@@ -140,6 +217,11 @@ Ordered by severity. `Verify`: `CI` provable in CI · `GPU` needs a local GPU ru
 | 38 | `fix/cache-key-hashes` | ui | C10 | Low | APP |
 | 39 | `fix/unused-noqa` | chore | C32 | Low | CI |
 | 40 | `fix/glcm-chunk-arrays` | features | M01, M02 | Low | GPU |
+
+> **Lane 07 (C23) — re-scoped.** **CONFIRMED (re-scoped)** `bfs2/features/cp_measure_gpu/measurecolocalization.py:159` Per-object `mask == id` full-volume scans. **The previously cited site is DEAD CODE** — see the lane-07 note below Vectorise the *live* sites in `measurecolocalization.py` (3 fns, 4 callers each).
+
+> **C8 — decision, not a lane.** **DECISION 2026-08-07** `.github/workflows/` **SHA pinning was tried on #617 and reverted.** CodeRabbit flagged it from repo *Learnings*: this repo uses tag-based action refs consistently and Dependabot bumps them weekly, so SHA-pinning one workflow leaves `docker.yml` on a different policy from every sibling (`actions/checkout@v7` etc.) and splits action maintenance. The register recommended SHA pinning without knowing that convention had already been settled. **What actually shipped:** the real defect C8 named — the MUTABLE BRANCH ref `jlumbroso/free-disk-space@main` — is now `@v1.3.1`, and the four SHA pins are back to `@v4`/`@v6`/`@v7`. The `test_third_party_actions_in_docker_workflow_are_sha_pinned` gate was deleted (it encoded the rejected policy as a permanent CI check); the mutable-branch guard stays, with its remedy text corrected to name a version tag. Adopting SHA pinning would need one repo-wide change including Dependabot config — not a per-PR decision.
+
 
 ### Lane 02 is PARTIAL
 
@@ -330,8 +412,8 @@ shared workflow file, merge them into one lane.
 
 | ID | Sev | Evidence | Location | Defect | Fix direction |
 |---|---|---|---|---|---|
-| N07 | Medium | **CONFIRMED** | `bfs2/features/cp_measure_gpu/measureobjectintensitydistribution.py:302` | `get_radial_zernikes_gpu` reads Z and Y as the y/x axes on 3D masks — silently wrong Zernike values | Branch on `ndim`: use `coords[-2]`/`coords[-1]`, or raise `NotImplementedError` for 3D. |
-| N08 | Low | **CONFIRMED** | `bfs2/features/cp_measure_gpu/measureobjectintensitydistribution.py:157` | `get_radial_distribution_gpu` builds a 2-axis mgrid and always raises on 3D; swallowed to a warning | Add a 3D path or raise `NotImplementedError` so the wrapper reports "unsupported", not "failed". |
+| N07 | Medium | **CONFIRMED** | `bfs2/features/cp_measure_gpu/measureobjectintensitydistribution.py:302` | `get_radial_zernikes_gpu` reads Z and Y as the y/x axes on 3D masks — silently wrong Zernike values | Branch on `ndim`: use `coords[-2]`/`coords[-1]`, or raise `NotImplementedError` for 3D. **Implemented: the refusal** (`cp_measure` has no 3D Zernike definition). **The 3D measure is DISABLED, not fixed** — `_require_2d` raises, the wrapper catches `NotImplementedError` and logs "skipped (unsupported input)" at INFO, and a 3D run finishes successfully with the radial-Zernike columns absent. **Not a correctness fix; needs product acceptance of the capability loss.** Probe evidence is `branch-refuses` behaviour only — see §2a. Real 3D implementation attempted separately on `fix/radial-3d-measures` (this lane); **not started**, and may return *not feasible* (no 3D reference exists in `cp_measure` to match against). |
+| N08 | Low | **CONFIRMED** | `bfs2/features/cp_measure_gpu/measureobjectintensitydistribution.py:157` | `get_radial_distribution_gpu` builds a 2-axis mgrid and always raises on 3D; swallowed to a warning | Add a 3D path or raise `NotImplementedError` so the wrapper reports "unsupported", not "failed". **Implemented: the refusal** — a cryptic `IndexError` became a legible `NotImplementedError`, logged INFO "skipped" instead of WARNING "failed". **3D radial distribution remains DISABLED**; it never worked, and no measurement was gained. **Not a correctness fix.** Same follow-up and same *not feasible* risk as N07. |
 
 ### Lane 14 — `fix/remote-channel-mapping`
 
@@ -376,7 +458,7 @@ shared workflow file, merge them into one lane.
 
 | ID | Sev | Evidence | Location | Defect | Fix direction |
 |---|---|---|---|---|---|
-| N01 | Medium | **CONFIRMED** | `bfs2/segmentation/percentile_stretch.py:338` | `norm3D` (`seg_flow_norm3d`/`seg_stitch_norm3d`) silently ignored on every production segmentation preprocess | Honour `norm3D=False` in the `percentile_values is not None` branch (per-Z stretch), or reject the combination instead of dropping it. **Fix direction corrected — see §3a.** |
+| N01 | Medium | **CONFIRMED** | `bfs2/segmentation/percentile_stretch.py:338` | `norm3D` (`seg_flow_norm3d`/`seg_stitch_norm3d`) silently ignored on every production segmentation preprocess | Honour `norm3D=False` in the `percentile_values is not None` branch (per-Z stretch), or reject the combination instead of dropping it. **Fix direction corrected — see §3a.** **Implemented: the rejection.** Probing established there was nothing to honour on 3D: cellpose 4.2.1.1 `normalize_img` treats a 3D array as YXC and normalizes it as one block regardless of `norm3D`. The guard covers the contradictory case only (4D + `norm3D=False` + `percentile_values`) and is **unreachable unless `percentile_values` is supplied**. **VERIFIED-GPU 2026-08-07** (`n01_norm3d`). |
 
 > ⚠️ **N01** — Descoped: NOT a per-Z stretch — the probe showed cellpose 4.2.1.1 behaves differently. Reject the combination or re-derive the fix.
 
@@ -440,7 +522,7 @@ shared workflow file, merge them into one lane.
 
 | ID | Sev | Evidence | Location | Defect | Fix direction |
 |---|---|---|---|---|---|
-| C8 | Medium | not probed | `.github/workflows/docker.yml:44` | CI: one mutable action ref (`@main`) plus ~10 tag-pinned third-party actions | Pin third-party actions to a commit SHA, starting with `jlumbroso/free-disk-space@main`. |
+| C8 | Medium | not probed | `.github/workflows/docker.yml:44` | CI: one mutable action ref (`@main`) plus ~10 tag-pinned third-party actions | ~~Pin third-party actions to a commit SHA~~ **— REJECTED, see below.** Original wording: pin to a commit SHA, starting with `jlumbroso/free-disk-space@main`. |
 
 ### Lane 24 — `fix/ci-dependency-scanning`
 
@@ -588,7 +670,7 @@ shared workflow file, merge them into one lane.
 
 | ID | Sev | Evidence | Location | Defect | Fix direction |
 |---|---|---|---|---|---|
-| N32 | Low | **CONFIRMED** | `bfs2/utils/gpu_scheduler.py:133` | `detect_gpus()` torch fallback reads a nonexistent `total_mem`, so every GPU reports "CUDA Device N" / 0 bytes | `total_memory`; split the two calls so one failure does not discard the other's result. |
+| N32 | Low | **CONFIRMED** | `bfs2/utils/gpu_scheduler.py:133` | `detect_gpus()` torch fallback reads a nonexistent `total_mem`, so every GPU reports "CUDA Device N" / 0 bytes | `total_memory`. **VERIFIED-GPU 2026-08-07** (`n32_detect_gpus`): main returned `"CUDA Device 0"` / **0 bytes**, branch returns the real device name and **51.3 GB**; split the two calls so one failure does not discard the other's result. |
 
 ### Lane 38 — `fix/cache-key-hashes`
 
@@ -621,6 +703,14 @@ shared workflow file, merge them into one lane.
 | ID | Sev | Evidence | Location | Defect | Fix direction |
 |---|---|---|---|---|---|
 | M01 | Low | **CONFIRMED (re-classified)** | `tests/test_features/test_features_oom_phase3.py:126` | **Test bug, not a production bug.** The fake-CuPy shim patches `module.cp` but not `to_gpu` (imported from `.backend`), so on a box with real CuPy a device array meets the NumPy shim | Redirect `to_gpu` in `_install_fake_cp`. Production chunking verified working on a real GPU. |
+| M07 | Medium | **FIXED (#610)** | `bfs2/ui/streamlit_app/pages/visualize.py:2836,2957` | **The Export "Format" selector is ignored — it sets only the file extension.** Line 2836 builds the name as `f"{export_name}.{export_format.lower()}"`, but every writer is `tifffile.imwrite`. Selecting **PNG** produces a file named `.png` that `file(1)` identifies as `TIFF image data`; `imageio.imread` refuses it outright. Observed on real data during `/verify-app` of #610. Pre-existing — `main` has the same four `tifffile.imwrite` calls — but #610 rewrote `export_max_projection`, so the hunk is in its diff. | **Fixed in #610.** Narrower than first filed: the feature-heatmap, montage and timepoint-series exporters *already* branch on `output_file.suffix`; only `export_max_projection` -- the function #610 rewrote -- wrote unconditionally. `_write_projection_image` now matches that existing pattern, min-max scales floats to uint16 for PNG/JPEG (TIFF keeps exact values), and raises a specific `ValueError` for SVG/PDF instead of emitting a TIFF under those extensions. Four tests; the PNG magic-number assertion is discriminating (the old `tifffile` path writes `II*\x00`). |
+| M08 | Low | **FIXED (#610) — original premise WRONG** | `bfs2/ui/streamlit_app/pages/visualize.py:2955` | **`mean`/`std`/`sum` projections are written as 64-bit.** `max` is cast back to the source dtype; the others are left promoted. A direct consequence of #610 honouring `proj_type` (N22), since `main` only ever produced uint16 max projections. | **The filed rationale ("many viewers cannot open float64") was WRONG and is retracted.** Re-tested: with a correct `.tif` extension, both `imageio` and OpenCV read float64 TIFFs fine. The unreadable file observed during `/verify-app` was TIFF bytes under a `.png` extension — that is **M07**, not this. What survives is only a size/convention point: 64-bit doubles the file with no precision to gain from a uint16 source. **Fixed in #610** by narrowing to the 32-bit type of the same kind, guarded so a value that would not fit is left alone rather than silently wrapping. Note `sum` over an unsigned source promotes to **uint64**, not float64 — a float64-only narrowing missed it entirely, caught by parametrising the test over mean/std/sum. |
+| M09 | Medium | **CONFIRMED (CodeRabbit CLI + GitHub, #610)** | `bfs2/ui/streamlit_app/pages/visualize.py:2937` | **The visualization export path passes untyped `params: dict` instead of the typed Request/Result contracts required by CLAUDE.md.** `run_export` dispatches to six exporters — `export_max_projection`, `export_zstack_movie`, `export_track_overlay`, `export_feature_heatmap`, `export_montage`, `export_timepoint_series` — all sharing the same untyped signature, and `bfs2/types/` has no export request type. Raised independently by the local CLI and the GitHub bot on #610. | Add the export Request (and Result) dataclasses to `bfs2/types/`, convert all six exporters and their call sites, update the UI and tests. **Deliberately NOT done in #610**: that PR is a bug-fix branch already carrying seven commits, and converting the whole export path would need its own review cycle — folding it in guarantees #610 does not merge. Own PR, `refactor(ui): typed contracts for the export path`. |
+| M10 | High | **CONFIRMED (measured on GPU, #619 agent)** | `bfs2/features/cp_measure_gpu/measureobjectintensitydistribution.py` (`get_radial_zernikes_gpu`) | **The GPU radial Zernikes do not reproduce the cp_measure/centrosome reference numerically.** Found while attempting a CodeRabbit-requested assertion on #619 that the GPU values match the CPU reference: the agent measured on real hardware first and the assertion could not pass, because the values genuinely diverge (not a tolerance issue). The finding was therefore dismissed on #619 as un-implementable *as specified*, and the underlying divergence filed here. Note this is the **2D** path — the separate 3D case is N07, where the branch now refuses rather than returning wrong numbers. | Reproduce the divergence against cp_measure on a small known input, decide whether the GPU implementation or the reference is wrong, then either correct the GPU maths or document the deviation and stop advertising parity. **Owner: #612** (`fix/perf-object-scans`) owns `cp_measure_gpu/`; #619 correctly did not touch it. |
+| M04 | Medium | **CONFIRMED (CodeRabbit, #608)** | `bfs2/classification/diagnostics.py:466` | **Binary ROC plots the positive-class curve twice, labelling one copy as the negative class.** `label_binarize` returns ONE column for two classes, so the `y_bin.shape[1] > 1` else-branch reuses `roc_curve(y_bin.ravel(), y_proba[:, 1])` for every class name. Pre-existing logic — #608 only added `strict=False` and reformatted this hunk, so it was dismissed there as out of scope. | Expand `y_bin` to two one-vs-rest columns, or plot only the positive-class curve. Needs a binary regression test. Owner: a classification lane, not a config PR. |
+| M05 | Medium | **CONFIRMED (CodeRabbit, #608)** | `bfs2/classification/diagnostics.py:542` | **`prefix` is not validated before being used to build report paths**, so a path separator or an absolute path escapes `output_dir` — the plots and `open(summary_path, "w")` then write outside the selected directory. Pre-existing; #608 only touched the hunk mechanically. | Restrict `prefix` to a single filename component (reject separators, `..`, and absolute paths). Same confinement shape as `confine_path` in #605. |
+| M06 | High | **CONFIRMED (CodeRabbit, #608)** | `bfs2/postprocessing/omezarr_converter.py:762` | **Raising inside `_compressor_stage` deadlocks the pipeline.** The compressor stops draining `read_q`; `_reader_stage` blocks forever on its "blocks when full" `read_q.put()` (:721); and `reader_thread.join()` (:856) runs BEFORE the `_thread_errors` check (:860), so the process hangs instead of reporting. Separately, the length check guards only the current batch — earlier batches may already be published, so a failed conversion can leave a usable-looking partial array. | Shared stop event + timeout-aware queue ops; write to a temporary store and publish only after all stages succeed. **Owner: #606** (`fix/omezarr-converter`), which owns this file. #608 reverted its change here to `strict=False` (main's exact behaviour) rather than ship the deadlock. **Verified 2026-08-07:** the deadlock is NOT present anywhere today — #606's own N15 raise sits at `:877`, *after* all three `join()` calls, so every stage has drained before it fires (confirmed by the `n15_zarr_zero_chunks` probe: clean `failed=1`, no hang). The deadlock half of M06 is therefore a **latent hazard** — any future `raise` inside a stage thread reintroduces it. The **atomicity half is live and observed**: that same probe found the partially-written `.zarr` still on disk containing the zero plane, and `status` still reads `'completed'` with `failed=1`. |
+| M03 | Medium | **FIXED (#608)** | `bfs2/preprocessing/z_attenuation.py:2580` (main) / `:2588` (#608) | **Series-only time-fit reuse always crashes.** Passing `reuse_time_series` WITHOUT `reuse_time_params` raises `UnboundLocalError: cannot access local variable 'a'` at `"exp_a": float(a)` in the `diag[ch]` dict — `a`/`b` are bound only inside the `params_df is not None` branch, but the diagnostics dict reads them unconditionally. Reproduced with row counts deliberately MATCHING the file count, so this is not the M-series truncation guard. Present on `main` AND on `fix/tooling-config`, so no open PR fixes it. | **Fixed in #608** (same PR already touched this file): `a = b = 0.0` before the branch, matching the `psub.get("exp_a", ...)` default on the params path. `tlen` needed no default -- it is read only inside the branch that binds it. Regression test verified both ways. Found while writing the #608 length-invariant test: the first draft of that test appeared to pass because of THIS crash rather than the truncation it targeted. |
 | M02 | Low | **CONFIRMED** | `tests/test_features/test_features_oom_phase3.py:463` | **Test bug, not a production bug.** `test_f5_bbox_cropped_edt_matches_full_volume[2]` and `[3]` call `np.asarray()` on the CuPy arrays returned by `_compute_radius_stats_gpu`, which raises. The traceback contains no `bfs2/` frame — production code is correct | Use `cp.asnumpy(...)` / `.get()` before `np.testing.assert_allclose`. Same `@pytest.mark.unit` → `@pytest.mark.gpu` question as M01. |
 
 **Re-classified 2026-08-06 — this was filed wrong.**
