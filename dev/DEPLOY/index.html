@@ -2964,10 +2964,10 @@
 <a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a>pytest<span class="w"> </span>tests/<span class="w"> </span>-v
 <a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>
 <a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="c1"># Quick GPU check</span>
-<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cupy; print(cupy.cuda.Device(0).name)&quot;</span>
+<a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cupy; print(cupy.cuda.Device(0).name)"</span>
 <a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>
 <a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a><span class="c1"># Check for free-threading (Python 3.14t only)</span>
-<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import sys; print(&#39;GIL disabled&#39; if hasattr(sys, &#39;_is_gil_enabled&#39;) and not sys._is_gil_enabled() else &#39;Standard Python&#39;)&quot;</span>
+<a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import sys; print('GIL disabled' if hasattr(sys, '_is_gil_enabled') and not sys._is_gil_enabled() else 'Standard Python')"</span>
 </code></pre></div>
 <h3 id="run-bfs2">Run BFS2<a class="headerlink" href="#run-bfs2" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c1"># Command-line interface</span>
@@ -2979,12 +2979,12 @@
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
 <h3 id="uv-not-found-after-installation">uv not found after installation<a class="headerlink" href="#uv-not-found-after-installation" title="Permanent link">&para;</a></h3>
 <p><strong>Windows:</strong> Restart your terminal or run:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="nv">$env:Path</span> <span class="p">=</span> <span class="no">[System.Environment]</span><span class="p">::</span><span class="n">GetEnvironmentVariable</span><span class="p">(</span><span class="s2">&quot;Path&quot;</span><span class="p">,</span><span class="s2">&quot;User&quot;</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="nv">$env:Path</span> <span class="p">=</span> <span class="no">[System.Environment]</span><span class="p">::</span><span class="n">GetEnvironmentVariable</span><span class="p">(</span><span class="s2">"Path"</span><span class="p">,</span><span class="s2">"User"</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>Linux:</strong> Run:
 <div class="highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="nb">source</span><span class="w"> </span>~/.bashrc
 <a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="c1"># or</span>
-<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">&quot;</span><span class="nv">$HOME</span><span class="s2">/.local/bin:</span><span class="nv">$PATH</span><span class="s2">&quot;</span>
+<a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/.local/bin:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </code></pre></div></p>
 <h3 id="python-version-not-available">Python version not available<a class="headerlink" href="#python-version-not-available" title="Permanent link">&para;</a></h3>
 <p>If uv cannot find your requested Python version:
@@ -3005,7 +3005,7 @@
 </ol>
 <h3 id="import-errors">Import errors<a class="headerlink" href="#import-errors" title="Permanent link">&para;</a></h3>
 <p>If you see import errors, try reinstalling:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[gpu]&quot;</span><span class="w"> </span>--reinstall
+<div class="highlight"><pre><span></span><code><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[gpu]"</span><span class="w"> </span>--reinstall
 </code></pre></div></p>
 <h3 id="permission-errors-on-windows">Permission errors on Windows<a class="headerlink" href="#permission-errors-on-windows" title="Permanent link">&para;</a></h3>
 <p>Run PowerShell as Administrator, or use:
@@ -3035,15 +3035,15 @@
 <a id="__codelineno-19-15" name="__codelineno-19-15" href="#__codelineno-19-15"></a>.<span class="se">\.</span>venv<span class="se">\S</span>cripts<span class="se">\A</span>ctivate.ps1<span class="w">  </span><span class="c1"># Windows</span>
 <a id="__codelineno-19-16" name="__codelineno-19-16" href="#__codelineno-19-16"></a>
 <a id="__codelineno-19-17" name="__codelineno-19-17" href="#__codelineno-19-17"></a><span class="c1"># Install BFS2</span>
-<a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[gpu,dev]&quot;</span>
+<a id="__codelineno-19-18" name="__codelineno-19-18" href="#__codelineno-19-18"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[gpu,dev]"</span>
 </code></pre></div>
 <h2 id="networkoffline-installation">Network/Offline Installation<a class="headerlink" href="#networkoffline-installation" title="Permanent link">&para;</a></h2>
 <p>For air-gapped systems, you can pre-download packages:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="c1"># On connected machine</span>
-<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>download<span class="w"> </span>-d<span class="w"> </span>./packages<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[gpu,dev]&quot;</span>
+<a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>download<span class="w"> </span>-d<span class="w"> </span>./packages<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[gpu,dev]"</span>
 <a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a>
 <a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="c1"># Copy packages folder to target machine, then:</span>
-<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--no-index<span class="w"> </span>--find-links<span class="o">=</span>./packages<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[gpu,dev]&quot;</span>
+<a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--no-index<span class="w"> </span>--find-links<span class="o">=</span>./packages<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[gpu,dev]"</span>
 </code></pre></div>
 <h2 id="cicd-integration">CI/CD Integration<a class="headerlink" href="#cicd-integration" title="Permanent link">&para;</a></h2>
 <p>For automated pipelines, use non-interactive mode:</p>

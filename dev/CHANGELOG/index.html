@@ -4107,19 +4107,19 @@ and this project adheres to <a href="https://semver.org/spec/v2.0.0.html">Semant
 <p><strong>Migration:</strong></p>
 <p>If your downstream scripts or tools expect <code>track_id</code>, update them to use <code>object_id</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="c1"># Before</span>
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">track_ids</span> <span class="o">=</span> <span class="n">predictions_df</span><span class="p">[</span><span class="s2">&quot;track_id&quot;</span><span class="p">]</span>
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">track_ids</span> <span class="o">=</span> <span class="n">predictions_df</span><span class="p">[</span><span class="s2">"track_id"</span><span class="p">]</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="c1"># After</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">object_ids</span> <span class="o">=</span> <span class="n">predictions_df</span><span class="p">[</span><span class="s2">&quot;object_id&quot;</span><span class="p">]</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">object_ids</span> <span class="o">=</span> <span class="n">predictions_df</span><span class="p">[</span><span class="s2">"object_id"</span><span class="p">]</span>
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="c1"># Or for backward compatibility:</span>
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">id_col</span> <span class="o">=</span> <span class="s2">&quot;object_id&quot;</span> <span class="k">if</span> <span class="s2">&quot;object_id&quot;</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span> <span class="k">else</span> <span class="s2">&quot;track_id&quot;</span>
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">id_col</span> <span class="o">=</span> <span class="s2">"object_id"</span> <span class="k">if</span> <span class="s2">"object_id"</span> <span class="ow">in</span> <span class="n">df</span><span class="o">.</span><span class="n">columns</span> <span class="k">else</span> <span class="s2">"track_id"</span>
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">ids</span> <span class="o">=</span> <span class="n">df</span><span class="p">[</span><span class="n">id_col</span><span class="p">]</span>
 </code></pre></div>
 <p><strong>Note:</strong> The original ID column source is preserved in DataFrame attrs:
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1"># Check what the original ID column was</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">original_col</span> <span class="o">=</span> <span class="n">predictions_df</span><span class="o">.</span><span class="n">attrs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">&quot;id_column_source&quot;</span><span class="p">,</span> <span class="s2">&quot;object_id&quot;</span><span class="p">)</span>
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># Returns: &quot;track_id&quot;, &quot;object_id&quot;, or &quot;label_id&quot; depending on input data</span>
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">original_col</span> <span class="o">=</span> <span class="n">predictions_df</span><span class="o">.</span><span class="n">attrs</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"id_column_source"</span><span class="p">,</span> <span class="s2">"object_id"</span><span class="p">)</span>
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="c1"># Returns: "track_id", "object_id", or "label_id" depending on input data</span>
 </code></pre></div></p>
 <h3 id="added_29">Added<a class="headerlink" href="#added_29" title="Permanent link">&para;</a></h3>
 <h4 id="pipeline-gpu">Pipeline &amp; GPU<a class="headerlink" href="#pipeline-gpu" title="Permanent link">&para;</a></h4>

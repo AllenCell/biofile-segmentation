@@ -2921,19 +2921,19 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="nb">source</span><span class="w"> </span>.venv/bin/activate
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
 <a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="c1"># Check BFS2 imports</span>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from bfs2.preprocessing import crop, denoise; print(&#39;BFS2 imports successful&#39;)&quot;</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from bfs2.preprocessing import crop, denoise; print('BFS2 imports successful')"</span>
 <a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>
 <a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="c1"># Check Cellpose 4</span>
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(f&#39;Cellpose version: {cellpose.__version__}&#39;)&quot;</span>
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(f'Cellpose version: {cellpose.__version__}')"</span>
 <a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>
 <a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="c1"># Check Nellie (alternative segmentation backend)</span>
-<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import nellie; print(f&#39;Nellie version: {nellie.__version__}&#39;)&quot;</span>
+<a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import nellie; print(f'Nellie version: {nellie.__version__}')"</span>
 <a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>
 <a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a><span class="c1"># Check GPU (if GPU install)</span>
-<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import torch; print(f&#39;GPU available: {torch.cuda.is_available()}&#39;)&quot;</span>
+<a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(f'GPU available: {torch.cuda.is_available()}')"</span>
 </code></pre></div>
 <h3 id="run-tests-optional">Run Tests (Optional)<a class="headerlink" href="#run-tests-optional" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span><span class="w"> </span>-v
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span><span class="w"> </span>-v
 </code></pre></div>
 <hr />
 <h2 id="alternative-conda-installation">Alternative: Conda Installation<a class="headerlink" href="#alternative-conda-installation" title="Permanent link">&para;</a></h2>
@@ -2978,13 +2978,13 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="c1"># Check BFS2 imports</span>
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from bfs2.preprocessing import crop, denoise; print(&#39;BFS2 imports successful&#39;)&quot;</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from bfs2.preprocessing import crop, denoise; print('BFS2 imports successful')"</span>
 <a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>
 <a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="c1"># Check Cellpose 4</span>
-<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(f&#39;Cellpose version: {cellpose.__version__}&#39;)&quot;</span>
+<a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(f'Cellpose version: {cellpose.__version__}')"</span>
 <a id="__codelineno-14-9" name="__codelineno-14-9" href="#__codelineno-14-9"></a>
 <a id="__codelineno-14-10" name="__codelineno-14-10" href="#__codelineno-14-10"></a><span class="c1"># Check GPU (if using GPU environment)</span>
-<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import torch; print(f&#39;GPU available: {torch.cuda.is_available()}&#39;)&quot;</span>
+<a id="__codelineno-14-11" name="__codelineno-14-11" href="#__codelineno-14-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(f'GPU available: {torch.cuda.is_available()}')"</span>
 </code></pre></div>
 <p><strong>Expected output:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>BFS2 imports successful
@@ -2993,7 +2993,7 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 </code></pre></div></p>
 <h3 id="step-5-run-tests-optional">Step 5: Run Tests (Optional)<a class="headerlink" href="#step-5-run-tests-optional" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># Quick test to verify setup</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span><span class="w"> </span>-v
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span><span class="w"> </span>-v
 </code></pre></div>
 <hr />
 <h2 id="detailed-installation">Detailed Installation<a class="headerlink" href="#detailed-installation" title="Permanent link">&para;</a></h2>
@@ -3007,7 +3007,7 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>
 <a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="c1"># Verify</span>
-<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(cellpose.__version__)&quot;</span>
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(cellpose.__version__)"</span>
 <a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a><span class="c1"># Expected: 4.0.7 or higher</span>
 </code></pre></div>
 <h4 id="12-main-environment-gpu">1.2 Main Environment (GPU)<a class="headerlink" href="#12-main-environment-gpu" title="Permanent link">&para;</a></h4>
@@ -3026,10 +3026,10 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a><span class="c1"># conda activate bfs2-gpu-cu130</span>
 <a id="__codelineno-18-14" name="__codelineno-18-14" href="#__codelineno-18-14"></a>
 <a id="__codelineno-18-15" name="__codelineno-18-15" href="#__codelineno-18-15"></a><span class="c1"># Verify GPU</span>
-<a id="__codelineno-18-16" name="__codelineno-18-16" href="#__codelineno-18-16"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import torch; print(torch.cuda.is_available())&quot;</span>
+<a id="__codelineno-18-16" name="__codelineno-18-16" href="#__codelineno-18-16"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(torch.cuda.is_available())"</span>
 <a id="__codelineno-18-17" name="__codelineno-18-17" href="#__codelineno-18-17"></a><span class="c1"># Expected: True</span>
 <a id="__codelineno-18-18" name="__codelineno-18-18" href="#__codelineno-18-18"></a>
-<a id="__codelineno-18-19" name="__codelineno-18-19" href="#__codelineno-18-19"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cupy; print(cupy.cuda.runtime.getDeviceCount())&quot;</span>
+<a id="__codelineno-18-19" name="__codelineno-18-19" href="#__codelineno-18-19"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cupy; print(cupy.cuda.runtime.getDeviceCount())"</span>
 <a id="__codelineno-18-20" name="__codelineno-18-20" href="#__codelineno-18-20"></a><span class="c1"># Expected: 1 (or number of GPUs)</span>
 </code></pre></div>
 <h4 id="13-cellpose-3-environment">1.3 Cellpose 3 Environment<a class="headerlink" href="#13-cellpose-3-environment" title="Permanent link">&para;</a></h4>
@@ -3040,7 +3040,7 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a>
 <a id="__codelineno-19-7" name="__codelineno-19-7" href="#__codelineno-19-7"></a><span class="c1"># Verify</span>
-<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(cellpose.__version__)&quot;</span>
+<a id="__codelineno-19-8" name="__codelineno-19-8" href="#__codelineno-19-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(cellpose.__version__)"</span>
 <a id="__codelineno-19-9" name="__codelineno-19-9" href="#__codelineno-19-9"></a><span class="c1"># Expected: 3.1.x</span>
 </code></pre></div>
 <h3 id="method-2-manual-installation">Method 2: Manual Installation<a class="headerlink" href="#method-2-manual-installation" title="Permanent link">&para;</a></h3>
@@ -3070,7 +3070,7 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-20-22" name="__codelineno-20-22" href="#__codelineno-20-22"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-r<span class="w"> </span>install/requirements/requirements-gpu.txt
 <a id="__codelineno-20-23" name="__codelineno-20-23" href="#__codelineno-20-23"></a>
 <a id="__codelineno-20-24" name="__codelineno-20-24" href="#__codelineno-20-24"></a><span class="c1"># Install optional extras as needed</span>
-<a id="__codelineno-20-25" name="__codelineno-20-25" href="#__codelineno-20-25"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span><span class="s2">&quot;.[features,logging,pydantic,fastapi,analytics]&quot;</span>
+<a id="__codelineno-20-25" name="__codelineno-20-25" href="#__codelineno-20-25"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span><span class="s2">".[features,logging,pydantic,fastapi,analytics]"</span>
 </code></pre></div>
 <h4 id="22-cellpose-3-environment-manual">2.2 Cellpose 3 Environment (Manual)<a class="headerlink" href="#22-cellpose-3-environment-manual" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="c1"># Create CP3 environment.</span>
@@ -3087,7 +3087,7 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-21-12" name="__codelineno-21-12" href="#__codelineno-21-12"></a>pip<span class="w"> </span>install<span class="w"> </span>uv
 <a id="__codelineno-21-13" name="__codelineno-21-13" href="#__codelineno-21-13"></a>
 <a id="__codelineno-21-14" name="__codelineno-21-14" href="#__codelineno-21-14"></a><span class="c1"># Install Cellpose 3</span>
-<a id="__codelineno-21-15" name="__codelineno-21-15" href="#__codelineno-21-15"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span><span class="s2">&quot;cellpose&gt;=3.1,&lt;4.0&quot;</span>
+<a id="__codelineno-21-15" name="__codelineno-21-15" href="#__codelineno-21-15"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span><span class="s2">"cellpose&gt;=3.1,&lt;4.0"</span>
 <a id="__codelineno-21-16" name="__codelineno-21-16" href="#__codelineno-21-16"></a>
 <a id="__codelineno-21-17" name="__codelineno-21-17" href="#__codelineno-21-17"></a><span class="c1"># Install minimal dependencies</span>
 <a id="__codelineno-21-18" name="__codelineno-21-18" href="#__codelineno-21-18"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>numpy<span class="w"> </span>scipy<span class="w"> </span>scikit-image<span class="w"> </span>tifffile<span class="w"> </span>bioio<span class="w"> </span>bioio-nd2<span class="w"> </span>bioio-czi<span class="w"> </span>tqdm<span class="w"> </span>psutil
@@ -3114,7 +3114,7 @@ On Linux/macOS a system compiler (<code>build-essential</code> / Xcode CLT) cove
 <a id="__codelineno-22-17" name="__codelineno-22-17" href="#__codelineno-22-17"></a>
 <a id="__codelineno-22-18" name="__codelineno-22-18" href="#__codelineno-22-18"></a>
 <a id="__codelineno-22-19" name="__codelineno-22-19" href="#__codelineno-22-19"></a><span class="c1"># Verify development setup</span>
-<a id="__codelineno-22-20" name="__codelineno-22-20" href="#__codelineno-22-20"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span>
+<a id="__codelineno-22-20" name="__codelineno-22-20" href="#__codelineno-22-20"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span>
 <a id="__codelineno-22-21" name="__codelineno-22-21" href="#__codelineno-22-21"></a>ruff<span class="w"> </span>check<span class="w"> </span>bfs2/
 </code></pre></div>
 <blockquote>
@@ -3193,12 +3193,12 @@ no need to update multiple files when adding or changing dependencies.</p>
 <a id="__codelineno-27-7" name="__codelineno-27-7" href="#__codelineno-27-7"></a><span class="s">from bfs2.segmentation import segment</span>
 <a id="__codelineno-27-8" name="__codelineno-27-8" href="#__codelineno-27-8"></a><span class="s">from bfs2.tracking import track</span>
 <a id="__codelineno-27-9" name="__codelineno-27-9" href="#__codelineno-27-9"></a><span class="s">from bfs2.features import extract_features</span>
-<a id="__codelineno-27-10" name="__codelineno-27-10" href="#__codelineno-27-10"></a><span class="s">print(&quot;All imports successful!&quot;)</span>
+<a id="__codelineno-27-10" name="__codelineno-27-10" href="#__codelineno-27-10"></a><span class="s">print("All imports successful!")</span>
 <a id="__codelineno-27-11" name="__codelineno-27-11" href="#__codelineno-27-11"></a><span class="s">EOF</span>
 </code></pre></div>
 <h3 id="run-test-suite">Run Test Suite<a class="headerlink" href="#run-test-suite" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="c1"># Quick tests (2-3 minutes)</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span>
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span>
 <a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>
 <a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a><span class="c1"># Full tests (5-10 minutes)</span>
 <a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a>pytest
@@ -3211,22 +3211,22 @@ no need to update multiple files when adding or changing dependencies.</p>
 <a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-gpu
 <a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a>
 <a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a><span class="c1"># Test PyTorch GPU</span>
-<a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import torch; print(f&#39;CUDA available: {torch.cuda.is_available()}&#39;); print(f&#39;CUDA device: {torch.cuda.get_device_name(0)}&#39;)&quot;</span>
+<a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(f'CUDA available: {torch.cuda.is_available()}'); print(f'CUDA device: {torch.cuda.get_device_name(0)}')"</span>
 <a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a>
 <a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a><span class="c1"># Test CuPy GPU</span>
-<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cupy as cp; x = cp.array([1, 2, 3]); print(f&#39;CuPy array on GPU: {x.device}&#39;)&quot;</span>
+<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cupy as cp; x = cp.array([1, 2, 3]); print(f'CuPy array on GPU: {x.device}')"</span>
 <a id="__codelineno-29-9" name="__codelineno-29-9" href="#__codelineno-29-9"></a>
 <a id="__codelineno-29-10" name="__codelineno-29-10" href="#__codelineno-29-10"></a><span class="c1"># Test Cellpose GPU</span>
-<a id="__codelineno-29-11" name="__codelineno-29-11" href="#__codelineno-29-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from cellpose import core; print(f&#39;Cellpose GPU enabled: {core.use_gpu()}&#39;)&quot;</span>
+<a id="__codelineno-29-11" name="__codelineno-29-11" href="#__codelineno-29-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from cellpose import core; print(f'Cellpose GPU enabled: {core.use_gpu()}')"</span>
 </code></pre></div>
 <h3 id="test-dual-environment-setup">Test Dual Environment Setup<a class="headerlink" href="#test-dual-environment-setup" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="c1"># Test CP3 environment</span>
 <a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
-<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; assert cellpose.__version__.startswith(&#39;3.&#39;), &#39;Wrong Cellpose version!&#39;; print(&#39;CP3 environment OK&#39;)&quot;</span>
+<a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; assert cellpose.__version__.startswith('3.'), 'Wrong Cellpose version!'; print('CP3 environment OK')"</span>
 <a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a>
 <a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a><span class="c1"># Test main environment</span>
 <a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
-<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; assert cellpose.__version__.startswith(&#39;4.&#39;), &#39;Wrong Cellpose version!&#39;; print(&#39;BFS2 environment OK&#39;)&quot;</span>
+<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; assert cellpose.__version__.startswith('4.'), 'Wrong Cellpose version!'; print('BFS2 environment OK')"</span>
 </code></pre></div>
 <hr />
 <h2 id="troubleshooting">Troubleshooting<a class="headerlink" href="#troubleshooting" title="Permanent link">&para;</a></h2>
@@ -3246,7 +3246,7 @@ no need to update multiple files when adding or changing dependencies.</p>
 <h3 id="import-errors">Import Errors<a class="headerlink" href="#import-errors" title="Permanent link">&para;</a></h3>
 <p><strong>Error:</strong> <code>ModuleNotFoundError: No module named 'bfs2'</code></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="c1"># Ensure you&#39;re in the correct environment</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="c1"># Ensure you're in the correct environment</span>
 <a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a>
 <a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a><span class="c1"># Install in editable mode</span>
@@ -3314,7 +3314,7 @@ no need to update multiple files when adding or changing dependencies.</p>
 <a id="__codelineno-36-11" name="__codelineno-36-11" href="#__codelineno-36-11"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
 <a id="__codelineno-36-12" name="__codelineno-36-12" href="#__codelineno-36-12"></a>
 <a id="__codelineno-36-13" name="__codelineno-36-13" href="#__codelineno-36-13"></a><span class="c1"># Run tests to verify</span>
-<a id="__codelineno-36-14" name="__codelineno-36-14" href="#__codelineno-36-14"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span>
+<a id="__codelineno-36-14" name="__codelineno-36-14" href="#__codelineno-36-14"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span>
 </code></pre></div>
 <blockquote>
 <p><strong>Tip:</strong> Since conda environments install via <code>-e ".[extras]"</code> from pyproject.toml,

@@ -3500,35 +3500,35 @@
 <code>widget value → batch_update_params → CSV on disk → reload → get_param → runner-forwarded value == widget value</code>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>ZSTD denoise_compression:
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>  widget=zstd/zlib/none -&gt; CSV token -&gt; get_param -&gt; runner_fwd == widget      [PASS]
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  empty &quot;&quot; / missing key -&gt; runner uses &quot;zstd&quot;; migrate heals lzw/garbage-&gt;zstd [PASS]
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>  empty "" / missing key -&gt; runner uses "zstd"; migrate heals lzw/garbage-&gt;zstd [PASS]
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>WPS-H1 denoise_cudnn_benchmark / denoise_force_device_sharding:
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>  missing key -&gt; runner True; present-but-empty &quot;&quot; -&gt; runner True              [PASS]
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>  CSV &quot;false&quot; -&gt; runner False; CSV &quot;true&quot; -&gt; runner True                       [PASS]
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>  legacy empty/garbage -&gt; migrate -&gt; &quot;true&quot; -&gt; runner True                     [PASS]
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>  missing key -&gt; runner True; present-but-empty "" -&gt; runner True              [PASS]
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>  CSV "false" -&gt; runner False; CSV "true" -&gt; runner True                       [PASS]
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>  legacy empty/garbage -&gt; migrate -&gt; "true" -&gt; runner True                     [PASS]
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>WPS-H2 (7 keys):
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>  save_queue_depth=8, max_inflight=4, use_bfloat16/compile/tensorrt true,
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>  trt_cache_dir=&#39;D:/trt_cache&#39;, zatt_input_source=&#39;denoised&#39; -&gt; reload -&gt; runner == widget [PASS]
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>  trt_cache_dir='D:/trt_cache', zatt_input_source='denoised' -&gt; reload -&gt; runner == widget [PASS]
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>  legacy CSV missing all 7 -&gt; migrate seeds registry defaults                  [PASS]
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>WPS-H3 seg fragment/crops:
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>  seg_load_from_seg_crops &#39;true&#39;-&gt;True; seg_fix_fragments_before &#39;true&#39;-&gt;True   [PASS]
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>  seg_fragment_max_pct &#39;25&#39;-&gt;25.0 /100=0.25; empty &#39;&#39;-&gt;10.0 (no float(&quot;&quot;) crash) [PASS]
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>  seg_load_from_seg_crops 'true'-&gt;True; seg_fix_fragments_before 'true'-&gt;True   [PASS]
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>  seg_fragment_max_pct '25'-&gt;25.0 /100=0.25; empty ''-&gt;10.0 (no float("") crash) [PASS]
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>WPS-H4 seg_cell_method (multi-GPU cyto):
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>  seg_method=&#39;3d_flows&#39;, seg_cell_method=&#39;2d_stitched&#39; -&gt; cell=(2d_stitched, seg_cell_stitch_)
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>  seg_method='3d_flows', seg_cell_method='2d_stitched' -&gt; cell=(2d_stitched, seg_cell_stitch_)
 <a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    decoupled from nuclei=(3d_flows, seg_flow_)                                 [PASS]
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>  defaults {} -&gt; cell_method==nuclei_method==&#39;2d_stitched&#39; (no change)          [PASS]
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>  defaults {} -&gt; cell_method==nuclei_method=='2d_stitched' (no change)          [PASS]
 <a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>  16 seg_cell_stitch_*/seg_cell_flow_* keys -&gt; save -&gt; reload -&gt; all round-trip [PASS]
 <a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>
 <a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>WPS-H5 seg_multi_roi:
-<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>  enable &#39;true&#39;-&gt;True (branch taken); max_components &#39;7&#39;-&gt;7; open_radius &#39;2&#39;-&gt;2  [PASS]
-<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>  enable &#39;false&#39;/empty -&gt; False (disabled); _union_roi spans both colonies      [PASS]
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a>  enable 'true'-&gt;True (branch taken); max_components '7'-&gt;7; open_radius '2'-&gt;2  [PASS]
+<a id="__codelineno-0-27" name="__codelineno-0-27" href="#__codelineno-0-27"></a>  enable 'false'/empty -&gt; False (disabled); _union_roi spans both colonies      [PASS]
 <a id="__codelineno-0-28" name="__codelineno-0-28" href="#__codelineno-0-28"></a>
 <a id="__codelineno-0-29" name="__codelineno-0-29" href="#__codelineno-0-29"></a>WPS-H6 seg_gpu_devices_select:
-<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>  multiselect GPU 1&amp;3 -&gt; seg_gpu_devices=&#39;1,3&#39;, seg_gpu_device=1 -&gt; adapter
-<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>    gpu_devices=[1,3], gpu_device=1; &#39;seg_gpu_devices_select&#39; in CSV == False   [PASS]
+<a id="__codelineno-0-30" name="__codelineno-0-30" href="#__codelineno-0-30"></a>  multiselect GPU 1&amp;3 -&gt; seg_gpu_devices='1,3', seg_gpu_device=1 -&gt; adapter
+<a id="__codelineno-0-31" name="__codelineno-0-31" href="#__codelineno-0-31"></a>    gpu_devices=[1,3], gpu_device=1; 'seg_gpu_devices_select' in CSV == False   [PASS]
 <a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>
 <a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>WPS-H7 track post-filters (forwarding only):
 <a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>  all 10 keys persisted -&gt; reload -&gt; params_to_tracking_request -&gt;
@@ -3542,60 +3542,60 @@
 <a id="__codelineno-0-42" name="__codelineno-0-42" href="#__codelineno-0-42"></a>  defaults {} -&gt; 6 / True / 3.0 (reconciled to registry)                        [PASS]
 <a id="__codelineno-0-43" name="__codelineno-0-43" href="#__codelineno-0-43"></a>
 <a id="__codelineno-0-44" name="__codelineno-0-44" href="#__codelineno-0-44"></a>WPS-H9 phenotype_split_*:
-<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>  custom from=[&#39;mitotic&#39;] to=[&#39;interphase&#39;] -&gt; phenotype_split_transitions=&#39;mitotic:interphase&#39;
-<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>  preset &#39;Mitotic -&gt; Interphase&#39; -&gt; &#39;late_anaphase:interphase,...,mitotic:interphase&#39;
+<a id="__codelineno-0-45" name="__codelineno-0-45" href="#__codelineno-0-45"></a>  custom from=['mitotic'] to=['interphase'] -&gt; phenotype_split_transitions='mitotic:interphase'
+<a id="__codelineno-0-46" name="__codelineno-0-46" href="#__codelineno-0-46"></a>  preset 'Mitotic -&gt; Interphase' -&gt; 'late_anaphase:interphase,...,mitotic:interphase'
 <a id="__codelineno-0-47" name="__codelineno-0-47" href="#__codelineno-0-47"></a>  confidence 0.75 -&gt; reload 0.75; CSV contains zero pheno_split_* keys          [PASS]
 <a id="__codelineno-0-48" name="__codelineno-0-48" href="#__codelineno-0-48"></a>
 <a id="__codelineno-0-49" name="__codelineno-0-49" href="#__codelineno-0-49"></a>WPS-H10 feat_skip_if_exists:
-<a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>  UI &#39;true&#39; -&gt; CSV -&gt; get_param True -&gt; batch_processor True; CLI dual-key True  [PASS]
+<a id="__codelineno-0-50" name="__codelineno-0-50" href="#__codelineno-0-50"></a>  UI 'true' -&gt; CSV -&gt; get_param True -&gt; batch_processor True; CLI dual-key True  [PASS]
 <a id="__codelineno-0-51" name="__codelineno-0-51" href="#__codelineno-0-51"></a>  legacy-only feat_skip_existing=true -&gt; CLI fallback True; canonical wins both  [PASS]
 <a id="__codelineno-0-52" name="__codelineno-0-52" href="#__codelineno-0-52"></a>
 <a id="__codelineno-0-53" name="__codelineno-0-53" href="#__codelineno-0-53"></a>WPS-H11 feat_mask_sets:
 <a id="__codelineno-0-54" name="__codelineno-0-54" href="#__codelineno-0-54"></a>  serialize -&gt; CSV blob (indexed feat_mask_dir_{i} pruned) -&gt; reload -&gt; CLI
 <a id="__codelineno-0-55" name="__codelineno-0-55" href="#__codelineno-0-55"></a>    rehydrates mask_dirs from blob -&gt; FeatureRequest.masks_dir == blob dir       [PASS]
 <a id="__codelineno-0-56" name="__codelineno-0-56" href="#__codelineno-0-56"></a>  indexed feat_mask_dir_0 present -&gt; takes precedence over blob                  [PASS]
-<a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>  feat_csv_compression &#39;gzip&#39;-&gt;&#39;gzip&#39; (GUI runner + CLI), default &#39;none&#39;         [PASS]
+<a id="__codelineno-0-57" name="__codelineno-0-57" href="#__codelineno-0-57"></a>  feat_csv_compression 'gzip'-&gt;'gzip' (GUI runner + CLI), default 'none'         [PASS]
 <a id="__codelineno-0-58" name="__codelineno-0-58" href="#__codelineno-0-58"></a>
 <a id="__codelineno-0-59" name="__codelineno-0-59" href="#__codelineno-0-59"></a>WPS-H12 classification keys:
-<a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>  cls_use_balanced_weights True; cls_ann_file_mode &#39;Continue existing annotation file&#39;;
-<a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>  cls_ann_existing_file &#39;run42_annotations.json&#39; -&gt; reload -&gt; get_param == widget [PASS]
+<a id="__codelineno-0-60" name="__codelineno-0-60" href="#__codelineno-0-60"></a>  cls_use_balanced_weights True; cls_ann_file_mode 'Continue existing annotation file';
+<a id="__codelineno-0-61" name="__codelineno-0-61" href="#__codelineno-0-61"></a>  cls_ann_existing_file 'run42_annotations.json' -&gt; reload -&gt; get_param == widget [PASS]
 <a id="__codelineno-0-62" name="__codelineno-0-62" href="#__codelineno-0-62"></a>
 <a id="__codelineno-0-63" name="__codelineno-0-63" href="#__codelineno-0-63"></a>WPS-H13 post_selected_tiff_targets:
-<a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>  &#39;Raw_Crop/S0|Raw_Crop/S1|segmented/S0&#39; -&gt; reload -&gt; CLI split on &#39;|&#39; == GUI parse;
+<a id="__codelineno-0-64" name="__codelineno-0-64" href="#__codelineno-0-64"></a>  'Raw_Crop/S0|Raw_Crop/S1|segmented/S0' -&gt; reload -&gt; CLI split on '|' == GUI parse;
 <a id="__codelineno-0-65" name="__codelineno-0-65" href="#__codelineno-0-65"></a>  orphan post_selected_tiff_folders absent                                       [PASS]
 <a id="__codelineno-0-66" name="__codelineno-0-66" href="#__codelineno-0-66"></a>
 <a id="__codelineno-0-67" name="__codelineno-0-67" href="#__codelineno-0-67"></a>WPS-H14 post_zarr_format / post_compression_backend:
-<a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>  selectbox label &quot;v2 (napari compatible)&quot; -&gt; CSV &quot;2&quot; -&gt; require_param_int=2     [PASS]
-<a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>  legacy &quot;v2 (napari compatible)&quot;-&gt;&quot;2&quot;, &quot;Blosc Zstd (default)&quot;-&gt;&quot;blosc&quot; (migrate) [PASS]
+<a id="__codelineno-0-68" name="__codelineno-0-68" href="#__codelineno-0-68"></a>  selectbox label "v2 (napari compatible)" -&gt; CSV "2" -&gt; require_param_int=2     [PASS]
+<a id="__codelineno-0-69" name="__codelineno-0-69" href="#__codelineno-0-69"></a>  legacy "v2 (napari compatible)"-&gt;"2", "Blosc Zstd (default)"-&gt;"blosc" (migrate) [PASS]
 <a id="__codelineno-0-70" name="__codelineno-0-70" href="#__codelineno-0-70"></a>
 <a id="__codelineno-0-71" name="__codelineno-0-71" href="#__codelineno-0-71"></a>WPS-H15 postprocess artifact toggles:
-<a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>  post_manifest_grouping &#39;per_type&#39;; include_performance_report_artifacts True;
+<a id="__codelineno-0-72" name="__codelineno-0-72" href="#__codelineno-0-72"></a>  post_manifest_grouping 'per_type'; include_performance_report_artifacts True;
 <a id="__codelineno-0-73" name="__codelineno-0-73" href="#__codelineno-0-73"></a>  include_config_artifacts False -&gt; CLI _discover_project_artifacts output changes per toggle [PASS]
 <a id="__codelineno-0-74" name="__codelineno-0-74" href="#__codelineno-0-74"></a>
 <a id="__codelineno-0-75" name="__codelineno-0-75" href="#__codelineno-0-75"></a>WPS-H16 viz_image_sources / viz_mask_sources:
-<a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>  [&#39;Raw&#39;,&#39;preprocessed/Crop&#39;] -&gt; CSV &#39;Raw,preprocessed/Crop&#39; -&gt; parsed == widget;
+<a id="__codelineno-0-76" name="__codelineno-0-76" href="#__codelineno-0-76"></a>  ['Raw','preprocessed/Crop'] -&gt; CSV 'Raw,preprocessed/Crop' -&gt; parsed == widget;
 <a id="__codelineno-0-77" name="__codelineno-0-77" href="#__codelineno-0-77"></a>  single-pick and empty [] also round-trip exactly                              [PASS]
 <a id="__codelineno-0-78" name="__codelineno-0-78" href="#__codelineno-0-78"></a>
 <a id="__codelineno-0-79" name="__codelineno-0-79" href="#__codelineno-0-79"></a>WPS-H17 pipeline run-tab + scene filter:
 <a id="__codelineno-0-80" name="__codelineno-0-80" href="#__codelineno-0-80"></a>  dry_run/force_rerun true-&gt;True; checkpoints false-&gt;False (default-on, empty-safe);
-<a id="__codelineno-0-81" name="__codelineno-0-81" href="#__codelineno-0-81"></a>  continue_from &#39;segmentation&#39; round-trips; scene &#39;S2&#39;-&gt;[b], &#39;S1,S3&#39;-&gt;[a,c], &#39;&#39;-&gt;all [PASS]
-<a id="__codelineno-0-82" name="__codelineno-0-82" href="#__codelineno-0-82"></a>  &#39;visualize&#39; not in PIPELINE_STAGE_MAPPING                                     [PASS]
+<a id="__codelineno-0-81" name="__codelineno-0-81" href="#__codelineno-0-81"></a>  continue_from 'segmentation' round-trips; scene 'S2'-&gt;[b], 'S1,S3'-&gt;[a,c], ''-&gt;all [PASS]
+<a id="__codelineno-0-82" name="__codelineno-0-82" href="#__codelineno-0-82"></a>  'visualize' not in PIPELINE_STAGE_MAPPING                                     [PASS]
 <a id="__codelineno-0-83" name="__codelineno-0-83" href="#__codelineno-0-83"></a>
 <a id="__codelineno-0-84" name="__codelineno-0-84" href="#__codelineno-0-84"></a>WPS-H18 br_path:
-<a id="__codelineno-0-85" name="__codelineno-0-85" href="#__codelineno-0-85"></a>  &#39;/data/black_ref/BR_stack.tif&#39; -&gt; CSV -&gt; get_param -&gt; runner
-<a id="__codelineno-0-86" name="__codelineno-0-86" href="#__codelineno-0-86"></a>    black_reference_path == widget; empty -&gt; None (no Path(&quot;&quot;) bug)              [PASS]
+<a id="__codelineno-0-85" name="__codelineno-0-85" href="#__codelineno-0-85"></a>  '/data/black_ref/BR_stack.tif' -&gt; CSV -&gt; get_param -&gt; runner
+<a id="__codelineno-0-86" name="__codelineno-0-86" href="#__codelineno-0-86"></a>    black_reference_path == widget; empty -&gt; None (no Path("") bug)              [PASS]
 <a id="__codelineno-0-87" name="__codelineno-0-87" href="#__codelineno-0-87"></a>
 <a id="__codelineno-0-88" name="__codelineno-0-88" href="#__codelineno-0-88"></a>WPS-H19 loaddata tiff/secondary-channel keys:
-<a id="__codelineno-0-89" name="__codelineno-0-89" href="#__codelineno-0-89"></a>  nuclei_channel_index_secondary 2; tiff_scene_layout &#39;single_scene&#39;;
-<a id="__codelineno-0-90" name="__codelineno-0-90" href="#__codelineno-0-90"></a>  tiff_filename_regex &#39;S(?P&lt;scene&gt;\d+)_T(?P&lt;t&gt;\d+)...&#39; -&gt; reload -&gt; runner == widget [PASS]
+<a id="__codelineno-0-89" name="__codelineno-0-89" href="#__codelineno-0-89"></a>  nuclei_channel_index_secondary 2; tiff_scene_layout 'single_scene';
+<a id="__codelineno-0-90" name="__codelineno-0-90" href="#__codelineno-0-90"></a>  tiff_filename_regex 'S(?P&lt;scene&gt;\d+)_T(?P&lt;t&gt;\d+)...' -&gt; reload -&gt; runner == widget [PASS]
 <a id="__codelineno-0-91" name="__codelineno-0-91" href="#__codelineno-0-91"></a>
 <a id="__codelineno-0-92" name="__codelineno-0-92" href="#__codelineno-0-92"></a>WPS-H20 crop_timepoint / crop_threshold_mode:
 <a id="__codelineno-0-93" name="__codelineno-0-93" href="#__codelineno-0-93"></a>  widget display=5 -&gt; persist 4 -&gt; reload 4 -&gt; redisplay 5 (no off-by-one)       [PASS]
-<a id="__codelineno-0-94" name="__codelineno-0-94" href="#__codelineno-0-94"></a>  crop_threshold_mode &#39;percentile&#39; -&gt; crop.py percentile branch; legacy
-<a id="__codelineno-0-95" name="__codelineno-0-95" href="#__codelineno-0-95"></a>    &#39;Percentile&#39;-&gt;&#39;percentile&#39;,&#39;Manual Intensity&#39;-&gt;&#39;manual&#39; (migrate)           [PASS]
+<a id="__codelineno-0-94" name="__codelineno-0-94" href="#__codelineno-0-94"></a>  crop_threshold_mode 'percentile' -&gt; crop.py percentile branch; legacy
+<a id="__codelineno-0-95" name="__codelineno-0-95" href="#__codelineno-0-95"></a>    'Percentile'-&gt;'percentile','Manual Intensity'-&gt;'manual' (migrate)           [PASS]
 <a id="__codelineno-0-96" name="__codelineno-0-96" href="#__codelineno-0-96"></a>
 <a id="__codelineno-0-97" name="__codelineno-0-97" href="#__codelineno-0-97"></a>WPS-H21 channel_name_map:
-<a id="__codelineno-0-98" name="__codelineno-0-98" href="#__codelineno-0-98"></a>  json.dumps({&#39;C0&#39;:&#39;DNA&#39;,&#39;C1&#39;:&#39;Membrane&#39;,&#39;C2&#39;:&#39;BF&#39;}) -&gt; CSV -&gt; reload -&gt;
+<a id="__codelineno-0-98" name="__codelineno-0-98" href="#__codelineno-0-98"></a>  json.dumps({'C0':'DNA','C1':'Membrane','C2':'BF'}) -&gt; CSV -&gt; reload -&gt;
 <a id="__codelineno-0-99" name="__codelineno-0-99" href="#__codelineno-0-99"></a>    runner json.loads == original dict (consumed by BR channel matching)        [PASS]
 <a id="__codelineno-0-100" name="__codelineno-0-100" href="#__codelineno-0-100"></a>
 <a id="__codelineno-0-101" name="__codelineno-0-101" href="#__codelineno-0-101"></a>WPS-H22 crop bounds (verify-only):

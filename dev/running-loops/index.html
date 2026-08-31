@@ -2841,7 +2841,7 @@
 <h3 id="a1-interactive-supervised-one-pass">A1. Interactive (supervised, one pass)<a class="headerlink" href="#a1-interactive-supervised-one-pass" title="Permanent link">&para;</a></h3>
 <p>Run it in a session and answer the prompts (scope, params CSV, run target, state tracking):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>/process-datasets 69-76                     # explicit issue range
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>/process-datasets --label dataset --skip-done   # every open &#39;dataset&#39; issue not yet done
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>/process-datasets --label dataset --skip-done   # every open 'dataset' issue not yet done
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>/process-datasets 69-76 --target beaker     # dispatch to Beaker instead of local
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>/process-datasets 69-76 --dry-run           # parse + FMS preview only, run nothing
 </code></pre></div>
@@ -2892,52 +2892,52 @@
 </code></pre></div>
 <p>The config drives every unattended decision. Annotated example (JSON has no comments; the <code>_help_*</code> keys are documentation the watcher ignores):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>{
-<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>  &quot;repo&quot;: &quot;AllenCell/lumenoid-program&quot;,   // issue tracker
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>  &quot;scope&quot;: &quot;label&quot;,                        // process issues by label
-<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>  &quot;label&quot;: &quot;dataset&quot;,                      // the label to match
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>  &quot;skip_done&quot;: true,                       // drop issues already marked bfs-done/-processing
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>  "repo": "AllenCell/lumenoid-program",   // issue tracker
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>  "scope": "label",                        // process issues by label
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>  "label": "dataset",                      // the label to match
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>  "skip_done": true,                       // drop issues already marked bfs-done/-processing
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
-<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>  &quot;params_csv&quot;: &quot;/allen/aics/.../configs/processing_parameters.csv&quot;,  // REQUIRED, tuned base config
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>  &quot;stages&quot;: &quot;preprocess,segment,features,track,postprocess&quot;,
-<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>  &quot;output_root&quot;: &quot;/data/project&quot;,          // outputs land in &lt;output_root&gt;/&lt;barcode&gt;/
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>  &quot;target&quot;: &quot;local&quot;,                       // &#39;local&#39; (bfs batch) or &#39;beaker&#39; (bfs beaker spec)
-<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>  &quot;file_types&quot;: &quot;nd2,czi&quot;,                 // FMS file types that count as positions
-<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>  &quot;exclude_channels&quot;: &quot;cam2 back,dummy,em b525/50&quot;,  // channel NAMES dropped as empty
-<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>  &quot;variants&quot;: &quot;windows,linux,beaker&quot;,      // path forms to emit
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>  "params_csv": "/allen/aics/.../configs/processing_parameters.csv",  // REQUIRED, tuned base config
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>  "stages": "preprocess,segment,features,track,postprocess",
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>  "output_root": "/data/project",          // outputs land in &lt;output_root&gt;/&lt;barcode&gt;/
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>  "target": "local",                       // 'local' (bfs batch) or 'beaker' (bfs beaker spec)
+<a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a>  "file_types": "nd2,czi",                 // FMS file types that count as positions
+<a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a>  "exclude_channels": "cam2 back,dummy,em b525/50",  // channel NAMES dropped as empty
+<a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a>  "variants": "windows,linux,beaker",      // path forms to emit
 <a id="__codelineno-5-14" name="__codelineno-5-14" href="#__codelineno-5-14"></a>
-<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>  &quot;state_mode&quot;: &quot;labels&quot;,                  // &#39;local&#39; | &#39;labels&#39; | &#39;both&#39;
-<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>  &quot;state_file&quot;: &quot;~/.bfs-issue-watcher/processed.json&quot;,
+<a id="__codelineno-5-15" name="__codelineno-5-15" href="#__codelineno-5-15"></a>  "state_mode": "labels",                  // 'local' | 'labels' | 'both'
+<a id="__codelineno-5-16" name="__codelineno-5-16" href="#__codelineno-5-16"></a>  "state_file": "~/.bfs-issue-watcher/processed.json",
 <a id="__codelineno-5-17" name="__codelineno-5-17" href="#__codelineno-5-17"></a>
 <a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a>  // In --auto there is no human to stop-and-ask. Each policy is:
-<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>  //   &#39;flag&#39; = skip + record + comment bfs-failed   |   &#39;skip&#39; = skip silently
-<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>  &quot;auto_skip&quot;: {
-<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a>    &quot;zero_position&quot;: &quot;flag&quot;,
-<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a>    &quot;validation_error&quot;: &quot;flag&quot;,
-<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a>    &quot;missing_role&quot;: &quot;flag&quot;
+<a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a>  //   'flag' = skip + record + comment bfs-failed   |   'skip' = skip silently
+<a id="__codelineno-5-20" name="__codelineno-5-20" href="#__codelineno-5-20"></a>  "auto_skip": {
+<a id="__codelineno-5-21" name="__codelineno-5-21" href="#__codelineno-5-21"></a>    "zero_position": "flag",
+<a id="__codelineno-5-22" name="__codelineno-5-22" href="#__codelineno-5-22"></a>    "validation_error": "flag",
+<a id="__codelineno-5-23" name="__codelineno-5-23" href="#__codelineno-5-23"></a>    "missing_role": "flag"
 <a id="__codelineno-5-24" name="__codelineno-5-24" href="#__codelineno-5-24"></a>  },
 <a id="__codelineno-5-25" name="__codelineno-5-25" href="#__codelineno-5-25"></a>
 <a id="__codelineno-5-26" name="__codelineno-5-26" href="#__codelineno-5-26"></a>  // Chain label-free training after bfs batch. enabled=false to process only.
-<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>  &quot;training&quot;: {
-<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a>    &quot;enabled&quot;: true,
-<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a>    &quot;target&quot;: &quot;local&quot;,
-<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a>    &quot;compartments&quot;: &quot;nuclei,cell&quot;,
-<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a>    &quot;scope&quot;: &quot;both&quot;,
-<a id="__codelineno-5-32" name="__codelineno-5-32" href="#__codelineno-5-32"></a>    &quot;init_nuclei&quot;: &quot;/models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,...&quot;,
-<a id="__codelineno-5-33" name="__codelineno-5-33" href="#__codelineno-5-33"></a>    &quot;init_cell&quot;:   &quot;/models/labelfree/Nikon_40x_WI_case1/cell/epoch_707.ckpt,...&quot;,
-<a id="__codelineno-5-34" name="__codelineno-5-34" href="#__codelineno-5-34"></a>    &quot;output_dir&quot;: &quot;/data/training&quot;,
-<a id="__codelineno-5-35" name="__codelineno-5-35" href="#__codelineno-5-35"></a>    &quot;gpu_devices&quot;: &quot;0,1&quot;
+<a id="__codelineno-5-27" name="__codelineno-5-27" href="#__codelineno-5-27"></a>  "training": {
+<a id="__codelineno-5-28" name="__codelineno-5-28" href="#__codelineno-5-28"></a>    "enabled": true,
+<a id="__codelineno-5-29" name="__codelineno-5-29" href="#__codelineno-5-29"></a>    "target": "local",
+<a id="__codelineno-5-30" name="__codelineno-5-30" href="#__codelineno-5-30"></a>    "compartments": "nuclei,cell",
+<a id="__codelineno-5-31" name="__codelineno-5-31" href="#__codelineno-5-31"></a>    "scope": "both",
+<a id="__codelineno-5-32" name="__codelineno-5-32" href="#__codelineno-5-32"></a>    "init_nuclei": "/models/labelfree/Nikon_40x_WI_case1/nuclei/epoch_590.ckpt,...",
+<a id="__codelineno-5-33" name="__codelineno-5-33" href="#__codelineno-5-33"></a>    "init_cell":   "/models/labelfree/Nikon_40x_WI_case1/cell/epoch_707.ckpt,...",
+<a id="__codelineno-5-34" name="__codelineno-5-34" href="#__codelineno-5-34"></a>    "output_dir": "/data/training",
+<a id="__codelineno-5-35" name="__codelineno-5-35" href="#__codelineno-5-35"></a>    "gpu_devices": "0,1"
 <a id="__codelineno-5-36" name="__codelineno-5-36" href="#__codelineno-5-36"></a>  },
 <a id="__codelineno-5-37" name="__codelineno-5-37" href="#__codelineno-5-37"></a>
 <a id="__codelineno-5-38" name="__codelineno-5-38" href="#__codelineno-5-38"></a>  // Only used when target=beaker (batch) or training.target=beaker. workspace required to submit.
-<a id="__codelineno-5-39" name="__codelineno-5-39" href="#__codelineno-5-39"></a>  &quot;beaker&quot;: {
-<a id="__codelineno-5-40" name="__codelineno-5-40" href="#__codelineno-5-40"></a>    &quot;cluster&quot;: &quot;ai2/jupiter-cirrascale-2&quot;,
-<a id="__codelineno-5-41" name="__codelineno-5-41" href="#__codelineno-5-41"></a>    &quot;budget&quot;: &quot;ai2/bfs2&quot;,
-<a id="__codelineno-5-42" name="__codelineno-5-42" href="#__codelineno-5-42"></a>    &quot;workspace&quot;: &quot;ai2/bfs2&quot;,
-<a id="__codelineno-5-43" name="__codelineno-5-43" href="#__codelineno-5-43"></a>    &quot;gpu_count&quot;: 8,
-<a id="__codelineno-5-44" name="__codelineno-5-44" href="#__codelineno-5-44"></a>    &quot;gpu_type&quot;: &quot;h100&quot;,
-<a id="__codelineno-5-45" name="__codelineno-5-45" href="#__codelineno-5-45"></a>    &quot;num_nodes&quot;: 1,
-<a id="__codelineno-5-46" name="__codelineno-5-46" href="#__codelineno-5-46"></a>    &quot;projects_source&quot;: &quot;&quot;,
-<a id="__codelineno-5-47" name="__codelineno-5-47" href="#__codelineno-5-47"></a>    &quot;zoo_source&quot;: &quot;&quot;
+<a id="__codelineno-5-39" name="__codelineno-5-39" href="#__codelineno-5-39"></a>  "beaker": {
+<a id="__codelineno-5-40" name="__codelineno-5-40" href="#__codelineno-5-40"></a>    "cluster": "ai2/jupiter-cirrascale-2",
+<a id="__codelineno-5-41" name="__codelineno-5-41" href="#__codelineno-5-41"></a>    "budget": "ai2/bfs2",
+<a id="__codelineno-5-42" name="__codelineno-5-42" href="#__codelineno-5-42"></a>    "workspace": "ai2/bfs2",
+<a id="__codelineno-5-43" name="__codelineno-5-43" href="#__codelineno-5-43"></a>    "gpu_count": 8,
+<a id="__codelineno-5-44" name="__codelineno-5-44" href="#__codelineno-5-44"></a>    "gpu_type": "h100",
+<a id="__codelineno-5-45" name="__codelineno-5-45" href="#__codelineno-5-45"></a>    "num_nodes": 1,
+<a id="__codelineno-5-46" name="__codelineno-5-46" href="#__codelineno-5-46"></a>    "projects_source": "",
+<a id="__codelineno-5-47" name="__codelineno-5-47" href="#__codelineno-5-47"></a>    "zoo_source": ""
 <a id="__codelineno-5-48" name="__codelineno-5-48" href="#__codelineno-5-48"></a>  }
 <a id="__codelineno-5-49" name="__codelineno-5-49" href="#__codelineno-5-49"></a>}
 </code></pre></div>
@@ -2982,7 +2982,7 @@
 <a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="k">[Install]</span>
 <a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="na">WantedBy</span><span class="o">=</span><span class="s">timers.target</span>
 </code></pre></div>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>loginctl<span class="w"> </span>enable-linger<span class="w"> </span><span class="s2">&quot;</span><span class="nv">$USER</span><span class="s2">&quot;</span><span class="w">                 </span><span class="c1"># let the timer run while logged out</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>loginctl<span class="w"> </span>enable-linger<span class="w"> </span><span class="s2">"</span><span class="nv">$USER</span><span class="s2">"</span><span class="w">                 </span><span class="c1"># let the timer run while logged out</span>
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a>systemctl<span class="w"> </span>--user<span class="w"> </span>daemon-reload
 <a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>systemctl<span class="w"> </span>--user<span class="w"> </span><span class="nb">enable</span><span class="w"> </span>--now<span class="w"> </span>bfs-watcher.timer
 </code></pre></div>
@@ -2992,7 +2992,7 @@
 <h4 id="step-5-verify-its-working">Step 5 — Verify it's working<a class="headerlink" href="#step-5-verify-its-working" title="Permanent link">&para;</a></h4>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>tail<span class="w"> </span>-f<span class="w"> </span>~/.bfs-issue-watcher/watcher.log<span class="w">          </span><span class="c1"># cron: watch ticks land</span>
 <a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a>systemctl<span class="w"> </span>--user<span class="w"> </span>list-timers<span class="w"> </span>bfs-watcher.timer<span class="w">    </span><span class="c1"># systemd: next/last fire time</span>
-<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>journalctl<span class="w"> </span>--user<span class="w"> </span>-u<span class="w"> </span>bfs-watcher.service<span class="w"> </span>-e<span class="w">        </span><span class="c1"># systemd: last tick&#39;s output</span>
+<a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>journalctl<span class="w"> </span>--user<span class="w"> </span>-u<span class="w"> </span>bfs-watcher.service<span class="w"> </span>-e<span class="w">        </span><span class="c1"># systemd: last tick's output</span>
 </code></pre></div>
 <p>When <code>state_mode</code> includes <code>labels</code>, also confirm issues gain <code>bfs-processing</code> → <code>bfs-done</code>/<code>bfs-failed</code> and a result comment. The <code>state_file</code> (<code>processed.json</code>) accumulates completed barcodes so a broken input isn't retried forever.</p>
 <h4 id="step-6-stop-disable-it">Step 6 — Stop / disable it<a class="headerlink" href="#step-6-stop-disable-it" title="Permanent link">&para;</a></h4>
@@ -3040,7 +3040,7 @@
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>
 <a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="c1"># Record an outcome (status label + comment) on an issue</span>
 <a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a>python<span class="w"> </span>-m<span class="w"> </span>bfs2.tools.github_issue_state<span class="w"> </span>record<span class="w"> </span>--repo<span class="w"> </span>&lt;owner/repo&gt;<span class="w"> </span>--number<span class="w"> </span><span class="m">70</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">    </span>--outcome<span class="w"> </span><span class="k">done</span><span class="w"> </span>--comment<span class="w"> </span><span class="s2">&quot;processed -&gt; /data/project/3500008806&quot;</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">    </span>--outcome<span class="w"> </span><span class="k">done</span><span class="w"> </span>--comment<span class="w"> </span><span class="s2">"processed -&gt; /data/project/3500008806"</span>
 </code></pre></div>
 <p><code>--outcome</code> is one of <code>claim</code> (adds <code>bfs-processing</code>), <code>done</code> (swaps to <code>bfs-done</code>), or <code>failed</code> (swaps to <code>bfs-failed</code>).</p>
 <hr />

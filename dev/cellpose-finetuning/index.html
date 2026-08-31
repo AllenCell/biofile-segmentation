@@ -2865,9 +2865,9 @@ control the XY/YZ/XZ mix (fractions need not sum to 1; they're normalized):</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1"># Skip slices crowded with apoptotic cells; over-represent slices containing mitotics;</span>
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="c1"># require at least 30% of the selected slices to contain a metaphase object.</span>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>bfs<span class="w"> </span>train<span class="w"> </span>...<span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>--skip-class<span class="w"> </span><span class="s2">&quot;apoptosis&gt;3&quot;</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span>--boost-class<span class="w"> </span><span class="s2">&quot;metaphase&gt;=2&quot;</span><span class="w"> </span><span class="se">\</span>
-<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span>--frac-class<span class="w"> </span><span class="s2">&quot;metaphase&gt;=1:0.3&quot;</span>
+<a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span>--skip-class<span class="w"> </span><span class="s2">"apoptosis&gt;3"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span>--boost-class<span class="w"> </span><span class="s2">"metaphase&gt;=2"</span><span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span>--frac-class<span class="w"> </span><span class="s2">"metaphase&gt;=1:0.3"</span>
 </code></pre></div>
 <p><code>--boost-class</code> does <strong>prioritized sampling</strong> (rare phenotypes are picked first when capping),
 not duplication. Rules are <code>class OP threshold</code> strings (<code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code>, <code>&lt;=</code>, <code>==</code>).</p>

@@ -2864,7 +2864,7 @@ each is a real, separate cause:</p>
 <li>
 <p><strong>Verify the compiler is visible to Python:</strong>
    <div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="c"># Lists installed VS/Build Tools instances (should show your install)</span>
-<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="p">&amp;</span> <span class="s2">&quot;${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe&quot;</span> <span class="n">-products</span> <span class="p">*</span> <span class="n">-property</span> <span class="n">displayName</span>
+<a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="p">&amp;</span> <span class="s2">"${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"</span> <span class="n">-products</span> <span class="p">*</span> <span class="n">-property</span> <span class="n">displayName</span>
 </code></pre></div>
    If this prints nothing, the toolchain isn't installed where setuptools expects — reinstall
    the Build Tools.</p>
@@ -2916,7 +2916,7 @@ dependencies and needs no compiler at all.</p>
 <h3 id="modulenotfounderror-no-module-named-bfs">ModuleNotFoundError: No module named 'BFS'<a class="headerlink" href="#modulenotfounderror-no-module-named-bfs" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">BFS</span>
-<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="c1"># ModuleNotFoundError: No module named &#39;BFS&#39;</span>
+<a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="c1"># ModuleNotFoundError: No module named 'BFS'</span>
 </code></pre></div></p>
 <p><strong>Solution 1: Install in Editable Mode</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
@@ -2929,7 +2929,7 @@ dependencies and needs no compiler at all.</p>
 <a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="c1"># Ensure /path/to/BFS is in the path</span>
 </code></pre></div></p>
 <p><strong>Solution 3: Add to PYTHONPATH</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">&quot;/path/to/BFS:</span><span class="nv">$PYTHONPATH</span><span class="s2">&quot;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PYTHONPATH</span><span class="o">=</span><span class="s2">"/path/to/BFS:</span><span class="nv">$PYTHONPATH</span><span class="s2">"</span>
 </code></pre></div></p>
 <h3 id="importerror-dll-load-failed-windows">ImportError: DLL load failed (Windows)<a class="headerlink" href="#importerror-dll-load-failed-windows" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -2945,11 +2945,11 @@ dependencies and needs no compiler at all.</p>
 <h3 id="importerror-cannot-import-name-cellposemodel">ImportError: cannot import name 'CellposeModel'<a class="headerlink" href="#importerror-cannot-import-name-cellposemodel" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cellpose.models</span><span class="w"> </span><span class="kn">import</span> <span class="n">CellposeModel</span>
-<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="c1"># ImportError: cannot import name &#39;CellposeModel&#39;</span>
+<a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="c1"># ImportError: cannot import name 'CellposeModel'</span>
 </code></pre></div></p>
 <p><strong>Solution:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a><span class="c1"># Check Cellpose version</span>
-<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cellpose; print(cellpose.__version__)&quot;</span>
+<a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(cellpose.__version__)"</span>
 <a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a>
 <a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a><span class="c1"># Reinstall correct version</span>
 <a id="__codelineno-25-5" name="__codelineno-25-5" href="#__codelineno-25-5"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>cellpose
@@ -2985,12 +2985,12 @@ dependencies and needs no compiler at all.</p>
 <a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>torch<span class="w"> </span>torchvision
 <a id="__codelineno-29-5" name="__codelineno-29-5" href="#__codelineno-29-5"></a>
 <a id="__codelineno-29-6" name="__codelineno-29-6" href="#__codelineno-29-6"></a><span class="c1"># Install with CUDA 13.2 (default; needs NVIDIA driver R580+)</span>
-<a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.12.0<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.27.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
-<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a><span class="c1"># Or CUDA 13.0 fallback (R570+ drivers):</span>
-<a id="__codelineno-29-9" name="__codelineno-29-9" href="#__codelineno-29-9"></a><span class="c1"># pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130</span>
+<a id="__codelineno-29-7" name="__codelineno-29-7" href="#__codelineno-29-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.12.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.27.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
+<a id="__codelineno-29-8" name="__codelineno-29-8" href="#__codelineno-29-8"></a><span class="c1"># Or CUDA 13.0 fallback (R570-R579 drivers):</span>
+<a id="__codelineno-29-9" name="__codelineno-29-9" href="#__codelineno-29-9"></a><span class="c1"># pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130</span>
 <a id="__codelineno-29-10" name="__codelineno-29-10" href="#__codelineno-29-10"></a>
 <a id="__codelineno-29-11" name="__codelineno-29-11" href="#__codelineno-29-11"></a><span class="c1"># Verify</span>
-<a id="__codelineno-29-12" name="__codelineno-29-12" href="#__codelineno-29-12"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import torch; print(f&#39;CUDA available: {torch.cuda.is_available()}&#39;)&quot;</span>
+<a id="__codelineno-29-12" name="__codelineno-29-12" href="#__codelineno-29-12"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import torch; print(f'CUDA available: {torch.cuda.is_available()}')"</span>
 </code></pre></div></p>
 <h3 id="cuda-version-mismatch">CUDA Version Mismatch<a class="headerlink" href="#cuda-version-mismatch" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -3002,9 +3002,9 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a>
 <a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="c1"># Install PyTorch matching the detected driver:</span>
 <a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a><span class="c1"># R580+ → cu132 (default; full Blackwell perf)</span>
-<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.12.0<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.27.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
+<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.12.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.27.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu132
 <a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a><span class="c1"># R570-R579 → cu130 (fallback)</span>
-<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.12.0<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.27.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu130
+<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a>pip3<span class="w"> </span>install<span class="w"> </span><span class="nv">torch</span><span class="o">==</span><span class="m">2</span>.12.1<span class="w"> </span><span class="nv">torchvision</span><span class="o">==</span><span class="m">0</span>.27.0<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu130
 </code></pre></div></p>
 <p><strong>Supported CUDA / Driver Matrix:</strong></p>
 <table>
@@ -3020,13 +3020,13 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <tr>
 <td>≥ R580</td>
 <td>cu132</td>
-<td><code>pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132</code></td>
+<td><code>pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132</code></td>
 <td><strong>Default.</strong> Full Blackwell optimizations for Cellpose 4</td>
 </tr>
 <tr>
 <td>≥ R570, &lt; R580</td>
 <td>cu130</td>
-<td><code>pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130</code></td>
+<td><code>pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130</code></td>
 <td>Fallback. Most Blackwell features work; cu132-only kernels unavailable</td>
 </tr>
 <tr>
@@ -3040,14 +3040,14 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <h3 id="cupy-installation-issues">CuPy Installation Issues<a class="headerlink" href="#cupy-installation-issues" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">cupy</span>
-<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a><span class="c1"># ModuleNotFoundError: No module named &#39;cupy&#39;</span>
+<a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a><span class="c1"># ModuleNotFoundError: No module named 'cupy'</span>
 </code></pre></div></p>
 <p><strong>Solution:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-33-1" name="__codelineno-33-1" href="#__codelineno-33-1"></a><span class="c1"># Install CuPy for CUDA 13.x</span>
 <a id="__codelineno-33-2" name="__codelineno-33-2" href="#__codelineno-33-2"></a>pip<span class="w"> </span>install<span class="w"> </span>cupy-cuda13x
 <a id="__codelineno-33-3" name="__codelineno-33-3" href="#__codelineno-33-3"></a>
 <a id="__codelineno-33-4" name="__codelineno-33-4" href="#__codelineno-33-4"></a><span class="c1"># Verify</span>
-<a id="__codelineno-33-5" name="__codelineno-33-5" href="#__codelineno-33-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import cupy as cp; print(cp.cuda.runtime.getDeviceCount())&quot;</span>
+<a id="__codelineno-33-5" name="__codelineno-33-5" href="#__codelineno-33-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cupy as cp; print(cp.cuda.runtime.getDeviceCount())"</span>
 </code></pre></div></p>
 <h3 id="out-of-gpu-memory">Out of GPU Memory<a class="headerlink" href="#out-of-gpu-memory" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -3055,15 +3055,15 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 </code></pre></div></p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Reduce Batch Size</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_batch_size&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>  <span class="c1"># Instead of 32</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-35-1" name="__codelineno-35-1" href="#__codelineno-35-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_batch_size"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>  <span class="c1"># Instead of 32</span>
 </code></pre></div></p>
 <p><strong>2. Reduce Workers</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_workers&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>  <span class="c1"># Instead of 6</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-36-1" name="__codelineno-36-1" href="#__codelineno-36-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>  <span class="c1"># Instead of 6</span>
 </code></pre></div></p>
 <p><strong>3. Process Smaller Chunks</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-37-1" name="__codelineno-37-1" href="#__codelineno-37-1"></a><span class="c1"># Process timepoints individually</span>
 <a id="__codelineno-37-2" name="__codelineno-37-2" href="#__codelineno-37-2"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
-<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_timepoints&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-37-3" name="__codelineno-37-3" href="#__codelineno-37-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
 <a id="__codelineno-37-4" name="__codelineno-37-4" href="#__codelineno-37-4"></a>    <span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>4. Use CPU Mode</strong>
@@ -3080,23 +3080,23 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <h2 id="file-io-issues">File I/O Issues<a class="headerlink" href="#file-io-issues" title="Permanent link">&para;</a></h2>
 <h3 id="file-not-found">File Not Found<a class="headerlink" href="#file-not-found" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>FileNotFoundError: [Errno 2] No such file or directory: &#39;/path/to/data.nd2&#39;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>FileNotFoundError: [Errno 2] No such file or directory: '/path/to/data.nd2'
 </code></pre></div></p>
 <p><strong>Solution:</strong></p>
 <p><strong>1. Check Path</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a><span class="n">p</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/path/to/data.nd2&quot;</span><span class="p">)</span>
-<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Exists: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
-<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Absolute: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">absolute</span><span class="p">()</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a><span class="n">p</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/data.nd2"</span><span class="p">)</span>
+<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Exists: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Absolute: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">absolute</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>2. Use Raw Strings (Windows)</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a><span class="c1"># Wrong (escapes interpreted)</span>
-<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">&quot;C:\Users\data</span><span class="se">\f</span><span class="s2">ile.nd2&quot;</span>
+<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">"C:\Users\data</span><span class="se">\f</span><span class="s2">ile.nd2"</span>
 <a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>
 <a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a><span class="c1"># Correct</span>
-<a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a><span class="n">path</span> <span class="o">=</span> <span class="sa">r</span><span class="s2">&quot;C:\Users\data\file.nd2&quot;</span>
+<a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a><span class="n">path</span> <span class="o">=</span> <span class="sa">r</span><span class="s2">"C:\Users\data\file.nd2"</span>
 <a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a><span class="c1"># OR</span>
-<a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">&quot;C:/Users/data/file.nd2&quot;</span>
+<a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">"C:/Users/data/file.nd2"</span>
 </code></pre></div></p>
 <h3 id="cannot-read-nd2czi-files">Cannot Read ND2/CZI Files<a class="headerlink" href="#cannot-read-nd2czi-files" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -3109,7 +3109,7 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="c1"># Try opening with bioio</span>
 <a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
 <a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a><span class="s">from bioio import BioImage</span>
-<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a><span class="s">img = BioImage(&quot;data.nd2&quot;)</span>
+<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a><span class="s">img = BioImage("data.nd2")</span>
 <a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a><span class="s">print(img.shape)</span>
 <a id="__codelineno-45-6" name="__codelineno-45-6" href="#__codelineno-45-6"></a><span class="s">print(img.dims)</span>
 <a id="__codelineno-45-7" name="__codelineno-45-7" href="#__codelineno-45-7"></a><span class="s">EOF</span>
@@ -3118,14 +3118,14 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
 <a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>
 <a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a><span class="c1"># Read original</span>
-<a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">&quot;data.nd2&quot;</span><span class="p">)</span>
+<a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"data.nd2"</span><span class="p">)</span>
 <a id="__codelineno-46-5" name="__codelineno-46-5" href="#__codelineno-46-5"></a>
 <a id="__codelineno-46-6" name="__codelineno-46-6" href="#__codelineno-46-6"></a><span class="c1"># Save as OME-TIFF</span>
-<a id="__codelineno-46-7" name="__codelineno-46-7" href="#__codelineno-46-7"></a><span class="n">img</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">&quot;data.ome.tiff&quot;</span><span class="p">)</span>
+<a id="__codelineno-46-7" name="__codelineno-46-7" href="#__codelineno-46-7"></a><span class="n">img</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">"data.ome.tiff"</span><span class="p">)</span>
 </code></pre></div></p>
 <h3 id="permission-denied">Permission Denied<a class="headerlink" href="#permission-denied" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>PermissionError: [Errno 13] Permission denied: &#39;/path/to/output.tif&#39;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>PermissionError: [Errno 13] Permission denied: '/path/to/output.tif'
 </code></pre></div></p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Check File Permissions</strong>
@@ -3148,9 +3148,9 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <p><strong>Solution 1: Use Dask for Lazy Loading</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
 <a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>
-<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a><span class="c1"># Lazy loading (doesn&#39;t load full array into memory)</span>
-<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">&quot;large_file.nd2&quot;</span><span class="p">)</span>
-<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">&quot;ZYX&quot;</span><span class="p">)</span>  <span class="c1"># Dask array</span>
+<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a><span class="c1"># Lazy loading (doesn't load full array into memory)</span>
+<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"large_file.nd2"</span><span class="p">)</span>
+<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">"ZYX"</span><span class="p">)</span>  <span class="c1"># Dask array</span>
 <a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a>
 <a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a><span class="c1"># Process chunks</span>
 <a id="__codelineno-50-8" name="__codelineno-50-8" href="#__codelineno-50-8"></a><span class="k">for</span> <span class="n">z</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]):</span>
@@ -3160,7 +3160,7 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <p><strong>Solution 2: Process Timepoints Individually</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="c1"># Instead of loading full 4D volume</span>
 <a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
-<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_timepoints&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
 <a id="__codelineno-51-4" name="__codelineno-51-4" href="#__codelineno-51-4"></a>    <span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 </code></pre></div></p>
 <hr />
@@ -3175,31 +3175,31 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="c1"># Measure cell diameter in pixels</span>
 <a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a><span class="c1"># Set seg_diameter to average diameter</span>
 <a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>
-<a id="__codelineno-52-4" name="__codelineno-52-4" href="#__codelineno-52-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_diameter&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mf">30.0</span>  <span class="c1"># Example</span>
+<a id="__codelineno-52-4" name="__codelineno-52-4" href="#__codelineno-52-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_diameter"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">30.0</span>  <span class="c1"># Example</span>
 </code></pre></div></p>
 <p><strong>2. Adjust Flow Threshold</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a><span class="c1"># Lower = more cells detected (more false positives)</span>
 <a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a><span class="c1"># Higher = fewer cells detected (more false negatives)</span>
 <a id="__codelineno-53-3" name="__codelineno-53-3" href="#__codelineno-53-3"></a>
-<a id="__codelineno-53-4" name="__codelineno-53-4" href="#__codelineno-53-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_flow_threshold&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.4</span>  <span class="c1"># Default</span>
+<a id="__codelineno-53-4" name="__codelineno-53-4" href="#__codelineno-53-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_flow_threshold"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.4</span>  <span class="c1"># Default</span>
 <a id="__codelineno-53-5" name="__codelineno-53-5" href="#__codelineno-53-5"></a><span class="c1"># Try 0.3-0.6 range</span>
 </code></pre></div></p>
 <p><strong>3. Adjust Cell Probability Threshold</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a><span class="c1"># Lower = more cells (more false positives)</span>
 <a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a><span class="c1"># Higher = fewer cells (more false negatives)</span>
 <a id="__codelineno-54-3" name="__codelineno-54-3" href="#__codelineno-54-3"></a>
-<a id="__codelineno-54-4" name="__codelineno-54-4" href="#__codelineno-54-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_cellprob_threshold&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.0</span>  <span class="c1"># Default</span>
+<a id="__codelineno-54-4" name="__codelineno-54-4" href="#__codelineno-54-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_cellprob_threshold"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.0</span>  <span class="c1"># Default</span>
 <a id="__codelineno-54-5" name="__codelineno-54-5" href="#__codelineno-54-5"></a><span class="c1"># Try -2.0 to 2.0 range</span>
 </code></pre></div></p>
 <p><strong>4. Try Different Segmentation Method</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="c1"># For 3D data, try different methods</span>
-<a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_method&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;2d_stitched&quot;</span>  <span class="c1"># Fast, good for most cases</span>
+<a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"2d_stitched"</span>  <span class="c1"># Fast, good for most cases</span>
 <a id="__codelineno-55-3" name="__codelineno-55-3" href="#__codelineno-55-3"></a><span class="c1"># OR</span>
-<a id="__codelineno-55-4" name="__codelineno-55-4" href="#__codelineno-55-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_method&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;3d&quot;</span>  <span class="c1"># Slower, better for touching cells</span>
+<a id="__codelineno-55-4" name="__codelineno-55-4" href="#__codelineno-55-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"3d"</span>  <span class="c1"># Slower, better for touching cells</span>
 </code></pre></div></p>
 <p><strong>5. Denoise First</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;denoise_enabled&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;True&quot;</span>
-<a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;denoise_channels&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;0&quot;</span>  <span class="c1"># Channel to segment</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"True"</span>
+<a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_channels"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"0"</span>  <span class="c1"># Channel to segment</span>
 </code></pre></div></p>
 <h3 id="segmentation-crashes">Segmentation Crashes<a class="headerlink" href="#segmentation-crashes" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -3208,11 +3208,11 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 </code></pre></div></p>
 <p><strong>Solution 1: Out of Memory</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a><span class="c1"># Reduce memory usage</span>
-<a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_workers&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
-<a id="__codelineno-58-3" name="__codelineno-58-3" href="#__codelineno-58-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_batch_size&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>
+<a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
+<a id="__codelineno-58-3" name="__codelineno-58-3" href="#__codelineno-58-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_batch_size"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>
 <a id="__codelineno-58-4" name="__codelineno-58-4" href="#__codelineno-58-4"></a>
 <a id="__codelineno-58-5" name="__codelineno-58-5" href="#__codelineno-58-5"></a><span class="c1"># Or process timepoints individually (1-based indexing)</span>
-<a id="__codelineno-58-6" name="__codelineno-58-6" href="#__codelineno-58-6"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_timepoints&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;1-5&quot;</span>  <span class="c1"># Process first 5 timepoints</span>
+<a id="__codelineno-58-6" name="__codelineno-58-6" href="#__codelineno-58-6"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"1-5"</span>  <span class="c1"># Process first 5 timepoints</span>
 </code></pre></div></p>
 <p><strong>Solution 2: Stack Overflow (Windows)</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a><span class="c1"># Increase stack size</span>
@@ -3227,7 +3227,7 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cellpose</span><span class="w"> </span><span class="kn">import</span> <span class="n">models</span>
 <a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>
 <a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a><span class="c1"># This will download models</span>
-<a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a><span class="n">model</span> <span class="o">=</span> <span class="n">models</span><span class="o">.</span><span class="n">Cellpose</span><span class="p">(</span><span class="n">model_type</span><span class="o">=</span><span class="s1">&#39;cyto3&#39;</span><span class="p">)</span>
+<a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a><span class="n">model</span> <span class="o">=</span> <span class="n">models</span><span class="o">.</span><span class="n">Cellpose</span><span class="p">(</span><span class="n">model_type</span><span class="o">=</span><span class="s1">'cyto3'</span><span class="p">)</span>
 </code></pre></div></p>
 <hr />
 <h2 id="memory-issues">Memory Issues<a class="headerlink" href="#memory-issues" title="Permanent link">&para;</a></h2>
@@ -3239,23 +3239,23 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Monitor Memory Usage</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">psutil</span>
-<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;RAM: </span><span class="si">{</span><span class="n">psutil</span><span class="o">.</span><span class="n">virtual_memory</span><span class="p">()</span><span class="o">.</span><span class="n">percent</span><span class="si">}</span><span class="s2">%&quot;</span><span class="p">)</span>
+<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"RAM: </span><span class="si">{</span><span class="n">psutil</span><span class="o">.</span><span class="n">virtual_memory</span><span class="p">()</span><span class="o">.</span><span class="n">percent</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>2. Reduce Parallel Workers</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_workers&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>  <span class="c1"># Fewer parallel processes</span>
-<a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;denoise_max_workers&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>  <span class="c1"># Fewer parallel processes</span>
+<a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_max_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
 </code></pre></div></p>
 <p><strong>3. Process in Chunks</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="c1"># Process timepoints individually instead of all at once</span>
 <a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
-<a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_timepoints&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
 <a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>    <span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>4. Use Lazy Loading</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
 <a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>
-<a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">&quot;large.nd2&quot;</span><span class="p">)</span>
-<a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">&quot;ZYX&quot;</span><span class="p">)</span>  <span class="c1"># Dask array (lazy)</span>
+<a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"large.nd2"</span><span class="p">)</span>
+<a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">"ZYX"</span><span class="p">)</span>  <span class="c1"># Dask array (lazy)</span>
 <a id="__codelineno-65-5" name="__codelineno-65-5" href="#__codelineno-65-5"></a><span class="c1"># Only loaded when .compute() called</span>
 </code></pre></div></p>
 <p><strong>5. Increase System Swap</strong></p>
@@ -3287,7 +3287,7 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <p><strong>3. Restart Kernel Between Batches</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a><span class="c1"># In scripts, process files individually</span>
 <a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a><span class="k">for</span> <span class="n">file</span> <span class="ow">in</span> <span class="n">files</span><span class="p">:</span>
-<a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">([</span><span class="s2">&quot;python&quot;</span><span class="p">,</span> <span class="s2">&quot;process_single.py&quot;</span><span class="p">,</span> <span class="n">file</span><span class="p">])</span>
+<a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">([</span><span class="s2">"python"</span><span class="p">,</span> <span class="s2">"process_single.py"</span><span class="p">,</span> <span class="n">file</span><span class="p">])</span>
 <a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>    <span class="c1"># New process each time = fresh memory</span>
 </code></pre></div></p>
 <hr />
@@ -3304,20 +3304,20 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <p><strong>2. Increase Parallel Workers</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a><span class="n">n_cores</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">cpu_count</span><span class="p">()</span>
-<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_workers&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="n">n_cores</span> <span class="o">-</span> <span class="mi">2</span>  <span class="c1"># Leave 2 cores free</span>
+<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="n">n_cores</span> <span class="o">-</span> <span class="mi">2</span>  <span class="c1"># Leave 2 cores free</span>
 </code></pre></div></p>
 <p><strong>3. Use Simpler Segmentation Method</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="c1"># Faster</span>
-<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_method&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;2d_stitched&quot;</span>
+<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"2d_stitched"</span>
 <a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>
 <a id="__codelineno-72-4" name="__codelineno-72-4" href="#__codelineno-72-4"></a><span class="c1"># Slower but more accurate</span>
-<a id="__codelineno-72-5" name="__codelineno-72-5" href="#__codelineno-72-5"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;seg_method&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;3d&quot;</span>
+<a id="__codelineno-72-5" name="__codelineno-72-5" href="#__codelineno-72-5"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"3d"</span>
 </code></pre></div></p>
 <p><strong>4. Skip Unnecessary Steps</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="c1"># Disable steps you don&#39;t need</span>
-<a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;crop_enabled&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;False&quot;</span>
-<a id="__codelineno-73-3" name="__codelineno-73-3" href="#__codelineno-73-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;denoise_enabled&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;False&quot;</span>
-<a id="__codelineno-73-4" name="__codelineno-73-4" href="#__codelineno-73-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">&quot;black_ref_enabled&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;False&quot;</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="c1"># Disable steps you don't need</span>
+<a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"crop_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
+<a id="__codelineno-73-3" name="__codelineno-73-3" href="#__codelineno-73-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
+<a id="__codelineno-73-4" name="__codelineno-73-4" href="#__codelineno-73-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"black_ref_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
 </code></pre></div></p>
 <p><strong>5. Profile Code</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="c1"># Find bottlenecks</span>
@@ -3393,7 +3393,7 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 <h3 id="multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files<a class="headerlink" href="#multiple-reader-error-opening-zarr-files" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>MultipleReaderError: Multiple plugins found capable of reading *.zarr.
-<a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>Select plugin from {&#39;napari&#39;: &#39;napari builtins&#39;, &#39;napari-ome-zarr&#39;: &#39;napari-ome-zarr&#39;}
+<a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>Select plugin from {'napari': 'napari builtins', 'napari-ome-zarr': 'napari-ome-zarr'}
 </code></pre></div></p>
 <p><strong>Cause:</strong>
 Both napari builtins and <code>napari-ome-zarr</code> can read <code>.zarr</code> files. Napari doesn't know which to use.</p>
@@ -3401,7 +3401,7 @@ Both napari builtins and <code>napari-ome-zarr</code> can read <code>.zarr</code
 <p>Run once in the napari console (<code>Plugins → napari console</code>):
 <div class="highlight"><pre><span></span><code><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">napari.settings</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_settings</span>
 <a id="__codelineno-86-2" name="__codelineno-86-2" href="#__codelineno-86-2"></a><span class="n">settings</span> <span class="o">=</span> <span class="n">get_settings</span><span class="p">()</span>
-<a id="__codelineno-86-3" name="__codelineno-86-3" href="#__codelineno-86-3"></a><span class="n">settings</span><span class="o">.</span><span class="n">plugins</span><span class="o">.</span><span class="n">extension2reader</span><span class="p">[</span><span class="s2">&quot;.zarr&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;napari-ome-zarr&quot;</span>
+<a id="__codelineno-86-3" name="__codelineno-86-3" href="#__codelineno-86-3"></a><span class="n">settings</span><span class="o">.</span><span class="n">plugins</span><span class="o">.</span><span class="n">extension2reader</span><span class="p">[</span><span class="s2">".zarr"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"napari-ome-zarr"</span>
 <a id="__codelineno-86-4" name="__codelineno-86-4" href="#__codelineno-86-4"></a><span class="n">settings</span><span class="o">.</span><span class="n">save</span><span class="p">()</span>
 </code></pre></div>
 This persists across sessions.</p>
@@ -3451,14 +3451,14 @@ Call the BFS2 monkey-patch after creating the napari viewer:
 </code></pre></div></p>
 <h3 id="tests-fail-with-import-errors">Tests Fail with Import Errors<a class="headerlink" href="#tests-fail-with-import-errors" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-93-1" name="__codelineno-93-1" href="#__codelineno-93-1"></a>ImportError: cannot import name &#39;run_crop&#39;
+<div class="highlight"><pre><span></span><code><a id="__codelineno-93-1" name="__codelineno-93-1" href="#__codelineno-93-1"></a>ImportError: cannot import name 'run_crop'
 </code></pre></div></p>
 <p><strong>Solution:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-94-1" name="__codelineno-94-1" href="#__codelineno-94-1"></a><span class="c1"># Install BFS2 in editable mode</span>
 <a id="__codelineno-94-2" name="__codelineno-94-2" href="#__codelineno-94-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
 <a id="__codelineno-94-3" name="__codelineno-94-3" href="#__codelineno-94-3"></a>
 <a id="__codelineno-94-4" name="__codelineno-94-4" href="#__codelineno-94-4"></a><span class="c1"># Verify</span>
-<a id="__codelineno-94-5" name="__codelineno-94-5" href="#__codelineno-94-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;from BFS.preprocessing import crop; print(&#39;OK&#39;)&quot;</span>
+<a id="__codelineno-94-5" name="__codelineno-94-5" href="#__codelineno-94-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from BFS.preprocessing import crop; print('OK')"</span>
 </code></pre></div></p>
 <h3 id="gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System<a class="headerlink" href="#gpu-tests-fail-on-cpu-only-system" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
@@ -3466,7 +3466,7 @@ Call the BFS2 monkey-patch after creating the napari viewer:
 </code></pre></div></p>
 <p><strong>Solution:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-96-1" name="__codelineno-96-1" href="#__codelineno-96-1"></a><span class="c1"># Skip GPU tests</span>
-<a id="__codelineno-96-2" name="__codelineno-96-2" href="#__codelineno-96-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;not gpu&quot;</span>
+<a id="__codelineno-96-2" name="__codelineno-96-2" href="#__codelineno-96-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"not gpu"</span>
 <a id="__codelineno-96-3" name="__codelineno-96-3" href="#__codelineno-96-3"></a>
 <a id="__codelineno-96-4" name="__codelineno-96-4" href="#__codelineno-96-4"></a><span class="c1"># Or configure pytest to always skip</span>
 <a id="__codelineno-96-5" name="__codelineno-96-5" href="#__codelineno-96-5"></a><span class="c1"># pytest.ini:</span>
@@ -3477,7 +3477,7 @@ Call the BFS2 monkey-patch after creating the napari viewer:
 <h3 id="tests-take-too-long">Tests Take Too Long<a class="headerlink" href="#tests-take-too-long" title="Permanent link">&para;</a></h3>
 <p><strong>Solution:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-97-1" name="__codelineno-97-1" href="#__codelineno-97-1"></a><span class="c1"># Run only fast tests</span>
-<a id="__codelineno-97-2" name="__codelineno-97-2" href="#__codelineno-97-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">&quot;unit and not slow&quot;</span>
+<a id="__codelineno-97-2" name="__codelineno-97-2" href="#__codelineno-97-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span>
 <a id="__codelineno-97-3" name="__codelineno-97-3" href="#__codelineno-97-3"></a>
 <a id="__codelineno-97-4" name="__codelineno-97-4" href="#__codelineno-97-4"></a><span class="c1"># Use parallel execution</span>
 <a id="__codelineno-97-5" name="__codelineno-97-5" href="#__codelineno-97-5"></a>pytest<span class="w"> </span>-n<span class="w"> </span>auto
@@ -3531,20 +3531,20 @@ Call the BFS2 monkey-patch after creating the napari viewer:
 <a id="__codelineno-98-6" name="__codelineno-98-6" href="#__codelineno-98-6"></a><span class="s">import torch</span>
 <a id="__codelineno-98-7" name="__codelineno-98-7" href="#__codelineno-98-7"></a><span class="s">import numpy as np</span>
 <a id="__codelineno-98-8" name="__codelineno-98-8" href="#__codelineno-98-8"></a>
-<a id="__codelineno-98-9" name="__codelineno-98-9" href="#__codelineno-98-9"></a><span class="s">print(f&quot;OS: {platform.system()} {platform.release()}&quot;)</span>
-<a id="__codelineno-98-10" name="__codelineno-98-10" href="#__codelineno-98-10"></a><span class="s">print(f&quot;Python: {sys.version}&quot;)</span>
-<a id="__codelineno-98-11" name="__codelineno-98-11" href="#__codelineno-98-11"></a><span class="s">print(f&quot;NumPy: {np.__version__}&quot;)</span>
-<a id="__codelineno-98-12" name="__codelineno-98-12" href="#__codelineno-98-12"></a><span class="s">print(f&quot;PyTorch: {torch.__version__}&quot;)</span>
-<a id="__codelineno-98-13" name="__codelineno-98-13" href="#__codelineno-98-13"></a><span class="s">print(f&quot;Cellpose: {cellpose.__version__}&quot;)</span>
-<a id="__codelineno-98-14" name="__codelineno-98-14" href="#__codelineno-98-14"></a><span class="s">print(f&quot;CUDA available: {torch.cuda.is_available()}&quot;)</span>
+<a id="__codelineno-98-9" name="__codelineno-98-9" href="#__codelineno-98-9"></a><span class="s">print(f"OS: {platform.system()} {platform.release()}")</span>
+<a id="__codelineno-98-10" name="__codelineno-98-10" href="#__codelineno-98-10"></a><span class="s">print(f"Python: {sys.version}")</span>
+<a id="__codelineno-98-11" name="__codelineno-98-11" href="#__codelineno-98-11"></a><span class="s">print(f"NumPy: {np.__version__}")</span>
+<a id="__codelineno-98-12" name="__codelineno-98-12" href="#__codelineno-98-12"></a><span class="s">print(f"PyTorch: {torch.__version__}")</span>
+<a id="__codelineno-98-13" name="__codelineno-98-13" href="#__codelineno-98-13"></a><span class="s">print(f"Cellpose: {cellpose.__version__}")</span>
+<a id="__codelineno-98-14" name="__codelineno-98-14" href="#__codelineno-98-14"></a><span class="s">print(f"CUDA available: {torch.cuda.is_available()}")</span>
 <a id="__codelineno-98-15" name="__codelineno-98-15" href="#__codelineno-98-15"></a><span class="s">if torch.cuda.is_available():</span>
-<a id="__codelineno-98-16" name="__codelineno-98-16" href="#__codelineno-98-16"></a><span class="s">    print(f&quot;CUDA version: {torch.version.cuda}&quot;)</span>
-<a id="__codelineno-98-17" name="__codelineno-98-17" href="#__codelineno-98-17"></a><span class="s">    print(f&quot;GPU: {torch.cuda.get_device_name(0)}&quot;)</span>
+<a id="__codelineno-98-16" name="__codelineno-98-16" href="#__codelineno-98-16"></a><span class="s">    print(f"CUDA version: {torch.version.cuda}")</span>
+<a id="__codelineno-98-17" name="__codelineno-98-17" href="#__codelineno-98-17"></a><span class="s">    print(f"GPU: {torch.cuda.get_device_name(0)}")</span>
 <a id="__codelineno-98-18" name="__codelineno-98-18" href="#__codelineno-98-18"></a>
 <a id="__codelineno-98-19" name="__codelineno-98-19" href="#__codelineno-98-19"></a><span class="s"># Conda environment</span>
 <a id="__codelineno-98-20" name="__codelineno-98-20" href="#__codelineno-98-20"></a><span class="s">import subprocess</span>
-<a id="__codelineno-98-21" name="__codelineno-98-21" href="#__codelineno-98-21"></a><span class="s">result = subprocess.run([&quot;conda&quot;, &quot;list&quot;], capture_output=True, text=True)</span>
-<a id="__codelineno-98-22" name="__codelineno-98-22" href="#__codelineno-98-22"></a><span class="s">print(&quot;\nConda packages:&quot;)</span>
+<a id="__codelineno-98-21" name="__codelineno-98-21" href="#__codelineno-98-21"></a><span class="s">result = subprocess.run(["conda", "list"], capture_output=True, text=True)</span>
+<a id="__codelineno-98-22" name="__codelineno-98-22" href="#__codelineno-98-22"></a><span class="s">print("\nConda packages:")</span>
 <a id="__codelineno-98-23" name="__codelineno-98-23" href="#__codelineno-98-23"></a><span class="s">print(result.stdout)</span>
 <a id="__codelineno-98-24" name="__codelineno-98-24" href="#__codelineno-98-24"></a><span class="s">EOF</span>
 </code></pre></div>

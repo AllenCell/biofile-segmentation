@@ -2785,17 +2785,17 @@ implementation workflow follows.</p>
 <li>Dark Plotly theme (<code>plotly_dark</code> + custom palette) in <code>track_plots.py</code>.</li>
 </ul>
 <h2 id="3-target-architecture">3. Target architecture<a class="headerlink" href="#3-target-architecture" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>dmc.MantineProvider(forceColorScheme=&quot;dark&quot;, theme=BFS_THEME)
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>dmc.MantineProvider(forceColorScheme="dark", theme=BFS_THEME)
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>└── dmc.AppShell  (header + left navbar/control rail + main)
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    ├── AppShellHeader: logo ◳ + &quot;BFS Data Viewer&quot; + live status pill + theme toggle
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    ├── AppShellHeader: logo ◳ + "BFS Data Viewer" + live status pill + theme toggle
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    ├── AppShellNavbar (width ~320, collapsible via Burger on small windows):
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    │     Accordion / Stack of control sections:
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    │       • Data:    Scene (Select), Tracks (MultiSelect, searchable, &quot;all if empty&quot;)
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    │       • Data:    Scene (Select), Tracks (MultiSelect, searchable, "all if empty")
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    │       • Chart:   Type (SegmentedControl), X (Select), Y (MultiSelect multi-feature),
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    │                  Color by (Select), Facet by (Select)
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    │       • Filters: Class include (MultiSelect chips), Timepoint (RangeSlider),
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    │                  per-numeric-feature RangeSliders (added on demand from a
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    │                  &quot;Add filter&quot; Select), Confidence (RangeSlider 0–1)
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    │                  "Add filter" Select), Confidence (RangeSlider 0–1)
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    │       • Actions: Visualize in napari, Export HTML, Export MP4, Reset filters
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    ├── AppShellMain:
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    │     • Stats row: dmc.SimpleGrid of dmc.Card KPIs
