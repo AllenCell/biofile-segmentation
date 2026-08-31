@@ -44,6 +44,7 @@ class TestPatchInstallerConstants:
         BFS2_BRANCH = "main"
         BFS2_BASE_DEPS = []  # __BASE_DEPS__
         BFS2_OPTIONAL_DEPS = {}  # __OPTIONAL_DEPS__
+        BFS2_OVERRIDE_DEPS = []  # __OVERRIDE_DEPS__
     """)
 
     def _patch_and_return(self, version: str, repo_url: str, branch: str) -> str:
@@ -58,7 +59,8 @@ class TestPatchInstallerConstants:
                 "project": {
                     "dependencies": ["numpy>=1.24"],
                     "optional-dependencies": {"dev": ["pytest"]},
-                }
+                },
+                "tool": {"uv": {"override-dependencies": ["napari[pyside6]>=0.8"]}},
             }
             return build_mod.patch_installer_constants(version, repo_url, branch)
 
@@ -95,6 +97,25 @@ class TestPatchInstallerConstants:
         result = self._patch_and_return("2.6.0", "https://example.com/repo.git", "v2.6.0")
         assert "pytest" in result
         assert "# __OPTIONAL_DEPS__" not in result
+
+    def test_patch_installer_constants_override_deps_injected(self):
+        """Test that [tool.uv] override-dependencies is carried into the bundle."""
+        result = self._patch_and_return("2.6.0", "https://example.com/repo.git", "v2.6.0")
+        assert "napari[pyside6]>=0.8" in result
+        assert "# __OVERRIDE_DEPS__" not in result
+
+    def test_patch_installer_constants_override_deps_missing_table(self):
+        """A pyproject with no [tool.uv] table patches to an empty list, not a crash."""
+        import install.build_installer as build_mod
+
+        with (
+            patch.object(Path, "read_text", return_value=self.FAKE_INSTALLER_SOURCE),
+            patch("tomllib.loads") as mock_loads,
+        ):
+            mock_loads.return_value = {"project": {"dependencies": [], "optional-dependencies": {}}}
+            result = build_mod.patch_installer_constants("2.6.0", "https://example.com/repo.git", "v2.6.0")
+        assert "BFS2_OVERRIDE_DEPS = []" in result
+        assert "# __OVERRIDE_DEPS__" not in result
 
 
 # ---------------------------------------------------------------------------
@@ -2673,6 +2694,101 @@ class TestInstallResolvedDependencies:
         cmd = mock_run.call_args.args[0]
         assert "numpy>=2.4" in cmd
         assert "pyside6>=6.10" not in cmd
+
+    def _capture_overrides(self, installer, tmp_path):
+        """Run the helper and return (cmd, overrides file body or None).
+
+        The file lives in a TemporaryDirectory that is gone by the time _run
+        returns, so the body has to be read from inside the _run side effect.
+        """
+        seen: dict[str, str] = {}
+
+        def fake_run(cmd, **_kwargs):
+            if "--overrides" in cmd:
+                seen["body"] = Path(cmd[cmd.index("--overrides") + 1]).read_text(encoding="utf-8")
+            result = MagicMock()
+            result.returncode = 0
+            result.stderr = ""
+            return result
+
+        with patch.object(inst_mod, "_run", side_effect=fake_run) as mock_run:
+            installer._install_resolved_dependencies(tmp_path, tmp_path, [])
+        return mock_run.call_args.args[0], seen.get("body")
+
+    def _base_installer(self):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer.gpu = False
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        installer._resolve_dependency_requirements = lambda _extras: ["numpy>=2.4"]  # type: ignore[method-assign]
+        return installer
+
+    def test_passes_project_overrides_to_the_resolve(self, tmp_path):
+        """The resolve must carry pyproject's overrides — uv can't read them here.
+
+        The installer resolves in the install directory, which has no
+        pyproject.toml, so [tool.uv] override-dependencies does not apply and
+        nellie's transitive `napari[all]` otherwise drags in the GPL-3.0 Qt
+        binding. Regression test for BFS2 2.29.5 installs.
+        """
+        installer = self._base_installer()
+        with patch.object(inst_mod, "BFS2_OVERRIDE_DEPS", ["napari[pyside6]>=0.8"]):
+            cmd, body = self._capture_overrides(installer, tmp_path)
+
+        assert "--overrides" in cmd
+        assert body is not None and "napari[pyside6]>=0.8" in body
+
+    def test_overrides_omitted_when_project_declares_none(self, tmp_path):
+        """No overrides declared means no --overrides flag, not an empty file."""
+        installer = self._base_installer()
+        with patch.object(inst_mod, "BFS2_OVERRIDE_DEPS", []):
+            cmd, body = self._capture_overrides(installer, tmp_path)
+
+        assert "--overrides" not in cmd
+        assert body is None
+
+    def test_unavailable_qt_overrides_drop_napari_from_the_resolve(self, tmp_path):
+        """On cp314t the override must remove napari, not rewrite its extras.
+
+        No Qt binding of any licence has a cp314t wheel, so forcing
+        `napari[pyside6]` there would send uv into an unsatisfiable resolve.
+        """
+        installer = self._base_installer()
+        installer._mark_unavailable("napari")
+        installer._mark_unavailable("pyside6")
+        with patch.object(inst_mod, "BFS2_OVERRIDE_DEPS", ["napari[pyside6]>=0.8"]):
+            cmd, body = self._capture_overrides(installer, tmp_path)
+
+        assert "--overrides" in cmd
+        assert body is not None
+        assert 'napari ; python_version < "0"' in body
+        assert 'pyside6 ; python_version < "0"' in body
+        assert "napari[pyside6]" not in body
+
+
+@pytest.mark.unit
+def test_pyproject_declares_the_gpl_qt_binding_override():
+    """pyproject must keep an override that rewrites transitive napari requirements.
+
+    nellie depends on `napari[all]`, whose Qt binding is GPL-3.0 and therefore
+    incompatible with this project's BSD-3-Clause licence. Everything that keeps
+    it out — the locked requirement files, the conda envs, install.sh/install.ps1,
+    and the bundled installer — derives from this one declaration.
+    """
+    import tomllib
+
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    overrides = pyproject.get("tool", {}).get("uv", {}).get("override-dependencies", [])
+    assert any(_dist_name_of(o) == "napari" and "[pyside6]" in o for o in overrides), (
+        "pyproject's [tool.uv] override-dependencies must rewrite napari to the "
+        "pyside6 extra, or transitive `napari[all]` pulls a GPL-3.0 Qt binding"
+    )
+
+
+def _dist_name_of(spec: str) -> str:
+    """Normalized distribution name from a requirement spec (see _dist_name)."""
+    return inst_mod._dist_name(spec)
 
 
 @pytest.mark.unit
