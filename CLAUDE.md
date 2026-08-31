@@ -418,8 +418,17 @@ mypy bfs2/                        # Must pass
 git status                        # Check for unintended changes
 
 # CodeRabbit CLI — REQUIRED first-pass review of local changes BEFORE pushing
-coderabbit review --plain         # or: coderabbit --agent  (or the /code-review skill)
+coderabbit review --committed --base origin/main   # plain text is the default
+coderabbit review --agent                          # structured output (best for Claude)
 ```
+
+**Flags (CLI v0.7.x):** there is no `--plain` — plain text is the default and passing
+it errors out. Review scope is explicit: `--committed` (committed changes only),
+`--uncommitted` (staged + tracked edits), `--include-untracked`. Always pass
+`--base origin/main`, not `main` — a stale local `main` silently changes what gets
+reviewed (the CLI warns "local main differs, using origin/main"). `--agent` must
+follow the `review` subcommand. `coderabbit update` self-updates; check the current
+release with `curl -s https://cli.coderabbit.ai/releases/latest/VERSION`.
 
 **Run the CodeRabbit CLI as the first review pass, before you push.** The GitHub
 CodeRabbit bot now **rate-limits code PRs** (free tier: a handful of reviews then a
