@@ -1,0 +1,42 @@
+name: No Major Bump
+
+# release-please's default versioning strategy bumps MAJOR for any commit it reads
+# as breaking, so a single `feat(x)!:` header or `BREAKING CHANGE:` footer takes
+# 2.x.y to 3.0.0 with no other signal. That is exactly what PR #718 did. BFS2 stays
+# on major 2, so refuse the markers at PR time.
+#
+# Deliberately no `paths:` filter — a breaking marker can appear on a PR touching
+# any file, and a path-filtered job would be skipped rather than enforced.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  no-breaking-markers:
+    name: Refuse breaking-change markers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Collect the PR's commits
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # --paginate alone emits one array per page, and the concatenation is not
+          # valid JSON. --slurp wraps the page responses in an array instead, so this
+          # is a list of PAGES (a list of lists of commit objects), not a flat list.
+          # The checker flattens it and reads .commit.message itself, so no --jq here.
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" \
+            --paginate --slurp > commits.json
+
+      - name: Refuse breaking-change markers
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          python3 scripts/check_no_breaking_change_markers.py \
+            --title "$PR_TITLE" --commits-json commits.json
