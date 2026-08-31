@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **686** — io: 21, preprocessing: 84, denoise: 45, segment: 192, track: 69, features: 76, analytics: 3, visualization: 66, classification: 24, debug: 3, general: 1, load_data: 32, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **677** — io: 21, preprocessing: 84, denoise: 45, segment: 192, track: 63, features: 75, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 32, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -394,7 +394,7 @@ _192 parameter(s) in stage `segment`._
 
 ## Tracking
 
-_69 parameter(s) in stage `track`._
+_63 parameter(s) in stage `track`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -406,8 +406,7 @@ _69 parameter(s) in stage `track`._
 | `track_physical_units` | `False` | Use physical units (µm) instead of pixels |
 | `track_masks_folder` | `_(empty)_` | Input mask folder for tracking |
 | `track_mask_channel_index` | `_(empty)_` | Channel index filter for selected tracking mask source |
-| `track_max_tracking_distance` | `50.0` | Max tracking distance |
-| `track_mitosis_detection` | `True` | Enable mitosis detection |
+| `track_mitosis_detection` | `True` | Enable mitosis detection (read by the tune-tracking sweep harness) |
 | `track_gap_closing` | `True` | Enable gap closing |
 | `track_max_gap` | `3` | Maximum gap length |
 | `track_gap_frames` | `2` | Max frames to skip when linking |
@@ -458,19 +457,14 @@ _69 parameter(s) in stage `track`._
 | `track_continuation_ratio_lo` | `0.7` | Continuation merge: min child/parent volume ratio to treat a single-child link as a relabel |
 | `track_continuation_ratio_hi` | `1.4` | Continuation merge: max child/parent volume ratio to treat a single-child link as a relabel |
 | `track_continuation_max_dist_um` | `15.0` | Continuation merge: max parent-child centroid distance (micrometers) to merge |
-| `track_save_visualization` | `True` | Save tracking visualizations |
 | `track_save_tracked_masks` | `True` | Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed) |
-| `track_save_data` | `True` | Save tracking data files |
-| `track_save_csv` | `True` | Save tracking CSV output |
 | `track_save_merged_masks` | `False` | Write a subfolder of TIFF masks containing only nuclei flagged as merged (for napari inspection) |
 | `track_save_mitosis_masks` | `False` | Write a subfolder of TIFF masks containing mitotic parent/daughter nuclei (for napari inspection) |
 | `track_export_geff` | `True` | Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff) |
-| `track_verbose_logging` | `False` | Verbose logging |
-| `track_debug_mode` | `False` | Debug mode |
 
 ## Feature Extraction
 
-_76 parameter(s) in stage `features`._
+_75 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -480,13 +474,11 @@ _76 parameter(s) in stage `features`._
 | `feat_gpu_basic_enabled` | `True` | Enable GPU basic measurements (fast intensity stats) |
 | `feat_basic_metrics` | `voxels,int_mean,int_std` | GPU intensity statistics to compute |
 | `feat_position_metrics` | `centroid,bbox` | Position metrics: centroid, bbox |
-| `feat_gpu_metrics` | `gpu_volume,int_mean` | GPU metrics to compute (legacy) |
 | `feat_channels` | `0` | Channels to measure |
 | `feat_all_timepoints` | `true` | Process all timepoints |
 | `feat_start_tp` | `0` | Start timepoint |
 | `feat_end_tp` | `-1` | End timepoint (-1=all) |
 | `feat_tp_step` | `1` | Timepoint step interval |
-| `feat_workers` | `2` | CPU worker processes |
 | `feat_gpu_slots` | `2` | Concurrent GPU slots |
 | `feat_gpu_auto_tune` | `True` | Auto-tune feature GPU slot count |
 | `feat_input_source` | `_(empty)_` | Input source directory for feature extraction |
@@ -523,6 +515,7 @@ _76 parameter(s) in stage `features`._
 | `cp_radial_scaled` | `True` | CP: Scale radial bins to object size |
 | `cp_sizeshape_advanced` | `True` | CP: Calculate advanced moments (Hu) |
 | `cp_sizeshape_new_features` | `True` | CP: Include features not in CellProfiler 4 |
+| `cp_enable_sizeshape_moments` | `False` | CP: Emit 3D moment/inertia features (matches CPU schema; ~3x sizeshape cost) |
 | `cp_coloc_threshold` | `15` | CP: Colocalization threshold percentile |
 | `cp_neighbor_mask` | `Same as primary` | Mask for neighbor detection |
 | `cp_neighbor_distance_method` | `Adjacent (touching)` | Neighbor detection method |
@@ -636,16 +629,14 @@ _66 parameter(s) in stage `visualization`._
 
 ## Classification
 
-_24 parameter(s) in stage `classification`._
+_22 parameter(s) in stage `classification`._
 
 | Parameter | Default | Description |
 |---|---|---|
-| `classify_n_estimators` | `100` | Number of estimators |
 | `cls_model_type` | `random_forest` | Classifier model type |
 | `classify_use_gpu` | `True` | Use GPU acceleration for classifier training and inference |
 | `cls_cv_folds` | `5` | Cross-validation folds |
 | `cls_normalize` | `standard` | Feature normalization: standard, minmax, none |
-| `cls_template_type` | `default` | Classification template type |
 | `cls_custom_classes` | `_(empty)_` | Custom class labels (comma-separated) |
 | `cls_use_top_features` | `False` | Use top features only |
 | `cls_n_top_features` | `50` | Number of top features to use |

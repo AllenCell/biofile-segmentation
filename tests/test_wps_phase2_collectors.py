@@ -174,6 +174,20 @@ _TRACK_PHANTOM_KEYS = [
     "track_division_penalty",
     "track_allow_merge",
     "track_merge_penalty",
+    # Dead widget keys with no live consumer (removed from collector + registry).
+    # api base_params (a request-derived literal) never forwarded these, and no
+    # orchestrator/adapter reads them: track_max_tracking_distance is unread;
+    # the rest are save/logging flags. track_mitosis_detection is NOT here: it
+    # stays registered because .claude/skills/tune-tracking reads it from the
+    # params CSV, and save_params_csv_simple drops unregistered rows on save.
+    "track_max_tracking_distance",
+    "track_save_visualization",
+    "track_save_data",
+    "track_save_csv",
+    "track_verbose_logging",
+    "track_debug_mode",
+    "track_async_io",
+    "track_io_workers",
 ]
 
 

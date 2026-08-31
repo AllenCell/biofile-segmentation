@@ -274,6 +274,22 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
         "classify_type",  # Use cls_model_type (M-CLS2)
     }
 
+    # Deregistered widget/collector keys with no live consumer. save_params_csv_simple
+    # drops unregistered rows on the next GUI save, but headless projects never
+    # re-save, so migration must remove the stale rows too.
+    obsolete_to_remove = {
+        "track_max_tracking_distance",
+        "track_save_visualization",
+        "track_save_data",
+        "track_save_csv",
+        "track_verbose_logging",
+        "track_debug_mode",
+        "feat_gpu_metrics",
+        "feat_workers",
+        "classify_n_estimators",
+        "cls_template_type",
+    }
+
     # Parameters that should default to True (skip_if_exists should be True by default)
     params_default_true = {
         "raw_skip_if_exists",
@@ -336,7 +352,7 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
 
     # Remove duplicates
     original_len = len(df)
-    df = df[~df["Parameter"].isin(duplicates_to_remove)]
+    df = df[~df["Parameter"].isin(duplicates_to_remove | obsolete_to_remove)]
     duplicates_removed = original_len - len(df)
 
     # Update skip_if_exists params to True if they were False (old default)
