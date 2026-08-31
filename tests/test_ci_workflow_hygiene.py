@@ -60,13 +60,28 @@ def test_no_action_is_pinned_to_a_mutable_branch():
     )
 
 
-def test_lint_job_runs_a_dependency_vulnerability_scan():
+def test_workflow_runs_a_dependency_vulnerability_scan():
     """Nothing scanned dependency advisories before this step existed, so a
-    known-vulnerable pin could sit in install/requirements/ indefinitely."""
+    known-vulnerable pin could sit in install/requirements/ indefinitely.
+
+    Deliberately not pinned to a named job. The step lives in its own `audit`
+    job rather than in `lint`, because `lint` is what the test jobs gate on via
+    `needs:` and pip-audit was ~48s of its ~62s — a wait the test jobs paid for
+    a scan that cannot fail them. What this guards is that test.yml runs the
+    scan at all, with the flags that make it report rather than silently pass.
+    """
     workflow = yaml.safe_load((WORKFLOW_DIR / "test.yml").read_text(encoding="utf-8"))
-    steps = workflow["jobs"]["lint"]["steps"]
-    audit = [s for s in steps if str(s.get("name", "")).startswith("Audit dependencies")]
-    assert audit, "the Lint job must run pip-audit over the pinned requirements files"
+    jobs = workflow["jobs"]
+    hits = [
+        (job_id, step)
+        for job_id, job in jobs.items()
+        for step in job.get("steps", [])
+        if str(step.get("name", "")).startswith("Audit dependencies")
+    ]
+    assert hits, "test.yml must run pip-audit over the pinned requirements files"
+    audit_job_id, audit_step = hits[0]
+    audit = [audit_step]
+    steps = jobs[audit_job_id]["steps"]
 
     body = audit[0]["run"]
     assert "pip-audit" in body
@@ -87,7 +102,9 @@ def test_lint_job_runs_a_dependency_vulnerability_scan():
     assert audit[0].get("continue-on-error") is True
 
     installs = [s for s in steps if "uv pip install" in str(s.get("run", ""))]
-    assert any("pip-audit" in s["run"] for s in installs), "pip-audit must be installed in the Lint job"
+    assert any("pip-audit" in s["run"] for s in installs), (
+        f"pip-audit must be installed in the '{audit_job_id}' job that runs it"
+    )
 
 
 def _tests_workflow() -> dict:
