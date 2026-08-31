@@ -273,7 +273,7 @@ def extract_tracks_from_masks_fast(mask_files: list[str], max_timepoints: int = 
                 centroids = ndimage.center_of_mass(mask_3d > 0, mask_3d, labels)
 
                 # Convert to track format (line 492)
-                for label_id, centroid in zip(labels, centroids):
+                for label_id, centroid in zip(labels, centroids, strict=False):
                     if len(centroid) == 3:  # (z, y, x)
                         z_center, y_center, x_center = centroid
                         # Add to tracks: [track_id, time, z, y, x]

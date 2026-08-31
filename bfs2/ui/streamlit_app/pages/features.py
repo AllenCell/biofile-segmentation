@@ -1095,7 +1095,7 @@ def render_channels_tab(params: dict):
                     current_feat_inputs = [feat_input_source_options[-1]]
 
     # Map current dir_name selections to display labels for multiselect default
-    dir_to_display = {dn: disp for disp, dn in zip(feat_input_source_display, feat_input_source_options)}
+    dir_to_display = {dn: disp for disp, dn in zip(feat_input_source_display, feat_input_source_options, strict=False)}
     default_displays = [dir_to_display[dn] for dn in current_feat_inputs if dn in dir_to_display]
     # If saved selection no longer matches available options, fall back to last option
     if not default_displays and feat_input_source_display:
@@ -1121,7 +1121,7 @@ def render_channels_tab(params: dict):
     )
 
     # Map display labels back to directory names
-    display_to_dir = dict(zip(feat_input_source_display, feat_input_source_options))
+    display_to_dir = dict(zip(feat_input_source_display, feat_input_source_options, strict=False))
     feat_input_source_list = [display_to_dir[d] for d in feat_input_source_selected_displays if d in display_to_dir]
 
     # Persist only real project-relative source paths; empty when nothing selected
@@ -1567,7 +1567,7 @@ def render_performance_tab(params: dict):
             gpus = _detect_gpus()
             if gpus:
                 gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
-                gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
+                gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus, strict=False)}
 
                 # Restore saved selection — default to ALL detected GPUs if no preference saved
                 all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)

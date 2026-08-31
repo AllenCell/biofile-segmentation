@@ -118,7 +118,7 @@ def get_track_phenotype_sequence(
     # Deterministically dedupe so duplicate timepoints don't make the result
     # depend on row order: keep the first prediction per timepoint.
     track_preds = track_preds.drop_duplicates(subset="timepoint", keep="first")
-    pred_by_time = dict(zip(track_preds["timepoint"], track_preds["predicted_class"]))
+    pred_by_time = dict(zip(track_preds["timepoint"], track_preds["predicted_class"], strict=False))
 
     return [pred_by_time.get(t) for t in timepoints]
 

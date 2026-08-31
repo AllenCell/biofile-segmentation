@@ -1096,7 +1096,7 @@ def render_postprocessing_page():
         detected_gpus = _cached_detect_gpus()
         if detected_gpus:
             gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in detected_gpus]
-            gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, detected_gpus)}
+            gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, detected_gpus, strict=False)}
             saved_gpu_ids = set(_parse_index_csv(get_param(params, "post_nvcomp_devices", "")))
             default_gpu_labels = [label for label, gid in gpu_id_by_label.items() if gid in saved_gpu_ids]
             if not default_gpu_labels and detected_gpus:

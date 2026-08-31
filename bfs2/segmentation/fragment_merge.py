@@ -543,7 +543,7 @@ def _surface_and_pair_counts(
         unique_keys_host = _to_host(unique_keys).astype(np.int64)
         counts_host = _to_host(counts).astype(np.int64)
         # Each shared face is encountered twice across opposing shifts.
-        for key, count in zip(unique_keys_host, counts_host):
+        for key, count in zip(unique_keys_host, counts_host, strict=False):
             a = int(key // stride)
             b = int(key % stride)
             shared = int(count) // 2

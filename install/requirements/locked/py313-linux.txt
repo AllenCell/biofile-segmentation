@@ -522,7 +522,7 @@ omegaconf==2.3.1
     # via
     #   bfs2 (pyproject.toml)
     #   hydra-core
-opencv-python-headless==5.0.0.93
+opencv-python-headless==4.14.0.94
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
@@ -553,7 +553,7 @@ packaging==26.3
     #   vispy
     #   xarray
     #   zarr
-pandas==3.0.5
+pandas==2.3.3
     # via
     #   bfs2 (pyproject.toml)
     #   napari
@@ -701,6 +701,8 @@ python-dotenv==1.2.2
     # via pydantic-settings
 python-multipart==0.0.32
     # via streamlit
+pytz==2026.3.post1
+    # via pandas
 pywebview==6.2.1
     # via bfs2 (pyproject.toml)
 pyyaml==6.0.3
@@ -912,6 +914,8 @@ typing-inspection==0.4.2
     #   fastapi
     #   pydantic
     #   pydantic-settings
+tzdata==2026.3
+    # via pandas
 ujson==5.13.0
     # via kerchunk
 urllib3==2.7.0

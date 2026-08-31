@@ -543,7 +543,7 @@ def tile_starts(spatial_shape: tuple[int, ...], roi: tuple[int, ...], overlap: f
     ``itertools.product`` of the per-dim start lists.
     """
     ranges: list[list[int]] = []
-    for dim_size, r in zip(spatial_shape, roi):
+    for dim_size, r in zip(spatial_shape, roi, strict=False):
         s = max(1, int(r * (1.0 - overlap)))
         starts = list(range(0, max(dim_size - r, 0) + 1, s))
         # Ensure last window covers the end
@@ -660,7 +660,7 @@ def _gaussian_importance_map(
     coords = [torch.arange(r, device=device, dtype=torch.float32) - (r - 1) / 2.0 for r in roi_size]
     grids = torch.meshgrid(*coords, indexing="ij")
     gaussian = torch.zeros(roi_size, device=device, dtype=torch.float32)
-    for g, s in zip(grids, sigmas):
+    for g, s in zip(grids, sigmas, strict=False):
         gaussian += (g / max(s, 1e-8)) ** 2
     gaussian = torch.exp(-0.5 * gaussian)
     # Clamp minimum to avoid zero weights

@@ -312,7 +312,7 @@ class TRTEngineModule(nn.Module):
 
             # Allocate output tensors
             outputs = []
-            for name, dtype in zip(self._output_names, self._output_dtypes):
+            for name, dtype in zip(self._output_names, self._output_dtypes, strict=False):
                 shape = tuple(ctx.get_tensor_shape(name))
                 out = torch.empty(shape, dtype=dtype, device=self._device)
                 ctx.set_tensor_address(name, out.data_ptr())

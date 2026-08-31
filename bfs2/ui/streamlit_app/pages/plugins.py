@@ -103,7 +103,7 @@ def _gpu_labels_and_id_map(
     segmentation/postprocessing GPU multiselect.
     """
     labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in detected]
-    id_by_label = {label: gid for label, (gid, _, _) in zip(labels, detected)}
+    id_by_label = {label: gid for label, (gid, _, _) in zip(labels, detected, strict=False)}
     return labels, id_by_label
 
 

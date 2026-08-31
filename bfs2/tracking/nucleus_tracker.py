@@ -989,7 +989,7 @@ class NucleusTracker:
                 # Find closest previous nucleus
                 min_dist = float("inf")
                 for prev_n in prev_nuclei:
-                    dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
+                    dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid, strict=False)))
                     min_dist = min(min_dist, dist)
                 unmatched_curr_info.append((curr_n.label_id, min_dist, curr_n.volume_um3))
 
@@ -999,7 +999,7 @@ class NucleusTracker:
                 # Find closest current nucleus
                 min_dist = float("inf")
                 for curr_n in curr_nuclei:
-                    dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid)))
+                    dist = np.sqrt(sum((c - p) ** 2 for c, p in zip(curr_n.centroid, prev_n.centroid, strict=False)))
                     min_dist = min(min_dist, dist)
                 unmatched_prev_info.append((prev_n.label_id, min_dist, prev_n.volume_um3))
 

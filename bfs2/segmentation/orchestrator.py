@@ -891,21 +891,23 @@ def find_all_input_files(
 
     # Priority 4: Original raw path
     logger.info("[find_all_input_files] Trying Priority 4: raw_path")
-    raw_path = Path(raw_path)
-    logger.info(f"[find_all_input_files] raw_path.exists() = {raw_path.exists()}")
-    if raw_path.exists():
-        logger.info(f"[find_all_input_files] raw_path.is_dir() = {raw_path.is_dir()}")
-        if raw_path.is_file():
-            return [raw_path]
-        elif raw_path.is_dir():
+    # Bind to a new name: rebinding the str-annotated parameter to a Path hides
+    # the real type, so `return [raw_path]` looked like list[str].
+    raw_dir = Path(raw_path)
+    logger.info(f"[find_all_input_files] raw_dir.exists() = {raw_dir.exists()}")
+    if raw_dir.exists():
+        logger.info(f"[find_all_input_files] raw_dir.is_dir() = {raw_dir.is_dir()}")
+        if raw_dir.is_file():
+            return [raw_dir]
+        elif raw_dir.is_dir():
             # Try channel-specific pattern first (non-recursive)
             # Use set() to deduplicate (Windows case-insensitive filesystem can match same file multiple times)
             files = sorted(
                 set(
-                    list(raw_path.glob(f"*_C{channel_index}_*.tif"))
-                    + list(raw_path.glob(f"*_C{channel_index}_*.tiff"))
-                    + list(raw_path.glob(f"*_C{channel_index}_*.TIF"))
-                    + list(raw_path.glob(f"*_C{channel_index}_*.TIFF"))
+                    list(raw_dir.glob(f"*_C{channel_index}_*.tif"))
+                    + list(raw_dir.glob(f"*_C{channel_index}_*.tiff"))
+                    + list(raw_dir.glob(f"*_C{channel_index}_*.TIF"))
+                    + list(raw_dir.glob(f"*_C{channel_index}_*.TIFF"))
                 )
             )
             logger.info(f"[find_all_input_files] Found {len(files)} channel-specific files via glob (non-recursive)")
@@ -914,10 +916,10 @@ def find_all_input_files(
             if not files:
                 files = sorted(
                     set(
-                        list(raw_path.rglob(f"*_C{channel_index}_*.tif"))
-                        + list(raw_path.rglob(f"*_C{channel_index}_*.tiff"))
-                        + list(raw_path.rglob(f"*_C{channel_index}_*.TIF"))
-                        + list(raw_path.rglob(f"*_C{channel_index}_*.TIFF"))
+                        list(raw_dir.rglob(f"*_C{channel_index}_*.tif"))
+                        + list(raw_dir.rglob(f"*_C{channel_index}_*.tiff"))
+                        + list(raw_dir.rglob(f"*_C{channel_index}_*.TIF"))
+                        + list(raw_dir.rglob(f"*_C{channel_index}_*.TIFF"))
                     )
                 )
                 logger.info(f"[find_all_input_files] Found {len(files)} channel-specific files via rglob (recursive)")
@@ -926,10 +928,10 @@ def find_all_input_files(
             if not files:
                 files = sorted(
                     set(
-                        list(raw_path.glob("*.tif"))
-                        + list(raw_path.glob("*.tiff"))
-                        + list(raw_path.glob("*.TIF"))
-                        + list(raw_path.glob("*.TIFF"))
+                        list(raw_dir.glob("*.tif"))
+                        + list(raw_dir.glob("*.tiff"))
+                        + list(raw_dir.glob("*.TIF"))
+                        + list(raw_dir.glob("*.TIFF"))
                     )
                 )
                 logger.info(f"[find_all_input_files] Found {len(files)} generic TIF files via glob (fallback)")
@@ -937,10 +939,10 @@ def find_all_input_files(
                 if not files:
                     files = sorted(
                         set(
-                            list(raw_path.rglob("*.tif"))
-                            + list(raw_path.rglob("*.tiff"))
-                            + list(raw_path.rglob("*.TIF"))
-                            + list(raw_path.rglob("*.TIFF"))
+                            list(raw_dir.rglob("*.tif"))
+                            + list(raw_dir.rglob("*.tiff"))
+                            + list(raw_dir.rglob("*.TIF"))
+                            + list(raw_dir.rglob("*.TIFF"))
                         )
                     )
                     logger.info(f"[find_all_input_files] Found {len(files)} generic TIF files via rglob (fallback)")
@@ -949,7 +951,7 @@ def find_all_input_files(
                 logger.info(f"[find_all_input_files] First few files: {[f.name for f in files[:3]]}")
             return files if files else []
 
-    logger.warning("[find_all_input_files] No input files found - raw_path doesn't exist or no files")
+    logger.warning("[find_all_input_files] No input files found - raw_dir doesn't exist or no files")
     return []
 
 
@@ -1241,7 +1243,7 @@ def compute_overlap_matrix_gpu(
 
     # Convert to dictionaries
     overlap_counts = {}
-    for key, count in zip(unique_keys, counts):
+    for key, count in zip(unique_keys, counts, strict=False):
         nuc_id = int(key // max_cyto)
         cyto_id = int(key % max_cyto)
         overlap_counts[(nuc_id, cyto_id)] = int(count)

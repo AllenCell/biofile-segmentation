@@ -341,7 +341,7 @@ def match_channels_guided(
     r = int(search_radius)
     mv: list[list[float]] = []
     keep: list[Any] = []
-    for (pz, py, px), fpt in zip(pred, fx):
+    for (pz, py, px), fpt in zip(pred, fx, strict=False):
         z, y, x = int(round(pz)), int(round(py)), int(round(px))
         z0, z1 = max(0, z - r), min(zmax, z + r + 1)
         y0, y1 = max(0, y - r), min(ymax, y + r + 1)
@@ -1061,9 +1061,9 @@ def _valid_interior_slices(mask: Any) -> tuple[slice, ...] | None:
         corners and the affine image of a box is convex, so if every corner is valid the whole box
         is. A degenerate box (any axis of zero width) is not valid.
         """
-        if any(b <= a for a, b in zip(lo, hi)):
+        if any(b <= a for a, b in zip(lo, hi, strict=False)):
             return False
-        return all(bool(mask[c]) for c in product(*[(a, b - 1) for a, b in zip(lo, hi)]))
+        return all(bool(mask[c]) for c in product(*[(a, b - 1) for a, b in zip(lo, hi, strict=False)]))
 
     lo, hi = list(bb_lo), list(bb_hi)
     if not corners_valid(lo, hi):
@@ -1072,14 +1072,14 @@ def _valid_interior_slices(mask: Any) -> tuple[slice, ...] | None:
         # OUTSIDE the region — then no candidate box would ever pass and the crop would be skipped
         # entirely. Fall back to the centroid of the valid voxels (per-axis marginals, so no
         # N x ndim index array is materialized for a multi-GB mask).
-        centre = [(a + b - 1) / 2.0 for a, b in zip(bb_lo, bb_hi)]
+        centre = [(a + b - 1) / 2.0 for a, b in zip(bb_lo, bb_hi, strict=False)]
         if not bool(mask[tuple(int(round(c)) for c in centre)]):
             for ax in range(ndim):
                 other = tuple(a for a in range(ndim) if a != ax)
                 weights = mask.sum(axis=other).astype(np.float64)
                 centre[ax] = float((np.arange(weights.size) * weights).sum() / weights.sum())
         # Keep the shrinking box inside the bbox even when the centre is off-centre.
-        half = [min(c - a, (b - 1) - c) for a, b, c in zip(bb_lo, bb_hi, centre)]
+        half = [min(c - a, (b - 1) - c) for a, b, c in zip(bb_lo, bb_hi, centre, strict=False)]
         # Round the candidate box OUTWARD. Rounding inward collapses it to zero width at small t
         # (for a non-integer centre ``ceil(c) == floor(c) + 1``), which makes the box invalid at
         # BOTH ends of the range and breaks the bisection's monotonicity: once the first midpoint
@@ -1090,8 +1090,8 @@ def _valid_interior_slices(mask: Any) -> tuple[slice, ...] | None:
         t_lo, t_hi = 0.0, 1.0
         for _ in range(24):
             t = (t_lo + t_hi) / 2.0
-            cand_lo = [max(a, int(np.floor(c - h * t))) for a, c, h in zip(bb_lo, centre, half)]
-            cand_hi = [min(b, int(np.ceil(c + h * t)) + 1) for b, c, h in zip(bb_hi, centre, half)]
+            cand_lo = [max(a, int(np.floor(c - h * t))) for a, c, h in zip(bb_lo, centre, half, strict=False)]
+            cand_hi = [min(b, int(np.ceil(c + h * t)) + 1) for b, c, h in zip(bb_hi, centre, half, strict=False)]
             if corners_valid(cand_lo, cand_hi):
                 best = (cand_lo, cand_hi)
                 t_lo = t
@@ -1128,7 +1128,7 @@ def _valid_interior_slices(mask: Any) -> tuple[slice, ...] | None:
                     high = mid - 1
             hi[ax] = low
 
-    sl = tuple(slice(a, b) for a, b in zip(lo, hi))
+    sl = tuple(slice(a, b) for a, b in zip(lo, hi, strict=False))
     if not mask[sl].all():  # final guard: the corner test assumes a convex valid region
         logger.warning("Valid-interior box %s still contains invalid voxels; skipping the edge crop.", sl)
         return None
@@ -1377,7 +1377,7 @@ def apply_channel_alignment_to_denoise_dir(
             sl = None
             if edge_crop and valid is not None:
                 sl0 = _valid_interior_slices(valid)
-                if sl0 is not None and any(s != slice(0, d) for s, d in zip(sl0, valid.shape)):
+                if sl0 is not None and any(s != slice(0, d) for s, d in zip(sl0, valid.shape, strict=False)):
                     sl = sl0
 
             # Stage every changed TIF (warped and/or edge-cropped) to a sibling temp, then

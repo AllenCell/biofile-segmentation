@@ -168,7 +168,7 @@ class PerformanceTracker:
 
             # Calculate stats per operation
             for _op, stats in operations.items():
-                durations = stats.pop("durations")
+                durations: list[float] = stats.pop("durations")
                 stats["avg_s"] = round(stats["total_s"] / stats["count"], 4)
                 stats["min_s"] = round(min(durations), 4)
                 stats["max_s"] = round(max(durations), 4)

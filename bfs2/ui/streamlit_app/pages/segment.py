@@ -1571,7 +1571,7 @@ def render_performance_settings(params: dict):
         gpus = detect_gpus()
         if gpus:
             gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
-            gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
+            gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus, strict=False)}
 
             # Restore saved selection — default to ALL detected GPUs if no preference saved
             all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)

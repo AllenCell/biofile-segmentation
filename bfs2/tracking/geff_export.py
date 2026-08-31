@@ -93,7 +93,7 @@ def tracking_data_to_digraph(
     # Pass 2: within-track edges (consecutive detections) + division edges.
     for nuclei in tracks.values():
         ordered = sorted(nuclei, key=lambda n: int(n.get("timepoint", 0)))
-        for prev, curr in zip(ordered, ordered[1:]):
+        for prev, curr in zip(ordered, ordered[1:], strict=False):
             prev_key = (int(prev.get("timepoint", 0)), int(prev.get("object_id", prev.get("label_id", 0))))
             curr_key = (int(curr.get("timepoint", 0)), int(curr.get("object_id", curr.get("label_id", 0))))
             graph.add_edge(node_by_key[prev_key], node_by_key[curr_key])

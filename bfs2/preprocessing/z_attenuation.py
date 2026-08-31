@@ -2524,6 +2524,10 @@ def _run_z_normalization(
         for ch, lst in by_chan.items():
             if params_df is None and series_df is None:
                 raise ValueError("No reusable time fits provided.")
+            # The exponential coefficients live only in a params CSV, but the
+            # diagnostics dict below reads them unconditionally -- so series-only
+            # reuse raised UnboundLocalError before reaching any real work.
+            a = b = 0.0
             if params_df is not None:
                 psub = params_df[params_df["channel"].astype(str) == str(ch)]
                 if psub.empty:
@@ -2563,7 +2567,17 @@ def _run_z_normalization(
                 if effective_boost_only_t
                 else gains_t_raw.astype(np.float32)
             )
-            for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
+            # The explicit check below is the real guard: it rejects a mismatched
+            # cached fit before the zip runs, and names the channel. strict=True is
+            # the backstop, so a future edit that drops the check still cannot
+            # silently truncate -- which would leave later files on the fallback
+            # gain of 1.0 (uncorrected) while reporting success.
+            if len(gains_t_raw) != len(lst):
+                raise ValueError(
+                    f"Time-gain fit produced {len(gains_t_raw)} values for {len(lst)} files in "
+                    f"channel {ch}. Re-run the fit for this channel, or clear the cached fit."
+                )
+            for pth, g_raw, g in zip(lst, gains_t_raw, gains_t, strict=True):
                 time_gain_raw_by_file[pth] = float(g_raw)
                 time_gain_by_file[pth] = float(g)
             diag[ch] = {
@@ -2725,7 +2739,7 @@ def _run_z_normalization(
                 if effective_boost_only_t
                 else gains_t_raw.astype(np.float32)
             )
-            for pth, g_raw, g in zip(lst, gains_t_raw, gains_t):
+            for pth, g_raw, g in zip(lst, gains_t_raw, gains_t, strict=False):
                 time_gain_raw_by_file[pth] = float(g_raw)
                 time_gain_by_file[pth] = float(g)
             diag[ch] = {

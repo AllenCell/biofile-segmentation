@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import pickle
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -1325,7 +1326,7 @@ class ClassifierTrainer:
         y: np.ndarray,
         feature_counts: list[int] | None = None,
         cv_folds: int = 5,
-        progress_callback: callable | None = None,
+        progress_callback: Callable[..., None] | None = None,
     ) -> dict[str, list]:
         """
         Compute CV accuracy for different numbers of top features.

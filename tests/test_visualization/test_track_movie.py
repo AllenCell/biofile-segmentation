@@ -487,3 +487,21 @@ def test_export_track_movie_calls_on_progress(tmp_path):
     assert len(progress) == 3
     assert [p[0] for p in progress] == [1, 2, 3]
     assert all(total == 3 for _, total in progress)
+
+
+@pytest.mark.unit
+def test_row_center_rejects_voxel_size_with_wrong_arity():
+    """Test that a voxel_size without exactly three axes is rejected.
+
+    The zip below the check uses strict=True, but that cannot cover the early
+    `return None` paths: a two-element voxel_size previously raised IndexError
+    from deep inside the loop, and a four-element one silently ignored the extra.
+    """
+    from bfs2.visualization.track_movie import _row_centroid_voxels
+
+    row = {"centroid_z_um": 1.0, "centroid_y_um": 2.0, "centroid_x_um": 3.0}
+    cols = {"z": "centroid_z_um", "y": "centroid_y_um", "x": "centroid_x_um"}
+
+    for bad in ((1.0, 1.0), (1.0, 1.0, 1.0, 1.0)):
+        with pytest.raises(ValueError, match=r"exactly 3 values in \(z, y, x\) order"):
+            _row_centroid_voxels(row, cols, bad)

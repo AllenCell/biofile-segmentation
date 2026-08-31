@@ -94,7 +94,7 @@ def logs_equal(lines_a: list[str], lines_b: list[str]) -> tuple[bool, list[str]]
     if na == nb:
         return True, []
     diffs: list[str] = []
-    for i, (x, y) in enumerate(zip(na, nb)):
+    for i, (x, y) in enumerate(zip(na, nb, strict=False)):
         if x != y:
             diffs.append(f"L{i}: GUI={x!r} != HEADLESS={y!r}")
         if len(diffs) >= 5:

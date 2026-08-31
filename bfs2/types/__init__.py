@@ -39,6 +39,7 @@ _LAZY_IMPORTS = {
     "TrackingResult": (".results", "TrackingResult"),
     "FeatureResult": (".results", "FeatureResult"),
     "ClassificationResult": (".results", "ClassificationResult"),
+    "DiagnosticReportResult": (".results", "DiagnosticReportResult"),
     "PipelineResult": (".results", "PipelineResult"),
     "ArtifactManifest": (".results", "ArtifactManifest"),
     # Protocols
@@ -70,6 +71,7 @@ if TYPE_CHECKING:
         ArtifactManifest,
         BaseResult,
         ClassificationResult,
+        DiagnosticReportResult,
         FeatureResult,
         LabelFreeTrainingResult,
         PipelineResult,

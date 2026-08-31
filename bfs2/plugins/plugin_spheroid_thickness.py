@@ -2221,9 +2221,9 @@ def _measure_compartment_intensities(
             # factor when it's clean — mean/std/min/max are invariant under
             # integer replication so aggregate stats stay correct and the
             # voxel-count volume uses the mask's own spacing.
-            if img.ndim == combined.ndim and all(m >= i > 0 for m, i in zip(combined.shape, img.shape)):
-                factors = tuple(m // i for m, i in zip(combined.shape, img.shape))
-                if tuple(i * f for i, f in zip(img.shape, factors)) == combined.shape:
+            if img.ndim == combined.ndim and all(m >= i > 0 for m, i in zip(combined.shape, img.shape, strict=False)):
+                factors = tuple(m // i for m, i in zip(combined.shape, img.shape, strict=False))
+                if tuple(i * f for i, f in zip(img.shape, factors, strict=False)) == combined.shape:
                     img = np.kron(img, np.ones(factors, dtype=img.dtype))
                     logger.info(
                         "Upsampled %s by %s to match mask shape %s",

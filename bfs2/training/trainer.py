@@ -484,7 +484,7 @@ def _run_eval_workers(
 
     tmp = Path(tempfile.mkdtemp(prefix="bfs_eval_"))
     procs = []
-    for i, (shard, phys_dev) in enumerate(zip(shards, devices)):
+    for i, (shard, phys_dev) in enumerate(zip(shards, devices, strict=False)):
         out_path = tmp / f"out_{i}.json"
         spec = {**base_spec, "device": 0, "pairs": shard, "out": str(out_path)}
         spec_path = tmp / f"spec_{i}.json"
@@ -537,7 +537,7 @@ def _average_precision(
         preds = model.eval(test_data, channel_axis=None, batch_size=eval_batch_size, resample=resample)[0]
         ap = np.asarray(metrics.average_precision(test_labels, preds, threshold=list(thresholds))[0])
     means = ap.mean(axis=0) if ap.ndim == 2 else ap
-    return {str(t): float(m) for t, m in zip(thresholds, np.atleast_1d(means))}
+    return {str(t): float(m) for t, m in zip(thresholds, np.atleast_1d(means), strict=False)}
 
 
 def _staged_slice_pairs(test_dir: Path, mask_filter: str) -> list[tuple[str, str]]:
@@ -967,7 +967,7 @@ def _volumetric_eval(
 
     ap = np.asarray(ap_rows)
     means = ap.mean(axis=0) if ap.ndim == 2 else ap
-    vol_ap = {str(t): float(m) for t, m in zip(thresholds, np.atleast_1d(means))} if len(ap_rows) else {}
+    vol_ap = {str(t): float(m) for t, m in zip(thresholds, np.atleast_1d(means), strict=False)} if len(ap_rows) else {}
 
     frames = [f for f in per_object_frames if f is not None and not f.empty]
     obj_df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()

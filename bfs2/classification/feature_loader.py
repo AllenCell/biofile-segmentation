@@ -551,7 +551,7 @@ class FeatureLoader:
         variances = np.var(X, axis=0)
 
         mask = variances >= threshold
-        selected = [c for c, keep in zip(self.feature_columns, mask) if keep]
+        selected = [c for c, keep in zip(self.feature_columns, mask, strict=False) if keep]
 
         n_removed = len(self.feature_columns) - len(selected)
         self.feature_columns = selected

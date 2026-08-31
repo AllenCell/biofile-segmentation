@@ -210,7 +210,7 @@ def _customdata_rows(df, spec: ChartSpec, ycol: str):
     else:
         classes = [None] * len(tids)
     yvals = df[ycol].tolist() if ycol in cols else [None] * len(tids)
-    return [list(row) for row in zip(tids, times, classes, yvals)]
+    return [list(row) for row in zip(tids, times, classes, yvals, strict=False)]
 
 
 # hovertemplate referencing the per-point customdata row built above.
@@ -881,7 +881,7 @@ def _scatter3d_customdata(df, track_col: str):
     tids = df[track_col].tolist()
     if "timepoint" in cols:
         times = df["timepoint"].tolist()
-        return [[tid, t] for tid, t in zip(tids, times)]
+        return [[tid, t] for tid, t in zip(tids, times, strict=False)]
     return [[tid] for tid in tids]
 
 

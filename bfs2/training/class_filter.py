@@ -148,7 +148,7 @@ def load_label_class_map(
         )
         return {}
 
-    return {int(obj): str(cls).lower() for obj, cls in zip(df["object_id"], df["predicted_class"])}
+    return {int(obj): str(cls).lower() for obj, cls in zip(df["object_id"], df["predicted_class"], strict=False)}
 
 
 def count_classes(labels: Iterable[int], label_class_map: dict[int, str]) -> Counter:
@@ -193,7 +193,7 @@ def load_object_class_lut(predictions_csv, min_confidence: float = 0.0) -> dict[
         df = df[df["confidence"] >= min_confidence]
     return {
         (_scene_num(s), int(o)): str(c).lower()
-        for s, o, c in zip(df["scene_id"], df["object_id"], df["predicted_class"])
+        for s, o, c in zip(df["scene_id"], df["object_id"], df["predicted_class"], strict=False)
     }
 
 
@@ -208,7 +208,9 @@ def apply_object_classes(df, class_lut: dict[tuple[str, int], str], skip_classes
     if df is None or len(df) == 0:
         return df
     df = df.copy()
-    df["gt_class"] = [class_lut.get((_scene_num(v), int(g)), "") for v, g in zip(df["volume"], df["gt_label"])]
+    df["gt_class"] = [
+        class_lut.get((_scene_num(v), int(g)), "") for v, g in zip(df["volume"], df["gt_label"], strict=False)
+    ]
     if skip_classes:
         skip = {s.lower() for s in skip_classes}
         df = df[~df["gt_class"].isin(skip)].reset_index(drop=True)

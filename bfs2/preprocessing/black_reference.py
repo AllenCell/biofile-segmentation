@@ -202,7 +202,7 @@ DEFAULT_COMPRESSION = "zstd"
 DEFAULT_COMPRESS_LEVEL = 1  # Changed from 3 to 1 for faster writes
 
 
-def get_best_compression() -> tuple[str, int]:
+def get_best_compression() -> tuple[str, int | None]:
     """Get the best available compression method.
 
     Returns (compression_name, compression_level) tuple.

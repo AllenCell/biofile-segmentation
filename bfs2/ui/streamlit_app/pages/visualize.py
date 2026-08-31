@@ -842,8 +842,11 @@ def render_napari_tab(params: dict, project_root: Path):
 
     # Build selected_layers for compatibility - include all selected sources
     selected_layers = []
+    # Explicit element type: the [None] fallback is a "no image dir" sentinel,
+    # so the list is Path | None, not Path.
+    image_dir_options: list[Path | None] = list(image_dirs) if image_dirs else [None]
     for mask_dir in mask_dirs:
-        for image_dir in image_dirs if image_dirs else [None]:
+        for image_dir in image_dir_options:
             selected_layers.append(("masks", str(mask_dir), str(image_dir) if image_dir else ""))
 
     # ==================== ANNOTATION SETTINGS ====================
@@ -3309,7 +3312,7 @@ def export_feature_heatmap(output_file: Path, params: dict, project_root: Path):
 
     # Build lookup: label_id -> feature_value
     label_col = "label_id" if "label_id" in features_df.columns else features_df.columns[0]
-    feature_lookup = dict(zip(features_df[label_col], features_df[feature_name]))
+    feature_lookup = dict(zip(features_df[label_col], features_df[feature_name], strict=False))
 
     # Map values onto mask
     heatmap = np.zeros(mask.shape, dtype=np.float32)
