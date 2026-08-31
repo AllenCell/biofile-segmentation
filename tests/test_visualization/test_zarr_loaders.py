@@ -848,12 +848,16 @@ class TestLoadAdditionalLayersDispatch:
         monkeypatch.setattr(
             widgets,
             "_load_additional_tif_mask",
-            lambda viewer, d, scene, scale: tif_mask_calls.append(d),
+            lambda viewer, d, scene, scale, origin=None: tif_mask_calls.append(d),
         )
 
         state = SimpleNamespace(
             viewer=object(),
             voxel_size=(1.0, 1.0, 1.0),
+            # Primary dirs are empty for a pure-zarr session; the TIF-only
+            # timepoint origin lookup must tolerate that.
+            raw_dir="",
+            mask_dir="",
             additional_mask_dirs=[str(zarr_dir_with_positions)],
             additional_raw_dirs=[],
         )

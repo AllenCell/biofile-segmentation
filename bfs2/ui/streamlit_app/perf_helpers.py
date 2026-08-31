@@ -136,7 +136,7 @@ def preview_param_signature(
     except TypeError:
         ch_norm = (int(channels),)
     payload = f"{file_path}|{int(timepoint)}|{ch_norm}|{int(z)}|{int(scene)}"
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    return hashlib.sha1(payload.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 def preview_needs_reload(stored_signature: str | None, current_signature: str) -> bool:
@@ -165,7 +165,7 @@ def file_table_signature(df: Any) -> str:
             except Exception:
                 parts.append(f"{col}=?")
     payload = "||".join(parts)
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    return hashlib.sha1(payload.encode("utf-8"), usedforsecurity=False).hexdigest()
 
 
 # --------------------------------------------------------------------------- #
@@ -294,4 +294,4 @@ def tiff_layout_signature(
     explicit cache-key argument fixes the staleness.
     """
     payload = f"{regex or ''}|{kind or ''}|{voxel_xy_um}|{voxel_z_um}"
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+    return hashlib.sha1(payload.encode("utf-8"), usedforsecurity=False).hexdigest()

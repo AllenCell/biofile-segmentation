@@ -331,3 +331,278 @@ class TestSpheroidFluidizationImageOverlay:
         assert all(d.shape[0] == 3 for d in captured)
         # cache=True is required for napari 3D-mode support with lazy Dask arrays.
         assert all(flag is True for flag in cache_flags)
+
+
+@pytest.mark.unit
+class TestOverlayTimepointAlignment:
+    """N27: a plugin writer that skips a failed timepoint must not shift every
+    later timepoint of its overlay one place earlier.
+
+    The additional-layer stacks are indexed positionally by napari's T slider,
+    exactly like the primary image stack, so a gap in the derived series
+    silently mis-registers the overlay against the image from the gap onward.
+    """
+
+    @staticmethod
+    def _write_series(dirpath: Path, timepoints, meta=None):
+        import json
+
+        dirpath.mkdir(parents=True, exist_ok=True)
+        for tp in timepoints:
+            arr = np.zeros((2, 4, 4), dtype=np.uint16)
+            arr[:] = tp  # value == timepoint, so mis-registration is visible
+            tifffile.imwrite(dirpath / f"ov_C0_T{tp:03d}.tif", arr)
+        if meta is not None:
+            (dirpath / "overlay_render.json").write_text(json.dumps(meta))
+
+    def test_overlay_image_keeps_its_timepoint_index_across_a_gap(self, tmp_path):
+        from bfs2.visualization.widgets import _load_additional_tif_image
+
+        images_dir = tmp_path / "plugin_output" / "spheroid_fluidization" / "images"
+        self._write_series(images_dir / "vorticity" / "exp_S0", (1, 2, 4, 5))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_image(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_image(_CaptureViewer(), str(images_dir), "exp_S0", (1.0, 1.0, 1.0))
+
+        assert len(captured) == 1
+        stack = captured[0]
+        assert stack.shape[0] == 5  # T003 present as a hole, not dropped
+        assert [int(np.asarray(stack[i]).max()) for i in range(5)] == [1, 2, 0, 4, 5]
+
+    def test_overlay_mask_keeps_its_timepoint_index_across_a_gap(self, tmp_path):
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        labels_dir = tmp_path / "plugin_output" / "spheroid_thickness" / "labels"
+        self._write_series(labels_dir / "cc_labels" / "scene_S0", (1, 2, 4))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_labels(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_mask(_CaptureViewer(), str(labels_dir), "scene_S0", (1.0, 1.0, 1.0))
+
+        assert len(captured) == 1
+        stack = captured[0]
+        assert stack.shape[0] == 4
+        assert [int(np.asarray(stack[i]).max()) for i in range(4)] == [1, 2, 0, 4]
+
+    def test_per_scene_additional_mask_dir_is_also_aligned(self, tmp_path):
+        """The ``{dir}/{scene}/*.tif`` layout has the same defect."""
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        masks_dir = tmp_path / "extra_masks"
+        self._write_series(masks_dir / "S0", (1, 3))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_labels(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_mask(_CaptureViewer(), str(masks_dir), "S0", (1.0, 1.0, 1.0))
+
+        assert len(captured) == 1
+        assert [int(np.asarray(captured[0][i]).max()) for i in range(3)] == [1, 0, 3]
+
+    def test_complete_series_is_unaffected(self, tmp_path):
+        from bfs2.visualization.widgets import _load_additional_tif_image
+
+        images_dir = tmp_path / "plugin_output" / "p" / "images"
+        self._write_series(images_dir / "vorticity" / "exp_S0", (1, 2, 3))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_image(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_image(_CaptureViewer(), str(images_dir), "exp_S0", (1.0, 1.0, 1.0))
+        assert captured[0].shape[0] == 3
+        assert [int(np.asarray(captured[0][i]).max()) for i in range(3)] == [1, 2, 3]
+
+    def test_overlay_image_pads_a_leading_gap_to_the_primary_origin(self, tmp_path):
+        """The derived writer failed on the *first* timepoint, so its own lowest
+        token is T002. Anchored on itself that puts T002 at index 0 while the
+        primary image stack shows T001 there."""
+        from bfs2.visualization.widgets import _load_additional_tif_image
+
+        images_dir = tmp_path / "plugin_output" / "p" / "images"
+        self._write_series(images_dir / "vorticity" / "exp_S0", (2, 3, 4))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_image(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_image(_CaptureViewer(), str(images_dir), "exp_S0", (1.0, 1.0, 1.0), origin_timepoint=1)
+        assert len(captured) == 1
+        assert captured[0].shape[0] == 4
+        assert [int(np.asarray(captured[0][i]).max()) for i in range(4)] == [0, 2, 3, 4]
+
+    def test_overlay_mask_pads_a_leading_gap_to_the_primary_origin(self, tmp_path):
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        labels_dir = tmp_path / "plugin_output" / "spheroid_thickness" / "labels"
+        self._write_series(labels_dir / "cc_labels" / "scene_S0", (3, 4))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_labels(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_mask(_CaptureViewer(), str(labels_dir), "scene_S0", (1.0, 1.0, 1.0), origin_timepoint=1)
+        assert len(captured) == 1
+        assert captured[0].shape[0] == 4
+        assert [int(np.asarray(captured[0][i]).max()) for i in range(4)] == [0, 0, 3, 4]
+
+    def test_per_scene_additional_mask_dir_pads_a_leading_gap(self, tmp_path):
+        """The ``{dir}/{scene}/*.tif`` layout takes the origin too."""
+        from bfs2.visualization.widgets import _load_additional_tif_mask
+
+        masks_dir = tmp_path / "extra_masks"
+        self._write_series(masks_dir / "S0", (2, 4))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_labels(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_mask(_CaptureViewer(), str(masks_dir), "S0", (1.0, 1.0, 1.0), origin_timepoint=1)
+        assert [int(np.asarray(captured[0][i]).max()) for i in range(4)] == [0, 2, 0, 4]
+
+    def test_no_origin_leaves_the_series_anchored_on_itself(self, tmp_path):
+        """Without a known primary origin the previous behaviour is kept."""
+        from bfs2.visualization.widgets import _load_additional_tif_image
+
+        images_dir = tmp_path / "plugin_output" / "p" / "images"
+        self._write_series(images_dir / "vorticity" / "exp_S0", (2, 3, 4))
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_image(self, data, **kwargs):
+                captured.append(data)
+
+        _load_additional_tif_image(_CaptureViewer(), str(images_dir), "exp_S0", (1.0, 1.0, 1.0))
+        assert captured[0].shape[0] == 3
+        assert [int(np.asarray(captured[0][i]).max()) for i in range(3)] == [2, 3, 4]
+
+
+@pytest.mark.unit
+class TestPrimaryTimepointOrigin:
+    """``_primary_timepoint_origin`` supplies the anchor the derived layers use."""
+
+    @staticmethod
+    def _write(path: Path) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tifffile.imwrite(path, np.zeros((2, 4, 4), dtype=np.uint16))
+
+    def test_per_scene_subdir_layout(self, tmp_path):
+        from bfs2.visualization.widgets import _primary_timepoint_origin
+
+        for tp in (3, 4, 5):
+            self._write(tmp_path / "raw" / "S0" / f"exp_C0_T{tp:03d}.tif")
+        assert _primary_timepoint_origin(str(tmp_path / "raw"), "", "S0") == 3
+
+    def test_flat_layout_ignores_other_scenes(self, tmp_path):
+        """A flat raw dir holds every scene; another scene's earlier timepoints
+        must not set this scene's origin."""
+        from bfs2.visualization.widgets import _primary_timepoint_origin
+
+        self._write(tmp_path / "raw" / "exp_S1_C0_T000.tif")
+        self._write(tmp_path / "raw" / "exp_S0_C0_T002.tif")
+        self._write(tmp_path / "raw" / "exp_S0_C0_T003.tif")
+        assert _primary_timepoint_origin(str(tmp_path / "raw"), "", "S0") == 2
+
+    def test_origin_is_the_first_timepoint_common_to_raw_and_masks(self, tmp_path):
+        """The primary loader filters raw and mask files to common timepoints,
+        so index 0 is the later of the two starts."""
+        from bfs2.visualization.widgets import _primary_timepoint_origin
+
+        for tp in (1, 2, 3):
+            self._write(tmp_path / "raw" / "S0" / f"exp_C0_T{tp:03d}.tif")
+        for tp in (2, 3):
+            self._write(tmp_path / "masks" / "S0" / f"exp_C0_T{tp:03d}_tracked.tif")
+        assert _primary_timepoint_origin(str(tmp_path / "raw"), str(tmp_path / "masks"), "S0") == 2
+
+    def test_gapped_primary_series_anchor_on_the_lowest_shared_timepoint(self, tmp_path):
+        """When raw and masks have *different* gaps, the lowest per-directory
+        timepoint is not shared: raw {T001, T003} and masks {T002, T003} leave
+        the primary stack starting at T003, not at T002."""
+        from bfs2.visualization.widgets import _primary_timepoint_origin
+
+        for tp in (1, 3):
+            self._write(tmp_path / "raw" / "S0" / f"exp_C0_T{tp:03d}.tif")
+        for tp in (2, 3):
+            self._write(tmp_path / "masks" / "S0" / f"exp_C0_T{tp:03d}_tracked.tif")
+        assert _primary_timepoint_origin(str(tmp_path / "raw"), str(tmp_path / "masks"), "S0") == 3
+
+    def test_returns_none_when_raw_and_masks_share_no_timepoint(self, tmp_path):
+        """No common timepoint means the primary loader cannot align at all;
+        leave each derived series anchored on itself rather than inventing an
+        origin no primary layer uses."""
+        from bfs2.visualization.widgets import _primary_timepoint_origin
+
+        for tp in (1, 2):
+            self._write(tmp_path / "raw" / "S0" / f"exp_C0_T{tp:03d}.tif")
+        for tp in (7, 8):
+            self._write(tmp_path / "masks" / "S0" / f"exp_C0_T{tp:03d}_tracked.tif")
+        assert _primary_timepoint_origin(str(tmp_path / "raw"), str(tmp_path / "masks"), "S0") is None
+
+    def test_returns_none_when_no_file_carries_a_token(self, tmp_path):
+        from bfs2.visualization.widgets import _primary_timepoint_origin
+
+        self._write(tmp_path / "raw" / "S0" / "projection.tif")
+        assert _primary_timepoint_origin(str(tmp_path / "raw"), "", "S0") is None
+
+    def test_returns_none_for_unset_or_missing_directories(self, tmp_path):
+        from bfs2.visualization.widgets import _primary_timepoint_origin
+
+        assert _primary_timepoint_origin("", "", "S0") is None
+        assert _primary_timepoint_origin(str(tmp_path / "nope"), "", "S0") is None
+
+
+@pytest.mark.unit
+class TestLoadAdditionalLayersWiring:
+    """``load_additional_layers`` must actually pass the primary origin down;
+    the alignment fix is inert if the anchor never reaches ``create_lazy_stack``."""
+
+    @staticmethod
+    def _write(path: Path, fill: int) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tifffile.imwrite(path, np.full((2, 4, 4), fill, dtype=np.uint16))
+
+    def test_overlay_is_padded_to_the_primary_origin_end_to_end(self, tmp_path):
+        from bfs2.visualization.widgets import VisualizationState, load_additional_layers
+
+        for tp in (1, 2, 3):  # primary series starts at T001
+            self._write(tmp_path / "raw" / "S0" / f"exp_C0_T{tp:03d}.tif", tp)
+        for tp in (2, 3):  # derived writer failed on T001
+            self._write(tmp_path / "ov" / "vorticity" / "S0" / f"exp_C0_T{tp:03d}.tif", tp)
+
+        captured: list = []
+
+        class _CaptureViewer:
+            def add_image(self, data, **kwargs):
+                captured.append(data)
+
+        state = VisualizationState()
+        state.viewer = _CaptureViewer()
+        state.raw_dir = str(tmp_path / "raw")
+        state.additional_raw_dirs = [str(tmp_path / "ov")]
+
+        load_additional_layers(state, "S0")
+
+        assert len(captured) == 1
+        assert captured[0].shape[0] == 3
+        assert [int(np.asarray(captured[0][i]).max()) for i in range(3)] == [0, 2, 3]

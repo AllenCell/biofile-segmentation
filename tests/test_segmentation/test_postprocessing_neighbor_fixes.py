@@ -206,3 +206,137 @@ def test_fix_plane_disconnected_fragments_gpu_matches_cpu():
 
     assert gpu_count == cpu_count
     np.testing.assert_array_equal(gpu_result, cpu_result)
+
+
+# --- N03: the GPU fragment fixer must read the LIVE slice, not the input -----
+
+
+def _n03_divergent_volume():
+    """Minimal volume where a reassignment changes a later label's components.
+
+    Slice z=1 holds label 2 at (1, 2) and label 3 at (2, 1). Label 2's fragment
+    is reassigned to 3 first; the CPU path then rebuilds label 3's connected
+    components from the *updated* slice, which changes what happens to (2, 1).
+    Reading the untouched input slice instead gives a different mask.
+    """
+    return np.array(
+        [
+            [[3, 0, 0, 0], [0, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+            [[0, 0, 0, 0], [0, 0, 2, 0], [0, 3, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+            [[0, 0, 0, 0], [0, 0, 3, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 2, 2]],
+        ],
+        dtype=np.int32,
+    )
+
+
+@pytest.mark.gpu
+def test_fix_plane_disconnected_gpu_reads_live_slice_after_reassignment():
+    """Two reassignments in one slice: the second must see the first's write."""
+    cp = pytest.importorskip("cupy")
+    try:
+        cp.zeros(1).sum().get()
+    except Exception:
+        pytest.skip("CuPy installed but no usable GPU device")
+
+    from bfs2.segmentation.postprocessing import (
+        _fix_plane_disconnected_cpu_impl,
+        _fix_plane_disconnected_gpu_impl,
+    )
+
+    masks = _n03_divergent_volume()
+    cpu_result, cpu_count = _fix_plane_disconnected_cpu_impl(masks.copy(), 0.5)
+    gpu_result, gpu_count = _fix_plane_disconnected_gpu_impl(masks.copy(), 0.5)
+
+    assert gpu_count == cpu_count
+    np.testing.assert_array_equal(gpu_result, cpu_result)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("fragment_max_pct", [0.05, 0.5, 0.9])
+@pytest.mark.parametrize("shape", [(3, 12, 12), (5, 16, 16)])
+def test_fix_plane_disconnected_gpu_matches_cpu_on_random_volumes(fragment_max_pct, shape):
+    """GPU and CPU must agree across fragment gates, shapes and label counts."""
+    cp = pytest.importorskip("cupy")
+    try:
+        cp.zeros(1).sum().get()
+    except Exception:
+        pytest.skip("CuPy installed but no usable GPU device")
+
+    from bfs2.segmentation.postprocessing import (
+        _fix_plane_disconnected_cpu_impl,
+        _fix_plane_disconnected_gpu_impl,
+    )
+
+    rng = np.random.default_rng(23)
+    z_dim, y_dim, x_dim = shape
+    for _ in range(8):
+        masks = np.zeros(shape, dtype=np.int32)
+        for lbl in range(1, 6):
+            for _blob in range(int(rng.integers(2, 7))):
+                z = int(rng.integers(0, z_dim))
+                y = int(rng.integers(0, y_dim - 3))
+                x = int(rng.integers(0, x_dim - 3))
+                masks[z, y : y + int(rng.integers(1, 5)), x : x + int(rng.integers(1, 5))] = lbl
+
+        cpu_result, cpu_count = _fix_plane_disconnected_cpu_impl(masks.copy(), fragment_max_pct)
+        gpu_result, gpu_count = _fix_plane_disconnected_gpu_impl(masks.copy(), fragment_max_pct)
+
+        assert gpu_count == cpu_count
+        np.testing.assert_array_equal(gpu_result, cpu_result)
+
+
+# --- N04: the 6-connectivity pre-filter rolls once per shift, not three times -
+
+
+@pytest.mark.gpu
+def test_find_labels_with_neighbors_gpu_rolls_once_per_shift():
+    """Only the single non-zero axis is rolled: 6 volume copies, not 18."""
+    cp = pytest.importorskip("cupy")
+    try:
+        cp.zeros(1).sum().get()
+    except Exception:
+        pytest.skip("CuPy installed but no usable GPU device")
+
+    from unittest.mock import patch
+
+    from bfs2.segmentation.postprocessing import _find_labels_with_neighbors_gpu
+
+    masks = np.zeros((4, 6, 6), dtype=np.int32)
+    masks[1, 1:3, 1:3] = 1
+    masks[1, 1:3, 3:5] = 2
+    masks[2, 1:3, 1:3] = 3
+
+    calls: list = []
+    real_roll = cp.roll
+
+    def counting_roll(a, shift, axis=None):
+        calls.append((int(shift), axis))
+        return real_roll(a, shift, axis=axis)
+
+    with patch.object(cp, "roll", counting_roll):
+        result = _find_labels_with_neighbors_gpu(cp.asarray(masks))
+
+    assert result == {1, 2, 3}
+    assert len(calls) == 6
+    assert all(shift != 0 for shift, _axis in calls)
+
+
+@pytest.mark.gpu
+def test_find_labels_with_neighbors_gpu_matches_cpu_on_random_volumes():
+    """Rolling only the live axis leaves the reported label set unchanged."""
+    cp = pytest.importorskip("cupy")
+    try:
+        cp.zeros(1).sum().get()
+    except Exception:
+        pytest.skip("CuPy installed but no usable GPU device")
+
+    from bfs2.segmentation.postprocessing import (
+        _find_labels_with_neighbors_cpu,
+        _find_labels_with_neighbors_gpu,
+    )
+
+    rng = np.random.default_rng(3)
+    for _ in range(20):
+        shape = tuple(int(v) for v in rng.integers(3, 20, size=3))
+        masks = rng.integers(0, 6, size=shape).astype(np.int32)
+        assert _find_labels_with_neighbors_gpu(cp.asarray(masks)) == _find_labels_with_neighbors_cpu(masks)

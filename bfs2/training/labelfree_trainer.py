@@ -271,7 +271,7 @@ def _zscore_cache_key(path: Path) -> str:
 
     stat = path.stat()
     identity = f"zscore-v1\0{path.resolve()}\0{stat.st_size}\0{stat.st_mtime_ns}"
-    digest = hashlib.sha1(identity.encode("utf-8")).hexdigest()[:16]
+    digest = hashlib.sha1(identity.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
     return f"{path.stem}_{digest}"
 
 

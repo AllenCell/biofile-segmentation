@@ -1127,7 +1127,63 @@ def _full_scale_for_4d(arr_ref: Any, base_scale: tuple) -> tuple:
     return tuple(base_scale)
 
 
-def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, scale: tuple) -> None:
+def _primary_timepoint_origin(raw_dir: str, mask_dir: str, scene_id: str) -> int | None:
+    """First timepoint shown at index 0 of the *primary* stack for ``scene_id``.
+
+    Additional (derived) layers are placed on the same time axis as the primary
+    image/label layers, so they must be anchored on the primary series' first
+    timepoint -- not on their own. A plugin whose T001 failed writes T002 first,
+    and anchoring on itself puts T002 at index 0 while the primary shows T001
+    there, shifting the whole overlay by one (N27).
+
+    The primary loader packs positionally after filtering raw and mask files to
+    their *common* timepoints (:func:`~bfs2.visualization.dask_loaders.validate_file_alignment`),
+    so index 0 is the lowest timepoint present in *every* configured primary
+    source -- the minimum of the intersection, not the maximum of the per-directory
+    minima. Those differ whenever the primary series have different gaps: for raw
+    ``{T001, T003}`` and masks ``{T002, T003}`` the max-of-minima is T002, but the
+    primary stack starts at the only shared timepoint, T003. Directories with no
+    tokenized TIFF contribute nothing.
+
+    Returns ``None`` when no primary file carries a ``_T<n>`` token, or when the
+    configured directories share no timepoint at all, in which case callers leave
+    each derived series anchored on itself.
+    """
+    import re
+    from pathlib import Path
+
+    from .dask_loaders import tp_re
+
+    timepoint_sets: list[set[int]] = []
+    for base_dir in (raw_dir, mask_dir):
+        if not base_dir:
+            continue
+        base = Path(base_dir)
+        scene_dir = base / scene_id if scene_id else base
+        if scene_dir.is_dir():
+            candidates = list(scene_dir.glob("*.tif")) + list(scene_dir.glob("*.tiff"))
+        elif base.is_dir():
+            # Flat layout: keep only this scene's files so another scene's
+            # timepoint range cannot set the origin.
+            candidates = list(base.glob("*.tif")) + list(base.glob("*.tiff"))
+            if scene_id:
+                scene_token = re.compile(rf"(?<![A-Za-z0-9]){re.escape(scene_id)}(?![A-Za-z0-9])")
+                candidates = [f for f in candidates if scene_token.search(f.stem)]
+        else:
+            continue
+        timepoints = {int(m.group(1)) for f in candidates if (m := tp_re.search(f.name))}
+        if timepoints:
+            timepoint_sets.append(timepoints)
+
+    if not timepoint_sets:
+        return None
+    common_timepoints = set.intersection(*timepoint_sets)
+    return min(common_timepoints) if common_timepoints else None
+
+
+def _load_additional_tif_mask(
+    viewer: Any, add_mask_dir: str, scene_id: str, scale: tuple, origin_timepoint: int | None = None
+) -> None:
     """Load a TIF-format additional mask directory as labels layer(s).
 
     Supports three layouts:
@@ -1180,7 +1236,13 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
         for channel, mask_files in sorted(channel_files.items()):
             # Lazy Dask stack: only the displayed timepoint is read (see
             # _load_additional_tif_image for why eager loading exhausted RAM).
-            masks_stack = create_lazy_stack([str(mf) for mf in mask_files])
+            # align_timepoints: index by the filename's _T token, not by
+            # position, so a timepoint the writer skipped does not shift every
+            # later timepoint one place earlier (N27). origin_timepoint anchors
+            # index 0 on the primary series, so a *leading* gap is padded too.
+            masks_stack = create_lazy_stack(
+                [str(mf) for mf in mask_files], align_timepoints=True, origin_timepoint=origin_timepoint
+            )
             if masks_stack is None:
                 continue
             full_scale = _full_scale_for_4d(masks_stack, scale)
@@ -1207,7 +1269,11 @@ def _load_additional_tif_mask(viewer: Any, add_mask_dir: str, scene_id: str, sca
             # Lazy Dask stack of the kind's time-series (4D T,Z,Y,X); only the
             # displayed timepoint is read. Eager loading of every kind's full
             # series at once is what exhausted system RAM on launch.
-            masks_stack = create_lazy_stack([str(f) for f in kind_files])
+            # align_timepoints: plugin writers skip timepoints they failed on,
+            # so positional stacking mis-registers the overlay (N27).
+            masks_stack = create_lazy_stack(
+                [str(f) for f in kind_files], align_timepoints=True, origin_timepoint=origin_timepoint
+            )
             if masks_stack is None:
                 continue
             full_scale = _full_scale_for_4d(masks_stack, scale)
@@ -1332,7 +1398,9 @@ def _add_overlay_image_layer(
     print(f"[INFO] Added overlay image layer: {layer_name} ({cmap}) shape {stack.shape}")
 
 
-def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, scale: tuple) -> None:
+def _load_additional_tif_image(
+    viewer: Any, add_raw_dir: str, scene_id: str, scale: tuple, origin_timepoint: int | None = None
+) -> None:
     """Load a TIF-format additional raw directory as image layer(s).
 
     Supports the per-scene ``{dir}/{scene_id}/*.tif`` layout and the plugin
@@ -1358,7 +1426,15 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
                 # loading here (tifffile.imread on every file) loaded all of a
                 # plugin's overlay kinds' full time-series into RAM at once and
                 # exhausted system memory on launch.
-                stack = create_lazy_stack([str(f) for f in files])
+                # align_timepoints: the overlay writer skips timepoints whose
+                # computation failed, so stacking the surviving files
+                # positionally silently shifts the overlay one timepoint
+                # earlier from the first gap onward (N27). origin_timepoint
+                # anchors index 0 on the primary series so a *leading* gap
+                # (the overlay's own first timepoint failed) is padded too.
+                stack = create_lazy_stack(
+                    [str(f) for f in files], align_timepoints=True, origin_timepoint=origin_timepoint
+                )
                 if stack is None:
                     continue
                 full_scale = _full_scale_for_4d(stack, scale)
@@ -1385,7 +1461,11 @@ def _load_additional_tif_image(viewer: Any, add_raw_dir: str, scene_id: str, sca
     # scene dir; honour its colormap/contrast instead of plain grey.
     is_overlay = (pos_dir / "overlay_render.json").exists()
     for channel, files in sorted(channel_files.items()):
-        images_stack = create_lazy_stack([str(f) for f in files])
+        # align_timepoints: index by the _T token so a gap in this derived
+        # series does not mis-register it against the primary stack (N27).
+        images_stack = create_lazy_stack(
+            [str(f) for f in files], align_timepoints=True, origin_timepoint=origin_timepoint
+        )
         if images_stack is None:
             continue
         full_scale = _full_scale_for_4d(images_stack, scale)
@@ -1528,17 +1608,21 @@ def load_additional_layers(state: VisualizationState, scene_id: str):
         return
 
     scale = state.voxel_size
+    # Index 0 of every additional layer must be the same timepoint the primary
+    # stack shows at index 0, or a derived series whose leading timepoints
+    # failed sits one (or more) timepoints too early (N27).
+    origin_timepoint = _primary_timepoint_origin(state.raw_dir, state.mask_dir, scene_id)
 
     for add_mask_dir in state.additional_mask_dirs:
         src_type = detect_source_type(add_mask_dir)
         if src_type == "zarr":
             _load_additional_zarr_mask(viewer, add_mask_dir, scene_id, scale)
         else:
-            _load_additional_tif_mask(viewer, add_mask_dir, scene_id, scale)
+            _load_additional_tif_mask(viewer, add_mask_dir, scene_id, scale, origin_timepoint)
 
     for add_raw_dir in state.additional_raw_dirs:
         src_type = detect_source_type(add_raw_dir)
         if src_type == "zarr":
             _load_additional_zarr_image(viewer, add_raw_dir, scene_id, scale)
         else:
-            _load_additional_tif_image(viewer, add_raw_dir, scene_id, scale)
+            _load_additional_tif_image(viewer, add_raw_dir, scene_id, scale, origin_timepoint)

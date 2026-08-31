@@ -487,14 +487,17 @@ def _fix_plane_disconnected_gpu_impl(
     for z in range(Z):
         slice_gpu = result_gpu[z]
 
-        # S5: finish device-side batching. Reassignment only ever writes into the
-        # slice currently being processed (`result_gpu[z][...] = ...`), and slices
-        # are visited in increasing z order, so slice z is still bit-identical to
-        # its original host content `masks[z]` at this point. Read the CC source
-        # and slice labels straight from host memory instead of doing two
-        # per-slice device->host `.get()` round-trips (`cp.asnumpy(slice_gpu)` and
-        # `cp.asnumpy(cp.unique(...))`). Values are identical by construction.
-        slice_np = masks[z]
+        # N03: host mirror of `result_gpu[z]`. Reading `masks[z]` here was wrong:
+        # reassignment writes into `result_gpu[z]` inside the *label* loop, and the
+        # CPU implementation re-reads those writes when it computes the connected
+        # components of the next label in the same slice (`slice_2d` is a live view
+        # of `result`). Reading the untouched input instead made the GPU path build
+        # its CCs from stale data and emit different masks. Mirroring one slice is
+        # enough: writes only ever land in the slice currently being processed, so
+        # `masks[z]` is still the live content at the top of iteration z. This
+        # preserves the point of S5 -- no per-slice device->host round-trip --
+        # without holding a second copy of the whole volume in host memory.
+        slice_np = masks[z].copy()
 
         # Get labels in this slice (host-side np.unique == device cp.unique).
         labels_in_slice = np.unique(slice_np)
@@ -548,6 +551,10 @@ def _fix_plane_disconnected_gpu_impl(
 
                 if best_neighbor is not None and best_neighbor != orig_label:
                     result_gpu[z][cc_mask_gpu] = best_neighbor
+                    # Mirror the write immediately: the next label in this same
+                    # slice reads `slice_np` to build its connected components.
+                    # `cc_labeled` is already on the host, so no transfer.
+                    slice_np[cc_labeled == cc_id] = best_neighbor
                     reassign_count += fragment_size
 
     result = cp.asnumpy(result_gpu)
@@ -685,7 +692,12 @@ def _find_labels_with_neighbors_gpu(masks_gpu) -> set[int]:
     shifts = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
 
     for dz, dy, dx in shifts:
-        shifted = cp.roll(cp.roll(cp.roll(masks_gpu, dz, axis=0), dy, axis=1), dx, axis=2)
+        # N04: exactly one of (dz, dy, dx) is non-zero for 6-connectivity, so the
+        # other two rolls were full-volume no-op copies (18 volume copies per call
+        # instead of 6). ``cp.roll(a, 0, axis=k)`` returns an identical copy, so
+        # rolling only the live axis yields a bit-identical ``shifted``.
+        axis, shift = next((i, s) for i, s in enumerate((dz, dy, dx)) if s != 0)
+        shifted = cp.roll(masks_gpu, shift, axis=axis)
 
         # Zero the wrap-around edge slab introduced by roll so opposite faces of
         # the volume don't register as spurious neighbors.
