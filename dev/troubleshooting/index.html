@@ -109,6 +109,32 @@
     </li>
         </ul>
     </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#what-formats-can-my-install-read">What formats can my install read?</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#optional-leica-lif-plugin-support">Optional: Leica LIF plugin support</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#licence-warning-read-before-installing_1">Licence warning — read before installing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#removing-it_1">Removing it</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#optional-3i-slidebook-sldy-support">Optional: 3i Slidebook (.sldy) support</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../installation/#optional-bio-formats-plugin-support">Optional: Bio-Formats plugin support</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#licence-warning-read-before-installing_2">Licence warning — read before installing</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#runtime-cost">Runtime cost</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#installing-it">Installing it</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#verify_1">Verify</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../installation/#removing-it_2">Removing it</a>
+    </li>
+        </ul>
+    </li>
     <li class="toctree-l2"><a class="reference internal" href="../installation/#install-scripts-alternative">Install Scripts (Alternative)</a>
         <ul>
     <li class="toctree-l3"><a class="reference internal" href="../installation/#windows">Windows</a>
@@ -287,6 +313,8 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="#file-io-issues">File I/O Issues</a>
         <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#unsupported-unreadable-microscope-format">Unsupported / unreadable microscope format</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="#file-not-found">File Not Found</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="#cannot-read-nd2czi-files">Cannot Read ND2/CZI Files</a>
@@ -3176,63 +3204,94 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 </code></pre></div></p>
 <hr />
 <h2 id="file-io-issues">File I/O Issues<a class="headerlink" href="#file-io-issues" title="Permanent link">&para;</a></h2>
+<h3 id="unsupported-unreadable-microscope-format">Unsupported / unreadable microscope format<a class="headerlink" href="#unsupported-unreadable-microscope-format" title="Permanent link">&para;</a></h3>
+<p><strong>Symptom:</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>ImportError: No installed bioio reader supports '.oir' files.
+<a id="__codelineno-40-2" name="__codelineno-40-2" href="#__codelineno-40-2"></a>Install one with: pip install 'bfs2[bioformats]'
+</code></pre></div>
+or, in the Load Data page, a file that appears in the scan but reports
+"Cannot read ... No installed bioio reader supports ...".</p>
+<p><strong>Solution:</strong></p>
+<p><strong>1. Ask what this install can read</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a>bfs<span class="w"> </span>formats
+</code></pre></div>
+It lists native formats, plugin-backed formats split by installed / not
+installed, and the exact <code>pip install</code> command for each missing one.</p>
+<p><strong>2. Install the extra it names</strong>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"bfs2[bioformats]"</span><span class="w">   </span><span class="c1"># Olympus, Imaris, MetaMorph, Gatan, ...</span>
+<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"bfs2[lif]"</span><span class="w">          </span><span class="c1"># Leica LIF (.lif)</span>
+<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"bfs2[sldy]"</span><span class="w">         </span><span class="c1"># 3i Slidebook (.sldy) — needs git on PATH</span>
+</code></pre></div>
+All three are opt-in. <code>bfs2[bioformats]</code> is GPL-licensed and downloads a Java
+runtime on first use; <code>bfs2[lif]</code> is GPL-bearing too — <code>bioio-lif</code> is MIT but
+requires GPLv3 <code>readlif</code>; <code>bfs2[sldy]</code> is permissive but installs from a git
+commit. See <a href="../installation/#optional-bio-formats-plugin-support">Installation</a>.</p>
+<p><strong>3. A file was skipped entirely by a directory scan</strong></p>
+<p>BFS2 only treats known image extensions as inputs. Data and config files
+(<code>.csv</code>, <code>.txt</code>, <code>.xml</code>, <code>.cfg</code>, <code>.dat</code>, <code>.json</code>, <code>.parquet</code>) are never scanned
+as images, even though Bio-Formats nominally claims some of them — this is
+deliberate, so pointing a scan at an output folder does not pick up BFS2's own
+<code>processing_parameters.csv</code> or feature tables. If your image genuinely uses one
+of those extensions, point BFS2 at the file directly and set the matching
+<code>input_type</code>. Do not rename it: bioio selects a reader by extension, so a
+renamed file is handed to the wrong reader and fails differently.</p>
 <h3 id="file-not-found">File Not Found<a class="headerlink" href="#file-not-found" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-40-1" name="__codelineno-40-1" href="#__codelineno-40-1"></a>FileNotFoundError: [Errno 2] No such file or directory: '/path/to/data.nd2'
+<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>FileNotFoundError: [Errno 2] No such file or directory: '/path/to/data.nd2'
 </code></pre></div></p>
 <p><strong>Solution:</strong></p>
 <p><strong>1. Check Path</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-41-1" name="__codelineno-41-1" href="#__codelineno-41-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<a id="__codelineno-41-2" name="__codelineno-41-2" href="#__codelineno-41-2"></a><span class="n">p</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/data.nd2"</span><span class="p">)</span>
-<a id="__codelineno-41-3" name="__codelineno-41-3" href="#__codelineno-41-3"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Exists: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
-<a id="__codelineno-41-4" name="__codelineno-41-4" href="#__codelineno-41-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Absolute: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">absolute</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+<a id="__codelineno-44-2" name="__codelineno-44-2" href="#__codelineno-44-2"></a><span class="n">p</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/data.nd2"</span><span class="p">)</span>
+<a id="__codelineno-44-3" name="__codelineno-44-3" href="#__codelineno-44-3"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Exists: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">exists</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-44-4" name="__codelineno-44-4" href="#__codelineno-44-4"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Absolute: </span><span class="si">{</span><span class="n">p</span><span class="o">.</span><span class="n">absolute</span><span class="p">()</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>2. Use Raw Strings (Windows)</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-42-1" name="__codelineno-42-1" href="#__codelineno-42-1"></a><span class="c1"># Wrong (escapes interpreted)</span>
-<a id="__codelineno-42-2" name="__codelineno-42-2" href="#__codelineno-42-2"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">"C:\Users\data</span><span class="se">\f</span><span class="s2">ile.nd2"</span>
-<a id="__codelineno-42-3" name="__codelineno-42-3" href="#__codelineno-42-3"></a>
-<a id="__codelineno-42-4" name="__codelineno-42-4" href="#__codelineno-42-4"></a><span class="c1"># Correct</span>
-<a id="__codelineno-42-5" name="__codelineno-42-5" href="#__codelineno-42-5"></a><span class="n">path</span> <span class="o">=</span> <span class="sa">r</span><span class="s2">"C:\Users\data\file.nd2"</span>
-<a id="__codelineno-42-6" name="__codelineno-42-6" href="#__codelineno-42-6"></a><span class="c1"># OR</span>
-<a id="__codelineno-42-7" name="__codelineno-42-7" href="#__codelineno-42-7"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">"C:/Users/data/file.nd2"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="c1"># Wrong (escapes interpreted)</span>
+<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">"C:\Users\data</span><span class="se">\f</span><span class="s2">ile.nd2"</span>
+<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a>
+<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a><span class="c1"># Correct</span>
+<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a><span class="n">path</span> <span class="o">=</span> <span class="sa">r</span><span class="s2">"C:\Users\data\file.nd2"</span>
+<a id="__codelineno-45-6" name="__codelineno-45-6" href="#__codelineno-45-6"></a><span class="c1"># OR</span>
+<a id="__codelineno-45-7" name="__codelineno-45-7" href="#__codelineno-45-7"></a><span class="n">path</span> <span class="o">=</span> <span class="s2">"C:/Users/data/file.nd2"</span>
 </code></pre></div></p>
 <h3 id="cannot-read-nd2czi-files">Cannot Read ND2/CZI Files<a class="headerlink" href="#cannot-read-nd2czi-files" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-43-1" name="__codelineno-43-1" href="#__codelineno-43-1"></a>ValueError: Could not read file: unsupported format
+<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a>ValueError: Could not read file: unsupported format
 </code></pre></div></p>
 <p><strong>Solution 1: Install bioio Plugins</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-44-1" name="__codelineno-44-1" href="#__codelineno-44-1"></a>pip<span class="w"> </span>install<span class="w"> </span>bioio-nd2<span class="w"> </span>bioio-czi<span class="w"> </span>bioio-ome-tiff
+<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>pip<span class="w"> </span>install<span class="w"> </span>bioio-nd2<span class="w"> </span>bioio-czi<span class="w"> </span>bioio-ome-tiff
 </code></pre></div></p>
 <p><strong>Solution 2: Check File Integrity</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-45-1" name="__codelineno-45-1" href="#__codelineno-45-1"></a><span class="c1"># Try opening with bioio</span>
-<a id="__codelineno-45-2" name="__codelineno-45-2" href="#__codelineno-45-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-45-3" name="__codelineno-45-3" href="#__codelineno-45-3"></a><span class="s">from bioio import BioImage</span>
-<a id="__codelineno-45-4" name="__codelineno-45-4" href="#__codelineno-45-4"></a><span class="s">img = BioImage("data.nd2")</span>
-<a id="__codelineno-45-5" name="__codelineno-45-5" href="#__codelineno-45-5"></a><span class="s">print(img.shape)</span>
-<a id="__codelineno-45-6" name="__codelineno-45-6" href="#__codelineno-45-6"></a><span class="s">print(img.dims)</span>
-<a id="__codelineno-45-7" name="__codelineno-45-7" href="#__codelineno-45-7"></a><span class="s">EOF</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="c1"># Try opening with bioio</span>
+<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
+<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a><span class="s">from bioio import BioImage</span>
+<a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a><span class="s">img = BioImage("data.nd2")</span>
+<a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a><span class="s">print(img.shape)</span>
+<a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a><span class="s">print(img.dims)</span>
+<a id="__codelineno-48-7" name="__codelineno-48-7" href="#__codelineno-48-7"></a><span class="s">EOF</span>
 </code></pre></div></p>
 <p><strong>Solution 3: Convert to OME-TIFF</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-46-1" name="__codelineno-46-1" href="#__codelineno-46-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
-<a id="__codelineno-46-2" name="__codelineno-46-2" href="#__codelineno-46-2"></a>
-<a id="__codelineno-46-3" name="__codelineno-46-3" href="#__codelineno-46-3"></a><span class="c1"># Read original</span>
-<a id="__codelineno-46-4" name="__codelineno-46-4" href="#__codelineno-46-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"data.nd2"</span><span class="p">)</span>
-<a id="__codelineno-46-5" name="__codelineno-46-5" href="#__codelineno-46-5"></a>
-<a id="__codelineno-46-6" name="__codelineno-46-6" href="#__codelineno-46-6"></a><span class="c1"># Save as OME-TIFF</span>
-<a id="__codelineno-46-7" name="__codelineno-46-7" href="#__codelineno-46-7"></a><span class="n">img</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">"data.ome.tiff"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
+<a id="__codelineno-49-2" name="__codelineno-49-2" href="#__codelineno-49-2"></a>
+<a id="__codelineno-49-3" name="__codelineno-49-3" href="#__codelineno-49-3"></a><span class="c1"># Read original</span>
+<a id="__codelineno-49-4" name="__codelineno-49-4" href="#__codelineno-49-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"data.nd2"</span><span class="p">)</span>
+<a id="__codelineno-49-5" name="__codelineno-49-5" href="#__codelineno-49-5"></a>
+<a id="__codelineno-49-6" name="__codelineno-49-6" href="#__codelineno-49-6"></a><span class="c1"># Save as OME-TIFF</span>
+<a id="__codelineno-49-7" name="__codelineno-49-7" href="#__codelineno-49-7"></a><span class="n">img</span><span class="o">.</span><span class="n">save</span><span class="p">(</span><span class="s2">"data.ome.tiff"</span><span class="p">)</span>
 </code></pre></div></p>
 <h3 id="permission-denied">Permission Denied<a class="headerlink" href="#permission-denied" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-47-1" name="__codelineno-47-1" href="#__codelineno-47-1"></a>PermissionError: [Errno 13] Permission denied: '/path/to/output.tif'
+<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a>PermissionError: [Errno 13] Permission denied: '/path/to/output.tif'
 </code></pre></div></p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Check File Permissions</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-48-1" name="__codelineno-48-1" href="#__codelineno-48-1"></a><span class="c1"># Linux/macOS</span>
-<a id="__codelineno-48-2" name="__codelineno-48-2" href="#__codelineno-48-2"></a>ls<span class="w"> </span>-l<span class="w"> </span>/path/to/output.tif
-<a id="__codelineno-48-3" name="__codelineno-48-3" href="#__codelineno-48-3"></a>chmod<span class="w"> </span><span class="m">644</span><span class="w"> </span>/path/to/output.tif
-<a id="__codelineno-48-4" name="__codelineno-48-4" href="#__codelineno-48-4"></a>
-<a id="__codelineno-48-5" name="__codelineno-48-5" href="#__codelineno-48-5"></a><span class="c1"># Windows</span>
-<a id="__codelineno-48-6" name="__codelineno-48-6" href="#__codelineno-48-6"></a><span class="c1"># Right-click file → Properties → Security</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="c1"># Linux/macOS</span>
+<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a>ls<span class="w"> </span>-l<span class="w"> </span>/path/to/output.tif
+<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a>chmod<span class="w"> </span><span class="m">644</span><span class="w"> </span>/path/to/output.tif
+<a id="__codelineno-51-4" name="__codelineno-51-4" href="#__codelineno-51-4"></a>
+<a id="__codelineno-51-5" name="__codelineno-51-5" href="#__codelineno-51-5"></a><span class="c1"># Windows</span>
+<a id="__codelineno-51-6" name="__codelineno-51-6" href="#__codelineno-51-6"></a><span class="c1"># Right-click file → Properties → Security</span>
 </code></pre></div></p>
 <p><strong>2. Close Other Programs</strong>
 - Ensure file is not open in another program
@@ -3241,25 +3300,25 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 - Right-click Anaconda Prompt → "Run as administrator"</p>
 <h3 id="large-file-handling">Large File Handling<a class="headerlink" href="#large-file-handling" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-49-1" name="__codelineno-49-1" href="#__codelineno-49-1"></a>MemoryError: Unable to allocate array
+<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a>MemoryError: Unable to allocate array
 </code></pre></div></p>
 <p><strong>Solution 1: Use Dask for Lazy Loading</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-50-1" name="__codelineno-50-1" href="#__codelineno-50-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
-<a id="__codelineno-50-2" name="__codelineno-50-2" href="#__codelineno-50-2"></a>
-<a id="__codelineno-50-3" name="__codelineno-50-3" href="#__codelineno-50-3"></a><span class="c1"># Lazy loading (doesn't load full array into memory)</span>
-<a id="__codelineno-50-4" name="__codelineno-50-4" href="#__codelineno-50-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"large_file.nd2"</span><span class="p">)</span>
-<a id="__codelineno-50-5" name="__codelineno-50-5" href="#__codelineno-50-5"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">"ZYX"</span><span class="p">)</span>  <span class="c1"># Dask array</span>
-<a id="__codelineno-50-6" name="__codelineno-50-6" href="#__codelineno-50-6"></a>
-<a id="__codelineno-50-7" name="__codelineno-50-7" href="#__codelineno-50-7"></a><span class="c1"># Process chunks</span>
-<a id="__codelineno-50-8" name="__codelineno-50-8" href="#__codelineno-50-8"></a><span class="k">for</span> <span class="n">z</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]):</span>
-<a id="__codelineno-50-9" name="__codelineno-50-9" href="#__codelineno-50-9"></a>    <span class="n">slice_data</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="n">z</span><span class="p">]</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>
-<a id="__codelineno-50-10" name="__codelineno-50-10" href="#__codelineno-50-10"></a>    <span class="c1"># Process slice</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
+<a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a>
+<a id="__codelineno-53-3" name="__codelineno-53-3" href="#__codelineno-53-3"></a><span class="c1"># Lazy loading (doesn't load full array into memory)</span>
+<a id="__codelineno-53-4" name="__codelineno-53-4" href="#__codelineno-53-4"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"large_file.nd2"</span><span class="p">)</span>
+<a id="__codelineno-53-5" name="__codelineno-53-5" href="#__codelineno-53-5"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">"ZYX"</span><span class="p">)</span>  <span class="c1"># Dask array</span>
+<a id="__codelineno-53-6" name="__codelineno-53-6" href="#__codelineno-53-6"></a>
+<a id="__codelineno-53-7" name="__codelineno-53-7" href="#__codelineno-53-7"></a><span class="c1"># Process chunks</span>
+<a id="__codelineno-53-8" name="__codelineno-53-8" href="#__codelineno-53-8"></a><span class="k">for</span> <span class="n">z</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]):</span>
+<a id="__codelineno-53-9" name="__codelineno-53-9" href="#__codelineno-53-9"></a>    <span class="n">slice_data</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="n">z</span><span class="p">]</span><span class="o">.</span><span class="n">compute</span><span class="p">()</span>
+<a id="__codelineno-53-10" name="__codelineno-53-10" href="#__codelineno-53-10"></a>    <span class="c1"># Process slice</span>
 </code></pre></div></p>
 <p><strong>Solution 2: Process Timepoints Individually</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-51-1" name="__codelineno-51-1" href="#__codelineno-51-1"></a><span class="c1"># Instead of loading full 4D volume</span>
-<a id="__codelineno-51-2" name="__codelineno-51-2" href="#__codelineno-51-2"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
-<a id="__codelineno-51-3" name="__codelineno-51-3" href="#__codelineno-51-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
-<a id="__codelineno-51-4" name="__codelineno-51-4" href="#__codelineno-51-4"></a>    <span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a><span class="c1"># Instead of loading full 4D volume</span>
+<a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
+<a id="__codelineno-54-3" name="__codelineno-54-3" href="#__codelineno-54-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-54-4" name="__codelineno-54-4" href="#__codelineno-54-4"></a>    <span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 </code></pre></div></p>
 <hr />
 <h2 id="segmentation-issues">Segmentation Issues<a class="headerlink" href="#segmentation-issues" title="Permanent link">&para;</a></h2>
@@ -3270,62 +3329,62 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 - Many false positives/negatives</p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Adjust Diameter</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-52-1" name="__codelineno-52-1" href="#__codelineno-52-1"></a><span class="c1"># Measure cell diameter in pixels</span>
-<a id="__codelineno-52-2" name="__codelineno-52-2" href="#__codelineno-52-2"></a><span class="c1"># Set seg_diameter to average diameter</span>
-<a id="__codelineno-52-3" name="__codelineno-52-3" href="#__codelineno-52-3"></a>
-<a id="__codelineno-52-4" name="__codelineno-52-4" href="#__codelineno-52-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_diameter"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">30.0</span>  <span class="c1"># Example</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="c1"># Measure cell diameter in pixels</span>
+<a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a><span class="c1"># Set seg_diameter to average diameter</span>
+<a id="__codelineno-55-3" name="__codelineno-55-3" href="#__codelineno-55-3"></a>
+<a id="__codelineno-55-4" name="__codelineno-55-4" href="#__codelineno-55-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_diameter"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">30.0</span>  <span class="c1"># Example</span>
 </code></pre></div></p>
 <p><strong>2. Adjust Flow Threshold</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-53-1" name="__codelineno-53-1" href="#__codelineno-53-1"></a><span class="c1"># Lower = more cells detected (more false positives)</span>
-<a id="__codelineno-53-2" name="__codelineno-53-2" href="#__codelineno-53-2"></a><span class="c1"># Higher = fewer cells detected (more false negatives)</span>
-<a id="__codelineno-53-3" name="__codelineno-53-3" href="#__codelineno-53-3"></a>
-<a id="__codelineno-53-4" name="__codelineno-53-4" href="#__codelineno-53-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_flow_threshold"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.4</span>  <span class="c1"># Default</span>
-<a id="__codelineno-53-5" name="__codelineno-53-5" href="#__codelineno-53-5"></a><span class="c1"># Try 0.3-0.6 range</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="c1"># Lower = more cells detected (more false positives)</span>
+<a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a><span class="c1"># Higher = fewer cells detected (more false negatives)</span>
+<a id="__codelineno-56-3" name="__codelineno-56-3" href="#__codelineno-56-3"></a>
+<a id="__codelineno-56-4" name="__codelineno-56-4" href="#__codelineno-56-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_flow_threshold"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.4</span>  <span class="c1"># Default</span>
+<a id="__codelineno-56-5" name="__codelineno-56-5" href="#__codelineno-56-5"></a><span class="c1"># Try 0.3-0.6 range</span>
 </code></pre></div></p>
 <p><strong>3. Adjust Cell Probability Threshold</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-54-1" name="__codelineno-54-1" href="#__codelineno-54-1"></a><span class="c1"># Lower = more cells (more false positives)</span>
-<a id="__codelineno-54-2" name="__codelineno-54-2" href="#__codelineno-54-2"></a><span class="c1"># Higher = fewer cells (more false negatives)</span>
-<a id="__codelineno-54-3" name="__codelineno-54-3" href="#__codelineno-54-3"></a>
-<a id="__codelineno-54-4" name="__codelineno-54-4" href="#__codelineno-54-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_cellprob_threshold"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.0</span>  <span class="c1"># Default</span>
-<a id="__codelineno-54-5" name="__codelineno-54-5" href="#__codelineno-54-5"></a><span class="c1"># Try -2.0 to 2.0 range</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a><span class="c1"># Lower = more cells (more false positives)</span>
+<a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a><span class="c1"># Higher = fewer cells (more false negatives)</span>
+<a id="__codelineno-57-3" name="__codelineno-57-3" href="#__codelineno-57-3"></a>
+<a id="__codelineno-57-4" name="__codelineno-57-4" href="#__codelineno-57-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_cellprob_threshold"</span><span class="p">]</span> <span class="o">=</span> <span class="mf">0.0</span>  <span class="c1"># Default</span>
+<a id="__codelineno-57-5" name="__codelineno-57-5" href="#__codelineno-57-5"></a><span class="c1"># Try -2.0 to 2.0 range</span>
 </code></pre></div></p>
 <p><strong>4. Try Different Segmentation Method</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-55-1" name="__codelineno-55-1" href="#__codelineno-55-1"></a><span class="c1"># For 3D data, try different methods</span>
-<a id="__codelineno-55-2" name="__codelineno-55-2" href="#__codelineno-55-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"2d_stitched"</span>  <span class="c1"># Fast, good for most cases</span>
-<a id="__codelineno-55-3" name="__codelineno-55-3" href="#__codelineno-55-3"></a><span class="c1"># OR</span>
-<a id="__codelineno-55-4" name="__codelineno-55-4" href="#__codelineno-55-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"3d"</span>  <span class="c1"># Slower, better for touching cells</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a><span class="c1"># For 3D data, try different methods</span>
+<a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"2d_stitched"</span>  <span class="c1"># Fast, good for most cases</span>
+<a id="__codelineno-58-3" name="__codelineno-58-3" href="#__codelineno-58-3"></a><span class="c1"># OR</span>
+<a id="__codelineno-58-4" name="__codelineno-58-4" href="#__codelineno-58-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"3d"</span>  <span class="c1"># Slower, better for touching cells</span>
 </code></pre></div></p>
 <p><strong>5. Denoise First</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-56-1" name="__codelineno-56-1" href="#__codelineno-56-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"True"</span>
-<a id="__codelineno-56-2" name="__codelineno-56-2" href="#__codelineno-56-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_channels"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"0"</span>  <span class="c1"># Channel to segment</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"True"</span>
+<a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_channels"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"0"</span>  <span class="c1"># Channel to segment</span>
 </code></pre></div></p>
 <h3 id="segmentation-crashes">Segmentation Crashes<a class="headerlink" href="#segmentation-crashes" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-57-1" name="__codelineno-57-1" href="#__codelineno-57-1"></a>Killed
-<a id="__codelineno-57-2" name="__codelineno-57-2" href="#__codelineno-57-2"></a># Or process terminates without error
+<div class="highlight"><pre><span></span><code><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>Killed
+<a id="__codelineno-60-2" name="__codelineno-60-2" href="#__codelineno-60-2"></a># Or process terminates without error
 </code></pre></div></p>
 <p><strong>Solution 1: Out of Memory</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-58-1" name="__codelineno-58-1" href="#__codelineno-58-1"></a><span class="c1"># Reduce memory usage</span>
-<a id="__codelineno-58-2" name="__codelineno-58-2" href="#__codelineno-58-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
-<a id="__codelineno-58-3" name="__codelineno-58-3" href="#__codelineno-58-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_batch_size"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>
-<a id="__codelineno-58-4" name="__codelineno-58-4" href="#__codelineno-58-4"></a>
-<a id="__codelineno-58-5" name="__codelineno-58-5" href="#__codelineno-58-5"></a><span class="c1"># Or process timepoints individually (1-based indexing)</span>
-<a id="__codelineno-58-6" name="__codelineno-58-6" href="#__codelineno-58-6"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"1-5"</span>  <span class="c1"># Process first 5 timepoints</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="c1"># Reduce memory usage</span>
+<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
+<a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_batch_size"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">8</span>
+<a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a>
+<a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a><span class="c1"># Or process timepoints individually (1-based indexing)</span>
+<a id="__codelineno-61-6" name="__codelineno-61-6" href="#__codelineno-61-6"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"1-5"</span>  <span class="c1"># Process first 5 timepoints</span>
 </code></pre></div></p>
 <p><strong>Solution 2: Stack Overflow (Windows)</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-59-1" name="__codelineno-59-1" href="#__codelineno-59-1"></a><span class="c1"># Increase stack size</span>
-<a id="__codelineno-59-2" name="__codelineno-59-2" href="#__codelineno-59-2"></a><span class="nb">set</span><span class="w"> </span><span class="nv">PYTORCH_CUDA_ALLOC_CONF</span><span class="o">=</span>max_split_size_mb:512
+<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a><span class="c1"># Increase stack size</span>
+<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a><span class="nb">set</span><span class="w"> </span><span class="nv">PYTORCH_CUDA_ALLOC_CONF</span><span class="o">=</span>max_split_size_mb:512
 </code></pre></div></p>
 <h3 id="cellpose-model-not-found">Cellpose Model Not Found<a class="headerlink" href="#cellpose-model-not-found" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-60-1" name="__codelineno-60-1" href="#__codelineno-60-1"></a>FileNotFoundError: Model file not found: cyto3
+<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a>FileNotFoundError: Model file not found: cyto3
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-61-1" name="__codelineno-61-1" href="#__codelineno-61-1"></a><span class="c1"># Download models manually</span>
-<a id="__codelineno-61-2" name="__codelineno-61-2" href="#__codelineno-61-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cellpose</span><span class="w"> </span><span class="kn">import</span> <span class="n">models</span>
-<a id="__codelineno-61-3" name="__codelineno-61-3" href="#__codelineno-61-3"></a>
-<a id="__codelineno-61-4" name="__codelineno-61-4" href="#__codelineno-61-4"></a><span class="c1"># This will download models</span>
-<a id="__codelineno-61-5" name="__codelineno-61-5" href="#__codelineno-61-5"></a><span class="n">model</span> <span class="o">=</span> <span class="n">models</span><span class="o">.</span><span class="n">Cellpose</span><span class="p">(</span><span class="n">model_type</span><span class="o">=</span><span class="s1">'cyto3'</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="c1"># Download models manually</span>
+<a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">cellpose</span><span class="w"> </span><span class="kn">import</span> <span class="n">models</span>
+<a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>
+<a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a><span class="c1"># This will download models</span>
+<a id="__codelineno-64-5" name="__codelineno-64-5" href="#__codelineno-64-5"></a><span class="n">model</span> <span class="o">=</span> <span class="n">models</span><span class="o">.</span><span class="n">Cellpose</span><span class="p">(</span><span class="n">model_type</span><span class="o">=</span><span class="s1">'cyto3'</span><span class="p">)</span>
 </code></pre></div></p>
 <hr />
 <h2 id="memory-issues">Memory Issues<a class="headerlink" href="#memory-issues" title="Permanent link">&para;</a></h2>
@@ -3336,32 +3395,32 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 - "MemoryError" or "Killed"</p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Monitor Memory Usage</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-62-1" name="__codelineno-62-1" href="#__codelineno-62-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">psutil</span>
-<a id="__codelineno-62-2" name="__codelineno-62-2" href="#__codelineno-62-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"RAM: </span><span class="si">{</span><span class="n">psutil</span><span class="o">.</span><span class="n">virtual_memory</span><span class="p">()</span><span class="o">.</span><span class="n">percent</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">psutil</span>
+<a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"RAM: </span><span class="si">{</span><span class="n">psutil</span><span class="o">.</span><span class="n">virtual_memory</span><span class="p">()</span><span class="o">.</span><span class="n">percent</span><span class="si">}</span><span class="s2">%"</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>2. Reduce Parallel Workers</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-63-1" name="__codelineno-63-1" href="#__codelineno-63-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>  <span class="c1"># Fewer parallel processes</span>
-<a id="__codelineno-63-2" name="__codelineno-63-2" href="#__codelineno-63-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_max_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>  <span class="c1"># Fewer parallel processes</span>
+<a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_max_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="mi">2</span>
 </code></pre></div></p>
 <p><strong>3. Process in Chunks</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-64-1" name="__codelineno-64-1" href="#__codelineno-64-1"></a><span class="c1"># Process timepoints individually instead of all at once</span>
-<a id="__codelineno-64-2" name="__codelineno-64-2" href="#__codelineno-64-2"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
-<a id="__codelineno-64-3" name="__codelineno-64-3" href="#__codelineno-64-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
-<a id="__codelineno-64-4" name="__codelineno-64-4" href="#__codelineno-64-4"></a>    <span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a><span class="c1"># Process timepoints individually instead of all at once</span>
+<a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
+<a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a>    <span class="n">params</span><span class="p">[</span><span class="s2">"seg_timepoints"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">str</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>    <span class="n">run_segmentation</span><span class="p">(</span><span class="n">params</span><span class="p">)</span>
 </code></pre></div></p>
 <p><strong>4. Use Lazy Loading</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-65-1" name="__codelineno-65-1" href="#__codelineno-65-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
-<a id="__codelineno-65-2" name="__codelineno-65-2" href="#__codelineno-65-2"></a>
-<a id="__codelineno-65-3" name="__codelineno-65-3" href="#__codelineno-65-3"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"large.nd2"</span><span class="p">)</span>
-<a id="__codelineno-65-4" name="__codelineno-65-4" href="#__codelineno-65-4"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">"ZYX"</span><span class="p">)</span>  <span class="c1"># Dask array (lazy)</span>
-<a id="__codelineno-65-5" name="__codelineno-65-5" href="#__codelineno-65-5"></a><span class="c1"># Only loaded when .compute() called</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
+<a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a>
+<a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a><span class="n">img</span> <span class="o">=</span> <span class="n">BioImage</span><span class="p">(</span><span class="s2">"large.nd2"</span><span class="p">)</span>
+<a id="__codelineno-68-4" name="__codelineno-68-4" href="#__codelineno-68-4"></a><span class="n">data</span> <span class="o">=</span> <span class="n">img</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="s2">"ZYX"</span><span class="p">)</span>  <span class="c1"># Dask array (lazy)</span>
+<a id="__codelineno-68-5" name="__codelineno-68-5" href="#__codelineno-68-5"></a><span class="c1"># Only loaded when .compute() called</span>
 </code></pre></div></p>
 <p><strong>5. Increase System Swap</strong></p>
 <p><strong>Linux:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-66-1" name="__codelineno-66-1" href="#__codelineno-66-1"></a>sudo<span class="w"> </span>fallocate<span class="w"> </span>-l<span class="w"> </span>32G<span class="w"> </span>/swapfile
-<a id="__codelineno-66-2" name="__codelineno-66-2" href="#__codelineno-66-2"></a>sudo<span class="w"> </span>chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>/swapfile
-<a id="__codelineno-66-3" name="__codelineno-66-3" href="#__codelineno-66-3"></a>sudo<span class="w"> </span>mkswap<span class="w"> </span>/swapfile
-<a id="__codelineno-66-4" name="__codelineno-66-4" href="#__codelineno-66-4"></a>sudo<span class="w"> </span>swapon<span class="w"> </span>/swapfile
+<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a>sudo<span class="w"> </span>fallocate<span class="w"> </span>-l<span class="w"> </span>32G<span class="w"> </span>/swapfile
+<a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a>sudo<span class="w"> </span>chmod<span class="w"> </span><span class="m">600</span><span class="w"> </span>/swapfile
+<a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>sudo<span class="w"> </span>mkswap<span class="w"> </span>/swapfile
+<a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>sudo<span class="w"> </span>swapon<span class="w"> </span>/swapfile
 </code></pre></div></p>
 <p><strong>Windows:</strong>
 - System Properties → Advanced → Performance Settings → Advanced → Virtual Memory</p>
@@ -3371,22 +3430,22 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 - Process eventually crashes</p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Force Garbage Collection</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-67-1" name="__codelineno-67-1" href="#__codelineno-67-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">gc</span>
-<a id="__codelineno-67-2" name="__codelineno-67-2" href="#__codelineno-67-2"></a>
-<a id="__codelineno-67-3" name="__codelineno-67-3" href="#__codelineno-67-3"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
-<a id="__codelineno-67-4" name="__codelineno-67-4" href="#__codelineno-67-4"></a>    <span class="n">process_timepoint</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
-<a id="__codelineno-67-5" name="__codelineno-67-5" href="#__codelineno-67-5"></a>    <span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>  <span class="c1"># Force garbage collection</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">gc</span>
+<a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a>
+<a id="__codelineno-70-3" name="__codelineno-70-3" href="#__codelineno-70-3"></a><span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_timepoints</span><span class="p">):</span>
+<a id="__codelineno-70-4" name="__codelineno-70-4" href="#__codelineno-70-4"></a>    <span class="n">process_timepoint</span><span class="p">(</span><span class="n">t</span><span class="p">)</span>
+<a id="__codelineno-70-5" name="__codelineno-70-5" href="#__codelineno-70-5"></a>    <span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>  <span class="c1"># Force garbage collection</span>
 </code></pre></div></p>
 <p><strong>2. Clear Unused Variables</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-68-1" name="__codelineno-68-1" href="#__codelineno-68-1"></a><span class="c1"># After processing</span>
-<a id="__codelineno-68-2" name="__codelineno-68-2" href="#__codelineno-68-2"></a><span class="k">del</span> <span class="n">large_array</span>
-<a id="__codelineno-68-3" name="__codelineno-68-3" href="#__codelineno-68-3"></a><span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="c1"># After processing</span>
+<a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a><span class="k">del</span> <span class="n">large_array</span>
+<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a><span class="n">gc</span><span class="o">.</span><span class="n">collect</span><span class="p">()</span>
 </code></pre></div></p>
 <p><strong>3. Restart Kernel Between Batches</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-69-1" name="__codelineno-69-1" href="#__codelineno-69-1"></a><span class="c1"># In scripts, process files individually</span>
-<a id="__codelineno-69-2" name="__codelineno-69-2" href="#__codelineno-69-2"></a><span class="k">for</span> <span class="n">file</span> <span class="ow">in</span> <span class="n">files</span><span class="p">:</span>
-<a id="__codelineno-69-3" name="__codelineno-69-3" href="#__codelineno-69-3"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">([</span><span class="s2">"python"</span><span class="p">,</span> <span class="s2">"process_single.py"</span><span class="p">,</span> <span class="n">file</span><span class="p">])</span>
-<a id="__codelineno-69-4" name="__codelineno-69-4" href="#__codelineno-69-4"></a>    <span class="c1"># New process each time = fresh memory</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="c1"># In scripts, process files individually</span>
+<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a><span class="k">for</span> <span class="n">file</span> <span class="ow">in</span> <span class="n">files</span><span class="p">:</span>
+<a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>    <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">([</span><span class="s2">"python"</span><span class="p">,</span> <span class="s2">"process_single.py"</span><span class="p">,</span> <span class="n">file</span><span class="p">])</span>
+<a id="__codelineno-72-4" name="__codelineno-72-4" href="#__codelineno-72-4"></a>    <span class="c1"># New process each time = fresh memory</span>
 </code></pre></div></p>
 <hr />
 <h2 id="performance-issues">Performance Issues<a class="headerlink" href="#performance-issues" title="Permanent link">&para;</a></h2>
@@ -3396,120 +3455,120 @@ Check driver version (this is what actually matters — the CUDA toolkit ships w
 - Slower than expected</p>
 <p><strong>Solutions:</strong></p>
 <p><strong>1. Use GPU</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-70-1" name="__codelineno-70-1" href="#__codelineno-70-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-gpu
-<a id="__codelineno-70-2" name="__codelineno-70-2" href="#__codelineno-70-2"></a><span class="c1"># 5-10x speedup for segmentation</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-gpu
+<a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a><span class="c1"># 5-10x speedup for segmentation</span>
 </code></pre></div></p>
 <p><strong>2. Increase Parallel Workers</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-71-1" name="__codelineno-71-1" href="#__codelineno-71-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
-<a id="__codelineno-71-2" name="__codelineno-71-2" href="#__codelineno-71-2"></a><span class="n">n_cores</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">cpu_count</span><span class="p">()</span>
-<a id="__codelineno-71-3" name="__codelineno-71-3" href="#__codelineno-71-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="n">n_cores</span> <span class="o">-</span> <span class="mi">2</span>  <span class="c1"># Leave 2 cores free</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a><span class="n">n_cores</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">cpu_count</span><span class="p">()</span>
+<a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_workers"</span><span class="p">]</span> <span class="o">=</span> <span class="n">n_cores</span> <span class="o">-</span> <span class="mi">2</span>  <span class="c1"># Leave 2 cores free</span>
 </code></pre></div></p>
 <p><strong>3. Use Simpler Segmentation Method</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-72-1" name="__codelineno-72-1" href="#__codelineno-72-1"></a><span class="c1"># Faster</span>
-<a id="__codelineno-72-2" name="__codelineno-72-2" href="#__codelineno-72-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"2d_stitched"</span>
-<a id="__codelineno-72-3" name="__codelineno-72-3" href="#__codelineno-72-3"></a>
-<a id="__codelineno-72-4" name="__codelineno-72-4" href="#__codelineno-72-4"></a><span class="c1"># Slower but more accurate</span>
-<a id="__codelineno-72-5" name="__codelineno-72-5" href="#__codelineno-72-5"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"3d"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a><span class="c1"># Faster</span>
+<a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"2d_stitched"</span>
+<a id="__codelineno-75-3" name="__codelineno-75-3" href="#__codelineno-75-3"></a>
+<a id="__codelineno-75-4" name="__codelineno-75-4" href="#__codelineno-75-4"></a><span class="c1"># Slower but more accurate</span>
+<a id="__codelineno-75-5" name="__codelineno-75-5" href="#__codelineno-75-5"></a><span class="n">params</span><span class="p">[</span><span class="s2">"seg_method"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"3d"</span>
 </code></pre></div></p>
 <p><strong>4. Skip Unnecessary Steps</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-73-1" name="__codelineno-73-1" href="#__codelineno-73-1"></a><span class="c1"># Disable steps you don't need</span>
-<a id="__codelineno-73-2" name="__codelineno-73-2" href="#__codelineno-73-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"crop_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
-<a id="__codelineno-73-3" name="__codelineno-73-3" href="#__codelineno-73-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
-<a id="__codelineno-73-4" name="__codelineno-73-4" href="#__codelineno-73-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"black_ref_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a><span class="c1"># Disable steps you don't need</span>
+<a id="__codelineno-76-2" name="__codelineno-76-2" href="#__codelineno-76-2"></a><span class="n">params</span><span class="p">[</span><span class="s2">"crop_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
+<a id="__codelineno-76-3" name="__codelineno-76-3" href="#__codelineno-76-3"></a><span class="n">params</span><span class="p">[</span><span class="s2">"denoise_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
+<a id="__codelineno-76-4" name="__codelineno-76-4" href="#__codelineno-76-4"></a><span class="n">params</span><span class="p">[</span><span class="s2">"black_ref_enabled"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"False"</span>
 </code></pre></div></p>
 <p><strong>5. Profile Code</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-74-1" name="__codelineno-74-1" href="#__codelineno-74-1"></a><span class="c1"># Find bottlenecks</span>
-<a id="__codelineno-74-2" name="__codelineno-74-2" href="#__codelineno-74-2"></a>python<span class="w"> </span>-m<span class="w"> </span>cProfile<span class="w"> </span>-o<span class="w"> </span>profile.stats<span class="w"> </span>your_script.py
-<a id="__codelineno-74-3" name="__codelineno-74-3" href="#__codelineno-74-3"></a>python<span class="w"> </span>-m<span class="w"> </span>pstats<span class="w"> </span>profile.stats
+<div class="highlight"><pre><span></span><code><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a><span class="c1"># Find bottlenecks</span>
+<a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>python<span class="w"> </span>-m<span class="w"> </span>cProfile<span class="w"> </span>-o<span class="w"> </span>profile.stats<span class="w"> </span>your_script.py
+<a id="__codelineno-77-3" name="__codelineno-77-3" href="#__codelineno-77-3"></a>python<span class="w"> </span>-m<span class="w"> </span>pstats<span class="w"> </span>profile.stats
 </code></pre></div></p>
 <h3 id="slow-startup">Slow Startup<a class="headerlink" href="#slow-startup" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 - Long delay before processing starts</p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-75-1" name="__codelineno-75-1" href="#__codelineno-75-1"></a><span class="c1"># Pre-import heavy modules</span>
-<a id="__codelineno-75-2" name="__codelineno-75-2" href="#__codelineno-75-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">cellpose</span>
-<a id="__codelineno-75-3" name="__codelineno-75-3" href="#__codelineno-75-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
-<a id="__codelineno-75-4" name="__codelineno-75-4" href="#__codelineno-75-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
-<a id="__codelineno-75-5" name="__codelineno-75-5" href="#__codelineno-75-5"></a>
-<a id="__codelineno-75-6" name="__codelineno-75-6" href="#__codelineno-75-6"></a><span class="c1"># Then run processing</span>
-<a id="__codelineno-75-7" name="__codelineno-75-7" href="#__codelineno-75-7"></a><span class="c1"># Subsequent imports will be cached</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a><span class="c1"># Pre-import heavy modules</span>
+<a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">cellpose</span>
+<a id="__codelineno-78-3" name="__codelineno-78-3" href="#__codelineno-78-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-78-4" name="__codelineno-78-4" href="#__codelineno-78-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
+<a id="__codelineno-78-5" name="__codelineno-78-5" href="#__codelineno-78-5"></a>
+<a id="__codelineno-78-6" name="__codelineno-78-6" href="#__codelineno-78-6"></a><span class="c1"># Then run processing</span>
+<a id="__codelineno-78-7" name="__codelineno-78-7" href="#__codelineno-78-7"></a><span class="c1"># Subsequent imports will be cached</span>
 </code></pre></div></p>
 <hr />
 <h2 id="gui-issues">GUI Issues<a class="headerlink" href="#gui-issues" title="Permanent link">&para;</a></h2>
 <h3 id="streamlit-wont-start">Streamlit Won't Start<a class="headerlink" href="#streamlit-wont-start" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-76-1" name="__codelineno-76-1" href="#__codelineno-76-1"></a>streamlit: command not found
+<div class="highlight"><pre><span></span><code><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a>streamlit: command not found
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-77-1" name="__codelineno-77-1" href="#__codelineno-77-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
-<a id="__codelineno-77-2" name="__codelineno-77-2" href="#__codelineno-77-2"></a>pip<span class="w"> </span>install<span class="w"> </span>streamlit&gt;<span class="o">=</span><span class="m">1</span>.28.0
-<a id="__codelineno-77-3" name="__codelineno-77-3" href="#__codelineno-77-3"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+<div class="highlight"><pre><span></span><code><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a>pip<span class="w"> </span>install<span class="w"> </span>streamlit&gt;<span class="o">=</span><span class="m">1</span>.28.0
+<a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
 </code></pre></div></p>
 <h3 id="streamlit-shows-wrong-data">Streamlit Shows Wrong Data<a class="headerlink" href="#streamlit-shows-wrong-data" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 - Parameters not updating
 - Old data displayed</p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-78-1" name="__codelineno-78-1" href="#__codelineno-78-1"></a><span class="c1"># Clear Streamlit cache</span>
-<a id="__codelineno-78-2" name="__codelineno-78-2" href="#__codelineno-78-2"></a>rm<span class="w"> </span>-rf<span class="w"> </span>~/.streamlit/cache<span class="w">  </span><span class="c1"># Linux/macOS</span>
-<a id="__codelineno-78-3" name="__codelineno-78-3" href="#__codelineno-78-3"></a>del<span class="w"> </span>%USERPROFILE%<span class="se">\.</span>streamlit<span class="se">\c</span>ache<span class="w">  </span><span class="c1"># Windows</span>
-<a id="__codelineno-78-4" name="__codelineno-78-4" href="#__codelineno-78-4"></a>
-<a id="__codelineno-78-5" name="__codelineno-78-5" href="#__codelineno-78-5"></a><span class="c1"># Or in app</span>
-<a id="__codelineno-78-6" name="__codelineno-78-6" href="#__codelineno-78-6"></a><span class="c1"># Settings → Clear Cache</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a><span class="c1"># Clear Streamlit cache</span>
+<a id="__codelineno-81-2" name="__codelineno-81-2" href="#__codelineno-81-2"></a>rm<span class="w"> </span>-rf<span class="w"> </span>~/.streamlit/cache<span class="w">  </span><span class="c1"># Linux/macOS</span>
+<a id="__codelineno-81-3" name="__codelineno-81-3" href="#__codelineno-81-3"></a>del<span class="w"> </span>%USERPROFILE%<span class="se">\.</span>streamlit<span class="se">\c</span>ache<span class="w">  </span><span class="c1"># Windows</span>
+<a id="__codelineno-81-4" name="__codelineno-81-4" href="#__codelineno-81-4"></a>
+<a id="__codelineno-81-5" name="__codelineno-81-5" href="#__codelineno-81-5"></a><span class="c1"># Or in app</span>
+<a id="__codelineno-81-6" name="__codelineno-81-6" href="#__codelineno-81-6"></a><span class="c1"># Settings → Clear Cache</span>
 </code></pre></div></p>
 <h3 id="gui-freezes">GUI Freezes<a class="headerlink" href="#gui-freezes" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
 - Interface becomes unresponsive
 - Spinners never stop</p>
 <p><strong>Solution 1: Run in Separate Terminal</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-79-1" name="__codelineno-79-1" href="#__codelineno-79-1"></a><span class="c1"># Terminal 1: Start Streamlit</span>
-<a id="__codelineno-79-2" name="__codelineno-79-2" href="#__codelineno-79-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
-<a id="__codelineno-79-3" name="__codelineno-79-3" href="#__codelineno-79-3"></a>
-<a id="__codelineno-79-4" name="__codelineno-79-4" href="#__codelineno-79-4"></a><span class="c1"># Terminal 2: Run heavy processing</span>
-<a id="__codelineno-79-5" name="__codelineno-79-5" href="#__codelineno-79-5"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.workflows.run_pipeline
+<div class="highlight"><pre><span></span><code><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a><span class="c1"># Terminal 1: Start Streamlit</span>
+<a id="__codelineno-82-2" name="__codelineno-82-2" href="#__codelineno-82-2"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+<a id="__codelineno-82-3" name="__codelineno-82-3" href="#__codelineno-82-3"></a>
+<a id="__codelineno-82-4" name="__codelineno-82-4" href="#__codelineno-82-4"></a><span class="c1"># Terminal 2: Run heavy processing</span>
+<a id="__codelineno-82-5" name="__codelineno-82-5" href="#__codelineno-82-5"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.workflows.run_pipeline
 </code></pre></div></p>
 <p><strong>Solution 2: Restart Streamlit</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-80-1" name="__codelineno-80-1" href="#__codelineno-80-1"></a><span class="c1"># Ctrl+C to stop</span>
-<a id="__codelineno-80-2" name="__codelineno-80-2" href="#__codelineno-80-2"></a><span class="c1"># Restart</span>
-<a id="__codelineno-80-3" name="__codelineno-80-3" href="#__codelineno-80-3"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
+<div class="highlight"><pre><span></span><code><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a><span class="c1"># Ctrl+C to stop</span>
+<a id="__codelineno-83-2" name="__codelineno-83-2" href="#__codelineno-83-2"></a><span class="c1"># Restart</span>
+<a id="__codelineno-83-3" name="__codelineno-83-3" href="#__codelineno-83-3"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
 </code></pre></div></p>
 <h3 id="napari-crashes">Napari Crashes<a class="headerlink" href="#napari-crashes" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-81-1" name="__codelineno-81-1" href="#__codelineno-81-1"></a>Qt platform plugin error
+<div class="highlight"><pre><span></span><code><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>Qt platform plugin error
 </code></pre></div></p>
 <p><strong>Solution:</strong></p>
 <p><strong>Linux (Headless Server):</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-82-1" name="__codelineno-82-1" href="#__codelineno-82-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">QT_QPA_PLATFORM</span><span class="o">=</span>offscreen
+<div class="highlight"><pre><span></span><code><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">QT_QPA_PLATFORM</span><span class="o">=</span>offscreen
 </code></pre></div></p>
 <p><strong>macOS:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-83-1" name="__codelineno-83-1" href="#__codelineno-83-1"></a>pip<span class="w"> </span>install<span class="w"> </span>pyqt5
+<div class="highlight"><pre><span></span><code><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a>pip<span class="w"> </span>install<span class="w"> </span>pyqt5
 </code></pre></div></p>
 <p><strong>Windows:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-84-1" name="__codelineno-84-1" href="#__codelineno-84-1"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>napari
-<a id="__codelineno-84-2" name="__codelineno-84-2" href="#__codelineno-84-2"></a>pip<span class="w"> </span>install<span class="w"> </span>napari<span class="o">[</span>all<span class="o">]</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>napari
+<a id="__codelineno-87-2" name="__codelineno-87-2" href="#__codelineno-87-2"></a>pip<span class="w"> </span>install<span class="w"> </span>napari<span class="o">[</span>all<span class="o">]</span>
 </code></pre></div></p>
 <h3 id="multiple-reader-error-opening-zarr-files">Multiple Reader Error Opening Zarr Files<a class="headerlink" href="#multiple-reader-error-opening-zarr-files" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-85-1" name="__codelineno-85-1" href="#__codelineno-85-1"></a>MultipleReaderError: Multiple plugins found capable of reading *.zarr.
-<a id="__codelineno-85-2" name="__codelineno-85-2" href="#__codelineno-85-2"></a>Select plugin from {'napari': 'napari builtins', 'napari-ome-zarr': 'napari-ome-zarr'}
+<div class="highlight"><pre><span></span><code><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a>MultipleReaderError: Multiple plugins found capable of reading *.zarr.
+<a id="__codelineno-88-2" name="__codelineno-88-2" href="#__codelineno-88-2"></a>Select plugin from {'napari': 'napari builtins', 'napari-ome-zarr': 'napari-ome-zarr'}
 </code></pre></div></p>
 <p><strong>Cause:</strong>
 Both napari builtins and <code>napari-ome-zarr</code> can read <code>.zarr</code> files. Napari doesn't know which to use.</p>
 <p><strong>Solution 1: Set Default Reader (Recommended)</strong></p>
 <p>Run once in the napari console (<code>Plugins → napari console</code>):
-<div class="highlight"><pre><span></span><code><a id="__codelineno-86-1" name="__codelineno-86-1" href="#__codelineno-86-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">napari.settings</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_settings</span>
-<a id="__codelineno-86-2" name="__codelineno-86-2" href="#__codelineno-86-2"></a><span class="n">settings</span> <span class="o">=</span> <span class="n">get_settings</span><span class="p">()</span>
-<a id="__codelineno-86-3" name="__codelineno-86-3" href="#__codelineno-86-3"></a><span class="n">settings</span><span class="o">.</span><span class="n">plugins</span><span class="o">.</span><span class="n">extension2reader</span><span class="p">[</span><span class="s2">".zarr"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"napari-ome-zarr"</span>
-<a id="__codelineno-86-4" name="__codelineno-86-4" href="#__codelineno-86-4"></a><span class="n">settings</span><span class="o">.</span><span class="n">save</span><span class="p">()</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-89-1" name="__codelineno-89-1" href="#__codelineno-89-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">napari.settings</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_settings</span>
+<a id="__codelineno-89-2" name="__codelineno-89-2" href="#__codelineno-89-2"></a><span class="n">settings</span> <span class="o">=</span> <span class="n">get_settings</span><span class="p">()</span>
+<a id="__codelineno-89-3" name="__codelineno-89-3" href="#__codelineno-89-3"></a><span class="n">settings</span><span class="o">.</span><span class="n">plugins</span><span class="o">.</span><span class="n">extension2reader</span><span class="p">[</span><span class="s2">".zarr"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"napari-ome-zarr"</span>
+<a id="__codelineno-89-4" name="__codelineno-89-4" href="#__codelineno-89-4"></a><span class="n">settings</span><span class="o">.</span><span class="n">save</span><span class="p">()</span>
 </code></pre></div>
 This persists across sessions.</p>
 <p><strong>Solution 2: Upgrade napari-ome-zarr</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-87-1" name="__codelineno-87-1" href="#__codelineno-87-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span>napari-ome-zarr
+<div class="highlight"><pre><span></span><code><a id="__codelineno-90-1" name="__codelineno-90-1" href="#__codelineno-90-1"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span>napari-ome-zarr
 </code></pre></div>
 Newer versions handle the reader conflict more gracefully.</p>
 <h3 id="napari-zarr-version-mismatch-warning">Napari Zarr Version Mismatch Warning<a class="headerlink" href="#napari-zarr-version-mismatch-warning" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-88-1" name="__codelineno-88-1" href="#__codelineno-88-1"></a>WARNING: version mismatch: detected: FormatV04, requested: FormatV05
+<div class="highlight"><pre><span></span><code><a id="__codelineno-91-1" name="__codelineno-91-1" href="#__codelineno-91-1"></a>WARNING: version mismatch: detected: FormatV04, requested: FormatV05
 </code></pre></div></p>
 <p><strong>Cause:</strong>
 The zarr file uses OME-NGFF v0.4 metadata (Zarr v2 format) but <code>napari-ome-zarr</code> prefers v0.5. This is a <strong>non-fatal warning</strong> — the data loads and displays correctly. NGFF v0.5 requires Zarr v3 format which is a larger migration.</p>
@@ -3517,7 +3576,7 @@ The zarr file uses OME-NGFF v0.4 metadata (Zarr v2 format) but <code>napari-ome-
 This warning is safe to ignore. The data will load correctly. Upgrading <code>napari-ome-zarr</code> to the latest version may reduce or suppress the warning.</p>
 <h3 id="indexerror-in-napari-volumetric-3d-mode">IndexError in Napari Volumetric (3D) Mode<a class="headerlink" href="#indexerror-in-napari-volumetric-3d-mode" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-89-1" name="__codelineno-89-1" href="#__codelineno-89-1"></a>IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed
+<div class="highlight"><pre><span></span><code><a id="__codelineno-92-1" name="__codelineno-92-1" href="#__codelineno-92-1"></a>IndexError: too many indices for array: array is 2-dimensional, but 3 were indexed
 </code></pre></div>
 Error occurs in <code>ScalarFieldBase._get_value_ray</code> when moving the mouse in volumetric/3D mode with OME-Zarr files that have <code>coordinateTransformations</code> (voxel scale metadata).</p>
 <p><strong>Cause:</strong>
@@ -3525,11 +3584,11 @@ This is a napari async slicing race condition. When switching to 3D mode with mu
 <p>Additionally, <code>napari-ome-zarr</code>'s <code>transform_scale</code> function uses <code>.pop()</code> which mutates the cached <code>coordinateTransformations</code> metadata in-place, potentially corrupting scale values for subsequent reads.</p>
 <p><strong>Solution:</strong>
 Call the BFS2 monkey-patch after creating the napari viewer:
-<div class="highlight"><pre><span></span><code><a id="__codelineno-90-1" name="__codelineno-90-1" href="#__codelineno-90-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">napari</span>
-<a id="__codelineno-90-2" name="__codelineno-90-2" href="#__codelineno-90-2"></a><span class="n">viewer</span> <span class="o">=</span> <span class="n">napari</span><span class="o">.</span><span class="n">Viewer</span><span class="p">()</span>
-<a id="__codelineno-90-3" name="__codelineno-90-3" href="#__codelineno-90-3"></a>
-<a id="__codelineno-90-4" name="__codelineno-90-4" href="#__codelineno-90-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.visualization.napari_viewer</span><span class="w"> </span><span class="kn">import</span> <span class="n">patch_napari_3d_value_error</span>
-<a id="__codelineno-90-5" name="__codelineno-90-5" href="#__codelineno-90-5"></a><span class="n">patch_napari_3d_value_error</span><span class="p">(</span><span class="n">viewer</span><span class="p">)</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-93-1" name="__codelineno-93-1" href="#__codelineno-93-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">napari</span>
+<a id="__codelineno-93-2" name="__codelineno-93-2" href="#__codelineno-93-2"></a><span class="n">viewer</span> <span class="o">=</span> <span class="n">napari</span><span class="o">.</span><span class="n">Viewer</span><span class="p">()</span>
+<a id="__codelineno-93-3" name="__codelineno-93-3" href="#__codelineno-93-3"></a>
+<a id="__codelineno-93-4" name="__codelineno-93-4" href="#__codelineno-93-4"></a><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.visualization.napari_viewer</span><span class="w"> </span><span class="kn">import</span> <span class="n">patch_napari_3d_value_error</span>
+<a id="__codelineno-93-5" name="__codelineno-93-5" href="#__codelineno-93-5"></a><span class="n">patch_napari_3d_value_error</span><span class="p">(</span><span class="n">viewer</span><span class="p">)</span>
 </code></pre></div></p>
 <p>This applies three fixes:
 1. <strong>IndexError</strong> — catches and returns <code>None</code> during async 2D→3D transitions
@@ -3540,45 +3599,45 @@ Call the BFS2 monkey-patch after creating the napari viewer:
 <h2 id="testing-issues">Testing Issues<a class="headerlink" href="#testing-issues" title="Permanent link">&para;</a></h2>
 <h3 id="tests-fail-to-run">Tests Fail to Run<a class="headerlink" href="#tests-fail-to-run" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-91-1" name="__codelineno-91-1" href="#__codelineno-91-1"></a>pytest: command not found
+<div class="highlight"><pre><span></span><code><a id="__codelineno-94-1" name="__codelineno-94-1" href="#__codelineno-94-1"></a>pytest: command not found
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-92-1" name="__codelineno-92-1" href="#__codelineno-92-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
-<a id="__codelineno-92-2" name="__codelineno-92-2" href="#__codelineno-92-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-r<span class="w"> </span>install/requirements/requirements-dev.txt
-<a id="__codelineno-92-3" name="__codelineno-92-3" href="#__codelineno-92-3"></a>pytest
+<div class="highlight"><pre><span></span><code><a id="__codelineno-95-1" name="__codelineno-95-1" href="#__codelineno-95-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-95-2" name="__codelineno-95-2" href="#__codelineno-95-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-r<span class="w"> </span>install/requirements/requirements-dev.txt
+<a id="__codelineno-95-3" name="__codelineno-95-3" href="#__codelineno-95-3"></a>pytest
 </code></pre></div></p>
 <h3 id="tests-fail-with-import-errors">Tests Fail with Import Errors<a class="headerlink" href="#tests-fail-with-import-errors" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-93-1" name="__codelineno-93-1" href="#__codelineno-93-1"></a>ImportError: cannot import name 'run_crop'
+<div class="highlight"><pre><span></span><code><a id="__codelineno-96-1" name="__codelineno-96-1" href="#__codelineno-96-1"></a>ImportError: cannot import name 'run_crop'
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-94-1" name="__codelineno-94-1" href="#__codelineno-94-1"></a><span class="c1"># Install BFS2 in editable mode</span>
-<a id="__codelineno-94-2" name="__codelineno-94-2" href="#__codelineno-94-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
-<a id="__codelineno-94-3" name="__codelineno-94-3" href="#__codelineno-94-3"></a>
-<a id="__codelineno-94-4" name="__codelineno-94-4" href="#__codelineno-94-4"></a><span class="c1"># Verify</span>
-<a id="__codelineno-94-5" name="__codelineno-94-5" href="#__codelineno-94-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from BFS.preprocessing import crop; print('OK')"</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-97-1" name="__codelineno-97-1" href="#__codelineno-97-1"></a><span class="c1"># Install BFS2 in editable mode</span>
+<a id="__codelineno-97-2" name="__codelineno-97-2" href="#__codelineno-97-2"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-e<span class="w"> </span>.
+<a id="__codelineno-97-3" name="__codelineno-97-3" href="#__codelineno-97-3"></a>
+<a id="__codelineno-97-4" name="__codelineno-97-4" href="#__codelineno-97-4"></a><span class="c1"># Verify</span>
+<a id="__codelineno-97-5" name="__codelineno-97-5" href="#__codelineno-97-5"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from BFS.preprocessing import crop; print('OK')"</span>
 </code></pre></div></p>
 <h3 id="gpu-tests-fail-on-cpu-only-system">GPU Tests Fail on CPU-Only System<a class="headerlink" href="#gpu-tests-fail-on-cpu-only-system" title="Permanent link">&para;</a></h3>
 <p><strong>Symptom:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-95-1" name="__codelineno-95-1" href="#__codelineno-95-1"></a>CUDA driver version is insufficient for CUDA runtime version
+<div class="highlight"><pre><span></span><code><a id="__codelineno-98-1" name="__codelineno-98-1" href="#__codelineno-98-1"></a>CUDA driver version is insufficient for CUDA runtime version
 </code></pre></div></p>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-96-1" name="__codelineno-96-1" href="#__codelineno-96-1"></a><span class="c1"># Skip GPU tests</span>
-<a id="__codelineno-96-2" name="__codelineno-96-2" href="#__codelineno-96-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"not gpu"</span>
-<a id="__codelineno-96-3" name="__codelineno-96-3" href="#__codelineno-96-3"></a>
-<a id="__codelineno-96-4" name="__codelineno-96-4" href="#__codelineno-96-4"></a><span class="c1"># Or configure pytest to always skip</span>
-<a id="__codelineno-96-5" name="__codelineno-96-5" href="#__codelineno-96-5"></a><span class="c1"># pytest.ini:</span>
-<a id="__codelineno-96-6" name="__codelineno-96-6" href="#__codelineno-96-6"></a><span class="c1"># [pytest]</span>
-<a id="__codelineno-96-7" name="__codelineno-96-7" href="#__codelineno-96-7"></a><span class="c1"># markers =</span>
-<a id="__codelineno-96-8" name="__codelineno-96-8" href="#__codelineno-96-8"></a><span class="c1">#     gpu: skip by default</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-99-1" name="__codelineno-99-1" href="#__codelineno-99-1"></a><span class="c1"># Skip GPU tests</span>
+<a id="__codelineno-99-2" name="__codelineno-99-2" href="#__codelineno-99-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"not gpu"</span>
+<a id="__codelineno-99-3" name="__codelineno-99-3" href="#__codelineno-99-3"></a>
+<a id="__codelineno-99-4" name="__codelineno-99-4" href="#__codelineno-99-4"></a><span class="c1"># Or configure pytest to always skip</span>
+<a id="__codelineno-99-5" name="__codelineno-99-5" href="#__codelineno-99-5"></a><span class="c1"># pytest.ini:</span>
+<a id="__codelineno-99-6" name="__codelineno-99-6" href="#__codelineno-99-6"></a><span class="c1"># [pytest]</span>
+<a id="__codelineno-99-7" name="__codelineno-99-7" href="#__codelineno-99-7"></a><span class="c1"># markers =</span>
+<a id="__codelineno-99-8" name="__codelineno-99-8" href="#__codelineno-99-8"></a><span class="c1">#     gpu: skip by default</span>
 </code></pre></div></p>
 <h3 id="tests-take-too-long">Tests Take Too Long<a class="headerlink" href="#tests-take-too-long" title="Permanent link">&para;</a></h3>
 <p><strong>Solution:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-97-1" name="__codelineno-97-1" href="#__codelineno-97-1"></a><span class="c1"># Run only fast tests</span>
-<a id="__codelineno-97-2" name="__codelineno-97-2" href="#__codelineno-97-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span>
-<a id="__codelineno-97-3" name="__codelineno-97-3" href="#__codelineno-97-3"></a>
-<a id="__codelineno-97-4" name="__codelineno-97-4" href="#__codelineno-97-4"></a><span class="c1"># Use parallel execution</span>
-<a id="__codelineno-97-5" name="__codelineno-97-5" href="#__codelineno-97-5"></a>pytest<span class="w"> </span>-n<span class="w"> </span>auto
+<div class="highlight"><pre><span></span><code><a id="__codelineno-100-1" name="__codelineno-100-1" href="#__codelineno-100-1"></a><span class="c1"># Run only fast tests</span>
+<a id="__codelineno-100-2" name="__codelineno-100-2" href="#__codelineno-100-2"></a>pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"unit and not slow"</span>
+<a id="__codelineno-100-3" name="__codelineno-100-3" href="#__codelineno-100-3"></a>
+<a id="__codelineno-100-4" name="__codelineno-100-4" href="#__codelineno-100-4"></a><span class="c1"># Use parallel execution</span>
+<a id="__codelineno-100-5" name="__codelineno-100-5" href="#__codelineno-100-5"></a>pytest<span class="w"> </span>-n<span class="w"> </span>auto
 </code></pre></div></p>
 <hr />
 <h2 id="getting-help">Getting Help<a class="headerlink" href="#getting-help" title="Permanent link">&para;</a></h2>
@@ -3621,30 +3680,30 @@ Call the BFS2 monkey-patch after creating the napari viewer:
 <hr />
 <h2 id="system-information-collection">System Information Collection<a class="headerlink" href="#system-information-collection" title="Permanent link">&para;</a></h2>
 <p>When reporting issues, include this information:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-98-1" name="__codelineno-98-1" href="#__codelineno-98-1"></a><span class="c1"># System info script</span>
-<a id="__codelineno-98-2" name="__codelineno-98-2" href="#__codelineno-98-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
-<a id="__codelineno-98-3" name="__codelineno-98-3" href="#__codelineno-98-3"></a><span class="s">import sys</span>
-<a id="__codelineno-98-4" name="__codelineno-98-4" href="#__codelineno-98-4"></a><span class="s">import platform</span>
-<a id="__codelineno-98-5" name="__codelineno-98-5" href="#__codelineno-98-5"></a><span class="s">import cellpose</span>
-<a id="__codelineno-98-6" name="__codelineno-98-6" href="#__codelineno-98-6"></a><span class="s">import torch</span>
-<a id="__codelineno-98-7" name="__codelineno-98-7" href="#__codelineno-98-7"></a><span class="s">import numpy as np</span>
-<a id="__codelineno-98-8" name="__codelineno-98-8" href="#__codelineno-98-8"></a>
-<a id="__codelineno-98-9" name="__codelineno-98-9" href="#__codelineno-98-9"></a><span class="s">print(f"OS: {platform.system()} {platform.release()}")</span>
-<a id="__codelineno-98-10" name="__codelineno-98-10" href="#__codelineno-98-10"></a><span class="s">print(f"Python: {sys.version}")</span>
-<a id="__codelineno-98-11" name="__codelineno-98-11" href="#__codelineno-98-11"></a><span class="s">print(f"NumPy: {np.__version__}")</span>
-<a id="__codelineno-98-12" name="__codelineno-98-12" href="#__codelineno-98-12"></a><span class="s">print(f"PyTorch: {torch.__version__}")</span>
-<a id="__codelineno-98-13" name="__codelineno-98-13" href="#__codelineno-98-13"></a><span class="s">print(f"Cellpose: {cellpose.__version__}")</span>
-<a id="__codelineno-98-14" name="__codelineno-98-14" href="#__codelineno-98-14"></a><span class="s">print(f"CUDA available: {torch.cuda.is_available()}")</span>
-<a id="__codelineno-98-15" name="__codelineno-98-15" href="#__codelineno-98-15"></a><span class="s">if torch.cuda.is_available():</span>
-<a id="__codelineno-98-16" name="__codelineno-98-16" href="#__codelineno-98-16"></a><span class="s">    print(f"CUDA version: {torch.version.cuda}")</span>
-<a id="__codelineno-98-17" name="__codelineno-98-17" href="#__codelineno-98-17"></a><span class="s">    print(f"GPU: {torch.cuda.get_device_name(0)}")</span>
-<a id="__codelineno-98-18" name="__codelineno-98-18" href="#__codelineno-98-18"></a>
-<a id="__codelineno-98-19" name="__codelineno-98-19" href="#__codelineno-98-19"></a><span class="s"># Conda environment</span>
-<a id="__codelineno-98-20" name="__codelineno-98-20" href="#__codelineno-98-20"></a><span class="s">import subprocess</span>
-<a id="__codelineno-98-21" name="__codelineno-98-21" href="#__codelineno-98-21"></a><span class="s">result = subprocess.run(["conda", "list"], capture_output=True, text=True)</span>
-<a id="__codelineno-98-22" name="__codelineno-98-22" href="#__codelineno-98-22"></a><span class="s">print("\nConda packages:")</span>
-<a id="__codelineno-98-23" name="__codelineno-98-23" href="#__codelineno-98-23"></a><span class="s">print(result.stdout)</span>
-<a id="__codelineno-98-24" name="__codelineno-98-24" href="#__codelineno-98-24"></a><span class="s">EOF</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-101-1" name="__codelineno-101-1" href="#__codelineno-101-1"></a><span class="c1"># System info script</span>
+<a id="__codelineno-101-2" name="__codelineno-101-2" href="#__codelineno-101-2"></a>python<span class="w"> </span><span class="s">&lt;&lt; EOF</span>
+<a id="__codelineno-101-3" name="__codelineno-101-3" href="#__codelineno-101-3"></a><span class="s">import sys</span>
+<a id="__codelineno-101-4" name="__codelineno-101-4" href="#__codelineno-101-4"></a><span class="s">import platform</span>
+<a id="__codelineno-101-5" name="__codelineno-101-5" href="#__codelineno-101-5"></a><span class="s">import cellpose</span>
+<a id="__codelineno-101-6" name="__codelineno-101-6" href="#__codelineno-101-6"></a><span class="s">import torch</span>
+<a id="__codelineno-101-7" name="__codelineno-101-7" href="#__codelineno-101-7"></a><span class="s">import numpy as np</span>
+<a id="__codelineno-101-8" name="__codelineno-101-8" href="#__codelineno-101-8"></a>
+<a id="__codelineno-101-9" name="__codelineno-101-9" href="#__codelineno-101-9"></a><span class="s">print(f"OS: {platform.system()} {platform.release()}")</span>
+<a id="__codelineno-101-10" name="__codelineno-101-10" href="#__codelineno-101-10"></a><span class="s">print(f"Python: {sys.version}")</span>
+<a id="__codelineno-101-11" name="__codelineno-101-11" href="#__codelineno-101-11"></a><span class="s">print(f"NumPy: {np.__version__}")</span>
+<a id="__codelineno-101-12" name="__codelineno-101-12" href="#__codelineno-101-12"></a><span class="s">print(f"PyTorch: {torch.__version__}")</span>
+<a id="__codelineno-101-13" name="__codelineno-101-13" href="#__codelineno-101-13"></a><span class="s">print(f"Cellpose: {cellpose.__version__}")</span>
+<a id="__codelineno-101-14" name="__codelineno-101-14" href="#__codelineno-101-14"></a><span class="s">print(f"CUDA available: {torch.cuda.is_available()}")</span>
+<a id="__codelineno-101-15" name="__codelineno-101-15" href="#__codelineno-101-15"></a><span class="s">if torch.cuda.is_available():</span>
+<a id="__codelineno-101-16" name="__codelineno-101-16" href="#__codelineno-101-16"></a><span class="s">    print(f"CUDA version: {torch.version.cuda}")</span>
+<a id="__codelineno-101-17" name="__codelineno-101-17" href="#__codelineno-101-17"></a><span class="s">    print(f"GPU: {torch.cuda.get_device_name(0)}")</span>
+<a id="__codelineno-101-18" name="__codelineno-101-18" href="#__codelineno-101-18"></a>
+<a id="__codelineno-101-19" name="__codelineno-101-19" href="#__codelineno-101-19"></a><span class="s"># Conda environment</span>
+<a id="__codelineno-101-20" name="__codelineno-101-20" href="#__codelineno-101-20"></a><span class="s">import subprocess</span>
+<a id="__codelineno-101-21" name="__codelineno-101-21" href="#__codelineno-101-21"></a><span class="s">result = subprocess.run(["conda", "list"], capture_output=True, text=True)</span>
+<a id="__codelineno-101-22" name="__codelineno-101-22" href="#__codelineno-101-22"></a><span class="s">print("\nConda packages:")</span>
+<a id="__codelineno-101-23" name="__codelineno-101-23" href="#__codelineno-101-23"></a><span class="s">print(result.stdout)</span>
+<a id="__codelineno-101-24" name="__codelineno-101-24" href="#__codelineno-101-24"></a><span class="s">EOF</span>
 </code></pre></div>
 <p>Save output and include in issue reports.</p>
               
