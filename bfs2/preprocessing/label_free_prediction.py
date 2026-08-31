@@ -51,6 +51,7 @@ import torch.nn as nn
 # module is not importable in CI, so the line is excluded from coverage.
 from .label_free_selection import (  # pragma: no cover
     _derive_dynunet_config_from_ckpt,
+    _embedded_dynunet_config,
     select_models_to_run,
 )
 
@@ -399,10 +400,17 @@ class LabelFreePredictor:
         """Load a DynUNet backbone from a checkpoint that has no config.yaml.
 
         The checkpoint must contain only backbone.* weights (no task_heads.*).
-        Architecture is derived directly from the weight tensor shapes; inference
-        args come from checkpoint hyper_parameters.inference_args.
+
+        The architecture comes from ``hyper_parameters.backbone`` when the checkpoint carries it
+        (exact), and is derived from the weight tensor shapes otherwise (inferred). Prefer the
+        embedded config: **strides are invisible in a state_dict** -- two DynUNets differing only
+        in ``strides`` have identical keys AND identical tensor shapes, so ``load_state_dict``
+        accepts a wrong guess and the mismatch only surfaces later as an opaque size error inside
+        ``forward``. ``_derive_dynunet_config_from_ckpt`` has to assume ``[1] + [2] * (n - 1)``,
+        which is right for the released label-free models and wrong for anything else.
+
+        Inference args come from ``hyper_parameters.inference_args``.
         """
-        logger.info(f"No config.yaml — deriving architecture from checkpoint: {ckpt_path}")
         ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
         state_dict = ckpt["state_dict"]
 
@@ -414,7 +422,12 @@ class LabelFreePredictor:
                 f"Provide the config.yaml from the training run."
             )
 
-        dynunet_cfg = _derive_dynunet_config_from_ckpt(state_dict)
+        dynunet_cfg = _embedded_dynunet_config(ckpt)
+        if dynunet_cfg is not None:
+            logger.info(f"Using the architecture embedded in the checkpoint: {ckpt_path}")
+        else:
+            logger.info(f"No config.yaml and no embedded architecture — deriving from weights: {ckpt_path}")
+            dynunet_cfg = _derive_dynunet_config_from_ckpt(state_dict)
         from monai.networks.nets.dynunet import DynUNet
 
         backbone = DynUNet(**dynunet_cfg)
@@ -437,14 +450,24 @@ class LabelFreePredictor:
         )
 
         cleaned = {k: v for k, v in state_dict.items() if k.startswith("backbone.")}
-        _, unexpected = self.model.load_state_dict(cleaned, strict=False)
+        missing, unexpected = self.model.load_state_dict(cleaned, strict=False)
         if unexpected:
             logger.warning(f"Unexpected keys in ckpt-only load: {unexpected[:5]!r}…")
+        # MISSING keys mean the architecture we built has parameters the checkpoint does not,
+        # so torch left them randomly initialised. That silently produces a model that runs and
+        # returns plausible-looking garbage, which is strictly worse than refusing to load.
+        # (The Identity task head is parameter-free, so nothing legitimately goes missing here.)
+        if missing:
+            raise ValueError(
+                f"Checkpoint {ckpt_path} does not supply {len(missing)} weight(s) required by the "
+                f"architecture it was loaded with (e.g. {missing[:3]!r}); those would be randomly "
+                f"initialised. The architecture is wrong for these weights -- pass the config.yaml "
+                f"from the training run."
+            )
 
         self.model.eval().to(self.device)
         logger.info(
-            f"Label-free model loaded (auto-derived): DynUNet{dynunet_cfg}, "
-            f"heads={self.head_names}, device={self.device}"
+            f"Label-free model loaded (ckpt-only): DynUNet{dynunet_cfg}, heads={self.head_names}, device={self.device}"
         )
 
         if backend == "tensorrt":

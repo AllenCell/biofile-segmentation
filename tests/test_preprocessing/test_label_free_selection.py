@@ -55,3 +55,143 @@ def test_single_discovered_model():
     models = {"nuclei": object()}
     assert set(select_models_to_run(models, "cell")) == set()
     assert set(select_models_to_run(models, "nuclei")) == {"nuclei"}
+
+
+# ---------------------------------------------------------------------------
+# _embedded_dynunet_config — prefer the checkpoint's own architecture
+# ---------------------------------------------------------------------------
+
+
+class TestEmbeddedDynunetConfig:
+    """Tests for reading the exact architecture out of a checkpoint."""
+
+    @staticmethod
+    def _cfg(**over):
+        cfg = {
+            "_target_": "monai.networks.nets.DynUNet",
+            "spatial_dims": 3,
+            "in_channels": 1,
+            "out_channels": 1,
+            "strides": [1, 2, 2, 1, 2],  # deliberately NOT the derived [1, 2, 2, 2, 2]
+            "kernel_size": [3, 3, 3, 3, 3],
+            "upsample_kernel_size": [2, 2, 2, 2],
+            "res_block": True,
+        }
+        cfg.update(over)
+        return cfg
+
+    @pytest.mark.unit
+    def test_returns_the_embedded_kwargs_without_target(self):
+        """Test that the embedded config is returned as DynUNet kwargs."""
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        got = _embedded_dynunet_config({"hyper_parameters": {"backbone": self._cfg()}})
+        assert got is not None
+        assert "_target_" not in got
+        assert got["strides"] == [1, 2, 2, 1, 2]
+        assert got["spatial_dims"] == 3 and got["res_block"] is True
+
+    @pytest.mark.unit
+    def test_preserves_strides_that_shape_derivation_cannot_recover(self):
+        """Test the reason this function exists: strides are invisible in a state_dict.
+
+        `_derive_dynunet_config_from_ckpt` must assume `[1] + [2] * (n - 1)`. A model trained with
+        any other stride pattern has IDENTICAL state_dict keys and shapes, so a wrong guess loads
+        cleanly under `strict=True` and only fails later inside `forward`. The embedded config is
+        the only way to recover it.
+        """
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        embedded = _embedded_dynunet_config({"hyper_parameters": {"backbone": self._cfg()}})
+        derived_assumption = [1] + [2] * (len(embedded["strides"]) - 1)
+        assert embedded["strides"] != derived_assumption
+
+    @pytest.mark.unit
+    def test_drops_deep_supervision(self):
+        """Test that deep_supervision is dropped: those heads are stripped from saved weights."""
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        got = _embedded_dynunet_config(
+            {"hyper_parameters": {"backbone": self._cfg(deep_supervision=True)}}
+        )
+        assert got is not None and "deep_supervision" not in got
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "ckpt",
+        [
+            {},
+            {"hyper_parameters": {}},
+            {"hyper_parameters": None},
+            {"hyper_parameters": {"backbone": None}},
+            {"hyper_parameters": {"inference_args": {"roi_size": [16, 256, 256]}}},
+        ],
+        ids=["no-hp", "empty-hp", "none-hp", "none-backbone", "inference-args-only"],
+    )
+    def test_returns_none_when_absent_so_the_caller_can_derive(self, ckpt):
+        """Test that a checkpoint without the config yields None rather than raising."""
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        assert _embedded_dynunet_config(ckpt) is None
+
+    @pytest.mark.unit
+    def test_returns_none_for_a_non_dynunet_backbone(self):
+        """Test that another backbone falls through; shape-derivation cannot help there either."""
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        cfg = self._cfg(_target_="cyto_dl.nn.ZAwareDynUNet")
+        assert _embedded_dynunet_config({"hyper_parameters": {"backbone": cfg}}) is None
+
+    @pytest.mark.unit
+    def test_accepts_an_omegaconf_node(self):
+        """Test that a hydra/OmegaConf node is converted to a plain dict."""
+        OmegaConf = pytest.importorskip("omegaconf").OmegaConf
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        node = OmegaConf.create(self._cfg())
+        got = _embedded_dynunet_config({"hyper_parameters": {"backbone": node}})
+        assert got is not None and got["strides"] == [1, 2, 2, 1, 2]
+        assert isinstance(got, dict)
+
+    @pytest.mark.unit
+    def test_finds_the_config_when_hyper_parameters_itself_is_a_dictconfig(self):
+        """Test a DictConfig `hyper_parameters`, not just a DictConfig `backbone`.
+
+        `isinstance(DictConfig, dict)` is False, so testing the container type before indexing it
+        would silently skip an embedded config that IS present — and silently falling back to
+        shape-derivation is the exact failure this function exists to prevent.
+        """
+        OmegaConf = pytest.importorskip("omegaconf").OmegaConf
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        hp = OmegaConf.create({"backbone": self._cfg(), "inference_args": {"roi_size": [16, 256, 256]}})
+        got = _embedded_dynunet_config({"hyper_parameters": hp})
+        assert got is not None, "a DictConfig hyper_parameters must not be skipped"
+        assert got["strides"] == [1, 2, 2, 1, 2]
+
+    @pytest.mark.unit
+    def test_unresolvable_interpolation_falls_back_instead_of_raising(self):
+        """Test that a config with a broken interpolation does not take down the model load.
+
+        `to_container(resolve=True)` raises InterpolationKeyError on a missing target. The load
+        should degrade (unresolved form, or None so the caller derives), never propagate.
+        """
+        OmegaConf = pytest.importorskip("omegaconf").OmegaConf
+        from bfs2.preprocessing.label_free_selection import _embedded_dynunet_config
+
+        cfg = self._cfg()
+        cfg["dropout"] = "${nonexistent.key}"  # unresolvable
+        hp = OmegaConf.create({"backbone": cfg})
+        got = _embedded_dynunet_config({"hyper_parameters": hp})  # must not raise
+        # Either the unresolved form came back, or None so the caller derives; both are acceptable.
+        if got is not None:
+            assert got["strides"] == [1, 2, 2, 1, 2]
+
+    @pytest.mark.unit
+    def test_as_plain_container_passes_through_plain_objects(self):
+        """Test the normalizer is a no-op for the plain dicts real checkpoints actually store."""
+        from bfs2.preprocessing.label_free_selection import _as_plain_container
+
+        d = {"a": 1, "b": [2, 3]}
+        assert _as_plain_container(d) is d
+        assert _as_plain_container(None) is None
