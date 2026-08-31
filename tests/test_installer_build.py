@@ -2354,6 +2354,65 @@ class TestTensorrtWheelBundlingCoverage:
                 filename = f"{dist}-{cfg['version']}-cp314-cp314t-{platform_tag}.whl"
                 assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
 
+    def test_every_centrosome_staging_entry_uses_the_pinned_release_tag(self):
+        """Stage centrosome from the release the installer SHA-verifies against.
+
+        CENTROSOME_WHEEL_RELEASE is the -pillow12 tag. The plain
+        centrosome-wheels-v{VERSION} and freethreaded-wheels-v1 releases still
+        hold the OLD pre-pillow12 assets: identical code, rewritten METADATA,
+        so different hashes. Staging from either bundles a wheel the installer
+        refuses at install time, and the staging SHA check reports it as "the
+        release asset was rebuilt" when nothing was rebuilt — which is what
+        prompted #702 to re-pin two correct Linux hashes to the wrong assets.
+        """
+        step = self._staging_step()
+        expected_tag = inst_mod.CENTROSOME_WHEEL_RELEASE.rsplit("/", 1)[-1].replace(
+            inst_mod.CENTROSOME_VERSION, "{CENTROSOME_VERSION}"
+        )
+        entries = re.findall(r"\|(centrosome-[^|]*)\|(centrosome-\*[^|]*\.whl)\|", step)
+        assert entries, "no centrosome staging entries found"
+        for tag, glob in entries:
+            assert tag == expected_tag, f"centrosome glob {glob} stages from {tag}, not {expected_tag}"
+
+    def test_centrosome_staging_globs_are_abi_exact(self):
+        """The -pillow12 tag carries cp313, cp314 and cp314t together.
+
+        A loose `centrosome-*win_amd64.whl` matches all three, so the staged
+        file is whichever the download happened to write last and the SHA check
+        becomes a coin flip.
+        """
+        step = self._staging_step()
+        globs = re.findall(r"\|(centrosome-\*[^|]*\.whl)\|", step)
+        for abi, linux_tag in (
+            ("cp313-cp313", inst_mod.CENTROSOME_CP313_LINUX_PLATFORM_TAG),
+            ("cp314-cp314", inst_mod.CENTROSOME_LINUX_PLATFORM_TAG),
+            ("cp314-cp314t", inst_mod.CENTROSOME_LINUX_PLATFORM_TAG),
+        ):
+            for platform_tag in ("win_amd64", linux_tag):
+                filename = f"centrosome-{inst_mod.CENTROSOME_VERSION}-{abi}-{platform_tag}.whl"
+                matches = [g for g in globs if fnmatch.fnmatch(filename, g)]
+                assert len(matches) == 1, f"{filename} matched {len(matches)} staging globs: {matches}"
+
+    def test_every_pinned_centrosome_wheel_has_a_staging_entry(self):
+        """A pinned wheel with no staging entry 404s in the field.
+
+        CENTROSOME_WHEEL_RELEASE is a private repo, so an unstaged pin means the
+        runtime download fails and centrosome source-builds — which needs a
+        C/C++ compiler. DEFAULT_PYTHON is 3.13, so the cp313 pins are the
+        default install path, not an edge case.
+        """
+        step = self._staging_step()
+        globs = re.findall(r"\|(centrosome-\*[^|]*\.whl)\|", step)
+        wanted = [
+            f"centrosome-{inst_mod.CENTROSOME_VERSION}-{abi_tag}-{abi_tag}-{platform_tag}.whl"
+            for abi_tag, table in inst_mod.CENTROSOME_SHA256.items()
+            for platform_tag in table
+        ]
+        ft = inst_mod.FREETHREADED_WHEELS["centrosome"]
+        wanted += [f"centrosome-{ft['version']}-cp314-cp314t-{platform_tag}.whl" for platform_tag in ft["sha256"]]
+        for filename in wanted:
+            assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
+
     def test_opencv_cp314t_windows_wheel_is_staged_from_the_fork_release(self):
         """The .exe must not depend on the fork repo being reachable at install time.
 

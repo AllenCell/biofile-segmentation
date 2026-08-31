@@ -383,7 +383,7 @@ CENTROSOME_SHA256: dict[str, dict[str, str]] = {
         # The win_amd64 value is mirrored into install/install.ps1, which
         # hardcodes its own copy; a test pins them equal.
         "win_amd64": "ca1851309fa0b30cef2d05297b8e8c4bb489aeee75a0b9ce413b20f3e9945379",
-        CENTROSOME_LINUX_PLATFORM_TAG: ("7fe5b0f26d17c390fb6f75973ebd4fc09bb66b10b4647e23aa54fe9cfd71ba3b"),
+        CENTROSOME_LINUX_PLATFORM_TAG: ("9845e6bce7f4c87d1c2e1c47f29ccda65eca300d419bfb85cc3a0e5a531a0658"),
     },
 }
 
@@ -445,7 +445,7 @@ FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
         "release": CENTROSOME_WHEEL_RELEASE,
         "sha256": {
             "manylinux_2_34_x86_64.manylinux_2_39_x86_64": (
-                "f486dce53a384bf5d5ad73e7bef2f07ab3d3b5ac971d0f9f6cbc2858e8b25e61"
+                "f91e40e7655cab1b1623c5020a9adeb0b5fc44ac0e97fad0dc1e3f688d87a579"
             ),
             "win_amd64": "0415feb52c57b7f88f8acc7d3b0f2e7abf699f51578fa177282566f747c85569",
         },
