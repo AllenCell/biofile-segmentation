@@ -539,12 +539,18 @@ TENSORRT_CP314_SHA256: dict[str, str] = {
 # release (same pattern as mahotas). SHA256s below are the published cp314t
 # assets from the tensorrt-wheels-v10.16.1.11 release (bindings-only;
 # linux_x86_64 / win_amd64 platform tags).
+#
+# win_amd64 was replaced 2026-08-25: the original asset was a retagged GIL-ABI
+# binary (tensorrt.pyd linked python314.dll, absent in free-threaded installs),
+# so `import tensorrt` always failed on 3.14t. The replacement is a genuine
+# cp314t build (MSVC, /DPy_GIL_DISABLED=1 -> links python314t.dll) from
+# TensorRT OSS release/10.16. linux_x86_64 was already a real ft build.
 TENSORRT_CP314T_RELEASE = (
     f"https://github.com/{PUBLIC_WHEEL_REPO}/releases/download/tensorrt-wheels-v{TENSORRT_CP314_VERSION}"
 )
 TENSORRT_CP314T_SHA256: dict[str, str] = {
     "linux_x86_64": "92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8",
-    "win_amd64": "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb",
+    "win_amd64": "5ddda8519e7f62306c3caa8ddf24fe9e1cd38bc2c7835a2ea7c5996f1ac74306",
 }
 
 # torch-tensorrt cp314/cp314t: no upstream wheels (cp313 max; pytorch/TensorRT

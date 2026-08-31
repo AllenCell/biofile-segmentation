@@ -270,6 +270,10 @@ jobs:
           # python3.14t.lib — copy it AS python3.14.lib so PYTHON_LIB_NAME matches.
           $lib = Get-ChildItem "$base\libs\python3$($env:PY_MINOR)*.lib" | Select-Object -First 1
           Copy-Item $lib.FullName "$dest\lib\python3$($env:PY_MINOR).lib" -Force
+          # ALSO keep the lib under its real name: with /DPy_GIL_DISABLED=1 (below),
+          # pyconfig.h's `#pragma comment(lib, "python314t.lib")` auto-links by that
+          # name, and both links must resolve to the same free-threaded import lib.
+          Copy-Item $lib.FullName "$dest\lib\$($lib.Name)" -Force
 
       - name: Configure + build bindings (MSVC, old python flow)
         shell: pwsh
@@ -279,6 +283,14 @@ jobs:
           $ext = "$env:RUNNER_TEMP/ext" -replace '\\','/'
           $cuda = "$env:CUDA_PATH" -replace '\\','/'
           $trtmaj = $env:TRT_VER.Split('.')[0]
+          # CRITICAL for cp314t: on Windows, pyconfig.h only compiles the
+          # free-threaded ABI when the build system defines Py_GIL_DISABLED
+          # (unlike Linux, where the ft interpreter's pyconfig.h defines it
+          # itself). Without this, the pyd is a GIL-ABI binary that links
+          # python314.dll — which does not exist in a 3.14t install, so
+          # `import tensorrt` fails with "DLL load failed". That exact defect
+          # shipped in the original tensorrt-wheels-v10.16.1.11 win_amd64 asset.
+          $cxxFlags = if ($env:ABI -eq 'cp314t') { '/DPy_GIL_DISABLED=1' } else { '' }
           New-Item -ItemType Directory -Force -Path src\python\build | Out-Null
           cd src\python\build
           cmake .. -G "Visual Studio 17 2022" -A x64 `
@@ -290,6 +302,7 @@ jobs:
             "-DTENSORRT_MAJOR_VERSION=$trtmaj" `
             "-DTRT_NVINFER_NAME=nvinfer" "-DTRT_ONNXPARSER_NAME=nvonnxparser" `
             "-DCUDA_INCLUDE_DIRS=$cuda/include" "-DONNX_INC_DIR=$trt/include" `
+            "-DCMAKE_CXX_FLAGS=$cxxFlags" `
             -DCMAKE_BUILD_TYPE=Release
           cmake --build . --config Release -- /m
 
