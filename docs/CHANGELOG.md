@@ -5,6 +5,19 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.30.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.30.0...v2.30.1) (2026-08-09)
+
+
+### Fixed
+
+* **io:** trust the frame count over the declared scene count ([#632](https://github.com/AllenCell/biofile-segmentation/issues/632)) ([7e9b9ed](https://github.com/AllenCell/biofile-segmentation/commit/7e9b9ed8d789b37514b3c8a3b00a0411765ba23f))
+* **ui:** keep the open file list when the project root changes ([#633](https://github.com/AllenCell/biofile-segmentation/issues/633)) ([2bb1acf](https://github.com/AllenCell/biofile-segmentation/commit/2bb1acf5a1a92c64da4d56508aa774481f9a70c0))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([9c55fcd](https://github.com/AllenCell/biofile-segmentation/commit/9c55fcd1f7651b126ad465953b9a41037ba3c3c9))
+
 ## [2.30.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.5...v2.30.0) (2026-08-09)
 
 
