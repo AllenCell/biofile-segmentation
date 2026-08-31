@@ -68,19 +68,31 @@ jobs:
         run: pip install pyinstaller certifi truststore
 
       - name: Stage prebuilt dependency wheels for bundling
-        # mahotas and centrosome (both cp_measure deps) have no PyPI wheel at the
-        # ABIs we ship, so the installer downloads a prebuilt one at runtime —
-        # which 404s on end-user machines because the wheel-release repo isn't
-        # public. Bundle the wheels into the installer instead. Fetch from this
-        # repo's own release with the workflow token (works for the private
-        # personal repo and the AllenCell mirror alike); non-fatal per package so
-        # a missing release doesn't block the build (the installer still has its
-        # runtime download fallback).
+        # mahotas, centrosome (cp_measure deps) and the TensorRT stack (tensorrt
+        # bindings + torch-tensorrt) have no PyPI wheel at the ABIs we ship, so
+        # the installer downloads a prebuilt one at runtime — which 404s on
+        # end-user machines because the wheel-release repo isn't public. Bundle
+        # the wheels into the installer instead. Fetch with the workflow token
+        # (works for the private personal repo and the AllenCell mirror alike);
+        # non-fatal per entry so a missing release doesn't block the build (the
+        # installer still has its runtime download fallback).
         #
         # Platform split: mahotas only lacks win_amd64 wheels, so it is bundled
         # on Windows alone. centrosome has NO cp314 wheel on any platform, so the
         # Linux installer needs the manylinux one too — hence the per-package
         # runner filter rather than a blanket `if: runner.os == 'Windows'`.
+        #
+        # The cp314-GIL tensorrt wheel comes from the PUBLIC NevermindNilas fork,
+        # not our own tensorrt-wheels release: our CI build of that ABI is not
+        # byte-identical, and TENSORRT_CP314_SHA256 pins the NevermindNilas one
+        # (the installer SHA-verifies the bundled copy, so the wrong build fails
+        # loudly at install time). Hence the per-entry source repo. The cp314 and
+        # cp314t tensorrt globs are spelled out so they can't both match.
+        #
+        # The free-threaded set (zstandard/duckdb/numcodecs/centrosome cp314t) is
+        # staged for the same reason. Its centrosome glob is pinned to -cp314t-
+        # so it cannot collide with the cp314-GIL centrosome staged above from a
+        # different release.
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -89,26 +101,78 @@ jobs:
           read_pin() {
             python -c "import re,pathlib;print(re.search(r'$1 = \"([^\"]+)\"', pathlib.Path('install/bfs2_installer.py').read_text()).group(1))"
           }
+          # Expand every {CONST} in a field to that constant's value in
+          # bfs2_installer.py, so tags and globs cannot drift from the pins.
+          subst() {
+            s="$1"
+            while [ "${s#*\{}" != "$s" ]; do
+              c=${s#*\{}
+              c=${c%%\}*}
+              s="${s%%\{*}$(read_pin "$c")${s#*\}}"
+            done
+            printf '%s' "$s"
+          }
           mkdir -p install/prebuilt_wheels
-          # "<package>:<VERSION_CONSTANT>:<asset glob>:<runner OS, or 'any'>"
+          # "<repo, or 'self'>|<release tag>|<asset glob>|<runner OS, or 'any'>"
+          # {CONST} in the tag or the glob is read from bfs2_installer.py.
           for entry in \
-              "mahotas:MAHOTAS_VERSION:mahotas-*.whl:Windows" \
-              "centrosome:CENTROSOME_VERSION:centrosome-*win_amd64.whl:Windows" \
-              "centrosome:CENTROSOME_VERSION:centrosome-*manylinux*.whl:Linux"; do
-            IFS=: read -r PKG CONST GLOB WANT_OS <<< "$entry"
+              "self|mahotas-wheels-v{MAHOTAS_VERSION}|mahotas-*.whl|Windows" \
+              "self|centrosome-wheels-v{CENTROSOME_VERSION}|centrosome-*win_amd64.whl|Windows" \
+              "self|centrosome-wheels-v{CENTROSOME_VERSION}|centrosome-*manylinux*.whl|Linux" \
+              "NevermindNilas/tensorrt-py3.14|v{TENSORRT_CP314_VERSION}-cp314|tensorrt-*-cp314-cp314-win_amd64.whl|Windows" \
+              "NevermindNilas/tensorrt-py3.14|v{TENSORRT_CP314_VERSION}-cp314|tensorrt-*-cp314-cp314-linux_x86_64.whl|Linux" \
+              "self|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "self|tensorrt-wheels-v{TENSORRT_CP314_VERSION}|tensorrt-*-cp314-cp314t-linux_x86_64.whl|Linux" \
+              "self|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*win_amd64.whl|Windows" \
+              "self|torch-tensorrt-wheels-v{TORCH_TENSORRT_VERSION}|torch_tensorrt-*manylinux*.whl|Linux" \
+              "self|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "self|freethreaded-wheels-v1|zstandard-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "self|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "self|freethreaded-wheels-v1|duckdb-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "self|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "self|freethreaded-wheels-v1|numcodecs-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "self|freethreaded-wheels-v1|centrosome-*-cp314-cp314t-win_amd64.whl|Windows" \
+              "self|freethreaded-wheels-v1|centrosome-*-cp314-cp314t-manylinux*.whl|Linux" \
+              "self|freethreaded-wheels-v1|triton_windows-{TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl|Windows"; do
+            IFS='|' read -r REPO TAG GLOB WANT_OS <<< "$entry"
             if [ "$WANT_OS" != "any" ] && [ "$WANT_OS" != "$RUNNER_OS_NAME" ]; then
               continue
             fi
-            VER=$(read_pin "$CONST")
-            echo "Bundling ${PKG} wheels v${VER} (${GLOB}) from ${GITHUB_REPOSITORY}"
-            if ! gh release download "${PKG}-wheels-v${VER}" \
-                --repo "${GITHUB_REPOSITORY}" \
+            if [ "$REPO" = "self" ]; then
+              REPO="${GITHUB_REPOSITORY}"
+            fi
+            TAG=$(subst "$TAG")
+            GLOB=$(subst "$GLOB")
+            echo "Bundling ${GLOB} from ${REPO} release ${TAG}"
+            if ! gh release download "${TAG}" \
+                --repo "${REPO}" \
                 --pattern "${GLOB}" \
                 --dir install/prebuilt_wheels; then
-              echo "::warning::${PKG} wheel bundling skipped (no ${GLOB} in release ${PKG}-wheels-v${VER} on ${GITHUB_REPOSITORY}); installer will download at runtime"
+              echo "::warning::wheel bundling skipped (no ${GLOB} in release ${TAG} on ${REPO}); installer will download at runtime"
             fi
           done
           ls -lh install/prebuilt_wheels || true
+          # Ground truth for the pin tables, and a gate. The installer refuses any
+          # bundled wheel whose hash is not the pinned one, so a staged asset that
+          # drifted from its pin would ship an installer that fails at install
+          # time on the user's machine. A release rebuild re-uploads ALL of that
+          # release's assets (build-freethreaded-wheels.yml does exactly this), so
+          # this is a live hazard, not a hypothetical: catch it here instead.
+          echo "--- staged wheel SHA256 ---"
+          UNPINNED=0
+          for whl in install/prebuilt_wheels/*.whl; do
+            [ -e "$whl" ] || continue
+            SHA=$(sha256sum "$whl" | cut -d' ' -f1)
+            if grep -q "$SHA" install/bfs2_installer.py; then
+              echo "  pinned   $SHA  $(basename "$whl")"
+            else
+              echo "::error::$(basename "$whl") hashes to $SHA, which is not pinned in install/bfs2_installer.py — the release asset was rebuilt; re-pin it (the installer will refuse this wheel)"
+              UNPINNED=1
+            fi
+          done
+          if [ "$UNPINNED" = "1" ]; then
+            exit 1
+          fi
 
       - name: Build installer
         run: python install/build_installer.py --bundle-source --tag "${{ inputs.tag_name }}"

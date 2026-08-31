@@ -1230,10 +1230,10 @@ if ($archAMD64 -and ($actualPyMinor -eq "3.14")) {
 # FREETHREADED_WHEELS in bfs2_installer.py.
 if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
     $freethreadedWheels = @(
-        @{ Name = "zstandard"; Version = "0.25.0"; Sha = "af9ee366c9a7f89a6094e795cf4af64298cb19ebf79837c7d7f56e378102353f" },
-        @{ Name = "duckdb"; Version = "1.5.3"; Sha = "610e3bc0c14114c56c113cdffe14361e5406587ae68d3d6feb05cc4b0e4204cb" },
-        @{ Name = "numcodecs"; Version = "0.16.5"; Sha = "5dd9a57e79081f825f755747379084cc480ba811f409e01dd74bf4699e871ddb" },
-        @{ Name = "centrosome"; Version = "1.3.3"; Sha = "a773664807ae0b01780f944f9716c945c1e8d060c932c66780b59a629d32acf1" }
+        @{ Name = "zstandard"; Version = "0.25.0"; Sha = "cb5073df627ad07b041c72829381fa4e24298da7217ac1e11beeae09c2efd16a" },
+        @{ Name = "duckdb"; Version = "1.5.3"; Sha = "2a3de392f5cc429f547a7d7ccfdbe20f0a08a986e065544d5147fa57d1b81972" },
+        @{ Name = "numcodecs"; Version = "0.16.5"; Sha = "9a852761e410035bd01d6f65c5f570263a7436725439b8fdc57dd3dfbb546e22" },
+        @{ Name = "centrosome"; Version = "1.3.3"; Sha = "c5cc470d00e7ba06cc350b43a51a5910c32a40d778e66446d7cbcb708eac8171" }
     )
     foreach ($ft in $freethreadedWheels) {
         $ftName = $ft.Name
@@ -1354,9 +1354,11 @@ if ($InstallGpu -and $archAMD64) {
             Write-Host "  Warning: onnx install failed (non-fatal)." -ForegroundColor Yellow
         }
 
-        # tensorrt bindings (cp314 GIL from derekthirstrup/tensorrt; cp314t from the
-        # BFS-repo release). Declares Requires-Dist: tensorrt-cu13-libs==10.16.1.11,
-        # so add the NVIDIA index. Bare win_amd64 platform tag.
+        # tensorrt bindings (cp314 GIL from the public NevermindNilas fork; cp314t
+        # from the BFS-repo release). Declares Requires-Dist:
+        # tensorrt-cu13-libs==10.16.1.11, so add the NVIDIA index. Bare win_amd64
+        # platform tag. Keep the GIL host in sync with TENSORRT_CP314_RELEASE in
+        # bfs2_installer.py — the SHA below pins the NevermindNilas artifact.
         if ($actualPyMinor -eq "3.14t") {
             $trtAbi = "cp314t"
             $trtSha = "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb"
@@ -1364,7 +1366,7 @@ if ($InstallGpu -and $archAMD64) {
         } else {
             $trtAbi = "cp314"
             $trtSha = "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d"
-            $trtRelease = "https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
+            $trtRelease = "https://github.com/NevermindNilas/tensorrt-py3.14/releases/download/v10.16.1.11-cp314"
         }
         if ([string]::IsNullOrWhiteSpace($trtSha)) {
             Write-Host "  NOTE: no prebuilt tensorrt wheel for $trtAbi/win_amd64. TensorRT acceleration unavailable on Python $actualPyMinor (falls back to plain PyTorch)." -ForegroundColor Yellow

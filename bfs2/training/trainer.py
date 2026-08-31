@@ -805,6 +805,24 @@ def save_eval_volumes(
     return written
 
 
+def use_eval_workers(devices: list[int]) -> bool:
+    """Whether volumetric eval should run in worker subprocesses.
+
+    True whenever ANY GPU is requested -- one device as well as several. The
+    in-process alternative runs inside an interpreter that has already imported
+    CuPy (``bfs2.training`` pulls in the preprocessing chain), which poisons
+    PyTorch's cuBLAS on Windows + Blackwell; the eval then falls off the GPU
+    entirely. Measured on a 305x994x916 stack: 22 min at 0% GPU utilisation
+    in-process, versus GPU-resident execution through a worker.
+    ``eval_worker`` is CuPy-free and warms cuBLAS first, which is what makes it
+    safe. Gating this on ``len(devices) > 1`` left every single-GPU workstation
+    on the broken path.
+
+    An empty list means CPU, which needs no worker.
+    """
+    return bool(devices)
+
+
 def _volumetric_eval(
     model, model_path, request, staging: StagingInfo, output_root: Path, devices: list[int]
 ) -> tuple[dict[str, float], Path | None, list[Path]]:  # pragma: no cover - requires cellpose + GPU
@@ -871,7 +889,7 @@ def _volumetric_eval(
     ap_rows: list = []
     per_object_frames: list = []
 
-    if len(devices) > 1:
+    if use_eval_workers(devices):
         # True multi-GPU: one subprocess per device over a shard of volumes (do_3D is
         # GIL-bound, so threads can't parallelize it — see eval_worker).
         logger.info("Volume eval fanning out %d volume(s) across GPUs %s.", len(pairs), devices)
@@ -915,6 +933,23 @@ def _volumetric_eval(
 
         dev = devices[0] if devices else None
         use_dev = dev is not None and _torch.cuda.is_available()
+        if model is None:
+            # Callers that only have a checkpoint path (scripts/eval_models.py) pass
+            # model=None and rely on model_path. The multi-GPU branch above already
+            # does this -- its workers load per device -- so without the same
+            # fallback here, a single-GPU eval died on `None.eval(...)`.
+            from cellpose import models as _models
+
+            from bfs2.segmentation.orchestrator import _assert_loaded_model_matches
+
+            model = _models.CellposeModel(
+                gpu=bool(use_dev),
+                pretrained_model=str(model_path),
+                device=_torch.device(f"cuda:{int(dev)}") if use_dev else None,
+            )
+            # Cellpose silently substitutes its default for a name it does not
+            # recognise, which would evaluate the wrong weights under the right label.
+            _assert_loaded_model_matches("eval", str(model_path), model)
         for pair in pairs:
             image, mask = load_pair_volumes(pair, request.compartment)
             channel_axis = 1 if image.ndim == 4 else None

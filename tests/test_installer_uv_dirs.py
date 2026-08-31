@@ -64,6 +64,34 @@ def test__redirect_uv_dirs_sets_environ_and_creates_dirs(tmp_path, monkeypatch):
 
 
 @pytest.mark.unit
+def test__redirect_uv_dirs_repoints_tempfile_on_a_second_install(tmp_path, monkeypatch):
+    """A second install in the same process must not reuse the first .uv-tmp.
+
+    tempfile caches gettempdir() in a module global on first use and never
+    re-reads TMP/TEMP/TMPDIR, and the GUI stays alive between installs — so
+    updating os.environ alone left wheel downloads and the uv --overrides file
+    going into the PREVIOUS install dir (and raising FileNotFoundError once it
+    was deleted).
+    """
+    monkeypatch.setattr(inst_mod.os, "environ", {})
+    monkeypatch.setattr(inst_mod.tempfile, "tempdir", None)
+
+    first, second = tmp_path / "install_3.13", tmp_path / "install_3.14"
+    for install_dir in (first, second):
+        installer = inst_mod.BFS2Installer(
+            install_dir=install_dir,
+            install_cp3=False,
+            log_fn=lambda _msg: None,
+        )
+        installer._redirect_uv_dirs_into_install_path()
+        # Consume the cache the way a real install does, so a stale value would stick.
+        assert inst_mod.tempfile.gettempdir() == str(install_dir.resolve() / "BFS" / ".uv-tmp")
+
+    with inst_mod.tempfile.TemporaryDirectory(prefix="probe_") as tmpdir:
+        assert Path(tmpdir).parent == second.resolve() / "BFS" / ".uv-tmp"
+
+
+@pytest.mark.unit
 def test__redirect_uv_dirs_forces_python_preference_managed(tmp_path, monkeypatch):
     """A machine pinned to only-system is overridden to uv's default preference.
 

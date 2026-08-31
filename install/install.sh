@@ -816,8 +816,9 @@ if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" =
             trt_abi="cp314"
         fi
 
-        # tensorrt bindings: cp314 from the standalone fork repo, cp314t from the
-        # BFS-repo release. Bare linux_x86_64 platform tag. Declares Requires-Dist:
+        # tensorrt bindings: cp314 from the public NevermindNilas fork (generated
+        # into BFS_TENSORRT_CP314_RELEASE), cp314t from the BFS-repo release.
+        # Bare linux_x86_64 platform tag. Declares Requires-Dist:
         # tensorrt-cu13-libs, so add the NVIDIA index.
         if [ "$trt_abi" = "cp314t" ]; then
             # Host stays here (not generated): rewritten on mirror sync.
