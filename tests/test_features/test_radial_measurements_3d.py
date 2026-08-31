@@ -7,13 +7,10 @@ normalised shells, and the CV of sector means within each shell -- so it is
 validated the only way that means anything: the same code path, fed a
 single-plane ``(1, Y, X)`` volume, must reproduce the 2D reference exactly.
 
-``get_radial_zernikes_gpu`` still refuses 3D, and that is not a gap that could be
-closed here. Zernike polynomials are an orthogonal basis on the unit *disk*: the
-``(n, m)`` index pair names a radial degree and an azimuthal frequency in a
-single plane. The 3D analogue (Canterakis 3D Zernike moments over solid
-harmonics, indexed ``(n, l, m)``) is a different feature set with different
-column names, and neither ``cp_measure`` nor ``centrosome`` implements it, so
-there is nothing to validate a 3D value for these columns against.
+``get_radial_zernikes_gpu`` now computes 3D too, as the Canterakis 3D Zernike
+rotation invariants in their own ``Zernike3DInvariant_{n}_{l}`` columns. Those
+are covered by ``test_radial_zernikes.py``; what stays here is that a 3D mask no
+longer raises, and that the wrapper therefore no longer logs it as skipped.
 
 Pre-fix behaviour these tests pin down:
   * every 3D radial-distribution assertion raised ``NotImplementedError``;
@@ -289,21 +286,14 @@ def test_radial_distribution_3d_labels_are_measured_independently():
 
 @pytest.mark.unit
 @pytest.mark.parametrize("use_gpu", [False, None])
-@pytest.mark.parametrize("shape", [(5, 20, 20), (2, 8, 8), (3, 4, 6, 6)])
-def test_get_radial_zernikes_gpu_rejects_non_2d(use_gpu, shape):
-    """3D/4D masks are refused, with the reason, instead of reading Z as the y axis."""
-    labels, pixels = _volume(shape)
+def test_get_radial_zernikes_gpu_rejects_4d(use_gpu):
+    """A 4th axis is time or channels, never a fourth spatial axis."""
+    labels, pixels = _volume((3, 4, 6, 6))
 
     with pytest.raises(NotImplementedError) as exc:
         get_radial_zernikes_gpu(labels, pixels, use_gpu=use_gpu)
 
-    message = str(exc.value)
-    assert str(labels.ndim) in message
-    # The message must say why this one cannot be generalised the way the
-    # radial distribution was, or the next reader will assume it was an oversight.
-    assert "unit disk" in message
-    assert "Canterakis" in message
-    assert "radial_distribution DOES support 3D" in message
+    assert "supports 2D and 3D" in str(exc.value)
 
 
 @pytest.mark.unit
@@ -336,6 +326,7 @@ def test_get_radial_zernikes_gpu_still_accepts_2d():
     assert get_radial_zernikes_gpu(labels[2], pixels[2], use_gpu=False)
 
 
+@pytest.mark.unit
 @pytest.mark.unit
 @pytest.mark.parametrize(
     ("name", "make_pixels"),
@@ -474,8 +465,8 @@ def test_radial_distribution_gpu_3d_matches_cpu_implementation():
 
 
 @pytest.mark.unit
-def test_wrapper_measures_radial_distribution_and_skips_zernikes_on_3d(caplog, monkeypatch):
-    """A 3D run now emits radial-distribution columns; only the Zernikes are skipped."""
+def test_wrapper_measures_both_radial_families_on_3d(caplog, monkeypatch):
+    """A 3D run emits radial-distribution AND 3D-Zernike columns, with nothing skipped."""
     pytest.importorskip("cp_measure")
 
     from bfs2.features import cp_measure_wrapper
@@ -508,8 +499,69 @@ def test_wrapper_measures_radial_distribution_and_skips_zernikes_on_3d(caplog, m
     with caplog.at_level(logging.INFO, logger=cp_measure_wrapper.logger.name):
         results = run_cp_measurements(labels, pixels, config)
 
-    assert "Radial Zernikes skipped (unsupported input)" in caplog.text
-    assert "Radial distribution skipped" not in caplog.text
+    assert "skipped (unsupported input)" not in caplog.text
     assert "measurement failed" not in caplog.text
     assert [k for k in results if "RadialDistribution_FracAtD" in k]
-    assert not [k for k in results if "Zernike" in k]
+    # 3D gets the (n, l) invariants, never the 2D (n, m) magnitude/phase columns.
+    assert [k for k in results if "Zernike3DInvariant" in k]
+    assert not [k for k in results if "ZernikeMagnitude" in k or "ZernikePhase" in k]
+
+
+@pytest.mark.unit
+def test_wrapper_passes_voxel_spacing_into_the_3d_zernikes(monkeypatch):
+    """``CPMeasureConfig.spacing`` has to reach the 3D Zernikes, or it is decorative.
+
+    The descriptors are only comparable between a lattice stack and a confocal
+    stack because distances are measured in micrometres, and the wrapper is the
+    only place that knows the micrometres. Asserting that the wrapper's answer
+    equals the directly-parameterised call is what makes the plumbing testable
+    without duplicating the maths.
+
+    Upstream ``cp_measure`` has no spacing parameter, so the wrapper only passes
+    it when the resolved function accepts it; that guard is exercised by
+    ``test_wrapper_measures_both_radial_families_on_3d``, which leaves ``spacing``
+    unset.
+    """
+    pytest.importorskip("cp_measure")
+
+    from bfs2.features import cp_measure_wrapper
+    from bfs2.features.cp_measure_wrapper import CPMeasureConfig, run_cp_measurements
+
+    labels, pixels = _volume()
+    real_core = cp_measure_wrapper.get_core_measurements
+
+    def patched_core():
+        funcs = dict(real_core())
+        funcs["radial_zernikes"] = get_radial_zernikes_gpu
+        return funcs
+
+    monkeypatch.setattr(cp_measure_wrapper, "get_core_measurements", patched_core)
+
+    common = {
+        "use_gpu": False,
+        "enable_intensity": False,
+        "enable_sizeshape": False,
+        "enable_zernike": False,
+        "enable_ferret": False,
+        "enable_texture": False,
+        "enable_granularity": False,
+        "enable_radial_distribution": False,
+        "enable_radial_zernikes": True,
+        "zernike_degree": 4,
+    }
+    uncalibrated = run_cp_measurements(labels, pixels, CPMeasureConfig(**common))
+    calibrated = run_cp_measurements(labels, pixels, CPMeasureConfig(spacing=(2.5, 1.0, 1.0), **common))
+
+    keys = [k for k in uncalibrated if "Zernike3DInvariant" in k]
+    assert keys
+    want = get_radial_zernikes_gpu(labels, pixels, zernike_degree=4, use_gpu=False, voxel_z_um=2.5, voxel_xy_um=1.0)
+    # Not bit-exact: the wrapper hands every measurement ``image.astype(float32)
+    # / norm_scale`` rather than the caller's array, which on its own separates
+    # the two by 1.6e-7 relative. The tolerance is that pre-existing conversion,
+    # not slack in the spacing.
+    for key in keys:
+        np.testing.assert_allclose(calibrated[key], want[key], rtol=1e-5, atol=0, err_msg=key)
+
+    unit = float(np.max(np.abs(uncalibrated["RadialDistribution_Zernike3DInvariant_0_0"])))
+    moved = max(float(np.max(np.abs(calibrated[key] - uncalibrated[key]))) for key in keys)
+    assert moved > 0.05 * unit, f"declaring a 2.5:1 Z step changed nothing ({moved / unit:.4f} x F_00)"

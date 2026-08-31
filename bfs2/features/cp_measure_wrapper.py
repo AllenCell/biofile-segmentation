@@ -1318,16 +1318,24 @@ def run_cp_measurements(
     if config.enable_radial_zernikes and "radial_zernikes" in core_funcs:
         t_stage = time.perf_counter()
         try:
-            radial_zern_results = core_funcs["radial_zernikes"](
-                mask_gpu,
-                image_gpu,
-                zernike_degree=config.zernike_degree,
-            )
+            zernike_func = core_funcs["radial_zernikes"]
+            zernike_kwargs: dict[str, Any] = {"zernike_degree": config.zernike_degree}
+            # 3D only, and only via the z:xy ratio, so the descriptors describe
+            # the specimen and not the Z step. The 2D path ignores it -- in-plane
+            # sampling is isotropic here and a global scale cancels. See
+            # ``_radial_zernikes_3d``. Upstream ``cp_measure`` (the CPU fallback)
+            # has no spacing parameter at all, hence the signature check, which
+            # is the same guard ``sizeshape`` above uses.
+            if config.spacing and "voxel_z_um" in inspect.signature(zernike_func).parameters:
+                zernike_kwargs["voxel_z_um"] = config.spacing[0]
+                zernike_kwargs["voxel_xy_um"] = config.spacing[1]
+            radial_zern_results = zernike_func(mask_gpu, image_gpu, **zernike_kwargs)
             results.update(radial_zern_results)
         except NotImplementedError as e:
-            # N07: previously this returned silently-wrong values for 3D masks
-            # (Z read as y, Y read as x). Now it is refused, and reported as
-            # skipped rather than failed.
+            # N07: 3D is measured now (as the Canterakis (n, l) invariants), so
+            # this only fires for a 4D array, which is time or channels rather
+            # than a fourth spatial axis. That is unsupported input, not a
+            # failure, so it is reported as skipped.
             logger.info(f"Radial Zernikes skipped (unsupported input): {e}")
         except Exception as e:
             _abort_if_fatal_cuda(e, context="radial_zernikes")
