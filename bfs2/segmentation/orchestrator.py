@@ -257,6 +257,37 @@ def _assert_builtin_model_available(role: str, model_name: str, is_custom: bool)
         )
 
 
+def _assert_loaded_model_matches(role: str, requested: str, model: Any) -> None:
+    """Verify Cellpose loaded the model that was requested.
+
+    ``CellposeModel.__init__`` resolves ``pretrained_model`` against
+    ``MODEL_NAMES + get_user_models()`` and, for anything it does not recognize,
+    logs a warning and loads ``cpsam_v2`` instead. The run would then be
+    recorded as (say) cpdino while actually executing cpsam_v2 — plausible but
+    wrong metrics. Compare what Cellpose ended up with against what was asked
+    for and raise instead.
+
+    A built-in name resolves to ``<MODEL_DIR>/<name>``, so the file *name* is
+    compared; a custom weights path is kept verbatim, so the path is compared.
+    Skipped when ``pretrained_model`` is not a string (test doubles).
+    """
+    loaded = getattr(model, "pretrained_model", None)
+    if not isinstance(loaded, str) or not requested:
+        return
+    if Path(loaded).name == requested or os.path.abspath(loaded) == os.path.abspath(requested):
+        return
+    from bfs2.training.trainer import builtin_cellpose_model_names
+
+    raise ModelDependencyError(
+        f"Requested {role} model '{requested}' but Cellpose loaded '{loaded}'. "
+        f"Cellpose silently substitutes its default model for names it does not "
+        f"recognize, which would mislabel the run. Check the spelling of "
+        f"seg_model_{'nuc' if role == 'nuclei' else 'cyto'} — valid built-ins are "
+        f"{sorted(builtin_cellpose_model_names())} — or pass an absolute path to a "
+        f"custom weights file."
+    )
+
+
 def _extract_model_name(model_path_or_type: str) -> str:
     """Extract model name for TRT engine cache key.
 
@@ -2802,20 +2833,13 @@ def run_segmentation(
         logger.info(f"Using GPU: {gpu}, device: {cp_device}")
         with PerformanceTimer(f"Loading nuclei model ({nuclei_resolved})", debug_mode):
             with bind_gpu_device(gpu_device):
-                if nuclei_is_custom:
-                    nuclei_cp_model = models.CellposeModel(
-                        gpu=gpu,
-                        pretrained_model=nuclei_resolved,
-                        device=cp_device,
-                        use_bfloat16=use_bfloat16,
-                    )
-                else:
-                    nuclei_cp_model = models.CellposeModel(
-                        gpu=gpu,
-                        model_type=nuclei_resolved,
-                        device=cp_device,
-                        use_bfloat16=use_bfloat16,
-                    )
+                nuclei_cp_model = models.CellposeModel(
+                    gpu=gpu,
+                    pretrained_model=nuclei_resolved,
+                    device=cp_device,
+                    use_bfloat16=use_bfloat16,
+                )
+                _assert_loaded_model_matches("nuclei", nuclei_resolved, nuclei_cp_model)
                 nuclei_cp_model = _maybe_compile_model(
                     nuclei_cp_model,
                     params,
@@ -2835,20 +2859,13 @@ def run_segmentation(
         logger.info(f"Loading {_format_model_source('cell', cyto_model)}")
         with PerformanceTimer(f"Loading cytoplasm model ({cyto_resolved})", debug_mode):
             with bind_gpu_device(gpu_device):
-                if cyto_is_custom:
-                    cyto_cp_model = models.CellposeModel(
-                        gpu=gpu,
-                        pretrained_model=cyto_resolved,
-                        device=cp_device,
-                        use_bfloat16=use_bfloat16,
-                    )
-                else:
-                    cyto_cp_model = models.CellposeModel(
-                        gpu=gpu,
-                        model_type=cyto_resolved,
-                        device=cp_device,
-                        use_bfloat16=use_bfloat16,
-                    )
+                cyto_cp_model = models.CellposeModel(
+                    gpu=gpu,
+                    pretrained_model=cyto_resolved,
+                    device=cp_device,
+                    use_bfloat16=use_bfloat16,
+                )
+                _assert_loaded_model_matches("cell", cyto_resolved, cyto_cp_model)
                 cyto_cp_model = _maybe_compile_model(
                     cyto_cp_model,
                     params,
@@ -4608,20 +4625,13 @@ def run_segmentation_batch(
                 q: Queue = Queue()
                 for _ in range(slots_per_device):
                     with bind_gpu_device(dev):
-                        if nuclei_is_custom:
-                            m = models.CellposeModel(
-                                gpu=gpu,
-                                pretrained_model=nuclei_resolved,
-                                device=cp_device,
-                                use_bfloat16=use_bfloat16,
-                            )
-                        else:
-                            m = models.CellposeModel(
-                                gpu=gpu,
-                                model_type=nuclei_resolved,
-                                device=cp_device,
-                                use_bfloat16=use_bfloat16,
-                            )
+                        m = models.CellposeModel(
+                            gpu=gpu,
+                            pretrained_model=nuclei_resolved,
+                            device=cp_device,
+                            use_bfloat16=use_bfloat16,
+                        )
+                        _assert_loaded_model_matches("nuclei", nuclei_resolved, m)
                         m = _maybe_compile_model(
                             m,
                             params,
@@ -4653,20 +4663,13 @@ def run_segmentation_batch(
                 q = Queue()
                 for _ in range(slots_per_device):
                     with bind_gpu_device(dev):
-                        if cyto_is_custom:
-                            m = models.CellposeModel(
-                                gpu=gpu,
-                                pretrained_model=cyto_resolved,
-                                device=cp_device,
-                                use_bfloat16=use_bfloat16,
-                            )
-                        else:
-                            m = models.CellposeModel(
-                                gpu=gpu,
-                                model_type=cyto_resolved,
-                                device=cp_device,
-                                use_bfloat16=use_bfloat16,
-                            )
+                        m = models.CellposeModel(
+                            gpu=gpu,
+                            pretrained_model=cyto_resolved,
+                            device=cp_device,
+                            use_bfloat16=use_bfloat16,
+                        )
+                        _assert_loaded_model_matches("cell", cyto_resolved, m)
                         m = _maybe_compile_model(
                             m,
                             params,
@@ -5576,20 +5579,13 @@ def preload_segmentation_models(
             q: Queue = Queue()
             for _ in range(slots_per_device):
                 with bind_gpu_device(dev):
-                    if nuclei_is_custom:
-                        m = models.CellposeModel(
-                            gpu=use_gpu,
-                            pretrained_model=nuclei_resolved,
-                            device=cp_device,
-                            use_bfloat16=use_bfloat16,
-                        )
-                    else:
-                        m = models.CellposeModel(
-                            gpu=use_gpu,
-                            model_type=nuclei_resolved,
-                            device=cp_device,
-                            use_bfloat16=use_bfloat16,
-                        )
+                    m = models.CellposeModel(
+                        gpu=use_gpu,
+                        pretrained_model=nuclei_resolved,
+                        device=cp_device,
+                        use_bfloat16=use_bfloat16,
+                    )
+                    _assert_loaded_model_matches("nuclei", nuclei_resolved, m)
                     m = _maybe_compile_model(
                         m,
                         params,
@@ -5612,20 +5608,13 @@ def preload_segmentation_models(
             q = Queue()
             for _ in range(slots_per_device):
                 with bind_gpu_device(dev):
-                    if cyto_is_custom:
-                        m = models.CellposeModel(
-                            gpu=use_gpu,
-                            pretrained_model=cyto_resolved,
-                            device=cp_device,
-                            use_bfloat16=use_bfloat16,
-                        )
-                    else:
-                        m = models.CellposeModel(
-                            gpu=use_gpu,
-                            model_type=cyto_resolved,
-                            device=cp_device,
-                            use_bfloat16=use_bfloat16,
-                        )
+                    m = models.CellposeModel(
+                        gpu=use_gpu,
+                        pretrained_model=cyto_resolved,
+                        device=cp_device,
+                        use_bfloat16=use_bfloat16,
+                    )
+                    _assert_loaded_model_matches("cell", cyto_resolved, m)
                     m = _maybe_compile_model(
                         m,
                         params,
