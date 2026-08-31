@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from bfs2.classification.annotations import AnnotationTemplate
+from bfs2.classification.annotations import DEFAULT_MITOTIC_STAGES, AnnotationTemplate
 from bfs2.visualization.sheet_review import (
     MASK_QC_BAD_MASK,
     MASK_QC_MISSING_NUCLEUS,
@@ -85,6 +85,13 @@ class TestResolveShortcuts:
         assert resolved.classes == {"q": "interphase"}
 
     def test_describe_counts_both_families(self):
-        template = AnnotationTemplate()
-        text = resolve_shortcuts(template.shortcuts).describe()
-        assert f"{len(template.shortcuts)} class key(s)" in text and "4 QC key(s)" in text
+        # Count DEFAULT_MITOTIC_STAGES, not template.shortcuts. describe() is
+        # computed from those same shortcuts, so counting them moves in lockstep
+        # with any bug that loses one: give two stages the same key and the dict
+        # (keyed by shortcut) collapses to 6 entries for 7 stages, leaving a
+        # stage unreachable by keyboard -- and a shortcuts-derived expectation
+        # asserts 6 == 6 and passes. Anchoring to the canonical list is the
+        # single-source-of-truth invariant #649 established.
+        n_classes = len(DEFAULT_MITOTIC_STAGES)
+        text = resolve_shortcuts(AnnotationTemplate().shortcuts).describe()
+        assert f"{n_classes} class key(s)" in text and "4 QC key(s)" in text

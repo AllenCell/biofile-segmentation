@@ -5,6 +5,7 @@ estimation) is exercised by tests/test_tools/test_align_channels.py against the 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -716,3 +717,131 @@ def test_apply_helper_skips_legacy_reference_entry_with_a_warning(tmp_path, capl
     assert summary["channels"] == ["488"]
     assert "regenerate" in caplog.text
     np.testing.assert_array_equal(tifffile.imread(d / "S0" / "S0_C0_T0.tif"), before_ref[:, 1:, 1:])
+
+
+@pytest.mark.unit
+def test_explicitly_moving_brightfield_is_warped_when_transform_names_a_reference(tmp_path):
+    """A brightfield channel placed in `moving` by align_ref_camera_channels must be warped.
+
+    When ref_camera_channels names only the nuclei channel, a brightfield channel
+    falls into `moving` and generate_channel_alignment writes its transform with a
+    "reference" field. The apply step must honour that: skipping every brightfield
+    unconditionally leaves an explicitly-configured moving channel unwarped, and
+    the scene ships mis-registered with no error. Legacy transforms (no
+    "reference" key) keep the old skip -- see the test above.
+    """
+    d = tmp_path / "Denoised_NoCrop"
+    ref = np.zeros((4, 8, 8), dtype=np.uint16)
+    ref[1, 4, 4] = 100
+    mov = np.zeros((4, 8, 8), dtype=np.uint16)
+    mov[1, 3, 3] = 100  # offset by (0,1,1) from the reference
+    _write_scene(d / "S0", ref, mov, ref_idx=0, mov_idx=1)
+    transforms = {
+        # "405" is the fit reference (nuclei, on the reference camera).
+        # "TL" is brightfield but was explicitly configured as MOVING, so its
+        # transform carries a reference field and it must be warped.
+        "TL": {
+            "channel": "TL",
+            "reference": "405",
+            "type": "translation",
+            "shift": [0, 1, 1],
+            "voxel_um": [1, 1, 1],
+        },
+    }
+    summary = ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"405": 0, "tl": 1})
+    assert summary["channels"] == ["TL"], "explicitly-moving brightfield was skipped, not warped"
+    assert summary["scenes_aligned"] == 1
+
+
+@pytest.mark.unit
+def test_interrupted_commit_leaves_a_journal_and_the_retry_refuses(tmp_path, monkeypatch):
+    """Failure injection: dying inside the rename loop must not let a re-run double-warp.
+
+    os.replace is atomic per file, never across a scene. If the process stops part-way
+    through the loop, some TIFFs carry the warp and some do not, no sentinel is written,
+    and nothing on disk distinguishes them -- so the documented recovery (re-run) would
+    warp an unknown subset a second time.
+    """
+    d = tmp_path / "Denoised_NoCrop"
+    ref = np.zeros((4, 8, 8), dtype=np.uint16)
+    ref[1, 4, 4] = 100
+    mov = np.zeros((4, 8, 8), dtype=np.uint16)
+    mov[1, 3, 3] = 100
+    _write_scene(d / "S0", ref, mov)
+    transforms = {"488": {"channel": "488", "type": "translation", "shift": [0, 1, 1], "voxel_um": [1, 1, 1]}}
+
+    import os as _os
+
+    real_replace = _os.replace
+    calls = {"n": 0}
+
+    def die_on_first_replace(src, dst):
+        calls["n"] += 1
+        raise KeyboardInterrupt("simulated interrupt inside the rename loop")
+
+    monkeypatch.setattr(_os, "replace", die_on_first_replace)
+    with pytest.raises(KeyboardInterrupt):
+        ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})
+
+    monkeypatch.setattr(_os, "replace", real_replace)
+    journal = d / "S0" / ca.COMMIT_JOURNAL
+    assert journal.exists(), "an interrupted commit must leave the journal behind"
+    assert not (d / "S0" / ca.ALIGNED_SENTINEL).exists(), "no sentinel on an interrupted commit"
+
+    # The retry must refuse this scene by name rather than warping it again.
+    with pytest.raises(RuntimeError, match="interrupted alignment commit"):
+        ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})
+
+
+@pytest.mark.unit
+def test_journal_is_removed_after_a_successful_commit(tmp_path):
+    """A completed scene leaves no journal, so the next run proceeds normally."""
+    d = tmp_path / "Denoised_NoCrop"
+    ref = np.zeros((4, 8, 8), dtype=np.uint16)
+    ref[1, 4, 4] = 100
+    mov = np.zeros((4, 8, 8), dtype=np.uint16)
+    mov[1, 3, 3] = 100
+    _write_scene(d / "S0", ref, mov)
+    transforms = {"488": {"channel": "488", "type": "translation", "shift": [0, 1, 1], "voxel_um": [1, 1, 1]}}
+
+    summary = ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})
+    assert summary["scenes_aligned"] == 1
+    assert not (d / "S0" / ca.COMMIT_JOURNAL).exists()
+    assert (d / "S0" / ca.ALIGNED_SENTINEL).exists()
+    # A second run is a clean no-op (sentinel short-circuits before the journal check).
+    assert ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})["scenes_aligned"] == 0
+
+
+@pytest.mark.unit
+def test_interrupt_between_the_last_replace_and_the_sentinel_still_blocks_a_retry(tmp_path, monkeypatch):
+    """Failure injection in the gap AFTER the replaces and BEFORE the sentinel.
+
+    Closing the journal at the end of the rename loop is not enough: sibling cropping
+    and the sentinel write both happen afterwards, and an interrupt in that window
+    leaves warped TIFFs with neither marker -- which a retry would warp again. The
+    journal therefore has to span through the sentinel write, the actual commit point.
+    """
+    d = tmp_path / "Denoised_NoCrop"
+    ref = np.zeros((4, 8, 8), dtype=np.uint16)
+    ref[1, 4, 4] = 100
+    mov = np.zeros((4, 8, 8), dtype=np.uint16)
+    mov[1, 3, 3] = 100
+    _write_scene(d / "S0", ref, mov)
+    transforms = {"488": {"channel": "488", "type": "translation", "shift": [0, 1, 1], "voxel_um": [1, 1, 1]}}
+
+    real_write_text = Path.write_text
+
+    def die_on_sentinel(self, *args, **kwargs):
+        if self.name == ca.ALIGNED_SENTINEL:
+            raise KeyboardInterrupt("simulated interrupt before the sentinel lands")
+        return real_write_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", die_on_sentinel)
+    with pytest.raises(KeyboardInterrupt):
+        ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})
+    monkeypatch.setattr(Path, "write_text", real_write_text)
+
+    assert (d / "S0" / ca.COMMIT_JOURNAL).exists(), "journal must survive the pre-sentinel gap"
+    assert not (d / "S0" / ca.ALIGNED_SENTINEL).exists()
+    with pytest.raises(RuntimeError, match="interrupted alignment commit"):
+        ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})

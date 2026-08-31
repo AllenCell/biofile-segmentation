@@ -1,0 +1,7 @@
+# Default owner for everything in this repository.
+#
+# Replaces the `reviewers:` key in .github/dependabot.yml, which Dependabot
+# deprecated and now ignores -- reviewer auto-assignment had silently stopped
+# working on dependency PRs. CODEOWNERS is the supported mechanism and applies
+# to every PR, not just Dependabot's.
+*       @derekthirstrup

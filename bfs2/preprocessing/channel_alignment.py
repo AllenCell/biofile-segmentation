@@ -26,8 +26,10 @@ available, else NumPy; point-cloud ops (matching, least-squares) stay on the CPU
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -943,6 +945,13 @@ ALIGNED_MANIFEST = "alignment.json"
 #: cropped to the bead-aligned FOV, so the crop is applied exactly once (independent of the
 #: denoise dir's ``.aligned`` sentinel). See :func:`_atomic_crop_scene`.
 CROP_ALIGNED_SENTINEL = ".crop_aligned"
+#: Written immediately BEFORE a scene's staged ``os.replace`` loop and removed once its sentinel
+#: lands. ``os.replace`` is atomic per FILE, never across a scene, so an interrupt part-way through
+#: the loop leaves some TIFFs warped, some not, and no sentinel -- and a re-run (the documented
+#: recovery for a failed align) would warp the already-warped ones a second time. Silent, and
+#: invisible in the output. A leftover journal marks that scene indeterminate so the re-run refuses
+#: it by name instead of double-warping. See :func:`_commit_journal`.
+COMMIT_JOURNAL = ".aligning.journal"
 
 #: The stage-by-stage orchestrator dispatches the folder-wide ``align`` stage once per scene ROW
 #: on a ``ThreadPoolExecutor`` (width ``parallel_scenes``), so several threads can enter
@@ -1166,6 +1175,7 @@ def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[
     if not scene_dir.is_dir():
         return 0, 0
     sentinel = scene_dir / CROP_ALIGNED_SENTINEL
+    _assert_scene_committable(scene_dir)
     if sentinel.exists():
         return 0, 0
     staged: list[tuple[Path, Path]] = []
@@ -1185,11 +1195,49 @@ def _atomic_crop_scene(scene_dir: Path, sl: tuple[slice, ...], ref_shape: tuple[
         tmp = tif.with_name(tif.name + ".aligning")
         tifffile.imwrite(str(tmp), data[sl], metadata={"axes": "ZYX"})
         staged.append((tif, tmp))
-    for final_path, tmp in staged:
-        os.replace(str(tmp), str(final_path))
     if staged:
-        sentinel.write_text("")
+        with _commit_journal(scene_dir, staged):
+            for final_path, tmp in staged:
+                os.replace(str(tmp), str(final_path))
+            sentinel.write_text("")
     return len(staged), skipped
+
+
+@contextlib.contextmanager
+def _commit_journal(scene_dir: Path, staged: list[tuple[Path, Path]]) -> Iterator[None]:
+    """Guard a staged ``os.replace`` loop so an interrupted commit cannot be silently retried.
+
+    Writes :data:`COMMIT_JOURNAL` listing the files about to be replaced, yields, then removes it.
+    If the process dies inside the loop the journal survives, and :func:`_assert_scene_committable`
+    turns the next run's re-entry into a named error rather than a second warp.
+    """
+    journal = scene_dir / COMMIT_JOURNAL
+    journal.write_text("\n".join(str(final) for final, _ in staged), encoding="utf-8")
+    yield
+    # Removed ONLY on the success path -- deliberately not in a `finally`. If an exception
+    # propagates out of the rename loop the commit really was interrupted, so the journal must
+    # survive to block the retry. (A hard kill leaves it behind for the same reason.)
+    journal.unlink(missing_ok=True)
+
+
+def _assert_scene_committable(scene_dir: Path) -> None:
+    """Refuse a scene whose previous commit was interrupted part-way through.
+
+    The files named in the journal may or may not already carry the warp, and nothing on disk
+    distinguishes them, so re-running would double-warp an unknown subset. Fail loud with the
+    recovery step rather than guess.
+    """
+    journal = scene_dir / COMMIT_JOURNAL
+    if not journal.exists():
+        return
+    listed = [ln for ln in journal.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    raise RuntimeError(
+        f"Scene {scene_dir.name} has an interrupted alignment commit ({journal.name} is present), "
+        f"so {len(listed)} file(s) may be half-warped and re-running would warp some of them "
+        f"twice:\n  " + "\n  ".join(listed[:8]) + ("\n  ..." if len(listed) > 8 else "") + "\n"
+        f"Restore this scene from the previous pipeline stage (re-run extraction/denoise for it), "
+        f"then delete {journal} and re-run alignment."
+    )
 
 
 def _scene_transforms(
@@ -1300,7 +1348,13 @@ def apply_channel_alignment_to_denoise_dir(
     moving: dict[str, tuple[int, dict[str, Any]]] = {}
     for ch, tj in transforms.items():
         key = ch.strip().lower()
-        if key in never_warp or classify_channel(ch) == "brightfield":
+        # The brightfield fallback is for LEGACY transforms only (no "reference"
+        # field), which predate the reference-camera change and assumed every
+        # brightfield sat on the reference camera. A transform that names its
+        # reference is self-describing: if align_ref_camera_channels put a
+        # brightfield channel in `moving`, it must be warped like any other, and
+        # skipping it shipped a mis-registered scene with no error.
+        if key in never_warp or (not tj.get("reference") and classify_channel(ch) == "brightfield"):
             continue  # on the reference camera — the fixed target, never warp it
         if key in legacy_refs:
             logger.warning(
@@ -1356,6 +1410,9 @@ def apply_channel_alignment_to_denoise_dir(
             sentinel = scene / ALIGNED_SENTINEL
             if sentinel.exists():
                 continue  # already aligned — do not double-warp
+            # A leftover journal means a previous commit died inside the rename loop, so an
+            # unknown subset of this scene is already warped. Refuse rather than warp it again.
+            _assert_scene_committable(scene)
 
             # Map each scene TIF a moving channel warps to its transform, and build the common
             # validity mask from shapes + transforms alone (no pixel read of a warped result).
@@ -1420,18 +1477,24 @@ def apply_channel_alignment_to_denoise_dir(
                 tmp = tif.with_name(tif.name + ".aligning")
                 tifffile.imwrite(str(tmp), out, metadata={"axes": "ZYX"})
                 staged.append((tif, tmp))
-            for final_path, tmp in staged:
-                os.replace(str(tmp), str(final_path))
-            if sl is not None:
-                crop_applied = True
-                # Propagate the exact same crop to the matching scene folder in every sibling
-                # preprocessing crop dir, so all preprocessing outputs share the bead-aligned dims.
-                for sib in sibling_dirs:
-                    n_cropped, n_skipped = _atomic_crop_scene(sib / scene.name, sl, valid.shape)
-                    tifs_skipped_shape += n_skipped
-                    if n_cropped:
-                        sibling_scenes_cropped += 1
-            sentinel.write_text("")
+            # The journal must stay live until the SENTINEL exists, not merely until the
+            # replaces finish: between the two the scene has warped TIFFs and no marker
+            # at all, so an interrupt there (including inside sibling cropping) would let
+            # a retry warp it a second time. Sentinel write is the commit point.
+            with _commit_journal(scene, staged):
+                for final_path, tmp in staged:
+                    os.replace(str(tmp), str(final_path))
+                if sl is not None:
+                    crop_applied = True
+                    # Propagate the exact same crop to the matching scene folder in every
+                    # sibling preprocessing crop dir, so all preprocessing outputs share
+                    # the bead-aligned dims.
+                    for sib in sibling_dirs:
+                        n_cropped, n_skipped = _atomic_crop_scene(sib / scene.name, sl, valid.shape)
+                        tifs_skipped_shape += n_skipped
+                        if n_cropped:
+                            sibling_scenes_cropped += 1
+                sentinel.write_text("")
             scenes_aligned += 1
 
     # Record dir-level provenance when this run aligned any scene, so downstream (label-free
