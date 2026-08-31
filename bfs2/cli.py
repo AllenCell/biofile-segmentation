@@ -3033,6 +3033,232 @@ class BFS2CLI:
                 "read needs network access."
             )
 
+    @staticmethod
+    def _saved_timing_rows(csv_path: Path) -> list[dict[str, str]] | None:
+        """Rows of a CSV previously written by ``--output-csv``, or None for a file list.
+
+        Re-reading a saved run is what makes the report cheap to iterate on: the
+        profiling itself is one network round-trip per file, which over a share
+        or S3 is the entire cost.
+        """
+        import csv
+
+        from .io.timing_report import looks_like_timing_rows
+
+        try:
+            with open(csv_path, newline="", encoding="utf-8-sig") as fh:
+                reader = csv.DictReader(fh)
+                if not looks_like_timing_rows(reader.fieldnames):
+                    return None
+                return list(reader)
+        except OSError:
+            # Let the file-list path report the read failure with its own message.
+            return None
+
+    @staticmethod
+    def _timing_targets_from_filelist(csv_path: Path, path_column: str = "") -> list[str]:
+        """Profilable paths from a BFS file list or an FMS manifest.
+
+        Each row is read from the fastest source it has: the VAST mount path when
+        present, else the S3/https URL. A manifest carries both, and FMS leaves
+        the local path empty for files that never materialized on ``/allen``, so
+        the fallback is per row -- some rows come off the share while others in
+        the same manifest stream.
+
+        Honors the file list's ``selected`` column when present, matching what
+        the pipeline stages do, and deduplicates while preserving order: a BFS
+        file list holds one row per *scene*, so the same file appears many times
+        and would otherwise be profiled once per row.
+
+        Paths are returned as strings, never ``Path``: a manifest's paths are
+        typically ``https://`` or ``s3://`` URLs, and ``Path`` collapses their
+        ``//`` into ``/``.
+
+        Raises:
+            ValueError: If no usable path column is present.
+        """
+        import pandas as pd
+
+        from .io.timelapse_timing import SUPPORTED_SUFFIXES
+        from .utils.path_utils import looks_like_vast_path, normalize_vast_path
+        from .utils.scene_selection import coerce_bool_series, resolve_path_columns
+
+        frame = pd.read_csv(csv_path)
+        columns = resolve_path_columns(frame.columns, path_column)
+        if "selected" in frame.columns:
+            frame = frame[coerce_bool_series(frame["selected"])]
+
+        targets: list[str] = []
+        seen: set[str] = set()
+        used: dict[str, int] = {}
+        unsupported = 0
+
+        for row in frame[columns].itertuples(index=False):
+            for column, value in zip(columns, row, strict=True):
+                text = "" if value is None or pd.isna(value) else str(value).strip()
+                if not text:
+                    continue
+                if Path(text).suffix.lower() not in SUPPORTED_SUFFIXES:
+                    unsupported += 1
+                    continue
+                # A manifest writes the share path posix-style (/allen/...), which
+                # resolves nowhere on Windows; the UNC form (\\allen\...) does.
+                if looks_like_vast_path(text):
+                    text = normalize_vast_path(text, "unc" if sys.platform.startswith("win") else "posix")
+                if text not in seen:
+                    seen.add(text)
+                    targets.append(text)
+                    used[column] = used.get(column, 0) + 1
+                break
+
+        sources = ", ".join(f"{count} from {column!r}" for column, count in used.items())
+        print(f"{csv_path.name}: {len(targets)} file(s) to profile" + (f" ({sources})" if sources else ""))
+        if unsupported:
+            print(f"  skipped {unsupported} row(s) whose path is not {' or '.join(SUPPORTED_SUFFIXES)}")
+        return targets
+
+    def profile_timing(
+        self,
+        input_path: str,
+        scene: str = "0",
+        output_csv: str = "",
+        path_column: str = "",
+        report_html: str = "",
+    ) -> None:
+        """Measure the actual interval between timepoints in ND2 and CZI timelapses.
+
+        Reads the acquisition times the microscope software recorded per frame
+        (ND2 ``CustomData|AcqTimesCache!``) or per subblock (CZI
+        ``METADATA/Tags/AcquisitionTime``) and compares them to the interval the
+        file's metadata declares, which is only the interval the acquisition was
+        *configured* with. Metadata-only: no pixel data is read.
+
+        Args:
+            input_path: An ``.nd2`` or ``.czi`` file, a directory to scan for both,
+                a ``.csv`` file list / FMS manifest whose path column names them, or a
+                CSV previously written by ``--output-csv``, which is re-read instead of
+                re-profiling the files.
+            scene: Scene index, a comma-separated list, or ``all``.
+            output_csv: Optional path to write per-timepoint rows for all profiled files.
+            path_column: Pin a CSV run to one path column. By default each row is
+                read from the fastest source it has -- the VAST mount path
+                (``File Path (Local VAST)`` / ``local_path``) when present, else
+                scene_path/path/file_path/input_path, else ``cloud_path`` -- so a
+                manifest whose rows have both reads off the share rather than S3.
+            report_html: Optional path to write a standalone HTML report with plots of
+                interval over time, drift across the cohort, and measured vs declared.
+
+        Examples:
+            bfs profile-timing experiment.nd2
+            bfs profile-timing experiment.czi --scene all
+            bfs profile-timing D:\\Timelapses --output-csv timing.csv
+            bfs profile-timing manifest.csv --output-csv timing.csv
+            bfs profile-timing manifest.csv --path-column "File Path (Local VAST)"
+            bfs profile-timing manifest.csv --output-csv timing.csv --report-html timing.html
+            bfs profile-timing timing.csv --report-html timing.html
+        """
+        import csv
+
+        from .io.timelapse_timing import (
+            SUPPORTED_SUFFIXES,
+            format_profile_report,
+            profile_rows,
+            profile_timing,
+            scene_indices,
+        )
+        from .io.timing_report import profiles_from_rows, write_report_html
+
+        path = Path(input_path)
+        # Targets stay strings: a remote path must never round-trip through Path,
+        # which collapses the "//" in "https://host/key" to "https:/host/key".
+        if path.suffix.lower() == ".csv":
+            saved = self._saved_timing_rows(path)
+            if saved is not None:
+                profiles = profiles_from_rows(saved)
+                print(f"{path.name}: {len(profiles)} saved profile(s); rendering without re-reading the files")
+                for profile in profiles:
+                    print()
+                    print(format_profile_report(profile))
+                if report_html:
+                    written = write_report_html(profiles, Path(report_html), title=f"Timelapse timing: {path.stem}")
+                    print(f"\nWrote report to {written}")
+                return
+            try:
+                files = self._timing_targets_from_filelist(path, path_column)
+            except (ValueError, OSError) as e:
+                print(f"{path.name}: {e}")
+                return
+            if not files:
+                print(f"{path.name}: no {' or '.join(SUPPORTED_SUFFIXES)} paths to profile")
+                return
+        elif path.is_dir():
+            files = [str(p) for p in sorted(path.rglob("*")) if p.suffix.lower() in SUPPORTED_SUFFIXES]
+            if not files:
+                print(f"No {' or '.join(SUPPORTED_SUFFIXES)} files found under {path}")
+                return
+        else:
+            if path.suffix.lower() not in SUPPORTED_SUFFIXES:
+                # Name the formats up front: timing lives in format-specific
+                # records, so anything else fails deep inside a parser with an
+                # error that mentions none of this.
+                print(
+                    f"{path.name}: profile-timing reads {' and '.join(SUPPORTED_SUFFIXES)} files "
+                    f"or a .csv file list; {path.suffix or 'this file'} is not supported"
+                )
+                return
+            files = [input_path]
+
+        # `_parse_scene_indices` answers None both for "all" and for a value it
+        # could not parse, so a typo would silently profile every scene instead
+        # of the one asked for.
+        requested = str(scene).strip()
+        if requested and requested.lower() != "all" and self._parse_scene_indices(requested) is None:
+            print(f"Could not read --scene {scene!r}; expected a scene index, a comma-separated list, or 'all'")
+            return
+
+        rows: list[dict[str, object]] = []
+        profiles = []
+        for file_path in files:
+            name = Path(file_path).name
+            try:
+                # The indices a file holds, not a count: a split multi-position
+                # acquisition keeps each scene's original index, so its 22nd file
+                # holds scene 21 alone and range(1) would ask it for scene 0.
+                present = scene_indices(file_path)
+                requested = self._parse_scene_indices(scene)
+                if requested is None:
+                    requested = present
+                for scene_index in requested:
+                    if scene_index not in present:
+                        print(f"{name}: scene {scene_index} not present (file holds {present}); skipping")
+                        continue
+                    profile = profile_timing(file_path, scene=scene_index)
+                    if profile is None:
+                        print(f"{name}: no per-frame acquisition times recorded; cannot profile")
+                        continue
+                    print()
+                    print(format_profile_report(profile))
+                    rows.extend(profile_rows(profile))
+                    profiles.append(profile)
+            except Exception as e:
+                # Name the exception type: an unreachable remote path surfaces as
+                # a FileNotFoundError whose message is just the URL, which alone
+                # reads like the profiler simply printed the path back.
+                print(f"{name}: failed to profile ({type(e).__name__}: {e})")
+
+        if output_csv and rows:
+            csv_path = Path(output_csv)
+            csv_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(csv_path, "w", newline="", encoding="utf-8") as fh:
+                writer = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
+                writer.writeheader()
+                writer.writerows(rows)
+            print(f"\nWrote {len(rows)} timepoint rows to {csv_path}")
+
+        if report_html and profiles:
+            written = write_report_html(profiles, Path(report_html), title=f"Timelapse timing: {path.stem}")
+            print(f"\nWrote report to {written}")
+
     def _do_postprocess(
         self,
         project_path: Path,

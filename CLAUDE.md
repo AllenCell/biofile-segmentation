@@ -186,6 +186,12 @@ LSP hover → type info + full docstring
 - **Update `BFS2Configuration`** - when adding CSV parameters
 - **Don't create new entry points** - only CLI/API/UI
 
+### A new `bfs` subcommand needs a wrapper on `CSVParityBFS2CLI` — defining it on `BFS2CLI` is not enough
+`bfs` dispatches through `BFS2Console(CSVParityBFS2CLI)`, which **composes** `BFS2CLI` (`self._base`) rather than inheriting it. **Fire routes only what `dir()` reports**, and `dir()` does not report names answered by `__getattr__` — so a command reachable only through that fallback dies with `ERROR: Could not consume arg: <command>`, even though the method, its docstring examples and `docs/cli.md` all shipped.
+- This is not hypothetical and was not one command: `profile_timing` shipped unreachable in PR #655, and the same audit found `info`, `query`, `service` and `version` had been unreachable too — `bfs version` exited with the Fire error instead of printing a version. `__getattr__`'s docstring *claimed* to cover `info`/`version`, which was true for Python attribute access and false for Fire; trusting that comment is what produced the bug. It now says what it actually serves (shared helpers), and `UNROUTED_COMMANDS` is empty.
+- **A test that does `BFS2CLI().my_command(...)` proves nothing about reachability** — it bypasses the console surface entirely. That is why 24 passing CLI tests and green CI still shipped an unreachable command. Assert through the console; `tests/test_cli_csv_parity.py::test_console_exposes_every_base_command_to_fire` now enforces it for every command with no exclusions.
+- **Run the real entrypoint once before claiming a command works**: `bfs <command> --help`. If the CLI is too heavy to import in the sandbox, confirm the routing rule directly — `fire.Fire(obj, command=["<name>"])` refuses a `__getattr__`-only delegate and routes an explicitly defined one.
+
 ### Branch Naming
 - **NEVER use random/auto-generated branch names** (e.g., `claude/trusting-borg`, `claude/merry-otter`, `claude/focused-faraday-0EN1C`, `claude/release-please-pr-failure-XsW8Y`)
 - Always use descriptive branch names following the PR title format: `<type>/<short-description>`
@@ -698,6 +704,13 @@ CP3 subprocess may fail if conda not in PATH. Use full path to environment.
 ### Z-attenuation on Large Volumes
 OOM errors on volumes >10GB. Process in chunks or use CPU mode.
 **File**: `bfs2/preprocessing/z_attenuation.py`
+
+### Per-plane acquisition times: nominal interval is NOT what the run did
+The interval in file metadata (ND2 `TimeLoop.dPeriod`, CZI `Interval/Increment`) is what the acquisition was *configured* with. When a stack takes longer than the period, the software starts the next timepoint late and keeps advertising the configured value — so `time_interval_ms` overstates temporal resolution on any run that fell behind. Measure instead: `bfs profile-timing <file|dir>`.
+- **ND2** per-frame times live in `CustomData|AcqTimesCache!` (float64 ms, one per frame, trim to `sequence_count` — the tail is zeroed on a run stopped early). `RemoteND2Reader.frame_times_ms()`.
+- **CZI** carries two records: the `TimeStamps` (`CZTIMS`) attachment (one read at any file size) and `METADATA/Tags/AcquisitionTime` in each subblock. **Read the attachment first** — a stamp per subblock costs a range request each (398,898 for a 929 GB lattice file, which never finished a single file in 11 min over S3) and is only the fallback for a stamp count that maps onto nothing. **The fallback samples the first subblock of each timepoint**, not all of them: intervals need each stack's start, not every plane's time, which took that file to 7.7 s at the cost of stack durations (reported zero). **`pylibczirw` cannot reach either** — it exposes subblock *coordinates* (`EnumerateSubBlocks`) but no subblock metadata and no attachments, and `aicspylibczi` (which can) is the GPL opt-in extra. `bfs2/io/czi_timing.py` therefore walks the ZISRAW segments directly.
+- The CZTIMS attachment is a bare array of seconds with **no coordinates**, so only two counts map unambiguously: one stamp per subblock (file order = acquisition order) or one per timepoint in a single-scene file. Refuse any other count — a wrong mapping produces plausible intervals attributed to the wrong timepoints, which nothing downstream can detect.
+- A wrong offset in that walk does **not** raise, it returns neighbouring bytes. Test against a file libCZI itself wrote (`pylibCZIrw.czi.create_czi`) and assert the computed metadata offset + `metadata_size` lands exactly on the pixel data — `tests/test_io_czi_timing.py`.
 
 ### Local `/verify` vs CI Linting
 Local `/verify` checks both `bfs2/` and `tests/` directories. CI only checks `bfs2/` (intentional - production code quality gate). This is **GOOD**: catch all issues locally before pushing to save CI runner costs. Always run `/verify` before `/commit-push-pr`.
