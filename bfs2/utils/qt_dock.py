@@ -18,6 +18,36 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+# How long to wait between re-checks while a dock drag is in flight, and how
+# many times to re-check before giving up (~30 s). The cap only exists so a
+# button state that reads permanently stuck can't leave a timer bouncing
+# forever — it is not meant to be reachable by a real drag, because giving up
+# leaves the panel frameless and unmovable, the very bug this module fixes.
+# Someone dragging a panel around hunting for a drop spot can easily spend
+# several seconds, so keep this generous.
+_DRAG_RECHECK_MS = 150
+_DRAG_RECHECK_LIMIT = 200
+
+
+def _drag_in_progress() -> bool:
+    """Return True while a mouse button is held, i.e. mid drag-to-float.
+
+    Distinguishes napari's two paths to a floating dock:
+
+    * The "float this panel" **button** emits on mouse *release*, so by the
+      time our deferred timer runs no button is down.
+    * **Drag-to-float** emits ``topLevelChanged(True)`` during the unplug,
+      while the left button is still held and Qt's dock drag state machine
+      owns a mouse grab.
+
+    Only the second case must be left alone — see the warning in
+    :func:`apply_dock_features`.
+    """
+    from qtpy.QtCore import Qt
+    from qtpy.QtWidgets import QApplication
+
+    return QApplication.mouseButtons() != Qt.MouseButton.NoButton
+
 
 def apply_dock_features(dw: Any) -> None:
     """Make a napari dock widget floatable, movable, closable, and — critically
@@ -57,6 +87,12 @@ def apply_dock_features(dw: Any) -> None:
        close/hide buttons below it. This is the same trade-off many Qt
        applications make when their custom title bars don't handle
        window-move events.
+
+       **The refresh must never run mid-drag.** ``topLevelChanged(True)``
+       also fires during *drag*-to-float, while the left button is still
+       held, and ``setWindowFlags`` there breaks Qt's dock drag state
+       machine: the panel stays stuck to the cursor and won't drop on
+       mouse release. :func:`_drag_in_progress` gates it.
     """
     # Idempotency guard: avoid double-patching (signal connected twice,
     # handler firing twice) if the same dock is passed through multiple
@@ -74,6 +110,16 @@ def apply_dock_features(dw: Any) -> None:
 
     features = QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetClosable
 
+    # Re-check budget for the mid-drag deferral in
+    # _refresh_floating_native_frame; reset on each new float transition.
+    # `retry_pending` keeps that to a SINGLE chain: _schedule_refresh fires
+    # three timers, and without it each one would start its own chain and
+    # burn the shared budget three times faster than _DRAG_RECHECK_LIMIT
+    # implies — a drag longer than that would give up and leave the panel
+    # frameless, which is the bug this whole module exists to prevent.
+    drag_rechecks = [0]
+    retry_pending = [False]
+
     def _apply() -> None:
         try:
             dw.setFeatures(features)
@@ -84,6 +130,46 @@ def apply_dock_features(dw: Any) -> None:
             dw.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         except Exception as exc:
             logger.debug("Could not apply dock features: %s", exc)
+
+    def _schedule_drag_retry() -> None:
+        """Queue exactly one re-check for after the drag finishes.
+
+        No-ops if a retry is already in flight, so the three timers
+        _schedule_refresh fires collapse into a single chain and the budget
+        below really is ``_DRAG_RECHECK_LIMIT * _DRAG_RECHECK_MS``.
+        """
+        if retry_pending[0]:
+            return
+        # Both bail-outs below leave the dock frameless, i.e. visibly broken
+        # for the user (no OS title bar, no resize grips), so they warn rather
+        # than whisper at DEBUG — the console runs at INFO.
+        if drag_rechecks[0] >= _DRAG_RECHECK_LIMIT:
+            logger.warning(
+                "Dock %r: drag re-check limit reached (%d/%d); leaving the floating "
+                "panel frameless, so it may not be movable or resizable",
+                dw.objectName(),
+                drag_rechecks[0],
+                _DRAG_RECHECK_LIMIT,
+            )
+            return
+        drag_rechecks[0] += 1
+        retry_pending[0] = True
+        try:
+            QTimer.singleShot(_DRAG_RECHECK_MS, _drag_retry)
+        except Exception as exc:
+            retry_pending[0] = False
+            logger.warning(
+                "Dock %r: could not schedule drag re-check after %d/%d attempts (%s); "
+                "leaving the floating panel frameless",
+                dw.objectName(),
+                drag_rechecks[0],
+                _DRAG_RECHECK_LIMIT,
+                exc,
+            )
+
+    def _drag_retry() -> None:
+        retry_pending[0] = False
+        _refresh_floating_native_frame()
 
     def _refresh_floating_native_frame() -> None:
         """Remove FramelessWindowHint on floating docks so OS handles move/resize.
@@ -107,6 +193,15 @@ def apply_dock_features(dw: Any) -> None:
             # Only fix up if the frameless hint is currently set.
             if not (flags & Qt.WindowType.FramelessWindowHint):
                 return
+            # CRITICAL: never re-create the window mid-drag. setWindowFlags()
+            # reparents (and on Windows destroys/recreates) the native window,
+            # which drops the mouse grab QDockWidget's drag state machine uses
+            # to end the drag — the release never arrives, so the panel stays
+            # glued to the cursor and cannot be dropped. Wait for the button.
+            if _drag_in_progress():
+                _schedule_drag_retry()
+                return
+            drag_rechecks[0] = 0
             geom = dw.geometry()
             # Remove FramelessWindowHint so the OS draws a native
             # title bar + resize grips. Ensure Qt.Window is set so
@@ -132,6 +227,7 @@ def apply_dock_features(dw: Any) -> None:
         Scheduling re-applications at 0/100/500 ms lets us win the
         race even if napari runs additional reconstruction later.
         """
+        drag_rechecks[0] = 0
         try:
             QTimer.singleShot(0, _refresh_floating_native_frame)
             QTimer.singleShot(100, _refresh_floating_native_frame)
@@ -172,6 +268,69 @@ def apply_dock_features(dw: Any) -> None:
         logger.debug("Could not schedule dock feature re-apply: %s", exc)
 
 
+def find_qt_main_window(viewer: Any) -> Any | None:
+    """Locate napari's Qt main window, across the API shapes napari has used.
+
+    Returns None when it cannot be found; every caller here is best-effort and
+    must not break the viewer over a failed lookup.
+    """
+    window = getattr(viewer, "window", None)
+    if window is None:
+        return None
+    # Preferred: _qt_window attribute on napari's Window.
+    qt_window = getattr(window, "_qt_window", None)
+    if qt_window is not None:
+        return qt_window
+    # Older/newer napari variants: try qt_viewer's window
+    qt_viewer = getattr(window, "_qt_viewer", None) or getattr(window, "qt_viewer", None)
+    if qt_viewer is not None:
+        try:
+            return qt_viewer.window()
+        except (AttributeError, RuntimeError) as exc:
+            logger.debug("Could not reach the main window via qt_viewer: %s", exc)
+    return None
+
+
+def maximize_napari_window(viewer: Any, delays_ms: tuple[int, ...] = (0, 250, 1000)) -> bool:
+    """Open the viewer maximized, and hold it there through startup churn.
+
+    napari only persists window geometry on a *clean* close, so a session that
+    is killed (or a first-ever run) opens at napari's default size. Worse, its
+    own restore path calls ``resize()`` before applying the maximized state,
+    and a ``resize()`` on a maximized window silently un-maximizes it — which
+    is also what happens when docks added afterwards force a larger layout.
+
+    So maximize now and re-assert on a few short delays, the same way
+    :func:`apply_dock_features` wins its race with napari's dock setup.
+
+    Deliberately does NOT keep enforcing after startup: the user restoring the
+    window down is a legitimate thing to do, and fighting that would be worse
+    than the problem.
+    """
+    qt_window = find_qt_main_window(viewer)
+    if qt_window is None:
+        logger.debug("Could not locate napari main window to maximize")
+        return False
+
+    def _maximize() -> None:
+        try:
+            if not qt_window.isMaximized():
+                qt_window.showMaximized()
+        except (AttributeError, RuntimeError) as exc:
+            logger.debug("Could not maximize the napari window: %s", exc)
+
+    _maximize()
+    try:
+        from qtpy.QtCore import QTimer
+
+        for delay in delays_ms:
+            if delay:
+                QTimer.singleShot(delay, _maximize)
+    except Exception as exc:  # noqa: BLE001 - a missing Qt binding must not block launch
+        logger.debug("Could not schedule maximize re-assertions: %s", exc)
+    return True
+
+
 def apply_dock_features_to_all_viewer_docks(viewer: Any) -> None:
     """Apply :func:`apply_dock_features` to every QDockWidget in a napari viewer.
 
@@ -195,18 +354,7 @@ def apply_dock_features_to_all_viewer_docks(viewer: Any) -> None:
         from qtpy.QtCore import QTimer
         from qtpy.QtWidgets import QDockWidget
 
-        # Find the main window QWidget through one of several paths
-        # (napari has changed the public API across versions).
-        qt_window = None
-        window = getattr(viewer, "window", None)
-        if window is not None:
-            # Preferred: _qt_window attribute on napari's Window.
-            qt_window = getattr(window, "_qt_window", None)
-            if qt_window is None:
-                # Older/newer napari variants: try qt_viewer's window
-                qt_viewer = getattr(window, "_qt_viewer", None) or getattr(window, "qt_viewer", None)
-                if qt_viewer is not None:
-                    qt_window = qt_viewer.window()
+        qt_window = find_qt_main_window(viewer)
         if qt_window is None:
             logger.debug("Could not locate napari main window for dock patching")
             return

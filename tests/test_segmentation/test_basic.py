@@ -34,9 +34,7 @@ class TestChannelUtils:
         volume_zyx = np.random.randint(0, 100, (10, 64, 64), dtype=np.uint16)
 
         is_multichannel, result, _ = standardize_to_zcyx(
-            volume_zyx,
-            multichannel_input=False,
-            explicit_channel_axis=None
+            volume_zyx, multichannel_input=False, explicit_channel_axis=None
         )
 
         assert result.shape == volume_zyx.shape
@@ -47,11 +45,7 @@ class TestChannelUtils:
         """Test standardizing 4D volume to ZCYX format."""
         volume_zcyx = np.random.randint(0, 100, (10, 2, 64, 64), dtype=np.uint16)
 
-        is_multichannel, result, _ = standardize_to_zcyx(
-            volume_zcyx,
-            multichannel_input=True,
-            explicit_channel_axis=1
-        )
+        is_multichannel, result, _ = standardize_to_zcyx(volume_zcyx, multichannel_input=True, explicit_channel_axis=1)
 
         assert result.shape == volume_zcyx.shape
         assert is_multichannel
@@ -97,7 +91,7 @@ class TestPostprocessing:
             mask,
             min_z_slices=4,
             min_volume=500,
-            use_gpu=False  # Use CPU fallback for testing
+            use_gpu=False,  # Use CPU fallback for testing
         )
 
         # Only object 2 should remain (meets both criteria)
@@ -122,17 +116,14 @@ class TestROIDetection:
         expected_shape = (
             roi[1] - roi[0],  # Z
             roi[3] - roi[2],  # Y
-            roi[5] - roi[4]   # X
+            roi[5] - roi[4],  # X
         )
 
         assert cropped.shape == expected_shape
         assert cropped.dtype == volume.dtype
 
         # Verify content matches
-        np.testing.assert_array_equal(
-            cropped,
-            volume[roi[0]:roi[1], roi[2]:roi[3], roi[4]:roi[5]]
-        )
+        np.testing.assert_array_equal(cropped, volume[roi[0] : roi[1], roi[2] : roi[3], roi[4] : roi[5]])
 
 
 @pytest.mark.unit
@@ -147,13 +138,12 @@ class TestMergeDetection:
         import inspect
 
         from bfs2.segmentation.merge_detection import calculate_merge_score_gpu
+
         sig = inspect.signature(calculate_merge_score_gpu)
         param_names = list(sig.parameters.keys())
 
         # Updated parameters after API refactor
-        expected_params = [
-            'volume_stats', 'z_stats', 'normalized_volume'
-        ]
+        expected_params = ["volume_stats", "z_stats", "normalized_volume"]
 
         for param in expected_params:
             assert param in param_names, f"Missing parameter: {param}"
@@ -168,14 +158,15 @@ class TestPercentileStretch:
         import inspect
 
         from bfs2.segmentation.percentile_stretch import normalize_then_filter
+
         sig = inspect.signature(normalize_then_filter)
         param_names = list(sig.parameters.keys())
 
         # Verify key parameters exist (note: norm3D has capital D)
-        assert 'volume' in param_names
-        assert 'percentile' in param_names
-        assert 'norm3D' in param_names
-        assert 'smooth_radius' in param_names
+        assert "volume" in param_names
+        assert "percentile" in param_names
+        assert "norm3D" in param_names
+        assert "smooth_radius" in param_names
 
 
 @pytest.mark.unit
@@ -188,14 +179,15 @@ class TestCellposeWrapper:
         import inspect
 
         from bfs2.segmentation.cellpose_wrapper import eval_3d_flows
+
         sig = inspect.signature(eval_3d_flows)
         param_names = list(sig.parameters.keys())
 
         # Verify key parameters
-        assert 'model' in param_names
-        assert 'volume' in param_names
-        assert 'flow_threshold' in param_names
-        assert 'cellprob_threshold' in param_names
+        assert "model" in param_names
+        assert "volume" in param_names
+        assert "flow_threshold" in param_names
+        assert "cellprob_threshold" in param_names
 
 
 @pytest.mark.unit
@@ -204,13 +196,13 @@ def test_module_imports():
     from bfs2 import segmentation
 
     # Verify __all__ exports (these use lazy imports now)
-    assert 'eval_3d_flows' in segmentation.__all__
-    assert 'eval_2d_stitched' in segmentation.__all__
-    assert 'detect_roi_smart' in segmentation.__all__
-    assert 'detect_merged_nuclei_gpu' in segmentation.__all__
-    assert 'filter_single_slice_objects' in segmentation.__all__
-    assert 'ensure_unique_labels' in segmentation.__all__
+    assert "eval_3d_flows" in segmentation.__all__
+    assert "eval_2d_stitched" in segmentation.__all__
+    assert "detect_roi_smart" in segmentation.__all__
+    assert "detect_merged_nuclei_gpu" in segmentation.__all__
+    assert "filter_single_slice_objects" in segmentation.__all__
+    assert "ensure_unique_labels" in segmentation.__all__
 
 
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

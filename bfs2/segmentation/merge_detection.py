@@ -634,6 +634,7 @@ def detect_merged_nuclei_gpu(
     merged_peak_height_ratio: float = 0.15,
     merged_peak_prominence_ratio: float = 0.1,
     merged_peak_distance: int = 4,
+    report_all: bool = False,
 ) -> list[dict[str, Any]]:
     """
     GPU-accelerated detection of merged nuclei in a segmentation mask.
@@ -660,6 +661,13 @@ def detect_merged_nuclei_gpu(
         Peak prominence threshold (default: 0.1)
     merged_peak_distance : int, optional
         Minimum distance between peaks (default: 4)
+    report_all : bool, optional
+        Return every scored candidate, not just the ones that cross the
+        thresholds (default: False, the pipeline's behaviour). Each record
+        carries ``is_merged``. A score is computed for every candidate either
+        way and was simply discarded when it fell short, which left no way to
+        see how close a *non*-detection came -- the number you need to tell a
+        threshold that is too loose from one that is too tight.
 
     Returns
     -------
@@ -734,9 +742,7 @@ def detect_merged_nuclei_gpu(
         # S7/S11: build + transfer a compact (n_candidates, Z) matrix instead of
         # the dense (max_label+1, Z) one. Each candidate row is numerically
         # identical to its row in the dense matrix (see _batch_z_profiles_for_candidates).
-        z_profiles_smooth_cpu, profile_row_by_id = _batch_z_profiles_for_candidates(
-            volume_gpu, mask_gpu, candidate_ids
-        )
+        z_profiles_smooth_cpu, profile_row_by_id = _batch_z_profiles_for_candidates(volume_gpu, mask_gpu, candidate_ids)
         if z_profiles_smooth_cpu is None:
             logger.warning("Failed to compute Z-profiles")
             return []
@@ -824,6 +830,7 @@ def detect_merged_nuclei_gpu(
                     f"peaks={z_stats['peak_count']}, score={merge_score:.2f}"
                 )
 
+            if is_merged or report_all:
                 merged_nuclei.append(
                     {
                         "obj_id": obj_id,
@@ -833,10 +840,15 @@ def detect_merged_nuclei_gpu(
                         "merge_score": merge_score,
                         "z_stats": z_stats,
                         "volume_stats": volume_stats,
+                        "is_merged": is_merged,
                     }
                 )
 
-        logger.info(f"Found {len(merged_nuclei)} merged nuclei candidates")
+        if report_all:
+            n_flagged = sum(1 for m in merged_nuclei if m["is_merged"])
+            logger.info(f"Scored {len(merged_nuclei)} candidates, {n_flagged} flagged as merged")
+        else:
+            logger.info(f"Found {len(merged_nuclei)} merged nuclei candidates")
         return merged_nuclei
 
     except Exception as e:

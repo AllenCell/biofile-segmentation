@@ -27,7 +27,6 @@ from bfs2.preprocessing.raw_extraction import (
     _resolve_channels_to_process,
 )
 
-
 # --------------------------------------------------------------------------- #
 # P17 — per-channel black reference
 # --------------------------------------------------------------------------- #

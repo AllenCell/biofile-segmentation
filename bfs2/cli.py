@@ -2895,6 +2895,68 @@ class BFS2CLI:
 
         return 0 if failures == 0 else 1
 
+    def review_sheets(
+        self,
+        index_csv: str,
+        annotations_file: str,
+        reviewer: str = "",
+        raw_dir: str = "",
+        mask_dir: str = "",
+        voxel_z: float = 0.5,
+        voxel_xy: float = 0.16,
+        wait: bool = False,
+    ) -> int | None:
+        """Open the contact-sheet review window.
+
+        Step through an exported sheet, correct classes with the same shortcuts
+        the annotator uses, flag bad masks, and append the corrections to a NEW
+        datetime-stamped annotation file. The original is never modified.
+
+        Needs neither the raw data nor a GPU — the sheets and their index are
+        self-contained.
+
+        Parameters
+        ----------
+        index_csv : str
+            contact_sheet_index.csv from an export.
+        annotations_file : str
+            Annotations JSON the corrections are appended to.
+        reviewer : str, optional
+            Recorded in the review sidecar.
+        raw_dir, mask_dir : str, optional
+            Enable the "open in napari" button, which shows the selected object
+            as a volume with every other mask hidden. Reviewing works without them.
+        voxel_z, voxel_xy : float, optional
+            Voxel size for the napari view, in microns.
+        wait : bool, optional
+            Block until the window closes and return its exit code, instead of
+            returning immediately with None.
+        """
+        from bfs2.visualization.sheet_review_launch import build_reviewer_command, launch_reviewer
+
+        index_path = Path(index_csv).expanduser().resolve()
+        annotations_path = Path(annotations_file).expanduser().resolve()
+        for label, path in (("index CSV", index_path), ("annotations file", annotations_path)):
+            if not path.exists():
+                raise FileNotFoundError(f"No such {label}: {path}")
+
+        cmd = build_reviewer_command(
+            index_path,
+            annotations_path,
+            reviewer=reviewer,
+            raw_dir=raw_dir or None,
+            mask_dir=mask_dir or None,
+            voxel_z=voxel_z,
+            voxel_xy=voxel_xy,
+        )
+        print(f"Launching the sheet reviewer for {index_path}")
+        result = launch_reviewer(cmd, wait=wait)
+        # The exit code is the only signal a scripted `--wait` run has that the
+        # reviewer failed; swallowing it makes a crash look like a clean close.
+        # Narrowed by isinstance rather than by `wait`, because launch_reviewer's
+        # return type depends on it and mypy cannot follow that from the flag.
+        return result if isinstance(result, int) else None
+
     def info(self) -> None:
         """Show BFS2 version and system information."""
         from . import __version__

@@ -28,7 +28,6 @@ gap_closing_module.USE_GPU = False
 from bfs2.tracking import NucleusTracker, extract_nuclei_from_mask
 from bfs2.tracking.gap_closing import close_gaps_across_skip
 
-
 # ---------------------------------------------------------------------------
 # T4 — matcher aliasing / rejection (NucleusTracker)
 # ---------------------------------------------------------------------------

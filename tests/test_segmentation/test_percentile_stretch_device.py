@@ -228,8 +228,7 @@ def test_orchestrator_threads_gpu_device_to_preprocess():
         call_body = source[idx:close]
         line_no = source[:idx].count("\n") + 1
         assert "gpu_device=gpu_device" in call_body or "gpu_device=_cyto_device" in call_body, (
-            f"preprocess call at orchestrator.py:{line_no} does not forward "
-            f"the expected GPU binding into preprocessing"
+            f"preprocess call at orchestrator.py:{line_no} does not forward the expected GPU binding into preprocessing"
         )
         call_sites += 1
         i = close

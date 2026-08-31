@@ -746,6 +746,10 @@ class ClassificationParameters:
     cls_custom_classes: str = ""
     cls_use_top_features: bool = False
     cls_n_top_features: int = 50
+    # Semicolon-separated, so one CSV cell records exactly which projects a
+    # pooled model was built from.
+    cls_pool_project_roots: str = ""
+    cls_pool_search_dir: str = ""
     cls_use_balanced_weights: bool = False
     cls_min_confidence: float = 0.5
 

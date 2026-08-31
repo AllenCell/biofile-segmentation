@@ -154,6 +154,106 @@ class BFS2Console(_CSVParityBFS2CLI):
         """Alias for `bfs params`."""
         return self.params(stage=stage, search=search, format=format)
 
+    def classify_multi(
+        self,
+        projects: str = "",
+        manifest: str = "",
+        output: str = "",
+        batch_normalize: str = "auto",
+        threshold: float = 0.05,
+        measure_only: bool = False,
+        cv_folds: int = 5,
+    ) -> int:
+        """Train one classifier pooled across several project roots.
+
+        Runs the staged plan in order: prerequisite checks, assembly, the
+        leave-one-plate-out measurement, then per-batch normalisation only if
+        that measurement says it is needed.
+
+        --measure-only reports the measurement and discards the model rather
+        than saving it. A model IS fitted, because the leave-one-plate-out
+        numbers describe a real model; it is simply not written to disk. This
+        is the cheap way to answer "can these plates be pooled at all?".
+
+        Examples:
+            bfs classify_multi --measure-only --projects "C:/proj/3500008816,C:/proj/3500008817"
+            bfs classify_multi --projects "C:/a,C:/b" --output C:/models/pooled.pkl
+            bfs classify_multi --manifest C:/models/pooled_manifest.json --batch-normalize true
+        """
+        from bfs2.classification.multi_project import (
+            manifest_from_projects,
+            run_multi_project_training,
+            summarize_run,
+        )
+        from bfs2.classification.training_manifest import TrainingManifest
+
+        if not projects and not manifest:
+            print("Provide --projects (comma-separated roots) or --manifest (a saved manifest JSON).")
+            return 1
+
+        try:
+            if manifest:
+                training_manifest = TrainingManifest.load(manifest)
+            else:
+                roots = [p.strip() for p in str(projects).split(",") if p.strip()]
+                training_manifest = manifest_from_projects(roots)
+            print(f"Pooling {len(training_manifest.sources)} project(s): {', '.join(training_manifest.dataset_ids)}")
+
+            normalize: str | bool = str(batch_normalize).strip().lower()
+            if normalize in ("true", "yes", "on", "1"):
+                normalize = True
+            elif normalize in ("false", "no", "off", "0"):
+                normalize = False
+            elif normalize != "auto":
+                print(f"--batch-normalize must be auto, true or false; got {batch_normalize!r}")
+                return 1
+
+            result = run_multi_project_training(
+                training_manifest,
+                batch_normalize=normalize,
+                batch_effect_threshold=float(threshold),
+                cv_folds=int(cv_folds),
+                measure=True,
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            print(f"Error: {exc}")
+            return 1
+
+        for line in summarize_run(result):
+            print(line)
+
+        # A prerequisite problem is a data-configuration mismatch that no
+        # amount of pooling or normalisation fixes, so it is a non-zero exit
+        # even though a model was produced — the model is not trustworthy and
+        # a script should not treat the run as clean.
+        if result["prerequisites"]["problems"]:
+            print("\nRefusing to report success: the prerequisite problems above are confounds, not warnings.")
+            return 2
+
+        if measure_only:
+            print("\n--measure-only: a model was trained for the validation above but not saved.")
+            return 0
+
+        if not output:
+            print("\nNo --output given; the trained model was not saved.")
+            return 0
+
+        from pathlib import Path as _Path
+
+        out_path = _Path(output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        # trainer.save(), not a hand-rolled joblib dict: prediction goes
+        # through BatchClassifier.from_model_file -> ClassifierTrainer.load,
+        # which needs model_type, model_params and feature_names. A bundle
+        # missing those loads as nothing usable, and a pooled model that
+        # cannot predict is not a feature.
+        result["trainer"].save(out_path)
+        manifest_path = out_path.with_name(f"{out_path.stem}_manifest.json")
+        training_manifest.save(manifest_path)
+        print(f"\nSaved model to {out_path}")
+        print(f"Saved manifest to {manifest_path}")
+        return 0
+
     def tools_path(self, platform: str = "") -> int:
         """Print where the numbered workflow wrappers (.bat/.sh) live in this install.
 

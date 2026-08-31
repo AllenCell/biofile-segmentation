@@ -1867,6 +1867,34 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Batch size for re-segmentation",
     },
+    # The four cellpose eval settings that decide whether a merged object
+    # actually splits. Defaults match eval_3d_flows_for_resegmentation's own, so
+    # adding them changes nothing until someone tunes them; they exist so a value
+    # found interactively in the sheet reviewer can be carried back to the run.
+    {
+        "Parameter": "seg_reseg_flow_threshold",
+        "Value": "0.0",
+        "Stage": "segment",
+        "Description": "Flow error threshold for merged-nucleus re-segmentation (0 = accept all flows)",
+    },
+    {
+        "Parameter": "seg_reseg_cellprob_threshold",
+        "Value": "0.0",
+        "Stage": "segment",
+        "Description": "Cell probability threshold for re-segmentation; lower splits more readily",
+    },
+    {
+        "Parameter": "seg_reseg_min_size",
+        "Value": "1000",
+        "Stage": "segment",
+        "Description": "Minimum voxel count for a re-segmented fragment to be kept",
+    },
+    {
+        "Parameter": "seg_reseg_flow3d_smooth",
+        "Value": "1.5",
+        "Stage": "segment",
+        "Description": "3D flow smoothing sigma for re-segmentation (lower preserves finer separations)",
+    },
     # Segmentation - Cellpose Advanced
     {
         "Parameter": "seg_nuclei_normalize",
@@ -2779,6 +2807,18 @@ DEFAULT_PARAMS = [
         "Value": "50",
         "Stage": "classification",
         "Description": "Number of top features to use",
+    },
+    {
+        "Parameter": "cls_pool_project_roots",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Project roots pooled for multi-project classifier training (semicolon-separated)",
+    },
+    {
+        "Parameter": "cls_pool_search_dir",
+        "Value": "",
+        "Stage": "classification",
+        "Description": "Folder scanned for poolable BFS projects (defaults to the parent of the project root)",
     },
     {
         "Parameter": "cls_min_confidence",

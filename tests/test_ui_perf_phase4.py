@@ -19,8 +19,8 @@ import pytest
 import tifffile
 
 from bfs2.ui.streamlit_app.perf_helpers import (
-    directory_has_tifs,
     dir_mtime_token,
+    directory_has_tifs,
     discover_mask_sources,
     export_frame_indices,
     file_table_signature,

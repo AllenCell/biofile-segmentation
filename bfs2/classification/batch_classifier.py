@@ -184,6 +184,37 @@ class BatchClassifier:
                 if col not in features_df.columns:
                     features_df[col] = 0.0
 
+        # Per-batch normalisation, when the model was trained with it. This
+        # runs BEFORE the global scaler and before the column extraction, and
+        # it is computed from the plate being predicted — never from the
+        # training plates. Using training statistics here would reintroduce
+        # exactly the offset the training-time transform removed, and nothing
+        # would fail: the inputs would just be shifted and the predictions
+        # wrong in a way that reads as a mediocre model.
+        if getattr(self.trainer, "batch_normalized", False):
+            from bfs2.classification.batch_normalization import normalize_new_batch
+
+            feature_names = list(self.trainer.feature_names)
+            features_df = features_df.copy()
+            batch_col = "dataset_id" if "dataset_id" in features_df.columns else None
+            if batch_col is None:
+                features_df, _ = normalize_new_batch(features_df, feature_names, dataset_id="(predicted batch)")
+            else:
+                # Widened to float BEFORE the assignment below. Writing float
+                # z-scores into an integer-typed feature column through .loc is
+                # deprecated in pandas ("Setting an item of incompatible dtype")
+                # and will raise in a future version; batch_normalization guards
+                # the same trap on its own columns for the same reason. The
+                # ungrouped branch above is unaffected — it replaces the frame
+                # wholesale and inherits the normalised dtypes.
+                for column in feature_names:
+                    if column in features_df.columns:
+                        features_df[column] = pd.to_numeric(features_df[column], errors="coerce").astype(float)
+                # Predicting several plates at once: each gets its own stats.
+                for dataset_id, group in features_df.groupby(batch_col, sort=False):
+                    normalized, _ = normalize_new_batch(group, feature_names, dataset_id=str(dataset_id))
+                    features_df.loc[group.index, feature_names] = normalized[feature_names].to_numpy()
+
         # Extract features in correct order
         X = features_df[self.trainer.feature_names].values
 

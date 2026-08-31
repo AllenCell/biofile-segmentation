@@ -11,6 +11,7 @@ remains unit-testable without them.
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,10 @@ import numpy as np
 from bfs2.visualization import contact_sheet as cs
 
 logger = logging.getLogger(__name__)
+
+# Image channels of one timepoint are read concurrently. A session has a
+# handful of channels, so this bounds the pool rather than throttling it.
+CHANNEL_READ_WORKERS = 4
 
 
 def _to_numpy_timepoint(volume_obj: Any, t_idx: int) -> np.ndarray | None:
@@ -43,10 +48,13 @@ def _to_numpy_timepoint(volume_obj: Any, t_idx: int) -> np.ndarray | None:
 
 
 def make_volume_provider(vis_state: Any) -> cs.VolumeProvider:
-    """Build a ``(scene_id, storage_timepoint) -> (intensity_zyx, mask_zyx)`` provider.
+    """Build a ``(scene_id, storage_timepoint) -> (intensity, mask, overlay_mask)`` provider.
 
     Loads each scene's volumes on demand via the napari position loader and caches
     the per-scene channel data so repeated objects in a scene reuse one load.
+
+    ``overlay_mask`` is a second label volume when the session loaded one (a
+    nuclei mask beside a cell mask); it is ``None`` otherwise.
     """
     from bfs2.visualization.napari_viewer import load_position_data_auto
 
@@ -57,9 +65,12 @@ def make_volume_provider(vis_state: Any) -> cs.VolumeProvider:
     mask_channels = getattr(vis_state, "mask_channels", None)
     voxel_size = getattr(vis_state, "voxel_size", (0.5, 0.16, 0.16))
 
-    scene_cache: dict[str, tuple[Any, Any]] = {}
+    # (image channels, primary label volume, second label volume or None)
+    scene_cache: dict[str, tuple[Any, Any, Any]] = {}
 
-    def provider(scene_id: str, storage_timepoint: int) -> tuple[np.ndarray | None, np.ndarray | None]:
+    def provider(
+        scene_id: str, storage_timepoint: int
+    ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None]:
         if scene_id not in scene_cache:
             try:
                 result = load_position_data_auto(
@@ -76,16 +87,88 @@ def make_volume_provider(vis_state: Any) -> cs.VolumeProvider:
                 logger.warning(f"Could not load scene {scene_id!r} for contact sheet: {exc}")
                 channel_data = None
             if channel_data:
-                ch = sorted(channel_data.keys())[0]  # primary channel
-                img_obj, lbl_obj = channel_data[ch][0], channel_data[ch][1]
-                scene_cache[scene_id] = (img_obj, lbl_obj)
+                # Keep EVERY image channel, not just the first. Taking
+                # channel 0 alone rendered a CAAX-only sheet even when the
+                # session had two channels loaded; the panel builder merges
+                # them into a two-colour image. Labels stay on the primary
+                # channel, since object_ids are defined by that segmentation.
+                channels = sorted(channel_data.keys())
+                # Keyed by channel NUMBER, not position. A positional list over
+                # the discovered channels renumbers them whenever the set is not
+                # 0..N-1: channels {0, 2} became positions [0, 1], so channel 2
+                # was drawn with channel 1's tint and the sheet mislabelled
+                # which marker was which.
+                img_objs = {c: channel_data[c][0] for c in channels}
+                # Labels define the object_ids, but they do not necessarily sit
+                # on the lowest-numbered channel; assuming channel 0 exported
+                # nothing at all for a scene whose masks live elsewhere.
+                label_objs = [channel_data[c][1] for c in channels if channel_data[c][1] is not None]
+                lbl_obj = label_objs[0] if label_objs else None
+                # A session with both a cell mask and a nuclei mask loads two
+                # label volumes on different channels. The first defines the
+                # object ids and the crop; the second is outlined inside it, so
+                # a cell holding two nuclei is distinguishable from one nucleus
+                # smeared across Z by the max-projection.
+                overlay_obj = label_objs[1] if len(label_objs) > 1 else None
+                if lbl_obj is None:
+                    logger.warning(f"Scene {scene_id!r}: no label volume on any channel {channels}")
+                scene_cache[scene_id] = (img_objs, lbl_obj, overlay_obj)
             else:
-                scene_cache[scene_id] = (None, None)
-        img_obj, lbl_obj = scene_cache[scene_id]
+                scene_cache[scene_id] = ({}, None, None)
+        img_objs, lbl_obj, overlay_obj = scene_cache[scene_id]
         t_idx = int(storage_timepoint) - 1  # 1-based storage -> 0-based stack index
-        intensity = _to_numpy_timepoint(img_obj, t_idx)
+        # Keep each channel at its own index. Filtering missing channels out
+        # of a positional list would shift the survivors, so a scene where
+        # channel 0 failed to load would render channel 1 in channel 0's
+        # colour — silently mislabelling which marker is which.
+        # Dense list positioned by channel number, so index == channel index
+        # downstream (which is what picks the tint). Gaps stay None.
+        max_channel = max(img_objs) if img_objs else -1
+        # Each channel is an independent dask read, and dask/tifffile release
+        # the GIL while decompressing, so a two-channel volume costs about one
+        # channel's wall clock instead of two. Order is preserved by index, and
+        # index IS the channel index downstream (it picks the tint).
+        per_channel: list[np.ndarray | None] = [None] * (max_channel + 1)
+        if img_objs:
+            with ThreadPoolExecutor(max_workers=min(CHANNEL_READ_WORKERS, len(img_objs))) as pool:
+                futures = {c: pool.submit(_to_numpy_timepoint, obj, t_idx) for c, obj in img_objs.items()}
+                for c, future in futures.items():
+                    try:
+                        per_channel[c] = future.result()
+                    except Exception as exc:
+                        # One unreadable channel must not cost the others; the
+                        # gap is reported by the None check just below.
+                        logger.warning(f"Scene {scene_id!r} t{t_idx}: channel {c} failed to read: {exc}")
+        for idx, arr in enumerate(per_channel):
+            if arr is None and idx in img_objs:
+                logger.warning(f"Scene {scene_id!r} t{t_idx}: channel {idx} produced no data")
+        present = [arr for arr in per_channel if arr is not None]
+        if not present:
+            intensity = None
+        elif len(per_channel) == 1:
+            intensity = present[0]
+        elif len(present) == 1 and len(img_objs) == 1:
+            # One real channel sitting at a non-zero index: render it alone
+            # rather than padding zeros in front of it, which would merge a
+            # blank channel 0 into the image.
+            intensity = present[0]
+        else:
+            shapes = {arr.shape for arr in present}
+            if len(shapes) == 1:
+                # Pad the missing slots rather than dropping them: the stack
+                # index IS the channel index downstream (it picks the tint), so
+                # omitting channel 0 would render channel 1 in channel 0's
+                # colour and mislabel which marker is which.
+                reference = present[0]
+                intensity = np.stack([arr if arr is not None else np.zeros_like(reference) for arr in per_channel])
+            else:
+                # Channels that disagree on shape can't be stacked; fall back to
+                # the primary rather than failing the whole export.
+                logger.warning(f"Scene {scene_id!r}: channel shapes differ {shapes}; using the primary channel only")
+                intensity = next((arr for arr in per_channel if arr is not None), None)
         mask = _to_numpy_timepoint(lbl_obj, t_idx)
-        return intensity, mask
+        overlay_mask = _to_numpy_timepoint(overlay_obj, t_idx) if overlay_obj is not None else None
+        return intensity, mask, overlay_mask
 
     return provider
 
@@ -105,6 +188,27 @@ def default_output_root(vis_state: Any, state: Any) -> Path:
     return Path.cwd() / "contact_sheets"
 
 
+def annotation_set_name(state: Any, manager: Any) -> str:
+    """Name the export folder after the annotations JSON currently in use.
+
+    The template name/version ("mitotic_v1.0") is shared by every annotation
+    set built from that template, so exports from different sessions all
+    landed in one folder and there was no way to tell which JSON produced a
+    given sheet. The JSON's filename stem is what the user recognises.
+
+    Falls back to the template name only when no save path is known.
+    """
+    for candidate in (
+        getattr(state, "save_path", None),
+        getattr(manager, "save_path", None),
+    ):
+        if candidate:
+            stem = Path(candidate).stem
+            if stem:
+                return stem
+    return _template_version_name(state, manager)
+
+
 def _template_version_name(state: Any, manager: Any) -> str:
     template = getattr(state, "template", None) or getattr(manager, "template", None)
     if template is not None:
@@ -112,6 +216,64 @@ def _template_version_name(state: Any, manager: Any) -> str:
         version = getattr(template, "version", "1.0") or "1.0"
         return f"{name}_v{version}"
     return "annotations"
+
+
+# Predictions-CSV columns that may name the model, best first.
+MODEL_NAME_COLUMNS = ("model_name", "model_version", "model", "classifier")
+
+# Filename stems too generic to identify a classifier run; when the predictions
+# file is called one of these, its parent directory is the informative name
+# (BFS writes them under reports/<model_type>_<timestamp>/).
+GENERIC_PREDICTION_STEMS = {"predictions", "prediction", "results", "output", "classified"}
+
+
+def prediction_set_name(
+    state: Any,
+    vis_state: Any | None = None,
+    model_name: str | None = None,
+) -> str:
+    """Name the export folder after the classifier that produced the predictions.
+
+    Everything landed in one ``predictions/`` folder, so two runs of different
+    models — or the same model retrained — overwrote each other's sheets with
+    no way to tell which classifier a sheet came from.
+
+    Order of preference: an explicit name, a model column in the predictions
+    table, then the predictions file itself (its parent directory when the
+    filename is a generic one like ``predictions.csv``, since BFS writes those
+    under ``reports/<model_type>_<timestamp>/``).
+    """
+    if model_name and str(model_name).strip():
+        return cs.sanitize_name(str(model_name).strip())
+
+    for holder in (state, vis_state):
+        explicit = getattr(holder, "model_name", None)
+        if explicit and str(explicit).strip():
+            return cs.sanitize_name(str(explicit).strip())
+
+    for holder in (state, vis_state):
+        df = getattr(holder, "_predictions_df", None)
+        if df is None or len(df) == 0:
+            continue
+        for column in MODEL_NAME_COLUMNS:
+            if column not in df.columns:
+                continue
+            values = {str(v).strip() for v in df[column].dropna().unique() if str(v).strip()}
+            # Several models in one table cannot name a single folder.
+            if len(values) == 1:
+                return cs.sanitize_name(values.pop())
+
+    for holder in (state, vis_state):
+        path = getattr(holder, "_predictions_path", None)
+        if not path:
+            continue
+        path = Path(path)
+        stem = path.stem
+        if stem.lower() in GENERIC_PREDICTION_STEMS and path.parent.name:
+            return cs.sanitize_name(path.parent.name)
+        return cs.sanitize_name(stem)
+
+    return "predictions"
 
 
 def export_annotations(
@@ -136,9 +298,67 @@ def export_annotations(
     records = cs.annotation_records(annotations, predictions_df)
     provider = make_volume_provider(vis_state) if vis_state is not None else (lambda s, t: (None, None))
     out_root = Path(output_root) if output_root else default_output_root(vis_state, state)
-    version = _template_version_name(state, manager)
+    version = annotation_set_name(state, manager)
     summary = cs.export_contact_sheets(records, provider, out_root, version, group_by="annotation", grid=grid)
-    logger.info(f"Annotation contact sheets: {summary['n_objects']} objects -> {summary['version_dir']}")
+    logger.info(
+        f"Annotation contact sheets: {summary['n_objects']} objects from "
+        f"{summary['n_volumes']} volume(s) -> {summary['version_dir']}"
+    )
+    return summary
+
+
+def export_disagreements(
+    state: Any,
+    vis_state: Any | None = None,
+    output_root: str | Path | None = None,
+    grid: tuple[int, int] = (10, 10),
+) -> dict[str, Any]:
+    """Contact sheets for the confusion matrix's off-diagonal only.
+
+    Every annotated object the classifier called differently, and nothing else.
+    Each one is either a model error or a mislabelled training example, and only
+    a human looking at the cell can say which — so this is the set to review
+    before the next training round.
+
+    Sheets are grouped by the *human* class, so a folder holds "everything I
+    called interphase that the model did not". The index CSV carries both
+    labels; correct ``annotation_class`` in it and append it back through the
+    annotator's Append-from-CSV, which updates those labels in place.
+
+    Returns the usual export summary, with ``n_objects`` 0 when the model and
+    the human agree everywhere (or there are no predictions to compare).
+    """
+    vis_state = vis_state or getattr(state, "_visualization_state", None)
+    manager = getattr(state, "annotation_manager", None)
+    if manager is None:
+        raise ValueError("No annotation_manager available on state")
+    annotations = manager.get_all_annotations()
+    if not annotations:
+        logger.warning("No annotations to compare against predictions")
+        return {"n_objects": 0, "n_skipped": 0, "pages_per_class": {}}
+
+    predictions_df = getattr(state, "_predictions_df", None)
+    if predictions_df is None and vis_state is not None:
+        predictions_df = getattr(vis_state, "_predictions_df", None)
+    if predictions_df is None or len(predictions_df) == 0:
+        # Without predictions every record has an empty prediction_class, so the
+        # filter would return nothing — say why rather than write an empty sheet.
+        logger.warning("No predictions loaded; there is nothing for the annotations to disagree with")
+        return {"n_objects": 0, "n_skipped": 0, "pages_per_class": {}}
+
+    records = cs.disagreement_records(cs.annotation_records(annotations, predictions_df))
+    if not records:
+        logger.info(f"No disagreements: the classifier matches all {len(annotations)} annotations")
+        return {"n_objects": 0, "n_skipped": 0, "pages_per_class": {}}
+
+    provider = make_volume_provider(vis_state) if vis_state is not None else (lambda s, t: (None, None))
+    out_root = Path(output_root) if output_root else default_output_root(vis_state, state)
+    version = f"{annotation_set_name(state, manager)}_disagreements"
+    summary = cs.export_contact_sheets(records, provider, out_root, version, group_by="annotation", grid=grid)
+    logger.info(
+        f"Disagreement contact sheets: {summary['n_objects']} of {len(annotations)} annotation(s) "
+        f"from {summary['n_volumes']} volume(s) -> {summary['version_dir']}"
+    )
     return summary
 
 
@@ -173,7 +393,10 @@ def export_predictions(
     )
     provider = make_volume_provider(vis_state) if vis_state is not None else (lambda s, t: (None, None))
     out_root = Path(output_root) if output_root else default_output_root(vis_state, state)
-    version = cs.sanitize_name(model_name or getattr(vis_state, "model_name", None) or "predictions")
+    version = prediction_set_name(state, vis_state, model_name)
     summary = cs.export_contact_sheets(records, provider, out_root, version, group_by="prediction", grid=grid)
-    logger.info(f"Prediction contact sheets: {summary['n_objects']} objects -> {summary['version_dir']}")
+    logger.info(
+        f"Prediction contact sheets: {summary['n_objects']} objects from "
+        f"{summary['n_volumes']} volume(s) -> {summary['version_dir']}"
+    )
     return summary

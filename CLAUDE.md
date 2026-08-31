@@ -238,6 +238,68 @@ These bugs only surface by running the built image (not unit tests). Test with `
 - **Never delete `testing/` dirs in the site-packages cleanup.** `testing` is a public, runtime-imported submodule in several packages — `xarray/__init__.py` does `from xarray import … testing`, and numpy/cupy expose `.testing` — so removing it breaks `import xarray` (hence ALL preprocessing) with a misleading "partially initialized module / circular import" error. The cleanup `find` must match only `tests`/`test`, NOT `testing`. The old per-package `-not -path` exclude list (torch, numpy, then cupy) was whack-a-mole and still missed xarray. **File**: `Dockerfile` (the `find "$VENV/lib" -type d` cleanup step).
 - **torch must install from the cu132 wheel index, not PyPI default.** `uv pip install -e ".[headless,…]"` with no PyTorch index resolves `torch==2.12.0` to PyPI's default **+cu130** build, diverging from the Windows installers + `install/requirements/requirements.txt` (both +cu132). Pass `--extra-index-url https://download.pytorch.org/whl/cu132 --index-strategy unsafe-best-match` (the flags the lockfile was compiled with). Verify in the image: `python -c "import torch; print(torch.__version__)"` → must end `+cu132`. **File**: `Dockerfile` (main `.venv` install).
 
+### Napari Annotator — debugging fixes that ship by copy-into-venv (CRITICAL)
+These fixes are tested by copying files into an installed `.venv`
+(`...\BFS\.venv\Lib\site-packages\bfs2`), so **a pasted log may come from a build without the fix** —
+and a missing new debug line is indistinguishable from "the guard ran and didn't fire". PR #651 burned
+three round trips on theories the log could never have confirmed.
+- **Print a build marker.** `ANNOTATION_WIDGET_BUILD` is logged right after `Created annotation interface
+  with N classes`. Check it in the next log before diagnosing anything; if it's absent, the old file is loaded.
+- **Reproduce instead of reading logs.** Qt/magicgui/napari all import locally under
+  `QT_QPA_PLATFORM=offscreen`. Five lines disproved "the table repopulate emits the phantom selection":
+  a magicgui `Table.value` assignment emits a selection event with **zero** rows, while the log showed one.
+- **Scene load fires `selected_label` on EVERY Labels layer.** The secondary (nuclei) layer reports its
+  default `1`, which is unannotated, so the canvas→table handler reads it as "user clicked an unannotated
+  cell" and clears the table selection *and* resets the colormap. Guard those `clearSelection()` calls with
+  `_row_selection_is_protected(state)`, which checks `_pending_row_selection` — armed at scene-switch
+  request time. `_protected_row` alone is armed too late (after `_select_summary_row`), which is why the
+  bug was intermittent.
+- **Assert Z more than once.** The load path resets the camera and dims *after* the first navigation, so a
+  single `set_current_step` is silently reverted. The retry chain re-asserts until a genuine user selection
+  clears the protection, and reads `viewer.dims.current_step` back so a reverted write logs
+  `Z navigation did not stick` instead of looking like it never happened.
+- **The annotations file decides which classes exist.** The template is chosen in a different tab; letting
+  `--template_file`/`--classes` replace the class list puts every saved label outside it, and annotated
+  cells render default grey with nothing in the log. `extend_template_with_annotation_classes` lets a
+  template only ADD. **File**: `bfs2/scripts/launch_annotator.py`.
+
+### Near-Twin Classes — trace the object, not the name (CRITICAL)
+BFS2 has several near-twin classes: `annotations.AnnotationManager` vs `annotation_manager.CellAnnotationManager`,
+`classifier.LabelClassifier` vs `classifier_trainer.ClassifierTrainer`. Grepping for a name finds the one you
+already had in mind, so code lands on the wrong twin and **silently does nothing** — and the tests pass, because
+they were written against the same wrong class. Hit twice in one PR (#651):
+- CSV import written against `CellAnnotationManager` while the annotation widget holds `AnnotationManager`.
+- `batch_normalized` added to `LabelClassifier` while `BatchClassifier` holds a `ClassifierTrainer`, so
+  `getattr(self.trainer, "batch_normalized", False)` read False forever and the correction never ran.
+- **Assert the consumer sees it, before writing tests**:
+  `python -c "from x import Consumer; print(getattr(Consumer().thing, 'attr', '<<MISSING>>'))"`.
+  If the consumer can't see it the wiring is wrong regardless of what the tests say.
+- **Round-trip persistence too.** `CellAnnotationManager.load` rebuilt its key without `dataset_id` and collapsed
+  two plates into one annotation — no in-memory test caught it, because each project had its own file.
+- **A model bundle must satisfy its loader.** Prediction goes `BatchClassifier.from_model_file` →
+  `ClassifierTrainer.load`, which needs `model_type`, `model_params`, `feature_names`. A hand-rolled
+  `joblib.dump({model, feature_columns})` loads as nothing usable. Save via `trainer.save()`.
+
+### Qt Table Setup — a `try/except` around widget config hides a dead setup block (CRITICAL)
+Never `native.setModel(...)` on a magicgui `Table`. Its native widget is a **QTableWidget**, whose
+`setModel()` is a private method that **raises** (`TypeError: QTableWidget.setModel() is a private
+method`) — so a `QSortFilterProxyModel` cannot be installed there. Sort the dataframe instead and
+rebuild the table, like the annotation summary table does.
+- **The damage is everything *after* the raise.** The View Predictions setup block wrapped the whole
+  configuration in one `try/except` logging at DEBUG, with `setModel` on line 4 of 8. The
+  `setSelectionMode(ExtendedSelection)` / `setSelectionBehavior(SelectRows)` /
+  `_apply_selected_row_highlight()` lines below it never ran, so the table sat at Qt's defaults:
+  single-**cell** selection (looks like "I can only select one row"), no selected-row highlight, and
+  a corner select-all with no rows to select. Three separate-looking UI bugs, one skipped line.
+- **Order the calls by consequence** inside any best-effort config block: selection/behaviour first,
+  cosmetics last. And prefer a testable helper (`configure_predictions_table`) over an inline block
+  — a unit test can then assert `selectionMode()`/`selectionBehavior()`/the delegate, which is the
+  only way this class of failure is visible without launching napari.
+- **Do not blame the handler.** Two earlier "fixes" went into the selection handler, which was
+  correct all along. Verify the widget's *runtime state* (`native.selectionMode()`) before editing
+  logic. `QAbstractItemView.ExtendedSelection` unscoped is **not** the culprit — it resolves fine on
+  both PyQt6 and PySide6 (class-level access); scoped form is still preferred for the enum guard test.
+
 ### Streamlit Widget State (CRITICAL)
 - **Always validate session state against current options** before creating selectbox/multiselect widgets
 - Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change

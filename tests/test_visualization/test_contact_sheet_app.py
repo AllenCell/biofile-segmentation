@@ -81,3 +81,89 @@ class TestExportEarlyReturns:
         template = SimpleNamespace(name="mitotic_stages", version="2.0")
         state = SimpleNamespace(template=template)
         assert app._template_version_name(state, None) == "mitotic_stages_v2.0"
+
+
+@pytest.mark.unit
+class TestExportDisagreements:
+    """The confusion matrix's off-diagonal, exported for human review."""
+
+    def _state(self, annotations, predictions_df):
+        mgr = SimpleNamespace(get_all_annotations=lambda: annotations, save_path=None, template=None)
+        return SimpleNamespace(
+            annotation_manager=mgr,
+            _predictions_df=predictions_df,
+            _visualization_state=None,
+            template=None,
+            save_path=None,
+        )
+
+    def _annotations(self):
+        return [
+            {"object_id": 1, "timepoint": 1, "scene_id": "P", "label": "interphase"},
+            {"object_id": 2, "timepoint": 1, "scene_id": "P", "label": "metaphase"},
+        ]
+
+    def _predictions(self, second_class):
+        return pd.DataFrame(
+            {
+                "scene_id": ["P", "P"],
+                "object_id": [1, 2],
+                "timepoint": [1, 1],
+                "predicted_class": ["interphase", second_class],
+                "confidence": [0.9, 0.8],
+            }
+        )
+
+    def _fake_volumes(self, monkeypatch):
+        """A provider whose every timepoint holds objects 1 and 2."""
+        mask = np.zeros((3, 12, 12), dtype=np.int32)
+        mask[1, 2:5, 2:5] = 1
+        mask[1, 7:10, 7:10] = 2
+        intensity = np.zeros((3, 12, 12), dtype=np.float32)
+        monkeypatch.setattr(app, "make_volume_provider", lambda _vis: lambda s, t: (intensity, mask))
+
+    def test_only_the_mismatched_objects_are_exported(self, tmp_path, monkeypatch):
+        """Object 1 agrees and object 2 does not, so exactly one tile."""
+        self._fake_volumes(monkeypatch)
+        state = self._state(self._annotations(), self._predictions("anaphase"))
+        state._visualization_state = SimpleNamespace()
+        summary = app.export_disagreements(state, output_root=tmp_path)
+        assert summary["n_objects"] == 1
+        df = pd.read_csv(Path(summary["version_dir"]) / "contact_sheet_index.csv")
+        assert list(df["object_id"]) == [2]
+        # Both labels travel with the row: the human needs to see what the model
+        # said to decide which of the two is wrong.
+        assert list(df["annotation_class"]) == ["metaphase"]
+        assert list(df["prediction_class"]) == ["anaphase"]
+
+    def test_full_agreement_writes_nothing(self, tmp_path):
+        state = self._state(self._annotations(), self._predictions("metaphase"))
+        summary = app.export_disagreements(state, output_root=tmp_path)
+        assert summary["n_objects"] == 0
+        assert summary["pages_per_class"] == {}
+
+    def test_without_predictions_it_reports_zero_rather_than_everything(self, tmp_path):
+        """No predictions means nothing to disagree with, not "all of them"."""
+        state = self._state(self._annotations(), pd.DataFrame())
+        assert app.export_disagreements(state, output_root=tmp_path)["n_objects"] == 0
+
+    def test_no_annotations_is_not_an_error(self, tmp_path):
+        state = self._state([], self._predictions("anaphase"))
+        assert app.export_disagreements(state, output_root=tmp_path)["n_objects"] == 0
+
+    def test_requires_a_manager(self):
+        state = SimpleNamespace(annotation_manager=None, _visualization_state=None)
+        with pytest.raises(ValueError):
+            app.export_disagreements(state)
+
+    def test_the_folder_is_named_apart_from_the_full_export(self, tmp_path):
+        mgr = SimpleNamespace(get_all_annotations=self._annotations, save_path=tmp_path / "my_set.json", template=None)
+        state = SimpleNamespace(
+            annotation_manager=mgr,
+            _predictions_df=self._predictions("anaphase"),
+            _visualization_state=None,
+            template=None,
+            save_path=None,
+        )
+        summary = app.export_disagreements(state, output_root=tmp_path)
+        assert Path(summary["version_dir"]).name == "my_set_disagreements"
