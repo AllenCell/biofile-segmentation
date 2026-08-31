@@ -149,7 +149,7 @@ conda env create -f install/environments/environment-cp3.yml
 ```
 
 **What gets installed:**
-- Python 3.13
+- Python 3.12 (not 3.13+: Cellpose 3 caps `numpy<2.1`, which has no cp313 wheel)
 - Cellpose 3 (latest 3.x; the CP3 environment file in `install/environments/environment-cp3.yml` is the source of truth)
 - PyTorch (for Cellpose)
 - NumPy, SciPy, scikit-image
@@ -454,7 +454,7 @@ conda activate BFS-gpu
 pip uninstall torch torchvision
 
 # Reinstall with CUDA 13.2 (default — R580+ drivers, Blackwell-optimized)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
 
 # Verify
 python -c "import torch; print(torch.cuda.is_available())"
@@ -467,9 +467,9 @@ nvidia-smi --query-gpu=driver_version --format=csv,noheader
 
 # Pick the wheel index based on driver major version:
 # - R580+ → cu132 (default; full Blackwell perf for Cellpose 4)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
 # - R570-R579 → cu130 (fallback)
-pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
 # - Older → upgrade the driver first; CUDA 12.x is no longer supported.
 ```
 
@@ -537,9 +537,13 @@ channels:
   - pytorch
   - defaults
 dependencies:
-  - python=3.13
+  # 3.12, NOT 3.13+: Cellpose 3 caps numpy<2.1, and numpy 2.0.2 (the newest release under
+  # that cap) ships no cp313 wheel, so 3.13+ forces a source build that fails on Windows.
+  # Matches install/environments/environment-cp3.yml.
+  - python=3.12
   - pytorch>=2.0.0
-  - numpy>=2.4
+  # Same cap as the comment above and as environment-cp3.yml: Cellpose 3 requires <2.1.
+  - numpy>=2.0,<2.1
   - pip
   - pip:
       - cellpose>=3,<4    # CP3 line for denoising
@@ -577,11 +581,11 @@ channels:
   - defaults
 dependencies:
   - python=3.13
-  - pytorch==2.12.0
+  - pytorch==2.12.1
   # PyTorch with CUDA 13.2 (default, R580+ drivers) installed via pip:
-  # pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
-  # Fallback for R570+ drivers:
-  # pip3 install torch==2.12.0 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
+  # pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
+  # Fallback for R570-R579 drivers:
+  # pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
   - numpy>=2.4
   - pip
   - pip:
