@@ -568,8 +568,15 @@ def _discover_voxel_z_um(dataset_dirs) -> float:
     checked: set = set()
     for d in dataset_dirs or []:
         base = Path(d)
+        candidates = []
         for parent in (base, *base.parents):
-            cfg = parent / "configs" / "processing_parameters.csv"
+            # Projects store this in either place: CAAX_FineTuning keeps it at the
+            # root, the laser-power projects under configs/. Checking only one
+            # silently yields 0.0, which downstream turns into a z axis in SLICES
+            # still labelled um.
+            candidates.append(parent / "configs" / "processing_parameters.csv")
+            candidates.append(parent / "processing_parameters.csv")
+        for cfg in candidates:
             if cfg in checked:
                 continue
             checked.add(cfg)
@@ -823,6 +830,45 @@ def use_eval_workers(devices: list[int]) -> bool:
     return bool(devices)
 
 
+def _drop_stale_intrinsic_cnr(output_root) -> None:
+    """Delete intrinsic-CNR outputs when this run did not produce them.
+
+    A skipped plot must not leave a PREVIOUS run's file looking current: a stale
+    accuracy_vs_intrinsic_cnr.csv from before a settings change was read straight
+    into a manuscript figure. Applies whenever the plot is skipped, including
+    when there are no per-object rows at all.
+    """
+    for name in ("accuracy_vs_intrinsic_cnr.png", "accuracy_vs_intrinsic_cnr.csv"):
+        stale = output_root / name
+        if stale.exists():
+            logger.warning("Removing stale %s (intrinsic CNR not computed this run).", name)
+            try:
+                stale.unlink()
+            except OSError as exc:
+                # Windows holds a lock while the PNG is open in a viewer. Failing
+                # here would throw away a completed evaluation over a stale
+                # figure, so surface it loudly and carry on.
+                logger.warning("Could not remove stale %s (%s); it may be out of date.", stale, exc)
+
+
+def reference_channel_suffix(request) -> str:
+    """Filename suffix of the channel whose contrast the eval actually measures.
+
+    Per-object CNR is computed on the channel being segmented -- for a ``cell``
+    compartment the composite is ``stack([cyto, nuclei])`` so ``image[:, 0]`` is
+    the CYTO/membrane channel, while for ``nuclei`` there is a single image.
+    The intrinsic reference must be read from that SAME channel.
+
+    Taking ``image_paths[0]`` instead measured nuclear contrast for a membrane
+    model: collect_pairs orders the cell compartment's paths [nuclei, cell], so
+    a CAAX evaluation plotted accuracy against H2B contrast. Keyed on the
+    compartment so the same code is right for either fine-tuned model.
+    """
+    if getattr(request, "compartment", "nuclei") == "cell":
+        return getattr(request, "cell_suffix", "_cell.tif")
+    return getattr(request, "image_suffix", ".tif")
+
+
 def _volumetric_eval(
     model, model_path, request, staging: StagingInfo, output_root: Path, devices: list[int]
 ) -> tuple[dict[str, float], Path | None, list[Path]]:  # pragma: no cover - requires cellpose + GPU
@@ -837,6 +883,7 @@ def _volumetric_eval(
 
     from bfs2.training.dataset import load_pair_volumes, load_reference_intensity
     from bfs2.training.volumetric_eval import (
+        drop_small_objects,
         per_object_eval,
         plot_accuracy_vs,
         write_volumetric_object_eval_csv,
@@ -901,12 +948,20 @@ def _volumetric_eval(
             "compartment": request.compartment,
             "anisotropy": request.anisotropy,
             "voxel_z_um": voxel_z_um,
+            "min_pred_size": int(getattr(request, "eval_min_pred_size", 0) or 0),
             "save_eval_masks": save_eval_masks,
             "save_iou_masks": save_iou_masks,
             "save_cnr_masks": save_cnr_masks,
             "mask_suffix": mask_suffix,
             "out_root": str(output_root),
+            # Reusing saved masks is only sound when the caller has established
+            # that they came from THIS model on THESE images. Default off: the
+            # directory no longer gets cleared on a fingerprint mismatch (that
+            # destroyed hours of finished work three times), so presence on disk
+            # is not evidence of provenance.
+            "reuse_saved_masks": bool(getattr(request, "eval_reuse_saved_masks", False)),
             "reference_image_dir": str(reference_image_dir) if reference_image_dir else "",
+            "reference_suffix": reference_channel_suffix(request),
             "classification_csv": classification_csv,
             "eval_skip_classes": sorted(skip_classes),
             "class_min_confidence": getattr(request, "class_min_confidence", 0.0),
@@ -962,21 +1017,29 @@ def _volumetric_eval(
                     anisotropy=request.anisotropy,
                     batch_size=request.eval_batch_size,
                 )[0]
+                pred = np.asarray(pred)
                 if _torch.cuda.is_available():
                     _torch.cuda.empty_cache()
             intensity = image[:, 0] if image.ndim == 4 else image
             reference_intensity = (
-                load_reference_intensity(reference_image_dir, pair.image_paths[0].name, stem=pair.stem)
+                load_reference_intensity(
+                    reference_image_dir, f"{pair.stem}{reference_channel_suffix(request)}", stem=pair.stem
+                )
                 if reference_image_dir and pair.image_paths
                 else None
             )
             pred = np.asarray(pred)
+            # Filter what is SCORED, never what is SAVED. Baking the size filter
+            # into the cached masks makes them unusable for a re-score at a
+            # different threshold -- the filter would be applied twice, to an
+            # already-filtered prediction. The worker path does the same.
+            scored = drop_small_objects(pred, int(getattr(request, "eval_min_pred_size", 0) or 0))
             name = f"{pair.dataset_dir.name}_{pair.stem}" if pair.dataset_dir else pair.stem
-            row = np.asarray(metrics.average_precision([mask], [pred], threshold=thresholds)[0])
+            row = np.asarray(metrics.average_precision([mask], [scored], threshold=thresholds)[0])
             ap_rows.append(np.atleast_2d(row)[0])
             frame = per_object_eval(
                 mask,
-                pred,
+                scored,
                 intensity,
                 reference_intensity=reference_intensity,
                 class_lut=class_lut or None,
@@ -1017,6 +1080,7 @@ def _volumetric_eval(
         else:
             z_col, z_label = "z_centroid", "z-centroid (slice)"
         min_bin_n = getattr(request, "eval_min_bin_n", 0)
+        cnr_bin_width = float(getattr(request, "eval_cnr_bin_width", 0.0) or 0.0)
         z_plot = plot_accuracy_vs(
             obj_df, z_col, output_root / "accuracy_vs_zcentroid.png", xlabel=z_label, min_n=min_bin_n
         )
@@ -1037,11 +1101,19 @@ def _volumetric_eval(
                     xlabel="intrinsic CNR (reference image)",
                     x_min=0.1,
                     min_n=min_bin_n,
+                    bin_width=cnr_bin_width,
                 )
             )
+        else:
+            _drop_stale_intrinsic_cnr(output_root)
         plots = [p for p in made if p]
         # Include the per-plot datapoint CSVs (written next to each PNG) as artifacts.
         plots += [p.with_suffix(".csv") for p in made if p and p.with_suffix(".csv").exists()]
+    else:
+        # No per-object rows at all is precisely a run that did not produce an
+        # intrinsic-CNR plot, so a previous run's file must not be left looking
+        # current -- it gets read straight into a manuscript figure.
+        _drop_stale_intrinsic_cnr(output_root)
 
     if saved_volumes:
         logger.info(

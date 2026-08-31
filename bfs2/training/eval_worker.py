@@ -52,12 +52,15 @@ def _run_slice(model, metrics, np, tifffile, spec) -> dict:
 
 def _run_volume(model, metrics, np, spec, device) -> dict:
     """Volume AP: do_3D eval per held-out volume, return per-volume AP rows + per-object records."""
+    import logging
+
     import torch
 
     from bfs2.training.dataset import SourcePair, load_pair_volumes, load_reference_intensity
     from bfs2.training.trainer import save_eval_volumes
-    from bfs2.training.volumetric_eval import per_object_eval
+    from bfs2.training.volumetric_eval import drop_small_objects, per_object_eval
 
+    logger = logging.getLogger(__name__)
     thresholds = spec["thresholds"]
     save_masks = spec.get("save_eval_masks", False)
     save_iou = spec.get("save_iou_masks", False)
@@ -73,6 +76,7 @@ def _run_volume(model, metrics, np, spec, device) -> dict:
             spec["classification_csv"], min_confidence=spec.get("class_min_confidence", 0.0)
         )
     out_root = Path(spec["out_root"]) if spec.get("out_root") else None
+    reuse_saved_masks = bool(spec.get("reuse_saved_masks", False))
     ap_rows: list = []
     records: list = []
     saved: list = []
@@ -85,28 +89,81 @@ def _run_volume(model, metrics, np, spec, device) -> dict:
         )
         image, mask = load_pair_volumes(pair, spec["compartment"])
         channel_axis = 1 if image.ndim == 4 else None
-        pred = model.eval(
-            image,
-            do_3D=True,
-            z_axis=0,
-            channel_axis=channel_axis,
-            anisotropy=spec["anisotropy"],
-            batch_size=spec["eval_batch_size"],
-        )[0]
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        # Reuse a prediction this same (condition, model) already wrote. AP is
+        # only IoU matching between saved masks -- re-running do_3D inference to
+        # recompute it is minutes of GPU per stack for nothing.
+        #
+        # Gated on an EXPLICIT caller flag, never on the file merely being there.
+        # These directories are deliberately not cleared when the recorded input
+        # fingerprint fails to match, so a mask on disk may well have come from a
+        # different model or different images; only the caller knows the
+        # fingerprint agreed.
+        pred = None
+        if reuse_saved_masks and out_root is not None:
+            cached = out_root / "eval_masks" / f"{pair.stem}{mask_suffix}"
+            if cached.exists():
+                import tifffile as _tiff
+
+                try:
+                    candidate = np.asarray(_tiff.imread(str(cached)))
+                except Exception as exc:  # noqa: BLE001 - corrupt cache: recompute
+                    # Surfaced, not swallowed: a systematically unreadable cache
+                    # means every stack silently pays for inference twice.
+                    logger.warning("Saved prediction %s is unreadable (%s); re-inferring.", cached, exc)
+                    candidate = None
+                # A partial write (killed mid-save) must not be trusted as a
+                # prediction, so the shape has to match the ground truth exactly.
+                if candidate is not None and candidate.shape == mask.shape:
+                    pred = candidate
+                    logger.info("Reusing saved prediction for %s (no inference needed).", pair.stem)
+                elif candidate is not None:
+                    # Surfaced, not silent: a shape mismatch across a whole run
+                    # means every stack pays for inference twice and nothing says
+                    # why -- the usual cause is a cache written against a
+                    # different crop of the same scene.
+                    logger.warning(
+                        "Saved prediction %s has shape %s, expected %s; re-inferring.",
+                        cached,
+                        candidate.shape,
+                        mask.shape,
+                    )
+        if pred is None:
+            pred = model.eval(
+                image,
+                do_3D=True,
+                z_axis=0,
+                channel_axis=channel_axis,
+                anisotropy=spec["anisotropy"],
+                batch_size=spec["eval_batch_size"],
+            )[0]
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
         intensity = image[:, 0] if image.ndim == 4 else image
         reference_intensity = (
-            load_reference_intensity(reference_image_dir, Path(vp["image_paths"][0]).name, stem=vp["stem"])
+            load_reference_intensity(
+                reference_image_dir,
+                # The channel the CNR is measured on -- NOT image_paths[0], which
+                # for a cell compartment is the nuclei file (see
+                # trainer.reference_channel_suffix).
+                f"{vp['stem']}{spec.get('reference_suffix') or ''}"
+                if spec.get("reference_suffix")
+                else Path(vp["image_paths"][0]).name,
+                stem=vp["stem"],
+            )
             if reference_image_dir and vp["image_paths"]
             else None
         )
+        # Filter what is SCORED, never what is SAVED. Baking the size filter into
+        # the cached mask makes it unrecoverable: a re-score at a smaller
+        # min_pred_size cannot restore objects already deleted from disk, which
+        # would quietly defeat the whole reuse-and-re-score design.
         pred = np.asarray(pred)
-        ap = np.asarray(metrics.average_precision([mask], [pred], threshold=thresholds)[0])
+        scored = drop_small_objects(pred, int(spec.get("min_pred_size", 0) or 0))
+        ap = np.asarray(metrics.average_precision([mask], [scored], threshold=thresholds)[0])
         ap_rows.append(np.atleast_2d(ap)[0].tolist())
         frame = per_object_eval(
             mask,
-            pred,
+            scored,
             intensity,
             reference_intensity=reference_intensity,
             class_lut=class_lut or None,

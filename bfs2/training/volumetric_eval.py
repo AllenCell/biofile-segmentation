@@ -33,59 +33,209 @@ def match_objects_3d(gt: np.ndarray, pred: np.ndarray, iou_threshold: float = 0.
     """
     gt = np.asarray(gt)
     pred = np.asarray(pred)
-    gt_flat = gt.ravel().astype(np.int64)
-    pred_flat = pred.ravel().astype(np.int64)
+    gt_flat = gt.ravel()
+    pred_flat = pred.ravel()
+    empty = pd.DataFrame(columns=["gt_label", "best_pred_label", "best_iou", "matched"])
+    if gt_flat.size == 0 or pred_flat.size == 0:
+        return empty
+    # bincount needs non-negative integers; a float or signed mask would either
+    # raise here or silently truncate labels.
+    if not np.issubdtype(gt_flat.dtype, np.integer):
+        gt_flat = gt_flat.astype(np.int64)
+    if not np.issubdtype(pred_flat.dtype, np.integer):
+        pred_flat = pred_flat.astype(np.int64)
+    if gt_flat.min() < 0 or pred_flat.min() < 0:
+        raise ValueError("label masks must be non-negative; found a negative label")
 
-    gt_labels = np.unique(gt_flat)
+    n_gt = int(gt_flat.max())
+    if n_gt == 0:
+        return empty
+    n_pred = int(pred_flat.max())
+
+    # Areas by accumulation over the whole volume; index 0 is background.
+    gt_area = np.bincount(gt_flat.ravel(), minlength=n_gt + 1).astype(np.int64)
+    pred_area = np.bincount(pred_flat.ravel(), minlength=n_pred + 1).astype(np.int64)
+    gt_labels = np.flatnonzero(gt_area)
     gt_labels = gt_labels[gt_labels != 0]
     if gt_labels.size == 0:
-        return pd.DataFrame(columns=["gt_label", "best_pred_label", "best_iou", "matched"])
+        return empty
 
-    gt_area = {int(label): int(count) for label, count in zip(*np.unique(gt_flat, return_counts=True), strict=False)}
-    pred_area = {
-        int(label): int(count) for label, count in zip(*np.unique(pred_flat, return_counts=True), strict=False)
-    }
-
-    # Overlap counts for foreground GT voxels, encoded as gt*(maxpred+1)+pred.
-    stride = int(pred_flat.max()) + 1
+    # Overlaps for foreground GT voxels, keyed as gt*(n_pred+1)+pred. bincount
+    # rather than unique: the key space is (n_gt+1)*(n_pred+1) -- a few hundred
+    # thousand for a typical stack -- while unique SORTS one key per foreground
+    # voxel, which was 20 s of a 38 s per-object evaluation on a 483 M-voxel
+    # volume. Falls back to unique if the label counts make the table too large
+    # to hold, which is the only case sorting wins.
+    stride = n_pred + 1
     fg = gt_flat != 0
-    encoded = gt_flat[fg] * stride + pred_flat[fg]
-    keys, counts = np.unique(encoded, return_counts=True)
-    overlap_g = keys // stride
-    overlap_p = keys % stride
+    keys = gt_flat[fg].astype(np.int64) * stride + pred_flat[fg].astype(np.int64)
+    # Budget the temporary in BYTES. bincount returns intp (8 bytes here), so a
+    # 200 M-entry allowance was really 1.6 GB -- fine on a workstation, not on a
+    # small runner, and invisible in the number itself. 256 MB keeps the table
+    # comfortably bounded and still covers a stack with thousands of objects in
+    # each mask.
+    table_size = (n_gt + 1) * stride
+    max_table_bytes = 256 * 1024 * 1024
+    if table_size * np.dtype(np.intp).itemsize <= max_table_bytes:
+        counts_flat = np.bincount(keys, minlength=table_size)
+        nz = np.flatnonzero(counts_flat)
+        inter = counts_flat[nz]
+    else:  # pragma: no cover - only for pathological label counts
+        nz, inter = np.unique(keys, return_counts=True)
+    overlap_g = (nz // stride).astype(np.int64)
+    overlap_p = (nz % stride).astype(np.int64)
 
-    best: dict[int, tuple[int, float]] = {int(label): (0, 0.0) for label in gt_labels}
-    for g, p, inter in zip(overlap_g, overlap_p, counts, strict=False):
-        if p == 0:
-            continue  # overlap with background is not a match
-        union = gt_area[int(g)] + pred_area.get(int(p), 0) - int(inter)
-        iou = float(inter) / union if union > 0 else 0.0
-        if iou > best[int(g)][1]:
-            best[int(g)] = (int(p), iou)
+    # Drop background overlaps, then take the best IoU per GT label by sorting
+    # candidates and reducing -- no Python loop over objects.
+    keep = overlap_p != 0
+    overlap_g, overlap_p, inter = overlap_g[keep], overlap_p[keep], inter[keep]
+    best_pred = np.zeros(n_gt + 1, dtype=np.int64)
+    best_iou = np.zeros(n_gt + 1, dtype=np.float64)
+    if overlap_g.size:
+        union = gt_area[overlap_g] + pred_area[overlap_p] - inter
+        iou = np.where(union > 0, inter / np.maximum(union, 1), 0.0)
+        order = np.argsort(iou, kind="stable")
+        g_sorted, p_sorted, iou_sorted = overlap_g[order], overlap_p[order], iou[order]
+        # Ascending IoU, so the LAST write per label is its maximum.
+        best_iou[g_sorted] = iou_sorted
+        best_pred[g_sorted] = p_sorted
 
-    rows = []
-    for label in gt_labels:
-        pred_label, iou = best[int(label)]
-        rows.append(
-            {
-                "gt_label": int(label),
-                "best_pred_label": int(pred_label),
-                "best_iou": float(iou),
-                "matched": bool(iou >= iou_threshold),
-            }
-        )
-    return pd.DataFrame(rows)
+    return pd.DataFrame(
+        {
+            "gt_label": gt_labels.astype(int),
+            "best_pred_label": best_pred[gt_labels].astype(int),
+            "best_iou": best_iou[gt_labels].astype(float),
+            "matched": best_iou[gt_labels] >= iou_threshold,
+        }
+    )
 
 
 def object_z_centroids(gt: np.ndarray) -> dict[int, float]:
     """Compute the mean z index (depth) of each ground-truth object."""
     gt = np.asarray(gt)
-    z = gt.shape[0]
-    zidx = np.repeat(np.arange(z, dtype=np.float64), gt[0].size)
-    flat = gt.ravel().astype(np.int64)
-    counts = np.bincount(flat)
-    sums = np.bincount(flat, weights=zidx)
-    return {int(label): float(sums[label] / counts[label]) for label in range(1, len(counts)) if counts[label] > 0}
+    nz = gt.shape[0]
+    n_lab = int(gt.max())
+    if n_lab == 0:
+        return {}
+    # Accumulate plane by plane. Materialising a per-voxel z index cost a
+    # float64 copy of the whole volume (3.8 GB on a 483 M-voxel stack) to carry
+    # one number per plane.
+    counts = np.zeros(n_lab + 1, dtype=np.float64)
+    z_sum = np.zeros(n_lab + 1, dtype=np.float64)
+    for z in range(nz):
+        c = np.bincount(gt[z].ravel(), minlength=n_lab + 1).astype(np.float64)
+        counts += c
+        z_sum += c * z
+    return {int(label): float(z_sum[label] / counts[label]) for label in range(1, n_lab + 1) if counts[label] > 0}
+
+
+def plane_background_stats(intensity, gt, xp=None):
+    """Per-z-plane background count, sum and sum-of-squares, outside every mask.
+
+    One pass, plane by plane: the whole-volume masked temporaries this replaces
+    were ~4 GB on a 483 M-voxel stack, while a plane is 2 M and stays in cache.
+    """
+    if xp is None:
+        from bfs2.utils.xp import get_array_module_from_array
+
+        xp = get_array_module_from_array(intensity)
+    nz = intensity.shape[0]
+    n = xp.zeros(nz, dtype=xp.float64)
+    s = xp.zeros(nz, dtype=xp.float64)
+    sq = xp.zeros(nz, dtype=xp.float64)
+    for z in range(nz):
+        bg = intensity[z][gt[z] == 0].astype(xp.float64)
+        if bg.size:
+            n[z] = bg.size
+            s[z] = bg.sum()
+            sq[z] = (bg * bg).sum()
+    return n, s, sq
+
+
+def object_z_extent(gt, n_labels: int, xp=None):
+    """First and last z plane each label appears on.
+
+    From a per-plane bincount rather than a min/max reduction over voxels:
+    ``np.minimum.at`` over 100 M elements takes tens of seconds, while 200
+    bincounts over one plane each take under a second.
+    """
+    if xp is None:
+        from bfs2.utils.xp import get_array_module_from_array
+
+        xp = get_array_module_from_array(gt)
+    nz = gt.shape[0]
+    present = xp.zeros((n_labels + 1, nz), dtype=bool)
+    for z in range(nz):
+        counts = xp.bincount(gt[z].ravel(), minlength=n_labels + 1)
+        present[:, z] = counts > 0
+    any_z = present.any(axis=1)
+    z_min = present.argmax(axis=1)
+    z_max = nz - 1 - present[:, ::-1].argmax(axis=1)
+    return z_min, z_max, any_z
+
+
+def local_object_cnr(intensity, gt, min_bg_voxels: int = 20000, span_object: bool = True, xp=None):
+    """Per-object CNR against the background of the planes the object occupies.
+
+    A whole-volume background is depth-biased in a thick specimen. Out-of-focus
+    and scattered light reaching the detector comes from fluorescence beyond the
+    focal plane, so the diffuse haze is largest where the most tissue lies beyond
+    it -- measured here, background SD falls from 17.4 near the coverslip, with
+    the whole spheroid above it, to 4.7 at 95 um. A single global background
+    therefore overstates contrast at one end of the stack and understates it at
+    the other: global CNR varies fivefold across depth on these data where the
+    local measure varies by a quarter.
+
+    The background is taken from voxels in no mask, on the planes the object
+    itself spans (``span_object``) or on its centroid plane. The window widens
+    symmetrically until it holds ``min_bg_voxels``, so a plane too sparse to
+    estimate a standard deviation borrows from its neighbours rather than
+    returning a noisy one.
+    """
+    if xp is None:
+        from bfs2.utils.xp import get_array_module_from_array
+
+        xp = get_array_module_from_array(intensity)
+    intensity = xp.asarray(intensity)
+    gt = xp.asarray(gt)
+    nz = gt.shape[0]
+    n_labels = int(gt.max())
+    if n_labels == 0:
+        return {}
+
+    n, s, sq = plane_background_stats(intensity, gt, xp=xp)
+    # Cumulative sums make any z window an O(1) lookup, so widening the window
+    # per object costs nothing.
+    cn = xp.concatenate([xp.zeros(1), xp.cumsum(n)])
+    cs = xp.concatenate([xp.zeros(1), xp.cumsum(s)])
+    cq = xp.concatenate([xp.zeros(1), xp.cumsum(sq)])
+
+    z_min, z_max, any_z = object_z_extent(gt, n_labels, xp=xp)
+    flat = gt.ravel()
+    sel = xp.flatnonzero(flat)
+    lab = flat[sel]
+    vals = intensity.ravel()[sel].astype(xp.float64)
+    counts = xp.bincount(lab, minlength=n_labels + 1)
+    sums = xp.bincount(lab, weights=vals, minlength=n_labels + 1)
+
+    out: dict[int, float] = {}
+    for label in range(1, n_labels + 1):
+        if not any_z[label] or counts[label] == 0:
+            continue
+        lo = int(z_min[label]) if span_object else int((z_min[label] + z_max[label]) // 2)
+        hi = int(z_max[label]) + 1 if span_object else lo + 1
+        while (cn[hi] - cn[lo]) < min_bg_voxels and (lo > 0 or hi < nz):
+            lo = max(0, lo - 1)
+            hi = min(nz, hi + 1)
+        n_bg = float(cn[hi] - cn[lo])
+        if n_bg <= 1:
+            continue
+        mean_bg = float(cs[hi] - cs[lo]) / n_bg
+        var_bg = max(float(cq[hi] - cq[lo]) / n_bg - mean_bg * mean_bg, 0.0)
+        sd_bg = var_bg**0.5
+        obj_mean = float(sums[label]) / float(counts[label])
+        out[label] = (obj_mean - mean_bg) / (sd_bg if sd_bg > 0 else 1.0)
+    return out
 
 
 def compute_object_cnr(intensity: np.ndarray, gt: np.ndarray) -> dict[int, float]:
@@ -95,16 +245,24 @@ def compute_object_cnr(intensity: np.ndarray, gt: np.ndarray) -> dict[int, float
     voxels not assigned to any object. Mirrors the fixed-noise-floor CNR concept in
     ``bfs2/preprocessing/z_attenuation.py``.
     """
-    intensity = np.asarray(intensity, dtype=np.float64)
+    intensity = np.asarray(intensity)
     gt = np.asarray(gt)
+    # No float64 cast anywhere on the whole volume: that allocated 3.8 GB on a
+    # 483 M-voxel stack. numpy already accumulates integer input in float64 for
+    # median and std, so the native dtype is both correct and cheaper.
     background = intensity.ravel()[gt.ravel() == 0]
     bg_median = float(np.median(background)) if background.size else 0.0
     bg_std = float(np.std(background)) if background.size else 0.0
     denom = bg_std if bg_std > 0 else 1.0
 
-    flat = gt.ravel().astype(np.int64)
-    counts = np.bincount(flat)
-    sums = np.bincount(flat, weights=intensity.ravel())
+    # Sum over FOREGROUND voxels only. Weighting the whole volume cast every
+    # voxel, four fifths of which are background contributing to bin 0 and then
+    # discarded.
+    flat = gt.ravel()
+    sel = np.flatnonzero(flat)
+    n_lab = int(flat.max()) if flat.size else 0
+    counts = np.bincount(flat[sel], minlength=n_lab + 1)
+    sums = np.bincount(flat[sel], weights=intensity.ravel()[sel].astype(np.float64), minlength=n_lab + 1)
     out: dict[int, float] = {}
     for label in range(1, len(counts)):
         if counts[label] > 0:
@@ -188,7 +346,9 @@ def per_object_eval(
     """
     df = match_objects_3d(gt, pred, iou_threshold=iou_threshold)
     if df.empty:
-        return df.assign(volume=volume, z_centroid=[], z_centroid_um=[], cnr=[], intrinsic_cnr=[], gt_class=[])
+        return df.assign(
+            volume=volume, z_centroid=[], z_centroid_um=[], cnr=[], intrinsic_cnr=[], local_cnr=[], gt_class=[]
+        )
 
     zc = z_centroids if z_centroids is not None else object_z_centroids(gt)
     df["z_centroid"] = df["gt_label"].map(lambda label: zc.get(int(label), float("nan")))
@@ -211,6 +371,21 @@ def per_object_eval(
     else:
         df["intrinsic_cnr"] = df["cnr"]
 
+    # LOCAL CNR: background from the planes each object occupies, not the whole
+    # volume. Out-of-focus and scattered light comes from fluorescence beyond the
+    # focal plane, so the haze is largest where the most tissue lies beyond it --
+    # measured, background SD falls from 17.4 near the coverslip to 4.7 at 95 um.
+    # A single global background therefore mis-ranks difficulty by depth: global
+    # CNR swings fivefold across a stack where the local measure varies by a
+    # quarter. Computed on the same reference image as intrinsic_cnr so it stays
+    # comparable across conditions.
+    local_source = ref if ref is not None and ref.shape == np.asarray(gt).shape else intensity
+    if local_source is not None:
+        local_map = local_object_cnr(local_source, gt)
+        df["local_cnr"] = df["gt_label"].map(lambda label: local_map.get(int(label), float("nan")))
+    else:
+        df["local_cnr"] = float("nan")
+
     # Per-object FL-prediction fidelity: Pearson(predicted FL, real FL) over each object's voxels
     # (``intensity`` is the real/target FL; ``pred_intensity`` the synthesized FL), so fidelity can
     # be sliced by z / CNR / class (plot_pearson_vs_by_class). Absent when no prediction is supplied.
@@ -232,7 +407,12 @@ def per_object_eval(
 
 
 def accuracy_by_bins(
-    df: pd.DataFrame, column: str, n_bins: int = 10, x_min: float | None = None, min_n: int = 0
+    df: pd.DataFrame,
+    column: str,
+    n_bins: int = 10,
+    x_min: float | None = None,
+    min_n: int = 0,
+    bin_width: float | None = None
 ) -> pd.DataFrame:
     """Aggregate detection accuracy and mean IoU over equal-width bins of ``column``.
 
@@ -262,7 +442,19 @@ def accuracy_by_bins(
                 }
             ]
         )
-    edges = np.linspace(lo, hi, n_bins + 1)
+    if bin_width and bin_width > 0:
+        # Fixed-width bins: 10 bins spread over the whole CNR range made each one
+        # several CNR units wide, which smears the steep low-CNR rise where the
+        # interesting behaviour is. A width in CNR units keeps resolution there.
+        # Anchor the grid at an absolute multiple of bin_width, NOT at this
+        # frame's own minimum: anchoring at lo gave every condition and arm its
+        # own bin centres, so overlaid curves were compared at slightly
+        # different CNR values on a shared axis.
+        start = np.floor(lo / bin_width) * bin_width
+        n_bins = max(1, int(np.ceil((hi - start) / bin_width)))
+        edges = start + np.arange(n_bins + 1) * bin_width
+    else:
+        edges = np.linspace(lo, hi, n_bins + 1)
     idx = np.clip(np.digitize(values, edges) - 1, 0, n_bins - 1)
     rows = []
     for b in range(n_bins):
@@ -307,6 +499,38 @@ def write_volumetric_object_eval_csv(df: pd.DataFrame, path: Path) -> Path:
     return path
 
 
+def drop_small_objects(pred, min_size: int, xp=None):
+    """Remove predicted objects below ``min_size`` voxels.
+
+    Surviving objects keep their original label values -- nothing is relabelled,
+    so a filtered mask still lines up with the per-object records.
+
+    Ground truth in BFS is produced by the segmentation stage, which applies
+    ``seg_cell_min_size``. Scoring RAW cellpose output against that filtered GT
+    counts every sub-threshold speck as a false positive: on one 305x994x916
+    stack, 196 of 492 predicted objects matched nothing and their median volume
+    was 663 voxels against a GT minimum of 16,136. AP@0.5 read 0.556 unfiltered
+    and 0.721 with the pipeline's own 2000-voxel gate -- the difference is an
+    evaluation artefact, not segmentation quality.
+
+    ``min_size <= 0`` returns the input untouched.
+    """
+    if min_size <= 0:
+        return pred
+    if xp is None:
+        from bfs2.utils.xp import get_array_module_from_array
+
+        xp = get_array_module_from_array(pred)
+
+    labels, counts = xp.unique(pred[pred > 0], return_counts=True)
+    too_small = labels[counts < min_size]
+    if too_small.size == 0:
+        return pred
+    out = pred.copy()
+    out[xp.isin(out, too_small)] = 0
+    return out
+
+
 def plot_accuracy_vs(
     df: pd.DataFrame,
     column: str,
@@ -316,6 +540,7 @@ def plot_accuracy_vs(
     xlabel: str | None = None,
     x_min: float | None = None,
     min_n: int = 0,
+    bin_width: float | None = None,
 ) -> Path | None:
     """Plot detection accuracy and mean IoU vs binned ``column``. None on failure.
 
@@ -323,7 +548,7 @@ def plot_accuracy_vs(
     curves from different runs / base-model weights can be compared quantitatively. ``min_n``
     drops bins below that object count (suppresses a noisy sparse tail).
     """
-    binned = accuracy_by_bins(df, column, n_bins=n_bins, x_min=x_min, min_n=min_n)
+    binned = accuracy_by_bins(df, column, n_bins=n_bins, x_min=x_min, min_n=min_n, bin_width=bin_width)
     if binned.empty:
         return None
     csv_path = path.with_suffix(".csv")
@@ -336,12 +561,25 @@ def plot_accuracy_vs(
         import matplotlib.pyplot as plt
 
         fig, ax = plt.subplots(figsize=(6, 4))
-        ax.plot(binned["bin_center"], binned["accuracy"], "o-", label="accuracy (matched)")
-        ax.plot(binned["bin_center"], binned["mean_iou"], "s--", label="mean IoU")
+        # n per bin as faint background bars on a second axis, matching
+        # plot_accuracy_vs_by_class. Without it a bin of 30 objects looks as
+        # authoritative as one of 1200, and the sparse tail bins are exactly
+        # where these curves bend most.
+        xs = binned["bin_center"]
+        ax2 = ax.twinx()
+        width = (float(xs.max() - xs.min()) / max(1, len(xs)) * 0.85) if len(xs) > 1 else 1.0
+        ax2.bar(xs, binned["n"], width=width or 1.0, color="0.85", zorder=0)
+        ax2.set_ylabel("n (objects per bin)", fontsize=9, color="0.55")
+        ax2.tick_params(labelsize=8, colors="0.55")
+        ax2.set_zorder(0)
+        ax.set_zorder(1)
+        ax.patch.set_visible(False)
+        ax.plot(xs, binned["accuracy"], "o-", label="accuracy (matched)")
+        ax.plot(xs, binned["mean_iou"], "s--", label="mean IoU")
         ax.set_xlabel(xlabel or column)
         ax.set_ylabel("score")
         ax.set_ylim(0, 1)
-        ax.set_title(f"Volumetric accuracy vs {xlabel or column}")
+        ax.set_title(f"Volumetric accuracy vs {xlabel or column}\n(gray bars = number of objects per bin)")
         ax.legend()
         fig.tight_layout()
         fig.savefig(path, dpi=120)
@@ -360,6 +598,7 @@ def binned_metrics(
     n_bins: int = 10,
     x_min: float | None = None,
     min_n: int = 0,
+    bin_width: float | None = None,
 ) -> pd.DataFrame:
     """Mean of each ``value_cols`` over equal-width bins of ``column``, with per-bin ``n``.
 
@@ -380,7 +619,19 @@ def binned_metrics(
         if len(valid) < max(1, min_n):
             return pd.DataFrame(columns=cols)
         return pd.DataFrame([{"bin_center": lo, "n": len(valid), **{c: float(valid[c].mean()) for c in value_cols}}])
-    edges = np.linspace(lo, hi, n_bins + 1)
+    if bin_width and bin_width > 0:
+        # Fixed-width bins: 10 bins spread over the whole CNR range made each one
+        # several CNR units wide, which smears the steep low-CNR rise where the
+        # interesting behaviour is. A width in CNR units keeps resolution there.
+        # Anchor the grid at an absolute multiple of bin_width, NOT at this
+        # frame's own minimum: anchoring at lo gave every condition and arm its
+        # own bin centres, so overlaid curves were compared at slightly
+        # different CNR values on a shared axis.
+        start = np.floor(lo / bin_width) * bin_width
+        n_bins = max(1, int(np.ceil((hi - start) / bin_width)))
+        edges = start + np.arange(n_bins + 1) * bin_width
+    else:
+        edges = np.linspace(lo, hi, n_bins + 1)
     idx = np.clip(np.digitize(values, edges) - 1, 0, n_bins - 1)
     rows = []
     for b in range(n_bins):
