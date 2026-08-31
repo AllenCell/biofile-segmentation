@@ -24,12 +24,19 @@ from typing import Literal
 class InputParameters:
     """
     Input data parameters.
-    Supports: ND2, CZI, OME-TIFF, TIFF folders.
+    Supports by default: ND2, CZI, OME-TIFF, TIFF, TIFF folders, OME-Zarr and
+    DeltaVision. Via opt-in extras: Leica LIF, Slidebook and the Bio-Formats
+    family. See bfs2/io/formats.py for the authoritative list.
     """
 
     # Primary input
     input_path: str = ""  # Single file or directory
-    input_type: str = "auto"  # 'nd2', 'czi', 'ome_tiff', 'tiff_folder', 'auto'
+    # 'auto', 'tiff_folder', or a bfs2.io.formats.detect_file_type() value:
+    # 'nd2', 'czi', 'ome_tiff', 'tiff', 'ome_zarr', 'zarr', 'lif', 'dv',
+    # 'sldy', 'bioformats'. detect_file_type also returns 'unknown' for
+    # unrecognised paths; that is a detector sentinel, not a valid setting.
+    # Informational either way: nothing dispatches on this value.
+    input_type: str = "auto"
 
     # ND2 reader mode
     nd2_reader_mode: str = "nd2_direct"  # 'auto' (bioio for local), 'nd2_direct' (faster)

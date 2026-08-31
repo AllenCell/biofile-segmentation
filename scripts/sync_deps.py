@@ -246,6 +246,7 @@ def generate_env_bfs2_cpu(core: dict[str, str], opt: dict) -> str:
           # opt-in only: `pip install bfs2[czi]`.
           - pylibczirw{core.get("pylibczirw", "")}
           - bioio-tifffile{core.get("bioio-tifffile", "")}
+          - bioio-dv{core.get("bioio-dv", "")}
           - bioio-ome-zarr{core.get("bioio-ome-zarr", "")}
           - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
           - ome-zarr{core.get("ome-zarr", "")}
@@ -426,6 +427,7 @@ def generate_env_bfs2_gpu(core: dict[str, str], opt: dict, variant: str = "cu132
           # opt-in only: `pip install bfs2[czi]`.
           - pylibczirw{core.get("pylibczirw", "")}
           - bioio-tifffile{core.get("bioio-tifffile", "")}
+          - bioio-dv{core.get("bioio-dv", "")}
           - bioio-ome-zarr{core.get("bioio-ome-zarr", "")}
           - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
           - ome-zarr{core.get("ome-zarr", "")}

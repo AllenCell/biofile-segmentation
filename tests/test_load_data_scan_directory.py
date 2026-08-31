@@ -90,3 +90,38 @@ class TestScanDirectoryForFiles:
         (tmp_path / "config.json").write_text("{}")
         df = scan(str(tmp_path))
         assert len(df) == 0
+
+    def test_discovers_plugin_backed_formats(self, scan, tmp_path: Path):
+        # Leica LIF and DeltaVision ship by default, so a scan must surface them
+        # alongside the formats BFS2 has always read.
+        for name in ("sample.lif", "img.dv", "legacy.r3d"):
+            (tmp_path / name).write_bytes(b"")
+        df = scan(str(tmp_path))
+        assert sorted(Path(p).name for p in df["path"]) == ["img.dv", "legacy.r3d", "sample.lif"]
+
+    def test_treats_sldy_bundle_as_a_directory_input(self, scan, tmp_path: Path):
+        # .sldy is directory-shaped: the bundle is the input and its frame files
+        # must not each become a row.
+        bundle = tmp_path / "capture.sldy"
+        (bundle / "inner").mkdir(parents=True)
+        (bundle / "inner" / "frame.npy").write_bytes(b"")
+        df = scan(str(tmp_path))
+        assert [Path(p).name for p in df["path"]] == ["capture.sldy"]
+
+    def test_ignores_bfs_own_output_artifacts(self, scan, tmp_path: Path):
+        # Regression: bioio-bioformats declares .csv/.txt/.xml/.cfg/.dat among
+        # its 162 extensions. Pointing a scan at an output folder must never
+        # turn BFS2's own params/manifest/feature files into image inputs.
+        for name in (
+            "processing_parameters.csv",
+            "manifest.json",
+            "features.parquet",
+            "meta.xml",
+            "tool.cfg",
+            "raw.dat",
+            "run.log",
+        ):
+            (tmp_path / name).write_text("")
+        (tmp_path / "real.lif").write_bytes(b"")
+        df = scan(str(tmp_path))
+        assert [Path(p).name for p in df["path"]] == ["real.lif"]

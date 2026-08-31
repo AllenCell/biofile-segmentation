@@ -148,6 +148,7 @@ SAMPLE_CORE = {
     "bioio-ome-zarr": ">=3.2",
     "bioio-ome-tiff": ">=1.4",
     "bioio-tifffile": ">=1.3",
+    "bioio-dv": ">=1.2",
     "tifffile": ">=2026.2",
     "ome-zarr": ">=0.13",
     "ome-types": ">=0.6",
@@ -264,6 +265,15 @@ class TestGenerators:
         assert "pylibczirw>=6.1" in output
         assert not re.search(r"^\s*-\s*bioio-czi", output, re.M)
         assert not re.search(r"^\s*-\s*napari\[pyqt", output, re.M | re.I)
+        # bioio-bioformats is GPL (bffile + the Bio-Formats jars) and must stay
+        # an opt-in extra, never a generated-env dependency. bioio-lif is MIT
+        # but pulls GPLv3 readlif, so it is opt-in for the same reason.
+        assert not re.search(r"^\s*-\s*bioio-bioformats", output, re.M)
+        assert not re.search(r"^\s*-\s*bioio-lif", output, re.M)
+        assert not re.search(r"^\s*-\s*readlif", output, re.M)
+        # DeltaVision is permissive all the way down (mrc, resource-backed-dask-array
+        # are BSD-3), so it ships by default — with its version constraint.
+        assert "bioio-dv>=1.2" in output
         # nellie must not be a pip requirement here: it declares napari[all],
         # which pulls GPL-3.0 PyQt6. It is documented as a --no-deps follow-up.
         assert not re.search(r"^\s*-\s*nellie", output, re.M)
@@ -305,6 +315,15 @@ class TestGenerators:
         assert "pylibczirw>=6.1" in output
         assert not re.search(r"^\s*-\s*bioio-czi", output, re.M)
         assert not re.search(r"^\s*-\s*napari\[pyqt", output, re.M | re.I)
+        # bioio-bioformats is GPL (bffile + the Bio-Formats jars) and must stay
+        # an opt-in extra, never a generated-env dependency. bioio-lif is MIT
+        # but pulls GPLv3 readlif, so it is opt-in for the same reason.
+        assert not re.search(r"^\s*-\s*bioio-bioformats", output, re.M)
+        assert not re.search(r"^\s*-\s*bioio-lif", output, re.M)
+        assert not re.search(r"^\s*-\s*readlif", output, re.M)
+        # DeltaVision is permissive all the way down (mrc, resource-backed-dask-array
+        # are BSD-3), so it ships by default — with its version constraint.
+        assert "bioio-dv>=1.2" in output
         # nellie must not be a pip requirement here: it declares napari[all],
         # which pulls GPL-3.0 PyQt6. It is documented as a --no-deps follow-up.
         assert not re.search(r"^\s*-\s*nellie", output, re.M)

@@ -64,6 +64,11 @@ dependencies = [
     "bioio-ome-zarr>=3.2",
     "bioio-ome-tiff>=1.4",
     "bioio-tifffile>=1.3",
+    # DeltaVision (.dv/.r3d). MIT, over mrc + resource-backed-dask-array (both
+    # BSD-3), so the whole chain is permissive and it ships by default.
+    # Leica LIF is NOT here — bioio-lif is MIT but pulls GPLv3 readlif, so it
+    # lives in the opt-in `lif` extra below.
+    "bioio-dv>=1.2",
     # Zeiss CZI reading. Imported directly by bfs2/io/czi_reader.py and
     # czi_channel_metadata.py (as `_pylibCZIrw`); previously arrived only
     # transitively via bioio-czi, which is now an opt-in extra. LGPLv3 —
@@ -214,6 +219,61 @@ features = [
 # install pulls GPL code in silently.
 czi = [
     "bioio-czi>=2.6",
+]
+
+# Leica LIF (.lif) through the BioIO plugin layer.
+#
+# OPT-IN ON PURPOSE — LICENSING. bioio-lif is itself MIT, but it requires
+# `readlif` (>=0.6.6), which is GPLv3. Shipping it by default would make the
+# distributed combination GPL, contradicting this project's BSD-3-Clause
+# licence — the same reasoning as the `czi` extra above. The transitive
+# dependency is what matters here, not the plugin's own licence.
+#
+# Deliberately excluded from `all` so no aggregate install pulls GPL code in
+# silently. See docs/installation.md ("Optional: Leica LIF plugin support").
+lif = [
+    "bioio-lif>=1.5",
+]
+
+# Bio-Formats: the long tail of microscope formats (Olympus .oir/.oib/.vsi,
+# Zeiss .lsm/.zvi, Imaris .ims, SlideBook .sld, MetaMorph .stk/.nd, Hamamatsu
+# .ndpi, Aperio .svs, Gatan .dm3/.dm4, and ~150 more).
+#
+# OPT-IN ON PURPOSE — LICENSING. bioio-bioformats pulls bffile (GPL-2.0-or-later)
+# and the Bio-Formats Java artifacts (GPL-2.0). Shipping them by default would
+# make the distributed combination GPL, contradicting this project's
+# BSD-3-Clause licence. Keeping them opt-in means the default install carries no
+# GPL code and the user, not this project, assembles any GPL combination.
+#
+# RUNTIME COST. The first read downloads a JRE (via cjdk) and the Bio-Formats
+# jars (via scyjava/Maven), so it needs network access, and every read pays JVM
+# startup. Nothing else in BFS2 requires Java.
+#
+# BFS2's own fast paths keep winning for ND2, CZI, TIFF and OME-Zarr even when
+# this is installed — bioio-bioformats declares those extensions too, but
+# bfs2/io/formats.py routes them to the native readers first.
+# See docs/installation.md ("Optional: Bio-Formats plugin support").
+#
+# Deliberately excluded from `all` (same rationale as `czi` and `cpdino`) so no
+# aggregate install pulls GPL code in silently.
+bioformats = [
+    "bioio-bioformats>=2.0",
+]
+
+# 3i Slidebook (.sldy). MIT, no GPL — opt-in only because of the git pin below.
+#
+# Pinned to an upstream commit because the released bioio-sldy 1.4.1 still caps
+# numpy<2 while BFS2 needs numpy>=2.4. That cap is stale, not a real
+# incompatibility: the reader's entire numpy surface is np.ndarray / np.dtype /
+# np.uint16 / np.array / np.load, none of which numpy 2.0 removed. Upstream
+# fixed it on main (bioio-devs/bioio-sldy PR #47, merged 2026-06-30) by
+# splitting the constraint per python_version, but has not cut a release.
+#
+# Swap this for a plain `bioio-sldy>=1.5` pin once that release lands.
+# Excluded from `all` because a git dependency does not belong in an aggregate
+# install (it needs git present at install time).
+sldy = [
+    "bioio-sldy @ git+https://github.com/bioio-devs/bioio-sldy@2307e9dea62e2e4a7a3984822d12baf34de0ae15",
 ]
 
 # Pydantic validation (optional boundary validation)

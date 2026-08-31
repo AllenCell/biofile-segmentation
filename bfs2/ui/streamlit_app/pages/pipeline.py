@@ -334,7 +334,7 @@ def render_directory_scan(params: dict, project_root: Path):
             "File Pattern",
             "scan_pattern",
             default="*.nd2",
-            help="Glob pattern for files (e.g., *.nd2, *.czi, **/*.tif)",
+            help="Glob pattern for files (e.g., *.nd2, *.czi, *.lif, *.dv, **/*.tif)",
         )
         file_pattern = sm.get("scan_pattern", "*.nd2")
 

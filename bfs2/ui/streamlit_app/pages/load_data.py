@@ -23,6 +23,11 @@ import pandas as pd
 import streamlit as st
 
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
+from bfs2.io.formats import (
+    DIRECTORY_EXTENSIONS,
+    SUPPORTED_EXTENSIONS,
+    missing_plugin_hint,
+)
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
 from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists, scene_stem
 from bfs2.utils.scene_selection import coerce_bool_series
@@ -1754,7 +1759,10 @@ _SCAN_SKELETON_COLUMNS = [
     "bead_path",
 ]
 
-_SCAN_SUPPORTED_EXTENSIONS = (".nd2", ".czi", ".tif", ".tiff", ".ome.tif", ".ome.tiff")
+# Every image extension BFS2 accepts, from the one curated registry in
+# bfs2/io/formats.py. Directory-shaped formats (zarr stores, .sldy bundles) are
+# handled by the directory branch of the walk below, not this file filter.
+_SCAN_SUPPORTED_EXTENSIONS = tuple(ext for ext in SUPPORTED_EXTENSIONS if ext not in DIRECTORY_EXTENSIONS)
 
 
 def scan_directory_for_files(directory: str) -> pd.DataFrame:
@@ -1782,8 +1790,11 @@ def scan_directory_for_files(directory: str) -> pd.DataFrame:
             full = os.path.join(root, d)
             if d.lower().endswith(".geff"):
                 continue  # graph export, not image data — skip and don't descend
-            if d.lower().endswith(".zarr") or is_zarr_directory(full):
-                paths.append(full)  # the store is the input; don't descend into it
+            if d.lower().endswith(DIRECTORY_EXTENSIONS) or is_zarr_directory(full):
+                # Directory-shaped input (zarr store, .sldy bundle): the
+                # directory itself is the input, so record it and do not
+                # descend into its chunk/frame files.
+                paths.append(full)
                 continue
             descend.append(d)
         dirs[:] = descend
@@ -5913,7 +5924,14 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
 
 
 _TIFF_SUFFIXES = {".tif", ".tiff"}
-_RAW_SUFFIXES = {".nd2", ".czi"}
+# Non-TIFF image files whose presence means a directory is NOT a folder-of-TIFFs.
+# The OME-TIFF suffixes are excluded via endswith, not set membership: ".ome.tif"
+# ends with ".tif", so a plain `not in _TIFF_SUFFIXES` check would leave it here
+# and make a folder of OME-TIFFs stop registering as a TIFF folder.
+# Kept as a tuple because it is passed straight to str.endswith once per file.
+_RAW_SUFFIXES = tuple(
+    ext for ext in SUPPORTED_EXTENSIONS if ext not in DIRECTORY_EXTENSIONS and not ext.endswith((".tif", ".tiff"))
+)
 
 
 def _directory_is_tiff_folder(directory: str) -> bool:
@@ -5943,7 +5961,7 @@ def _directory_is_tiff_folder(directory: str) -> bool:
             ]
             for name in filenames:
                 low = name.lower()
-                if low.endswith(tuple(_RAW_SUFFIXES)):
+                if low.endswith(_RAW_SUFFIXES):
                     return False
                 if low.endswith(tuple(_TIFF_SUFFIXES)):
                     found_tif = True
@@ -6585,15 +6603,22 @@ def render_file_table(df: pd.DataFrame, params: dict):
 
                     render_crop_settings_csv(selected_path, params, meta, selected_scene)
                 else:
-                    # Metadata couldn't be read (unreadable path, unmounted share, or an
-                    # unsupported/remote file in this runtime). Say so instead of leaving
-                    # the inspector silently empty — the per-file widgets need metadata.
-                    st.warning(
-                        f"Could not read metadata from `{Path(selected_path).name}`. "
-                        "The file may be on an unmounted share, moved, or unreadable in this "
-                        "environment. Verify the path resolves here (use the linux/local file-list "
-                        "variant if the app runs where those paths are mounted)."
-                    )
+                    # Metadata couldn't be read (unreadable path, unmounted share, an
+                    # unsupported/remote file in this runtime, or a format whose reader
+                    # plugin is not installed). Say so instead of leaving the inspector
+                    # silently empty — the per-file widgets need metadata. A missing
+                    # plugin is knowable, so name the install command for that case
+                    # rather than blaming the path.
+                    plugin_hint = missing_plugin_hint(selected_path)
+                    if plugin_hint:
+                        st.error(f"Cannot read `{Path(selected_path).name}`. {plugin_hint}")
+                    else:
+                        st.warning(
+                            f"Could not read metadata from `{Path(selected_path).name}`. "
+                            "The file may be on an unmounted share, moved, or unreadable in this "
+                            "environment. Verify the path resolves here (use the linux/local file-list "
+                            "variant if the app runs where those paths are mounted)."
+                        )
 
             with right:
                 if meta:

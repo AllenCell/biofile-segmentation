@@ -14,6 +14,15 @@ from typing import TYPE_CHECKING
 
 # Lazy imports
 _LAZY_IMPORTS = {
+    # Supported input formats
+    "NEVER_IMAGE_EXTENSIONS": (".formats", "NEVER_IMAGE_EXTENSIONS"),
+    "SUPPORTED_EXTENSIONS": (".formats", "SUPPORTED_EXTENSIONS"),
+    "DEFAULT_INPUT_PATTERNS": (".formats", "DEFAULT_INPUT_PATTERNS"),
+    "detect_file_type": (".formats", "detect_file_type"),
+    "is_supported_image_path": (".formats", "is_supported_image_path"),
+    "is_directory_format": (".formats", "is_directory_format"),
+    "missing_plugin_hint": (".formats", "missing_plugin_hint"),
+    "describe_installed_plugins": (".formats", "describe_installed_plugins"),
     # Metadata
     "ImageMetadata": (".metadata_extractor", "ImageMetadata"),
     "extract_metadata": (".metadata_extractor", "extract_metadata"),

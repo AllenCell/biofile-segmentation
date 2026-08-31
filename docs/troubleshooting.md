@@ -410,6 +410,47 @@ torch.cuda.empty_cache()
 
 ## File I/O Issues
 
+### Unsupported / unreadable microscope format
+
+**Symptom:**
+```text
+ImportError: No installed bioio reader supports '.oir' files.
+Install one with: pip install 'bfs2[bioformats]'
+```
+or, in the Load Data page, a file that appears in the scan but reports
+"Cannot read ... No installed bioio reader supports ...".
+
+**Solution:**
+
+**1. Ask what this install can read**
+```bash
+bfs formats
+```
+It lists native formats, plugin-backed formats split by installed / not
+installed, and the exact `pip install` command for each missing one.
+
+**2. Install the extra it names**
+```bash
+pip install "bfs2[bioformats]"   # Olympus, Imaris, MetaMorph, Gatan, ...
+pip install "bfs2[lif]"          # Leica LIF (.lif)
+pip install "bfs2[sldy]"         # 3i Slidebook (.sldy) — needs git on PATH
+```
+All three are opt-in. `bfs2[bioformats]` is GPL-licensed and downloads a Java
+runtime on first use; `bfs2[lif]` is GPL-bearing too — `bioio-lif` is MIT but
+requires GPLv3 `readlif`; `bfs2[sldy]` is permissive but installs from a git
+commit. See [Installation](installation.md#optional-bio-formats-plugin-support).
+
+**3. A file was skipped entirely by a directory scan**
+
+BFS2 only treats known image extensions as inputs. Data and config files
+(`.csv`, `.txt`, `.xml`, `.cfg`, `.dat`, `.json`, `.parquet`) are never scanned
+as images, even though Bio-Formats nominally claims some of them — this is
+deliberate, so pointing a scan at an output folder does not pick up BFS2's own
+`processing_parameters.csv` or feature tables. If your image genuinely uses one
+of those extensions, point BFS2 at the file directly and set the matching
+`input_type`. Do not rename it: bioio selects a reader by extension, so a
+renamed file is handed to the wrong reader and fails differently.
+
 ### File Not Found
 
 **Symptom:**

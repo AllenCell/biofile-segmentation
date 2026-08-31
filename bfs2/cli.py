@@ -2987,6 +2987,52 @@ class BFS2CLI:
 
         print(f"bfs2 {__version__}")
 
+    def formats(self) -> None:
+        """Show which microscope formats this install can read."""
+        from .io.formats import (
+            NATIVE_EXTENSIONS,
+            PLUGIN_EXTENSIONS,
+            describe_installed_plugins,
+            missing_plugin_hint,
+        )
+
+        print("\nSupported input formats")
+        print("=" * 40)
+        print("Native (no reader plugin needed):")
+        print(f"  {', '.join(sorted(NATIVE_EXTENSIONS))}")
+        print("  directories: folder-of-TIFFs, .zarr / .ome.zarr stores")
+
+        available: dict[str, list[str]] = {}
+        missing: dict[str, list[str]] = {}
+        for ext, target in sorted(PLUGIN_EXTENSIONS.items()):
+            bucket = missing if missing_plugin_hint(ext) else available
+            bucket.setdefault(target, []).append(ext)
+
+        if available:
+            print("\nPlugin-backed (installed):")
+            for target, exts in sorted(available.items()):
+                print(f"  {target}: {', '.join(exts)}")
+        if missing:
+            print("\nPlugin-backed (NOT installed):")
+            for target, exts in sorted(missing.items()):
+                print(f"  {target}: {', '.join(exts)}")
+                print(f"    enable with: pip install '{target}'")
+
+        plugins = describe_installed_plugins()
+        print("\nInstalled bioio reader plugins:")
+        if plugins:
+            for name, ver, exts in plugins:
+                print(f"  {name} {ver} -> {', '.join(exts)}")
+        else:
+            print("  (none detected - is bioio installed?)")
+
+        if any(t == "bfs2[bioformats]" for t in missing):
+            print(
+                "\nNote: bfs2[bioformats] is GPL-licensed and downloads a Java\n"
+                "runtime plus the Bio-Formats jars on first use, so its first\n"
+                "read needs network access."
+            )
+
     def _do_postprocess(
         self,
         project_path: Path,

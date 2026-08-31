@@ -21,7 +21,7 @@
 - **Comprehensive Tracking**: Nucleus tracking with mitosis detection, gap closing, and physical-unit distance metrics
 - **Rich Feature Extraction**: 50+ morphological, intensity, and texture features with CellProfiler measure integration
 - **OME-Zarr Postprocessing**: Auto-discovery and conversion of all output folders (preprocessed, segmented, tracked, label-free) to OME-Zarr with manifest generation
-- **Multi-Format Support**: ND2, CZI, OME-TIFF, and standard TIFF files
+- **Multi-Format Support**: ND2, CZI, OME-TIFF, standard TIFF, TIFF folders, OME-Zarr and DeltaVision (`.dv`/`.r3d`) out of the box; Leica LIF, 3i Slidebook and ~30 more via opt-in extras (`bfs formats` lists what your install reads)
 - **Scalable Batch Processing**: CSV-driven file lists with per-file scene/timepoint overrides, automatic timepoint clamping for heterogeneous datasets
 - **Well-Documented**: 500+ parameters with detailed guides and examples (auto-generated from the canonical schema)
 - **Thoroughly Tested**: 3,000+ tests across unit, integration, and GUI test suites
@@ -832,6 +832,7 @@ Highlights across the v2.x line — see [`docs/CHANGELOG.md`](docs/CHANGELOG.md)
 - Docker GPU image with dual Python environments (CP3 + CP4), AI2 Beaker H100 cluster support
 - Preemption-safe checkpoint system for fault-tolerant batch processing
 - S3/cloud storage support via fsspec (ND2, CZI, OME-Zarr)
+- Broad microscope-format coverage through the bioio plugin ecosystem — see `bfs formats`
 - DuckDB-backed analytics: cross-run feature queries, training-set export
 - Bidirectional AllenCell mirror — see [AllenCell Mirror](docs/allencell-mirror.md)
 - 3,000+ tests with CI on Linux and Windows (Python 3.13)

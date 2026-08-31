@@ -186,6 +186,111 @@ afterwards.
 
 ---
 
+## What formats can my install read?
+
+```bash
+bfs formats
+```
+
+This prints the formats BFS2 reads natively, the plugin-backed formats split by
+whether the plugin is installed, and the exact `pip install` command to enable
+each missing one.
+
+Read out of the box (no extra needed): **ND2, CZI, OME-TIFF, TIFF, Zeiss LSM,
+folder-of-TIFFs, OME-Zarr/Zarr, DeltaVision `.dv`/`.r3d`**.
+
+Two caveats on that list:
+
+- **CZI** is read by BFS2's own reader (`bfs2/io/czi_reader.py`, built on LGPL
+  pylibczirw), which covers local paths and `http(s)` URLs — that is why no extra
+  is needed for ordinary use. The opt-in `bfs2[czi]` extra is required only for
+  two cases: OME-Zarr conversion of a `.czi`, and `s3://`-scheme CZI URLs.
+- **Leica LIF** needs `bfs2[lif]` (see below). It is not in the default install.
+
+## Optional: Leica LIF plugin support
+
+```bash
+~/BFS2/BFS/.venv/bin/python -m pip install "bfs2[lif]"
+```
+
+### Licence warning — read before installing
+
+`bioio-lif` is MIT, but it requires **`readlif`, which is GPLv3**. BFS2 is
+BSD-3-Clause, so installing this extra means **that installation now contains
+GPL-3.0 code** and can no longer be redistributed as BSD-3 alone. The transitive
+dependency is what matters here, not the plugin's own licence. Same practical
+rule as the CZI extra: installing it locally to analyse your own data is fine;
+shipping or sharing an environment that has it is what triggers the obligations.
+
+### Removing it
+
+```bash
+~/BFS2/BFS/.venv/bin/python -m pip uninstall -y bioio-lif readlif
+```
+
+## Optional: 3i Slidebook (`.sldy`) support
+
+```bash
+~/BFS2/BFS/.venv/bin/python -m pip install "bfs2[sldy]"
+```
+
+MIT-licensed, no licence implications. It is opt-in only because it installs
+from a git commit rather than PyPI: the released `bioio-sldy` still caps
+`numpy<2` while BFS2 requires `numpy>=2.4`. That cap is stale — upstream already
+split the constraint per Python version but has not cut a release. **Requires
+`git` on PATH at install time.**
+
+## Optional: Bio-Formats plugin support
+
+Adds roughly 30 further microscope formats: Olympus (`.oir`, `.oib`, `.oif`,
+`.vsi`), Zeiss `.zvi`, Imaris `.ims`, SlideBook `.sld`, MetaMorph `.stk`/`.nd`,
+Hamamatsu `.ndpi`, Aperio `.svs`, Gatan `.dm3`/`.dm4`, PerkinElmer `.flex`, and
+more.
+
+### Licence warning — read before installing
+
+The extra installs **`bioio-bioformats`**, which pulls **`bffile`
+(GPL-2.0-or-later)** and the **Bio-Formats Java artifacts (GPL-2.0)**. BFS2
+itself is BSD-3-Clause. Adding these means **that installation now contains GPL
+code**, and you can no longer redistribute it as BSD-3 alone. Same reasoning as
+the CZI extra above: installing it locally to analyse your own data is fine;
+shipping or sharing an environment that has it is what triggers the GPL
+obligations.
+
+### Runtime cost
+
+Bio-Formats runs on the JVM. On first use it downloads a Java runtime (via
+`cjdk`) and the Bio-Formats jars (via `scyjava`/Maven), so **the first read
+needs network access**, and every read afterwards pays JVM startup. Nothing
+else in BFS2 requires Java.
+
+### Installing it
+
+```bash
+# Windows: "%USERPROFILE%\BFS2\BFS\.venv\Scripts\python.exe" -m pip install "bfs2[bioformats]"
+~/BFS2/BFS/.venv/bin/python -m pip install "bfs2[bioformats]"
+```
+
+### Verify
+
+```bash
+~/BFS2/BFS/.venv/bin/python -m bfs2.cli formats
+```
+
+The Bio-Formats extensions should move from the "NOT installed" list to the
+installed one.
+
+### Removing it
+
+```bash
+~/BFS2/BFS/.venv/bin/python -m pip uninstall -y bioio-bioformats bffile scyjava cjdk
+```
+
+BFS2's native ND2/CZI/TIFF/OME-Zarr paths are unaffected — they never route
+through Bio-Formats even while it is installed.
+
+---
+
 ## Install Scripts (Alternative)
 
 If you prefer using the shell-based install scripts (requires Git):

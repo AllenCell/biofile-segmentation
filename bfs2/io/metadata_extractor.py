@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 # Import cross-platform path utilities
+from bfs2.io.formats import detect_file_type, is_directory_format, missing_plugin_hint
 from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
 from bfs2.utils.path_utils import (
     get_path_name,
@@ -310,7 +311,11 @@ def extract_metadata(
 
     # TIFF-folder fast path — no bioio required. Check before requiring bioio
     # so TIFF-only deployments work without installing the bioio stack.
-    if not is_url and safe_is_dir(path) and not is_zarr_directory(path):
+    # Directory-shaped registry formats (.sldy bundles, zarr stores) are
+    # excluded: they are directories containing no ND2/CZI, so they would
+    # otherwise be read as folder-of-TIFFs and fail with an unrelated
+    # voxel-sampling error instead of reaching the missing-plugin hint below.
+    if not is_url and safe_is_dir(path) and not is_zarr_directory(path) and not is_directory_format(path):
         nd2_files = safe_glob("*.nd2", path)
         czi_files = safe_glob("*.czi", path)
         if not nd2_files and not czi_files:
@@ -338,6 +343,14 @@ def extract_metadata(
             "(local and http(s) CZI go through pylibczirw and need no bioio plugin). "
             f"Import failure: {bioio_error}"
         ) from bioio_error
+
+    # Formats that need a reader plugin the user has not installed fail here
+    # with a bioio "no reader found" that names no remedy. Say which package to
+    # install instead. The hint never echoes `path` (presigned URLs carry
+    # credentials in their query string).
+    plugin_hint = missing_plugin_hint(path)
+    if plugin_hint:
+        raise ImportError(plugin_hint)
 
     # Only use Path operations for local files
     if not is_url:
@@ -371,7 +384,7 @@ def extract_metadata(
                 # TIFF-folder branch handled above before bioio check.
 
     # Detect file type
-    file_type = _detect_file_type(path)
+    file_type = detect_file_type(path)
 
     # Load with BioImage - use appropriate kwargs for remote files (CZI, etc.)
     # Note: Remote ND2 is handled at the top of this function via RemoteND2Reader
@@ -436,28 +449,6 @@ def extract_metadata(
         objective_mag=microscope_info.get("mag"),
         file_type=file_type,
     )
-
-
-def _detect_file_type(path: str) -> str:
-    """Detect file type from extension or directory structure."""
-    p = path.lower()
-    if p.endswith(".nd2"):
-        return "nd2"
-    elif p.endswith(".czi"):
-        return "czi"
-    elif ".ome.zarr" in p or p.endswith(".ome.zarr"):
-        return "ome_zarr"
-    elif p.endswith(".zarr"):
-        return "zarr"
-    elif p.endswith(".ome.tif") or p.endswith(".ome.tiff"):
-        return "ome_tiff"
-    elif p.endswith(".tif") or p.endswith(".tiff"):
-        return "tiff"
-    # Check if it's a zarr directory without .zarr extension
-    elif is_zarr_directory(path):
-        return "zarr"
-    else:
-        return "unknown"
 
 
 def _apply_scene(bio: BioImage, scene: int) -> None:
