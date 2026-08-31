@@ -239,12 +239,27 @@
 </table>
 <p>The Pydantic request models are defined at the top of <code>bfs2/service/app.py</code>; their fields mirror the dataclasses in <code>bfs2/types/requests.py</code>.</p>
 <h3 id="launch-the-service">Launch the service</h3>
-<div class="highlight"><pre><span></span><code><span class="c1"># Local development</span>
-uvicorn<span class="w"> </span>bfs2.service.app:app<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
+<div class="highlight"><pre><span></span><code><span class="c1"># Local development (loopback only, no credential needed)</span>
+bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
+uvicorn<span class="w"> </span>bfs2.service.app:app<span class="w"> </span>--host<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
 
 <span class="c1"># With auto-reload during development</span>
 uvicorn<span class="w"> </span>bfs2.service.app:app<span class="w"> </span>--reload<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
+
+<span class="c1"># Reachable from other hosts — requires an API key</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">BFS_API_KEY</span><span class="o">=</span><span class="s1">&#39;...&#39;</span>
+bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
 </code></pre></div>
+<p><strong>Authentication.</strong> With <code>BFS_API_KEY</code> unset, the service answers requests from this machine only; a request from any other address is rejected with 401 (<code>/health</code> and the docs stay open). Set <code>BFS_API_KEY</code> to serve other hosts, and send it in the <code>X-API-Key</code> header:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;X-API-Key: </span><span class="nv">$BFS_API_KEY</span><span class="s2">&quot;</span><span class="w"> </span>http://server:8000/api/v1/jobs
+</code></pre></div>
+<p><code>bfs service</code> additionally refuses to start on a non-loopback <code>--host</code> when no key is set, rather than coming up unauthenticated.</p>
+<p><strong>Path confinement.</strong> Every client-supplied path (including path-valued entries of a <code>params</code> map) must resolve inside the service root — the working directory the service started in, or <code>BFS_SERVICE_ROOT</code>. Paths outside it are rejected with 403 by the endpoint, before a job is created. A remote input URL (<code>s3://</code>, <code>gs://</code>, <code>az://</code>, <code>http(s)://</code>) is exempt — it is fetched by the readers rather than opened from disk — but the local <code>output_dir</code> it writes to is still confined.</p>
+<p><strong>Browser clients (CORS).</strong> No cross-origin access is granted by default. To let a browser app on another origin call the API, list the allowed origins in <code>BFS_CORS_ORIGINS</code> as a comma-separated string; with the variable unset or empty, the CORS middleware is not installed at all. There is no wildcard — each origin must be named exactly, scheme and port included:</p>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_CORS_ORIGINS</span><span class="o">=</span><span class="s1">&#39;https://lab.example.org,http://localhost:5173&#39;</span>
+bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
+</code></pre></div>
+<p>Configured origins are permitted for <code>GET</code>, <code>POST</code> and <code>DELETE</code> with the <code>Content-Type</code> and <code>X-API-Key</code> headers, and credentials are allowed — so pair this with <code>BFS_API_KEY</code> rather than relying on the origin list alone.</p>
 <p>For production, run behind nginx or a similar reverse proxy and replace the in-memory job store. The default in-process job map is fine for single-process or single-host deployments only.</p>
 <h3 id="health-check">Health check</h3>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>http://localhost:8000/health
@@ -369,6 +384,12 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
         <tbody>
           
           <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/881f3f231ee932293f139af99185787c0a968a2b">881f3f2</a></td>
+            <td class="when">2026-08-07</td>
+            <td>fix(api): close two auth/confinement holes and make the service tests discriminate</td>
+          </tr>
+          
+          <tr>
             <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/136b9fcce97e5ed38b81b5f9271331a0ee2f65f4">136b9fc</a></td>
             <td class="when">2026-05-18</td>
             <td>chore(deps): drop CUDA 12 and Python 3.12 from supported matrix (#275)</td>
@@ -402,11 +423,11 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=136b9fcce97e5ed38b81b5f9271331a0ee2f65f4" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=881f3f231ee932293f139af99185787c0a968a2b" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/136b9fcce97e5ed38b81b5f9271331a0ee2f65f4"><code>136b9fc</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/881f3f231ee932293f139af99185787c0a968a2b"><code>881f3f2</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 

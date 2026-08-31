@@ -1395,7 +1395,7 @@ class PipelineRequest(BaseRequest):
         plugins: Plugins request (or None to skip)
     """
 
-    input_path: Path = field(default_factory=Path)
+    input_path: Path | str = field(default_factory=Path)
 
     # Stages to run (order matters)
     stages: list[str] = field(default_factory=lambda: ["preprocess", "segment", "track", "features"])
@@ -1414,7 +1414,11 @@ class PipelineRequest(BaseRequest):
 
     def __post_init__(self):
         super().__post_init__()
-        if isinstance(self.input_path, str):
+        # Only convert to Path if it's NOT a URL (URLs stay as strings), as
+        # PreprocessRequest does. Converting turns "s3://bucket/x.nd2" into
+        # "s3:/bucket/x.nd2", which run_pipeline then records in the run manifest
+        # and the pipeline log, and no reader can fetch.
+        if isinstance(self.input_path, str) and not is_url_path(self.input_path):
             self.input_path = Path(self.input_path)
 
     def get_stage_request(self, stage: str) -> BaseRequest | None:

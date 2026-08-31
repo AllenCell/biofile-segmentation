@@ -157,12 +157,36 @@ The Pydantic request models are defined at the top of `bfs2/service/app.py`; the
 ### Launch the service
 
 ```bash
-# Local development
-uvicorn bfs2.service.app:app --host 0.0.0.0 --port 8000
+# Local development (loopback only, no credential needed)
+bfs service --host 127.0.0.1 --port 8000
+uvicorn bfs2.service.app:app --host 127.0.0.1 --port 8000
 
 # With auto-reload during development
 uvicorn bfs2.service.app:app --reload --port 8000
+
+# Reachable from other hosts — requires an API key
+export BFS_API_KEY='...'
+bfs service --host 0.0.0.0 --port 8000
 ```
+
+**Authentication.** With `BFS_API_KEY` unset, the service answers requests from this machine only; a request from any other address is rejected with 401 (`/health` and the docs stay open). Set `BFS_API_KEY` to serve other hosts, and send it in the `X-API-Key` header:
+
+```bash
+curl -s -H "X-API-Key: $BFS_API_KEY" http://server:8000/api/v1/jobs
+```
+
+`bfs service` additionally refuses to start on a non-loopback `--host` when no key is set, rather than coming up unauthenticated.
+
+**Path confinement.** Every client-supplied path (including path-valued entries of a `params` map) must resolve inside the service root — the working directory the service started in, or `BFS_SERVICE_ROOT`. Paths outside it are rejected with 403 by the endpoint, before a job is created. A remote input URL (`s3://`, `gs://`, `az://`, `http(s)://`) is exempt — it is fetched by the readers rather than opened from disk — but the local `output_dir` it writes to is still confined.
+
+**Browser clients (CORS).** No cross-origin access is granted by default. To let a browser app on another origin call the API, list the allowed origins in `BFS_CORS_ORIGINS` as a comma-separated string; with the variable unset or empty, the CORS middleware is not installed at all. There is no wildcard — each origin must be named exactly, scheme and port included:
+
+```bash
+export BFS_CORS_ORIGINS='https://lab.example.org,http://localhost:5173'
+bfs service --host 127.0.0.1 --port 8000
+```
+
+Configured origins are permitted for `GET`, `POST` and `DELETE` with the `Content-Type` and `X-API-Key` headers, and credentials are allowed — so pair this with `BFS_API_KEY` rather than relying on the origin list alone.
 
 For production, run behind nginx or a similar reverse proxy and replace the in-memory job store. The default in-process job map is fine for single-process or single-host deployments only.
 
