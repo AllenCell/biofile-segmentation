@@ -20,6 +20,8 @@ on:
       # The generator itself: editing it changes the rendered output, so the sync check
       # has to run even when no pin constant moved.
       - 'scripts/sync_deps.py'
+      - 'scripts/check_no_breaking_change_markers.py'
+      - '.github/workflows/no-major-bump.yml'
       - 'pyproject.toml'
       - 'setup.py'
       - '.github/workflows/test.yml'
@@ -45,6 +47,8 @@ on:
       # The generator itself: editing it changes the rendered output, so the sync check
       # has to run even when no pin constant moved.
       - 'scripts/sync_deps.py'
+      - 'scripts/check_no_breaking_change_markers.py'
+      - '.github/workflows/no-major-bump.yml'
       - 'pyproject.toml'
       - 'setup.py'
       - '.github/workflows/test.yml'

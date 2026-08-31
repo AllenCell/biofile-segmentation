@@ -522,6 +522,70 @@ each run** is the signature of Defender real-time scanning, not a bug in the cod
 - Use `git config core.autocrlf input` to prevent this
 - All text files must use LF (`\n`), not CRLF (`\r\n`)
 
+### A `!` in a PR title cuts a MAJOR release — BFS2 stays on version 2 (CRITICAL)
+release-please's default versioning strategy bumps **MAJOR** for any commit it reads as
+breaking, with no other signal required. PR #718 shipped as `feat(installer)!: CP3 TensorRT
+deps + remove dead seg_compile_model knob` and the pending release PR #709 silently retitled
+itself `chore(main): release 3.0.0` — from 2.31.2, over one removed config knob.
+- **Two markers make a commit breaking**, and the parser honours either: a `!` immediately
+  before the colon in the header (`feat(scope)!:`), or a `BREAKING CHANGE:` / `BREAKING-CHANGE:`
+  token at the start of a line **anywhere in the body or footer** — not just the footer.
+  `src/versioning-strategies/default.ts` short-circuits to `MajorVersionUpdate` on the first one.
+- **A bare `BREAKING:` is NOT one of them.** #718's body said `BREAKING: seg_compile_model is
+  removed.`, which the conventional-commits parser ignores — only the `!` in the header did the
+  damage. Don't "fix" a future occurrence by editing the body; the header is what counts.
+- **Squash merges carry every commit message into the merge commit body**, so a
+  `BREAKING CHANGE:` footer on any commit in a PR reaches release-please even when the PR title
+  is clean. The guard checks the title AND every commit.
+- **Guard**: `.github/workflows/no-major-bump.yml` fails any PR carrying either marker
+  (`scripts/check_no_breaking_change_markers.py`, pinned by `tests/test_no_major_bump_guard.py`).
+  It has **no `paths:` filter** on purpose — a breaking marker can ride on a PR touching any file,
+  and a path-filtered job would report *skipped* rather than enforce.
+- **Recovering an already-wrong release PR**: do NOT set `"release-as"` in
+  `release-please-config.json` (deprecated, and sticky — it pins every future release until
+  removed). Land a commit on main carrying a `Release-As: <version>` footer; release-please
+  walks commits newest-first and the first one found forces the version, rewriting the open
+  release PR in place. Describe a removal in prose and use `feat` (minor) or `fix` (patch).
+- **A `Release-As:` footer is silently dropped in two ways** — both verified against
+  `release-please/build/src/commit.js`, neither raises, and the only symptom is a release PR
+  that keeps the wrong version:
+  1. **A non-conventional squash header discards the WHOLE commit.** `parseConventionalCommits`
+     wraps the parse in `try/catch` and only `logger.debug`s the failure, so a PR titled
+     `Guard against major version bumps` (the squash header) parses to **zero** commits and every
+     footer in it, `Release-As` included, is gone. The PR title must parse as a conventional
+     header — `<type>: ...` or `<type>(<scope>): ...`; the scope is optional.
+  2. **The footer must be in the TRAILING footer block.** Once any non-footer prose follows it,
+     it is body text, not a footer. GitHub's squash body for a **multi-commit** PR is bulleted
+     (`* ci: ...`), so a `Release-As:` in the first commit lands mid-body and is ignored; the same
+     footer as the last line parses fine. `Co-Authored-By:`/`Claude-Session:` after it are
+     footers too and are harmless.
+- **Prefer `BEGIN_COMMIT_OVERRIDE` for a version override.** release-please's
+  `preprocessCommitMessage` reads the merged PR's **body** for a
+  `BEGIN_COMMIT_OVERRIDE`…`END_COMMIT_OVERRIDE` block and uses it as the entire commit message,
+  so it is immune to both traps above and to whatever anyone types in the squash box:
+  ```text
+  BEGIN_COMMIT_OVERRIDE
+  ci: <description>
+
+  Release-As: 2.32.0
+  END_COMMIT_OVERRIDE
+  ```
+  It is keyed on the commit's associated PR (`commit.pullRequest.body`), so it relies on the
+  squash merge this repo uses — `git log origin/main --merges` is empty, every commit is a single
+  squashed `... (#NNN)`. Under a plain merge each of the PR's commits carries the same PR
+  association and would be replaced by the same override text, so the version still lands but the
+  changelog repeats it; prefer a `Release-As:` footer as the last line there.
+- **Verify a version override before merging, never by reading the spec.** Install the parser
+  **pinned to the version the action actually runs** — `release-please.yml` uses
+  `googleapis/release-please-action@v5`, so `npm i release-please@<the version that v5 bundles>`
+  (check its `package.json`; v5.0.0 bundles 17.6.0, while a bare `npm i release-please` currently
+  pulls 17.11.x). Then call
+  `parseConventionalCommits([{sha, message, files: [], pullRequest: {body}}])` on the exact squash
+  text and assert a `RELEASE AS` note comes back. Reasoning about the regex is how both traps
+  above got shipped as "done". The four cases here were checked on **both** 17.6.0 and 17.11.2 and
+  agree exactly, so the conclusions are not version-specific — but run the pinned one, because a
+  procedure that tests a different parser than CI runs proves nothing about CI.
+
 ### Workflow / Actions Bumps
 - **Never `gh run rerun` a docker job.** Burns paid Actions minutes from a metered monthly budget. `build-and-push` is non-blocking; it re-fires on the release-please tag, so PR-time docker failures get covered by the release build. If a docker run fails, diagnose + surface to the user; do not retry.
 - **Concurrent auth failures across release-please downstream jobs == repo Workflow permissions toggle.** If `build-docker` fails with `ghcr.io ... denied: denied` AND `build-versioned-docs` checkout fails with `could not read Username for github.com` in the SAME release-please run, the YAML is almost certainly innocent. Check **Settings → Actions → General → Workflow permissions** first — a flip from "Read and write permissions" to the restrictive default strips token scopes from both reusable-workflow calls (packages: write) and inline jobs (contents: write at checkout). Re-publish a single tag via Actions → Docker Image Build & Push → Run workflow with `tag_name: v<X.Y.Z>` (and Release Please → Run workflow with the same tag) to recover without cutting a new release. First hit: v2.15.0 release on 2026-05-23.
