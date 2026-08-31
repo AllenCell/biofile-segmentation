@@ -105,7 +105,7 @@ dependencies:
       - mahotas>=1.4
 
       # GUI and visualization
-      - streamlit>=1.54
+      - streamlit>=1.62
       - magicgui>=0.10
       - vispy>=0.16
       - napari-ome-zarr>=0.6

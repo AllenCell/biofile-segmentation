@@ -16,13 +16,13 @@ Regenerates:
   - requirements.txt       (auto-alias: copy of locked/py313-linux.txt for
                             backwards compat with installer + docs that
                             reference the historical default)
+  - requirements-ci.txt    (curated package list, versions rewritten from
+                            locked/py313-linux.txt so the set CI installs
+                            cannot drift from the set users get)
 
 PyTorch is installed via pip inside each conda env (not via conda), pulling from
 download.pytorch.org wheel indices. PyTorch upstream stopped publishing conda
 packages after 2.5.1; pip-inside-conda is the supported path for torch>=2.6.
-
-NOT regenerated (manually curated):
-  - requirements-ci.txt   — curated subset with exact pins
 
 Verified but not generated:
   - install/bfs2_installer.py CP3_PACKAGES — the installer ships as a PyInstaller
@@ -1039,6 +1039,72 @@ def generate_fork_wheel_pins() -> str:
     return "\n".join(lines)
 
 
+# `name==version` at the start of a requirements line. Deliberately stdlib-only
+# `re` rather than `packaging`, matching _dist_name in bfs2_installer.py: this
+# script runs on a bare CI runner before any project dependency is installed.
+CI_PIN_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s;#]+)\s*$")
+
+
+def _normalize_dist(name: str) -> str:
+    """PEP 503 normalization, so `cp_measure` and `cp-measure` compare equal."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def generate_requirements_ci(lock_text: str | None = None) -> str:
+    """Rewrite requirements-ci.txt's pins from the py313-linux lockfile.
+
+    This file is what the Test (Linux) and Test (Windows) jobs actually install,
+    so every pin in it is a claim about the version CI exercises. Nothing kept
+    those claims true: it was hand-maintained, and by 2026-08 forty of its
+    sixty-four pins had drifted from the resolved lockfile — numpy 2.4.3 against
+    2.5.2, dask 2026.1.1 against 2026.7.1, streamlit 1.55.0 against 1.62.0. The
+    suite was green against a dependency set no user ever runs.
+
+    The curation stays hand-maintained and this generator preserves it verbatim
+    — which packages appear, their grouping, the comments explaining why torch
+    and cupy are excluded. Only the versions are derived. A name with no lockfile
+    entry (btrack, h5py, numba, llvmlite: CPU-only tooling outside LOCK_EXTRAS)
+    keeps its existing pin, because there is nothing authoritative to copy.
+
+    `lock_text` is the newly resolved default lockfile when this run is
+    regenerating locks, and None when it is not (`--skip-locks`), in which case
+    the committed copy is read instead. Passing it matters: a full sync writes
+    new lockfiles in the same pass, so deriving these pins from the committed
+    file would emit CI versions one generation behind the lockfiles this very
+    run is about to write — and the next `--check --skip-locks`, which reads the
+    freshly committed lock, would then fail on drift the script itself created.
+    """
+    lock_path = LOCKED_DIR / DEFAULT_LOCK_FILENAME
+    if lock_text is None:
+        lock_text = lock_path.read_text(encoding="utf-8")
+    locked_versions: dict[str, str] = {}
+    for line in lock_text.splitlines():
+        match = CI_PIN_RE.match(line.strip())
+        if match:
+            locked_versions[_normalize_dist(match.group(1))] = match.group(2)
+    if not locked_versions:
+        try:
+            shown = lock_path.relative_to(REPO)
+        except ValueError:  # REPO monkeypatched, or an out-of-tree lockfile
+            shown = lock_path
+        raise SystemExit(
+            f"No pins parsed from {shown}. Refusing to rewrite "
+            "requirements-ci.txt from an empty lockfile — that would silently strip "
+            "every version. Regenerate the lockfiles first (drop --skip-locks)."
+        )
+
+    out: list[str] = []
+    for line in (REQ_DIR / "requirements-ci.txt").read_text(encoding="utf-8").splitlines():
+        match = CI_PIN_RE.match(line.strip())
+        if match:
+            locked = locked_versions.get(_normalize_dist(match.group(1)))
+            if locked is not None:
+                out.append(f"{match.group(1)}=={locked}")
+                continue
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
 def main():
     check_mode = "--check" in sys.argv
     skip_locks = "--skip-locks" in sys.argv
@@ -1051,6 +1117,12 @@ def main():
 
     changed_files = []
 
+    # Locks are resolved BEFORE the group below is built, because
+    # generate_requirements_ci() derives its pins from the default lock and must
+    # see this run's output rather than the previous commit's.
+    locked = {} if skip_locks else generate_locked_files()
+    default_lock_path = LOCKED_DIR / DEFAULT_LOCK_FILENAME
+
     # Generate conda environment YAMLs + template-based requirements files
     files = {
         ENV_DIR / "environment-bfs2.yml": generate_env_bfs2_cpu(core, opt_deps),
@@ -1061,14 +1133,16 @@ def main():
         REQ_DIR / "requirements-docs.txt": generate_requirements_docs(opt_deps),
         REQ_DIR / "requirements-gpu.txt": generate_requirements_gpu(opt_deps),
         FORK_PINS_SH: generate_fork_wheel_pins(),
+        # Belongs in this group so `--check --skip-locks` (what CI Lint runs)
+        # catches requirements-ci.txt drifting from the locked versions. Fed
+        # this run's lock content when there is one, the committed file when not.
+        REQ_DIR / "requirements-ci.txt": generate_requirements_ci(locked.get(default_lock_path)),
     }
 
     # Resolved lockfiles (uv pip compile) — skippable in environments without uv
     # or for fast smoke-checks of only the templated files.
-    if not skip_locks:
-        locked = generate_locked_files()
+    if locked:
         files.update(locked)
-        default_lock_path = LOCKED_DIR / DEFAULT_LOCK_FILENAME
         files[REQ_DIR / "requirements.txt"] = generate_requirements_txt(locked[default_lock_path])
 
     for path, content in files.items():

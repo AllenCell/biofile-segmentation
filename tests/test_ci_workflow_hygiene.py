@@ -65,14 +65,20 @@ def test_lint_job_runs_a_dependency_vulnerability_scan():
     known-vulnerable pin could sit in install/requirements/ indefinitely."""
     workflow = yaml.safe_load((WORKFLOW_DIR / "test.yml").read_text(encoding="utf-8"))
     steps = workflow["jobs"]["lint"]["steps"]
-    audit = [s for s in steps if "pip-audit --no-deps" in str(s.get("run", ""))]
+    audit = [s for s in steps if str(s.get("name", "")).startswith("Audit dependencies")]
     assert audit, "the Lint job must run pip-audit over the pinned requirements files"
 
     body = audit[0]["run"]
-    # Only fully-pinned, index-line-free files can be audited without a real pip
-    # resolve (which fails building numba on 3.13); requirements-ci.txt is the
-    # set CI installs.
+    assert "pip-audit" in body
+    # requirements-ci.txt is the set CI installs.
     assert "install/requirements/requirements-ci.txt" in body
+    assert "--no-deps" in body
+    # --no-deps alone still sends pip-audit through a real `pip install --dry-run`.
+    # requirements-ci.txt pins pillow==12.3.0, which resolves only under
+    # pyproject's [tool.uv] override-dependencies — a table uv reads and pip
+    # cannot — so without --disable-pip the audit dies on ResolutionImpossible
+    # instead of reporting anything.
+    assert "--disable-pip" in body
     # A `cmd | tee` pipeline reports tee's status, so every finding would be
     # silently reported as a pass without pipefail.
     assert "set -o pipefail" in body
@@ -82,6 +88,198 @@ def test_lint_job_runs_a_dependency_vulnerability_scan():
 
     installs = [s for s in steps if "uv pip install" in str(s.get("run", ""))]
     assert any("pip-audit" in s["run"] for s in installs), "pip-audit must be installed in the Lint job"
+
+
+def _tests_workflow() -> dict:
+    return yaml.safe_load((WORKFLOW_DIR / "test.yml").read_text(encoding="utf-8"))
+
+
+def test_pull_request_trigger_lists_ready_for_review():
+    """The draft gates below are inert without it.
+
+    The default `pull_request` types are opened/synchronize/reopened, none of
+    which fire when a draft is marked ready. A PR drafted from its first commit
+    would then reach "ready for review" having never run a test job.
+    """
+    # `on:` parses as the YAML boolean True, not the string "on".
+    triggers = _tests_workflow()[True]["pull_request"]["types"]
+    assert "ready_for_review" in triggers, f"pull_request types={triggers}"
+    # Naming any type replaces the defaults, so the ordinary ones must be listed too.
+    assert {"opened", "synchronize", "reopened"} <= set(triggers)
+
+
+def test_test_jobs_are_gated_off_for_draft_pull_requests():
+    """Draft PRs must not pay for the test matrix (it was ~10 runs per branch).
+
+    Both halves matter: `github.event_name != 'pull_request'` keeps push and
+    workflow_dispatch running, and `draft == false` is what skips drafts —
+    `github.event.pull_request.draft` is null on a push event, and null does not
+    equal false in an Actions expression, so the guard alone would skip main.
+    """
+    jobs = _tests_workflow()["jobs"]
+    for name in ("test-linux", "test-windows"):
+        condition = " ".join(jobs[name]["if"].split())
+        assert "github.event_name != 'pull_request'" in condition, name
+        assert "github.event.pull_request.draft == false" in condition, name
+
+
+def test_windows_job_does_not_run_on_every_review_fix_push():
+    """Test (Windows) bills at 2x and was ~60% of this workflow's spend.
+
+    It runs when a PR first presents itself for review, on push to main, and on
+    demand via the `ci:windows` label — not on `synchronize`.
+    """
+    condition = " ".join(_tests_workflow()["jobs"]["test-windows"]["if"].split())
+    assert "github.event.action == 'ready_for_review'" in condition
+    assert "github.event.action == 'opened'" in condition
+    assert "ci:windows" in condition
+    assert "synchronize" not in condition, "synchronize is the case this gate exists to skip"
+
+
+def test_status_check_does_not_fail_on_a_skipped_test_job():
+    """The aggregate gate is what branch protection requires.
+
+    test-linux/test-windows are conditional now, so "skipped" is a legitimate
+    outcome. The original body asserted `result != "success"` for each, which
+    would block every draft PR and every review-fix push.
+    """
+    status = _tests_workflow()["jobs"]["status-check"]
+    body = next(s["run"] for s in status["steps"] if s["name"] == "Check results")
+
+    assert "skipped" in body, "skipped must be handled explicitly, not fall through to failure"
+    for job in ("test-linux", "test-windows", "docs"):
+        assert f'needs.{job}.result }}}}" != "success"' not in body, (
+            f"{job} is conditional; a strict success check blocks drafts and fix pushes"
+        )
+    # Lint is unconditional, so it stays strict -- that is also what catches a
+    # downstream job skipped BECAUSE lint failed.
+    assert 'needs.lint.result }}" != "success"' in body
+
+
+def test_every_runner_in_tests_falls_back_to_a_hosted_label():
+    """A self-hosted label with no fallback would hang the public mirror.
+
+    test.yml is mirrored verbatim to AllenCell/biofile-segmentation (it is not
+    in NEVER_SYNC_RE), which has no self-hosted runner registered — a job pinned
+    to a bare custom label there queues until it times out, on every push.
+    Clearing the variable is also the rollback when the workstation is down, so
+    every indirected `runs-on` must name a hosted default.
+    """
+    hosted = {"ubuntu-latest", "windows-latest"}
+    for name, job in _tests_workflow()["jobs"].items():
+        runs_on = job["runs-on"]
+        if runs_on in hosted:
+            continue
+        match = re.fullmatch(r"\$\{\{ vars\.[A-Z_]+ \|\| '(?P<default>[a-z0-9-]+)' \}\}", runs_on)
+        assert match, f"{name}: runs-on={runs_on!r} is neither a hosted label nor `vars.X || 'hosted'`"
+        assert match.group("default") in hosted, f"{name}: fallback {match.group('default')!r} is not hosted"
+
+
+def test_tests_workflow_installs_into_a_venv_not_the_system_interpreter():
+    """`--system` on a self-hosted runner mutates the developer's machine.
+
+    Hosted runners are thrown away after each job, so --system was free there.
+    A self-hosted box keeps whatever the job installed, which both pollutes the
+    workstation and lets one job's leftovers decide the next job's result.
+    """
+    workflow = _tests_workflow()
+    for name, job in workflow["jobs"].items():
+        steps = job.get("steps") or []
+        bodies = "\n".join(str(s.get("run", "")) for s in steps)
+        assert "--system" not in bodies, f"{name} still installs with --system"
+        if "uv pip install" in bodies:
+            assert any("virtualenv" in str(s.get("name", "")).lower() for s in steps), (
+                f"{name} installs packages but never creates a venv to install them into"
+            )
+
+
+def _gpu_workflow() -> dict:
+    return yaml.safe_load((WORKFLOW_DIR / "gpu-tests.yml").read_text(encoding="utf-8"))
+
+
+def test_gpu_jobs_skip_when_no_self_hosted_runner_is_registered():
+    """Unlike test.yml these cannot fall back — a hosted runner has no GPU.
+
+    So the gate is the `if:`, and it has to be there: a job pinned to an
+    unregistered label does not fail, it queues, showing a pending check on
+    every push to the public mirror until it times out.
+    """
+    for name, job in _gpu_workflow()["jobs"].items():
+        condition = " ".join(job["if"].split())
+        runs_on = job["runs-on"]
+        var = re.fullmatch(r"\$\{\{ vars\.([A-Z_]+) \}\}", runs_on)
+        assert var, f"{name}: runs-on={runs_on!r} must be a bare vars reference"
+        assert f"vars.{var.group(1)} != ''" in condition, (
+            f"{name} must skip when vars.{var.group(1)} is unset, or it queues forever"
+        )
+
+
+def test_gpu_jobs_never_set_an_empty_cuda_visible_devices():
+    """CUDA_VISIBLE_DEVICES="" hides every device rather than none of them.
+
+    An unset repository variable renders as the empty string, so a bare
+    `${{ vars.X }}` would turn the entire GPU suite into silent skips — a green
+    run that tested nothing. Every default must name a device.
+    """
+    for name, job in _gpu_workflow()["jobs"].items():
+        devices = job["env"]["CUDA_VISIBLE_DEVICES"]
+        match = re.fullmatch(r"\$\{\{ vars\.[A-Z_]+ \|\| '(?P<default>[0-9,]+)' \}\}", devices)
+        assert match, f"{name}: CUDA_VISIBLE_DEVICES={devices!r} needs a non-empty literal default"
+
+
+SELF_HOSTED_CAPABLE = ("test.yml", "gpu-tests.yml")
+
+
+@pytest.mark.parametrize("workflow", SELF_HOSTED_CAPABLE)
+def test_self_hosted_workflows_request_least_privilege(workflow):
+    """A workflow that can land on the developer's own machine must not take the
+    repository's default token scope.
+
+    With no `permissions:` block the GITHUB_TOKEN inherits the repository
+    default, which on this repo is read/write. Nothing in either workflow does
+    an authenticated git operation — the Codecov uploads use CODECOV_TOKEN — so
+    `contents: read` covers it.
+    """
+    wf = yaml.safe_load((WORKFLOW_DIR / workflow).read_text(encoding="utf-8"))
+    perms = wf.get("permissions")
+    assert perms == {"contents": "read"}, (
+        f"{workflow}: permissions is {perms!r}, expected {{'contents': 'read'}}. "
+        f"Add a top-level `permissions:\n  contents: read` block to "
+        f".github/workflows/{workflow}"
+        + (
+            " — with none declared, GITHUB_TOKEN takes the repository default, which is read/write on this repo."
+            if perms is None
+            else " — a wider scope reaches a self-hosted runner's workspace."
+        )
+    )
+
+
+@pytest.mark.parametrize("workflow", SELF_HOSTED_CAPABLE)
+def test_self_hosted_workflows_do_not_persist_checkout_credentials(workflow):
+    """`persist-credentials` defaults to true, writing the token into .git/config.
+
+    On a hosted runner the VM is destroyed afterwards, so that was harmless. A
+    self-hosted runner keeps the workspace between jobs unless registered
+    `--ephemeral`, which leaves a usable token sitting on the machine. No step
+    in either workflow runs an authenticated git command.
+    """
+    wf = yaml.safe_load((WORKFLOW_DIR / workflow).read_text(encoding="utf-8"))
+    checkouts = [
+        (job, step)
+        for job, spec in wf["jobs"].items()
+        for step in (spec.get("steps") or [])
+        if "actions/checkout" in str(step.get("uses", ""))
+    ]
+    assert checkouts, f"{workflow}: no checkout steps found — has the guard gone stale?"
+    for job, step in checkouts:
+        observed = (step.get("with") or {}).get("persist-credentials")
+        assert observed is False, (
+            f"{workflow}:{job}: actions/checkout has persist-credentials={observed!r}, "
+            f"expected False. Set `with:\n  persist-credentials: false` on that step"
+            + (" (omitting it defaults to true)." if observed is None else ".")
+            + " Otherwise the GITHUB_TOKEN is written into .git/config and survives"
+            " in the workspace of a non-ephemeral self-hosted runner."
+        )
 
 
 def test_precommit_type_check_hook_matches_ci():
