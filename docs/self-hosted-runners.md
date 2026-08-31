@@ -37,7 +37,7 @@ Nothing is hardcoded. `runs-on` is indirected through repository variables
 
 | Variable | Used by | Unset behaviour |
 | --- | --- | --- |
-| `LINUX_RUNNER` | `test.yml`: Lint, Test (Linux), Docs Build | falls back to `ubuntu-latest` |
+| `LINUX_RUNNER` | `test.yml`: Lint, Dependency Audit, Test (Linux), Docs Build | falls back to `ubuntu-latest` |
 | `WINDOWS_RUNNER` | `test.yml`: Test (Windows) | falls back to `windows-latest` |
 | `LINUX_GPU_RUNNER` | `gpu-tests.yml`: GPU Tests (WSL) | job is **skipped** |
 | `WINDOWS_GPU_RUNNER` | `gpu-tests.yml`: GPU Tests (Windows) | job is **skipped** |
@@ -338,3 +338,34 @@ Set `WINDOWS_PYTEST_WORKERS` once you see how the box behaves. `-n logical` read
 all 64 logical CPUs on a workstation and pins every core, while the WSL runner is
 doing the same beside it; the Linux side needs no equivalent because
 `.wslconfig` already caps what `logical` sees.
+
+### Run more than one runner per machine
+
+A runner serves **one job at a time**, so a single WSL runner makes every Linux
+job queue behind the last — Lint, Dependency Audit, Test (Linux) and Docs Build
+all target `LINUX_RUNNER`. Measured before the audit was split out, when there
+were three: 48s + 10s + 141s of wall-clock for work with no ordering requirement
+beyond `needs:`. Budget for four jobs now, and note that Dependency Audit is the
+second-longest at roughly 48s.
+
+Register additional runners in their own directories (`~/actions-runner-wsl2`,
+`-wsl3`) with the *same* `bfs-wsl` label and distinct `--name`s; jobs then
+distribute across them. They share one `~/.cache/uv`, which is safe — uv locks
+it. Three runners covers the current four-job Linux fan-out, since Docs Build
+(~10s) finishes long before the others.
+
+Two things to watch when adding them:
+
+- `config.sh` snapshots `$PATH` into `.path`, and `runsvc.sh` exports it verbatim
+  for every job. Run `config.sh` from a shell with no conda env activated, or
+  overwrite `.path` before `svc.sh start`, otherwise the runner bakes in your dev
+  environment ahead of `/usr/bin` plus every `/mnt/c/...` Windows path (which
+  makes each `PATH` lookup stat across the 9p filesystem). `svc.sh` only writes
+  the systemd unit — it is not where this comes from, so re-installing the
+  service does not fix a polluted `.path`.
+- More runners means more jobs at once, so re-check the CPU maths: WSL's
+  `processors=` plus `WINDOWS_PYTEST_WORKERS` should leave the host some
+  headroom.
+
+Removing the serialization only exposes whatever the next constraint is — here
+it was `needs: lint`, which had been hidden behind the queue.

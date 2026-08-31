@@ -136,7 +136,7 @@ jobs:
         echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
     - name: Install linting tools
-      run: uv pip install ruff mypy pip-audit
+      run: uv pip install ruff mypy
 
     - name: Verify dependency files are in sync
       run: |
@@ -154,6 +154,47 @@ jobs:
     - name: Run type checking with mypy
       run: mypy bfs2/ --ignore-missing-imports --no-strict-optional
       continue-on-error: true
+
+  # Dependency vulnerability audit. Split out of `lint` deliberately: it is the
+  # slowest thing in that job by an order of magnitude (~48s of a 62s job, against
+  # ~1s for ruff and ~5s for mypy), and `lint` is what test-linux/test-windows
+  # gate on via `needs:`. Leaving it there charged every test job ~48s of dead
+  # wait for a scan that cannot fail them — it is `continue-on-error` and is not
+  # in status-check's `needs`. As its own job it runs concurrently instead.
+  #
+  # `needs:` takes a static list of job ids — no `${{ }}` expressions — so this
+  # split is the only way to shorten the gate without dropping it entirely and
+  # letting the public mirror spend billed minutes on lint-failing branches.
+  audit:
+    name: Dependency Audit
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Set up Python 3.13
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.13'
+
+    - name: Install uv for fast package management
+      uses: astral-sh/setup-uv@v7
+      with:
+        # Hosted only — see the runner note above `jobs:`.
+        enable-cache: ${{ vars.LINUX_RUNNER == '' }}
+
+    - name: Create isolated virtualenv
+      run: |
+        uv venv .venv --python 3.13
+        echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+        echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+    - name: Install pip-audit
+      run: uv pip install pip-audit
 
     # Vulnerability scan. Nothing in the 20 workflows looked at dependency
     # advisories before this, so a known-vulnerable pin could sit in
