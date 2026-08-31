@@ -201,7 +201,7 @@ def test_crop_workflow_with_file_io(tmp_path):
         "raw_path": str(input_file),
         "project_path": str(output_dir),
         "crop_enabled": "True",
-        "crop_mode": "xy_only",
+        "crop_xy_only": "True",
         "crop_test_mode": "True",  # Use test coordinates
     }
 
@@ -260,7 +260,7 @@ def test_pipeline_crop_to_segmentation(tmp_path):
 
         # Crop step
         "crop_enabled": "True",
-        "crop_mode": "xy_only",
+        "crop_xy_only": "True",
         "crop_test_mode": "True",
 
         # Segmentation step
@@ -921,7 +921,7 @@ def test_crop_workflow_end_to_end(tmp_path, synthetic_4d_volume):
         "raw_path": str(input_file),
         "project_path": str(output_dir),
         "crop_enabled": "True",
-        "crop_mode": "xy_only",
+        "crop_xy_only": "True",
         "crop_test_mode": "True",
     }
 

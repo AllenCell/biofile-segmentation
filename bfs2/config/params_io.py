@@ -316,6 +316,11 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
         "seg_flow_noise_floor_value",
         "seg_cell_stitch_noise_floor_value",
         "seg_cell_flow_noise_floor_value",
+        "crop_mode",
+        "pipeline_run_visualize",
+        "pipeline_scenes",
+        "seg_lf_nuclei",
+        "seg_lf_cell",
     }
 
     # Parameters that should default to True (skip_if_exists should be True by default)
