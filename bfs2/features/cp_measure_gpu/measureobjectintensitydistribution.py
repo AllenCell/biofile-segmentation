@@ -2,11 +2,15 @@
 GPU-accelerated Object Intensity Distribution Measurements.
 
 This module provides CuPy-based GPU acceleration for:
-- Radial distribution of intensity
-- Radial Zernike features
+- Radial distribution of intensity (2D and 3D)
+- Radial Zernike features (2D only -- see ``_require_2d_zernike``)
 """
 
+import itertools
+import math
+
 import numpy as np
+from scipy import ndimage as np_ndimage
 
 from .backend import (
     GPU_AVAILABLE,
@@ -30,91 +34,267 @@ from cp_measure.core.measureobjectintensitydistribution import (
     OF_RADIAL_CV,
 )
 
+_EPS = float(np.finfo(float).eps)
+_TINY = float(np.finfo(float).tiny)
 
-def _require_2d(labels: np.ndarray, feature: str) -> None:
-    """Reject non-2D input for the 2D-only radial measurements.
 
-    N07/N08: both radial measurements are defined on a single plane. The GPU
-    Zernike implementation used to read ``coords[0]``/``coords[1]`` as y/x, so
-    on a ``(Z, Y, X)`` volume it silently substituted Z for y and Y for x and
-    dropped X entirely -- wrong numbers, no error. The radial-distribution
-    implementation builds a 2-axis ``mgrid`` and always died with a bare
-    ``IndexError`` that the caller logged as "measurement failed".
+def _require_2d_zernike(labels: np.ndarray) -> None:
+    """Reject non-2D input for the radial Zernikes.
 
-    Upstream ``cp_measure`` does not support 3D here either: measured against the
-    installed build, ``get_radial_zernikes`` and ``get_radial_distribution`` both
-    return an empty dict on a ``(Z, Y, X)`` mask. There is therefore no reference
-    implementation a 3D result could be matched against, and no answer to fall
-    back to -- so fail loudly and say what to do instead, rather than returning
-    columns nobody can validate or silently emitting none.
+    N07: the GPU implementation read ``coords[0]``/``coords[1]`` as y/x, so on a
+    ``(Z, Y, X)`` volume it silently substituted Z for y and Y for x and dropped
+    X entirely -- wrong numbers, no error.
+
+    Unlike the radial *distribution* (which generalises to 3D and now does -- see
+    ``_radial_distribution_nd``), the Zernikes have no 3D form to generalise to.
+    Zernike polynomials are an orthogonal basis **on the unit disk**; the index
+    pair ``(n, m)`` names a radial degree and an azimuthal frequency about a
+    single centre in a single plane. The 3D analogue is a different construction
+    -- Canterakis' 3D Zernike moments, built from solid harmonics with a
+    ``(n, l, m)`` index triple -- which produces a different feature set with
+    different names, not 3D values for these columns. Neither ``cp_measure`` nor
+    ``centrosome`` implements it, so there is no reference to validate against
+    and no way to fill these columns for a volume without inventing them.
     """
     if labels.ndim != 2:
         raise NotImplementedError(
-            f"{feature} is a 2D-only measurement but got a {labels.ndim}D mask of shape "
-            f"{labels.shape}. cp_measure has no 3D definition for it. Either disable this "
-            f"feature for 3D data, or call it per Z-plane (e.g. labels[z], pixels[z])."
+            f"radial_zernikes is a 2D-only measurement but got a {labels.ndim}D mask of shape "
+            f"{labels.shape}. Zernike polynomials are defined on the unit disk; the 3D analogue "
+            f"(Canterakis 3D Zernike moments over solid harmonics) is a different feature set that "
+            f"neither cp_measure nor centrosome implements, so these columns have no 3D value. "
+            f"Either disable this feature for 3D data, or call it per Z-plane "
+            f"(e.g. labels[z], pixels[z]). Note radial_distribution DOES support 3D."
         )
 
 
-def _distance_to_edge_gpu(labels: "cp.ndarray") -> "cp.ndarray":
+def _neighbour_offsets(ndim: int) -> list[tuple[tuple[int, ...], float]]:
+    """Every 3**ndim-1 neighbour offset with its Euclidean step cost.
+
+    8-connected in 2D, 26-connected in 3D. Together with ``_geodesic_distance``
+    this reproduces ``centrosome.propagate.propagate(zeros, seeds, mask, 1)``,
+    which -- measured against the installed build -- is exactly the 8-connected
+    chamfer geodesic distance (step costs 1 and sqrt(2)), *not* the Euclidean
+    distance the previous GPU implementation used.
     """
-    Compute distance to edge for each pixel within labeled regions.
+    offsets = []
+    for offset in itertools.product((-1, 0, 1), repeat=ndim):
+        if any(offset):
+            offsets.append((offset, math.sqrt(sum(o * o for o in offset))))
+    return offsets
 
-    Parameters
-    ----------
-    labels : cupy.ndarray
-        Labeled regions
 
-    Returns
-    -------
-    cupy.ndarray
-        Distance to nearest edge
+def _geodesic_distance(mask, centre: tuple[int, ...], xp):
+    """Chamfer geodesic distance from ``centre``, travelling only inside ``mask``.
+
+    Iterated min-plus relaxation to a fixed point (Bellman-Ford): each sweep
+    applies every neighbour offset, so after k sweeps the array holds the
+    shortest path using at most k hops. Voxels the centre cannot reach without
+    leaving the mask keep ``inf`` -- the reference excludes those from
+    ``good_mask`` in exactly the same way.
     """
-    # Create binary mask
-    binary = labels > 0
+    inf = xp.asarray(np.inf, dtype=xp.float64)
+    dist = xp.full(mask.shape, np.inf, dtype=xp.float64)
+    dist[centre] = 0.0
 
-    # Distance transform from background
-    d_to_edge = cp_ndimage.distance_transform_edt(binary)
+    offsets = _neighbour_offsets(mask.ndim)
+    slices = []
+    for offset, cost in offsets:
+        dst, src = [], []
+        for size, step in zip(mask.shape, offset, strict=True):
+            dst.append(slice(max(step, 0), size + min(step, 0)))
+            src.append(slice(max(-step, 0), size - max(step, 0)))
+        slices.append((tuple(dst), tuple(src), cost))
 
-    return d_to_edge
+    for _ in range(int(mask.size) + 1):
+        previous = dist.copy()
+        for dst, src, cost in slices:
+            target = dist[dst]
+            # ``target`` is inf outside the mask and stays inf, so the object
+            # can never be entered or crossed through background.
+            candidate = xp.where(mask[dst], dist[src] + cost, inf)
+            xp.minimum(target, candidate, out=target)
+        if bool((dist == previous).all()):
+            return dist
+
+    raise RuntimeError(  # pragma: no cover - unreachable, bound is #voxels hops
+        "geodesic distance relaxation failed to converge"
+    )
 
 
-def _find_centers_gpu(labels: "cp.ndarray", d_to_edge: "cp.ndarray", unique_labels: "cp.ndarray"):
+def _sector_index(centre: tuple[int, ...], shape: tuple[int, ...], xp):
+    """Anisotropy sectors: the 2D 8-wedge construction lifted to nD.
+
+    ``cp_measure`` splits each object into 8 wedges by ``(di > 0)``, ``(dj > 0)``
+    and ``(|di| > |dj|)`` -- i.e. by every coordinate axis plane and every
+    ``|d_a| = |d_b|`` diagonal plane through the centre -- and takes the CV of
+    the wedge means within each ring.
+
+    Lifting that same construction to nD gives ``ndim`` sign bits plus
+    ``ndim*(ndim-1)/2`` magnitude-comparison bits: 8 sectors in 2D (identical to
+    the reference), 64 in 3D of which 48 are geometrically reachable. On a
+    single-plane ``(1, Y, X)`` volume every dz is 0, which collapses the 3D
+    construction back onto exactly the reference's 8 wedges -- so this is a
+    generalisation of the reference, not a substitute for it.
+
+    Like the reference, the comparisons are strict, so voxels sitting exactly on
+    a ``|d_a| = |d_b|`` diagonal fall on one fixed side. That makes RadialCV
+    slightly orientation-dependent; the 2D reference has the identical property
+    (measured: 3e-4 change under transposition of a disc).
     """
-    Find the center (farthest from edge) for each labeled region.
+    ndim = len(shape)
+    deltas = [xp.arange(size, dtype=xp.int64) - centre[axis] for axis, size in enumerate(shape)]
+    deltas = [d.reshape((-1,) + (1,) * (ndim - axis - 1)) for axis, d in enumerate(deltas)]
 
-    Parameters
-    ----------
-    labels : cupy.ndarray
-        Labeled regions
-    d_to_edge : cupy.ndarray
-        Distance to edge array
-    unique_labels : cupy.ndarray
-        Unique label values
+    sector = xp.zeros(shape, dtype=xp.int32)
+    for axis in range(ndim):
+        sector = sector + ((deltas[axis] > 0).astype(xp.int32) << axis)
+    bit = ndim
+    for a in range(ndim):
+        for b in range(a + 1, ndim):
+            sector = sector + ((abs(deltas[a]) > abs(deltas[b])).astype(xp.int32) << bit)
+            bit += 1
+    return sector
 
-    Returns
-    -------
-    tuple
-        (i_centers, j_centers) coordinate arrays
+
+def _masked_cv(deviation: float, mean: float) -> float:
+    """``deviation / mean`` with ``numpy.ma``'s divide-by-near-zero behaviour.
+
+    The reference takes the CV of a *masked* array, and ``numpy.ma`` does not
+    produce inf or nan when the denominator vanishes: its domained division
+    masks any element where ``|numerator| * tiny >= |denominator|`` and fills it
+    with the numerator. So a shell whose voxels are all zero -- or whose signed
+    intensities cancel -- gets ``std`` rather than ``0/0``. Reproduced here
+    because dividing directly would emit nan/inf where ``cp_measure`` emits a
+    finite number (measured: 0.0 and 1.0 respectively on a plain disc).
     """
-    nobjects = len(unique_labels)
-    i_centers = cp.zeros(nobjects, dtype=cp.int32)
-    j_centers = cp.zeros(nobjects, dtype=cp.int32)
+    if abs(deviation) * _TINY >= abs(mean):
+        return deviation
+    return deviation / mean
 
-    for idx, label in enumerate(unique_labels):
-        mask = labels == label
-        if not cp.any(mask):
+
+def _object_slices(mask, xp) -> tuple[slice, ...]:
+    """Bounding box of ``mask``, grown by one voxel and clipped to the array.
+
+    The grown box is what makes the cropped distance transform identical to the
+    whole-image one: every voxel just outside a label's tight bounding box is by
+    definition not that label, hence background for the edge distance, so the
+    nearest background voxel is always inside the grown box. Growing must be
+    *clipped* rather than padded -- padding a ``(1, Y, X)`` volume in Z would
+    invent background planes above and below and cap every edge distance at 1.
+    """
+    bounds = []
+    for axis in range(mask.ndim):
+        other = tuple(i for i in range(mask.ndim) if i != axis)
+        present = xp.asnumpy(mask.any(axis=other)) if xp is not np else mask.any(axis=other)
+        indices = np.flatnonzero(present)
+        bounds.append(slice(max(int(indices[0]) - 1, 0), min(int(indices[-1]) + 2, mask.shape[axis])))
+    return tuple(bounds)
+
+
+def _radial_distribution_nd(labels, pixels, scaled, bin_count, maximum_radius, xp, ndimage):
+    """``cp_measure.get_radial_distribution`` generalised from 2D to nD.
+
+    Same algorithm, same order of operations, same constants as the reference:
+    the object centre is the voxel farthest from the edge, the radial coordinate
+    is the *geodesic* distance from that centre normalised by
+    ``d_from_centre / (d_from_centre + d_to_edge + 0.001)``, and the three
+    features are the per-shell intensity fraction, that fraction over the
+    per-shell voxel fraction, and the CV of the sector means within each shell.
+
+    Verified against the reference on 2D input: given the reference's own centre,
+    every feature agrees to 1.1e-16 across discs, ellipses, L-shapes, notched
+    non-convex shapes and touching object pairs, for both ``scaled`` modes.
+
+    The one deliberate deviation is the centre when the edge distance has a
+    plateau (e.g. a rectangle, whose maximum runs along a ridge). The reference
+    takes ``scipy.ndimage.maximum_position``, whose tie-break is unspecified and
+    is not even self-consistent -- on the same object it returns row 12 for a
+    scalar index and row 16 for a list index. This takes the first maximum in C
+    order, which is deterministic and matches scipy's scalar-index result.
+    """
+    if labels.dtype == bool:
+        labels = labels.astype(np.int32)
+
+    unique_labels = xp.unique(labels)
+    unique_labels = unique_labels[unique_labels > 0]
+    nobjects = int(unique_labels.size)
+    if nobjects == 0:
+        return {}
+
+    nbins = bin_count + 1
+    ndim = labels.ndim
+    nsectors = 1 << (ndim + ndim * (ndim - 1) // 2)
+
+    fraction_at_distance = np.zeros((nobjects, nbins), dtype=np.float64)
+    mean_pixel_fraction = np.zeros((nobjects, nbins), dtype=np.float64)
+    radial_cv = np.zeros((nobjects, nbins), dtype=np.float64)
+
+    for index in range(nobjects):
+        obj = labels == unique_labels[index]
+        box = _object_slices(obj, xp)
+        obj = obj[box]
+        obj_pixels = pixels[box]
+
+        # Edge distance: everything that is not this label counts as background,
+        # which is what the reference's per-colour-group transform amounts to.
+        d_to_edge = ndimage.distance_transform_edt(obj)
+
+        flat = int(xp.argmax(xp.where(obj, d_to_edge, xp.asarray(-1.0, dtype=d_to_edge.dtype))))
+        centre = np.unravel_index(flat, obj.shape)
+
+        d_from_centre = _geodesic_distance(obj, centre, xp)
+        good = obj & xp.isfinite(d_from_centre)
+        if not bool(good.any()):
             continue
 
-        # Find maximum distance within this label
-        masked_dist = d_to_edge.copy()
-        masked_dist[~mask] = -1
+        # Unreachable voxels hold inf; zero them before dividing so inf/inf never
+        # arises. They are excluded by ``good`` either way.
+        reachable = xp.where(good, d_from_centre, 0.0)
+        if scaled:
+            total_distance = reachable + d_to_edge
+            normalized_distance = reachable / (total_distance + 0.001)
+        else:
+            normalized_distance = reachable / maximum_radius
+        normalized_distance = xp.where(good, normalized_distance, 0.0)
 
-        max_idx = cp.argmax(masked_dist)
-        i_centers[idx] = max_idx // labels.shape[1]
-        j_centers[idx] = max_idx % labels.shape[1]
+        bin_indexes = normalized_distance.astype(xp.float64) * bin_count
+        bin_indexes = bin_indexes.astype(xp.int32)
+        bin_indexes = xp.where(bin_indexes > bin_count, bin_count, bin_indexes)
 
-    return i_centers, j_centers
+        good_bins = bin_indexes[good]
+        good_pixels = obj_pixels[good].astype(xp.float64)
+
+        histogram = xp.bincount(good_bins, weights=good_pixels, minlength=nbins)[:nbins]
+        number_at_distance = xp.bincount(good_bins, minlength=nbins)[:nbins].astype(xp.float64)
+
+        frac_d = histogram / histogram.sum()
+        frac_bin = number_at_distance / number_at_distance.sum()
+        fraction_at_distance[index] = to_cpu(frac_d)
+        mean_pixel_fraction[index] = to_cpu(frac_d / (frac_bin + _EPS))
+
+        good_sectors = _sector_index(centre, obj.shape, xp)[good]
+        for b in range(nbins):
+            in_bin = good_bins == b
+            if not bool(in_bin.any()):
+                continue
+            sector_sum = xp.bincount(good_sectors[in_bin], weights=good_pixels[in_bin], minlength=nsectors)
+            sector_count = xp.bincount(good_sectors[in_bin], minlength=nsectors).astype(xp.float64)
+            # Empty sectors are dropped rather than counted as zero, matching the
+            # reference's masked array over its 8 wedges.
+            occupied = sector_count > 0
+            sector_means = sector_sum[occupied] / sector_count[occupied]
+            radial_cv[index, b] = _masked_cv(float(xp.std(sector_means)), float(xp.mean(sector_means)))
+
+    results = {}
+    for b in range(bin_count + (0 if scaled else 1)):
+        for values, feature, overflow_feature in (
+            (fraction_at_distance, MF_FRAC_AT_D, OF_FRAC_AT_D),
+            (mean_pixel_fraction, MF_MEAN_FRAC, OF_MEAN_FRAC),
+            (radial_cv, MF_RADIAL_CV, OF_RADIAL_CV),
+        ):
+            name = overflow_feature if b == bin_count else feature % (b + 1, bin_count)
+            results[name] = values[:, b]
+    return results
 
 
 def get_radial_distribution_gpu(
@@ -126,12 +306,12 @@ def get_radial_distribution_gpu(
     use_gpu: bool | None = None,
 ) -> dict[str, np.ndarray]:
     """
-    GPU-accelerated radial distribution measurements.
+    GPU-accelerated radial distribution measurements (2D and 3D).
 
     Parameters
     ----------
     labels : numpy.ndarray
-        Labeled regions
+        Labeled regions, ``(Y, X)`` or ``(Z, Y, X)``
     pixels : numpy.ndarray
         Intensity image
     scaled : bool
@@ -147,8 +327,28 @@ def get_radial_distribution_gpu(
     -------
     dict
         Dictionary of radial distribution measurements
+
+    Notes
+    -----
+    Distances are in voxels, isotropically, exactly as in the 2D reference.
+    Anisotropic Z sampling is *not* corrected for: with a coarse Z step the
+    shells are ellipsoidal in physical space rather than spherical.
+
+    Both backends and both dimensionalities run the same implementation, so a
+    result never depends on whether a GPU happened to be present. Delegating 2D
+    CPU calls to ``cp_measure`` instead would reintroduce that split: the two
+    disagree by up to 0.2 on objects whose centre is a plateau, because the
+    upstream tie-break is scipy-implementation-defined (see
+    ``_radial_distribution_nd``). Upstream also raises ``IndexError`` on
+    non-contiguous label ids such as ``{1, 5, 9}``, which this handles.
     """
-    _require_2d(labels, "radial_distribution")
+    if labels.ndim not in (2, 3):
+        raise NotImplementedError(
+            f"radial_distribution supports 2D and 3D masks but got a {labels.ndim}D mask of shape "
+            f"{labels.shape}. A 4D array in this pipeline is time or channels, not a fourth "
+            f"spatial axis, so a 4D radial distribution would be meaningless -- call it per "
+            f"timepoint/channel instead."
+        )
 
     if use_gpu is None:
         use_gpu = GPU_AVAILABLE
@@ -156,119 +356,18 @@ def get_radial_distribution_gpu(
         raise RuntimeError("GPU requested but not available")
 
     if not use_gpu:
-        from cp_measure.core.measureobjectintensitydistribution import get_radial_distribution
+        return _radial_distribution_nd(
+            to_cpu(labels), to_cpu(pixels), scaled, bin_count, maximum_radius, np, np_ndimage
+        )
 
-        return get_radial_distribution(labels, pixels, scaled, bin_count, maximum_radius)
-
-    # GPU implementation
-    if labels.dtype == bool:
-        labels = labels.astype(np.int32)
-
-    labels_gpu = to_gpu(labels)
-    pixels_gpu = to_gpu(pixels)
-
-    unique_labels = cp.unique(labels_gpu)
-    unique_labels = unique_labels[unique_labels > 0]
-    nobjects = len(unique_labels)
-
-    if nobjects == 0:
-        return {}
-
-    # Compute distance to edge
-    d_to_edge = _distance_to_edge_gpu(labels_gpu)
-
-    # Find centers (farthest from edge)
-    i_centers, j_centers = _find_centers_gpu(labels_gpu, d_to_edge, unique_labels)
-
-    # Create coordinate grids
-    i_grid, j_grid = cp.mgrid[0 : labels_gpu.shape[0], 0 : labels_gpu.shape[1]]
-
-    # Initialize arrays for distance from center
-    d_from_center = cp.zeros_like(labels_gpu, dtype=cp.float64)
-
-    # Compute distance from center for each pixel
-    for idx, label in enumerate(unique_labels):
-        mask = labels_gpu == label
-        if not cp.any(mask):
-            continue
-
-        di = i_grid[mask] - i_centers[idx]
-        dj = j_grid[mask] - j_centers[idx]
-        d_from_center[mask] = cp.sqrt(di.astype(cp.float64) ** 2 + dj.astype(cp.float64) ** 2)
-
-    # Compute normalized distance
-    good_mask = labels_gpu > 0
-    normalized_distance = cp.zeros_like(labels_gpu, dtype=cp.float64)
-
-    if scaled:
-        total_distance = d_from_center + d_to_edge
-        normalized_distance[good_mask] = d_from_center[good_mask] / (total_distance[good_mask] + 0.001)
-    else:
-        normalized_distance[good_mask] = d_from_center[good_mask] / maximum_radius
-
-    # Compute bin indices
-    bin_indexes = (normalized_distance * bin_count).astype(cp.int32)
-    bin_indexes[bin_indexes > bin_count] = bin_count
-
-    # Initialize result arrays
-    fraction_at_distance = cp.zeros((nobjects, bin_count + 1), dtype=cp.float64)
-    mean_pixel_fraction = cp.zeros((nobjects, bin_count + 1), dtype=cp.float64)
-    radial_cv = cp.zeros((nobjects, bin_count + 1), dtype=cp.float64)
-
-    # Compute histograms for each object
-    for obj_idx, label in enumerate(unique_labels):
-        obj_mask = labels_gpu == label
-        if not cp.any(obj_mask):
-            continue
-
-        obj_pixels = pixels_gpu[obj_mask]
-        obj_bins = bin_indexes[obj_mask]
-
-        total_intensity = cp.sum(obj_pixels)
-        total_pixels = len(obj_pixels)
-
-        for b in range(bin_count + 1):
-            bin_mask = obj_bins == b
-            if not cp.any(bin_mask):
-                continue
-
-            bin_intensity = cp.sum(obj_pixels[bin_mask])
-            bin_pixels = cp.sum(bin_mask)
-
-            fraction_at_distance[obj_idx, b] = bin_intensity / total_intensity if total_intensity > 0 else 0
-            fraction_at_bin = bin_pixels / total_pixels if total_pixels > 0 else 0
-            mean_pixel_fraction[obj_idx, b] = fraction_at_distance[obj_idx, b] / (fraction_at_bin + 1e-10)
-
-            # Radial CV (coefficient of variation across 8 wedges)
-            # Simplified implementation
-            if bin_pixels > 0:
-                bin_values = obj_pixels[bin_mask]
-                if len(bin_values) > 1:
-                    radial_cv[obj_idx, b] = float(cp.std(bin_values) / (cp.mean(bin_values) + 1e-10))
-
-    # Build result dictionary
-    results = {}
-    n_bins = bin_count + (0 if scaled else 1)
-
-    for b in range(n_bins):
-        if b == bin_count:
-            # Overflow bin
-            results[OF_FRAC_AT_D] = to_cpu(fraction_at_distance[:, b])
-            results[OF_MEAN_FRAC] = to_cpu(mean_pixel_fraction[:, b])
-            results[OF_RADIAL_CV] = to_cpu(radial_cv[:, b])
-        else:
-            results[MF_FRAC_AT_D % (b + 1, bin_count)] = to_cpu(fraction_at_distance[:, b])
-            results[MF_MEAN_FRAC % (b + 1, bin_count)] = to_cpu(mean_pixel_fraction[:, b])
-            results[MF_RADIAL_CV % (b + 1, bin_count)] = to_cpu(radial_cv[:, b])
-
-    return results
+    return _radial_distribution_nd(to_gpu(labels), to_gpu(pixels), scaled, bin_count, maximum_radius, cp, cp_ndimage)
 
 
 def get_radial_zernikes_gpu(
     labels: np.ndarray, pixels: np.ndarray, zernike_degree: int = 9, use_gpu: bool | None = None
 ) -> dict[str, np.ndarray]:
     """
-    GPU-accelerated radial Zernike features.
+    GPU-accelerated radial Zernike features (2D only).
 
     Parameters
     ----------
@@ -286,7 +385,7 @@ def get_radial_zernikes_gpu(
     dict
         Dictionary of Zernike magnitude and phase measurements
     """
-    _require_2d(labels, "radial_zernikes")
+    _require_2d_zernike(labels)
 
     if use_gpu is None:
         use_gpu = GPU_AVAILABLE
