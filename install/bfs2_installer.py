@@ -325,10 +325,11 @@ CENTROSOME_WHEEL_RELEASE = (
 )
 CENTROSOME_LINUX_PLATFORM_TAG = "manylinux_2_34_x86_64.manylinux_2_39_x86_64"
 CENTROSOME_SHA256: dict[str, str] = {
-    # Fill from build-centrosome-wheels.yml, then mirror the win_amd64 value into
-    # install/install.ps1 (which hardcodes its own SHA).
-    "win_amd64": "",
-    CENTROSOME_LINUX_PLATFORM_TAG: "",
+    # Built by build-centrosome-wheels.yml (CI run 31427288988) and published to
+    # centrosome-wheels-v1.3.3. The win_amd64 value is mirrored into
+    # install/install.ps1, which hardcodes its own copy; a test pins them equal.
+    "win_amd64": "cb9664e64f2f496ca44bb2e54d8b2aa1c839049e239210528893b75e1aed5e19",
+    CENTROSOME_LINUX_PLATFORM_TAG: "7fe5b0f26d17c390fb6f75973ebd4fc09bb66b10b4647e23aa54fe9cfd71ba3b",
 }
 
 # Free-threaded (cp314t) prebuilt wheels for compiled deps that PyPI does NOT

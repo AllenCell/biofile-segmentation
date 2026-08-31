@@ -1191,7 +1191,7 @@ if ($archAMD64) {
 # CENTROSOME_SHA256 in bfs2_installer.py.
 if ($archAMD64 -and ($actualPyMinor -eq "3.14")) {
     $centrosomeVersion = "1.3.3"
-    $centrosomeSha = ""
+    $centrosomeSha = "cb9664e64f2f496ca44bb2e54d8b2aa1c839049e239210528893b75e1aed5e19"
     if ([string]::IsNullOrWhiteSpace($centrosomeSha)) {
         Write-Host "  No prebuilt centrosome cp314 wheel pinned for win_amd64; uv will source-build centrosome (needs Microsoft C++ Build Tools)." -ForegroundColor Yellow
     } else {
