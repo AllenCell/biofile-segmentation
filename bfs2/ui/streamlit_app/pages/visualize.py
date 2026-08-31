@@ -3164,10 +3164,20 @@ def export_max_projection(request: MaxProjectionExportRequest) -> None:
         # file. (Size/convention choice, NOT a readability fix: imageio and
         # OpenCV both read float64 TIFFs. The unreadable files seen during
         # /verify-app were TIFF bytes under a .png extension -- that is M07.)
-        narrowed = {"f": np.float32, "u": np.uint32, "i": np.int32}.get(projected.dtype.kind)
-        if narrowed is not None:
-            info = np.finfo(narrowed) if projected.dtype.kind == "f" else np.iinfo(narrowed)
-            if projected.size and float(np.nanmax(np.abs(projected))) <= float(info.max):
+        # Branch per kind rather than looking the type up in a dict: a dict joins its
+        # value types, and finfo/iinfo each reject that join even though the kind check
+        # guarantees the right one at runtime.
+        kind = projected.dtype.kind
+        narrowed: type | None = None
+        info_max: float | None = None
+        if kind == "f":
+            narrowed, info_max = np.float32, float(np.finfo(np.float32).max)
+        elif kind == "u":
+            narrowed, info_max = np.uint32, float(np.iinfo(np.uint32).max)
+        elif kind == "i":
+            narrowed, info_max = np.int32, float(np.iinfo(np.int32).max)
+        if narrowed is not None and info_max is not None:
+            if projected.size and float(np.nanmax(np.abs(projected))) <= info_max:
                 projected = projected.astype(narrowed)
 
     _write_projection_image(output_file, projected)
@@ -4182,25 +4192,27 @@ def _generate_spatial_figure(fig, ax, params: dict, project_root: Path):
         )
         return
 
-    coords = np.array(coords)
+    # New name, not a rebind: `coords` is built above as a list of (x, y, z) tuples,
+    # so reusing it hides the 2-D subscripts below behind a list type.
+    coord_array = np.array(coords)
 
     # Select projection axes
     if projection == "xy":
-        plot_x, plot_y = coords[:, 0], coords[:, 1]
+        plot_x, plot_y = coord_array[:, 0], coord_array[:, 1]
         xlabel, ylabel = "X", "Y"
     elif projection == "xz":
-        plot_x, plot_y = coords[:, 0], coords[:, 2]
+        plot_x, plot_y = coord_array[:, 0], coord_array[:, 2]
         xlabel, ylabel = "X", "Z"
     elif projection == "yz":
-        plot_x, plot_y = coords[:, 1], coords[:, 2]
+        plot_x, plot_y = coord_array[:, 1], coord_array[:, 2]
         xlabel, ylabel = "Y", "Z"
     elif projection == "3d":
         # Convert to 3D axes
         ax.remove()
         ax = fig.add_subplot(111, projection="3d")
-        plot_x, plot_y, plot_z = coords[:, 0], coords[:, 1], coords[:, 2]
+        plot_x, plot_y, plot_z = coord_array[:, 0], coord_array[:, 1], coord_array[:, 2]
     else:
-        plot_x, plot_y = coords[:, 0], coords[:, 1]
+        plot_x, plot_y = coord_array[:, 0], coord_array[:, 1]
         xlabel, ylabel = "X", "Y"
 
     # Determine colors

@@ -1577,9 +1577,11 @@ def _apply_drift_removal(
         cum = asnumpy(xp_local.cumsum(mean_disp, axis=0))  # (T-1, 3)
 
         # Apply offsets to frame t (t = times_arr[1:]).
-        offsets = np.zeros((T, 3), dtype=float)
-        offsets[1:] = cum
-        offsets_lookup = dict(zip(times_arr.tolist(), offsets, strict=False))
+        # New name, not a rebind: the branch above binds `offsets` to a dict, so
+        # reusing it here hides the slice assignment behind that dict type.
+        offset_rows = np.zeros((T, 3), dtype=float)
+        offset_rows[1:] = cum
+        offsets_lookup = dict(zip(times_arr.tolist(), offset_rows, strict=False))
         for t, off in offsets_lookup.items():
             sel = out["timepoint"] == t
             out.loc[sel, "z_corr"] = out.loc[sel, "z"] - off[0]
@@ -2200,9 +2202,7 @@ def _cell_shape_metrics_from_labels(
         if vol_vox == 0:
             continue
         vol_um3 = vol_vox * zsz * ysz * xsz
-        halo = tuple(
-            slice(max(0, s.start - 1), min(shape[a], s.stop + 1)) for a, s in enumerate(sl)
-        )
+        halo = tuple(slice(max(0, s.start - 1), min(shape[a], s.stop + 1)) for a, s in enumerate(sl))
         m = lbl[halo] == lab
         er = erosion(m, selem)
         boundary_vox = int((m & (~er)).sum())

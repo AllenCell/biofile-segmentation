@@ -588,7 +588,10 @@ def load_position_data(
         print("[INFO] No JSON tracks available in position folder or subdirectories")
 
     # Dictionary to store results for each channel
-    channel_data = {}
+    # Annotated to the declared return type: dict is INVARIANT in its value type, so
+    # the narrower type inferred from the assignment below (dask Array rather than
+    # object) is not assignable to the signature even though tuples are covariant.
+    channel_data: dict[int, tuple[object | None, object | None, np.ndarray | None, bool]] = {}
 
     # Process each channel combination
     # We'll iterate over the union of image and mask channels

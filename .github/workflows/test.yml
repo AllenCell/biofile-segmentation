@@ -151,9 +151,16 @@ jobs:
     - name: Run ruff linter
       run: ruff check bfs2/ --output-format=github
 
+    # Blocking, as of #683. It was continue-on-error for a long time, and the cost
+    # was invisible: a mypy INTERNAL ERROR in volumetric_eval.py aborted the whole
+    # run (#682), so the step "passed" while checking NOTHING. By the time the crash
+    # was fixed, 25 errors had accumulated behind it -- among them an ND2 decoder
+    # that promised a dict and could return a scalar, and a crop path indexing a
+    # union of two different return shapes. Both were real, and neither was visible
+    # while nothing had to act on the output. Keep it blocking so the count cannot
+    # drift back.
     - name: Run type checking with mypy
       run: mypy bfs2/ --ignore-missing-imports --no-strict-optional
-      continue-on-error: true
 
   # Dependency vulnerability audit. Split out of `lint` deliberately: it is the
   # slowest thing in that job by an order of magnitude (~48s of a 62s job, against

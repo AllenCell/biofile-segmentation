@@ -83,6 +83,43 @@ def _get_http_session(url: str, max_connections: int = 64) -> requests.Session:
         return _http_session_pool[base_url]
 
 
+def decode_nd2_chunk(data: bytes, *, chunk: str = "") -> dict[str, Any]:
+    """Decode a raw ND2 chunk to a dict, refusing anything that is not one.
+
+    ND2 chunks come in two encodings and nd2 exposes a parser for each. Their return
+    types are NOT the same: ``json_from_clx_lite_variant`` is annotated
+    ``dict[str, JsonValueType]``, but the XML parser ``json_from_clx_variant`` returns
+    ``JsonValue`` -- a scalar is a legal result for it.
+
+    Every caller here immediately does ``raw.get(...)``, so a scalar surfaces as
+    ``AttributeError: 'str' object has no attribute 'get'`` from somewhere far away
+    with nothing naming the file or the chunk. Checking here turns a malformed or
+    unexpected chunk into one actionable error at the point it is read.
+
+    ``chunk`` names the chunk in that error (e.g. ``ImageAttributesLV!``); it is
+    optional so callers that decode an unnamed blob can still use this.
+    """
+    # Imported here, not at module scope: `nd2` is an optional dependency and this
+    # module is imported on paths that never touch ND2.
+    from nd2._parse._clx_lite import json_from_clx_lite_variant
+    from nd2._parse._clx_xml import json_from_clx_variant
+
+    if data.startswith(b"<"):
+        parsed = json_from_clx_variant(data, strip_prefix=False)
+    else:
+        parsed = json_from_clx_lite_variant(data, strip_prefix=False)
+
+    if not isinstance(parsed, dict):
+        what = f"ND2 chunk {chunk!r}" if chunk else "ND2 chunk"
+        raise ValueError(
+            f"{what} decoded to {type(parsed).__name__}, not a dict "
+            f"(value: {parsed!r:.80}). The chunk is malformed or uses a layout this "
+            f"reader does not handle; re-export the ND2, or read it with the `nd2` "
+            f"package directly to inspect the raw chunk."
+        )
+    return parsed
+
+
 def _fetch_byte_range(url: str, offset: int, size: int) -> bytes:
     """Fetch the byte range ``[offset, offset + size)`` from a remote URL.
 
@@ -763,15 +800,6 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
 
     # Import nd2's low-level parsing functions that don't require mmap
     from nd2._parse._chunk_decode import get_chunkmap, get_version, read_nd2_chunk
-    from nd2._parse._clx_lite import json_from_clx_lite_variant
-    from nd2._parse._clx_xml import json_from_clx_variant
-
-    def decode_chunk_data(data: bytes) -> dict:
-        """Decode raw chunk bytes to Python dict using appropriate parser."""
-        if data.startswith(b"<"):
-            return json_from_clx_variant(data, strip_prefix=False)
-        else:
-            return json_from_clx_lite_variant(data, strip_prefix=False)
 
     # Check if this is a URL or local file
     is_url = path.startswith("http://") or path.startswith("https://") or path.startswith("s3://")
@@ -806,7 +834,7 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
             attr_data = read_nd2_chunk(wrapped, offset)
             # Parse the binary data - extract directly from raw dict
             try:
-                raw_attrs = decode_chunk_data(attr_data)
+                raw_attrs = decode_nd2_chunk(attr_data, chunk="ImageAttributesLV!")
                 # For v3+ files, attributes are nested under SLxImageAttributes
                 raw_attrs = raw_attrs.get("SLxImageAttributes", raw_attrs)
                 # Extract fields directly from raw dict
@@ -815,6 +843,11 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
                 metadata["bits_per_component"] = raw_attrs.get("uiBpcSignificant")
                 metadata["component_count"] = raw_attrs.get("uiComp")
                 metadata["sequence_count"] = raw_attrs.get("uiSequenceCount")
+            except ValueError:
+                # A malformed chunk is a hard error, not an absent optional. Without
+                # this the ValueError decode_nd2_chunk raises is swallowed here and the
+                # caller gets incomplete metadata with no diagnostic at all.
+                raise
             except Exception:
                 pass
 
@@ -823,7 +856,7 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
             offset, size = chunkmap[b"ImageMetadataSeqLV|0!"]
             meta_data = read_nd2_chunk(wrapped, offset)
             try:
-                raw_meta = decode_chunk_data(meta_data)
+                raw_meta = decode_nd2_chunk(meta_data, chunk="ImageMetadataSeqLV|0!")
                 # For v3+ files, metadata is nested under SLxPictureMetadata
                 raw_meta = raw_meta.get("SLxPictureMetadata", raw_meta)
 
@@ -847,6 +880,11 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
                 if channel_names:
                     metadata["channels"] = channel_names
                     metadata["num_channels"] = len(channel_names)
+            except ValueError:
+                # A malformed chunk is a hard error, not an absent optional. Without
+                # this the ValueError decode_nd2_chunk raises is swallowed here and the
+                # caller gets incomplete metadata with no diagnostic at all.
+                raise
             except Exception:
                 pass
 
@@ -855,12 +893,17 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
             offset, size = chunkmap[b"ImageTextInfoLV!"]
             try:
                 text_data = read_nd2_chunk(wrapped, offset)
-                raw_text = decode_chunk_data(text_data)
+                raw_text = decode_nd2_chunk(text_data, chunk="ImageTextInfoLV!")
                 # For v3+ files, text info is nested under SLxImageTextInfo
                 raw_text = raw_text.get("SLxImageTextInfo", raw_text)
                 # raw_text is a dict with keys like 'description', 'capturing', etc.
                 if isinstance(raw_text, dict):
                     metadata["text_info"] = raw_text
+            except ValueError:
+                # A malformed chunk is a hard error, not an absent optional. Without
+                # this the ValueError decode_nd2_chunk raises is swallowed here and the
+                # caller gets incomplete metadata with no diagnostic at all.
+                raise
             except Exception:
                 pass
 
@@ -871,7 +914,7 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
             offset, size = chunkmap[b"ImageMetadataLV!"]
             try:
                 exp_data = read_nd2_chunk(wrapped, offset)
-                raw_exp = decode_chunk_data(exp_data)
+                raw_exp = decode_nd2_chunk(exp_data, chunk="ImageMetadataLV!")
                 # For v3+ files, experiment is nested under SLxExperiment
                 exp = raw_exp.get("SLxExperiment", raw_exp)
 
@@ -919,6 +962,11 @@ def get_nd2_metadata_remote(path: str) -> dict[str, Any]:
                 # Calculate anisotropy ratio if we have both XY and Z voxel sizes
                 if metadata.get("voxel_size_x_um") and metadata.get("voxel_size_z_um"):
                     metadata["anisotropy_ratio"] = metadata["voxel_size_z_um"] / metadata["voxel_size_x_um"]
+            except ValueError:
+                # A malformed chunk is a hard error, not an absent optional. Without
+                # this the ValueError decode_nd2_chunk raises is swallowed here and the
+                # caller gets incomplete metadata with no diagnostic at all.
+                raise
             except Exception:
                 pass
 
@@ -1292,20 +1340,13 @@ class RemoteND2Reader:
     def _parse_metadata(self) -> None:
         """Extract dimensions and dtype from metadata chunks."""
         from nd2._parse._chunk_decode import read_nd2_chunk
-        from nd2._parse._clx_lite import json_from_clx_lite_variant
-        from nd2._parse._clx_xml import json_from_clx_variant
-
-        def decode_chunk(data: bytes) -> dict:
-            if data.startswith(b"<"):
-                return json_from_clx_variant(data, strip_prefix=False)
-            return json_from_clx_lite_variant(data, strip_prefix=False)
 
         # Read ImageAttributesLV! chunk for dimensions
         if b"ImageAttributesLV!" in self._chunkmap:
             offset, _ = self._chunkmap[b"ImageAttributesLV!"]
             attr_data = read_nd2_chunk(self._file, offset)
             try:
-                raw = decode_chunk(attr_data)
+                raw = decode_nd2_chunk(attr_data, chunk="ImageAttributesLV!")
                 raw = raw.get("SLxImageAttributes", raw)
 
                 self.width = raw.get("uiWidth", 0)
@@ -1337,7 +1378,7 @@ class RemoteND2Reader:
             offset, _ = self._chunkmap[b"ImageMetadataSeqLV|0!"]
             meta_data = read_nd2_chunk(self._file, offset)
             try:
-                raw = decode_chunk(meta_data)
+                raw = decode_nd2_chunk(meta_data, chunk="ImageMetadataSeqLV|0!")
                 raw = raw.get("SLxPictureMetadata", raw)
 
                 # XY voxel size (µm). nd2 uses top-level dCalibration for both X and Y.
@@ -1409,13 +1450,6 @@ class RemoteND2Reader:
         3. ImageMetadataLV! - Traditional loop parameters (fallback)
         """
         from nd2._parse._chunk_decode import read_nd2_chunk
-        from nd2._parse._clx_lite import json_from_clx_lite_variant
-        from nd2._parse._clx_xml import json_from_clx_variant
-
-        def decode_chunk(data: bytes) -> dict:
-            if data.startswith(b"<"):
-                return json_from_clx_variant(data, strip_prefix=False)
-            return json_from_clx_lite_variant(data, strip_prefix=False)
 
         self._loop_order = []
         self._loop_counts = {}
@@ -1453,7 +1487,7 @@ class RemoteND2Reader:
             exp_data = read_nd2_chunk(self._file, offset)
 
             try:
-                raw = decode_chunk(exp_data)
+                raw = decode_nd2_chunk(exp_data, chunk="ImageMetadataLV!")
                 exp = raw.get("SLxExperiment", raw)
 
                 def parse_loops_recursive(loop_dict: dict) -> None:
@@ -1745,20 +1779,13 @@ class RemoteND2Reader:
         Populates self.time_interval_ms with the interval in milliseconds.
         """
         from nd2._parse._chunk_decode import read_nd2_chunk
-        from nd2._parse._clx_lite import json_from_clx_lite_variant
-        from nd2._parse._clx_xml import json_from_clx_variant
-
-        def decode_chunk(data: bytes) -> dict:
-            if data.startswith(b"<"):
-                return json_from_clx_variant(data, strip_prefix=False)
-            return json_from_clx_lite_variant(data, strip_prefix=False)
 
         # Method 1: Try ImageMetadataLV! for loop period
         if b"ImageMetadataLV!" in self._chunkmap:
             try:
                 offset, _ = self._chunkmap[b"ImageMetadataLV!"]
                 exp_data = read_nd2_chunk(self._file, offset)
-                raw = decode_chunk(exp_data)
+                raw = decode_nd2_chunk(exp_data, chunk="ImageMetadataLV!")
                 exp = raw.get("SLxExperiment", raw)
 
                 if isinstance(exp, dict):
@@ -2157,13 +2184,6 @@ class RemoteND2Reader:
             Dict mapping (rounded_x, rounded_y) to point name (e.g., 'D9_1', 'E10_1')
         """
         from nd2._parse._chunk_decode import read_nd2_chunk
-        from nd2._parse._clx_lite import json_from_clx_lite_variant
-        from nd2._parse._clx_xml import json_from_clx_variant
-
-        def decode_chunk(data: bytes) -> dict:
-            if data.startswith(b"<"):
-                return json_from_clx_variant(data, strip_prefix=False)
-            return json_from_clx_lite_variant(data, strip_prefix=False)
 
         point_names: dict[tuple[float, float], str] = {}
 
@@ -2173,7 +2193,7 @@ class RemoteND2Reader:
         try:
             offset, _ = self._chunkmap[b"ImageMetadataLV!"]
             exp_data = read_nd2_chunk(self._file, offset)
-            raw = decode_chunk(exp_data)
+            raw = decode_nd2_chunk(exp_data, chunk="ImageMetadataLV!")
             exp = raw.get("SLxExperiment", raw)
 
             if not isinstance(exp, dict):
