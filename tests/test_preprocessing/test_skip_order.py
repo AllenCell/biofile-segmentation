@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -309,8 +310,8 @@ def test_extract_scenes_explicit_scene_skip_not_fired_incomplete(tmp_path, caplo
 
 
 @pytest.mark.unit
-def test_denoise_cp3_second_chance_skip_via_bioimage(tmp_path):
-    """denoise_cp3 second-chance skip fires when BioImage metadata reveals channel count."""
+def test_denoise_cp3_second_chance_skip_via_metadata(tmp_path):
+    """denoise_cp3 second-chance skip fires when file metadata reveals channel count."""
     raw_file = tmp_path / "test.nd2"
     raw_file.touch()
 
@@ -322,19 +323,18 @@ def test_denoise_cp3_second_chance_skip_via_bioimage(tmp_path):
 
     callback_messages: list[str] = []
 
-    # Fake bioio module so `from bioio import BioImage` gets our mock
-    fake_dims = MagicMock()
-    fake_dims.C = 2
-    fake_bio_instance = MagicMock()
-    fake_bio_instance.dims = fake_dims
-    fake_bio_class = MagicMock(return_value=fake_bio_instance)
-    fake_bioio = MagicMock()
-    fake_bioio.BioImage = fake_bio_class
-
+    # The count comes from extract_metadata, not BioImage: an ND2 must reach
+    # RemoteND2Reader, or a file whose experiment record never finalized leaves
+    # the count unresolved and the skip check silently never fires.
+    from bfs2.io import metadata_extractor
     from bfs2.preprocessing.denoise import denoise_cp3
 
     with pytest.MonkeyPatch().context() as mp:
-        mp.setitem(sys.modules, "bioio", fake_bioio)
+        mp.setattr(
+            metadata_extractor,
+            "extract_metadata",
+            lambda path, *a, **kw: SimpleNamespace(n_channels=2),
+        )
         exit_code, _ = denoise_cp3(
             raw_path=str(raw_file),
             output_dir=tmp_path,

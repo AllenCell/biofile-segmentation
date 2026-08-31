@@ -1528,6 +1528,14 @@ def _resolve_all_channels(raw: str) -> list[int]:
     except Exception:
         pass
 
+    reader = _open_nd2_reader(raw)
+    if reader is not None:
+        try:
+            with reader as r:
+                return list(range(max(1, int(r.num_channels))))
+        except Exception:
+            return [0]
+
     try:
         from bioio import BioImage  # optional
 
@@ -1536,6 +1544,84 @@ def _resolve_all_channels(raw: str) -> list[int]:
         return list(range(max(1, count)))
     except Exception:
         return [0]
+
+
+def _open_nd2_reader(path: str):
+    """Return a RemoteND2Reader for an ND2, or ``None`` if this env cannot.
+
+    bioio reads ND2 through the ``nd2`` package, which raises
+    NotImplementedError on a file whose experiment record never finalized
+    (every loop typeless, ``LoopType.Unknown``) even though its pixel data
+    reads back fine. RemoteND2Reader reads those files.
+
+    The import is guarded because this runner is spawned standalone in the CP3
+    conda env, which does not necessarily carry ``bfs2`` -- the same reason the
+    channel-token regex above is duplicated rather than imported. When it is
+    absent the caller falls back to BioImage, which is the pre-existing
+    behaviour; the message says so, because the resulting failure on an
+    unfinalized file is otherwise a bare NotImplementedError.
+    """
+    if not path.lower().split("?")[0].endswith(".nd2"):
+        return None
+    try:
+        from bfs2.io.remote_file_utils import RemoteND2Reader
+    except Exception as exc:
+        print(
+            f"[CP3 Runner] bfs2 not importable in this env ({type(exc).__name__}); "
+            f"falling back to BioImage for {path}. An ND2 whose experiment record "
+            f"never finalized will fail to open this way.",
+            flush=True,
+        )
+        return None
+    return RemoteND2Reader(path)
+
+
+def _iter_nd2_timepoints(reader, ch, tp_range, scene_index, matches_shard, in_task_set, log_mem=None):
+    """Yield ``(1-based timepoint, ZYX float32)`` for an ND2, one timepoint at a time.
+
+    Module level, not nested in the runner's main(), so the window and filter
+    logic below is reachable from a unit test -- everything nested in main() is
+    unreachable and therefore unverified.
+
+    ``matches_shard`` and ``in_task_set`` are the runner's sharding predicates,
+    passed in rather than closed over. ``tp_range`` is 1-based and inclusive,
+    matching the CLI; the iteration window is clamped to the file's real extent.
+    """
+    T, C = int(reader.num_timepoints), int(reader.num_channels)
+    print(
+        f"[CP3 Runner] nd2 dims: T={T} C={C} Z={reader.num_z} S={reader.num_scenes} "
+        f"channel_names={list(reader.channels)}",
+        flush=True,
+    )
+    # Same guard as the BioImage path: remapping an invalid channel to C0 would
+    # denoise the wrong channel.
+    _validate_denoise_channel(ch, C)
+
+    if tp_range is not None:
+        s1, e1 = tp_range
+        s0 = max(0, int(s1) - 1)
+        e0 = min(T - 1, int(e1) - 1)
+    else:
+        s0, e0 = 0, T - 1
+    print(
+        f"[CP3 Runner] Single-file iteration window: T={T}, tp_range={tp_range}, "
+        f"s0={s0}, e0={e0}, count={e0 - s0 + 1}, ch={ch}",
+        flush=True,
+    )
+
+    for t in range(s0, e0 + 1):
+        t_idx_1 = t + 1
+        if not matches_shard(t_idx_1):
+            continue
+        if not in_task_set(ch, t_idx_1):
+            continue
+        if log_mem:
+            log_mem(f"before read T={t_idx_1} C={ch}")
+        vol = np.asarray(reader.read_zstack(t=t, c=ch, s=scene_index or 0), dtype=np.float32, order="C")
+        gc.collect()
+        if log_mem:
+            log_mem(f"after read T={t_idx_1} C={ch}")
+        yield (t_idx_1), vol
 
 
 def _validate_denoise_channel(ch: int, num_channels: int) -> int:
@@ -2065,8 +2151,19 @@ def main():
 
         Returns (1-based timepoint index, ZYX float32 numpy array) lazily per timepoint.
         """
+        nd2_reader = _open_nd2_reader(path)
+        if nd2_reader is not None:
+            # ND2 needs no bioio at all here, so this runs before the BioImage
+            # availability check below.
+            print(f"[CP3 Runner] Opening with RemoteND2Reader: {path}", flush=True)
+            with nd2_reader as reader:
+                yield from _iter_nd2_timepoints(
+                    reader, ch, tp_range, scene_index, _matches_shard, _in_task_set, _log_mem
+                )
+            return
+
         if BioImage is None:
-            raise RuntimeError("bioio not installed in CP3 env; required for ND2/CZI/OME-TIFF")
+            raise RuntimeError("bioio not installed in CP3 env; required for CZI/OME-TIFF")
         print(f"[CP3 Runner] Opening with BioImage: {path}", flush=True)
         bio = BioImage(path)
         # Optional scene selection (0-based)

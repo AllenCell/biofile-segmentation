@@ -117,44 +117,39 @@ def test_multi_channel_applies_per_channel_black_reference(tmp_path, monkeypatch
 # --------------------------------------------------------------------------- #
 
 
-class _FakeDims:
-    def __init__(self, C, T):
-        self.C = C
-        self.T = T
+class _FakeND2Reader:
+    """Records the (S, C, T) slab requested so we can assert on it.
 
-
-class _FakeDask:
-    def __init__(self, arr):
-        self._arr = arr
-
-    def compute(self):
-        return self._arr
-
-
-class _FakeBioImage:
-    """Records the (scene, C, T) slab requested so we can assert on it."""
+    The offset stage reads ND2 through RemoteND2Reader, not BioImage: bioio
+    routes ND2 through the `nd2` package, which raises NotImplementedError on a
+    file whose experiment record never finalized. The slab-selection contract
+    these tests pin (P31) is unchanged by that; only the reader is.
+    """
 
     captured: dict = {}
 
-    def __init__(self, path):
-        self.scenes = ["S0", "S1", "S2"]
-        self.dims = _FakeDims(C=3, T=5)
-        self._scene = None
+    def __init__(self, path, *args, **kwargs):
+        self.num_scenes = 3
+        self.num_channels = 3
+        self.num_timepoints = 5
 
-    def set_scene(self, scene):
-        self._scene = scene
+    def __enter__(self):
+        return self
 
-    def get_image_dask_data(self, order, C, T):
-        _FakeBioImage.captured = {"order": order, "C": C, "T": T, "scene": self._scene}
+    def __exit__(self, *exc):
+        return False
+
+    def read_zstack(self, t=0, c=0, s=0, **kwargs):
+        _FakeND2Reader.captured = {"C": c, "T": t, "scene": s}
         # Encode the requested slab into the pixel value so the written output
         # reflects which slab was actually loaded.
-        return _FakeDask(np.full((2, 4, 4), 1000 + 10 * C + T, dtype=np.uint16))
+        return np.full((2, 4, 4), 1000 + 10 * c + t, dtype=np.uint16)
 
 
-def _install_fake_bioio(monkeypatch):
-    fake = types.ModuleType("bioio")
-    fake.BioImage = _FakeBioImage
-    monkeypatch.setitem(sys.modules, "bioio", fake)
+def _install_fake_nd2_reader(monkeypatch):
+    from bfs2.io import remote_file_utils
+
+    monkeypatch.setattr(remote_file_utils, "RemoteND2Reader", _FakeND2Reader)
 
 
 @pytest.mark.unit
@@ -162,8 +157,8 @@ def test_offset_path_honors_filename_scene_channel_time(tmp_path, monkeypatch):
     """An ND2 file named _S2_C1_T0003 must load scene 2 / C1 / T-index 2 (P31)."""
     from bfs2.preprocessing.black_reference import process_single_file_offset
 
-    _install_fake_bioio(monkeypatch)
-    _FakeBioImage.captured = {}
+    _install_fake_nd2_reader(monkeypatch)
+    _FakeND2Reader.captured = {}
 
     raw_file = tmp_path / "sample_S2_C1_T0003.nd2"
     raw_file.write_bytes(b"")  # presence only; loading is faked
@@ -179,9 +174,9 @@ def test_offset_path_honors_filename_scene_channel_time(tmp_path, monkeypatch):
 
     assert status == "success", msg
     # T0003 is 1-based in the filename -> T index 2.
-    assert _FakeBioImage.captured["C"] == 1
-    assert _FakeBioImage.captured["T"] == 2
-    assert _FakeBioImage.captured["scene"] == "S2"
+    assert _FakeND2Reader.captured["C"] == 1
+    assert _FakeND2Reader.captured["T"] == 2
+    assert _FakeND2Reader.captured["scene"] == 2
 
     # The written output reflects the correct slab: value 1000 + 10*1 + 2 = 1012
     # minus the offset 12 -> 1000.
@@ -194,8 +189,8 @@ def test_offset_path_defaults_when_no_indices_in_filename(tmp_path, monkeypatch)
     """A plain ND2 filename (no S/C/T) falls back to scene 0 / C0 / T0 (P31)."""
     from bfs2.preprocessing.black_reference import process_single_file_offset
 
-    _install_fake_bioio(monkeypatch)
-    _FakeBioImage.captured = {}
+    _install_fake_nd2_reader(monkeypatch)
+    _FakeND2Reader.captured = {}
 
     raw_file = tmp_path / "plain.nd2"
     raw_file.write_bytes(b"")
@@ -210,9 +205,9 @@ def test_offset_path_defaults_when_no_indices_in_filename(tmp_path, monkeypatch)
     )
 
     assert status == "success", msg
-    assert _FakeBioImage.captured["C"] == 0
-    assert _FakeBioImage.captured["T"] == 0
-    assert _FakeBioImage.captured["scene"] == "S0"
+    assert _FakeND2Reader.captured["C"] == 0
+    assert _FakeND2Reader.captured["T"] == 0
+    assert _FakeND2Reader.captured["scene"] == 0
 
 
 # --------------------------------------------------------------------------- #
@@ -303,8 +298,6 @@ def test_cleanup_stale_channels_subset_removes_excluded(tmp_path):
     f0.touch()
     f1.touch()
 
-    _cleanup_stale_channels(
-        raw_dir, "stem", {"channels_to_process": "0"}, scenes="all", log=logging.getLogger("test")
-    )
+    _cleanup_stale_channels(raw_dir, "stem", {"channels_to_process": "0"}, scenes="all", log=logging.getLogger("test"))
     assert f0.exists()
     assert not f1.exists()

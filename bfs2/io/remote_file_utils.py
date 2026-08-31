@@ -538,6 +538,31 @@ def get_file_extension(path: str) -> str:
     return clean_path.lower().split(".")[-1]
 
 
+def nd2_readable_by_bioio(path: str) -> bool:
+    """Whether the ``nd2`` package can open this file, i.e. whether BioImage can.
+
+    BioImage reads ND2 through ``bioio-nd2`` -> ``nd2``, and ``nd2`` refuses a
+    file whose experiment record never finalized: every loop in it is typeless
+    (``eType=0`` / ``LoopType.Unknown``), which passes ``nd2``'s
+    ``loop_type > max(LoopType)`` guard, matches no branch, and raises
+    ``NotImplementedError``. The pixel data in such a file is intact and
+    :class:`RemoteND2Reader` reads it without trouble.
+
+    Used to decide whether the ``use_nd2_reader_local=False`` escape hatch can
+    actually be honoured for a given file. Any failure to open -- ``nd2`` not
+    installed, an unreadable path, a loop type it does not model -- answers
+    False, because in every one of those cases BioImage would fail too.
+    """
+    try:
+        import nd2
+
+        with nd2.ND2File(path):
+            return True
+    except Exception as exc:  # noqa: BLE001 -- any failure means "not readable"
+        logger.debug(f"nd2 cannot open {path}: {type(exc).__name__}: {exc}")
+        return False
+
+
 _REMOTE_SCHEMES = ("http://", "https://", "s3://", "gs://", "az://", "abfs://", "gcs://")
 
 
@@ -946,6 +971,40 @@ def scenes_present_in_file(
     if declared_scenes > present:
         return present
     return declared_scenes
+
+
+def count_valid_positions(item_valid: Any, declared: int) -> int:
+    """Number of XY positions NIS actually acquired, per the loop's ``pItemValid``.
+
+    ``XYPosLoop.uLoopPars.uiCount`` is how many positions the acquisition was
+    *configured* with. NIS records, alongside it, a per-position validity flag
+    list (``pItemValid``) marking the ones it did not acquire -- a multipoint
+    run cancelled partway, or positions deselected before the run. ``nd2`` drops
+    those positions when it parses the loop (``_parse_xy_pos_loop``); this
+    reader never read the key at all, so it advertised scenes that hold no
+    frames.
+
+    Mirrors ``nd2``'s ``zip(out_points, valid)``, which stops at the shorter of
+    the two: flags beyond ``declared`` are ignored, and positions past the end
+    of a short flag list are dropped.
+
+    Returns ``declared`` unchanged when the key is absent, empty, or of an
+    unexpected shape, and when every position reads as invalid -- a file whose
+    flags say "nothing here" while frames exist is not evidence to hide data on,
+    and :func:`scenes_present_in_file` still clamps the count to the frames that
+    are actually present.
+    """
+    if isinstance(item_valid, dict):
+        flags = [item_valid[k] for k in sorted(item_valid)]
+    elif isinstance(item_valid, (list, tuple)):
+        flags = list(item_valid)
+    else:
+        return declared
+    if not flags:
+        return declared
+
+    n_valid = sum(1 for _, flag in zip(range(declared), flags, strict=False) if flag)
+    return n_valid if n_valid > 0 else declared
 
 
 def z_slices_from_unlabeled_frames(
@@ -1446,6 +1505,14 @@ class RemoteND2Reader:
                         or "XYDiscr" in loop_type_str
                         or "MultiPoint" in loop_type_str
                     ):
+                        # uiCount is how many positions the run was CONFIGURED
+                        # with; pItemValid says which of them were acquired.
+                        # `nd2` drops the invalid ones and so must this, or the
+                        # UI offers scenes that hold no frames.
+                        valid_count = count_valid_positions(loop_dict.get("pItemValid"), count)
+                        if valid_count != count:
+                            logger.debug(f"XYPosLoop: pItemValid trims {count} positions to {valid_count}")
+                            count = valid_count
                         self._loop_order.append("P")
                         self._loop_counts["P"] = count
                         if count > 0 and count != self.num_scenes:

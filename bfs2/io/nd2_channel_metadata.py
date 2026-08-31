@@ -117,7 +117,40 @@ def extract_nd2_metadata(nd2_path: str) -> ND2AcquisitionMetadata:
             return _parse_nd2_file(f)
     except Exception as exc:
         logger.warning("Could not open ND2 %s for metadata extraction: %s", nd2_path, exc)
+        return _channel_labels_only(nd2_path)
+
+
+def _channel_labels_only(nd2_path: str) -> ND2AcquisitionMetadata:
+    """Recover just the channel labels when ``nd2`` cannot open the file.
+
+    ``nd2`` refuses a file whose experiment record never finalized (every loop
+    typeless, ``LoopType.Unknown``), and the objective, instrument and date it
+    would have supplied are genuinely unrecoverable -- an unfinalized
+    acquisition is missing ``ImageTextInfoLV!`` entirely, which is where they
+    live. The channel names are not: RemoteND2Reader parses them from chunks
+    that are present. Returning them keeps an OME-Zarr's channels labelled
+    instead of anonymous, which is what an empty result produced.
+    """
+    try:
+        from bfs2.io.remote_file_utils import RemoteND2Reader
+
+        with RemoteND2Reader(nd2_path) as reader:
+            names = list(reader.channels)
+    except Exception as exc:
+        logger.debug("RemoteND2Reader could not supply channel labels for %s: %s", nd2_path, exc)
         return ND2AcquisitionMetadata()
+
+    if not names:
+        return ND2AcquisitionMetadata()
+    logger.info(
+        "Recovered %d channel label(s) for %s from RemoteND2Reader; objective, instrument "
+        "and acquisition date are not present in this file.",
+        len(names),
+        nd2_path,
+    )
+    return ND2AcquisitionMetadata(
+        channels=[ND2ChannelMetadata(index=i, label=name) for i, name in enumerate(names)]
+    )
 
 
 def merge_nd2_channel_metadata(

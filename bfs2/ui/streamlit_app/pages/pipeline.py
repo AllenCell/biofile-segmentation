@@ -140,19 +140,22 @@ def render_single_path_selection(params: dict):
 
         st.success(f"File found: {Path(raw_path).name}")
 
-        # Show quick metadata
+        # Show quick metadata. Through extract_metadata, not BioImage, so an ND2
+        # is read by RemoteND2Reader like every other stage -- a file whose
+        # experiment record never finalized used to render "Could not read
+        # metadata" here while the pipeline processed it perfectly well.
         try:
-            from bioio import BioImage
+            from bfs2.io.metadata_extractor import extract_metadata
 
-            bio = BioImage(raw_path)
+            meta = extract_metadata(raw_path)
 
             col1, col2, col3 = st.columns(3)
             with col1:
-                st.metric("Scenes", len(bio.scenes))
+                st.metric("Scenes", meta.n_scenes)
             with col2:
-                st.metric("Timepoints", bio.dims.T or 1)
+                st.metric("Timepoints", meta.n_timepoints or 1)
             with col3:
-                st.metric("Channels", bio.dims.C or 1)
+                st.metric("Channels", meta.n_channels or 1)
 
         except Exception:
             st.info("Could not read metadata")

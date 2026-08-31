@@ -68,12 +68,17 @@ def test_bioimage_to_dask_routes_remote_czi_kwargs():
 
 @pytest.mark.unit
 def test_bioimage_to_dask_strips_private_routing_flags():
-    """Private flags like _nd2_remote are not valid BioImage kwargs and must be dropped."""
+    """Private flags like _nd2_remote are not valid BioImage kwargs and must be dropped.
+
+    Asserted on a CZI: ND2 no longer reaches BioImage here at all (it is read by
+    RemoteND2Reader, local and remote alike), but get_bioimage_kwargs is shared
+    across formats and can still return a private flag for any of them.
+    """
     with (
         patch.object(oc, "BioImage", _FakeBioImage),
         patch.object(oc, "get_bioimage_kwargs", return_value={"_nd2_remote": True, "fs_kwargs": {}}),
     ):
-        oc.bioimage_to_dask("s3://bucket/sample.nd2")
+        oc.bioimage_to_dask("s3://bucket/sample.czi")
 
     assert "_nd2_remote" not in (_FakeBioImage.last_kwargs or {})
     assert _FakeBioImage.last_kwargs == {"fs_kwargs": {}}
@@ -198,3 +203,34 @@ def test_load_czi_metadata_proceeds_when_remote_exists():
 
     assert channels == [{"label": "DAPI"}]
     assert acq == {"objective": "20x", "instrument": "LSM", "acquisition_date": "2026-01-01"}
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "path,expected_loader",
+    [
+        ("https://host/plate.nd2?signature=value", "_load_nd2_acquisition_metadata"),
+        ("https://host/plate.czi?signature=value", "_load_czi_acquisition_metadata"),
+        ("/data/plate.ND2", "_load_nd2_acquisition_metadata"),
+        ("/data/plate.czi", "_load_czi_acquisition_metadata"),
+    ],
+)
+def test_load_source_acquisition_metadata_handles_presigned_urls(monkeypatch, path, expected_loader):
+    """Test that a query string does not hide the ND2/CZI extension from the dispatcher."""
+    from bfs2.postprocessing import omezarr_converter
+
+    called: list[str] = []
+    for name in ("_load_nd2_acquisition_metadata", "_load_czi_acquisition_metadata"):
+        monkeypatch.setattr(omezarr_converter, name, lambda p, _n=name: (called.append(_n), ([], {}))[1])
+
+    omezarr_converter._load_source_acquisition_metadata(path)
+    assert called == [expected_loader], f"{path} dispatched to {called} instead of {expected_loader}"
+
+
+@pytest.mark.unit
+def test_load_source_acquisition_metadata_returns_none_for_unsupported(monkeypatch):
+    """Test that an unsupported extension still yields the (None, None) contract."""
+    from bfs2.postprocessing import omezarr_converter
+
+    assert omezarr_converter._load_source_acquisition_metadata("https://host/x.tif?a=b") == (None, None)
+    assert omezarr_converter._load_source_acquisition_metadata("") == (None, None)

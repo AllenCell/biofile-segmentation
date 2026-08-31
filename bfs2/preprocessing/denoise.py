@@ -611,11 +611,14 @@ def get_scene_indices(scene_sel: str, filepath: str) -> list[int]:
     # Handle empty or "all" - read scene count from file metadata
     if not scene_sel or not str(scene_sel).strip() or str(scene_sel).strip().lower() == "all":
         try:
-            from bioio import BioImage
+            # extract_metadata, not BioImage: it reads ND2 through
+            # RemoteND2Reader, so a file whose experiment record never finalized
+            # still reports its scenes. The handler below turns a reader failure
+            # into "scene 0 only", which silently drops every other scene.
+            from bfs2.io.metadata_extractor import extract_metadata
 
-            bio = BioImage(filepath)
-            scene_count = len(bio.scenes)
-            logger.info(f"Detected {scene_count} scene(s) from file metadata: {bio.scenes}")
+            scene_count = extract_metadata(filepath).n_scenes
+            logger.info(f"Detected {scene_count} scene(s) from file metadata")
             return list(range(scene_count))
         except Exception as e:
             logger.warning(f"Could not read scene metadata from {filepath}: {e}. Defaulting to scene 0.")
@@ -1272,15 +1275,17 @@ def denoise_cp3(
     max_workers = int(params.get("gpu_workers", 2))
 
     # Second-chance skip check for channels_spec="all" when CSV channel_count wasn't set:
-    # read it from BioImage metadata so the strict per-channel check can fire.
+    # read it from file metadata so the strict per-channel check can fire.
+    # extract_metadata, not BioImage: an ND2 must go through RemoteND2Reader, or
+    # a file whose experiment record never finalized raises here, leaves the
+    # count unresolved, and the skip check silently never fires.
     if skip_if_exists and expected_channel_count is None and channels_spec.lower() == "all" and not is_url:
         try:
-            from bioio import BioImage
+            from bfs2.io.metadata_extractor import extract_metadata
 
-            bio = BioImage(raw_file_str)
-            dims = bio.dims
-            if hasattr(dims, "C") and int(dims.C) > 0:
-                expected_channel_count = int(dims.C)
+            n_channels = extract_metadata(raw_file_str).n_channels
+            if n_channels > 0:
+                expected_channel_count = int(n_channels)
         except Exception as e:
             logger.warning(f"[denoise] Could not resolve channel count from {raw_file_str} for skip-if-exists: {e}")
         if expected_channel_count is not None and check_denoise_output_exists(
