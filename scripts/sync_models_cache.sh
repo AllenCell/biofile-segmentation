@@ -67,15 +67,39 @@ MSG
     exit 1
 fi
 
-mkdir -p "$DEST"
-echo "syncing  $SOURCE  ->  $DEST"
+# An EMPTY source is never legitimate here, and is the signature of a dropped
+# drvfs mount: /mnt/vast_models still exists as a bare directory when unmounted,
+# so `[ -d ]` passes. Syncing from it with --delete would wipe the cache and
+# leave a self-consistent manifest for an empty tree — the build would then bake
+# an image with no models and report success. Refuse instead.
+if [ -z "$(find "$SOURCE" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    echo "error: models source is EMPTY: $SOURCE" >&2
+    echo "       refusing to sync (this usually means the share is not mounted)." >&2
+    exit 1
+fi
+
+DEST=$(readlink -f "$DEST")
+STAGE="${DEST}.incoming"
+PREV="${DEST}.previous"
+rm -rf "$STAGE" "$PREV"
+mkdir -p "$STAGE"
+
+# Sync into a staging dir and swap only after validation, so the live cache is
+# never the thing being mutated. If the mount drops mid-rsync the damage is
+# confined to $STAGE and the cache the build reads is untouched. --link-dest
+# hardlinks the files that have not changed against the existing cache, so this
+# costs neither a second copy of 6.6 GB nor a re-transfer.
+#
 # --delete so retired checkpoints do not accumulate in the image the way they
 # did in the per-checkout models/ trees (those had grown to 14 GB / 72 files
 # against the canonical 6.6 GB / 28).
+echo "syncing  $SOURCE  ->  $DEST  (staged)"
+LINKDEST=()
+[ -d "$DEST" ] && LINKDEST=(--link-dest="$DEST")
 PRE=$(tree_digest "$SOURCE")
-rsync -a --delete ${BFS2_MODELS_STRICT_DIGEST:+--checksum} --info=progress2 "$SOURCE/" "$DEST/"
+rsync -a --delete ${BFS2_MODELS_STRICT_DIGEST:+--checksum} "${LINKDEST[@]}" --info=progress2 "$SOURCE/" "$STAGE/"
 POST=$(tree_digest "$SOURCE")
-COPIED=$(tree_digest "$DEST")
+COPIED=$(tree_digest "$STAGE")
 
 # Three-way check before the manifest is written. The manifest is the build's
 # only evidence that the cache matches the canonical tree, so it must never
@@ -94,6 +118,16 @@ if [ "$COPIED" != "$POST" ]; then
     echo "error: copy does not match source (copied=$COPIED source=$POST); re-run" >&2
     exit 1
 fi
+if [ -z "$(find "$STAGE" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+    echo "error: staged tree is empty; refusing to replace the cache" >&2
+    exit 1
+fi
+
+# Swap. Each mv within one filesystem is a single rename syscall, so the window
+# where $DEST is absent is a syscall rather than the length of an rsync.
+[ -d "$DEST" ] && mv "$DEST" "$PREV"
+mv "$STAGE" "$DEST"
+rm -rf "$PREV"
 
 # Written last, so an interrupted rsync leaves no manifest rather than one that
 # lies. rsync --delete removes any previous manifest, since it is absent from
