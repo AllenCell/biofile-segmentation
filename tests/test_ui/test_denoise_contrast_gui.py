@@ -138,3 +138,13 @@ def test_gui_write_per_position_contrast_writes_filelist_and_clears_csv(tmp_path
     resolved = load_params_csv(params_csv)
     assert "const_ch3_out_max" not in resolved  # cleared -> value lives only in the filelist rows
     assert resolved["denoise_method"] == "Constant Rescaling"
+
+
+def test_recast_uses_tile_levels_reads_registered_key():
+    """CSV strings are truthy — 'False' must resolve False; default is off."""
+    from bfs2.ui.streamlit_app.pages.preprocessing import _recast_uses_tile_levels
+
+    assert _recast_uses_tile_levels({}) is False
+    assert _recast_uses_tile_levels({"denoise_recast_use_tile_levels": "False"}) is False
+    assert _recast_uses_tile_levels({"denoise_recast_use_tile_levels": "True"}) is True
+    assert _recast_uses_tile_levels({"denoise_recast_use_tile_levels": " true "}) is True

@@ -103,15 +103,50 @@ def test_feat_compartment_encoding_roundtrips(tmp_path):
 
 
 @pytest.mark.unit
-def test_feat_mask_type_registered_in_defaults():
-    """Test that feat_mask_type has a DEFAULT_PARAMS row."""
+def test_feat_mask_type_deregistered():
+    """feat_mask_type was removed in the param audit (Track D): zero readers
+    anywhere, so its row only promised a knob that did nothing. The
+    compartment concept lives in the (live) `compartments` request field and
+    feat_compartment_encoding."""
     by_key = {r["Parameter"]: r for r in DEFAULT_PARAMS}
-    assert "feat_mask_type" in by_key
-    assert by_key["feat_mask_type"]["Stage"] == "features"
+    assert "feat_mask_type" not in by_key
 
 
 @pytest.mark.unit
-def test_feat_mask_type_roundtrips(tmp_path):
-    """Test that feat_mask_type survives GUI->CSV->reload."""
-    params = _persist_reload(tmp_path, {"feat_mask_type": "cell"})
-    assert get_param(params, "feat_mask_type", "nuclei") == "cell"
+def test_feature_request_defaults_do_not_force_cellprofiler():
+    """The request path made feat_cp_enabled ineffective: non-empty
+    shape/percentile defaults tripped batch_processor's needs_cp_sizeshape /
+    needs_cp_intensity auto-enable on every run. The CP-computed lists are
+    empty opt-in, matching the registry defaults."""
+    from pathlib import Path
+
+    from bfs2.types.requests import FeatureRequest
+
+    r = FeatureRequest(masks_dir=Path("m"), raw_dir=Path("r"), output_dir=Path("o"), project_root=Path.cwd())
+    assert r.cp_enabled is False
+    assert r.shape_basic == ""
+    assert r.shape_advanced == ""
+    assert r.percentiles == ""
+    assert r.cp_intensity == ""
+    assert r.cp_areashape == ""
+    # the non-CP basics stay default-on: a default run still measures cores
+    assert r.basic_metrics == "voxels,int_mean,int_std"
+
+
+@pytest.mark.unit
+def test_registry_and_request_cp_optin_defaults_agree():
+    """Registry (CSV) and FeatureRequest (request path) must stay aligned on
+    the empty opt-in defaults, or one entry point silently re-enables CP."""
+    from bfs2.types.requests import FeatureRequest
+
+    by_key = {r["Parameter"]: r["Value"] for r in DEFAULT_PARAMS}
+    fields = FeatureRequest.__dataclass_fields__
+    for csv_key, field_name in (
+        ("feat_shape_basic", "shape_basic"),
+        ("feat_shape_advanced", "shape_advanced"),
+        ("feat_percentiles", "percentiles"),
+        ("feat_cp_intensity", "cp_intensity"),
+        ("feat_cp_areashape", "cp_areashape"),
+    ):
+        assert by_key[csv_key] == "", f"{csv_key} registry default must stay empty opt-in"
+        assert fields[field_name].default == "", f"{field_name} request default must stay empty opt-in"

@@ -321,6 +321,12 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
         "pipeline_scenes",
         "seg_lf_nuclei",
         "seg_lf_cell",
+        "seg_multi_roi_min_gap_vox",
+        "seg_save_individual_slices",
+        "seg_save_3d_masks",
+        "pipeline_checkpoints",
+        "feat_mask_type",
+        "seg_custom_input_path",
     }
 
     # Parameters that should default to True (skip_if_exists should be True by default)

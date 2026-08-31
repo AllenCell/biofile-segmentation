@@ -532,13 +532,6 @@ def render_run_tab(params: dict, project_root: Path):
         )
         force_rerun = sm.get("pipeline_force_rerun", False)
 
-        sm.checkbox(
-            "Save Checkpoints",
-            "pipeline_checkpoints",
-            default=True,
-            help="Save state after each stage",
-        )
-
     st.divider()
 
     # Run buttons

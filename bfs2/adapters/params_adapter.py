@@ -440,8 +440,8 @@ def params_to_feature_request(
     for key, default in (
         ("feat_basic_metrics", "voxels,int_mean,int_std"),
         ("feat_position_metrics", "centroid,bbox"),
-        ("feat_shape_basic", "volume,surface_area,sphericity"),
-        ("feat_shape_advanced", "major_axis,minor_axis"),
+        ("feat_shape_basic", ""),
+        ("feat_shape_advanced", ""),
     ):
         val = _get_param(params, key, default)
         if val:
@@ -462,9 +462,9 @@ def params_to_feature_request(
         measurements=measurements,
         basic_metrics=_get_param(params, "feat_basic_metrics", "voxels,int_mean,int_std"),
         position_metrics=_get_param(params, "feat_position_metrics", "centroid,bbox"),
-        percentiles=_get_param(params, "feat_percentiles", "p25,p50,p75"),
-        shape_basic=_get_param(params, "feat_shape_basic", "volume,surface_area,sphericity"),
-        shape_advanced=_get_param(params, "feat_shape_advanced", "major_axis,minor_axis"),
+        percentiles=_get_param(params, "feat_percentiles", ""),
+        shape_basic=_get_param(params, "feat_shape_basic", ""),
+        shape_advanced=_get_param(params, "feat_shape_advanced", ""),
         # CellProfiler master + per-suite toggles
         cp_enabled=_get_param(params, "feat_cp_enabled", False),
         cp_use_gpu=_get_param(params, "cp_use_gpu", True),
@@ -483,8 +483,8 @@ def params_to_feature_request(
         cp_enable_costes=_get_param(params, "cp_enable_costes", False),
         cp_enable_rwc=_get_param(params, "cp_enable_rwc", False),
         # CellProfiler legacy measurement-selection strings (GUI-canonical defaults)
-        cp_intensity=_get_param(params, "feat_cp_intensity", "IntegratedIntensity,MeanIntensity,StdIntensity"),
-        cp_areashape=_get_param(params, "feat_cp_areashape", "Area,Perimeter,FormFactor"),
+        cp_intensity=_get_param(params, "feat_cp_intensity", ""),
+        cp_areashape=_get_param(params, "feat_cp_areashape", ""),
         cp_texture=_get_param(params, "feat_cp_texture", ""),
         cp_neighbors=_get_param(params, "feat_cp_neighbors", ""),
         cp_texture_scale=str(_get_param(params, "cp_texture_scales", "3")),

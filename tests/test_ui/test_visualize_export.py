@@ -606,3 +606,205 @@ def test_export_name_with_glob_metacharacters_is_matched_literally(tmp_path, mon
     assert calls["success"], f"a literal export name was globbed as a pattern: {calls}"
     assert not calls["error"]
     assert f"{weird}.tiff" in calls["success"][0], f"wrong file reported: {calls['success']}"
+
+
+# --------------------------------------------------------------- Audit B2
+# Burned-in annotations: mask overlay + opacity, scale bar, track styling.
+
+from bfs2.types.requests import TrackOverlayExportRequest  # noqa: E402
+from bfs2.ui.streamlit_app.pages.visualize import (  # noqa: E402
+    _annotate_projection,
+    _blend_label_overlay,
+    _draw_frame_annotations,
+    _draw_scalebar,
+    _format_frame_timestamp,
+    _nice_scalebar_um,
+    _track_color_map,
+)
+
+
+def _write_masks(root, shape=(6, 16, 16)):
+    d = root / "segmented" / "exp_S0"
+    d.mkdir(parents=True, exist_ok=True)
+    labels = np.zeros(shape, np.uint16)
+    labels[:, 2:6, 2:6] = 1
+    labels[:, 9:13, 9:13] = 2
+    tifffile.imwrite(d / "exp_S0_C0_T0001.tif", labels)
+    return labels
+
+
+def test_no_annotations_pass_projection_through_bit_exact(tmp_path):
+    req = _build_projection_request(tmp_path / "p.tif", tmp_path)
+    data = np.arange(64, dtype=np.uint16).reshape(8, 8)
+    out = _annotate_projection(req, data)
+    assert out is data
+
+
+def test_scalebar_without_pixel_size_is_skipped_not_failed(tmp_path):
+    req = _build_projection_request(tmp_path / "p.tif", tmp_path, export_scalebar=True)
+    data = np.arange(64, dtype=np.uint16).reshape(8, 8)
+    out = _annotate_projection(req, data)
+    assert out is data
+
+
+def test_overlay_export_writes_an_rgb_render(tmp_path):
+    _write_project(tmp_path, scenes=("exp_S0",), channels=(0,), timepoints=1)
+    _write_masks(tmp_path)
+    out = tmp_path / "p.tif"
+    export_max_projection(_build_projection_request(out, tmp_path, proj_overlay_masks=True, proj_opacity=1.0))
+    written = tifffile.imread(str(out))
+    assert written.ndim == 3 and written.shape[-1] == 3 and written.dtype == np.uint8
+    # the two label footprints carry different colors at full opacity
+    assert not np.array_equal(written[3, 3], written[10, 10])
+
+
+def test_overlay_with_missing_masks_still_exports(tmp_path):
+    _write_project(tmp_path, scenes=("exp_S0",), channels=(0,), timepoints=1)
+    out = tmp_path / "p.tif"
+    export_max_projection(_build_projection_request(out, tmp_path, proj_overlay_masks=True))
+    assert out.exists()
+
+
+def test_blend_label_overlay_changes_only_labeled_pixels():
+    rgb = np.full((8, 8, 3), 100, np.uint8)
+    labels = np.zeros((8, 8), np.int32)
+    labels[2:4, 2:4] = 7
+    out = _blend_label_overlay(rgb, labels, 0.5)
+    assert np.array_equal(out[labels == 0], rgb[labels == 0])
+    assert not np.array_equal(out[labels == 7], rgb[labels == 7])
+    # zero opacity is a no-op
+    assert np.array_equal(_blend_label_overlay(rgb, labels, 0.0), rgb)
+
+
+@pytest.mark.parametrize(
+    ("target", "expected"),
+    [(37.0, 20.0), (9.0, 5.0), (100.0, 100.0), (0.4, 0.2), (2.0, 2.0)],
+)
+def test_nice_scalebar_lengths(target, expected):
+    assert _nice_scalebar_um(target) == expected
+
+
+def test_draw_scalebar_burns_white_pixels_bottom_right():
+    rgb = np.zeros((80, 120, 3), np.uint8)
+    out = _draw_scalebar(rgb, um_per_px=0.5)
+    assert out[-12:, 60:, :].max() == 255
+    assert np.array_equal(rgb, np.zeros_like(rgb)), "input must not be mutated"
+
+
+def test_track_color_map_track_id_is_distinct_per_track():
+    tracks = {1: [(0, 0, 1.0, 1.0)], 2: [(0, 0, 5.0, 5.0)]}
+    colors = _track_color_map(tracks, "track_id")
+    assert colors[1] != colors[2]
+
+
+def test_track_color_map_velocity_separates_fast_from_slow():
+    slow = [(t, 0, 0.0, float(t)) for t in range(5)]  # 1 px/frame
+    fast = [(t, 0, 0.0, float(t * 10)) for t in range(5)]  # 10 px/frame
+    colors = _track_color_map({1: slow, 2: fast}, "velocity")
+    assert colors[1] != colors[2]
+    # single-point track (no steps) still gets a color, deterministically
+    only = _track_color_map({9: [(0, 0, 1.0, 1.0)]}, "velocity")
+    assert 9 in only
+
+
+def test_format_frame_timestamp_modes():
+    assert _format_frame_timestamp(5, None) == "t=5"
+    assert _format_frame_timestamp(10, 2.0) == "20 min"
+    assert _format_frame_timestamp(45, 2.0) == "1:30 h"
+    assert _format_frame_timestamp(0, 2.0) == "0 min"
+    # rounding at an hour boundary must carry, never render ":60"
+    assert _format_frame_timestamp(399, 0.3) == "2:00 h"  # 119.7 min
+    assert _format_frame_timestamp(60, 1.0) == "1:00 h"
+
+
+def test_draw_frame_annotations_burns_labels_and_timestamp():
+    pytest.importorskip("PIL")
+    frame = np.zeros((60, 90, 3), np.uint8)
+    out = _draw_frame_annotations(frame, [("12", 30, 40)], "20 min")
+    assert out.shape == frame.shape
+    assert int(out.sum()) > 0
+    # nothing requested -> exact passthrough
+    assert _draw_frame_annotations(frame, [], None) is frame
+
+
+def test_track_overlay_export_honours_ids_and_timestamp(tmp_path, monkeypatch):
+    pytest.importorskip("PIL")
+    import json
+
+    import bfs2.ui.streamlit_app.pages.visualize as viz
+
+    if not viz.HAS_IMAGEIO:
+        pytest.skip("imageio not installed")
+    _write_project(tmp_path, scenes=("exp_S0",), channels=(0,), timepoints=2, shape=(4, 48, 64))
+    track_dir = tmp_path / "tracked" / "exp_S0_tracked"
+    track_dir.mkdir(parents=True)
+    tracks = {
+        "tracks": [
+            {"track_id": 1, "points": [{"t": 0, "y": 10, "x": 10}, {"t": 1, "y": 12, "x": 14}]},
+            {"track_id": 2, "points": [{"t": 0, "y": 30, "x": 40}, {"t": 1, "y": 30, "x": 42}]},
+        ]
+    }
+    (track_dir / "tracking_data.json").write_text(json.dumps(tracks))
+    out = tmp_path / "t.gif"
+    request = TrackOverlayExportRequest(
+        output_file=out,
+        project_root=tmp_path,
+        track_color_by="velocity",
+        track_show_ids=True,
+        export_timestamp=True,
+        frame_interval_min=2.0,
+    )
+    viz.export_track_overlay(request)
+    assert out.exists() and out.stat().st_size > 0
+
+
+def test_nice_scalebar_non_positive_target_falls_back():
+    assert _nice_scalebar_um(0.0) == 1.0
+    assert _nice_scalebar_um(-5.0) == 1.0
+
+
+def test_scalebar_survives_a_broken_pil(monkeypatch):
+    """The unlabeled bar still lands if PIL cannot be imported."""
+    import sys
+
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    rgb = np.zeros((80, 120, 3), np.uint8)
+    out = _draw_scalebar(rgb, um_per_px=0.5)
+    assert out[-12:, 60:, :].max() == 255
+
+
+def test_frame_annotations_skip_without_pil(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    frame = np.zeros((20, 30, 3), np.uint8)
+    out = _draw_frame_annotations(frame, [("1", 5, 5)], "t=0")
+    assert out is frame
+
+
+def test_build_track_overlay_frames_draws_ids_and_timestamp(tmp_path):
+    """The frame builder runs without imageio and burns the requested annotations."""
+    pytest.importorskip("PIL")
+    from bfs2.ui.streamlit_app.pages.visualize import _build_track_overlay_frames, _track_color_map
+
+    _write_project(tmp_path, scenes=("exp_S0",), channels=(0,), timepoints=2, shape=(4, 48, 64))
+    image_files = find_image_files(tmp_path, "preprocessed")
+    tracks = {
+        1: [(0, 0, 10.0, 10.0), (1, 0, 12.0, 14.0)],
+        2: [(0, 0, 30.0, 40.0), (1, 0, 30.0, 42.0)],
+    }
+    request = TrackOverlayExportRequest(
+        output_file=tmp_path / "t.gif",
+        project_root=tmp_path,
+        track_color_by="velocity",
+        track_show_ids=True,
+        export_timestamp=True,
+        frame_interval_min=2.0,
+    )
+    frames = _build_track_overlay_frames(request, tracks, _track_color_map(tracks, "velocity"), image_files, 2)
+    assert len(frames) == 2
+    assert all(f.dtype == np.uint8 and f.shape == (48, 64, 3) for f in frames)
+    # annotations change the frames relative to a run with them off
+    plain_request = TrackOverlayExportRequest(output_file=tmp_path / "t2.gif", project_root=tmp_path)
+    plain = _build_track_overlay_frames(plain_request, tracks, _track_color_map(tracks, "track_id"), image_files, 2)
+    assert not np.array_equal(frames[0], plain[0])

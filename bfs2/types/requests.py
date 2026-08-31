@@ -36,6 +36,7 @@ __all__ = [
     "PluginsRequest",
     "NullModelRequest",
     "PROJECTION_TYPES",
+    "TRACK_COLOR_MODES",
     "MONTAGE_TYPES",
     "VisualizationExportRequest",
     "MaxProjectionExportRequest",
@@ -63,6 +64,9 @@ def _generate_analysis_id() -> str:
 #: Reductions the Max Projection export can apply along Z. Each name is also the
 #: numpy function the exporter calls, so the two cannot drift apart.
 PROJECTION_TYPES = ("max", "mean", "sum", "std")
+
+#: Track-overlay coloring modes with an actual data source in the exporter.
+TRACK_COLOR_MODES = ("track_id", "velocity")
 
 #: What a Montage's panels are. Each name is a branch in ``export_montage``, so
 #: an unlisted value would build an empty panel list and export nothing.
@@ -148,6 +152,27 @@ def _int_param(params: dict[str, str], name: str, default: int) -> int:
                 f"Set {name} to {meaning} in configs/processing_parameters.csv."
             )
     return get_param(params, name, default)
+
+
+def _optional_positive_float(params: dict[str, str], *names: str) -> float | None:
+    """First positive, finite float among the named CSV cells, else None.
+
+    Blank, absent, unparsable, non-finite, and non-positive cells all read as
+    "unknown" rather than raising — these feed optional annotations (scale bar,
+    timestamp) that are simply skipped when the metadata is missing.
+    """
+    for name in names:
+        value = params.get(name)
+        raw = "" if value is None else str(value).strip()
+        if not raw:
+            continue
+        try:
+            numeric = float(raw)
+        except ValueError:
+            continue
+        if math.isfinite(numeric) and numeric > 0:
+            return numeric
+    return None
 
 
 @dataclass
@@ -668,7 +693,13 @@ class TrainingRequest(BaseRequest):
         # A negative bin width makes the CNR binning nonsensical rather than
         # disabled, and a negative size filter silently keeps everything; both
         # read as "off" at a glance, so reject them instead.
-        for name in ("eval_batch_size", "eval_max_slices", "eval_max_volumes", "eval_min_pred_size", "eval_cnr_bin_width"):
+        for name in (
+            "eval_batch_size",
+            "eval_max_slices",
+            "eval_max_volumes",
+            "eval_min_pred_size",
+            "eval_cnr_bin_width",
+        ):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must be >= 0, got {getattr(self, name)!r}")
         # Coerce eval_gpu_devices entries to non-negative ints, dropping invalid/duplicate ids.
@@ -1209,12 +1240,16 @@ class FeatureRequest(BaseRequest):
     # GPU basic measurements toggle
     gpu_basic_enabled: bool = True
 
-    # Detailed measurement categories
+    # Detailed measurement categories. The shape/percentile lists are computed
+    # by CellProfiler and therefore default EMPTY (opt-in): a non-empty default
+    # trips the auto-enable in batch_processor (needs_cp_sizeshape/intensity)
+    # and silently force-enables CellProfiler with cp_enabled=False — matching
+    # the registry's empty feat_shape_basic/feat_shape_advanced/feat_percentiles.
     basic_metrics: str = "voxels,int_mean,int_std"
     position_metrics: str = "centroid,bbox"
-    percentiles: str = "p25,p50,p75"
-    shape_basic: str = "volume,surface_area,sphericity"
-    shape_advanced: str = "major_axis,minor_axis"
+    percentiles: str = ""
+    shape_basic: str = ""
+    shape_advanced: str = ""
 
     # CellProfiler measurements
     cp_enabled: bool = False
@@ -1241,9 +1276,11 @@ class FeatureRequest(BaseRequest):
     cp_enable_manders: bool = False
     cp_enable_costes: bool = False
     cp_enable_rwc: bool = False
-    # Feature list strings (legacy/alternative way to specify)
-    cp_intensity: str = "IntegratedIntensity,MeanIntensity,StdIntensity"
-    cp_areashape: str = "Area,Perimeter,FormFactor"
+    # Feature list strings (legacy/alternative way to specify). Empty opt-in
+    # like the cp_enable_* flags: a non-empty default forces the intensity and
+    # sizeshape suites into every CP config regardless of the checkboxes.
+    cp_intensity: str = ""
+    cp_areashape: str = ""
     cp_texture: str = ""
     cp_neighbors: str = ""
 
@@ -1567,13 +1604,32 @@ class MaxProjectionExportRequest(VisualizationExportRequest):
     Attributes:
         proj_type: Reduction applied along Z ("max", "mean", "sum", "std")
         proj_z_range: Inclusive (start, end) Z indices, or None for the full stack
+        proj_overlay_masks: Blend the segmentation label projection over the image
+        proj_opacity: Overlay blend opacity in [0, 1] (used when proj_overlay_masks)
+        export_scalebar: Burn a scale bar into the exported image
+        scalebar_um_per_px: XY pixel size in micrometers for the scale bar, or
+            None when unknown (the bar is skipped with a warning)
     """
 
     proj_type: str = "max"
     proj_z_range: tuple[int, int] | None = None
+    proj_overlay_masks: bool = False
+    proj_opacity: float = 0.3
+    export_scalebar: bool = False
+    scalebar_um_per_px: float | None = None
 
     def __post_init__(self):
         super().__post_init__()
+        if not 0.0 <= float(self.proj_opacity) <= 1.0:
+            raise ValueError(
+                f"proj_opacity is {self.proj_opacity!r}, but it must be between 0 and 1. "
+                f"Set proj_opacity in configs/processing_parameters.csv."
+            )
+        if self.scalebar_um_per_px is not None and self.scalebar_um_per_px <= 0:
+            raise ValueError(
+                f"scalebar_um_per_px is {self.scalebar_um_per_px!r}, but a pixel size must be positive. "
+                f"Set voxel_xy_um in configs/processing_parameters.csv, or leave it blank to skip the scale bar."
+            )
         if self.proj_type not in PROJECTION_TYPES:
             raise ValueError(
                 f"proj_type is {self.proj_type!r}, but it must be one of "
@@ -1614,7 +1670,7 @@ class MaxProjectionExportRequest(VisualizationExportRequest):
     @classmethod
     def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> MaxProjectionExportRequest:
         """Build the request from a ``processing_parameters.csv`` mapping."""
-        from bfs2.config.params_io import parse_z_range
+        from bfs2.config.params_io import get_param, parse_z_range
 
         return cls(
             export_type="Max Projection",
@@ -1622,6 +1678,10 @@ class MaxProjectionExportRequest(VisualizationExportRequest):
             project_root=project_root,
             proj_type=str(params.get("proj_type", "max") or "max").lower(),
             proj_z_range=parse_z_range(str(params.get("proj_z_range", "") or "")),
+            proj_overlay_masks=get_param(params, "proj_overlay_masks", False),
+            proj_opacity=get_param(params, "proj_opacity", 0.3),
+            export_scalebar=get_param(params, "export_scalebar", False),
+            scalebar_um_per_px=_optional_positive_float(params, "voxel_xy_um", "pixel_size_xy"),
         )
 
 
@@ -1684,25 +1744,58 @@ class TrackOverlayExportRequest(VisualizationExportRequest):
     Attributes:
         track_fps: Playback rate in frames per second
         track_tail: How many previous frames of each track to draw behind it
+        track_color_by: Track coloring — "track_id" (distinct color per track)
+            or "velocity" (colormapped by mean step speed)
+        track_show_ids: Draw each track's id beside its current-position marker
+        export_timestamp: Burn a timestamp into each frame
+        frame_interval_min: Minutes per frame for the timestamp, or None to
+            label frames by index
     """
 
     track_fps: int = 10
     track_tail: int = 10
+    track_color_by: str = "track_id"
+    track_show_ids: bool = False
+    export_timestamp: bool = False
+    frame_interval_min: float | None = None
 
     def __post_init__(self):
         super().__post_init__()
         _require_at_least(self, "track_fps")
         _require_at_least(self, "track_tail")
+        if self.track_color_by not in TRACK_COLOR_MODES:
+            raise ValueError(
+                f"track_color_by is {self.track_color_by!r}, but it must be one of "
+                f"{', '.join(TRACK_COLOR_MODES)}. Set track_color_by in configs/processing_parameters.csv."
+            )
+        if self.frame_interval_min is not None and self.frame_interval_min <= 0:
+            raise ValueError(
+                f"frame_interval_min is {self.frame_interval_min!r}, but minutes per frame must be positive. "
+                f"Set frame_interval_min in configs/processing_parameters.csv, or leave it blank to "
+                f"label frames by index."
+            )
 
     @classmethod
     def from_params(cls, params: dict[str, str], output_file: Path, project_root: Path) -> TrackOverlayExportRequest:
         """Build the request from a ``processing_parameters.csv`` mapping."""
+        from bfs2.config.params_io import get_param
+
+        # Older CSVs may carry retired coloring modes ("class", "custom") that
+        # never had a data source; read them as the default rather than failing
+        # the whole export.
+        color_by = str(params.get("track_color_by", "track_id") or "track_id").strip().lower()
+        if color_by not in TRACK_COLOR_MODES:
+            color_by = "track_id"
         return cls(
             export_type="Track Overlay Video",
             output_file=output_file,
             project_root=project_root,
             track_fps=_int_param(params, "track_fps", 10),
             track_tail=_int_param(params, "track_tail", 10),
+            track_color_by=color_by,
+            track_show_ids=get_param(params, "track_show_ids", False),
+            export_timestamp=get_param(params, "export_timestamp", False),
+            frame_interval_min=_optional_positive_float(params, "frame_interval_min"),
         )
 
 

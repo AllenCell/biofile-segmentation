@@ -463,3 +463,79 @@ def test_failed_export_result_reports_no_files():
     assert as_dict["output_files"] == []
     assert as_dict["output_dir"] is None
     assert result.is_success() is False
+
+
+# --------------------------------------------------------------------------- #
+# Audit B2 — burned-in annotation and track-styling fields
+# --------------------------------------------------------------------------- #
+
+
+def test_projection_overlay_and_scalebar_fields_parse_from_params(tmp_path):
+    built = MaxProjectionExportRequest.from_params(
+        {"proj_overlay_masks": "True", "proj_opacity": "0.5", "export_scalebar": "True", "voxel_xy_um": "0.65"},
+        tmp_path / "p.tif",
+        tmp_path,
+    )
+    assert built.proj_overlay_masks is True
+    assert built.proj_opacity == 0.5
+    assert built.export_scalebar is True
+    assert built.scalebar_um_per_px == 0.65
+
+
+def test_scalebar_pixel_size_falls_back_to_the_alias_then_none(tmp_path):
+    built = MaxProjectionExportRequest.from_params(
+        {"voxel_xy_um": "", "pixel_size_xy": "0.108"}, tmp_path / "p.tif", tmp_path
+    )
+    assert built.scalebar_um_per_px == 0.108
+    built = MaxProjectionExportRequest.from_params(
+        {"voxel_xy_um": "abc", "pixel_size_xy": "-1"}, tmp_path / "p.tif", tmp_path
+    )
+    assert built.scalebar_um_per_px is None
+
+
+@pytest.mark.parametrize("opacity", [-0.1, 1.5])
+def test_out_of_range_opacity_is_rejected(tmp_path, opacity):
+    with pytest.raises(ValueError, match="proj_opacity"):
+        MaxProjectionExportRequest(output_file=tmp_path / "p.tif", project_root=tmp_path, proj_opacity=opacity)
+
+
+def test_non_positive_pixel_size_is_rejected_on_direct_construction(tmp_path):
+    with pytest.raises(ValueError, match="scalebar_um_per_px"):
+        MaxProjectionExportRequest(output_file=tmp_path / "p.tif", project_root=tmp_path, scalebar_um_per_px=0.0)
+
+
+def test_track_styling_fields_parse_from_params(tmp_path):
+    built = TrackOverlayExportRequest.from_params(
+        {
+            "track_color_by": "velocity",
+            "track_show_ids": "True",
+            "export_timestamp": "True",
+            "frame_interval_min": "2.5",
+        },
+        tmp_path / "t.mp4",
+        tmp_path,
+    )
+    assert built.track_color_by == "velocity"
+    assert built.track_show_ids is True
+    assert built.export_timestamp is True
+    assert built.frame_interval_min == 2.5
+
+
+@pytest.mark.parametrize("legacy", ["class", "custom", "", "  "])
+def test_retired_color_modes_read_as_the_default(tmp_path, legacy):
+    """Old CSVs may carry modes that never had a data source; don't fail the export."""
+    built = TrackOverlayExportRequest.from_params({"track_color_by": legacy}, tmp_path / "t.mp4", tmp_path)
+    assert built.track_color_by == "track_id"
+
+
+def test_unknown_color_mode_is_rejected_on_direct_construction(tmp_path):
+    with pytest.raises(ValueError, match="track_color_by"):
+        TrackOverlayExportRequest(output_file=tmp_path / "t.mp4", project_root=tmp_path, track_color_by="class")
+
+
+def test_blank_or_non_positive_interval_labels_frames_by_index(tmp_path):
+    for cell in ("", "0", "-3", "nan"):
+        built = TrackOverlayExportRequest.from_params({"frame_interval_min": cell}, tmp_path / "t.mp4", tmp_path)
+        assert built.frame_interval_min is None
+    with pytest.raises(ValueError, match="frame_interval_min"):
+        TrackOverlayExportRequest(output_file=tmp_path / "t.mp4", project_root=tmp_path, frame_interval_min=-1.0)

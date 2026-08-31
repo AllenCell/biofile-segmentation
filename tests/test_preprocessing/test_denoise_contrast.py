@@ -8,6 +8,7 @@ raw_max = mult x median-per-slice-p99, out_min = modal background, denoise_metho
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -25,11 +26,13 @@ def _write_float_stats(
     with_input: bool = True,
     msp99: float | None = None,
     histogram: dict | None = None,
+    tile_levels: list[tuple[float, float]] | None = None,
 ) -> None:
     """Write per-scene denoise ``float_stats_ch{ch}.json`` sidecars (one per (p99, mode, in999)).
 
     ``msp99`` adds ``input_stats.median_slice_p99`` (the debris-robust raw_max base);
-    ``histogram`` adds the OUTPUT histogram that drives the P99.99 out_max override."""
+    ``histogram`` adds the OUTPUT histogram that drives the P99.99 out_max override;
+    ``tile_levels`` adds the per-scene ``tile_low``/``tile_high`` pairs (#688 sidecars)."""
     dn = project_dir / "preprocessed" / dc.STEP_FOLDERS["denoise"]
     for i, (p99, mode, in999) in enumerate(samples):
         scene = dn / f"00{i}_x_S0"
@@ -41,6 +44,8 @@ def _write_float_stats(
                 d["input_stats"]["median_slice_p99"] = msp99
         if histogram is not None:
             d["histogram"] = histogram
+        if tile_levels is not None:
+            d["tile_low"], d["tile_high"] = tile_levels[i]
         (scene / f"float_stats_ch{ch}.json").write_text(json.dumps({str(ch): d}))
 
 
@@ -239,3 +244,81 @@ def test_selfcal_recast_endpoints_fractional_black_k():
     out = np.linspace(0.0, 1.0, 10000, dtype=np.float32)
     omin, _ = dc.selfcal_recast_endpoints(out, bg_mode=0.02, sigma_bg=0.01, black_k=3.5)
     assert omin == pytest.approx(0.02 + 3.5 * 0.01)
+
+
+def test_read_float_stats_sidecars_aggregates_tile_levels(tmp_path):
+    """Tile levels: floor = median of scene floors, ceiling = brightest scene's ceiling."""
+    proj = tmp_path / "p"
+    _write_float_stats(proj, 3, [(0.4, 0.02, 684.0), (0.6, 0.04, 720.0)], tile_levels=[(0.01, 0.5), (0.03, 0.9)])
+    fs = dc.read_float_stats_sidecars(proj, 3)
+    assert fs["tile_low"] == 0.02  # median(0.01, 0.03)
+    assert fs["tile_high"] == 0.9  # max(0.5, 0.9)
+
+
+def test_read_float_stats_sidecars_old_sidecars_have_nan_tile_levels(tmp_path):
+    proj = tmp_path / "p"
+    _write_float_stats(proj, 3, [(0.4, 0.02, 684.0)])
+    fs = dc.read_float_stats_sidecars(proj, 3)
+    assert math.isnan(fs["tile_low"]) and math.isnan(fs["tile_high"])
+
+
+def test_optimize_contrast_tile_levels_opt_in(tmp_path):
+    """use_tile_levels=True recasts from the tile floor/ceiling; default is unchanged."""
+    proj = tmp_path / "p"
+    _write_float_stats(proj, 3, [(0.4, 0.02, 684.0), (0.6, 0.04, 720.0)], tile_levels=[(0.01, 0.5), (0.03, 0.9)])
+    default_edits = dc.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2)
+    tile_edits = dc.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2, use_tile_levels=True)
+    # default path untouched by the new sidecar keys
+    assert default_edits["const_ch3_out_min"] == "0.03"
+    assert default_edits["const_ch3_out_max"] == f"{0.5 * 1.2:.6g}"
+    # tile path: floor and ceiling x (1+headroom); raw_max unchanged
+    assert tile_edits["const_ch3_out_min"] == "0.02"
+    assert tile_edits["const_ch3_out_max"] == f"{0.9 * 1.2:.6g}"
+    assert tile_edits["const_ch3_raw_max"] == default_edits["const_ch3_raw_max"]
+
+
+def test_optimize_contrast_tile_levels_falls_back_on_old_sidecars(tmp_path):
+    """Opt-in with pre-#688 sidecars (no tile keys) lands the classic recast."""
+    proj = tmp_path / "p"
+    _write_float_stats(proj, 3, [(0.4, 0.02, 684.0), (0.6, 0.04, 720.0)])
+    tile_edits = dc.compute_optimize_contrast_edits(proj, {"nuclei": 3}, headroom=0.2, use_tile_levels=True)
+    assert tile_edits["const_ch3_out_min"] == "0.03"
+    assert tile_edits["const_ch3_out_max"] == f"{0.5 * 1.2:.6g}"
+
+
+def test_apply_tile_levels_recast_rejects_degenerate_levels():
+    recast = {"out_min": 0.1, "out_max": 0.7, "raw_max": 2000.0}
+    assert dc.apply_tile_levels_recast(recast, {"tile_low": 0.5, "tile_high": 0.5}, 0.2) is False
+    assert recast["out_min"] == 0.1 and recast["out_max"] == 0.7
+
+
+def test_per_scene_tile_levels_opt_in(tmp_path):
+    """The per-position recast honours use_tile_levels from its own scene sidecar."""
+    proj = tmp_path / "p"
+    _write_float_stats(proj, 3, [(0.4, 0.02, 684.0)], tile_levels=[(0.01, 0.5)])
+    scene_dir = proj / "preprocessed" / dc.STEP_FOLDERS["denoise"] / "000_x_S0"
+    default_edits = dc.compute_optimize_contrast_edits_per_scene(scene_dir, {"nuclei": 3}, headroom=0.2)
+    tile_edits = dc.compute_optimize_contrast_edits_per_scene(
+        scene_dir, {"nuclei": 3}, headroom=0.2, use_tile_levels=True
+    )
+    assert default_edits["const_ch3_out_min"] == "0.02"
+    assert tile_edits["const_ch3_out_min"] == "0.01"
+    assert tile_edits["const_ch3_out_max"] == f"{0.5 * 1.2:.6g}"
+
+
+def test_apply_tile_levels_recast_rejects_non_finite_levels():
+    """An inf from a corrupt sidecar must not become an invalid out_max."""
+    recast = {"out_min": 0.1, "out_max": 0.7, "raw_max": 2000.0}
+    assert dc.apply_tile_levels_recast(recast, {"tile_low": 0.01, "tile_high": float("inf")}, 0.2) is False
+    assert dc.apply_tile_levels_recast(recast, {"tile_low": float("-inf"), "tile_high": 0.9}, 0.2) is False
+    assert recast["out_min"] == 0.1 and recast["out_max"] == 0.7
+
+
+def test_tile_high_aggregation_ignores_non_finite_scene_values(tmp_path):
+    """max() is order-dependent with NaN: one corrupt scene must not poison the plate ceiling."""
+    proj = tmp_path / "p"
+    _write_float_stats(
+        proj, 3, [(0.4, 0.02, 684.0), (0.6, 0.04, 720.0)], tile_levels=[(0.01, float("nan")), (0.03, 0.9)]
+    )
+    fs = dc.read_float_stats_sidecars(proj, 3)
+    assert fs["tile_high"] == 0.9
