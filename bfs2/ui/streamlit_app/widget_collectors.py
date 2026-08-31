@@ -244,20 +244,6 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_multi_roi_max_components",
         "seg_multi_roi_min_gap_vox",
         "seg_multi_roi_open_radius",
-        # Nuclei 3D preprocessing
-        "seg_nuclei_3d_stretch_method",
-        "seg_nuclei_3d_enable_percentile_stretch",
-        "seg_nuclei_3d_percentile_low",
-        "seg_nuclei_3d_percentile_high",
-        "seg_nuclei_3d_norm3d",
-        "seg_nuclei_3d_invert",
-        # Cell 3D preprocessing
-        "seg_cell_3d_stretch_method",
-        "seg_cell_3d_enable_percentile_stretch",
-        "seg_cell_3d_percentile_low",
-        "seg_cell_3d_percentile_high",
-        "seg_cell_3d_norm3d",
-        "seg_cell_3d_invert",
         # Merge detection
         "seg_enable_merged",
         "seg_merged_volume_threshold",
@@ -317,7 +303,10 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_stitch_stretch_method",
         "seg_stitch_enable_percentile_stretch",
         "seg_stitch_noise_floor_enable",
-        "seg_stitch_noise_floor_value",
+        "seg_stitch_noise_floor_scale",
+        "seg_stitch_noise_floor_min",
+        "seg_stitch_smooth_radius",
+        "seg_stitch_sharpen_radius",
         # Legacy 3D flow params
         "seg_flow_percentile_low",
         "seg_flow_percentile_high",
@@ -326,7 +315,19 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_flow_stretch_method",
         "seg_flow_enable_percentile_stretch",
         "seg_flow_noise_floor_enable",
-        "seg_flow_noise_floor_value",
+        "seg_flow_noise_floor_scale",
+        "seg_flow_noise_floor_min",
+        "seg_flow_smooth_radius",
+        "seg_flow_sharpen_radius",
+        # Cell preprocessing (widget session keys equal the param names)
+        "seg_cell_stitch_noise_floor_scale",
+        "seg_cell_stitch_noise_floor_min",
+        "seg_cell_stitch_smooth_radius",
+        "seg_cell_stitch_sharpen_radius",
+        "seg_cell_flow_noise_floor_scale",
+        "seg_cell_flow_noise_floor_min",
+        "seg_cell_flow_smooth_radius",
+        "seg_cell_flow_sharpen_radius",
         "seg_flow3d_smooth",
     ]
     return _collect_from_session(keys)

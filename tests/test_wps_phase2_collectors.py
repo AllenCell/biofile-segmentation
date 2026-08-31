@@ -116,6 +116,20 @@ _SEG_2D_LEGACY_KEYS = [
     "seg_cell_2d_percentile_high",
     "seg_cell_2d_norm3d",
     "seg_cell_2d_invert",
+    # The 3d generation is equally unreachable: select_compartment_preproc_prefix
+    # only ever produces seg_stitch_/seg_flow_/seg_cell_stitch_/seg_cell_flow_.
+    "seg_nuclei_3d_stretch_method",
+    "seg_nuclei_3d_enable_percentile_stretch",
+    "seg_nuclei_3d_percentile_low",
+    "seg_nuclei_3d_percentile_high",
+    "seg_nuclei_3d_norm3d",
+    "seg_nuclei_3d_invert",
+    "seg_cell_3d_stretch_method",
+    "seg_cell_3d_enable_percentile_stretch",
+    "seg_cell_3d_percentile_low",
+    "seg_cell_3d_percentile_high",
+    "seg_cell_3d_norm3d",
+    "seg_cell_3d_invert",
 ]
 
 
@@ -129,15 +143,24 @@ def test_collect_segment_drops_legacy_2d_keys():
 
 
 @pytest.mark.unit
-def test_collect_segment_keeps_3d_preprocessing_keys():
-    """M-SEG2: the 3D preprocessing keys (the kept ones) are still collected."""
+def test_collect_segment_keeps_live_preprocessing_keys():
+    """The live prefix families (seg_stitch_*/seg_flow_*) are still collected."""
     session = {
-        "seg_nuclei_3d_stretch_method": "percentile",
-        "seg_cell_3d_invert": True,
+        "seg_stitch_stretch_method": "percentile",
+        "seg_flow_invert": True,
+        "seg_stitch_noise_floor_scale": "2.5",
+        "seg_flow_smooth_radius": "1",
     }
     values = _patched_collector(widget_collectors.collect_segment_widgets, session)
-    assert values["seg_nuclei_3d_stretch_method"] == "percentile"
-    assert values["seg_cell_3d_invert"] == "true"
+    assert values["seg_stitch_stretch_method"] == "percentile"
+    assert values["seg_flow_invert"] == "true"
+    assert values["seg_stitch_noise_floor_scale"] == "2.5"
+    assert values["seg_flow_smooth_radius"] == "1"
+    # cell family too — the Save buttons rebuild params from this sweep
+    session = {"seg_cell_stitch_noise_floor_min": "0.1", "seg_cell_flow_sharpen_radius": "2"}
+    values = _patched_collector(widget_collectors.collect_segment_widgets, session)
+    assert values["seg_cell_stitch_noise_floor_min"] == "0.1"
+    assert values["seg_cell_flow_sharpen_radius"] == "2"
 
 
 # ---------------------------------------------------------------------------

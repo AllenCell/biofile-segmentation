@@ -13,7 +13,7 @@ from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.config.params_io import load_params_csv, save_params_csv
 from bfs2.segmentation.orchestrator import select_compartment_preproc_prefix
 
-# The 16 cell-preprocessing keys registered for H4.
+# The cell-preprocessing keys registered for H4.
 CELL_PREPROC_KEYS = [
     "seg_cell_stitch_percentile_low",
     "seg_cell_stitch_percentile_high",
@@ -22,7 +22,10 @@ CELL_PREPROC_KEYS = [
     "seg_cell_stitch_stretch_method",
     "seg_cell_stitch_enable_percentile_stretch",
     "seg_cell_stitch_noise_floor_enable",
-    "seg_cell_stitch_noise_floor_value",
+    "seg_cell_stitch_noise_floor_scale",
+    "seg_cell_stitch_noise_floor_min",
+    "seg_cell_stitch_smooth_radius",
+    "seg_cell_stitch_sharpen_radius",
     "seg_cell_flow_percentile_low",
     "seg_cell_flow_percentile_high",
     "seg_cell_flow_norm3d",
@@ -30,7 +33,10 @@ CELL_PREPROC_KEYS = [
     "seg_cell_flow_stretch_method",
     "seg_cell_flow_enable_percentile_stretch",
     "seg_cell_flow_noise_floor_enable",
-    "seg_cell_flow_noise_floor_value",
+    "seg_cell_flow_noise_floor_scale",
+    "seg_cell_flow_noise_floor_min",
+    "seg_cell_flow_smooth_radius",
+    "seg_cell_flow_sharpen_radius",
 ]
 
 
@@ -105,7 +111,10 @@ def test_cell_preproc_defaults_mirror_nuclei_values():
         ("seg_cell_stitch_stretch_method", "seg_stitch_stretch_method"),
         ("seg_cell_stitch_enable_percentile_stretch", "seg_stitch_enable_percentile_stretch"),
         ("seg_cell_stitch_noise_floor_enable", "seg_stitch_noise_floor_enable"),
-        ("seg_cell_stitch_noise_floor_value", "seg_stitch_noise_floor_value"),
+        ("seg_cell_stitch_noise_floor_scale", "seg_stitch_noise_floor_scale"),
+        ("seg_cell_stitch_noise_floor_min", "seg_stitch_noise_floor_min"),
+        ("seg_cell_stitch_smooth_radius", "seg_stitch_smooth_radius"),
+        ("seg_cell_stitch_sharpen_radius", "seg_stitch_sharpen_radius"),
         ("seg_cell_flow_percentile_low", "seg_flow_percentile_low"),
         ("seg_cell_flow_percentile_high", "seg_flow_percentile_high"),
         ("seg_cell_flow_norm3d", "seg_flow_norm3d"),
@@ -113,7 +122,10 @@ def test_cell_preproc_defaults_mirror_nuclei_values():
         ("seg_cell_flow_stretch_method", "seg_flow_stretch_method"),
         ("seg_cell_flow_enable_percentile_stretch", "seg_flow_enable_percentile_stretch"),
         ("seg_cell_flow_noise_floor_enable", "seg_flow_noise_floor_enable"),
-        ("seg_cell_flow_noise_floor_value", "seg_flow_noise_floor_value"),
+        ("seg_cell_flow_noise_floor_scale", "seg_flow_noise_floor_scale"),
+        ("seg_cell_flow_noise_floor_min", "seg_flow_noise_floor_min"),
+        ("seg_cell_flow_smooth_radius", "seg_flow_smooth_radius"),
+        ("seg_cell_flow_sharpen_radius", "seg_flow_sharpen_radius"),
     ]
     for cell_key, nuc_key in pairs:
         assert by_name[cell_key] == by_name[nuc_key], (
@@ -123,7 +135,7 @@ def test_cell_preproc_defaults_mirror_nuclei_values():
 
 @pytest.mark.unit
 def test_cell_preproc_keys_roundtrip_gui_to_csv_to_reload(tmp_path):
-    """The 16 cell-preproc keys persist GUI->CSV->reload via params_io."""
+    """The cell-preproc keys persist GUI->CSV->reload via params_io."""
     # Simulate GUI-edited values distinct from defaults.
     edited = {
         "seg_cell_stitch_percentile_low": "2.5",
@@ -133,7 +145,8 @@ def test_cell_preproc_keys_roundtrip_gui_to_csv_to_reload(tmp_path):
         "seg_cell_stitch_stretch_method": "Min/Max",
         "seg_cell_stitch_enable_percentile_stretch": "False",
         "seg_cell_stitch_noise_floor_enable": "True",
-        "seg_cell_stitch_noise_floor_value": "0.05",
+        "seg_cell_stitch_noise_floor_scale": "2.5",
+        "seg_cell_stitch_noise_floor_min": "0.05",
         "seg_cell_flow_percentile_low": "3.0",
         "seg_cell_flow_percentile_high": "95.0",
         "seg_cell_flow_norm3d": "False",
@@ -141,7 +154,8 @@ def test_cell_preproc_keys_roundtrip_gui_to_csv_to_reload(tmp_path):
         "seg_cell_flow_stretch_method": "Min/Max",
         "seg_cell_flow_enable_percentile_stretch": "False",
         "seg_cell_flow_noise_floor_enable": "True",
-        "seg_cell_flow_noise_floor_value": "0.07",
+        "seg_cell_flow_noise_floor_scale": "3.0",
+        "seg_cell_flow_noise_floor_min": "0.07",
     }
     rows = [{"Parameter": k, "Value": v, "Stage": "segment", "Description": ""} for k, v in edited.items()]
 

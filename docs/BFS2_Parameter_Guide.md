@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **723** — io: 21, preprocessing: 87, denoise: 49, segment: 196, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **711** — io: 21, preprocessing: 87, denoise: 49, segment: 184, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -202,7 +202,7 @@ _49 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_196 parameter(s) in stage `segment`._
+_184 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -282,30 +282,6 @@ _196 parameter(s) in stage `segment`._
 | `seg_cell_flow3d_smooth_xy` | `0.0` | Cell 3D flow smoothing XY-axis |
 | `seg_cell_min_size` | `200` | Cell minimum size (voxels) |
 | `seg_cell_stitch_threshold` | `0.5` | Cell stitch threshold for 2D stitching |
-| `seg_nuclei_2d_stretch_method` | `Percentile Stretch` | Nuclei 2D contrast stretch method |
-| `seg_nuclei_2d_enable_percentile_stretch` | `True` | Nuclei 2D enable percentile stretch |
-| `seg_nuclei_2d_percentile_low` | `1.0` | Nuclei 2D percentile low |
-| `seg_nuclei_2d_percentile_high` | `99.0` | Nuclei 2D percentile high |
-| `seg_nuclei_2d_norm3d` | `True` | Nuclei 2D normalize across 3D volume |
-| `seg_nuclei_2d_invert` | `False` | Nuclei 2D invert intensity |
-| `seg_nuclei_3d_stretch_method` | `Percentile Stretch` | Nuclei 3D contrast stretch method |
-| `seg_nuclei_3d_enable_percentile_stretch` | `True` | Nuclei 3D enable percentile stretch |
-| `seg_nuclei_3d_percentile_low` | `1.0` | Nuclei 3D percentile low |
-| `seg_nuclei_3d_percentile_high` | `99.0` | Nuclei 3D percentile high |
-| `seg_nuclei_3d_norm3d` | `True` | Nuclei 3D normalize across volume |
-| `seg_nuclei_3d_invert` | `False` | Nuclei 3D invert intensity |
-| `seg_cell_2d_stretch_method` | `Percentile Stretch` | Cell 2D contrast stretch method |
-| `seg_cell_2d_enable_percentile_stretch` | `True` | Cell 2D enable percentile stretch |
-| `seg_cell_2d_percentile_low` | `1.0` | Cell 2D percentile low |
-| `seg_cell_2d_percentile_high` | `99.0` | Cell 2D percentile high |
-| `seg_cell_2d_norm3d` | `True` | Cell 2D normalize across 3D volume |
-| `seg_cell_2d_invert` | `False` | Cell 2D invert intensity |
-| `seg_cell_3d_stretch_method` | `Percentile Stretch` | Cell 3D contrast stretch method |
-| `seg_cell_3d_enable_percentile_stretch` | `True` | Cell 3D enable percentile stretch |
-| `seg_cell_3d_percentile_low` | `1.0` | Cell 3D percentile low |
-| `seg_cell_3d_percentile_high` | `99.0` | Cell 3D percentile high |
-| `seg_cell_3d_norm3d` | `True` | Cell 3D normalize across volume |
-| `seg_cell_3d_invert` | `False` | Cell 3D invert intensity |
 | `seg_roi_source` | `auto` | ROI source: auto, nuclei, cyto, channel |
 | `seg_roi_source_channel_index` | `0` | Channel index for ROI detection |
 | `seg_roi_threshold_method` | `robust` | ROI threshold method: robust, otsu, percentile, manual |
@@ -328,7 +304,10 @@ _196 parameter(s) in stage `segment`._
 | `seg_stitch_stretch_method` | `Percentile Stretch` | Stitched method stretch type |
 | `seg_stitch_enable_percentile_stretch` | `True` | Stitched method enable stretch |
 | `seg_stitch_noise_floor_enable` | `False` | Stitched method noise floor |
-| `seg_stitch_noise_floor_value` | `0.0` | Stitched method noise floor value |
+| `seg_stitch_noise_floor_scale` | `2.0` | Noise floor scale factor (2D-stitched preprocessing) |
+| `seg_stitch_noise_floor_min` | `0` | Noise floor minimum value (2D-stitched preprocessing) |
+| `seg_stitch_smooth_radius` | `0` | Smoothing radius (2D-stitched preprocessing) |
+| `seg_stitch_sharpen_radius` | `0` | Sharpening radius (2D-stitched preprocessing) |
 | `seg_flow_percentile_low` | `1.0` | 3D flows percentile low |
 | `seg_flow_percentile_high` | `99.0` | 3D flows percentile high |
 | `seg_flow_norm3d` | `True` | 3D flows normalize 3D |
@@ -336,7 +315,10 @@ _196 parameter(s) in stage `segment`._
 | `seg_flow_stretch_method` | `Percentile Stretch` | 3D flows stretch type |
 | `seg_flow_enable_percentile_stretch` | `True` | 3D flows enable stretch |
 | `seg_flow_noise_floor_enable` | `False` | 3D flows noise floor |
-| `seg_flow_noise_floor_value` | `0.0` | 3D flows noise floor value |
+| `seg_flow_noise_floor_scale` | `2.0` | Noise floor scale factor (3D-flows preprocessing) |
+| `seg_flow_noise_floor_min` | `0` | Noise floor minimum value (3D-flows preprocessing) |
+| `seg_flow_smooth_radius` | `0` | Smoothing radius (3D-flows preprocessing) |
+| `seg_flow_sharpen_radius` | `0` | Sharpening radius (3D-flows preprocessing) |
 | `seg_cell_stitch_percentile_low` | `1.0` | Cell stitched method percentile low |
 | `seg_cell_stitch_percentile_high` | `99.0` | Cell stitched method percentile high |
 | `seg_cell_stitch_norm3d` | `True` | Cell stitched method normalize 3D |
@@ -344,7 +326,10 @@ _196 parameter(s) in stage `segment`._
 | `seg_cell_stitch_stretch_method` | `Percentile Stretch` | Cell stitched method stretch type |
 | `seg_cell_stitch_enable_percentile_stretch` | `True` | Cell stitched method enable stretch |
 | `seg_cell_stitch_noise_floor_enable` | `False` | Cell stitched method noise floor |
-| `seg_cell_stitch_noise_floor_value` | `0.0` | Cell stitched method noise floor value |
+| `seg_cell_stitch_noise_floor_scale` | `2.0` | Noise floor scale factor (cell 2D-stitched preprocessing) |
+| `seg_cell_stitch_noise_floor_min` | `0` | Noise floor minimum value (cell 2D-stitched preprocessing) |
+| `seg_cell_stitch_smooth_radius` | `0` | Smoothing radius (cell 2D-stitched preprocessing) |
+| `seg_cell_stitch_sharpen_radius` | `0` | Sharpening radius (cell 2D-stitched preprocessing) |
 | `seg_cell_flow_percentile_low` | `1.0` | Cell 3D flows percentile low |
 | `seg_cell_flow_percentile_high` | `99.0` | Cell 3D flows percentile high |
 | `seg_cell_flow_norm3d` | `True` | Cell 3D flows normalize 3D |
@@ -352,7 +337,10 @@ _196 parameter(s) in stage `segment`._
 | `seg_cell_flow_stretch_method` | `Percentile Stretch` | Cell 3D flows stretch type |
 | `seg_cell_flow_enable_percentile_stretch` | `True` | Cell 3D flows enable stretch |
 | `seg_cell_flow_noise_floor_enable` | `False` | Cell 3D flows noise floor |
-| `seg_cell_flow_noise_floor_value` | `0.0` | Cell 3D flows noise floor value |
+| `seg_cell_flow_noise_floor_scale` | `2.0` | Noise floor scale factor (cell 3D-flows preprocessing) |
+| `seg_cell_flow_noise_floor_min` | `0` | Noise floor minimum value (cell 3D-flows preprocessing) |
+| `seg_cell_flow_smooth_radius` | `0` | Smoothing radius (cell 3D-flows preprocessing) |
+| `seg_cell_flow_sharpen_radius` | `0` | Sharpening radius (cell 3D-flows preprocessing) |
 | `seg_flow3d_smooth` | `2.0` | 3D flow smoothing factor |
 | `seg_enable_merged` | `False` | Enable merged cell detection |
 | `seg_merged_volume_threshold` | `2.0` | Volume threshold ratio for merge detection |

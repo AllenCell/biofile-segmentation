@@ -1444,153 +1444,9 @@ DEFAULT_PARAMS = [
         "Description": "Cell stitch threshold for 2D stitching",
     },
     # Segmentation - Nuclei 2D preprocessing
-    {
-        "Parameter": "seg_nuclei_2d_stretch_method",
-        "Value": "Percentile Stretch",
-        "Stage": "segment",
-        "Description": "Nuclei 2D contrast stretch method",
-    },
-    {
-        "Parameter": "seg_nuclei_2d_enable_percentile_stretch",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Nuclei 2D enable percentile stretch",
-    },
-    {
-        "Parameter": "seg_nuclei_2d_percentile_low",
-        "Value": "1.0",
-        "Stage": "segment",
-        "Description": "Nuclei 2D percentile low",
-    },
-    {
-        "Parameter": "seg_nuclei_2d_percentile_high",
-        "Value": "99.0",
-        "Stage": "segment",
-        "Description": "Nuclei 2D percentile high",
-    },
-    {
-        "Parameter": "seg_nuclei_2d_norm3d",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Nuclei 2D normalize across 3D volume",
-    },
-    {
-        "Parameter": "seg_nuclei_2d_invert",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Nuclei 2D invert intensity",
-    },
     # Segmentation - Nuclei 3D preprocessing
-    {
-        "Parameter": "seg_nuclei_3d_stretch_method",
-        "Value": "Percentile Stretch",
-        "Stage": "segment",
-        "Description": "Nuclei 3D contrast stretch method",
-    },
-    {
-        "Parameter": "seg_nuclei_3d_enable_percentile_stretch",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Nuclei 3D enable percentile stretch",
-    },
-    {
-        "Parameter": "seg_nuclei_3d_percentile_low",
-        "Value": "1.0",
-        "Stage": "segment",
-        "Description": "Nuclei 3D percentile low",
-    },
-    {
-        "Parameter": "seg_nuclei_3d_percentile_high",
-        "Value": "99.0",
-        "Stage": "segment",
-        "Description": "Nuclei 3D percentile high",
-    },
-    {
-        "Parameter": "seg_nuclei_3d_norm3d",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Nuclei 3D normalize across volume",
-    },
-    {
-        "Parameter": "seg_nuclei_3d_invert",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Nuclei 3D invert intensity",
-    },
     # Segmentation - Cell 2D preprocessing
-    {
-        "Parameter": "seg_cell_2d_stretch_method",
-        "Value": "Percentile Stretch",
-        "Stage": "segment",
-        "Description": "Cell 2D contrast stretch method",
-    },
-    {
-        "Parameter": "seg_cell_2d_enable_percentile_stretch",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Cell 2D enable percentile stretch",
-    },
-    {
-        "Parameter": "seg_cell_2d_percentile_low",
-        "Value": "1.0",
-        "Stage": "segment",
-        "Description": "Cell 2D percentile low",
-    },
-    {
-        "Parameter": "seg_cell_2d_percentile_high",
-        "Value": "99.0",
-        "Stage": "segment",
-        "Description": "Cell 2D percentile high",
-    },
-    {
-        "Parameter": "seg_cell_2d_norm3d",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Cell 2D normalize across 3D volume",
-    },
-    {
-        "Parameter": "seg_cell_2d_invert",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Cell 2D invert intensity",
-    },
     # Segmentation - Cell 3D preprocessing
-    {
-        "Parameter": "seg_cell_3d_stretch_method",
-        "Value": "Percentile Stretch",
-        "Stage": "segment",
-        "Description": "Cell 3D contrast stretch method",
-    },
-    {
-        "Parameter": "seg_cell_3d_enable_percentile_stretch",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Cell 3D enable percentile stretch",
-    },
-    {
-        "Parameter": "seg_cell_3d_percentile_low",
-        "Value": "1.0",
-        "Stage": "segment",
-        "Description": "Cell 3D percentile low",
-    },
-    {
-        "Parameter": "seg_cell_3d_percentile_high",
-        "Value": "99.0",
-        "Stage": "segment",
-        "Description": "Cell 3D percentile high",
-    },
-    {
-        "Parameter": "seg_cell_3d_norm3d",
-        "Value": "True",
-        "Stage": "segment",
-        "Description": "Cell 3D normalize across volume",
-    },
-    {
-        "Parameter": "seg_cell_3d_invert",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Cell 3D invert intensity",
-    },
     # Segmentation - ROI Detection
     {
         "Parameter": "seg_roi_source",
@@ -1717,10 +1573,28 @@ DEFAULT_PARAMS = [
         "Description": "Stitched method noise floor",
     },
     {
-        "Parameter": "seg_stitch_noise_floor_value",
-        "Value": "0.0",
+        "Parameter": "seg_stitch_noise_floor_scale",
+        "Value": "2.0",
         "Stage": "segment",
-        "Description": "Stitched method noise floor value",
+        "Description": "Noise floor scale factor (2D-stitched preprocessing)",
+    },
+    {
+        "Parameter": "seg_stitch_noise_floor_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Noise floor minimum value (2D-stitched preprocessing)",
+    },
+    {
+        "Parameter": "seg_stitch_smooth_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Smoothing radius (2D-stitched preprocessing)",
+    },
+    {
+        "Parameter": "seg_stitch_sharpen_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Sharpening radius (2D-stitched preprocessing)",
     },
     # Segmentation - 3D Flows Method (legacy compatibility)
     {
@@ -1756,10 +1630,28 @@ DEFAULT_PARAMS = [
         "Description": "3D flows noise floor",
     },
     {
-        "Parameter": "seg_flow_noise_floor_value",
-        "Value": "0.0",
+        "Parameter": "seg_flow_noise_floor_scale",
+        "Value": "2.0",
         "Stage": "segment",
-        "Description": "3D flows noise floor value",
+        "Description": "Noise floor scale factor (3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_flow_noise_floor_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Noise floor minimum value (3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_flow_smooth_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Smoothing radius (3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_flow_sharpen_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Sharpening radius (3D-flows preprocessing)",
     },
     # Segmentation - Cell/Cyto 2D Stitched preprocessing (H4: cyto follows seg_cell_method)
     {
@@ -1805,10 +1697,28 @@ DEFAULT_PARAMS = [
         "Description": "Cell stitched method noise floor",
     },
     {
-        "Parameter": "seg_cell_stitch_noise_floor_value",
-        "Value": "0.0",
+        "Parameter": "seg_cell_stitch_noise_floor_scale",
+        "Value": "2.0",
         "Stage": "segment",
-        "Description": "Cell stitched method noise floor value",
+        "Description": "Noise floor scale factor (cell 2D-stitched preprocessing)",
+    },
+    {
+        "Parameter": "seg_cell_stitch_noise_floor_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Noise floor minimum value (cell 2D-stitched preprocessing)",
+    },
+    {
+        "Parameter": "seg_cell_stitch_smooth_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Smoothing radius (cell 2D-stitched preprocessing)",
+    },
+    {
+        "Parameter": "seg_cell_stitch_sharpen_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Sharpening radius (cell 2D-stitched preprocessing)",
     },
     # Segmentation - Cell/Cyto 3D Flows preprocessing (H4: cyto follows seg_cell_method)
     {
@@ -1854,10 +1764,28 @@ DEFAULT_PARAMS = [
         "Description": "Cell 3D flows noise floor",
     },
     {
-        "Parameter": "seg_cell_flow_noise_floor_value",
-        "Value": "0.0",
+        "Parameter": "seg_cell_flow_noise_floor_scale",
+        "Value": "2.0",
         "Stage": "segment",
-        "Description": "Cell 3D flows noise floor value",
+        "Description": "Noise floor scale factor (cell 3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_cell_flow_noise_floor_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Noise floor minimum value (cell 3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_cell_flow_smooth_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Smoothing radius (cell 3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_cell_flow_sharpen_radius",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Sharpening radius (cell 3D-flows preprocessing)",
     },
     {"Parameter": "seg_flow3d_smooth", "Value": "2.0", "Stage": "segment", "Description": "3D flow smoothing factor"},
     # Segmentation - Merge Detection
