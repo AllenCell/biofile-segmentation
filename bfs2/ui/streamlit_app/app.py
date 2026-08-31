@@ -593,6 +593,16 @@ def resolve_console_debug(session_state) -> bool:
     return global_on
 
 
+def console_debug_enabled(session_state) -> bool:
+    """Read the global console-verbose flag last resolved by :func:`resolve_console_debug`.
+
+    For code that wants to emit a diagnostic without going through a logger (raw
+    ``stderr`` traces that must survive the logging config). Read-only — the flag is
+    owned by ``resolve_console_debug``, which runs once per rerun in the dispatcher.
+    """
+    return bool(session_state.get(_CONSOLE_DEBUG_KEY, DEBUG_MODE_FLAGS["debug_mode"]))
+
+
 def render_current_page():
     """Render the current page based on state."""
     from .pages import (

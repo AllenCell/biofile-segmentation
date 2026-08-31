@@ -984,15 +984,15 @@ def read_channel_from_metadata(file_path: Path) -> str:
                     raise ValueError("Neither bioio nor nd2reader available for ND2 files") from e
 
         elif suffix == ".czi":
-            # Use aicspylibczi for CZI files
+            # Use CZIReader (pylibczirw) for CZI files
             try:
-                from aicspylibczi import CziFile
+                from bfs2.io.czi_reader import CZIReader
 
-                CziFile(str(file_path))  # Validate file can be opened
-                # BR files typically contain a single channel
-                return "C0"
+                with CZIReader(str(file_path)):  # Validate file can be opened
+                    # BR files typically contain a single channel
+                    return "C0"
             except ImportError as e:
-                raise ValueError("aicspylibczi not available for CZI files") from e
+                raise ValueError("pylibczirw not available for CZI files") from e
 
         elif suffix in [".tif", ".tiff"]:
             # Use tifffile for TIFF files - validate file can be opened
@@ -1150,43 +1150,35 @@ def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
             return median_img
 
         elif suffix == ".czi":
-            # Use aicspylibczi for CZI
-            from aicspylibczi import CziFile
+            # Use CZIReader (pylibczirw) for CZI
+            from bfs2.io.czi_reader import CZIReader
 
-            czi = CziFile(str(file_path))
+            with CZIReader(str(file_path)) as czi:
+                height, width = czi.scene_shape(scene_index)
 
-            # Read the Z-stack in Y-bands so the full (Z, Y, X) mosaic is never
-            # materialized before ``np.median`` (P15). The banded per-pixel
-            # Z-median is identical to projecting the whole stack. If the reader
-            # can't do bounding-box region reads, fall back to a single full
-            # read so behavior is preserved on older/edge CZIs.
-            try:
-                bbox = czi.get_mosaic_bounding_box()
-                x_off, y_off = int(bbox.x), int(bbox.y)
-                width, height = int(bbox.w), int(bbox.h)
+                # Read the Z-stack in Y-bands so the full (Z, Y, X) mosaic is never
+                # materialized before ``np.median`` (P15). The banded per-pixel
+                # Z-median is identical to projecting the whole stack. If the reader
+                # can't do bounding-box region reads, fall back to a single full
+                # read so behavior is preserved on older/edge CZIs.
+                try:
 
-                def _read_czi_band(y0: int, y1: int) -> np.ndarray:
-                    band = czi.read_mosaic(region=(x_off, y_off + y0, width, y1 - y0), C=0, S=scene_index)
-                    band = np.squeeze(band)
-                    if band.ndim == 2:
-                        band = band[np.newaxis, ...]
-                    elif band.ndim != 3:
-                        raise ValueError(f"Unexpected CZI band shape: {band.shape}")
-                    return band
+                    def _read_czi_band(y0: int, y1: int) -> np.ndarray:
+                        return czi.read_zstack(t=0, c=0, s=scene_index, crop=(0, czi.num_z, y0, y1, 0, width))
 
-                return _zmedian_project_in_bands(_read_czi_band, height)
-            except Exception as band_err:
-                logger.warning(
-                    f"Banded CZI median read failed ({band_err}); falling back to full-stack read for {file_path.name}"
-                )
-                data = czi.read_mosaic(C=0, S=scene_index)  # Read first channel
-                if data.ndim == 3:
-                    stack = data
-                elif data.ndim == 4:
-                    stack = np.squeeze(data)
-                else:
-                    raise ValueError(f"Unexpected CZI data shape: {data.shape}") from band_err
-                return np.median(stack, axis=0).astype(stack.dtype)
+                    return _zmedian_project_in_bands(_read_czi_band, height)
+                except MemoryError:
+                    # The banded read exists to avoid materializing the whole
+                    # (Z, Y, X) stack (P15); falling back to a full read after
+                    # an allocation failure would only ask for more memory.
+                    raise
+                except Exception as band_err:
+                    logger.warning(
+                        f"Banded CZI median read failed ({band_err}); "
+                        f"falling back to full-stack read for {file_path.name}"
+                    )
+                    stack = czi.read_zstack(t=0, c=0, s=scene_index)  # Read first channel
+                    return np.median(stack, axis=0).astype(stack.dtype)
 
         elif suffix in [".tif", ".tiff"]:
             # Use tifffile for TIFF

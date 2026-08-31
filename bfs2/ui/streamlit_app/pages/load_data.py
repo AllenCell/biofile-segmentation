@@ -23,7 +23,7 @@ import streamlit as st
 
 from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
-from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists
+from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists, scene_stem
 from bfs2.utils.scene_selection import coerce_bool_series
 
 from ..params import (
@@ -68,7 +68,7 @@ def _scenes_need_metadata(scenes: pd.Series) -> bool:
     return not (scenes.notna().all() and (scenes.astype(str).str.strip() != "").all())
 
 
-def _read_metadata_concurrent(paths: list, nd2_reader_mode: str, tiff_layout_sig: str) -> dict:
+def _read_metadata_concurrent(paths: list, nd2_reader_mode: str) -> dict:
     """Read ``get_cached_metadata`` for several files concurrently.
 
     The per-file reads are I/O-bound (remote S3 stream / SMB), so a small thread
@@ -77,6 +77,11 @@ def _read_metadata_concurrent(paths: list, nd2_reader_mode: str, tiff_layout_sig
     reads are cached (and their console output is still captured). Returns
     ``{path: meta|None}``. Never raises — a per-file failure yields ``None`` for
     that path so the sync degrades gracefully.
+
+    The TIFF-layout cache-key component is computed per path here rather than
+    passed in, so this prefetch and the per-row ``get_cached_metadata`` reads
+    that follow it cannot key differently. One signature for a mixed filelist
+    warmed entries the reads then missed, which is the whole prefetch wasted.
     """
     if not paths:
         return {}
@@ -97,7 +102,7 @@ def _read_metadata_concurrent(paths: list, nd2_reader_mode: str, tiff_layout_sig
 
     def _read(path: str) -> tuple[str, dict | None]:
         try:
-            return path, get_cached_metadata(path, nd2_reader_mode, tiff_layout_sig)
+            return path, get_cached_metadata(path, nd2_reader_mode, _current_tiff_layout_sig(path))
         except Exception:  # noqa: BLE001 — one bad file must not fail the whole sync
             return path, None
 
@@ -330,7 +335,6 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
         return df
 
     nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
-    tiff_sig = _current_tiff_layout_sig()
 
     # Warm the get_cached_metadata cache for every real file CONCURRENTLY before the
     # per-row loop below reads them one at a time. The reads are I/O-bound (remote S3
@@ -345,7 +349,7 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
             seen_paths.add(p)
             prefetch_paths.append(p)
     if prefetch_paths:
-        _read_metadata_concurrent(prefetch_paths, nd2_mode, tiff_sig)
+        _read_metadata_concurrent(prefetch_paths, nd2_mode)
 
     expanded: list[dict] = []
     for _, row in df.iterrows():
@@ -356,7 +360,7 @@ def _expand_paths_to_per_scene_rows(df: pd.DataFrame) -> pd.DataFrame:
         meta = None
         if is_url_path(file_path) or safe_path_exists(file_path):
             try:
-                meta = get_cached_metadata(file_path, nd2_mode, tiff_sig)
+                meta = get_cached_metadata(file_path, nd2_mode, _current_tiff_layout_sig(file_path))
             except Exception:
                 meta = None
 
@@ -590,15 +594,25 @@ def get_cached_bioimage(file_path: str, scene: int = 0):
         return None
 
 
-def _current_tiff_layout_sig() -> str:
+def _current_tiff_layout_sig(file_path: str | None = None) -> str:
     """Signature of the current TIFF-folder layout params (U30).
 
     Passed as an explicit cache-key argument to ``get_cached_metadata`` so the
     cached result is invalidated when the layout (regex / scene layout / voxel
     sizes) changes — these were previously read via ``get_params()`` *inside*
     the cached body, so they stayed stale until the TTL expired.
+
+    Only TIFF folders get a real signature. Every other format reads its voxel
+    sizes out of its own metadata, and loading that metadata writes them back
+    into params (``sync_metadata_to_params``), so folding those params into the
+    key made the cached call invalidate itself: load -> write voxel params ->
+    new key -> miss -> full re-extraction on the next rerun. On a remote CZI
+    that is a ~4.6s subblock-directory re-parse per interaction. Passing the
+    path lets non-TIFF formats key on a constant and actually stay cached.
     """
     try:
+        if file_path is not None and not _directory_is_tiff_folder(file_path):
+            return ""
         params = get_params()
         regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
         kind = str(get_param(params, "tiff_scene_layout", "auto") or "auto")
@@ -742,119 +756,34 @@ def get_cached_metadata(
             print(f"Could not read metadata: {e}")
             return None
 
-    # Use aicspylibczi for CZI files (metadata-only, no pixel loading)
+    # Use CZIReader (pylibczirw) for CZI files (metadata-only, no pixel loading)
     if get_file_extension(file_path) == "czi":
         try:
-            import xml.etree.ElementTree as ET
-
-            from aicspylibczi import CziFile
+            from bfs2.io.czi_channel_metadata import parse_czi_scene_names, parse_czi_xml_metadata
+            from bfs2.io.czi_reader import CZIReader
 
             print(f"[CZI] Fast metadata path for: {file_path}")
-            czi = CziFile(file_path)
-            dims_shape = czi.get_dims_shape()
-            dims_str = czi.dims
+            with CZIReader(file_path) as czi:
+                num_t = czi.num_timepoints
+                num_c = czi.num_channels
+                num_z = czi.num_z
+                num_y, num_x = czi.scene_shape(0)
+                # CZI scene indices are not always 0-based (split acquisitions
+                # can start at S=65); CZIReader keeps the file's real indices.
+                czi_scene_indices = czi.scene_indices
+                num_scenes = czi.num_scenes
+                voxel_x, voxel_y, voxel_z = czi.pixel_size_xy, czi.pixel_size_y, czi.pixel_size_z
+                xml_str = czi.get_xml_metadata()
 
-            # Parse dimension sizes from first scene
-            d = dims_shape[0] if dims_shape else {}
-            num_t = d.get("T", [0, 1])[1] - d.get("T", [0, 1])[0] if "T" in d else 1
-            num_c = d.get("C", [0, 1])[1] - d.get("C", [0, 1])[0] if "C" in d else 1
-            num_z = d.get("Z", [0, 1])[1] - d.get("Z", [0, 1])[0] if "Z" in d else 1
-            num_y = d.get("Y", [0, 1])[1] - d.get("Y", [0, 1])[0] if "Y" in d else 0
-            num_x = d.get("X", [0, 1])[1] - d.get("X", [0, 1])[0] if "X" in d else 0
-
-            # Determine actual scene count and CZI scene indices.
-            # get_dims_shape() returns ONE dict with S:(0,N) when shapes are consistent
-            # across scenes, or N dicts with S:(i,i+1) when they differ.
-            if len(dims_shape) > 1:
-                # Inconsistent shapes: one entry per scene
-                czi_scene_indices = [ds["S"][0] if "S" in ds else i for i, ds in enumerate(dims_shape)]
-            elif dims_shape and "S" in dims_shape[0]:
-                s_start, s_end = dims_shape[0]["S"]
-                czi_scene_indices = list(range(s_start, s_end))
-            else:
-                czi_scene_indices = [0]
-            num_scenes = len(czi_scene_indices)
-
-            scene_names = [f"Scene {i}" for i in range(num_scenes)]
-            channels = []
-            voxel_x = voxel_y = voxel_z = None
-
-            # Parse XML metadata for channels and voxel sizes
-            try:
-                meta_raw = czi.meta
-                root = ET.fromstring(meta_raw) if isinstance(meta_raw, (str, bytes)) else meta_raw
-                # Channel names - find under Information/Image/Dimensions/Channels
-                # (avoid detector/display Channel elements elsewhere in the XML)
-                for dims_el in root.iter():
-                    tag = dims_el.tag.split("}")[-1] if "}" in dims_el.tag else dims_el.tag
-                    if tag == "Dimensions":
-                        for channels_el in dims_el:
-                            ch_tag = channels_el.tag.split("}")[-1] if "}" in channels_el.tag else channels_el.tag
-                            if ch_tag == "Channels":
-                                for ch_el in channels_el:
-                                    name = ch_el.get("Name") or ch_el.get("Id")
-                                    if name:
-                                        channels.append(name)
-                                break  # Only need first Dimensions block
-                        break
-                # Voxel sizes from Scaling
-                for dist_el in root.iter():
-                    if dist_el.tag.endswith("}Distance") or dist_el.tag == "Distance":
-                        dist_id = dist_el.get("Id", "")
-                        val_el = (
-                            dist_el.find("{*}Value") if dist_el.find("{*}Value") is not None else dist_el.find("Value")
-                        )
-                        if val_el is not None and val_el.text:
-                            val_um = float(val_el.text) * 1e6  # meters to microns
-                            if dist_id == "X":
-                                voxel_x = val_um
-                            elif dist_id == "Y":
-                                voxel_y = val_um
-                            elif dist_id == "Z":
-                                voxel_z = val_um
-                # Scene names: match bioio-czi logic (Scene.Name + Shape.Name)
-                # czi_scene_indices computed above holds the actual CZI scene indices
-                # (not 0-based sequential), so split files like (66).czi resolve correctly.
-
-                # Use specific XPath (not root.iter) to avoid matching Scene elements
-                # from experiment templates or display settings elsewhere in the XML
-                scenes_container = root.find("./Metadata/Information/Image/Dimensions/S/Scenes")
-                if scenes_container is None:
-                    # Try with namespace wildcard
-                    for el in root.iter():
-                        tag = el.tag.split("}")[-1] if "}" in el.tag else el.tag
-                        if tag == "Scenes":
-                            # Verify it's under Dimensions/S path
-                            scenes_container = el
-                            break
-
-                if scenes_container is not None:
-                    for list_idx, czi_idx in enumerate(czi_scene_indices):
-                        # Find Scene element matching this CZI scene index
-                        scene_el = None
-                        for candidate in scenes_container:
-                            if candidate.get("Index") == str(czi_idx):
-                                scene_el = candidate
-                                break
-                        if scene_el is None:
-                            continue
-                        name = scene_el.get("Name")
-                        if not name:
-                            continue
-                        # Append Shape.Name if present (e.g. well ID "D3")
-                        shape_el = (
-                            scene_el.find("{*}Shape")
-                            if scene_el.find("{*}Shape") is not None
-                            else scene_el.find("Shape")
-                        )
-                        if shape_el is not None:
-                            shape_name = shape_el.get("Name")
-                            if shape_name:
-                                name = f"{name}-{shape_name}"
-                        if list_idx < len(scene_names):
-                            scene_names[list_idx] = name
-            except Exception as xml_err:
-                print(f"CZI XML parse warning: {xml_err}")
+            # Matches the ``shape`` list built below, which is display-only.
+            dims_str = "TCZYX"
+            # Matches bioio-czi's naming (Scene.Name + Shape.Name), resolved
+            # against the file's real scene indices so split files like (66).czi
+            # line up.
+            scene_names = parse_czi_scene_names(xml_str, czi_scene_indices)
+            # Shared with _extract_metadata_czi so both CZI metadata paths report
+            # the same channel names for a given file.
+            channels = [ch.label for ch in parse_czi_xml_metadata(xml_str).channels]
 
             # Ensure channel count matches dims
             if len(channels) < num_c:
@@ -881,6 +810,17 @@ def get_cached_metadata(
                 meta["anisotropy_ratio"] = voxel_z / voxel_x
             return meta
         except Exception as e:
+            # Falling back to BioImage only helps where it can actually read the
+            # file. libCZI streams local paths and http(s), so for those the
+            # CZIReader failure above IS the failure — BioImage would just
+            # re-fail on the missing GPL plugin and bury the real cause behind
+            # "install the czi extra". Only s3://-style schemes, which libCZI
+            # cannot stream, have anything to gain from the fallback (#591).
+            from bfs2.io.remote_file_utils import czi_url_needs_bioio_plugin
+
+            if not czi_url_needs_bioio_plugin(file_path):
+                print(f"CZI metadata read failed: {e}")
+                return None
             print(f"CZI fast metadata failed, falling back to BioImage: {e}")
 
     # For local files and non-ND2/CZI remote files, use BioImage
@@ -960,34 +900,18 @@ def _load_zstack_for_crop_uncached(file_path: str, timepoint: int, channel: int,
             traceback.print_exc()
             return None
 
-    # Use aicspylibczi for CZI files (fast, no BioImage dependency)
+    # Use CZIReader (pylibczirw) for CZI files (fast, no BioImage dependency)
     if get_file_extension(file_path) == "czi":
         try:
-            from aicspylibczi import CziFile
+            from bfs2.io.czi_reader import CZIReader
 
-            print(f"[CROP] Using CziFile for: {Path(file_path).name}")
-            czi = CziFile(file_path)
-            # CZI dims may not start at 0 (e.g., split acquisitions have S starting at 65)
-            # Map logical indices to actual CZI indices
-            dims_shape = czi.get_dims_shape()
-            d = dims_shape[0] if dims_shape else {}
-            kwargs = {"C": channel + d.get("C", [0])[0]}
-            if "T" in d:
-                kwargs["T"] = timepoint + d["T"][0]
-            if "S" in d:
-                kwargs["S"] = scene + d["S"][0]
-            print(f"[CROP] CZI read_image kwargs: {kwargs}")
-            data, dims_list = czi.read_image(**kwargs)
-            # dims_list like [('S',1),('T',1),('C',1),('Z',n),('Y',h),('X',w)]
-            dim_names = [d_[0] for d_ in dims_list]
-            # Squeeze all singleton dims except Z, Y, X
-            for i in reversed(range(len(dim_names))):
-                if dim_names[i] not in ("Z", "Y", "X") and data.shape[i] == 1:
-                    data = data.squeeze(axis=i)
+            print(f"[CROP] Using CZIReader for: {Path(file_path).name}")
+            with CZIReader(file_path) as czi:
+                data = czi.read_zstack(t=timepoint, c=channel, s=scene)
             print(f"[CROP] CZI volume shape: {data.shape}, dtype: {data.dtype}")
             return data
         except Exception as e:
-            print(f"Failed to get Z-stack for crop (CziFile): {e}")
+            print(f"Failed to get Z-stack for crop (CZIReader): {e}")
             import traceback
 
             traceback.print_exc()
@@ -1354,36 +1278,20 @@ def get_cached_preview_slice(
             print(f"Failed to get preview slice (ND2Reader): {e}")
             return None
 
-    # Use aicspylibczi for CZI files
+    # Use CZIReader (pylibczirw) for CZI files
     if get_file_extension(file_path) == "czi":
         try:
-            from aicspylibczi import CziFile
+            from bfs2.io.czi_reader import CZIReader
 
-            czi = CziFile(file_path)
-            # CZI dims may not start at 0 (e.g., split acquisitions)
-            dims_shape = czi.get_dims_shape()
-            d = dims_shape[0] if dims_shape else {}
-            kwargs = {"C": channel + d.get("C", [0])[0]}
-            if "T" in d:
-                kwargs["T"] = timepoint + d["T"][0]
-            if "S" in d:
-                kwargs["S"] = scene + d["S"][0]
-            if is_max_proj:
-                data, _ = czi.read_image(**kwargs)
-                # Squeeze to ZYX
-                while data.ndim > 3:
-                    data = data.squeeze(axis=0)
-                if use_gpu_max:
-                    return gpu_max_projection(data)
-                return data.max(axis=0)
-            else:
-                data, _ = czi.read_image(**kwargs, Z=z_slice + d.get("Z", [0])[0])
-                # Squeeze to YX
-                while data.ndim > 2:
-                    data = data.squeeze(axis=0)
-                return data
+            with CZIReader(file_path) as czi:
+                if is_max_proj:
+                    data = czi.read_zstack(t=timepoint, c=channel, s=scene)
+                    if use_gpu_max:
+                        return gpu_max_projection(data)
+                    return data.max(axis=0)
+                return czi.read_frame(t=timepoint, c=channel, z=z_slice, s=scene)
         except Exception as e:
-            print(f"Failed to get preview slice (CziFile): {e}")
+            print(f"Failed to get preview slice (CZIReader): {e}")
             return None
 
     # For non-ND2/CZI files, use BioImage
@@ -1486,40 +1394,59 @@ def _get_nd2_preview_batch(
     is_max_proj = z_slice in (-1, -2)
     results: dict[int, np.ndarray | None] = {}
 
-    # For max-projection, check the warmed Z-stack cache before opening reader
+    # Every requested channel goes through the one batched read below.
+    #
+    # This used to probe get_cached_zstack_for_crop per channel first, described
+    # as "check the warmed Z-stack cache". It is @st.cache_data: on a miss it
+    # does not check, it LOADS a full crop-quality stack. So a two-channel
+    # preview issued two separate full reads, drained pending_channels, and the
+    # batched read never ran at all — the [CROP] lines in the trace were that
+    # probe, not the preview. Streamlit exposes no way to ask "is this cached?"
+    # without computing it, so the probe cannot be made safe; one batched read
+    # for all channels is both cheaper on a miss and simpler.
     pending_channels = list(channels_tuple)
-    if is_max_proj:
-        pending_channels = []
-        for ch in channels_tuple:
-            cached_zstack = get_cached_zstack_for_crop(file_path, timepoint, ch, scene)
-            if cached_zstack is not None:
-                results[ch] = gpu_max_projection(cached_zstack) if use_gpu_max else cached_zstack.max(axis=0)
-            else:
-                pending_channels.append(ch)
-
-    if not pending_channels:
-        return results
 
     try:
         with RemoteND2Reader(file_path) as reader:
-            for ch in pending_channels:
+            if is_max_proj:
+                # One pass for every channel, not one read_zstack per channel.
+                # An interleaved ND2 frame carries all components in a single
+                # compressed chunk, so a per-channel loop re-downloads the same
+                # bytes once per channel — two channels on a 4-component file
+                # fetched 8x the data needed. read_zstack_multichannel fetches
+                # each chunk once and splits it, applying the same
+                # _channel_to_component mapping read_zstack does.
                 try:
-                    if is_max_proj:
-                        z_stack = reader.read_zstack(t=timepoint, c=ch, s=scene)
+                    stacks = reader.read_zstack_multichannel(t=timepoint, channels=list(pending_channels), s=scene)
+                except Exception as e:  # noqa: BLE001 - degrade per channel below
+                    print(f"Batched ND2 preview read failed, falling back per channel: {e}")
+                    stacks = {}
+                for ch in pending_channels:
+                    try:
+                        z_stack = stacks.get(ch)
+                        if z_stack is None:
+                            # Only reached when the batch failed outright; one
+                            # channel still beats a blank preview.
+                            z_stack = reader.read_zstack(t=timepoint, c=ch, s=scene)
                         results[ch] = gpu_max_projection(z_stack) if use_gpu_max else z_stack.max(axis=0)
-                    else:
+                    except Exception as e:  # noqa: BLE001 - one channel must not fail the batch
+                        print(f"Failed to read ND2 preview C={ch}: {e}")
+                        results[ch] = None
+            else:
+                for ch in pending_channels:
+                    try:
                         print(
                             f"[DEBUG] Preview: t={timepoint}, c={ch}, z={z_slice}, s={scene} "
                             f"-> frame_idx={reader._get_frame_index(t=timepoint, c=ch, z=z_slice, s=scene)}"
                         )
                         results[ch] = reader.read_frame(t=timepoint, c=ch, z=z_slice, s=scene)
-                except Exception as e:
-                    print(f"Failed to read ND2 preview C={ch}: {e}")
-                    results[ch] = None
+                    except Exception as e:  # noqa: BLE001 - one channel must not fail the batch
+                        print(f"Failed to read ND2 preview C={ch}: {e}")
+                        results[ch] = None
     except Exception as e:
         print(f"Failed to open ND2 for preview: {e}")
         for ch in pending_channels:
-            results[ch] = None
+            results.setdefault(ch, None)
     return results
 
 
@@ -1562,6 +1489,21 @@ def get_preview_slices_parallel(
     return results
 
 
+def _metadata_debug(msg: str) -> None:
+    """Write a metadata-cache trace line to stderr, but only under Debug Mode.
+
+    These traces bracket ``get_cached_metadata`` from OUTSIDE the cached function, so
+    they fire on every Streamlit rerun — widget change, preview refresh, progress tick —
+    and a single crop run emits hundreds of them. That volume reads like repeated
+    extraction when nothing is being extracted. The line that means real work is the
+    ``CACHE MISS`` print inside the cached body, which stays unconditional.
+    """
+    from bfs2.ui.streamlit_app.app import console_debug_enabled
+
+    if console_debug_enabled(st.session_state):
+        sys.stderr.write(msg)
+
+
 def clear_file_caches():
     """Clear all file-related Streamlit caches and session state.
 
@@ -1572,7 +1514,7 @@ def clear_file_caches():
     import traceback
 
     caller = traceback.extract_stack(limit=3)[0]
-    sys.stderr.write(f"[metadata] clear_file_caches called from {caller.filename}:{caller.lineno}\n")
+    _metadata_debug(f"[metadata] clear_file_caches called from {caller.filename}:{caller.lineno}\n")
 
     # Clear Streamlit cached functions
     get_cached_metadata.clear()
@@ -1909,12 +1851,12 @@ def render_single_file_mode(file_path: str, params: dict):
     st.success(f"File: {Path(file_path).name}")
 
     nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
-    sys.stderr.write(f"[metadata] render_single_file_mode calling get_cached_metadata for {Path(file_path).name}\n")
-    meta = get_cached_metadata(file_path, nd2_mode, _current_tiff_layout_sig())
+    _metadata_debug(f"[metadata] render_single_file_mode calling get_cached_metadata for {Path(file_path).name}\n")
+    meta = get_cached_metadata(file_path, nd2_mode, _current_tiff_layout_sig(file_path))
     if not meta:
         st.warning("Could not load metadata")
         return
-    sys.stderr.write(f"[metadata] render_single_file_mode got metadata ({meta.get('num_scenes', '?')} scenes)\n")
+    _metadata_debug(f"[metadata] render_single_file_mode got metadata ({meta.get('num_scenes', '?')} scenes)\n")
 
     set_state("bio_metadata", meta)
 
@@ -2572,7 +2514,7 @@ def _sync_metadata_to_all_files(params: dict):
             for fp in dataset_df["path"].unique()
             if _scenes_need_metadata(dataset_df.loc[dataset_df["path"] == fp, "scenes"])
         ]
-        metas = _read_metadata_concurrent(paths_needing_meta, nd2_mode, _current_tiff_layout_sig())
+        metas = _read_metadata_concurrent(paths_needing_meta, nd2_mode)
         for file_path in paths_needing_meta:
             meta = metas.get(str(file_path))
             if not meta:
@@ -5189,6 +5131,12 @@ def _calculate_crop_for_file(
     """
     from bfs2.preprocessing.crop import calculate_test_crop_coords, remove_zero_padded_borders
 
+    # Enables the env-gated object-count diagnostic dump (BFS_CROP_DIAG_DIR) for crops
+    # started from the UI, not just from `bfs preprocess`. Same tag shape as the
+    # extractor's so a UI crop and a batch crop of the same scene land on one .npz —
+    # the Z-extent can then be replayed/tuned offline instead of re-reading the raw file.
+    obj_diag_tag = f"{scene_stem(file_path)}_S{scene_idx}"
+
     vol = None
     z_extra_vols = []
     try:
@@ -5258,6 +5206,7 @@ def _calculate_crop_for_file(
                     crop_xy_only=crop_xy_only,
                     params=crop_params,
                     z_extra_volumes=z_extra_vols or None,
+                    obj_diag_tag=obj_diag_tag,
                 )
         else:
             crop_coords, orig_dims, crop_dims = calculate_test_crop_coords(
@@ -5266,6 +5215,7 @@ def _calculate_crop_for_file(
                 crop_xy_only=crop_xy_only,
                 params=crop_params,
                 z_extra_volumes=z_extra_vols or None,
+                obj_diag_tag=obj_diag_tag,
             )
 
         # Adjust coords if zero-padding was removed
@@ -6458,9 +6408,9 @@ def render_file_table(df: pd.DataFrame, params: dict):
                         clear_file_caches()
 
                 nd2_mode = get_state("nd2_reader_mode") or "nd2_direct"
-                sys.stderr.write(f"[metadata] file_table calling get_cached_metadata for {Path(selected_path).name}\n")
+                _metadata_debug(f"[metadata] file_table calling get_cached_metadata for {Path(selected_path).name}\n")
                 with st.spinner(f"Reading metadata from {Path(selected_path).name}..."):
-                    meta = get_cached_metadata(selected_path, nd2_mode, _current_tiff_layout_sig())
+                    meta = get_cached_metadata(selected_path, nd2_mode, _current_tiff_layout_sig(selected_path))
                 if meta:
                     set_state("bio_metadata", meta)
 

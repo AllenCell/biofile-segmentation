@@ -931,69 +931,12 @@ if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $archAMD64) 
     Write-Host "  Skipping pylibCZIrw pre-install: venv Python is '$actualPyMinor' / arch '$actualPyArch' / bits '$actualPyBits'. Pip may attempt a source build." -ForegroundColor Yellow
 }
 
-# Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
-# ships only cp39–cp313 wheels for 3.3.1. The derekthirstrup fork publishes
-# both cp314 and cp314t wheels in the same release — ABI tag is picked from
-# $actualPyMinor. Remove this block once AICS publishes cp314/cp314t on PyPI.
-$aicspylibcziCp314Sha = "5d7d24a4da67888dffa6d55dc80ea32af6345f73bb37a326b6e88ae34e3941c8"
-$aicspylibcziCp314tSha = "4a49f193b9ee1608c76dbd13718fb2ad65ade4dfd05bf311f640ff964732eeab"
-if (($actualPyMinor -eq "3.14" -or $actualPyMinor -eq "3.14t") -and $archAMD64) {
-    if ($actualPyMinor -eq "3.14t") {
-        $aicspylibcziAbi = "cp314t"
-        $aicspylibcziExpectedSha = $aicspylibcziCp314tSha
-    } else {
-        $aicspylibcziAbi = "cp314"
-        $aicspylibcziExpectedSha = $aicspylibcziCp314Sha
-    }
-    if ([string]::IsNullOrWhiteSpace($aicspylibcziExpectedSha)) {
-        Write-Host "  ERROR: No SHA256 pinned for aicspylibczi $aicspylibcziAbi / win_amd64." -ForegroundColor Red
-        Write-Host "    Build the $aicspylibcziAbi wheel, publish it under" -ForegroundColor Red
-        Write-Host "    https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/" -ForegroundColor Red
-        Write-Host "    and set `$aicspylibcziCp314Sha or `$aicspylibcziCp314tSha in install.ps1." -ForegroundColor Red
-        Write-Host "    Refusing to fall back to a source build of aicspylibczi (needs MSVC + cmake)." -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "aicspylibczi $aicspylibcziAbi fork-wheel SHA256 not pinned"
-    } else {
-        $aicspylibcziWheelName = "aicspylibczi-3.3.1+py314.fork-cp314-${aicspylibcziAbi}-win_amd64.whl"
-        $aicspylibcziWheel = "https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314/$aicspylibcziWheelName"
-        Write-Host "  Pre-installing aicspylibczi 3.3.1+py314.fork ($aicspylibcziAbi wheel from fork)..." -ForegroundColor Cyan
-        $tmpWheel = Join-Path $env:TEMP $aicspylibcziWheelName
-        try {
-            Invoke-WebRequest -Uri $aicspylibcziWheel -OutFile $tmpWheel -UseBasicParsing
-        } catch {
-            Write-Host "  ERROR: aicspylibczi $aicspylibcziAbi wheel download failed: $_" -ForegroundColor Red
-            $ErrorActionPreference = $oldErrorAction
-            throw "aicspylibczi $aicspylibcziAbi download failed (url: $aicspylibcziWheel)"
-        }
-        $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
-        if ($actualSha -ne $aicspylibcziExpectedSha) {
-            Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-            Write-Host "  ERROR: aicspylibczi $aicspylibcziAbi wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
-            Write-Host "    Expected: $aicspylibcziExpectedSha" -ForegroundColor Red
-            Write-Host "    Actual:   $actualSha" -ForegroundColor Red
-            $ErrorActionPreference = $oldErrorAction
-            throw "aicspylibczi $aicspylibcziAbi SHA256 mismatch"
-        }
-        Write-Host "  SHA256 verified" -ForegroundColor Green
-        & uv pip install $tmpWheel 2>&1 | Write-Host
-        $installRC = $LASTEXITCODE
-        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-        if ($installRC -ne 0) {
-            Write-Host "  ERROR: aicspylibczi $aicspylibcziAbi pre-install failed" -ForegroundColor Red
-            $ErrorActionPreference = $oldErrorAction
-            throw "aicspylibczi $aicspylibcziAbi pre-install failed"
-        }
-    }
-} elseif ($PythonVersion -eq "3.14" -or $PythonVersion -eq "3.14t") {
-    Write-Host "  Skipping aicspylibczi pre-install: venv Python is '$actualPyMinor' / arch '$actualPyArch' / bits '$actualPyBits'. Pip may attempt a source build." -ForegroundColor Yellow
-}
-
 # ---------------------------------------------------------------------------
 # Free-threaded (cp314t) Windows fork-wheel pre-installs.
 #
 # Mirrors bfs2_installer.py's _preinstall_* methods for the cp314t ABI on
 # win_amd64. Each is OPTIONAL/GPU/UI, so a failure WARNS and continues
-# (skip-with-warning) — unlike the bioio-czi hard deps above which throw.
+# (skip-with-warning) — unlike the pylibCZIrw hard dep above which throws.
 # All gate on the PROBED venv ABI ($actualPyMinor) + $archAMD64, matching
 # the .exe which gates on the venv interpreter, not the requested version.
 # Must run BEFORE the main editable install so uv sees them satisfied and
@@ -1143,40 +1086,46 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
     }
 }
 
-# PyQt6 (napari GUI dep): ships only an abi3 wheel; uv rejects abi3 on cp314t.
-# cp314t-only, Windows-only (fork release carries only the Windows wheel).
-# Piggybacks on the cupy fork release. SHA from PYQT6_CP314T_SHA256["win_amd64"].
-if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
-    $pyqt6Sha = "5b18c37d238b070ce3548393354c3f526a28dde3d7c595a10527334cd8b61f9a"
-    $pyqt6WheelName = "pyqt6-6.11.0-cp314-cp314t-win_amd64.whl"
-    $pyqt6Wheel = "https://github.com/derekthirstrup/cupy/releases/download/v14.0.1%2Bpy314/$pyqt6WheelName"
-    Write-Host "  Pre-installing PyQt6 6.11.0 from fork release (cp314t wheel for win_amd64)..." -ForegroundColor Cyan
-    $tmpWheel = Join-Path $env:TEMP $pyqt6WheelName
-    try {
-        Invoke-WebRequest -Uri $pyqt6Wheel -OutFile $tmpWheel -UseBasicParsing
-    } catch {
-        Write-Host "  ERROR: PyQt6 cp314t wheel download failed: $_" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "PyQt6 cp314t download failed (url: $pyqt6Wheel)"
-    }
-    $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
-    if ($actualSha -ne $pyqt6Sha) {
-        Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-        Write-Host "  ERROR: PyQt6 cp314t wheel SHA256 mismatch — refusing to install." -ForegroundColor Red
-        Write-Host "    Expected: $pyqt6Sha" -ForegroundColor Red
-        Write-Host "    Actual:   $actualSha" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "PyQt6 cp314t SHA256 mismatch"
-    }
-    Write-Host "  SHA256 verified" -ForegroundColor Green
-    & uv pip install $tmpWheel 2>&1 | Write-Host
-    $installRC = $LASTEXITCODE
-    Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
-    if ($installRC -ne 0) {
-        Write-Host "  ERROR: PyQt6 cp314t pre-install failed" -ForegroundColor Red
-        $ErrorActionPreference = $oldErrorAction
-        throw "PyQt6 cp314t pre-install failed"
-    }
+# Qt binding (napari GUI dep): ships only an abi3 wheel; uv rejects abi3 on
+# cp314t. This used to fetch a repackaged Qt wheel from our own fork release —
+# that binding was GPL-3.0, so hosting it made this project a distributor of
+# GPL binaries, contradicting the BSD-3-Clause licence. The LGPL replacement
+# has no cp314t wheel published, so there is nothing to pre-install here.
+# Mirrors _preinstall_pyside6_py314's empty-SHA path in bfs2_installer.py:
+# skip-with-warning, never fatal. See PYSIDE6_CP314T_SHA256 there for how to
+# publish one.
+$qtOverrideArgs = @()
+# Gated on the interpreter ALONE, unlike the fork-wheel pre-installs above which
+# are also arch-gated because they fetch win_amd64 wheels. Nothing is fetched
+# here, and the reason no Qt binding is installable is abi3: PySide6 publishes
+# abi3-only wheels for every version this project's constraint allows, and a
+# free-threaded build cannot load one. That holds on arm64 as much as amd64, so
+# an arch gate would let a 3.14t arm64 install fall through to the same
+# unsatisfiable resolve. Matches install.sh's qt_override_args gate.
+if ($actualPyMinor -eq "3.14t") {
+    Write-Host "  Skipping Qt binding pre-install: no cp314t wheel published." -ForegroundColor Yellow
+    Write-Host "    The napari GUI will be unavailable on this free-threaded" -ForegroundColor Yellow
+    Write-Host "    interpreter; headless processing is unaffected." -ForegroundColor Yellow
+
+    # Warning alone is not enough: pyside6 and napari are *core* dependencies, so
+    # the editable install below would still try to resolve them and abort on the
+    # missing cp314t wheel. bfs2_installer.py handles this by dropping them from
+    # the explicit requirement list it builds (_mark_unavailable("pyside6") /
+    # ("napari")); this script has no such list — it delegates the whole resolve
+    # to `uv pip install -e .[extras]` — so it drops them with an override whose
+    # marker can never be true, which makes uv treat the requirement as
+    # inapplicable and omit it entirely. Verified against uv: an overridden
+    # requirement with an always-false marker disappears from the resolve while
+    # its siblings are unaffected.
+    $qtOverridesFile = Join-Path $env:TEMP "bfs2-no-qt-cp314t-overrides.txt"
+    @(
+        '# Generated by install.ps1 for cp314t win_amd64, where no Qt wheel exists.',
+        '# An always-false marker removes the requirement from uv''s resolve.',
+        'pyside6 ; python_version < "0"',
+        'napari ; python_version < "0"'
+    ) | Set-Content -Path $qtOverridesFile -Encoding utf8
+    $qtOverrideArgs = @("--overrides", $qtOverridesFile)
+    Write-Host "    Excluding pyside6 and napari from the install (headless)." -ForegroundColor Yellow
 }
 
 # mahotas (cp_measure transitive): PyPI ships win_amd64 only through cp312, so
@@ -1286,10 +1235,10 @@ if (($actualPyMinor -eq "3.14t") -and $archAMD64) {
 if ($extras.Count -gt 0) {
     $extrasStr = $extras -join ","
     Write-Host "  Installing with extras: [$extrasStr]" -ForegroundColor Cyan
-    & uv pip install -e ".[$extrasStr]" 2>&1 | Write-Host
+    & uv pip install -e ".[$extrasStr]" @qtOverrideArgs 2>&1 | Write-Host
 } else {
     Write-Host "  Installing base package" -ForegroundColor Cyan
-    & uv pip install -e "." 2>&1 | Write-Host
+    & uv pip install -e "." @qtOverrideArgs 2>&1 | Write-Host
 }
 
 # triton-windows: torch.compile / TensorRT inductor kernel backend on Windows.

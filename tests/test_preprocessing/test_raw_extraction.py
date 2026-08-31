@@ -4,9 +4,14 @@ import pytest
 
 from bfs2.preprocessing import raw_extraction
 from bfs2.preprocessing.raw_extraction import (
+    _LOCAL_TOTAL_READ_THREADS,
+    _REMOTE_TOTAL_READ_THREADS,
     _auto_tune_extraction_concurrency,
     _tune_extraction_for_dims,
+    cap_remote_read_workers,
+    derive_reader_threads,
     extract_scenes_to_tiff,
+    use_tuned_read_workers,
 )
 
 
@@ -121,8 +126,9 @@ def test_auto_tune_reduces_under_file_concurrency():
     assert read_workers < 4 or write_buffer < 12
     assert read_workers >= 1 and write_buffer >= 1
     # Inner threads stay consistent with the reduced worker count and never exceed input.
+    # Default is_remote=False, so this is the local target.
     assert reader_threads <= 8
-    assert reader_threads == min(8, max(1, 96 // read_workers))
+    assert reader_threads == min(8, max(1, _LOCAL_TOTAL_READ_THREADS // read_workers))
 
 
 @pytest.mark.unit
@@ -217,3 +223,363 @@ def test_tune_for_dims_falls_back_to_height_width_attrs(monkeypatch):
     )
     # Non-zero dims => a real budget => reduction happened (not a degenerate no-op).
     assert result != (4, 8, 12)
+
+
+# ---------------------------------------------------------------------------
+# Remote reads target a lower total thread count than local
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_remote_targets_fewer_total_threads_than_local():
+    """Remote object stores punish oversubscription; local storage does not.
+
+    Benchmarked on an S3 CZI (scripts/bench_czi_reader.py, best/median of 3):
+    32 total threads held best 7.69s / median 8.05s, while 64 and 96 collapsed
+    to medians of 39.51s and 41.65s. 32 was the only reproducible shape.
+    """
+    assert _REMOTE_TOTAL_READ_THREADS < _LOCAL_TOTAL_READ_THREADS
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("workers", [1, 2, 4, 8, 12, 32])
+def test_derive_reader_threads_never_exceeds_the_cap_or_drops_below_one(workers):
+    """A large outer count must not disable inner parallelism or blow past the cap."""
+    for is_remote in (True, False):
+        threads = derive_reader_threads(workers, is_remote=is_remote)
+        assert 1 <= threads <= 8
+
+
+@pytest.mark.unit
+def test_derive_reader_threads_hits_the_measured_remote_shape():
+    """4 outer x 8 inner = 32 — the shape the S3 measurements picked."""
+    assert derive_reader_threads(4, is_remote=True) == 8
+    assert 4 * derive_reader_threads(4, is_remote=True) == _REMOTE_TOTAL_READ_THREADS
+
+
+@pytest.mark.unit
+def test_remote_derives_fewer_threads_than_local_at_the_same_worker_count():
+    """The whole point: identical outer workers, fewer inner threads when remote."""
+    # At 8 workers local wants 96//8 = 12 (capped to 8); remote wants 32//8 = 4.
+    assert derive_reader_threads(8, is_remote=False) == 8
+    assert derive_reader_threads(8, is_remote=True) == 4
+
+
+@pytest.mark.unit
+def test_auto_tune_applies_the_remote_target():
+    """is_remote must reach the RAM-aware tuner, not just the pipeline call site."""
+    local = _auto_tune_extraction_concurrency(
+        4, 8, 12, available_bytes=1024 * _GB, concurrent_extractions=1, is_remote=False, **_FRAME
+    )
+    remote = _auto_tune_extraction_concurrency(
+        4, 8, 12, available_bytes=1024 * _GB, concurrent_extractions=1, is_remote=True, **_FRAME
+    )
+    assert local[1] == 8
+    assert remote[1] == 8  # 32 // 4 == 8, so this shape is unchanged...
+    # ...but a wider outer count diverges.
+    local_wide = _auto_tune_extraction_concurrency(
+        16, 8, 12, available_bytes=1024 * _GB, concurrent_extractions=1, is_remote=False, **_FRAME
+    )
+    remote_wide = _auto_tune_extraction_concurrency(
+        16, 8, 12, available_bytes=1024 * _GB, concurrent_extractions=1, is_remote=True, **_FRAME
+    )
+    assert remote_wide[1] < local_wide[1]
+
+
+# --- CZI reader routing by URL scheme (#591) ---------------------------------
+#
+# libCZI's curl stream handles local paths and http(s) only. An s3:// CZI must
+# therefore go through BioImage + the opt-in bioio-czi plugin; routing it to
+# CZIReader makes libCZI treat the URL as a local filename and fail with an
+# opaque "Error opening the file" instead of the actionable missing-extra
+# ImportError.
+
+
+class _SpyCZIReader:
+    """Records construction so a test can assert CZIReader was/wasn't chosen."""
+
+    calls: list[str] = []
+
+    def __init__(self, path, *args, **kwargs):
+        type(self).calls.append(path)
+        raise AssertionError(f"CZIReader must not be constructed for {path}")
+
+
+@pytest.fixture
+def spy_czi_reader(monkeypatch):
+    _SpyCZIReader.calls = []
+    monkeypatch.setattr(raw_extraction, "CZIReader", _SpyCZIReader)
+    return _SpyCZIReader
+
+
+def _zstack_kwargs(tmp_path, raw_path):
+    return {
+        "raw_path_str": raw_path,
+        "raw_path_stem": "sample",
+        "output_dir": tmp_path / "out",
+        "scene_idx": 0,
+        "ch": 0,
+        "tp": 0,
+        "num_scenes": 1,
+        "crop_enabled": False,
+        "crop_params": {},
+        "apply_offset": None,
+        "br_image": None,
+        "skip_if_exists": False,
+    }
+
+
+@pytest.mark.unit
+def test_s3_czi_zstack_read_does_not_use_czi_reader(tmp_path, spy_czi_reader, monkeypatch):
+    """An s3:// CZI falls through to the BioImage branch, not libCZI."""
+
+    def _boom(path):
+        raise ImportError("bioio-czi not installed")
+
+    monkeypatch.setattr(raw_extraction, "get_bioimage_kwargs", _boom)
+
+    with pytest.raises(ImportError, match="bioio-czi not installed"):
+        raw_extraction._read_and_correct_zstack(**_zstack_kwargs(tmp_path, "s3://bucket/sample.czi"))
+
+    assert spy_czi_reader.calls == []
+
+
+@pytest.mark.unit
+def test_https_czi_zstack_read_still_uses_czi_reader(tmp_path, spy_czi_reader):
+    """http(s) keeps the plugin-free libCZI route — the spy proves it is reached."""
+    with pytest.raises(AssertionError, match="must not be constructed"):
+        raw_extraction._read_and_correct_zstack(**_zstack_kwargs(tmp_path, "https://example.com/sample.czi"))
+
+    assert spy_czi_reader.calls == ["https://example.com/sample.czi"]
+
+
+@pytest.mark.unit
+def test_local_czi_zstack_read_still_uses_czi_reader(tmp_path, spy_czi_reader):
+    """A local .czi is not a URL at all and must keep using CZIReader."""
+    local = str(tmp_path / "sample.czi")
+    with pytest.raises(AssertionError, match="must not be constructed"):
+        raw_extraction._read_and_correct_zstack(**_zstack_kwargs(tmp_path, local))
+
+    assert spy_czi_reader.calls == [local]
+
+
+@pytest.mark.unit
+def test_s3_czi_multichannel_falls_back_to_single_channel_path(tmp_path, spy_czi_reader, monkeypatch):
+    """The batched multi-channel path must route s3:// CZI away from libCZI too."""
+    seen: list[str] = []
+
+    def _fake_single(**kwargs):
+        seen.append(kwargs["raw_path_str"])
+        return (f"C{kwargs['ch']}", False)
+
+    monkeypatch.setattr(raw_extraction, "_extract_single_channel_timepoint", _fake_single)
+
+    results = raw_extraction._extract_multi_channel_timepoint(
+        raw_path_str="s3://bucket/sample.czi",
+        raw_path_stem="sample",
+        output_dir=tmp_path / "out",
+        scene_idx=0,
+        channels=[0, 1],
+        tp=0,
+        num_scenes=1,
+        crop_enabled=False,
+        crop_params={},
+        apply_offset=None,
+        br_image=None,
+        skip_if_exists=False,
+    )
+
+    assert results == [("C0", False), ("C1", False)]
+    assert seen == ["s3://bucket/sample.czi"] * 2
+    assert spy_czi_reader.calls == []
+
+
+@pytest.mark.unit
+def test_s3_czi_multichannel_real_fallback_never_constructs_czi_reader(tmp_path, spy_czi_reader, monkeypatch):
+    """The same routing, but through the real single-channel helper.
+
+    The stubbed variant above proves only which branch is chosen. This one lets
+    _extract_multi_channel_timepoint call the genuine
+    _extract_single_channel_timepoint and stubs the plugin boundary instead, so
+    the whole s3:// path is exercised end to end.
+    """
+
+    def _boom(path):
+        raise ImportError("bioio-czi not installed")
+
+    monkeypatch.setattr(raw_extraction, "get_bioimage_kwargs", _boom)
+
+    with pytest.raises(ImportError, match="bioio-czi not installed"):
+        raw_extraction._extract_multi_channel_timepoint(
+            raw_path_str="s3://bucket/sample.czi",
+            raw_path_stem="sample",
+            output_dir=tmp_path / "out",
+            scene_idx=0,
+            channels=[0, 1],
+            tp=0,
+            num_scenes=1,
+            crop_enabled=False,
+            crop_params={},
+            apply_offset=None,
+            br_image=None,
+            skip_if_exists=False,
+        )
+
+    assert spy_czi_reader.calls == []
+
+
+# --- plugin-backed CZI keeps the RAM-aware worker count --------------------
+#
+# s3:// CZI reads through BioImage, so use_parallel_reader is false. It must
+# still use the memory-tuned extraction_read_workers: each worker holds a full
+# Z-stack (~1.1 GB), which is exactly what io_workers does not account for.
+
+
+@pytest.mark.unit
+def test_plugin_backed_czi_keeps_the_tuned_worker_count():
+    """s3:// CZI is not a parallel-reader path but must still be RAM-tuned."""
+    assert use_tuned_read_workers(is_czi=True, use_czi_reader=False, use_parallel_reader=False) is True
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    "is_czi,use_czi_reader,use_parallel_reader,expected",
+    [
+        (True, True, True, True),  # http(s)/local CZI via libCZI
+        (False, False, True, True),  # local ND2 via RemoteND2Reader
+        (False, False, False, False),  # .tif — generic BioImage, io_workers
+    ],
+)
+def test_use_tuned_read_workers_leaves_other_paths_unchanged(is_czi, use_czi_reader, use_parallel_reader, expected):
+    """Only the plugin-backed CZI path changes; everything else keeps its answer."""
+    assert (
+        use_tuned_read_workers(is_czi=is_czi, use_czi_reader=use_czi_reader, use_parallel_reader=use_parallel_reader)
+        is expected
+    )
+
+
+# --- both remote readers share one shape (bench_{czi,nd2}_reader.py) ---------
+#
+# An earlier revision gave ND2 its own pinned inner count and an outer cap of 1,
+# derived from a BROKEN benchmark: the harness fetched a fixed 512 MB span, so
+# every stream width past 32 silently measured 32-way concurrency and wide
+# shapes looked like they gained nothing. Re-measured with that fixed, ND2
+# prefers MORE concurrency (outer=4 beats outer=1 at 54 vs 45 MB/s; inner=32
+# beats inner=8 at 53 vs 39), so the carve-out is gone.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("workers,expected", [(1, 8), (4, 8), (8, 4), (12, 2), (32, 1)])
+def test_remote_threads_derive_from_the_shared_target(workers, expected):
+    """One remote rule for both formats — no per-format branch to drift."""
+    assert derive_reader_threads(workers, is_remote=True) == expected
+
+
+@pytest.mark.unit
+def test_remote_reads_target_fewer_threads_than_local():
+    """Object stores punish oversubscription; local storage does not."""
+    assert _REMOTE_TOTAL_READ_THREADS < _LOCAL_TOTAL_READ_THREADS
+    assert derive_reader_threads(8, is_remote=False) == 8
+    assert derive_reader_threads(8, is_remote=True) == 4
+
+
+# --- remote outer-worker caps ------------------------------------------------
+#
+# io_workers is a local-storage knob. Left uncapped it walks both remote readers
+# off the shape each measured best at: remote CZI to 12 x 2 = 24 (never measured
+# good; the optimum is 4 x 8 = 32) and remote ND2 to 12 x 8 = 96 threads for a
+# throughput *drop* (49 -> 41 MB/s) and 12 concurrent Z-stacks of RAM.
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("io_workers,expected", [(1, 1), (4, 4), (8, 4), (12, 4), (32, 4)])
+def test_remote_nd2_outer_is_capped_to_the_measured_shape(io_workers, expected):
+    """ND2 measured best at outer=4 (54 MB/s) vs outer=1 (45), same as CZI."""
+    assert cap_remote_read_workers(io_workers, use_czi_reader=False, use_nd2_reader=True) == expected
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("io_workers,expected", [(1, 1), (4, 4), (8, 4), (12, 4), (32, 4)])
+def test_remote_czi_outer_is_capped_to_the_measured_shape(io_workers, expected):
+    """Remote CZI measured best at 4 x 8; a larger io_workers must not exceed 4."""
+    assert cap_remote_read_workers(io_workers, use_czi_reader=True, use_nd2_reader=False) == expected
+
+
+@pytest.mark.unit
+def test_caps_only_ever_reduce():
+    """A caller asking for fewer workers than the cap keeps the smaller number."""
+    assert cap_remote_read_workers(1, use_czi_reader=True, use_nd2_reader=False) == 1
+    assert cap_remote_read_workers(2, use_czi_reader=True, use_nd2_reader=False) == 2
+
+
+@pytest.mark.unit
+def test_generic_remote_bioimage_is_left_alone():
+    """Remote .tif / OME-Zarr / plugin-backed CZI are unmeasured — do not guess.
+
+    Plugin-backed (s3://) CZI reads through BioImage, not CZIReader, so the
+    CZIReader measurement does not describe it; use_czi_reader is False there
+    and it must pass through untouched.
+    """
+    assert cap_remote_read_workers(12, use_czi_reader=False, use_nd2_reader=False) == 12
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("io_workers", [4, 8, 12, 32])
+def test_capped_remote_shapes_are_the_measured_optima(io_workers):
+    """End to end: whatever io_workers says, remote lands on the measured shape."""
+    czi_outer = cap_remote_read_workers(io_workers, use_czi_reader=True, use_nd2_reader=False)
+    czi_inner = derive_reader_threads(czi_outer, is_remote=True)
+    assert (czi_outer, czi_inner) == (4, 8)
+    assert czi_outer * czi_inner == _REMOTE_TOTAL_READ_THREADS
+
+    nd2_outer = cap_remote_read_workers(io_workers, use_czi_reader=False, use_nd2_reader=True)
+    nd2_inner = derive_reader_threads(nd2_outer, is_remote=True)
+    assert (nd2_outer, nd2_inner) == (4, 8)
+
+
+@pytest.mark.unit
+def test_remote_nd2_is_capped_even_when_the_local_reader_flag_is_off():
+    """The cap must key on the reader that runs, not on a local-storage flag.
+
+    extract_scenes_to_tiff selects RemoteND2Reader for any remote ND2
+    (`is_nd2 and (is_remote or use_nd2_reader_local)`), so gating the cap on
+    use_nd2_reader_local skipped it whenever that flag was False — the reader
+    still ran, but kept the untuned local io_workers.
+    """
+    assert cap_remote_read_workers(12, use_czi_reader=False, use_nd2_reader=True) == 4
+
+
+@pytest.mark.unit
+def test_extract_scenes_wires_the_remote_cap_with_is_nd2_not_the_local_flag(tmp_path, monkeypatch):
+    """The predicate above is only correct if the CALL SITE passes the right arguments.
+
+    Covers the wiring rather than the helper: a remote ND2 with
+    ``use_nd2_reader_local=False`` must still reach ``cap_remote_read_workers`` with
+    ``use_nd2_reader=True`` and the resolved worker count. Raising out of the spy stops
+    the extraction right there, so no reader, network or fixture file is needed.
+    """
+    import bfs2.preprocessing.raw_extraction as rx
+
+    captured: dict = {}
+
+    class _Stop(Exception):
+        pass
+
+    def _spy(read_workers, *, use_czi_reader, use_nd2_reader):
+        captured.update(read_workers=read_workers, use_czi_reader=use_czi_reader, use_nd2_reader=use_nd2_reader)
+        raise _Stop
+
+    monkeypatch.setattr(rx, "cap_remote_read_workers", _spy)
+
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    params = {
+        "io_workers": "12",
+        "channels_to_process": "0",
+        "use_nd2_reader_local": "False",
+        "skip_if_exists": "False",
+    }
+    with pytest.raises(_Stop):
+        rx.extract_scenes_to_tiff("https://example.com/bucket/plate.nd2", output_dir, params)
+
+    assert captured == {"read_workers": 12, "use_czi_reader": False, "use_nd2_reader": True}

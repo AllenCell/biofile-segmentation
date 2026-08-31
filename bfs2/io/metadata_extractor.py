@@ -314,13 +314,27 @@ def extract_metadata(
         czi_files = safe_glob("*.czi", path)
         if not nd2_files and not czi_files:
             return _metadata_from_tiff_folder(path, tiff_layout)
+        if czi_files and not nd2_files:
+            # Resolve to the first CZI here so the pylibczirw fast path below
+            # picks it up instead of the generic BioImage route.
+            print(f"Directory contains CZI files. Using first file for metadata: {os.path.basename(czi_files[0])}")
+            path = czi_files[0]
+
+    # CZI fast path — pylibczirw (LGPL) rather than the generic BioImage plugin
+    # route, which needs the opt-in GPL-3.0 [czi] extra. Same motivation as the
+    # ND2 path above: no BioImage open, and no bioio install required.
+    # libCZI streams local paths and http(s) URLs only, so other remote schemes
+    # (s3://, gs://) still fall through to BioImage + bioio-czi.
+    if get_file_extension(path) == "czi" and (not is_url or path.startswith(("http://", "https://"))):
+        return _extract_metadata_czi(path, scene=scene)
 
     # For all other files, BioImage is required
     BioImage, bioio_error = _get_bioimage_class()
     if BioImage is None:
         raise ImportError(
             "bioio is unavailable for metadata extraction. "
-            "Install/repair with: pip install bioio bioio-nd2 bioio-czi bioio-ome-tiff. "
+            "Install/repair with: pip install bioio bioio-nd2 bioio-ome-tiff "
+            "(local and http(s) CZI go through pylibczirw and need no bioio plugin). "
             f"Import failure: {bioio_error}"
         ) from bioio_error
 
@@ -571,6 +585,102 @@ def _extract_metadata_remote_nd2(url: str, scene: int | None = None) -> ImageMet
 
     except Exception as e:
         raise ValueError(f"Could not read remote ND2 metadata from {url}: {e}") from e
+
+
+def _extract_metadata_czi(path: str, scene: int | None = None) -> ImageMetadata:
+    """
+    Extract metadata from a CZI file using CZIReader (pylibczirw).
+
+    This bypasses BioImage/bioio-czi, which is GPL-3.0 and therefore lives
+    behind the opt-in ``[czi]`` extra. Everything ``ImageMetadata`` needs is
+    already available from the pylibczirw reader plus the CZI XML block:
+    dimensions and voxel sizes from :class:`~bfs2.io.czi_reader.CZIReader`,
+    channel names from
+    :func:`~bfs2.io.czi_channel_metadata.parse_czi_xml_metadata`, and scene
+    names from :func:`~bfs2.io.czi_channel_metadata.parse_czi_scene_names`.
+
+    ``objective_na`` / ``objective_mag`` are ``None``, matching every other
+    format: :func:`_extract_microscope_info` is a stub that has never populated
+    them. The CZI XML does carry an objective, but only as a formatted string
+    (``"Plan-Apo 40x/1.3 Oil"``), so surfacing the numbers would mean a new
+    parser for a field nothing reads today.
+
+    Parameters
+    ----------
+    path : str
+        Local path or http(s) URL to the CZI file.
+    scene : int, optional
+        Scene to report. Frame dimensions come from this scene's bounding box,
+        and only its name is returned.
+
+    Returns
+    -------
+    ImageMetadata
+        Extracted metadata from the CZI file.
+    """
+    from bfs2.io.czi_channel_metadata import parse_czi_scene_names, parse_czi_xml_metadata
+    from bfs2.io.czi_reader import CZIReader
+
+    try:
+        with CZIReader(path) as reader:
+            num_channels = int(reader.num_channels)
+            num_timepoints = int(reader.num_timepoints)
+            num_z = int(reader.num_z)
+            num_scenes = int(reader.num_scenes)
+            scene_indices = list(reader.scene_indices)
+
+            # Validate up front so scene= is not silently ignored (I15).
+            if scene is not None and not (0 <= scene < num_scenes):
+                raise ValueError(
+                    f"Requested scene {scene} is out of range for this CZI file "
+                    f"(found {num_scenes} scene(s): valid indices 0-{num_scenes - 1})."
+                )
+
+            height, width = reader.scene_shape(scene or 0)
+            voxel_x = reader.pixel_size_xy
+            voxel_y = reader.pixel_size_y
+            voxel_z = reader.pixel_size_z
+            xml_str = reader.get_xml_metadata()
+    except ValueError:
+        raise
+    except Exception as e:
+        raise ValueError(f"Could not read CZI metadata from {path}: {e}") from e
+
+    # Fail loudly when voxel sizes are absent rather than silently defaulting to
+    # 1.0 µm, which corrupts Cellpose anisotropy and tracking z_scale while
+    # making the pipeline appear to succeed. Matches the ND2 and BioImage paths.
+    missing = [axis for axis, val in (("X", voxel_x), ("Y", voxel_y), ("Z", voxel_z)) if not val]
+    if missing:
+        raise ValueError(
+            f"The CZI file is missing physical voxel size for axes: {', '.join(missing)}. "
+            "Set voxel_xy_um and voxel_z_um in processing_parameters.csv "
+            "(or on the GUI Load Data page) to provide them explicitly."
+        )
+
+    acq = parse_czi_xml_metadata(xml_str)
+    channel_names = [ch.label for ch in acq.channels][:num_channels]
+    if len(channel_names) < num_channels:
+        channel_names = [f"Channel_{i}" for i in range(num_channels)]
+
+    scene_names = parse_czi_scene_names(xml_str, scene_indices)
+    if scene is not None:
+        scene_names = [scene_names[scene]]
+
+    return ImageMetadata(
+        voxel_size_x_um=voxel_x,
+        voxel_size_y_um=voxel_y,
+        voxel_size_z_um=voxel_z,
+        shape=(num_timepoints, num_channels, num_z, height, width),
+        dims="TCZYX",
+        n_timepoints=num_timepoints,
+        n_channels=num_channels,
+        n_scenes=num_scenes,
+        channel_names=channel_names,
+        scene_names=scene_names,
+        objective_na=None,
+        objective_mag=None,
+        file_type="czi",
+    )
 
 
 def _extract_voxel_sizes(bio: BioImage, file_type: str) -> dict[str, float]:

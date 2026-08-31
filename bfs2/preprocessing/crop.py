@@ -212,6 +212,29 @@ def br_subtract_and_crop(
     )
 
 
+def crop_diag_dir(roi_params: dict[str, Any] | None) -> str | None:
+    """Resolve where ``BFS_CROP_DIAG_DIR`` dumps go, or ``None`` when it is unset.
+
+    An ABSOLUTE value is used as given. Anything else is resolved against the project
+    root, so ``BFS_CROP_DIAG_DIR=crop_diag`` lands beside the run's other outputs rather
+    than in the current working directory — which for the Streamlit GUI is wherever the
+    app happened to be launched from. Falls back to a plain relative path only when no
+    project root is configured.
+    """
+    import os
+    from pathlib import Path
+
+    raw = str(os.environ.get("BFS_CROP_DIAG_DIR", "")).strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if path.is_absolute():
+        return str(path)
+    p = roi_params or {}
+    root = str(p.get("_project_root") or p.get("project_root") or "").strip()
+    return str(Path(root) / path) if root else str(path)
+
+
 def _gpu_illegal_addr_probe(stage: str, use_gpu: bool) -> None:
     """Force pending async CUDA errors to surface HERE, tagged with the stage just run.
 
@@ -374,6 +397,8 @@ def calculate_test_crop_coords(
             use_gpu,
             int(roi_params.get("crop_z_obj_pad", 4)),
             diag_tag=obj_diag_tag,
+            diag_dir=crop_diag_dir(roi_params),
+            min_count_frac=float(roi_params.get("crop_z_obj_min_count_frac", 0.10)),
         )
         _gpu_illegal_addr_probe("object_count_z_bounds", use_gpu)
 

@@ -581,8 +581,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
     if [ -n "$pylibczirw_plat" ] && [ -z "$expected_sha" ]; then
         # Reachable since the hashes moved into the generated lookup: an unknown
         # key yields "" rather than a visibly missing literal. Without this the
-        # wheel downloads and aborts with a bare "Expected: " mismatch. Mirrors
-        # the aicspylibczi guard below.
+        # wheel downloads and aborts with a bare "Expected: " mismatch.
         echo -e "${RED}  ERROR: No SHA256 pinned for pylibCZIrw ${pylibczirw_abi} / ${pylibczirw_plat}.${NC}"
         echo -e "${RED}    Add it to PYLIBCZIRW_CP314*_SHA256 in install/bfs2_installer.py,${NC}"
         echo -e "${RED}    then re-run: python scripts/sync_deps.py${NC}"
@@ -623,79 +622,13 @@ if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
     fi
 fi
 
-# Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
-# ships only cp39–cp313 wheels for 3.3.1. The derekthirstrup fork publishes
-# both cp314 and cp314t wheels in the same release — ABI tag is selected from
-# $ACTUAL_PY_MINOR. Remove this block once AICS publishes cp314/cp314t on PyPI.
-if [ "$ACTUAL_PY_MINOR" = "3.14" ] || [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
-    if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
-        aicspylibczi_abi="cp314t"
-    else
-        aicspylibczi_abi="cp314"
-    fi
-    case "$(uname -s)-$(uname -m)" in
-        Linux-x86_64)
-            aicspylibczi_plat="manylinux_2_39_x86_64"
-            ;;
-        Darwin-arm64)
-            aicspylibczi_plat="macosx_11_0_arm64"
-            ;;
-        *)
-            echo -e "${YELLOW}  Skipping aicspylibczi ${aicspylibczi_abi} pre-install: no wheel for $(uname -s)-$(uname -m). Pip may attempt a source build.${NC}"
-            aicspylibczi_plat=""
-            ;;
-    esac
-    if [ "$aicspylibczi_abi" = "cp314t" ]; then
-        aicspylibczi_expected_sha="$(bfs_fork_sha AICSPYLIBCZI_CP314T_SHA256 "$aicspylibczi_plat")"
-    else
-        aicspylibczi_expected_sha="$(bfs_fork_sha AICSPYLIBCZI_CP314_SHA256 "$aicspylibczi_plat")"
-    fi
-    if [ -n "$aicspylibczi_plat" ] && [ -z "$aicspylibczi_expected_sha" ]; then
-        echo -e "${RED}  ERROR: No SHA256 pinned for aicspylibczi ${aicspylibczi_abi} / ${aicspylibczi_plat}.${NC}"
-        echo -e "${RED}    Build the ${aicspylibczi_abi} wheel, publish it under${NC}"
-        echo -e "${RED}    ${BFS_AICSPYLIBCZI_CP314_RELEASE}/${NC}"
-        echo -e "${RED}    and add its SHA256 to AICSPYLIBCZI_CP314*_SHA256 in install/bfs2_installer.py,${NC}"
-        echo -e "${RED}    then re-run: python scripts/sync_deps.py${NC}"
-        echo -e "${RED}    Refusing to fall back to a source build (needs C++ toolchain + cmake).${NC}"
-        exit 1
-    elif [ -n "$aicspylibczi_plat" ]; then
-        aicspylibczi_url="${BFS_AICSPYLIBCZI_CP314_RELEASE}/aicspylibczi-${BFS_AICSPYLIBCZI_CP314_VERSION}-cp314-${aicspylibczi_abi}-${aicspylibczi_plat}.whl"
-        tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/aicspylibczi_${aicspylibczi_abi}.XXXXXX.whl")
-        echo -e "${BLUE}  Pre-installing aicspylibczi ${BFS_AICSPYLIBCZI_CP314_VERSION} (${aicspylibczi_abi} wheel from fork)...${NC}"
-        if ! curl -sSfL "$aicspylibczi_url" -o "$tmp_wheel"; then
-            rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: aicspylibczi ${aicspylibczi_abi} wheel download failed (url: $aicspylibczi_url)${NC}"
-            exit 1
-        fi
-        if command -v sha256sum >/dev/null 2>&1; then
-            actual_sha=$(sha256sum "$tmp_wheel" | awk '{print $1}')
-        else
-            actual_sha=$(shasum -a 256 "$tmp_wheel" | awk '{print $1}')
-        fi
-        if [ "$actual_sha" != "$aicspylibczi_expected_sha" ]; then
-            rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: aicspylibczi ${aicspylibczi_abi} SHA256 mismatch — refusing to install.${NC}"
-            echo -e "${RED}    Expected: $aicspylibczi_expected_sha${NC}"
-            echo -e "${RED}    Actual:   $actual_sha${NC}"
-            exit 1
-        fi
-        echo -e "${GREEN}  SHA256 verified${NC}"
-        if ! uv pip install "$tmp_wheel"; then
-            rm -f "$tmp_wheel"
-            echo -e "${RED}  ERROR: aicspylibczi ${aicspylibczi_abi} pre-install failed${NC}"
-            exit 1
-        fi
-        rm -f "$tmp_wheel"
-    fi
-fi
-
 # -----------------------------------------------------------------------------
 # Free-threaded (cp314t) Linux pre-installs — mirror bfs2_installer.py
 # (_preinstall_opencv_py314, _preinstall_freethreaded). These run BEFORE the
 # main resolve so uv sees them as already satisfied and doesn't source-build.
 # Linux x86_64 cp314t only; every block is non-fatal (warn + continue) and an
 # empty/unpinned SHA means skip-with-warning. Windows-only deps (pywin32,
-# PyQt6, fastrlock, cupy-cuda13x, mahotas, triton-windows) are intentionally
+# PySide6, fastrlock, cupy-cuda13x, mahotas, triton-windows) are intentionally
 # NOT ported — Linux gets those from PyPI or ships a compiler.
 # -----------------------------------------------------------------------------
 
@@ -787,12 +720,48 @@ if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_
     done
 fi
 
+# Qt stack on cp314t: PySide6 publishes abi3 wheels only (cp39-abi3), and the
+# free-threaded build cannot load them, so there is no installable Qt binding on
+# ANY platform for 3.14t — not just Windows. pyside6 and napari[pyside6] are
+# *core* dependencies, so without this the editable install below tries to
+# resolve them, finds no usable wheel, falls through to the PySide6 sdist (which
+# needs a full Qt/clang toolchain) and fails the whole install. That turns "GUI
+# unavailable, continuing headless" into "install failed".
+#
+# Mirrors install.ps1's $qtOverrideArgs and bfs2_installer.py's
+# _mark_unavailable("pyside6")/("napari"). This script has no explicit
+# requirement list to filter — it delegates the whole resolve to
+# `uv pip install -e .[extras]` — so it drops them with an override whose marker
+# can never be true, which makes uv omit the requirement entirely.
+#
+# The CLI --overrides file MERGES with pyproject's [tool.uv] override-dependencies
+# rather than replacing it, so the `napari[pyside6]` rewrite that keeps GPL PyQt6
+# out of the tree still applies. Verified against uv, not assumed.
+qt_override_args=()
+if [ "$ACTUAL_PY_MINOR" = "3.14t" ]; then
+    echo -e "${YELLOW}  Skipping Qt bindings: PySide6 publishes no free-threaded wheel.${NC}"
+    echo -e "${YELLOW}    The napari GUI will be unavailable on this free-threaded${NC}"
+    echo -e "${YELLOW}    interpreter; headless processing is unaffected.${NC}"
+    # Positional template, not `mktemp -t`: BSD mktemp (macOS) reads -t as a
+    # prefix and GNU reads it as a full template. A positional XXXXXX template
+    # is the one form both accept.
+    qt_overrides_file="$(mktemp "${TMPDIR:-/tmp}/bfs2-no-qt-cp314t-overrides.XXXXXX")"
+    cat > "$qt_overrides_file" <<'QT_OVERRIDES'
+# Generated by install.sh for cp314t, where no Qt wheel exists.
+# An always-false marker removes the requirement from uv's resolve.
+pyside6 ; python_version < "0"
+napari ; python_version < "0"
+QT_OVERRIDES
+    qt_override_args=(--overrides "$qt_overrides_file")
+    echo -e "${YELLOW}    Excluding pyside6 and napari from the install (headless).${NC}"
+fi
+
 if [ -n "$EXTRAS" ]; then
     echo -e "${BLUE}  Installing with extras: [${EXTRAS}]${NC}"
-    uv pip install -e ".[$EXTRAS]"
+    uv pip install -e ".[$EXTRAS]" "${qt_override_args[@]}"
 else
     echo -e "${BLUE}  Installing base package${NC}"
-    uv pip install -e "."
+    uv pip install -e "." "${qt_override_args[@]}"
 fi
 
 echo -e "${GREEN}  BFS2 installed successfully${NC}"

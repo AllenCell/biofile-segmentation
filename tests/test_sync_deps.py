@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -143,7 +144,7 @@ SAMPLE_CORE = {
     "nellie": ">=1.0.3",
     "bioio": ">=3.2",
     "bioio-nd2": ">=1.6",
-    "bioio-czi": ">=2.6",
+    "pylibczirw": ">=6.1",
     "bioio-ome-zarr": ">=3.2",
     "bioio-ome-tiff": ">=1.4",
     "bioio-tifffile": ">=1.3",
@@ -153,8 +154,8 @@ SAMPLE_CORE = {
     "zarr": ">=3.1",
     "opencv-python-headless": ">=4.13",
     "imagecodecs": ">=2026.1",
-    "napari": ">=0.7.0",
-    "pyqt6": ">=6.10",
+    "napari[pyside6]": ">=0.7.0",
+    "pyside6": ">=6.10,!=6.11.0,!=6.11.1",
     "dask": ">=2026.1",
     "xarray": ">=2026.2",
     "streamlit": ">=1.54",
@@ -253,6 +254,20 @@ class TestGenerators:
         # conda `cpuonly` metapackage — see scripts/sync_deps.py for why.
         assert "https://download.pytorch.org/whl/cpu" in output
         assert "torch>=2.11" in output or "torch==" in output
+        # The LGPL Qt binding must carry its full constraint, and the napari
+        # requirement must keep the pyside6 extra + version (GPL PyQt6 stays out).
+        assert "PySide6>=6.10,!=6.11.0,!=6.11.1" in output
+        assert "napari[pyside6]>=0.7.0" in output
+        assert not re.search(r"^\s*-\s*PyQt6", output, re.M | re.I)
+        # CZI must come from LGPL pylibczirw; the GPL-3.0 bioio-czi plugin and
+        # the PyQt6-pulling napari extra must never appear in a generated env.
+        assert "pylibczirw>=6.1" in output
+        assert not re.search(r"^\s*-\s*bioio-czi", output, re.M)
+        assert not re.search(r"^\s*-\s*napari\[pyqt", output, re.M | re.I)
+        # nellie must not be a pip requirement here: it declares napari[all],
+        # which pulls GPL-3.0 PyQt6. It is documented as a --no-deps follow-up.
+        assert not re.search(r"^\s*-\s*nellie", output, re.M)
+        assert "pip install --no-deps" in output
 
     @pytest.mark.unit
     def test_cpu_env_has_cellpose_version(self):
@@ -280,6 +295,20 @@ class TestGenerators:
         # Torch is installed via pip from the cu132 wheel index; the conda
         # channel list no longer needs `nvidia` or `pytorch`.
         assert "https://download.pytorch.org/whl/cu132" in output
+        # The LGPL Qt binding must carry its full constraint, and the napari
+        # requirement must keep the pyside6 extra + version (GPL PyQt6 stays out).
+        assert "PySide6>=6.10,!=6.11.0,!=6.11.1" in output
+        assert "napari[pyside6]>=0.7.0" in output
+        assert not re.search(r"^\s*-\s*PyQt6", output, re.M | re.I)
+        # CZI must come from LGPL pylibczirw; the GPL-3.0 bioio-czi plugin and
+        # the PyQt6-pulling napari extra must never appear in a generated env.
+        assert "pylibczirw>=6.1" in output
+        assert not re.search(r"^\s*-\s*bioio-czi", output, re.M)
+        assert not re.search(r"^\s*-\s*napari\[pyqt", output, re.M | re.I)
+        # nellie must not be a pip requirement here: it declares napari[all],
+        # which pulls GPL-3.0 PyQt6. It is documented as a --no-deps follow-up.
+        assert not re.search(r"^\s*-\s*nellie", output, re.M)
+        assert "pip install --no-deps" in output
 
     @pytest.mark.unit
     def test_gpu_cu130_env_uses_cu130_index_and_pinned_torch(self):

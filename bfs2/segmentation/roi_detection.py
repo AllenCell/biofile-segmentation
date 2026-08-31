@@ -288,6 +288,7 @@ def calculate_robust_threshold(
     modal_stretch_high_percentile: float = 99.9,
     br_subtracted: bool = False,
     roi_percentile_value: float | None = None,
+    low_contrast_percentiles: bool = True,
 ) -> tuple[float | None, str, dict]:
     """
     Calculate robust threshold for sparse foreground volumes using multiple strategies.
@@ -325,6 +326,11 @@ def calculate_robust_threshold(
         Whether the volume has been black-reference subtracted (default: False).
         When True, skips modal stretch (background already ~0) and uses tighter
         foreground fraction / higher percentiles.
+    low_contrast_percentiles : bool, optional
+        Offer the aggressive 85/80/75/70th-percentile candidates when the modal-stretched
+        signal range is under 100 (default: True). They keep 15-30% of voxels as
+        foreground, which suits the XY footprint but makes a per-slice object count
+        nonzero everywhere; :func:`_object_count_threshold` sets this False.
 
     Returns
     -------
@@ -551,7 +557,7 @@ def calculate_robust_threshold(
 
         # For low-contrast data, add aggressive percentile thresholds first
         # This ensures we find SOME foreground even when signal is weak
-        if debug_info.get("low_contrast_detected", False):
+        if low_contrast_percentiles and debug_info.get("low_contrast_detected", False):
             for pct in [85.0, 80.0, 75.0, 70.0]:
                 pct_thr = float(xp_percentile(samp, pct))
                 pct_fg = float((samp > pct_thr).mean())
@@ -1170,6 +1176,46 @@ def _compute_adaptive_z_threshold(nz_fracs: np.ndarray) -> float:
     return max(0.005, min(0.05, adaptive))
 
 
+# Above this share of passing slices the flat Z cutoff has discriminated nothing, so it sits
+# below the background floor rather than on the tissue edge. Matches the same 0.95 test
+# _find_z_bounds_from_signal_profile applies to its own phase 1.
+_FLAT_Z_CUTOFF_INDISCRIMINATE = 0.95
+
+
+def _flat_threshold_z_bounds(nz_fracs: np.ndarray, label: str = "ROI") -> tuple[int, int] | None:
+    """Z bounds from the per-slice signal profile for NOT-BR-subtracted volumes.
+
+    Normally the flat adaptive cutoff (:func:`_compute_adaptive_z_threshold`, 10% of the p75
+    tissue signal) plus the highest-signal contiguous run. That cutoff is anchored to the
+    TISSUE level and never measures the background floor, so on a hazy stack — where every
+    plane carries a few percent of above-threshold pixels — it passes every slice and the
+    extent is the whole stack by construction. Seen on a 153-plane acquisition: cutoff 2.65%,
+    153/153 passing, ``Z[0:153]``, no crop, while the object in fact ended near plane 70.
+
+    When the cutoff discriminates nothing, hand off to the profile detector the BR-subtracted
+    path already uses: its phase 2 subtracts a per-edge baseline before looking for the tissue
+    edge, which is exactly the nonzero-floor case, and its ``preserve_edge`` guards keep the
+    full range when the stack boundary really does carry tissue-level signal.
+
+    Returns ``None`` when no slice passes at all, so the caller can fall back as it did before.
+    """
+    adaptive = _compute_adaptive_z_threshold(nz_fracs)
+    passing = nz_fracs > adaptive
+    n_pass, n = int(passing.sum()), len(nz_fracs)
+    logger.info(f"{label}: Adaptive Z threshold={adaptive:.2%}, passing={n_pass}/{n} slices")
+    if not passing.any():
+        return None
+    if n_pass >= _FLAT_Z_CUTOFF_INDISCRIMINATE * n:
+        logger.info(
+            f"{label}: flat Z cutoff passes {n_pass}/{n} slices, so it is below the background "
+            f"floor rather than at the tissue edge; switching to baseline-aware profile detection"
+        )
+        return _find_z_bounds_from_signal_profile(nz_fracs, dropoff_fraction=0.05)
+    # Highest-signal contiguous run so a detached bright-debris slice near the stack top
+    # cannot inflate z1.
+    return _dominant_signal_run(passing, nz_fracs, max_gap=max(2, n // 40))
+
+
 def _dominant_signal_run(above: np.ndarray, weights: np.ndarray, max_gap: int = 0) -> tuple[int, int]:
     """Return the bounds of the highest-signal contiguous above-cutoff run.
 
@@ -1621,6 +1667,36 @@ def _extend_z_bounds_for_dim_slices(
 # =============================================================================
 
 
+def _object_count_threshold(vol) -> tuple[float | None, str]:
+    """Threshold for the per-slice object count, and the method that produced it.
+
+    NOT ``calculate_optimal_threshold(method="robust")``. That accepts
+    :func:`calculate_robust_threshold`'s adaptive low-contrast branch, which on a
+    low-contrast stack appends the 85th percentile — 15% of every voxel called
+    foreground — and that candidate then wins selection for being nearest the 12%
+    target. At 15% foreground, 30-4000 px components form on essentially every slice,
+    so :func:`_object_count_per_slice`'s count never falls to zero and the Z extent is
+    always the full stack. Reasonable for the XY footprint, wrong by construction here,
+    where the count falling to zero IS the boundary signal.
+
+    So this suppresses that ONE branch (``low_contrast_percentiles=False``) and changes
+    nothing else. An earlier attempt tightened ``max_foreground_fraction`` to 0.08
+    instead, on the reasoning that all four adaptive percentiles yield >= 15%
+    foreground. It excluded them, but it also excluded ``gap_detection`` — the true
+    background/foreground valley — on any volume whose real foreground exceeds ~8%,
+    i.e. the ordinary colony case the 0.12 default exists for. The fixed p97 safety
+    percentile then won and landed inside the object's bright core, collapsing the Z
+    extent to a plane or two; ``crop_min_roi_z`` re-expanded that to a centred 10-plane
+    crop, so it discarded real object slices silently. Same defect class, opposite sign.
+
+    Do NOT pass ``br_subtracted=True`` through here without re-checking this: it forces
+    ``max_foreground_fraction`` to at least 0.20 (see :func:`calculate_robust_threshold`),
+    which would readmit the adaptive percentiles by another route.
+    """
+    thr, method, _debug = calculate_robust_threshold(vol, verbose=False, low_contrast_percentiles=False)
+    return thr, method
+
+
 def _object_count_per_slice(vol, thr, min_area: int, max_area: int, use_gpu: bool, z_chunk: int = 64):
     """Per-slice count of *compact* bright connected components (area in
     ``[min_area, max_area]``). Diffuse autofluorescence/scatter forms no such compact
@@ -1661,42 +1737,95 @@ def _object_count_z_bounds(
     use_gpu: bool,
     pad: int = 0,
     diag_tag: str | None = None,
+    diag_dir: str | None = None,
+    min_count_frac: float = 0.0,
 ) -> tuple[int, int] | None:
     """(z0, z1) Z-extent from the per-slice compact-object count, combined (max) across
     ``volumes`` (each thresholded at its own global robust threshold). ``z1`` is stop-exclusive.
-    Returns ``None`` if no slice has any object. ``pad`` extends both bounds (clamped).
+    Returns ``None`` if no slice clears the count floor. ``pad`` extends both bounds (clamped).
+
+    A slice is inside the extent when its count reaches
+    ``max(min_count, ceil(min_count_frac * peak_count))``. The absolute ``min_count`` alone is
+    not enough: on a real 153-plane stack the object occupied Z 0-70 with 8-78 objects per
+    slice, while the 82 empty planes past it still produced a stray 1-4 objects on 23 of them.
+    With ``min_count=1`` the single object on plane 152 set the far bound and the extent became
+    the whole stack — no Z crop at all. The relative floor scales with how dense the sample is,
+    which a fixed count cannot: the same absolute floor that removes this noise would erase a
+    sparse field entirely. It degrades safely, since a low peak drives the floor back to
+    ``min_count``. On that stack the resulting bound is flat for any floor from 5 to 8 objects
+    (fractions 0.08-0.15), so the extent is not sensitive to the exact value.
 
     The ``volumes`` are the black-reference-subtracted Z-detect channels (ROI + nuclei etc.) — a
     single channel alone misses objects the other resolves, so passing all configured channels is
-    what makes the deep Z-extent match. When ``BFS_CROP_DIAG_DIR`` is set and ``diag_tag`` given,
-    saves the detector inputs + per-slice thresholds/counts to ``<dir>/<diag_tag>.npz`` (env-gated,
-    zero cost otherwise) so the Z-extent detection can be replayed/tuned offline on real volumes."""
+    what makes the deep Z-extent match. When ``diag_dir`` is set and ``diag_tag`` given, saves the
+    per-slice thresholds/counts to ``<dir>/<diag_tag>.npz`` so the Z-extent detection can be
+    replayed and tuned offline on real volumes."""
     counts = None
+    # Only the volumes that produced a threshold, so the diagnostic dump can zip them
+    # against per_vol_thr positionally. Zipping the ORIGINAL volumes would pair vol{i}
+    # with another channel's threshold once any volume is skipped, and silently drop the
+    # last one — and the dump exists to replay the Z extent offline, so a mismatched
+    # threshold there is worse than no dump at all.
+    kept_volumes = []
     per_vol_thr = []
+    methods = []
     for vol in volumes:
-        thr = calculate_optimal_threshold(vol, method="robust")
+        thr, method = _object_count_threshold(vol)
         if thr is None:
             continue
+        methods.append(f"{round(float(thr), 1)} via {method}")
+        kept_volumes.append(vol)
         per_vol_thr.append(np.full(int(vol.shape[0]), float(thr), np.float32))
         c = _object_count_per_slice(vol, float(thr), min_area, max_area, use_gpu)
         counts = c if counts is None else np.maximum(counts, c)
     if counts is None:
         return None
-    idx = np.nonzero(counts >= int(min_count))[0]
+    peak = int(counts.max())
+    level = max(int(min_count), int(np.ceil(max(0.0, float(min_count_frac)) * peak)))
+    idx = np.nonzero(counts >= level)[0]
     if len(idx) == 0:
         return None
     Z = len(counts)
     z0, z1 = max(0, int(idx[0]) - int(pad)), min(Z, int(idx[-1]) + 1 + int(pad))
-    _dump_object_count_diag(diag_tag, volumes, per_vol_thr, counts, z0, z1, min_area, max_area)
+    detail = (
+        f"{len(idx)} of {Z} slices with >= {level} object(s) of {min_area}-{max_area} px "
+        f"(floor: min_count={min_count}, {min_count_frac:.0%} of peak={peak}); "
+        f"first={int(idx[0])} last={int(idx[-1])}, pad={pad}, thresholds=[{', '.join(methods)}]"
+    )
+    if z0 == 0 and z1 == Z:
+        # Test the RETURNED bounds, not `idx`: with the shipped pad=4 the extent still
+        # covers the stack whenever the count only zeroes out on the outermost few
+        # slices, and keying on idx would stay silent for exactly that case. Report what
+        # was observed rather than asserting "every slice" — two isolated detections at
+        # the stack ends produce this too, and that is edge debris, not a bad threshold.
+        logger.warning(
+            f"Object-count Z-extent covers the FULL stack Z[0:{Z}] — no Z crop. Objects were "
+            f"found within {pad} slice(s) of both ends, so no boundary was detected: either the "
+            f"threshold sits in the background or the object fills the acquired range ({detail}). "
+            f"Set BFS_CROP_DIAG_DIR to dump the per-slice counts for tuning."
+        )
+    else:
+        logger.info(f"Object-count Z-extent: Z[{z0}:{z1}] of {Z} ({detail})")
+    _dump_object_count_diag(diag_tag, kept_volumes, per_vol_thr, counts, z0, z1, min_area, max_area, diag_dir)
     return z0, z1
 
 
-def _dump_object_count_diag(diag_tag, volumes, per_vol_thr, counts, z0, z1, min_area, max_area) -> None:
-    """Env-gated (``BFS_CROP_DIAG_DIR``) save of the object-count detector's real inputs + stats,
-    so bg_k/min_area can be tuned offline without re-extracting. No-op unless both are set."""
+def _dump_object_count_diag(diag_tag, volumes, per_vol_thr, counts, z0, z1, min_area, max_area, diag_dir=None) -> None:
+    """Save the object-count detector's stats so the Z extent can be replayed and
+    ``min_area``/threshold tuned offline. No-op unless both a tag and a directory are given.
+
+    ``diag_dir`` comes from :func:`bfs2.preprocessing.crop.crop_diag_dir`, which resolves
+    ``BFS_CROP_DIAG_DIR`` against the project root; the direct env read here is the
+    fallback for callers that pass no directory of their own.
+
+    Stats only by default — a few KB, which is the part worth sending to someone. Set
+    ``BFS_CROP_DIAG_VOLUMES=1`` to also embed the input volumes for full offline replay;
+    that is ~1.2 GB per channel on a 153 x 1952 x 1952 stack (so ~2.3 GB per scene, before
+    compression), slow to write and awkward to move, hence opt-in rather than default.
+    """
     import os
 
-    diag_dir = os.environ.get("BFS_CROP_DIAG_DIR")
+    diag_dir = diag_dir or os.environ.get("BFS_CROP_DIAG_DIR")
     if not (diag_dir and diag_tag):
         return
     try:
@@ -1711,14 +1840,20 @@ def _dump_object_count_diag(diag_tag, volumes, per_vol_thr, counts, z0, z1, min_
             "min_area": np.int32(min_area),
             "max_area": np.int32(max_area),
         }
+        with_volumes = str(os.environ.get("BFS_CROP_DIAG_VOLUMES", "")).lower() in ("1", "true", "yes")
         for i, (vol, thr) in enumerate(zip(volumes, per_vol_thr)):
-            v = vol.get() if hasattr(vol, "get") else np.asarray(vol)
-            payload[f"vol{i}"] = v.astype(np.uint16, copy=False)
             payload[f"thr{i}"] = np.asarray(thr, np.float32)
+            if with_volumes:
+                v = vol.get() if hasattr(vol, "get") else np.asarray(vol)
+                payload[f"vol{i}"] = v.astype(np.uint16, copy=False)
         np.savez_compressed(out / f"{diag_tag}.npz", **payload)
-        logging.info(f"[crop-diag] saved object-count inputs for {diag_tag} -> {out / f'{diag_tag}.npz'}")
+        logger.warning(
+            f"[crop-diag] saved object-count {'inputs + ' if with_volumes else ''}stats for "
+            f"{diag_tag} -> {out / f'{diag_tag}.npz'}"
+            f"{'' if with_volumes else ' (set BFS_CROP_DIAG_VOLUMES=1 to embed the volumes too)'}"
+        )
     except Exception as exc:  # noqa: BLE001 — diagnostic is best-effort
-        logging.warning(f"[crop-diag] could not save {diag_tag}: {exc}")
+        logger.warning(f"[crop-diag] could not save {diag_tag}: {exc}")
 
 
 def _otsu_threshold_stretched(s: "np.ndarray", xp) -> float:
@@ -1773,10 +1908,16 @@ def detect_xy_bbox_mip_otsu(
         mask = s > thr
         if not bool(mask.any()):
             return None
+        # brute_force=True is REQUIRED on the GPU for iterations > 1: cupyx's
+        # _binary_erosion raises NotImplementedError("only brute_force iteration has been
+        # implemented") for a center-true structure otherwise, which sent every call to
+        # the CPU fallback — scipy morphology over a full-frame MIP, per scene. scipy
+        # accepts the same flag and its brute-force result is bit-identical to its
+        # optimized border-propagation path, so passing it on both keeps one code path.
         if close_iter > 0:
-            mask = ndi.binary_closing(mask, iterations=int(close_iter))
+            mask = ndi.binary_closing(mask, iterations=int(close_iter), brute_force=True)
         if open_iter > 0:
-            mask = ndi.binary_opening(mask, iterations=int(open_iter))
+            mask = ndi.binary_opening(mask, iterations=int(open_iter), brute_force=True)
         lbl, n = ndi.label(mask)
         if n == 0:
             return None
@@ -2114,14 +2255,8 @@ def detect_roi_gpu(
             else:
                 z0, z1 = _find_z_bounds_from_signal_profile(primary_nz_fracs, dropoff_fraction=0.05)
         else:
-            # Standard method: adaptive flat threshold
-            adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
-            passing = nz_fracs > adaptive_z_frac
-            logger.info(
-                f"GPU ROI: Adaptive Z threshold={adaptive_z_frac:.2%}, "
-                f"passing={int(passing.sum())}/{len(nz_fracs)} slices"
-            )
-            if not passing.any():
+            bounds = _flat_threshold_z_bounds(nz_fracs, label="GPU ROI")
+            if bounds is None:
                 del fg, zmax, lbl2, sizes2
                 cp.get_default_memory_pool().free_all_blocks()
                 return _ret(
@@ -2138,9 +2273,7 @@ def detect_roi_gpu(
                         br_subtracted=br_subtracted,
                     )
                 )
-            # Highest-signal contiguous run so a detached bright-debris slice
-            # near the stack top cannot inflate z1.
-            z0, z1 = _dominant_signal_run(passing, nz_fracs, max_gap=max(2, len(nz_fracs) // 40))
+            z0, z1 = bounds
 
         # Free heavy GPU arrays — only vol and scalar coords needed from here
         del fg, zmax, lbl2, sizes2
@@ -2619,12 +2752,9 @@ def detect_roi_connected_components(
                     dropoff_fraction=0.05,
                 )
             else:
-                adaptive_z_frac = _compute_adaptive_z_threshold(nz_fracs)
-                passing = nz_fracs > adaptive_z_frac
-                if passing.any():
-                    # Highest-signal contiguous run so a detached bright-debris
-                    # slice cannot inflate raw_z_max.
-                    raw_z_min, raw_z_max = _dominant_signal_run(passing, nz_fracs, max_gap=max(2, len(nz_fracs) // 40))
+                bounds = _flat_threshold_z_bounds(nz_fracs, label="CPU ROI")
+                if bounds is not None:
+                    raw_z_min, raw_z_max = bounds
             logger.info(f"CPU ROI Z-bounds after extra channels: Z[{raw_z_min}:{raw_z_max}]")
 
         # Extend Z bounds to include dim boundary slices (skip for BR-subtracted)

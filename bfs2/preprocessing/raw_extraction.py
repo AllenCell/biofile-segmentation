@@ -19,7 +19,12 @@ import tifffile
 from bioio import BioImage
 
 from bfs2.io.czi_reader import CZIReader
-from bfs2.io.remote_file_utils import RemoteND2Reader, get_bioimage_kwargs, get_file_extension
+from bfs2.io.remote_file_utils import (
+    RemoteND2Reader,
+    czi_url_needs_bioio_plugin,
+    get_bioimage_kwargs,
+    get_file_extension,
+)
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.memory import get_available_memory
 
@@ -36,6 +41,116 @@ logger = logging.getLogger(__name__)
 # Module-level metadata cache to avoid reloading for same file
 # Key: file path, Value: dict with dims, num_scenes, num_channels, num_timepoints, num_z
 _METADATA_CACHE: dict[str, dict[str, Any]] = {}
+
+# Subblock-cache size (MB) for CZI readers in the extraction path.
+#
+# Deliberately far below CZIReader's 64 MB default. Extraction is single-pass —
+# every subblock is read exactly once — so the cache never gets a hit here, and
+# on a remote file its only effect is to starve the parked-reader pool, which is
+# bounded by cache memory (_REMOTE_POOL_MAX_MB in bfs2.io.czi_reader). At 64 MB
+# only 16 readers park, so an extraction driving ~96 concurrent readers
+# (extraction_read_workers x nd2_reader_threads) re-opened most of them every
+# cycle and kept paying the subblock-directory parse the pool exists to avoid;
+# at 8 MB the pool holds 128 and steady-state reopens drop to zero. Interactive
+# paths that re-read the same stack keep the larger default, where the cache
+# does earn its memory.
+_CZI_EXTRACTION_CACHE_MB = 8
+
+# Target total read threads (outer read workers x inner threads per read).
+#
+# Local storage tolerates deep oversubscription; a remote object store does not.
+# Benchmarked against an S3 CZI with scripts/bench_czi_reader.py, best and median
+# of 3 per shape (666 MB z-stack, raw parallel HTTP ceiling 767 MB/s):
+#
+#     4 x 8 =  32 threads   best  7.69s  median  8.05s  -> 331 MB/s median
+#     8 x 8 =  64 threads   best  8.36s  median 39.51s  -> 135 MB/s median
+#    12 x 8 =  96 threads   best 29.34s  median 41.65s  -> 192 MB/s median
+#
+# 32 is the only shape whose best and median agree, i.e. the only one that is
+# reproducible; past it the medians collapse, consistent with object-store
+# throttling or TCP contention from oversubscription. The old flat target of 96
+# was the worst shape measured. Local keeps 96 — it was never the problem, and
+# there is no measurement suggesting otherwise.
+_LOCAL_TOTAL_READ_THREADS = 96
+_REMOTE_TOTAL_READ_THREADS = 32
+
+# Outer read workers for remote reads, capped to the measured optimum.
+#
+# io_workers is a user-facing knob tuned for local storage, and left uncapped it
+# walks both remote readers off their best shape. Measured with
+# scripts/bench_{czi,nd2}_reader.py, best of 3, "% of raw" against that run's
+# own parallel-HTTP ceiling:
+#
+#   remote CZI   io_workers=4  -> 4 x 8   427 MB/s  49% of raw
+#                io_workers=12 -> 4 x 8   340 MB/s  39%   (uncapped: 12 x 2)
+#   remote ND2    4 x 8  191 MB/s     8 x 8  171     (best of 5)
+#                 8 x 16 170          16 x 8 169
+#
+# Re-measured after the transport and double-fetch fixes, which together moved
+# remote ND2 from ~54 to ~191 MB/s: 4 x 8 is STILL the optimum, so this cap did
+# not need revising. Worth stating because the constant was first derived
+# against a broken transport and could easily have gone stale without anyone
+# noticing.
+#
+# An earlier revision carved ND2 out of this with its own pinned inner count and
+# an outer cap of 1. That carve-out came from a BROKEN benchmark: the harness
+# fetched a fixed 512 MB span, so every stream width past 32 silently measured
+# 32-way concurrency and wide shapes looked like they gained nothing.
+#
+# Where the remote readers actually sit now: ND2's 191 MB/s is DECODED
+# single-channel, and a single-channel read of an interleaved file pulls all
+# four components, so it moves ~764 MB/s on the wire against a ~900 MB/s
+# parallel-HTTP ceiling — about 84% of achievable, with the 4x being a property
+# of the format rather than of this shape. Extraction of all channels goes
+# through the multichannel path, which fetches each chunk once, so it does not
+# pay that 4x at all.
+_REMOTE_MAX_READ_WORKERS = 4
+
+
+def cap_remote_read_workers(read_workers: int, *, use_czi_reader: bool, use_nd2_reader: bool) -> int:
+    """Clamp outer read workers to the measured remote optimum.
+
+    Keyed on the reader actually in use, not the file extension: an s3:// CZI
+    reads through BioImage, not CZIReader, so the CZIReader measurement does not
+    apply to it. Generic remote BioImage paths (remote .tif, OME-Zarr, and
+    plugin-backed CZI) are deliberately left alone — nobody has measured them,
+    and guessing a cap there could slow a path this change never examined.
+
+    Only ever reduces, so a caller asking for fewer workers than the cap keeps
+    the smaller number.
+    """
+    if use_nd2_reader or use_czi_reader:
+        return max(1, min(read_workers, _REMOTE_MAX_READ_WORKERS))
+    return read_workers
+
+
+def total_read_thread_target(is_remote: bool) -> int:
+    """Total read threads to spread across outer workers x inner threads."""
+    return _REMOTE_TOTAL_READ_THREADS if is_remote else _LOCAL_TOTAL_READ_THREADS
+
+
+def derive_reader_threads(read_workers: int, *, is_remote: bool, cap: int = 8) -> int:
+    """Inner threads per read, so outer x inner lands near the target.
+
+    Capped at *cap* to avoid per-file seek contention, and floored at 1 so a
+    large outer count never disables inner parallelism entirely.
+    """
+    target = total_read_thread_target(is_remote)
+    return min(cap, max(1, target // max(1, read_workers)))
+
+
+def use_tuned_read_workers(*, is_czi: bool, use_czi_reader: bool, use_parallel_reader: bool) -> bool:
+    """Whether max_workers should be the RAM-aware count rather than io_workers.
+
+    Plugin-backed CZI (s3://, gs://) reads through BioImage, so it is not a
+    parallel-reader path and gets no inner thread split — but each worker still
+    holds a full Z-stack, so dropping it to the untuned io_workers is how a
+    large-volume remote extraction runs out of memory.
+
+    Both worker-selection sites in extract_scenes_to_tiff must agree; they did
+    not, which is the bug this exists to prevent recurring.
+    """
+    return use_parallel_reader or (is_czi and not use_czi_reader)
 
 
 def get_cached_metadata(file_path: str) -> dict[str, Any] | None:
@@ -66,6 +181,7 @@ def _auto_tune_extraction_concurrency(
     available_bytes: int,
     concurrent_extractions: int = 1,
     safe_fraction: float = 0.6,
+    is_remote: bool = False,
 ) -> tuple[int, int, int]:
     """Reduce extraction concurrency so projected peak RAM fits available memory.
 
@@ -98,8 +214,8 @@ def _auto_tune_extraction_concurrency(
     tuned_read_workers = max(1, min(read_workers, remaining // per_read_worker))
 
     # Keep inner threads consistent with the (possibly reduced) worker count,
-    # never exceeding the caller's value.
-    tuned_reader_threads = min(reader_threads, min(8, max(1, 96 // tuned_read_workers)))
+    # never exceeding the caller's value. Remote reads target a lower total.
+    tuned_reader_threads = min(reader_threads, derive_reader_threads(tuned_read_workers, is_remote=is_remote))
 
     return tuned_read_workers, tuned_reader_threads, tuned_write_buffer
 
@@ -113,6 +229,7 @@ def _tune_extraction_for_dims(
     reader_threads: int,
     write_buffer: int,
     concurrent_extractions: int = 1,
+    is_remote: bool = False,
 ) -> tuple[int, int, int]:
     """Resolve RAM-aware extraction concurrency for a file's dimensions.
 
@@ -137,6 +254,7 @@ def _tune_extraction_for_dims(
         itemsize=itemsize,
         available_bytes=available_bytes,
         concurrent_extractions=concurrent_extractions,
+        is_remote=is_remote,
     )
     if tuned != (read_workers, reader_threads, write_buffer):
         logger.info(
@@ -328,6 +446,10 @@ def _read_and_correct_zstack(
     is_czi = file_ext == "czi"
     is_remote = is_url_path(raw_path_str)
     use_nd2_reader = is_nd2 and (is_remote or use_nd2_reader_local)
+    # libCZI streams local paths and http(s). Other remote schemes (s3://, gs://)
+    # must go through BioImage + the opt-in bioio-czi plugin, which raises an
+    # actionable ImportError when the extra is missing (see #591).
+    use_czi_reader = is_czi and not czi_url_needs_bioio_plugin(raw_path_str)
 
     # Get Z-stack for this channel/timepoint
     t_start = time.time()
@@ -359,9 +481,9 @@ def _read_and_correct_zstack(
             log_step(f"Using RemoteND2Reader ({reader_type}, {nd2_reader_threads} threads): {raw_path_str}", debug_mode)
             with RemoteND2Reader(raw_path_str) as reader:
                 z_stack = reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=read_crop)
-        elif is_czi:
+        elif use_czi_reader:
             log_step(f"Using CZIReader ({nd2_reader_threads} threads): {raw_path_str}", debug_mode)
-            with CZIReader(raw_path_str) as reader:
+            with CZIReader(raw_path_str, cache_size_mb=_CZI_EXTRACTION_CACHE_MB) as reader:
                 z_stack = reader.read_zstack(t=tp, c=ch, s=scene_idx, max_workers=nd2_reader_threads, crop=read_crop)
         else:
             log_step(f"Opening BioImage for thread: {raw_path_str}", debug_mode)
@@ -614,7 +736,8 @@ def _extract_multi_channel_timepoint(
     is_nd2 = file_ext == "nd2"
     is_czi = file_ext == "czi"
     use_nd2_reader = is_nd2 and use_nd2_reader_local
-    use_czi_reader = is_czi
+    # See _extract_single_channel_timepoint: s3://-style CZI URLs need the plugin.
+    use_czi_reader = is_czi and not czi_url_needs_bioio_plugin(raw_path_str)
 
     if not use_nd2_reader and not use_czi_reader:
         # Fall back to individual reads for non-ND2/CZI files
@@ -664,7 +787,7 @@ def _extract_multi_channel_timepoint(
                 crop=read_crop,
             )
     else:
-        with CZIReader(raw_path_str) as reader:
+        with CZIReader(raw_path_str, cache_size_mb=_CZI_EXTRACTION_CACHE_MB) as reader:
             z_stacks = reader.read_zstack_multichannel(
                 t=tp,
                 channels=channels_to_read,
@@ -1178,6 +1301,9 @@ def extract_scenes_to_tiff(
     file_ext = get_file_extension(raw_path_str)
     is_nd2 = file_ext == "nd2"
     is_czi = file_ext == "czi"
+    # s3://-style CZI URLs cannot be streamed by libCZI; they need BioImage plus
+    # the opt-in bioio-czi plugin (see #591).
+    use_czi_reader = is_czi and not czi_url_needs_bioio_plugin(raw_path_str)
     use_nd2_reader_local = str(params.get("use_nd2_reader_local", "True")).lower() in ("true", "1", "yes")
     io_workers = int(params.get("io_workers", 4))
 
@@ -1189,9 +1315,30 @@ def extract_scenes_to_tiff(
     if extraction_read_workers <= 0:
         extraction_read_workers = io_workers
 
-    # Auto-derive inner threads per Z-stack read.
-    # Target ~96 total threads; cap inner at 8 to avoid per-file seek contention.
-    nd2_reader_threads = min(8, max(1, 96 // max(extraction_read_workers, 1)))
+    # Remote reads ignore io_workers and use the shape each reader measured
+    # best at: io_workers was tuned for local storage and walks both remote
+    # readers off their optimum. Local is unaffected.
+    if is_url:
+        # is_nd2 alone, not `and use_nd2_reader_local`: this block only runs for
+        # a URL, and the read path selects RemoteND2Reader for any remote ND2
+        # (`is_nd2 and (is_remote or use_nd2_reader_local)`). Gating the cap on
+        # the local flag skipped it for a remote ND2 with use_nd2_reader_local
+        # False — the reader still ran, but kept the local-storage io_workers.
+        capped_read_workers = cap_remote_read_workers(
+            extraction_read_workers,
+            use_czi_reader=use_czi_reader,
+            use_nd2_reader=is_nd2,
+        )
+        if capped_read_workers != extraction_read_workers:
+            logger.info(
+                f"Remote read: capping read workers {extraction_read_workers} -> {capped_read_workers} "
+                f"(measured optimum for this reader; io_workers is a local-storage knob)"
+            )
+        extraction_read_workers = capped_read_workers
+
+    # Auto-derive inner threads per Z-stack read. Remote reads target a lower
+    # total than local — see _REMOTE_TOTAL_READ_THREADS.
+    nd2_reader_threads = derive_reader_threads(extraction_read_workers, is_remote=is_url)
 
     # Dedicated TIFF write threads (decoupled from reads for sustained throughput).
     # 0 = sync writes in read threads (legacy behavior).
@@ -1203,7 +1350,10 @@ def extract_scenes_to_tiff(
     extraction_write_buffer = int(params.get("extraction_write_buffer", 12))
 
     # Both ND2 and CZI use the parallel reader pipeline with outer/inner thread split
-    use_parallel_reader = (is_nd2 and use_nd2_reader_local) or is_czi
+    use_parallel_reader = (is_nd2 and use_nd2_reader_local) or use_czi_reader
+    use_tuned_workers = use_tuned_read_workers(
+        is_czi=is_czi, use_czi_reader=use_czi_reader, use_parallel_reader=use_parallel_reader
+    )
     if use_parallel_reader:
         max_workers = extraction_read_workers
         total_threads = max_workers * nd2_reader_threads
@@ -1212,6 +1362,12 @@ def extract_scenes_to_tiff(
             f"{fmt} extraction pipeline: {max_workers} read workers x {nd2_reader_threads} threads/read = "
             f"{total_threads} total read threads, {extraction_write_workers} write workers, "
             f"buffer={extraction_write_buffer}"
+        )
+    elif use_tuned_workers:
+        max_workers = extraction_read_workers
+        logger.info(
+            f"CZI extraction via BioImage plugin: {max_workers} read workers, no inner thread split, "
+            f"{extraction_write_workers} write workers, buffer={extraction_write_buffer}"
         )
     else:
         max_workers = io_workers
@@ -1268,16 +1424,15 @@ def extract_scenes_to_tiff(
                 dims = SimpleDims(num_channels, num_timepoints, num_z, nd2_reader.height, nd2_reader.width)
                 nd2_reader.close()
                 img = None
-        elif is_czi:
+        elif use_czi_reader:
             with PerformanceTimer("Loading CZI metadata via pylibczirw", debug_mode):
                 logger.info("Using CZIReader for fast CZI metadata (no BioImage)")
-                czi_reader = CZIReader(raw_path_str)
-                num_scenes = czi_reader.num_scenes
-                num_channels = czi_reader.num_channels
-                num_timepoints = czi_reader.num_timepoints
-                num_z = czi_reader.num_z
-                dims = SimpleDims(num_channels, num_timepoints, num_z, czi_reader.height, czi_reader.width)
-                czi_reader.close()
+                with CZIReader(raw_path_str, cache_size_mb=_CZI_EXTRACTION_CACHE_MB) as czi_reader:
+                    num_scenes = czi_reader.num_scenes
+                    num_channels = czi_reader.num_channels
+                    num_timepoints = czi_reader.num_timepoints
+                    num_z = czi_reader.num_z
+                    dims = SimpleDims(num_channels, num_timepoints, num_z, czi_reader.height, czi_reader.width)
                 img = None
         else:
             with PerformanceTimer("Loading BioImage metadata", debug_mode):
@@ -1444,8 +1599,8 @@ def extract_scenes_to_tiff(
                                     z_extra_vols.append(reader.read_zstack(t=crop_timepoint, c=_zc, s=ref_scene))
                                 except Exception as _ze:  # noqa: BLE001
                                     logger.warning(f"crop Z-channel {_zc} read failed: {_ze}")
-                    elif is_czi:
-                        with CZIReader(raw_path_str) as reader:
+                    elif use_czi_reader:
+                        with CZIReader(raw_path_str, cache_size_mb=_CZI_EXTRACTION_CACHE_MB) as reader:
                             ref_volume = reader.read_zstack(
                                 t=crop_timepoint, c=crop_roi_channel, s=ref_scene, max_workers=nd2_reader_threads
                             )
@@ -1581,7 +1736,6 @@ def extract_scenes_to_tiff(
     # all-channels run, causing downstream steps to process the wrong channels.
     channel_set = set(channels)
     if channel_set != set(range(num_channels)):
-
         for scene_idx in scene_indices:
             scene_folder = output_dir / f"{raw_path_stem}_S{scene_idx}"
             if not safe_path_exists(scene_folder):
@@ -1650,7 +1804,7 @@ def extract_scenes_to_tiff(
     # For ND2: interleaved frames contain ALL channels; batching reads each frame ONCE.
     # For CZI: channels are separate but we parallelize all (channel, z) reads together.
     # Both benefit from reduced reader open/close overhead per timepoint.
-    use_multichannel_batch = ((is_nd2 and use_nd2_reader_local) or is_czi) and len(channels) > 1
+    use_multichannel_batch = ((is_nd2 and use_nd2_reader_local) or use_czi_reader) and len(channels) > 1
 
     # Group tasks by (scene, timepoint) for multi-channel batching
     if use_multichannel_batch:
@@ -1689,8 +1843,9 @@ def extract_scenes_to_tiff(
         reader_threads=nd2_reader_threads,
         write_buffer=extraction_write_buffer,
         concurrent_extractions=int(params.get("concurrent_extractions", 1)),
+        is_remote=is_url,
     )
-    if use_parallel_reader:
+    if use_tuned_workers:
         max_workers = extraction_read_workers
 
     # Process tasks in parallel using producer-consumer pattern:

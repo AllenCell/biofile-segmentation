@@ -14,8 +14,6 @@
 
 BFS_PYLIBCZIRW_CP314_RELEASE="https://github.com/derekthirstrup/pylibczirw/releases/download/v6.0.1%2Bpy314"
 BFS_PYLIBCZIRW_CP314_VERSION="6.0.1+py314.fork"
-BFS_AICSPYLIBCZI_CP314_RELEASE="https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314"
-BFS_AICSPYLIBCZI_CP314_VERSION="3.3.1+py314.fork"
 BFS_OPENCV_CP314_RELEASE="https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314"
 BFS_OPENCV_CP314T_VERSION="4.13.0.92"
 BFS_TENSORRT_CP314_RELEASE="https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
@@ -33,12 +31,6 @@ bfs_fork_sha() {
         "PYLIBCZIRW_CP314T_SHA256|win_amd64") echo "c8ab9d1a4de4af507be41b9c9b64a51c02f68af62b25df551ae59cd86ab4baf7" ;;
         "PYLIBCZIRW_CP314T_SHA256|manylinux_2_39_x86_64") echo "1d6470cadebc747a3de371308cd27f26fcd1f7d2df0c4c84af2df44b9cae453a" ;;
         "PYLIBCZIRW_CP314T_SHA256|macosx_11_0_arm64") echo "8ea9b1b857cd5810dc40dc820a8239dc9fdf95fbfc8aae765f57c59fefde365a" ;;
-        "AICSPYLIBCZI_CP314_SHA256|win_amd64") echo "5d7d24a4da67888dffa6d55dc80ea32af6345f73bb37a326b6e88ae34e3941c8" ;;
-        "AICSPYLIBCZI_CP314_SHA256|manylinux_2_39_x86_64") echo "26dc47ff793c8dc3f11dcd399c74ffe0f50c30819eb5e46fe40671453e7a88cd" ;;
-        "AICSPYLIBCZI_CP314_SHA256|macosx_11_0_arm64") echo "d4f83e1672cce1857590de763a02ecdab3a7db9e0097fe1b9755171181aa7164" ;;
-        "AICSPYLIBCZI_CP314T_SHA256|win_amd64") echo "4a49f193b9ee1608c76dbd13718fb2ad65ade4dfd05bf311f640ff964732eeab" ;;
-        "AICSPYLIBCZI_CP314T_SHA256|manylinux_2_39_x86_64") echo "cd628606f60c43da947f4d6c3e128442690a55882d6a5df3b848b86d8e4257ef" ;;
-        "AICSPYLIBCZI_CP314T_SHA256|macosx_11_0_arm64") echo "47bb47520472015f13928ae9103c01d2a7bacb05be46732fcc1a1d48f7cadd4c" ;;
         "OPENCV_CP314T_SHA256|win_amd64") echo "610ae02e696ce0aa614c64b97a04e2624f2d9bac495a3ca21a84b059333747c3" ;;
         "OPENCV_CP314T_SHA256|manylinux_2_39_x86_64") echo "" ;;
         "TENSORRT_CP314_SHA256|linux_x86_64") echo "949b7d70bc3bcf606668d14299640c0a7ae133249994575b03c55f1ceefe4615" ;;

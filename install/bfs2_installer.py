@@ -114,31 +114,12 @@ PYLIBCZIRW_CP314T_SHA256: dict[str, str] = {
     "macosx_11_0_arm64": "8ea9b1b857cd5810dc40dc820a8239dc9fdf95fbfc8aae765f57c59fefde365a",
 }
 
-# Same situation for aicspylibczi: bioio-czi depends on it (>=3.2.1) but AICS
-# ships only cp39–cp313 wheels for 3.3.1, so cp314 installs fall back to a
-# source build that needs MSVC + cmake. We pre-install a fork-built cp314
-# wheel before bioio-czi's transitive resolution kicks in. Fill in the
-# SHA256 dict once the fork release publishes wheels — until then, cp314
-# installs raise with a pointer back here instead of failing opaquely
-# inside uv. Remove this whole block once AICS publishes cp314 on PyPI.
-# Tag contains '+' (PEP 440 local version); GitHub requires it percent-encoded
-# in the download URL path but the asset filenames themselves keep the literal
-# '+'.
-AICSPYLIBCZI_CP314_RELEASE = "https://github.com/derekthirstrup/aicspylibczi/releases/download/v3.3.1%2Bpy314"
-AICSPYLIBCZI_CP314_VERSION = "3.3.1+py314.fork"
-AICSPYLIBCZI_CP314_SHA256: dict[str, str] = {
-    "win_amd64": "5d7d24a4da67888dffa6d55dc80ea32af6345f73bb37a326b6e88ae34e3941c8",
-    "manylinux_2_39_x86_64": "26dc47ff793c8dc3f11dcd399c74ffe0f50c30819eb5e46fe40671453e7a88cd",
-    "macosx_11_0_arm64": "d4f83e1672cce1857590de763a02ecdab3a7db9e0097fe1b9755171181aa7164",
-}
-# Free-threaded (cp314t) wheels live in the same fork release as cp314, just
-# with a different ABI tag in the filename. Keep separate dicts so a future
-# rebuild of one ABI doesn't require touching the other's hashes.
-AICSPYLIBCZI_CP314T_SHA256: dict[str, str] = {
-    "win_amd64": "4a49f193b9ee1608c76dbd13718fb2ad65ade4dfd05bf311f640ff964732eeab",
-    "manylinux_2_39_x86_64": "cd628606f60c43da947f4d6c3e128442690a55882d6a5df3b848b86d8e4257ef",
-    "macosx_11_0_arm64": "47bb47520472015f13928ae9103c01d2a7bacb05be46732fcc1a1d48f7cadd4c",
-}
+# aicspylibczi (GPL-3.0) used to be pre-installed here from a fork release to
+# satisfy bioio-czi's ``aicspylibczi>=3.2.1`` on cp314. BFS2 no longer imports
+# it — every CZI path goes through pylibCZIrw (LGPLv3) via
+# ``bfs2.io.czi_reader`` — and bioio-czi itself is now the opt-in ``[czi]``
+# extra, so the default install redistributes no GPL wheels. Anyone opting into
+# ``[czi]`` on 3.14 resolves aicspylibczi from PyPI (or builds it) themselves.
 
 # BFS2's [gpu] extra pins cupy-cuda13x>=14.0.1,<15. cp314t wheel availability
 # on PyPI is platform-asymmetric as of 14.1.0:
@@ -230,20 +211,26 @@ PYWIN32_CP314T_SHA256: dict[str, str] = {
     "win_amd64": "48e98eb349eaefc62baeb95bd346a77948464c61ae0b6a71b7be2bad5892625f",
 }
 
-# PyQt6 6.11.0 ships only an abi3 wheel (cp310-abi3-win_amd64); uv refuses
-# abi3 on cp314t. Source-building it requires qmake + the full Qt SDK,
-# which is not available on user machines. Same retag pattern as opencv:
-# rewrite Tag from cp310-abi3-win_amd64 to cp314-cp314t-win_amd64. The
-# wheel bundles pre-built Qt6 binaries that work cross-version because
-# they're pure C++ — the Python layer is what the Tag controls. CPython
-# will re-enable the GIL on PyQt6 import (same as opencv/cupy/pywin32),
-# fine since PyQt6 is used by napari as a GUI layer, not a concurrency
-# primitive. Remove this block once PyQt6 publishes a real cp314t wheel.
-PYQT6_CP314_RELEASE = CUPY_CP314_RELEASE  # piggybacks on the cupy release
-PYQT6_CP314T_VERSION = "6.11.0"
-PYQT6_CP314T_SHA256: dict[str, str] = {
-    "win_amd64": "5b18c37d238b070ce3548393354c3f526a28dde3d7c595a10527334cd8b61f9a",
-}
+# PySide6 ships only abi3 wheels (cp310-abi3); uv refuses abi3 on cp314t.
+# Source-building it requires qmake + the full Qt SDK, which is not available
+# on user machines. Same retag pattern as opencv: rewrite the Tag to
+# cp314-cp314t. The wheel bundles pre-built Qt6 binaries that work
+# cross-version because they're pure C++ — the Python layer is what the Tag
+# controls. CPython will re-enable the GIL on import (same as
+# opencv/cupy/pywin32), fine since napari uses Qt as a GUI layer, not a
+# concurrency primitive.
+#
+# NOTE: no cp314t PySide6 wheel has been published to the release yet, so the
+# SHA map is intentionally empty and the pre-install step logs and skips
+# (non-fatal) on 3.14t. This replaced a PyQt6 wheel that we repackaged and
+# redistributed from our own release — PyQt6 is GPL-3.0, so hosting it made
+# this project a distributor of GPL binaries. Populate this map only with a
+# PySide6 (LGPL) wheel. Remove this block once PySide6 publishes cp314t.
+PYSIDE6_CP314_RELEASE = CUPY_CP314_RELEASE  # piggybacks on the cupy release
+# Must satisfy the `pyside6` requirement in pyproject.toml, which excludes the
+# napari-incompatible 6.11.0/6.11.1 (see tests/test_installer_build.py).
+PYSIDE6_CP314T_VERSION = "6.10.3"
+PYSIDE6_CP314T_SHA256: dict[str, str] = {}
 
 # cp_measure (feature extraction) pulls in mahotas, a C++ extension. PyPI ships
 # mahotas win_amd64 wheels only through cp312, so on Windows Python 3.13/3.14 uv
@@ -459,9 +446,9 @@ def _dist_name(spec: str) -> str:
     """Return the normalized (PEP 503) distribution name from a requirement spec.
 
     Strips version specifiers, extras, and markers, then lowercases and
-    collapses runs of ``-_.`` to a single ``-`` so e.g. ``pyqt6>=6.10``,
+    collapses runs of ``-_.`` to a single ``-`` so e.g. ``pyside6>=6.10``,
     ``cupy-cuda13x>=14.0.1,<15`` and ``opencv-python-headless>=4.13`` become
-    ``pyqt6``, ``cupy-cuda13x`` and ``opencv-python-headless``. Uses only stdlib
+    ``pyside6``, ``cupy-cuda13x`` and ``opencv-python-headless``. Uses only stdlib
     ``re`` because ``packaging`` may not be in the PyInstaller bundle.
     """
     m = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
@@ -667,11 +654,21 @@ class BFS2Installer:
         # from the main uv resolve so uv can't downgrade/source-build them (the
         # only cp314t artifact is the local wheel, not on any index).
         self._preinstalled_dist_names: set[str] = set()
+        # Normalized names of dists that CANNOT be installed on this interpreter
+        # (no wheel published, no buildable sdist). Also excluded from the main
+        # resolve, but for the opposite reason: they are absent rather than
+        # already present, so leaving them in would make uv attempt a source
+        # build that is guaranteed to fail.
+        self._unavailable_dist_names: set[str] = set()
         self._normalize_requested_python_version()
 
     def _mark_preinstalled(self, name: str) -> None:
         """Record a fork-wheel dist so it is dropped from the main uv resolve."""
         self._preinstalled_dist_names.add(_dist_name(name))
+
+    def _mark_unavailable(self, name: str) -> None:
+        """Record a dist with no installable artifact so the resolve skips it."""
+        self._unavailable_dist_names.add(_dist_name(name))
 
     def _select_torch_index(self) -> str:
         """Pick the PyTorch wheel index based on the installed NVIDIA driver.
@@ -852,15 +849,14 @@ class BFS2Installer:
     def _normalize_requested_python_version(self):
         """Surface warnings about wheel availability for the chosen Python version."""
         if self.python_version == "3.14":
-            # Upstream pylibCZIrw and aicspylibczi on PyPI have no cp314 wheels
-            # yet. We pre-install both from fork releases before the main
-            # `uv pip install` runs; bioio-czi then resolves its deps as
-            # already satisfied. Drop these hops once upstream ships cp314.
+            # Upstream pylibCZIrw on PyPI has no cp314 wheels yet. We
+            # pre-install it from a fork release before the main
+            # `uv pip install` runs so the resolve sees it as already
+            # satisfied. Drop this hop once upstream ships cp314.
             self.log(
-                "  NOTE: Python 3.14 selected. Upstream pylibCZIrw and aicspylibczi "
-                "have no cp314 wheels on PyPI yet; the installer will pre-install "
-                f"pylibCZIrw {PYLIBCZIRW_CP314_VERSION} and aicspylibczi "
-                f"{AICSPYLIBCZI_CP314_VERSION} from derekthirstrup fork releases."
+                "  NOTE: Python 3.14 selected. Upstream pylibCZIrw has no cp314 "
+                "wheels on PyPI yet; the installer will pre-install pylibCZIrw "
+                f"{PYLIBCZIRW_CP314_VERSION} from a derekthirstrup fork release."
             )
         if self.python_version == "3.14t":
             # cp314t wheel coverage on PyPI is platform-asymmetric. The
@@ -868,7 +864,7 @@ class BFS2Installer:
             # before uv's main resolve runs:
             #
             # All platforms (Linux + Windows):
-            #   - pylibCZIrw, aicspylibczi  (CZI deps, Cython source-built)
+            #   - pylibCZIrw                 (CZI reader, Cython source-built)
             #   - opencv-python-headless     (rebuilt with PR #1051's patch)
             #
             # Windows-only (Linux has these on PyPI as of cupy 14.1.0):
@@ -877,23 +873,31 @@ class BFS2Installer:
             #   - fastrlock     (only needed because the Windows cupy
             #                    fork wheel is 14.0.x which still
             #                    requires it; cupy 14.1.0 dropped the dep)
-            #   - pywin32, PyQt6  (Windows-specific deps, retagged wheels)
+            #   - pywin32, PySide6  (Windows-specific deps, retagged wheels)
             #
-            # Some packages (cupy, opencv, PyQt6, pywin32) aren't yet
+            # Some packages (cupy, opencv, PySide6, pywin32) aren't yet
             # declared free-threading-safe upstream, so CPython will
             # auto-re-enable the GIL when they import. BFS2's own code
             # still benefits from free-threading until that point.
             self.log(
                 "  NOTE: Python 3.14t (free-threaded) selected. Fork "
                 "wheels for cp314t-missing deps will be pre-installed: "
-                "pylibCZIrw + aicspylibczi + opencv-python-headless on "
-                "all platforms; cupy-cuda13x + fastrlock + pywin32 + "
-                "PyQt6 on Windows only (Linux gets cupy 14.1.0 from "
+                "pylibCZIrw + opencv-python-headless on "
+                "all platforms; cupy-cuda13x + fastrlock + pywin32 on "
+                "Windows only (Linux gets cupy 14.1.0 from "
                 "PyPI). Torch 2.12.1 has upstream cp314t wheels and "
                 "installs normally. Some packages haven't declared "
                 "free-threading safety yet, so CPython will auto-re-enable "
                 "the GIL when they're imported."
             )
+            if not PYSIDE6_CP314T_SHA256:
+                self.log(
+                    "  NOTE: No cp314t PySide6 wheel is pinned yet, so PySide6 "
+                    "and napari will be dropped from this install and the "
+                    "napari viewer will be unavailable on 3.14t. Headless "
+                    "processing is unaffected. Use Python 3.13 or 3.14 if you "
+                    "need the viewer."
+                )
 
     def _step_install_uv(self):
         self._uv = _find_uv()
@@ -1479,12 +1483,11 @@ class BFS2Installer:
         venv_dir = bfs_dir / ".venv"
 
         # Pre-install fork wheels for deps that lack upstream Python 3.14
-        # wheels (covers both regular cp314 and free-threaded cp314t). The CZI
-        # deps (pylibCZIrw, aicspylibczi) are pulled in by bioio-czi; cupy is
-        # in the [gpu] extra. Must run before uv's main resolve so it sees
-        # them as already satisfied and doesn't attempt source builds.
+        # wheels (covers both regular cp314 and free-threaded cp314t).
+        # pylibCZIrw is a core dep (bfs2.io.czi_reader); cupy is in the [gpu]
+        # extra. Must run before uv's main resolve so it sees them as already
+        # satisfied and doesn't attempt source builds.
         self._preinstall_pylibczirw_py314(venv_dir, bfs_dir)
-        self._preinstall_aicspylibczi_py314(venv_dir, bfs_dir)
         # fastrlock must be installed before cupy — uv's resolver picks up
         # cupy's Requires-Dist: fastrlock>=0.5 during the cupy install and
         # would try to source-build it from PyPI if not already satisfied.
@@ -1495,8 +1498,8 @@ class BFS2Installer:
         self._preinstall_opencv_py314(venv_dir, bfs_dir)
         # pywin32 (napari transitive on Windows) — same retag situation.
         self._preinstall_pywin32_py314(venv_dir, bfs_dir)
-        # PyQt6 (napari GUI dep) — same abi3 retag situation as opencv.
-        self._preinstall_pyqt6_py314(venv_dir, bfs_dir)
+        # PySide6 (napari GUI dep) — same abi3 retag situation as opencv.
+        self._preinstall_pyside6_py314(venv_dir, bfs_dir)
         # triton-windows ([compile] extra) has no cp314t wheel on PyPI; pre-install
         # a source-built cp314t wheel so torch.compile/TRT work on 3.14t Windows.
         # No-op on 3.13/3.14 (installed from PyPI post-resolve) and off-Windows.
@@ -1543,12 +1546,16 @@ class BFS2Installer:
             self._verify_source_tree(bfs_dir)
         self.log("  This may take several minutes...")
 
-        if self._preinstalled_dist_names:
-            # Fork wheels were pre-installed (cp314t): install BFS2 WITHOUT deps,
-            # then resolve deps separately so _install_resolved_dependencies can
-            # drop the pre-installed wheels. Resolving `.[extras]` directly here
-            # would re-resolve those pyproject ranges and downgrade/source-build
-            # them (the original pyqt6>=6.10 -> 6.10.2 -> qmake failure).
+        if self._preinstalled_dist_names or self._unavailable_dist_names:
+            # Fork wheels were pre-installed, and/or some deps have no installable
+            # artifact here (cp314t): install BFS2 WITHOUT deps, then resolve deps
+            # separately so _install_resolved_dependencies can drop both sets.
+            # Resolving `.[extras]` directly here would re-resolve those pyproject
+            # ranges and downgrade/source-build them (the original Qt-binding
+            # >=6.10 -> qmake source-build failure). The unavailable set must be
+            # checked too: on a platform where nothing was pre-installed but the
+            # Qt stack is unbuildable, the plain path below would ignore the
+            # filter and reintroduce the source build.
             self.log("  Installing BFS2 (deps resolved separately to protect pre-installed wheels)...")
             result = _run(
                 [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), "--no-deps", pkg_spec],
@@ -1768,10 +1775,10 @@ class BFS2Installer:
     def _preinstall_pylibczirw_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Install pylibCZIrw from a fork release wheel for Python 3.14 / 3.14t.
 
-        Upstream Zeiss/pylibCZIrw ships no cp314 or cp314t wheels on PyPI yet,
-        so bioio-czi's transitive resolution would fall back to a source build
-        (requiring MSVC on Windows). Pre-installing satisfies bioio-czi's dep
-        before its own install runs.
+        pylibCZIrw is a core dep (``bfs2.io.czi_reader``), but upstream
+        Zeiss/pylibCZIrw ships no cp314 or cp314t wheels on PyPI yet, so the
+        main resolve would fall back to a source build (requiring MSVC on
+        Windows). Pre-installing satisfies the dep before that resolve runs.
 
         The fork release publishes both ABIs (cp314 and cp314t) for the same
         three platforms; selection is driven by the venv interpreter's
@@ -1864,163 +1871,84 @@ class BFS2Installer:
                 raise RuntimeError(f"pylibCZIrw {abi_tag} pip install failed: {result.stderr}")
             self._mark_preinstalled("pylibCZIrw")
 
-    def _preinstall_aicspylibczi_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install aicspylibczi from a fork release wheel for Python 3.14 / 3.14t.
+    def _preinstall_pyside6_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Install a PySide6 cp314t wheel from the fork release.
 
-        bioio-czi declares ``aicspylibczi>=3.2.1`` as a runtime dependency, and
-        AICS/aicspylibczi ships only cp39–cp313 wheels on PyPI. Without this
-        pre-install, uv falls back to a source build that needs MSVC + cmake on
-        Windows (the ``WinError 2`` failure path). Pre-installing a fork-built
-        cp314 or cp314t wheel satisfies bioio-czi's dep before its own install
-        runs.
+        PySide6 ships only abi3 wheels (cp310-abi3); uv refuses abi3 on cp314t.
+        Source-building it requires qmake + the full Qt SDK, which no user
+        machine has. Same retag pattern as opencv: rewrite the wheel Tag to
+        cp314-cp314t. CPython will re-enable the GIL when PySide6 imports —
+        fine since napari uses Qt as a GUI layer, not a concurrency primitive.
 
-        The fork release publishes both ABIs (cp314 and cp314t) for the same
-        three platforms; selection is driven by the venv interpreter's
-        ``Py_GIL_DISABLED`` probe via ``_detect_venv_python_minor``. SHA256
-        pinned per asset, hard fail on hash mismatch. If the SHA dict is empty
-        for the current platform (fork release not yet published for that
-        ABI), raise a clear pointer back to this constants block instead of
-        letting uv fail opaquely on a source build. Remove this method once
-        AICS publishes cp314/cp314t wheels.
-        """
-        venv_py_minor = self._detect_venv_python_minor(venv_dir)
-        if venv_py_minor not in ("3.14", "3.14t"):
-            return
+        No cp314t PySide6 wheel has been published yet, so this logs and skips
+        (non-fatal) rather than failing the install: 3.13/3.14 resolve PySide6
+        normally from PyPI and are unaffected.
 
-        # ABI tag and matching SHA dict are picked by the venv's free-threaded
-        # vs regular build. The wheel filename embeds python_tag=cp314 for both
-        # (both compile against the 3.14 series); only the abi_tag differs.
-        if venv_py_minor == "3.14":
-            abi_tag = "cp314"
-            sha_dict = AICSPYLIBCZI_CP314_SHA256
-            sha_dict_name = "AICSPYLIBCZI_CP314_SHA256"
-        else:
-            abi_tag = "cp314t"
-            sha_dict = AICSPYLIBCZI_CP314T_SHA256
-            sha_dict_name = "AICSPYLIBCZI_CP314T_SHA256"
-
-        if IS_WINDOWS and IS_X86_64:
-            platform_tag = "win_amd64"
-        elif IS_LINUX and IS_X86_64:
-            platform_tag = "manylinux_2_39_x86_64"
-        elif IS_MACOS and IS_ARM64:
-            platform_tag = "macosx_11_0_arm64"
-        else:
-            self.log(
-                f"  Skipping aicspylibczi {abi_tag} pre-install: no wheel for "
-                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
-                "source build."
-            )
-            return
-
-        expected_sha = sha_dict.get(platform_tag)
-        if not expected_sha:
-            raise RuntimeError(
-                f"No SHA256 pinned for aicspylibczi {abi_tag} / '{platform_tag}'. "
-                f"Build the {abi_tag} wheel, publish it to {AICSPYLIBCZI_CP314_RELEASE}, "
-                f"and add the SHA256 to {sha_dict_name} in "
-                "bfs2_installer.py. Until then, Python 3.14 installs cannot "
-                "satisfy bioio-czi's aicspylibczi>=3.2.1 dependency without a "
-                "local C++ toolchain (MSVC + cmake)."
-            )
-
-        wheel_filename = f"aicspylibczi-{AICSPYLIBCZI_CP314_VERSION}-cp314-{abi_tag}-{platform_tag}.whl"
-        wheel_url = f"{AICSPYLIBCZI_CP314_RELEASE}/{wheel_filename}"
-
-        self.log(
-            f"  Pre-installing aicspylibczi {AICSPYLIBCZI_CP314_VERSION} from fork "
-            f"release ({abi_tag} wheel for {platform_tag})..."
-        )
-
-        with tempfile.TemporaryDirectory(prefix=f"aicspylibczi_{abi_tag}_") as tmpdir:
-            local_path = Path(tmpdir) / wheel_filename
-            self.log(f"  Downloading {wheel_url}")
-            try:
-                self._download_file(wheel_url, local_path)
-            except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"aicspylibczi {abi_tag} wheel download failed: {e}\n  URL: {wheel_url}") from e
-
-            hasher = hashlib.sha256()
-            with local_path.open("rb") as fh:
-                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
-                    hasher.update(chunk)
-            actual_sha = hasher.hexdigest()
-            if actual_sha != expected_sha:
-                raise RuntimeError(
-                    f"aicspylibczi {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
-                    f"  URL:      {wheel_url}\n"
-                    f"  Expected: {expected_sha}\n"
-                    f"  Actual:   {actual_sha}\n"
-                    "If you trust a new fork release, update "
-                    f"{sha_dict_name} in bfs2_installer.py."
-                )
-            self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
-
-            result = _run(
-                [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(local_path)],
-                cwd=bfs_dir,
-                log_fn=self.log,
-            )
-            if result.returncode != 0:
-                raise RuntimeError(f"aicspylibczi {abi_tag} pip install failed: {result.stderr}")
-            self._mark_preinstalled("aicspylibczi")
-
-    def _preinstall_pyqt6_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
-        """Install PyQt6 cp314t wheel from the cupy fork release.
-
-        PyQt6 6.11.0 ships only an abi3 wheel (cp310-abi3-win_amd64); uv
-        refuses abi3 on cp314t. Source-building it requires qmake + the
-        full Qt SDK, which no user machine has. Same retag pattern as
-        opencv: rewrite the wheel Tag from cp310-abi3-win_amd64 to
-        cp314-cp314t-win_amd64. CPython will re-enable the GIL when
-        PyQt6 imports — fine since napari uses PyQt6 as a GUI layer, not
-        a concurrency primitive. PyQt6 is Windows + Linux + macOS but the
-        fork release only carries the Windows wheel for now (which is
-        all BFS2's 3.14t path targets).
-
-        Remove this method once PyQt6 publishes a proper cp314t wheel.
+        Remove this method once PySide6 publishes a proper cp314t wheel.
         """
         venv_py_minor = self._detect_venv_python_minor(venv_dir)
         if venv_py_minor != "3.14t":
             return
 
-        # PyQt6 fork release only carries the Windows wheel (no manylinux
-        # entry in PYQT6_CP314T_SHA256). Skip non-Windows-x86_64 platforms
-        # with a clear message instead of falling through to the "No SHA
-        # pinned" path which would suggest repackaging the abi3 wheel.
         if not (IS_WINDOWS and IS_X86_64):
+            # Same reasoning as the no-SHA branch below: on 3.14t there is no
+            # installable PySide6 artifact for this platform either, so leaving
+            # it in the resolve would send uv into a qmake/Qt-SDK source build
+            # that always fails. Mark it unavailable so the headless install
+            # still completes with the GUI absent.
+            self._mark_unavailable("pyside6")
+            self._mark_unavailable("napari")
             self.log(
-                f"  Skipping PyQt6 pre-install: no wheel for "
-                f"{platform.system()}-{platform.machine()}. Pip may attempt a "
-                "source build (requires qmake + Qt SDK)."
+                f"  Skipping PySide6 pre-install: no wheel for "
+                f"{platform.system()}-{platform.machine()}. The napari GUI will "
+                "be unavailable on this free-threaded interpreter; headless "
+                "processing is unaffected."
             )
             return
 
         platform_tag = "win_amd64"
 
-        expected_sha = PYQT6_CP314T_SHA256.get(platform_tag)
+        expected_sha = PYSIDE6_CP314T_SHA256.get(platform_tag)
         if not expected_sha:
-            raise RuntimeError(
-                f"No SHA256 pinned for PyQt6 / '{platform_tag}'. Repackage "
-                "the abi3 wheel from PyPI with the Tag rewritten to "
-                f"cp314-cp314t, publish it to {PYQT6_CP314_RELEASE}, and add "
-                "the SHA256 to PYQT6_CP314T_SHA256 in bfs2_installer.py."
+            # Non-fatal by design — see PYSIDE6_CP314T_SHA256. The GUI stays
+            # unavailable on 3.14t until a wheel is published; headless
+            # processing is unaffected.
+            #
+            # Skipping the pre-install is not enough on its own: pyside6 and
+            # napari[pyside6] are core dependencies, so leaving them in the
+            # resolve makes uv reject the abi3 wheel on cp314t and fall through
+            # to a qmake/Qt-SDK source build that always fails, taking the whole
+            # install with it. Mark both unavailable so the resolve skips them
+            # and the headless install still completes. Plain napari is still
+            # pulled transitively by the napari-* plugins, just with no Qt
+            # binding, which is exactly the intended 3.14t state.
+            self._mark_unavailable("pyside6")
+            self._mark_unavailable("napari")
+            self.log(
+                f"  Skipping PySide6 pre-install: no cp314t wheel published for "
+                f"'{platform_tag}'. The napari GUI will be unavailable on this "
+                "free-threaded interpreter; headless processing is unaffected. "
+                "To enable it, repackage the abi3 wheel from PyPI with the Tag "
+                "rewritten to cp314-cp314t, publish it to "
+                f"{PYSIDE6_CP314_RELEASE}, and add the SHA256 to "
+                "PYSIDE6_CP314T_SHA256 in bfs2_installer.py."
             )
+            return
 
-        wheel_filename = f"pyqt6-{PYQT6_CP314T_VERSION}-cp314-cp314t-{platform_tag}.whl"
-        wheel_url = f"{PYQT6_CP314_RELEASE}/{wheel_filename}"
+        wheel_filename = f"pyside6-{PYSIDE6_CP314T_VERSION}-cp314-cp314t-{platform_tag}.whl"
+        wheel_url = f"{PYSIDE6_CP314_RELEASE}/{wheel_filename}"
 
         self.log(
-            f"  Pre-installing PyQt6 {PYQT6_CP314T_VERSION} from fork release (cp314t wheel for {platform_tag})..."
+            f"  Pre-installing PySide6 {PYSIDE6_CP314T_VERSION} from fork release (cp314t wheel for {platform_tag})..."
         )
 
-        with tempfile.TemporaryDirectory(prefix="pyqt6_cp314t_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix="pyside6_cp314t_") as tmpdir:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
                 self._download_file(wheel_url, local_path)
             except (OSError, urllib.error.URLError) as e:
-                raise RuntimeError(f"PyQt6 cp314t wheel download failed: {e}\n  URL: {wheel_url}") from e
+                raise RuntimeError(f"PySide6 cp314t wheel download failed: {e}\n  URL: {wheel_url}") from e
 
             hasher = hashlib.sha256()
             with local_path.open("rb") as fh:
@@ -2029,12 +1957,12 @@ class BFS2Installer:
             actual_sha = hasher.hexdigest()
             if actual_sha != expected_sha:
                 raise RuntimeError(
-                    f"PyQt6 cp314t wheel SHA256 mismatch — refusing to install.\n"
+                    f"PySide6 cp314t wheel SHA256 mismatch — refusing to install.\n"
                     f"  URL:      {wheel_url}\n"
                     f"  Expected: {expected_sha}\n"
                     f"  Actual:   {actual_sha}\n"
                     "If you trust a new fork release, update "
-                    "PYQT6_CP314T_SHA256 in bfs2_installer.py."
+                    "PYSIDE6_CP314T_SHA256 in bfs2_installer.py."
                 )
             self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
 
@@ -2044,8 +1972,8 @@ class BFS2Installer:
                 log_fn=self.log,
             )
             if result.returncode != 0:
-                raise RuntimeError(f"PyQt6 cp314t pip install failed: {result.stderr}")
-            self._mark_preinstalled("pyqt6")
+                raise RuntimeError(f"PySide6 cp314t pip install failed: {result.stderr}")
+            self._mark_preinstalled("pyside6")
 
     def _preinstall_triton_py314(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Pre-install a SOURCE-BUILT cp314t triton-windows wheel on free-threaded Windows.
@@ -3010,21 +2938,32 @@ class BFS2Installer:
 
         The main resolve must not re-resolve packages the installer pre-installed
         from fork wheels: their only cp314t artifact is the local wheel, so uv
-        would either downgrade to a PyPI version with a buildable sdist (PyQt6 →
-        6.10.2 → qmake source build → fail) or attempt a source build. Dropping
+        would either downgrade to a PyPI version with a buildable sdist (a Qt
+        binding → qmake source build → fail) or attempt a source build. Dropping
         them here leaves the pre-installed wheel in place.
+
+        Also drops dists marked unavailable (``_mark_unavailable``) — packages
+        with no installable artifact on this interpreter at all. Leaving those in
+        would send uv down the same doomed source-build path, failing the whole
+        install for one optional component.
         """
-        if not self._preinstalled_dist_names:
+        if not self._preinstalled_dist_names and not self._unavailable_dist_names:
             return requirements
         kept: list[str] = []
         dropped: list[str] = []
+        unavailable: list[str] = []
         for requirement in requirements:
-            if _dist_name(requirement) in self._preinstalled_dist_names:
+            dist = _dist_name(requirement)
+            if dist in self._preinstalled_dist_names:
                 dropped.append(requirement)
+            elif dist in self._unavailable_dist_names:
+                unavailable.append(requirement)
             else:
                 kept.append(requirement)
         if dropped:
             self.log(f"  Excluding pre-installed fork wheels from resolve: {', '.join(dropped)}")
+        if unavailable:
+            self.log(f"  Excluding unavailable-on-this-interpreter deps from resolve: {', '.join(unavailable)}")
         return kept
 
     def _torch_specs_for_index(self, index_url: str) -> list[str]:
@@ -3175,7 +3114,9 @@ class BFS2Installer:
             "cellpose>=3.1,<4.0",
             "bioio>=3.2",
             "bioio-nd2>=1.6",
-            "bioio-czi>=2.6",
+            # CZI via pylibczirw (LGPL); the GPL-3.0 bioio-czi plugin is opt-in
+            # only (the `czi` extra), matching environment-cp3.yml.
+            "pylibczirw>=6.1",
             "bioio-ome-tiff>=1.4",
             "tifffile>=2026.2",
             "numpy>=2.0",

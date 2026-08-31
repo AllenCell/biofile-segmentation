@@ -295,8 +295,15 @@ class TestI12InitializeClosesParseHandle:
 @pytest.mark.unit
 class TestI10CziReaderPooling:
     @staticmethod
-    def _install_fake_pylibczirw(monkeypatch, num_z=6, height=5, width=6):
-        """Functional fake of ``_pylibCZIrw`` so CZIReader reads end-to-end."""
+    def _install_fake_pylibczirw(monkeypatch, num_z=6, height=5, width=6, scene_bboxes=None, num_s=None):
+        """Functional fake of ``_pylibCZIrw`` so CZIReader reads end-to-end.
+
+        ``scene_bboxes`` maps a CZI scene index to its ``(x, y, w, h)`` bounding
+        box, letting a test model a split acquisition whose scenes do not start
+        at 0. ``num_s`` overrides the declared S size independently of those
+        boxes, so a test can model a file whose sceneBoundingBoxes are sparser
+        than the scene count it declares.
+        """
         fake = types.ModuleType("_pylibCZIrw")
 
         class PixelType:
@@ -325,13 +332,17 @@ class TestI10CziReaderPooling:
         created: list = []
 
         class czi_reader:
-            def __init__(self, path, cache_opts):
+            # libCZI's (stream_class, path, cache) overload — CZIReader names the
+            # stream class explicitly so http(s) URLs go through curl.
+            def __init__(self, stream_class, path, cache_opts):
                 self.path = path
                 self.closed = False
+                self.calls: list = []
                 created.append(self)
 
             def GetDimensionSize(self, dim):
-                return {"S": 1, "C": 1, "T": 1, "Z": num_z}[dim]
+                s = num_s if num_s is not None else max(1, len(scene_bboxes or {}))
+                return {"S": s, "C": 1, "T": 1, "Z": num_z}[dim]
 
             def GetChannelPixelType(self, idx):
                 return PixelType.Gray16
@@ -339,13 +350,19 @@ class TestI10CziReaderPooling:
             def GetSubBlockStats(self):
                 bbox = IntRect()
                 bbox.x, bbox.y, bbox.w, bbox.h = 0, 0, width, height
-                return SimpleNamespace(boundingBoxLayer0Only=bbox, sceneBoundingBoxes={})
+                scenes = {}
+                for scene_idx, (sx, sy, sw, sh) in (scene_bboxes or {}).items():
+                    sb = IntRect()
+                    sb.x, sb.y, sb.w, sb.h = sx, sy, sw, sh
+                    scenes[scene_idx] = sb
+                return SimpleNamespace(boundingBoxLayer0Only=bbox, sceneBoundingBoxes=scenes)
 
             def GetXmlMetadata(self):
                 return "<ImageDocument/>"
 
             def GetSingleChannelScalingTileAccessorData(self, pixel_type, roi, tint, zoom, plane_spec, scene_spec):
                 # plane_spec is "C{c} Z{z} T{t}" — fill the frame with z.
+                self.calls.append((plane_spec, scene_spec, roi))
                 z = int(plane_spec.split()[1][1:])
                 return np.full(roi.h * roi.w, z, dtype=np.uint16)
 
@@ -407,6 +424,140 @@ class TestI10CziReaderPooling:
         assert all(r.closed for r in created)
         assert reader._pool_readers == []
 
+    def test_remote_readers_are_parked_and_reused_across_instances(self, monkeypatch):
+        """A remote reopen must not re-open readers — that is the whole cost.
+
+        Opening a reader over curl re-parses the subblock directory (~5.5s on a
+        155k-subblock S3 file). Every call site is `with CZIReader(...)`, so
+        before this the per-instance pool died each time and a parallel read
+        paid that parse once per worker, every time.
+        """
+        mod, created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
+        url = "https://example.com/remote.czi"
+
+        with mod.CZIReader(url) as reader:
+            first = reader.read_zstack(t=0, c=0, max_workers=4)
+        opened_first = len(created)
+        assert opened_first > 1, "expected the parallel read to open worker readers"
+        assert not any(r.closed for r in created), "remote readers must be parked, not closed"
+
+        with mod.CZIReader(url) as reader:
+            second = reader.read_zstack(t=0, c=0, max_workers=4)
+        assert len(created) == opened_first, "second instance must reuse every parked reader"
+        np.testing.assert_array_equal(second, first)
+
+        mod.clear_czi_reader_pool()
+
+    def test_local_readers_are_never_parked(self, monkeypatch):
+        """Local files stay unpooled: a held handle blocks delete/move on Windows."""
+        mod, created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
+
+        with mod.CZIReader("fake.czi") as reader:
+            reader.read_zstack(t=0, c=0, max_workers=4)
+
+        assert all(r.closed for r in created), "local readers must be closed on exit"
+        assert mod._remote_reader_pool == {}
+
+    def test_remote_pool_size_is_bounded_by_cache_memory_not_worker_count(self, monkeypatch):
+        """A small cache must park many readers, so extraction stops re-opening.
+
+        raw_extraction runs extraction_read_workers timepoints at once, each with
+        its own CZIReader and nd2_reader_threads Z-threads (~96 readers). Sizing
+        the pool by _max_parallel_workers (512 // 64 = 8) left most of those
+        re-opened every cycle, re-paying the subblock-directory parse; sizing it
+        by memory lets a single-pass workload trade its useless cache for pool
+        residency.
+        """
+        mod, created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
+        url = "https://example.com/wide.czi"
+
+        big = mod._REMOTE_POOL_MAX_MB // 64
+        small = mod._REMOTE_POOL_MAX_MB // 8
+        assert small > big, "a smaller cache must permit strictly more parked readers"
+
+        with mod.CZIReader(url, cache_size_mb=8) as reader:
+            reader.read_zstack(t=0, c=0, max_workers=6)
+        parked = sum(len(v) for v in mod._remote_reader_pool.values())
+        assert parked <= small
+        opened = len(created)
+
+        # Every reader came back, so the next cycle opens nothing.
+        with mod.CZIReader(url, cache_size_mb=8) as reader:
+            reader.read_zstack(t=0, c=0, max_workers=6)
+        assert len(created) == opened, "steady-state extraction must not re-open readers"
+
+        mod.clear_czi_reader_pool()
+
+    def test_remote_read_width_defaults_to_the_measured_optimum(self, monkeypatch):
+        """Remote defaults to 16 threads; local keeps 8. Measured, not derived.
+
+        On an S3 CZI one z-stack took 6.83s at 8 threads and 4.32s at 16 (98 vs
+        154 MB/s). The old cache-budget cap (512 // 64 = 8) held remote reads at
+        8 no matter what the link would have rewarded.
+        """
+        mod, _created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
+
+        remote = mod.CZIReader("https://example.com/r.czi")
+        local = mod.CZIReader("fake.czi")
+        assert remote._resolve_workers(None) == mod._REMOTE_DEFAULT_WORKERS == 16
+        assert local._resolve_workers(None) == 8
+        # An explicit request always wins over the default.
+        assert remote._resolve_workers(3) == 3
+        remote.close()
+        local.close()
+        mod.clear_czi_reader_pool()
+
+    def test_remote_worker_cap_is_concurrency_not_cache_budget(self, monkeypatch):
+        """At the 64 MB default the memory heuristic allowed only 8 workers.
+
+        Remote is latency-bound, so it is capped by the point past which more
+        in-flight requests stop paying (16 measured; 32 was no better than 8),
+        independent of cache size. Local keeps the memory bound.
+        """
+        mod, _created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
+
+        remote = mod.CZIReader("https://example.com/r.czi", cache_size_mb=64)
+        local = mod.CZIReader("fake.czi", cache_size_mb=64)
+        assert remote._max_parallel_workers(16) == 16
+        assert local._max_parallel_workers(16) == 8  # 512 // 64
+        # Neither exceeds its ceiling when asked for more.
+        assert remote._max_parallel_workers(64) == mod._REMOTE_MAX_PARALLEL_WORKERS
+        assert local._max_parallel_workers(64) == 8
+        remote.close()
+        local.close()
+        mod.clear_czi_reader_pool()
+
+    def test_remote_pool_evicts_the_oldest_key(self, monkeypatch):
+        """Presigned URLs mint a new key each time they are re-signed, so bound it."""
+        mod, _created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
+
+        for i in range(mod._REMOTE_POOL_MAX_KEYS + 2):
+            with mod.CZIReader(f"https://example.com/f{i}.czi") as reader:
+                reader.read_zstack(t=0, c=0, max_workers=2)
+
+        assert len(mod._remote_reader_pool) == mod._REMOTE_POOL_MAX_KEYS
+        # The oldest keys went first, so the most recent ones survive.
+        newest = f"https://example.com/f{mod._REMOTE_POOL_MAX_KEYS + 1}.czi"
+        assert any(key[0] == newest for key in mod._remote_reader_pool)
+        # Pin the ordering the docstring claims: evicting the newest, or a middle
+        # key, would satisfy the count and the newest-key check above.
+        for evicted in ("https://example.com/f0.czi", "https://example.com/f1.czi"):
+            assert not any(key[0] == evicted for key in mod._remote_reader_pool), evicted
+
+        mod.clear_czi_reader_pool()
+
+    def test_clear_czi_reader_pool_closes_parked_readers(self, monkeypatch):
+        """The pool must be releasable — otherwise it is just a handle leak."""
+        mod, created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
+
+        with mod.CZIReader("https://example.com/remote.czi") as reader:
+            reader.read_zstack(t=0, c=0, max_workers=4)
+        assert not any(r.closed for r in created)
+
+        mod.clear_czi_reader_pool()
+        assert mod._remote_reader_pool == {}
+        assert all(r.closed for r in created)
+
     def test_workers_capped_by_cache_budget(self, monkeypatch):
         mod, _created = self._install_fake_pylibczirw(monkeypatch, num_z=6)
         mod.clear_czi_metadata_cache()
@@ -430,6 +581,68 @@ class TestI10CziReaderPooling:
         assert reader_big._max_parallel_workers(8) == 1
         reader_big.close()
 
+    def test_logical_scene_maps_to_non_zero_based_czi_scene_index(self, monkeypatch):
+        # Split acquisitions can start at S=65 — a logical scene must resolve to
+        # the file's real scene index and that scene's own bounding box.
+        mod, created = self._install_fake_pylibczirw(
+            monkeypatch, num_z=2, scene_bboxes={65: (7, 3, 4, 2), 66: (20, 3, 5, 2)}
+        )
+        mod.clear_czi_metadata_cache()
+
+        reader = mod.CZIReader("split.czi")
+        assert reader.scene_indices == [65, 66]
+        assert reader.num_scenes == 2
+        assert reader.scene_shape(1) == (2, 5)
+
+        frame = reader.read_frame(t=0, c=0, z=1, s=1)
+        assert frame.shape == (2, 5)
+        plane_spec, scene_spec, roi = created[0].calls[-1]
+        assert plane_spec == "C0 Z1 T0"
+        assert scene_spec == "66"
+        assert (roi.x, roi.y, roi.w, roi.h) == (20, 3, 5, 2)
+
+        assert reader.get_xml_metadata() == "<ImageDocument/>"
+        reader.close()
+
+    def test_single_scene_file_keeps_zero_based_indexing(self, monkeypatch):
+        mod, created = self._install_fake_pylibczirw(monkeypatch, num_z=2, height=5, width=6)
+        mod.clear_czi_metadata_cache()
+
+        reader = mod.CZIReader("single.czi")
+        assert reader.scene_indices == [0]
+        assert reader.scene_shape() == (5, 6)
+
+        reader.read_frame(t=3, c=1, z=0)
+        plane_spec, scene_spec, _roi = created[0].calls[-1]
+        assert plane_spec == "C1 Z0 T3"
+        assert scene_spec == ""  # single-scene files omit the scene spec
+        reader.close()
+
+    def test_sparse_scene_bboxes_do_not_shrink_the_declared_scene_count(self, monkeypatch):
+        # sceneBoundingBoxes only covers scenes that actually have subblocks, so
+        # it can be sparser than the declared S size. Deriving num_scenes from it
+        # would hide declared scenes from callers entirely.
+        mod, _created = self._install_fake_pylibczirw(monkeypatch, num_z=2, scene_bboxes={0: (0, 0, 4, 2)}, num_s=3)
+        mod.clear_czi_metadata_cache()
+
+        reader = mod.CZIReader("sparse.czi")
+        assert reader.num_scenes == 3
+        # Counts disagree, so indexing stays 0-based and every declared scene
+        # remains addressable rather than collapsing to the single boxed one.
+        assert reader.scene_indices == [0, 1, 2]
+        reader.close()
+
+    def test_out_of_range_scene_passes_through_untranslated(self, monkeypatch):
+        # A caller asking for a scene the file doesn't have gets its index passed
+        # through to libCZI, which reports the error, rather than an IndexError here.
+        mod, _created = self._install_fake_pylibczirw(monkeypatch, num_z=2, scene_bboxes={65: (7, 3, 4, 2)})
+        mod.clear_czi_metadata_cache()
+
+        reader = mod.CZIReader("oob.czi")
+        assert reader._czi_scene(0) == 65
+        assert reader._czi_scene(9) == 9
+        reader.close()
+
 
 # ---------------------------------------------------------------------------
 # I14 — filelist crop preview must reuse one reader per file and close it
@@ -437,31 +650,36 @@ class TestI10CziReaderPooling:
 @pytest.mark.unit
 class TestI14CropPreviewReaderReuse:
     @staticmethod
-    def _install_fake_aicspylibczi(monkeypatch):
-        fake = types.ModuleType("aicspylibczi")
+    def _install_fake_czi_reader(monkeypatch):
+        fake = types.ModuleType("bfs2.io.czi_reader")
         instances: list = []
 
-        class CziFile:
-            def __init__(self, source):
-                self.source = source
+        class CZIReader:
+            def __init__(self, path):
+                self.path = path
+                self.closed = False
                 instances.append(self)
 
-            def get_dims_shape(self):
-                return [{"C": [0, 1], "T": [0, 2], "S": [0, 4], "Z": [0, 5]}]
+            def read_zstack(self, t, c, s=0, max_workers=8, crop=None):
+                return np.full((5, 4, 4), s, dtype=np.uint16)
 
-            def read_image(self, **kwargs):
-                data = np.full((1, 1, 1, 5, 4, 4), kwargs.get("S", 0), dtype=np.uint16)
-                dims_list = [("S", 1), ("T", 1), ("C", 1), ("Z", 5), ("Y", 4), ("X", 4)]
-                return data, dims_list
+            def close(self):
+                self.closed = True
 
-        fake.CziFile = CziFile
-        monkeypatch.setitem(sys.modules, "aicspylibczi", fake)
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                self.close()
+
+        fake.CZIReader = CZIReader
+        monkeypatch.setitem(sys.modules, "bfs2.io.czi_reader", fake)
         return instances
 
-    def test_czi_reader_reused_across_scenes_and_handle_closed(self, tmp_path, monkeypatch):
+    def test_czi_reader_reused_across_scenes_and_closed(self, tmp_path, monkeypatch):
         import bfs2.io.filelist_generator as fg
 
-        instances = self._install_fake_aicspylibczi(monkeypatch)
+        instances = self._install_fake_czi_reader(monkeypatch)
         czi_path = tmp_path / "i14.czi"
         czi_path.write_bytes(b"\x00" * 32)
 
@@ -469,33 +687,31 @@ class TestI14CropPreviewReaderReuse:
         out0 = fg._load_zstack_for_scene(str(czi_path), 0, timepoint=0, channel=0, cache=cache)
         out1 = fg._load_zstack_for_scene(str(czi_path), 1, timepoint=0, channel=0, cache=cache)
 
-        # Data unchanged: squeezed (Z, Y, X) stacks per scene.
+        # Data unchanged: (Z, Y, X) stacks per scene.
         assert out0.shape == (5, 4, 4) and np.all(out0 == 0)
         assert out1.shape == (5, 4, 4) and np.all(out1 == 1)
 
-        # One CziFile for both scenes, backed by a real handle we can close.
+        # One reader for both scenes, closed by the cache teardown.
         assert len(instances) == 1
-        handle = cache["czi_handle"]
-        assert not handle.closed
+        assert not instances[0].closed
 
         fg._close_scene_loader_cache(cache)
-        assert handle.closed
+        assert instances[0].closed
         assert cache == {}
 
-    def test_czi_without_cache_closes_handle_immediately(self, tmp_path, monkeypatch):
+    def test_czi_without_cache_closes_reader_immediately(self, tmp_path, monkeypatch):
         import bfs2.io.filelist_generator as fg
 
-        instances = self._install_fake_aicspylibczi(monkeypatch)
+        instances = self._install_fake_czi_reader(monkeypatch)
         czi_path = tmp_path / "i14_nocache.czi"
         czi_path.write_bytes(b"\x00" * 32)
 
         out = fg._load_zstack_for_scene(str(czi_path), 2, timepoint=0, channel=0)
 
         assert out.shape == (5, 4, 4) and np.all(out == 2)
-        # The handle the CziFile was built on is closed right after the read
-        # (the old code leaked CziFile(file_path)'s handle forever).
+        # Uncached reads close the reader as soon as the stack is returned.
         assert len(instances) == 1
-        assert instances[0].source.closed
+        assert instances[0].closed
 
     def test_nd2_reader_reused_across_scenes_and_closed(self, tmp_path, monkeypatch):
         import bfs2.io.filelist_generator as fg

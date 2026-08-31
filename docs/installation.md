@@ -99,6 +99,93 @@ After installation, use the generated launchers:
 
 ---
 
+## Optional: Zeiss CZI plugin support
+
+**Most CZI work needs nothing extra.** BFS2 reads `.czi` through `pylibczirw`
+(LGPLv3), which is installed by default. Preprocessing and extraction, metadata,
+the Load Data crop preview, black-reference projection, and filelist generation
+all work out of the box on local files and `http(s)://` URLs.
+
+You only need the `czi` extra for two things:
+
+1. **Converting a `.czi` to OME-Zarr** (Postprocessing page, or `bfs postprocess`).
+2. **Reading a `.czi` from an `s3://` URL.** A presigned `https://` URL works
+   without the extra — only the literal `s3://` scheme needs it.
+
+### Licence warning — read before installing
+
+The extra installs **`bioio-czi`**, which is **GPL-3.0** and pulls in
+**`aicspylibczi`** (also GPL-3.0, with no linking exception). BFS2 itself is
+BSD-3-Clause. Adding these to your installation means **that installation now
+contains GPL-3.0 code**, and you can no longer redistribute it as BSD-3 alone.
+This is why the installer does not offer it as a checkbox — the decision is
+yours to make deliberately, per machine.
+
+Installing it locally to analyse your own data is fine. Shipping or sharing an
+environment that has it is what triggers the GPL obligations.
+
+### Adding it to an installer-based install
+
+The installer puts everything under your chosen install directory (default
+`~/BFS2`), with the repository in `BFS/` and the environment in `BFS/.venv/`.
+
+**Windows** — run the CLI launcher with no arguments; it activates the
+environment and drops you into a shell:
+
+```bat
+%USERPROFILE%\BFS2\BFS\bfs2-cli.bat
+```
+
+Then, at the prompt it opens:
+
+```bat
+pip install "bioio-czi>=2.6"
+```
+
+Or in one step, without opening the shell:
+
+```bat
+"%USERPROFILE%\BFS2\BFS\.venv\Scripts\python.exe" -m pip install "bioio-czi>=2.6"
+```
+
+**Linux/WSL** — `bfs2-cli.sh` forwards straight to `bfs`, so call the
+environment's Python directly:
+
+```bash
+~/BFS2/BFS/.venv/bin/python -m pip install "bioio-czi>=2.6"
+```
+
+Replace `~/BFS2` / `%USERPROFILE%\BFS2` if you chose a different install
+location.
+
+### Adding it to a source or conda install
+
+From a repository checkout, with the environment active. BFS2 is not published
+to PyPI, so install the extra from the local project — run this at the
+repository root:
+
+```bash
+pip install ".[czi]"
+```
+
+### Verify
+
+```bash
+# Windows: "%USERPROFILE%\BFS2\BFS\.venv\Scripts\python.exe" -c "..."
+~/BFS2/BFS/.venv/bin/python -c "import bioio_czi; print(bioio_czi.__version__)"
+```
+
+### Removing it
+
+```bash
+~/BFS2/BFS/.venv/bin/python -m pip uninstall -y bioio-czi aicspylibczi
+```
+
+Everything except OME-Zarr conversion of `.czi` and `s3://` CZI keeps working
+afterwards.
+
+---
+
 ## Install Scripts (Alternative)
 
 If you prefer using the shell-based install scripts (requires Git):
@@ -226,6 +313,14 @@ conda activate bfs2-gpu-cu130
 ```bash
 conda env create -f install/environments/environment-bfs2.yml
 conda activate bfs2
+```
+
+**Then, whichever main environment you chose, add Nellie (organelle segmentation):**
+```bash
+# Run with the main environment activated (bfs2, bfs2-gpu, or bfs2-gpu-cu130).
+# Installed separately without its GUI deps, which would otherwise pull GPL-3.0
+# PyQt6 into this BSD-3 install. Skip if you don't use organelle segmentation.
+pip install --no-deps "nellie>=1.0.3"
 ```
 
 **Cellpose 3 environment (for denoising):**
@@ -378,7 +473,7 @@ pip install uv
 uv pip install --system "cellpose>=3.1,<4.0"
 
 # Install minimal dependencies
-uv pip install --system numpy scipy scikit-image tifffile bioio bioio-nd2 bioio-czi tqdm psutil
+uv pip install --system numpy scipy scikit-image tifffile bioio bioio-nd2 pylibczirw tqdm psutil
 ```
 
 ---

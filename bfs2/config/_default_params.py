@@ -183,6 +183,12 @@ DEFAULT_PARAMS = [
         "Description": "Only used when crop_z_obj_count=True: minimum number of compact objects a slice must have to be inside the Z-extent. 1 = most inclusive (stop at the last slice with any object).",
     },
     {
+        "Parameter": "crop_z_obj_min_count_frac",
+        "Value": "0.10",
+        "Stage": "load_data",
+        "Description": "Only used when crop_z_obj_count=True: a slice must also reach this fraction of the PEAK per-slice object count to be inside the Z-extent. Scales the floor to how dense the sample is, so a stack whose empty planes still yield a stray object or two does not extend the Z range to the full stack. 0 disables (crop_z_obj_min_count alone).",
+    },
+    {
         "Parameter": "crop_z_obj_pad",
         "Value": "4",
         "Stage": "load_data",

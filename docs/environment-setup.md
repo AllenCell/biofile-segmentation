@@ -26,7 +26,7 @@ BFS2 requires **two separate conda environments** due to conflicting Cellpose ve
 2. **BFS**: Main environment
    - Purpose: All other operations (segmentation, tracking, GUI)
    - Cellpose version: 4.0.7+ (latest)
-   - Nellie: 0.3+ (organelle segmentation, included automatically)
+   - Nellie: 1.0.3+ (organelle segmentation, one extra install step — see below)
    - Usage: Main pipeline, Streamlit GUI
 
 ```
@@ -83,6 +83,14 @@ conda env create -f install/environments/environment-cp3.yml
 conda env create -f install/environments/environment-bfs2.yml
 # OR for GPU support:
 conda env create -f install/environments/environment-bfs2-gpu.yml
+
+# 3b. Add Nellie (organelle segmentation) without its GUI dependencies.
+# Required: the environment files leave it out because nellie declares
+# `napari[all]`, which pulls GPL-3.0 PyQt6 into an otherwise BSD-3 install.
+# BFS2 only uses nellie headlessly, and every dependency it needs is already
+# in the environment, so --no-deps installs it cleanly.
+conda activate BFS   # or BFS-gpu
+pip install --no-deps "nellie>=1.0.3"
 
 # 4. Verify installations
 conda activate BFS-cp3
@@ -199,10 +207,27 @@ conda env create -f install/environments/environment-bfs2-gpu.yml
 # Creates environment named: BFS-gpu
 ```
 
+**Then, for either option, add Nellie (organelle segmentation):**
+
+```bash
+conda activate BFS        # or BFS-gpu
+pip install --no-deps "nellie>=1.0.3"
+```
+
+Nellie is deliberately left out of the environment files: it declares
+`napari[all]`, which pulls in GPL-3.0 PyQt6 and is incompatible with BFS2's
+BSD-3-Clause licence. BFS2 only uses Nellie's headless modules, which never
+import napari, and every dependency Nellie actually needs is already installed
+by the environment — so `--no-deps` gives a complete, working install. Skip this
+step if you don't use organelle/structure segmentation.
+
 **What gets installed:**
 - Python 3.13 (3.14 also supported)
 - Cellpose 4.1.1+ (pinned in `pyproject.toml`)
-- All image I/O libraries (bioio + nd2/czi/zarr/tiff plugins)
+- Image I/O libraries (bioio + nd2/zarr/tiff plugins, plus pylibczirw for CZI).
+  The GPL-3.0 `bioio-czi` plugin is **not** installed — see
+  [Optional: Zeiss CZI plugin support](installation.md#optional-zeiss-czi-plugin-support)
+  for the two features that need it.
 - Streamlit (GUI)
 - Napari (visualization)
 - Tracking and feature extraction tools

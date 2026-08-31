@@ -75,6 +75,7 @@ class TestI7SafeGlobArgOrder:
         assert "sample.nd2" in str(excinfo.value)
 
     def test_directory_with_czi_resolves_to_the_czi_file(self, tmp_path, monkeypatch):
+        """CZI now resolves into the pylibczirw fast path, not BioImage — but still to the file."""
         import bfs2.io.metadata_extractor as me
 
         czi_file = tmp_path / "sample.czi"
@@ -82,12 +83,14 @@ class TestI7SafeGlobArgOrder:
 
         captured = {}
 
-        class FakeBioImage:
-            def __init__(self, path, **kwargs):
+        class FakeCZIReader:
+            def __init__(self, path):
                 captured["path"] = path
                 raise RuntimeError("stop here")
 
-        monkeypatch.setattr(me, "_get_bioimage_class", lambda: (FakeBioImage, None))
+        fake = types.ModuleType("bfs2.io.czi_reader")
+        fake.CZIReader = FakeCZIReader
+        monkeypatch.setitem(sys.modules, "bfs2.io.czi_reader", fake)
 
         with pytest.raises(ValueError):
             me.extract_metadata(str(tmp_path))
@@ -138,14 +141,8 @@ class TestI16ExtractDimensionsReRaises:
 class TestI17CziYPixelSize:
     @staticmethod
     def _xml(distances):
-        items = "".join(
-            f'<Distance Id="{axis}"><Value>{val}</Value></Distance>' for axis, val in distances
-        )
-        return (
-            '<ImageDocument><Metadata><Scaling><Items>'
-            f"{items}"
-            "</Items></Scaling></Metadata></ImageDocument>"
-        )
+        items = "".join(f'<Distance Id="{axis}"><Value>{val}</Value></Distance>' for axis, val in distances)
+        return f"<ImageDocument><Metadata><Scaling><Items>{items}</Items></Scaling></Metadata></ImageDocument>"
 
     def test_anisotropic_xy_parsed_separately(self, monkeypatch):
         _install_fake_pylibczirw(monkeypatch)

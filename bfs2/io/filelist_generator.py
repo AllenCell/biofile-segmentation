@@ -184,11 +184,10 @@ def _close_scene_loader_cache(cache: dict[str, Any]) -> None:
             reader.close()
         except Exception:  # noqa: BLE001
             pass
-    cache.pop("czi_file", None)
-    handle = cache.pop("czi_handle", None)
-    if handle is not None:
+    czi = cache.pop("czi_reader", None)
+    if czi is not None:
         try:
-            handle.close()
+            czi.close()
         except Exception:  # noqa: BLE001
             pass
     cache.pop("tiff_df", None)
@@ -207,7 +206,7 @@ def _load_zstack_for_scene(
 
     Routes by input type:
       * ``.nd2``  → ``RemoteND2Reader.read_zstack``
-      * ``.czi``  → ``aicspylibczi.CziFile`` (handles non-zero S/T/C offsets)
+      * ``.czi``  → ``czi_reader.CZIReader`` (handles non-zero scene indices)
       * folder of TIFs → ``tiff_folder.load_zstack_from_tiff_folder``
       * other files → ``bioio.BioImage`` with ``get_image_dask_data("ZYX", T=, C=)``
 
@@ -264,42 +263,23 @@ def _load_zstack_for_scene(
             return None
 
     if ext == "czi":
-        handle = None
         try:
-            from aicspylibczi import CziFile
+            from bfs2.io.czi_reader import CZIReader
 
-            czi = cache.get("czi_file") if cache is not None else None
-            if czi is None:
-                # Open the underlying handle explicitly so it can be closed —
-                # CziFile(path) keeps the file open with no close() API (I14).
-                handle = open(win_safe_path(file_path), "rb")
-                czi = CziFile(handle)
-                if cache is not None:
-                    cache["czi_file"] = czi
-                    cache["czi_handle"] = handle
-                    handle = None  # ownership transferred to the cache
-            dims_shape = czi.get_dims_shape()
-            d = dims_shape[0] if dims_shape else {}
-            kwargs: dict[str, int] = {"C": channel + d.get("C", [0])[0]}
-            if "T" in d:
-                kwargs["T"] = timepoint + d["T"][0]
-            if "S" in d:
-                kwargs["S"] = scene_idx + d["S"][0]
-            data, dims_list = czi.read_image(**kwargs)
-            dim_names = [d_[0] for d_ in dims_list]
-            for i in reversed(range(len(dim_names))):
-                if dim_names[i] not in ("Z", "Y", "X") and data.shape[i] == 1:
-                    data = data.squeeze(axis=i)
-            return data
+            czi = cache.get("czi_reader") if cache is not None else None
+            if czi is not None:
+                return czi.read_zstack(t=timepoint, c=channel, s=scene_idx)
+            if cache is not None:
+                # One reader per file, reused across scenes; closed by
+                # _close_scene_loader_cache (I14).
+                czi = CZIReader(file_path)
+                cache["czi_reader"] = czi
+                return czi.read_zstack(t=timepoint, c=channel, s=scene_idx)
+            with CZIReader(file_path) as czi:
+                return czi.read_zstack(t=timepoint, c=channel, s=scene_idx)
         except Exception as exc:  # noqa: BLE001
             logger.warning("CZI z-stack load failed (%s scene %d): %s", file_path, scene_idx, exc)
             return None
-        finally:
-            if handle is not None:
-                try:
-                    handle.close()
-                except Exception:  # noqa: BLE001
-                    pass
 
     try:
         from bioio import BioImage

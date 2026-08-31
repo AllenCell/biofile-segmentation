@@ -14,10 +14,8 @@ scikit-learn==1.8.0
 
 # Image I/O
 opencv-python-headless==4.13.0.92
-aicspylibczi==3.3.1
 bioio==3.2.0
 bioio-base==3.2.0
-bioio-czi==2.6.0
 bioio-nd2==1.6.2
 bioio-ome-tiff==1.4.0
 bioio-ome-zarr==3.2.2
@@ -26,7 +24,7 @@ tifffile==2026.3.3
 imagecodecs==2026.1.14
 ImageIO==2.37.3
 nd2==0.11.2
-pylibCZIrw==6.0.1
+pylibCZIrw==6.1.0
 roifile==2026.2.10
 
 # Zarr and OME support
