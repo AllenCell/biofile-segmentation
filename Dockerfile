@@ -23,20 +23,20 @@ FROM nvidia/cuda:13.2.0-cudnn-devel-ubuntu24.04 AS builder
 ARG PYTHON_VERSION=3.13
 ARG DEBIAN_FRONTEND=noninteractive
 
-# Path (relative to the build context) to a models folder that will be baked
-# into the image under /app/models/. Defaults to install/.empty-models which
-# ships an empty sentinel so the COPY always succeeds. Override to bake a real
-# bundle into the image:
-#   docker build --build-arg MODELS_SRC=./models -t bfs2-gpu-full .
-# Leave the default for slim CI images; mount models at runtime instead
-# (docker-compose volume or Beaker DataMount — see docs/docker-beaker.md).
+# Path (relative to the build context) to the models folder baked into the image
+# under /app/models/. CI always passes a real bundle — .github/workflows/docker.yml
+# syncs it from the canonical tree and stages it as .models-bake, and the build
+# fails rather than producing a models-less image. The install/.empty-models
+# sentinel remains the default only so an ad-hoc `podman build .` still succeeds
+# without a bundle to hand:
+#   podman build --build-arg MODELS_SRC=./models -t bfs2-gpu .
 ARG MODELS_SRC=install/.empty-models
 
 # Whether to bake cellpose's built-in models (cpsam, cpsam_v2, cpdino,
 # cpdino-vitb) into the image so segmentation works offline with no first-run
 # HuggingFace download. Adds several GB to the image; pass
 #   docker build --build-arg CACHE_CELLPOSE_MODELS=0 .
-# for slim CI images that download/mount models at runtime instead.
+# for an ad-hoc build that downloads/mounts them at runtime instead.
 ARG CACHE_CELLPOSE_MODELS=1
 
 # System dependencies for building native extensions
@@ -59,15 +59,18 @@ COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
 
 WORKDIR /app
 
+# Models FIRST, above the source copies. Layers invalidate downward, so with this
+# below the source a code-only commit would re-run a multi-GB copy into the
+# builder layer on every build. The models tree changes far less often than the
+# code, so it belongs in the more stable position. (The runtime stage orders
+# these the same way, for the same reason.)
+COPY ${MODELS_SRC} /app/models/
+
 # Copy project files
 COPY pyproject.toml .
 COPY bfs2/ bfs2/
 COPY install/ install/
 COPY scripts/cache_cellpose_models.py scripts/cache_cellpose_models.py
-
-# Optional: bake models into the image when MODELS_SRC points at a real bundle.
-# The default sentinel (install/.empty-models) keeps the slim image tiny.
-COPY ${MODELS_SRC} /app/models/
 
 # Create main BFS2 virtual environment with GPU deps
 #
@@ -79,8 +82,13 @@ COPY ${MODELS_SRC} /app/models/
 # can silently write to `.venv` instead. Explicit --python avoids the
 # ambiguity entirely.
 #
-# --no-cache avoids storing wheel downloads alongside installed packages,
-# which would double disk usage and exhaust the GitHub Actions runner.
+# Wheel downloads go to a cache MOUNT rather than into the layer. The old
+# `--no-cache` existed so downloads would not double disk usage and exhaust a
+# GitHub-hosted runner; this build is self-hosted, and a cache mount is strictly
+# better on both counts — the cache lives outside the image (so layers stay the
+# same size) and survives between builds (so a dependency bump no longer
+# re-downloads ~3 GB of torch/cupy wheels). podman/buildah supports
+# RUN --mount=type=cache, and with --layers the cache persists across runs.
 # --relocatable makes venv use relative paths so it works after COPY to runtime stage.
 #
 # torch index: without an explicit PyTorch index, `torch==2.12.1` resolves to
@@ -89,12 +97,13 @@ COPY ${MODELS_SRC} /app/models/
 # which use +cu132. Pass the cu132 wheel index (and the same unsafe-best-match
 # strategy the lockfile was compiled with) so the image installs torch
 # 2.12.1+cu132 to match. See pyproject.toml [project.optional-dependencies].gpu.
-RUN uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
-    uv pip install --no-cache --python /app/.venv/bin/python \
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv venv .venv --python ${PYTHON_VERSION} --relocatable && \
+    uv pip install --python /app/.venv/bin/python \
         --extra-index-url https://download.pytorch.org/whl/cu132 \
         --index-strategy unsafe-best-match \
         -e ".[headless,label-free]" && \
-    uv pip install --no-cache --python /app/.venv/bin/python fsspec[s3] s3fs boto3 && \
+    uv pip install --python /app/.venv/bin/python fsspec[s3] s3fs boto3 && \
     /app/.venv/bin/python -m compileall -q bfs2/ && \
     /app/.venv/bin/python -c "import cellpose, bfs2; assert cellpose.version.startswith('4'), f'FATAL: main venv got cellpose {cellpose.version}, expected 4.x'; print(f'[OK] main venv: bfs2 {bfs2.__version__}, cellpose {cellpose.version}')"
 
@@ -116,8 +125,9 @@ RUN if [ "$CACHE_CELLPOSE_MODELS" = "1" ]; then \
 # "No module named 'packaging'", silently disabling ALL denoising in the
 # container. The verify step below imports denoise so a future regression fails
 # the build instead of surfacing only at runtime.
-RUN uv venv .venv-cp3 --python ${PYTHON_VERSION} --relocatable && \
-    uv pip install --no-cache --python /app/.venv-cp3/bin/python \
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv venv .venv-cp3 --python ${PYTHON_VERSION} --relocatable && \
+    uv pip install --python /app/.venv-cp3/bin/python \
         --extra-index-url https://download.pytorch.org/whl/cu132 \
         --index-strategy unsafe-best-match \
         "cellpose>=3.0,<4.0" numpy scipy packaging && \
@@ -192,12 +202,18 @@ COPY --from=builder /app/.uv-python /root/.local/share/uv/python
 COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/.venv-cp3 /app/.venv-cp3
 
+# Copy models bundle (real or empty sentinel) from builder stage.
+#
+# ORDERING: this MUST stay above the source COPY. Layers invalidate downward,
+# so with the models layer below the code layer every commit would rebuild and
+# re-push the whole bundle (~6.6 GB once MODELS_SRC points at a real tree).
+# Above it, the models layer is unchanged by a code-only commit and the registry
+# dedups it away on push.
+COPY --from=builder /app/models /app/models
+
 # Copy BFS2 source
 COPY --from=builder /app/bfs2 /app/bfs2
 COPY --from=builder /app/pyproject.toml /app/pyproject.toml
-
-# Copy models bundle (real or empty sentinel) from builder stage
-COPY --from=builder /app/models /app/models
 
 # Verify BOTH venvs survived the COPY correctly.
 # Main venv must have Cellpose 4 (for segmentation with cpsam model).
