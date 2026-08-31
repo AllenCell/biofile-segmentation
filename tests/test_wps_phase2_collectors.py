@@ -271,6 +271,36 @@ def test_b1_removed_keys_absent_from_registry():
 
 
 # ---------------------------------------------------------------------------
+# Param-audit B2 — dead widgets deleted (their toggles mapped to nothing)
+# ---------------------------------------------------------------------------
+
+_B2_REMOVED_KEYS = [
+    "seg_multi_roi_min_gap_vox",  # the multi-ROI API has no gap concept (only min_size)
+    "seg_save_individual_slices",  # no writer support existed
+    "seg_save_3d_masks",  # 3D masks are the core output; the writer is unconditional
+    "pipeline_checkpoints",  # stage resume runs off pipeline_continue_from
+]
+
+
+@pytest.mark.unit
+def test_collect_segment_drops_b2_removed_keys():
+    """Stale session values for the deleted seg widgets are never collected."""
+    session = dict.fromkeys(_B2_REMOVED_KEYS, "stale")
+    values = _patched_collector(widget_collectors.collect_segment_widgets, session)
+    for key in _B2_REMOVED_KEYS:
+        assert key not in values, f"removed key {key} still collected"
+
+
+@pytest.mark.unit
+def test_b2_removed_keys_absent_from_registry():
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    registered = {entry["Parameter"] for entry in DEFAULT_PARAMS}
+    for key in _B2_REMOVED_KEYS:
+        assert key not in registered, f"{key} is registered — remove it or drop it from this list"
+
+
+# ---------------------------------------------------------------------------
 # M-POST3 — add missing registered conversion/manifest keys to the collector
 # ---------------------------------------------------------------------------
 

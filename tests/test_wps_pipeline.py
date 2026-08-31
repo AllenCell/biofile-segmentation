@@ -45,29 +45,23 @@ class TestRunTabFlagRoundTrip:
         ensure_default_params(csv)
         assert self._roundtrip(csv, "pipeline_force_rerun", "true", False) is True
 
-    def test_pipeline_checkpoints_survives_reload(self, tmp_path: Path) -> None:
-        csv = tmp_path / "params.csv"
-        ensure_default_params(csv)
-        # Default-on flag must read back False once persisted False (not silently re-defaulted).
-        assert self._roundtrip(csv, "pipeline_checkpoints", "false", True) is False
-        assert self._roundtrip(csv, "pipeline_checkpoints", "true", True) is True
-
     def test_pipeline_continue_from_survives_reload(self, tmp_path: Path) -> None:
         csv = tmp_path / "params.csv"
         ensure_default_params(csv)
         assert self._roundtrip(csv, "pipeline_continue_from", "segmentation", "beginning") == "segmentation"
 
     def test_run_tab_flag_keys_registered_in_defaults(self, tmp_path: Path) -> None:
-        # Foundation registered all four keys; a fresh defaults CSV must hold them.
+        # pipeline_checkpoints was deregistered as dead (audit B2): its toggle
+        # mapped to nothing — stage resume runs off pipeline_continue_from.
         csv = tmp_path / "params.csv"
         params = ensure_default_params(csv)
         for key in (
             "pipeline_dry_run",
             "pipeline_force_rerun",
-            "pipeline_checkpoints",
             "pipeline_continue_from",
         ):
             assert key in params
+        assert "pipeline_checkpoints" not in params
 
 
 # --------------------------------------------------------------------------- #

@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **726** — io: 21, preprocessing: 87, denoise: 49, segment: 202, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **723** — io: 21, preprocessing: 87, denoise: 49, segment: 199, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -202,7 +202,7 @@ _49 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_202 parameter(s) in stage `segment`._
+_199 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -293,7 +293,6 @@ _202 parameter(s) in stage `segment`._
 | `seg_roi_viz_every_n` | `10` | ROI viz frequency (every N slices) |
 | `seg_multi_roi_enable` | `False` | Enable multi-ROI (multiple disconnected regions) |
 | `seg_multi_roi_max_components` | `5` | Maximum ROI components |
-| `seg_multi_roi_min_gap_vox` | `50` | Minimum gap between ROIs (voxels) |
 | `seg_multi_roi_open_radius` | `3` | Morphological opening radius |
 | `seg_stitch_percentile_low` | `1.0` | Stitched method percentile low |
 | `seg_stitch_percentile_high` | `99.0` | Stitched method percentile high |
@@ -391,8 +390,6 @@ _202 parameter(s) in stage `segment`._
 | `seg_save_merged_analysis` | `True` | Save merged cell analysis data |
 | `seg_save_merged_crops` | `True` | Save merged cell crop images |
 | `seg_use_cropped` | `False` | Use cropped data for segmentation |
-| `seg_save_individual_slices` | `False` | Save individual 2D slices |
-| `seg_save_3d_masks` | `True` | Save 3D mask volumes |
 | `seg_use_gpu_filtering` | `True` | Use GPU for mask filtering |
 | `seg_skip_if_exists` | `False` | Skip if output exists |
 | `seg_verbose_logging` | `False` | Verbose logging |
@@ -764,18 +761,19 @@ _34 parameter(s) in stage `load_data`._
 
 ## Metadata
 
-_4 parameter(s) in stage `metadata`._
+_5 parameter(s) in stage `metadata`._
 
 | Parameter | Default | Description |
 |---|---|---|
 | `voxel_xy_um` | `_(empty)_` | XY pixel size in micrometers |
+| `frame_interval_min` | `_(empty)_` | Minutes per frame (time axis for exports/metrics; blank = label frames by index) |
 | `voxel_z_um` | `_(empty)_` | Z step size in micrometers |
 | `pixel_size_xy` | `_(empty)_` | XY pixel size in micrometers (alias for voxel_xy_um) |
 | `anisotropy_ratio` | `_(empty)_` | Z/XY anisotropy ratio |
 
 ## Pipeline
 
-_14 parameter(s) in stage `pipeline`._
+_13 parameter(s) in stage `pipeline`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -791,7 +789,6 @@ _14 parameter(s) in stage `pipeline`._
 | `pipeline_continue_on_error` | `False` | Pipeline page: continue with remaining files after a failure |
 | `pipeline_force_rerun` | `False` | Force rerun ignoring existing outputs |
 | `pipeline_continue_from` | `beginning` | Resume from stage: beginning, last_completed, or stage name |
-| `pipeline_checkpoints` | `True` | Save state after each stage |
 | `pipeline_selected_scenes` | `_(empty)_` | Comma-separated scenes to process (empty = all) |
 
 ## Plugins

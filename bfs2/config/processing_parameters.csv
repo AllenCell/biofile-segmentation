@@ -63,7 +63,6 @@ seg_save_roi_binary_mask,True,segment,Save ROI binary mask
 seg_roi_viz_every_n,1,segment,Visualize ROI every N timepoints
 seg_multi_roi_enable,False,segment,Enable multi-ROI (multi-colony)
 seg_multi_roi_max_components,6,segment,Max ROI components
-seg_multi_roi_min_gap_vox,0,segment,Min gap between ROIs (voxels)
 seg_multi_roi_open_radius,1,segment,ROI morphological open radius
 seg_stitch_enable_percentile_stretch,True,segment,Enable percentile stretch (2D)
 seg_stitch_percentile_low,1.0,segment,Percentile low (2D)
@@ -112,8 +111,6 @@ seg_crop_tile_norm_smooth3d,0,segment,Crop tile norm smooth 3D
 seg_min_z_slices,4,segment,Minimum Z slices per object
 seg_min_object_volume,5000,segment,Minimum object volume
 seg_use_gpu_filtering,True,segment,Use GPU for object filtering
-seg_save_individual_slices,False,segment,Save individual Z slices
-seg_save_3d_masks,True,segment,Save 3D segmentation masks
 seg_skip_if_exists,False,segment,Skip if output exists
 seg_verbose_logging,True,segment,Enable verbose logging
 seg_debug_mode,True,segment,Enable debug mode

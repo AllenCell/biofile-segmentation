@@ -343,10 +343,20 @@ def test_stretch_extra_kwargs_cell_falls_back_to_nuclei():
 
 @pytest.mark.unit
 def test_migrate_heals_dead_registered_rows(tmp_path):
-    """Audit-B1 keys (zero readers anywhere) are removed from existing CSVs on migrate."""
+    """Audit B1/B2 dead keys are removed from existing CSVs on migrate."""
     from bfs2.config.params_io import load_params_csv, migrate_params_csv, save_params_csv
 
-    dead = ["crop_mode", "pipeline_run_visualize", "pipeline_scenes", "seg_lf_nuclei", "seg_lf_cell"]
+    dead = [
+        "crop_mode",
+        "pipeline_run_visualize",
+        "pipeline_scenes",
+        "seg_lf_nuclei",
+        "seg_lf_cell",
+        "seg_multi_roi_min_gap_vox",
+        "seg_save_individual_slices",
+        "seg_save_3d_masks",
+        "pipeline_checkpoints",
+    ]
     live = {"Parameter": "pipeline_selected_scenes", "Value": "scene-1", "Stage": "pipeline", "Description": ""}
     csv_path = tmp_path / "old.csv"
     save_params_csv(
