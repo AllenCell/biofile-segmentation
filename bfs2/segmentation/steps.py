@@ -16,7 +16,7 @@ Usage:
         load_volume,
         detect_roi,
         preprocess_for_cellpose,
-        run_cellpose,
+        run_cellpose_step,
         postprocess_masks,
     )
 
@@ -24,8 +24,8 @@ Usage:
     volume = load_volume(input_path, channel_index=0)
     roi = detect_roi(volume, method="percentile", percentile=95.0)
     preprocessed = preprocess_for_cellpose(volume, roi=roi)
-    masks = run_cellpose(preprocessed, model_type="cpsam")
-    final = postprocess_masks(masks, min_size=100)
+    result = run_cellpose_step(preprocessed, model_type="cpsam", anisotropy=2.0)
+    final = postprocess_masks(result, min_size=100)
 
     # Or use the pipeline wrapper
     from bfs2.segmentation.steps import SegmentationPipeline
@@ -35,6 +35,7 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,7 +44,9 @@ from typing import Any
 import numpy as np
 
 from bfs2.utils.path_utils import win_safe_path
-from bfs2.utils.xp import xp_ndimage_label, xp_sum, xp_unique
+from bfs2.utils.xp import xp_bincount, xp_sum, xp_unique
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     # Data classes
@@ -293,37 +296,16 @@ def detect_roi(
         result = detect_roi_smart(
             volume=data,
             method=method,
-            percentile_value=percentile,
-            padding_z=padding[0],
-            padding_y=padding[1],
-            padding_x=padding[2],
-            min_component_size=min_component_size,
+            padding=padding,
+            roi_percentile_value=percentile,
+            roi_min_component_size=min_component_size,
         )
-
-        if result is None:
-            # No ROI detected, use full volume
-            return ROIResult(
-                bbox=None,
-                detected=False,
-                method=method,
-                original_shape=original_shape,
-                roi_shape=original_shape,
-            )
-
-        bbox, threshold_value = result
-        roi_shape = tuple(s.stop - s.start for s in bbox)
-
-        return ROIResult(
-            bbox=bbox,
-            detected=True,
-            method=method,
-            threshold_value=threshold_value,
-            original_shape=original_shape,
-            roi_shape=roi_shape,
-        )
-
-    except Exception as e:
-        # ROI detection failed, use full volume
+    except (ValueError, RuntimeError, MemoryError) as e:
+        # Detection genuinely failed (bad threshold method, GPU/host OOM, CUDA
+        # error) — fall back to the full volume, but say so. Programming errors
+        # (TypeError, AttributeError) deliberately propagate: swallowing them
+        # here is what disguised a wrong-arity call as "no ROI found".
+        logger.warning("ROI detection failed (method=%s); using the full volume instead: %s", method, e)
         return ROIResult(
             bbox=None,
             detected=False,
@@ -332,6 +314,30 @@ def detect_roi(
             roi_shape=original_shape,
             metadata={"error": str(e)},
         )
+
+    if result is None:
+        # No ROI detected, use full volume
+        return ROIResult(
+            bbox=None,
+            detected=False,
+            method=method,
+            original_shape=original_shape,
+            roi_shape=original_shape,
+        )
+
+    # detect_roi_smart returns end-exclusive integer bounds, not slices, and
+    # does not report the threshold it used (threshold_value stays at its default).
+    z_min, z_max, y_min, y_max, x_min, x_max = result
+    bbox = (slice(z_min, z_max), slice(y_min, y_max), slice(x_min, x_max))
+    roi_shape = tuple(s.stop - s.start for s in bbox)
+
+    return ROIResult(
+        bbox=bbox,
+        detected=True,
+        method=method,
+        original_shape=original_shape,
+        roi_shape=roi_shape,
+    )
 
 
 def preprocess_for_cellpose(
@@ -381,9 +387,8 @@ def preprocess_for_cellpose(
     if method == "3d":
         processed = preprocess_flow_volume(
             data,
-            percentile_low=percentile_low,
-            percentile_high=percentile_high,
-            normalize_3d=normalize_3d,
+            percentile=(percentile_low, percentile_high),
+            norm3D=normalize_3d,
             invert=invert,
             smooth_radius=smooth_radius,
             sharpen_radius=sharpen_radius,
@@ -391,9 +396,8 @@ def preprocess_for_cellpose(
     else:  # 2d_stitched
         processed = preprocess_stitched_volume(
             data,
-            percentile_low=percentile_low,
-            percentile_high=percentile_high,
-            normalize_3d=normalize_3d,
+            percentile=(percentile_low, percentile_high),
+            norm3D=normalize_3d,
             invert=invert,
             smooth_radius=smooth_radius,
             sharpen_radius=sharpen_radius,
@@ -410,6 +414,17 @@ def preprocess_for_cellpose(
             "normalize_3d": normalize_3d,
         },
     )
+
+
+def _build_cellpose_model(model_type: str, use_gpu: bool) -> Any:
+    """Build a Cellpose-4 model.
+
+    ``models.Cellpose`` and the ``model_type=`` keyword were removed in Cellpose 4;
+    the current constructor is ``CellposeModel(pretrained_model=..., gpu=...)``.
+    """
+    from cellpose import models
+
+    return models.CellposeModel(pretrained_model=model_type, gpu=use_gpu)
 
 
 def run_cellpose_step(
@@ -430,15 +445,17 @@ def run_cellpose_step(
 
     Args:
         volume: Preprocessed volume
-        model_type: Cellpose model type
+        model_type: Cellpose model type (used to build a model when `model` is None)
         method: "3d" or "2d_stitched"
-        diameter: Cell diameter (None = auto)
+        diameter: Must be None. Cellpose-SAM sizes objects itself and the
+            `eval_*` wrappers take no diameter; a value here is rejected rather
+            than silently dropped.
         flow_threshold: Flow error threshold
         cellprob_threshold: Cell probability threshold
         min_size: Minimum cell size
         batch_size: Batch size for 2D processing
         anisotropy: Z/XY anisotropy ratio
-        use_gpu: Use GPU acceleration
+        use_gpu: Use GPU acceleration (used only when building a model)
         model: Pre-loaded Cellpose model (optional)
 
     Returns:
@@ -449,6 +466,12 @@ def run_cellpose_step(
             "run_cellpose_step requires an explicit `anisotropy` value (= voxel_z_um / voxel_xy_um). "
             "Silent defaults were removed — see bfs2.config.voxel_sampling for the resolver."
         )
+    if diameter is not None:
+        raise ValueError(
+            f"run_cellpose_step got diameter={diameter}, but the Cellpose-SAM wrappers "
+            "(eval_3d_flows / eval_2d_stitched) accept no diameter — cpsam sizes objects itself. "
+            "Pass diameter=None."
+        )
     from .cellpose_wrapper import eval_2d_stitched, eval_3d_flows
 
     if isinstance(volume, PreprocessResult):
@@ -456,31 +479,28 @@ def run_cellpose_step(
     else:
         data = volume
 
+    if model is None:
+        model = _build_cellpose_model(model_type, use_gpu)
+
     if method == "3d":
-        masks, flows, _, diams = eval_3d_flows(
+        masks, flows, _styles = eval_3d_flows(
+            model,
             volume=data,
-            model_type=model_type,
-            diameter=diameter,
             flow_threshold=flow_threshold,
             cellprob_threshold=cellprob_threshold,
             batch_size=batch_size,
             anisotropy=anisotropy,
             min_size=min_size,
-            use_gpu=use_gpu,
-            model=model,
         )
     else:  # 2d_stitched
-        masks, flows, _, diams = eval_2d_stitched(
+        masks, flows, _styles = eval_2d_stitched(
+            model,
             volume=data,
-            model_type=model_type,
-            diameter=diameter,
             flow_threshold=flow_threshold,
             cellprob_threshold=cellprob_threshold,
             batch_size=batch_size,
             anisotropy=anisotropy,
             min_size=min_size,
-            use_gpu=use_gpu,
-            model=model,
         )
 
     num_objects = len(np.unique(masks)) - 1  # Exclude background
@@ -488,7 +508,8 @@ def run_cellpose_step(
     return CellposeResult(
         masks=masks,
         flows=flows,
-        diams=diams if isinstance(diams, float) else float(diams),
+        # cpsam does not report a diameter; 0.0 means "not reported".
+        diams=0.0,
         model_type=model_type,
         method=method,
         num_objects=num_objects,
@@ -510,29 +531,38 @@ def postprocess_masks(
     """
     Postprocess segmentation masks.
 
+    Object ids are preserved: objects smaller than ``min_size`` are zeroed,
+    survivors keep the label they came in with. An object of exactly
+    ``min_size`` voxels is kept, matching ``filter_objects(min_volume=...)``.
+
     Args:
-        result: Cellpose result or mask array
-        min_size: Minimum object size
+        result: Cellpose result or label image (non-negative integer labels)
+        min_size: Minimum object size in voxels (objects with fewer are dropped)
         fill_holes: Fill holes in objects
 
     Returns:
         Cleaned mask array
     """
-    from skimage.morphology import remove_small_objects
-
     if isinstance(result, CellposeResult):
         masks = result.masks.copy()
     else:
         masks = result.copy()
 
-    # Remove small objects
+    # Count voxels per label id and zero the ones below `min_size`.
+    #
+    # Do NOT use `skimage.morphology.remove_small_objects(min_size=...)`: in
+    # scikit-image 0.26 `min_size` is deprecated and the decorator forwards its
+    # value to the *inclusive* `max_size` threshold, so an object of exactly
+    # `min_size` voxels is dropped (and a FutureWarning is raised on every call).
+    #
+    # Do NOT relabel by connected components afterwards either: on a label image
+    # that binarises first, so every pair of touching nuclei is fused into one
+    # object.
     if min_size > 0:
-        masks = remove_small_objects(masks, min_size=min_size)
-
-    # Relabel to ensure contiguous labels (GPU-accelerated if input is CuPy)
-    binary = masks > 0
-    labeled, _ = xp_ndimage_label(binary)
-    masks = labeled * (masks > 0)
+        counts = xp_bincount(masks.ravel())
+        too_small = counts < min_size
+        too_small[0] = False  # background is not an object
+        masks[too_small[masks]] = 0
 
     return masks
 
@@ -546,6 +576,9 @@ def filter_objects(
     """
     Filter objects based on size criteria.
 
+    Object ids are preserved: rejected objects are zeroed, survivors keep the
+    label they came in with. The result is therefore not contiguously labelled.
+
     Args:
         masks: Label image
         min_z_slices: Minimum z extent
@@ -557,10 +590,17 @@ def filter_objects(
     """
     from .postprocessing import filter_single_slice_objects
 
-    # Filter by z extent
-    filtered = filter_single_slice_objects(masks, min_z_slices=min_z_slices)
+    # Filter by z extent. min_volume must be forwarded: the helper applies its
+    # own default of 50 otherwise, so filter_objects(min_volume<50) silently
+    # over-filters (a 24-voxel object was dropped at min_volume=10).
+    filtered = filter_single_slice_objects(masks, min_z_slices=min_z_slices, min_volume=min_volume)
+    if filtered is masks:
+        filtered = masks.copy()
 
-    # Filter by volume (GPU-accelerated if input is CuPy)
+    # Filter by volume (GPU-accelerated if input is CuPy).
+    # Zero out rejected labels in place — do NOT relabel by connected components
+    # afterwards, because that binarises the mask and fuses every pair of
+    # touching nuclei into a single object (and renumbers the survivors).
     labels = xp_unique(filtered)
     labels = labels[labels > 0]
 
@@ -573,11 +613,7 @@ def filter_objects(
         elif max_volume is not None and volume > max_volume:
             filtered[object_mask] = 0
 
-    # Relabel (GPU-accelerated if input is CuPy)
-    binary = filtered > 0
-    relabeled, _ = xp_ndimage_label(binary)
-
-    return relabeled
+    return filtered
 
 
 class SegmentationPipeline:
@@ -602,12 +638,7 @@ class SegmentationPipeline:
 
     def load_model(self) -> None:
         """Pre-load the Cellpose model."""
-        from cellpose import models
-
-        self._model = models.Cellpose(
-            model_type=self.config.model_type,
-            gpu=self.config.use_gpu,
-        )
+        self._model = _build_cellpose_model(self.config.model_type, self.config.use_gpu)
 
     def run(
         self,
