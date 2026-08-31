@@ -296,6 +296,41 @@ MAHOTAS_SHA256: dict[str, dict[str, str]] = {
     "cp314t": {"win_amd64": "d0f5747eea68fbcf5029afe0d5eefff90950a6f85e1c114cecfbc9f7ba10906d"},
 }
 
+# centrosome — cp_measure's OTHER compiled dependency (cp_measure declares
+# `centrosome>=1.3.3` alongside `mahotas>=1.4.13`), and `features` is in
+# BASE_INSTALL_EXTRAS, so it is installed on EVERY install. centrosome 1.3.3's
+# PyPI wheels stop at cp313 on EVERY platform — win_amd64, manylinux and macOS
+# alike — so a Python 3.14 install source-builds it and dies on a machine with
+# no compiler with exactly the mahotas error:
+#     error: Microsoft Visual C++ 14.0 or greater is required.
+# Built UNMODIFIED from PyPI source in CI by
+# .github/workflows/build-centrosome-wheels.yml and published to a BFS release.
+#
+# cp314 (GIL) only: 3.13 resolves the upstream cp313 wheel, and 3.14t is owned by
+# FREETHREADED_WHEELS / _preinstall_freethreaded (pre-installing here too would
+# install the same wheel twice). Linux is covered as well as Windows because
+# there is no cp314 manylinux wheel upstream either.
+#
+# CENTROSOME_LINUX_PLATFORM_TAG must match the PUBLISHED asset filename verbatim:
+# auditwheel emits a COMPOUND manylinux tag regardless of the --plat it is given
+# (the existing cp314t asset is tagged manylinux_2_34_x86_64.manylinux_2_39_x86_64
+# even though the repair step passes manylinux_2_39_x86_64).
+#
+# Like mahotas, an unpinned/empty SHA does NOT hard-fail: uv can still
+# source-build where a compiler exists, so we log and fall through. Remove this
+# block once PyPI ships cp314 centrosome wheels.
+CENTROSOME_VERSION = "1.3.3"
+CENTROSOME_WHEEL_RELEASE = (
+    f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/centrosome-wheels-v{CENTROSOME_VERSION}"
+)
+CENTROSOME_LINUX_PLATFORM_TAG = "manylinux_2_34_x86_64.manylinux_2_39_x86_64"
+CENTROSOME_SHA256: dict[str, str] = {
+    # Fill from build-centrosome-wheels.yml, then mirror the win_amd64 value into
+    # install/install.ps1 (which hardcodes its own SHA).
+    "win_amd64": "",
+    CENTROSOME_LINUX_PLATFORM_TAG: "",
+}
+
 # Free-threaded (cp314t) prebuilt wheels for compiled deps that PyPI does NOT
 # yet ship a cp314t wheel for (audited 2026-05-31: each tops out at cp314 GIL or
 # cp313, with no cp314t and no abi3 fallback, so 3.14t would source-build them
@@ -1574,6 +1609,10 @@ class BFS2Installer:
         # mahotas (cp_measure transitive) has no cp313/cp314 win_amd64 wheel on
         # PyPI; pre-install a prebuilt one so Windows doesn't need a C++ compiler.
         self._preinstall_mahotas(venv_dir, bfs_dir)
+        # centrosome (cp_measure's other compiled dep) has no cp314 wheel on PyPI
+        # for ANY platform. No-op on 3.13 (upstream wheel) and on 3.14t, which
+        # _preinstall_freethreaded below owns.
+        self._preinstall_centrosome(venv_dir, bfs_dir)
         # Free-threaded (cp314t) gaps: zstandard/duckdb/numcodecs/centrosome have
         # no cp314t wheel on PyPI; pre-install prebuilt ones so 3.14t doesn't need
         # a compiler. No-op on every other ABI.
@@ -2476,36 +2515,139 @@ class BFS2Installer:
             )
             return
 
-        # Wheel filename uses the interpreter tag then the ABI tag, e.g.
-        # mahotas-1.4.18-cp313-cp313-win_amd64.whl,
-        # mahotas-1.4.18-cp314-cp314t-win_amd64.whl (free-threaded).
-        py_tag = "cp314" if abi_tag == "cp314t" else abi_tag
-        wheel_filename = f"mahotas-{MAHOTAS_VERSION}-{py_tag}-{abi_tag}-{platform_tag}.whl"
+        self._preinstall_prebuilt_wheel(
+            venv_dir,
+            bfs_dir,
+            label="mahotas",
+            version=MAHOTAS_VERSION,
+            abi_tag=abi_tag,
+            platform_tag=platform_tag,
+            release_url=MAHOTAS_WHEEL_RELEASE,
+            expected_sha=expected_sha,
+            sha_constant="MAHOTAS_SHA256",
+        )
 
-        self.log(f"  Pre-installing mahotas {MAHOTAS_VERSION} prebuilt wheel ({abi_tag} for {platform_tag})...")
+    def _preinstall_centrosome(self, venv_dir: Path, bfs_dir: Path) -> None:
+        """Pre-install a prebuilt centrosome wheel for Python 3.14 (GIL).
+
+        centrosome is a hard requirement of cp_measure (feature extraction), and
+        `features` is in BASE_INSTALL_EXTRAS, so it is installed on every
+        install. centrosome 1.3.3's PyPI wheels stop at cp313 on every platform,
+        so on 3.14 uv falls back to a source build that needs a C/C++ toolchain —
+        failing on any Windows workstation without the MSVC Build Tools with:
+            error: Microsoft Visual C++ 14.0 or greater is required.
+        We pre-install a wheel built once in CI (see
+        .github/workflows/build-centrosome-wheels.yml) so no workstation needs a
+        compiler. Unlike mahotas this also covers Linux, because there is no
+        cp314 manylinux centrosome wheel upstream either.
+
+        cp314 (GIL) only: 3.13 resolves the upstream cp313 wheel, and 3.14t is
+        owned by _preinstall_freethreaded — pre-installing here too would install
+        the same wheel twice.
+
+        Like mahotas, an unpinned SHA does NOT hard-fail: centrosome can still be
+        source-built where a compiler exists, so we log and fall through to uv's
+        normal resolve. Pin the SHA in CENTROSOME_SHA256 to make the install
+        compiler-free.
+
+        Remove this method once PyPI ships cp314 centrosome wheels.
+        """
+        if not IS_X86_64 or not (IS_WINDOWS or IS_LINUX):
+            return  # macOS/arm get upstream wheels or ship a compiler
+
+        if self._detect_venv_python_minor(venv_dir) != "3.14":
+            # 3.13 has an upstream wheel; 3.14t is covered by
+            # _preinstall_freethreaded via FREETHREADED_WHEELS.
+            return
+
+        abi_tag = "cp314"
+        platform_tag = "win_amd64" if IS_WINDOWS else CENTROSOME_LINUX_PLATFORM_TAG
+        expected_sha = CENTROSOME_SHA256.get(platform_tag)
+        if not expected_sha:
+            self.log(
+                f"  No prebuilt centrosome {abi_tag} wheel pinned for '{platform_tag}'; "
+                "uv will source-build centrosome (needs a C/C++ compiler). "
+                "Build + publish via .github/workflows/build-centrosome-wheels.yml and "
+                "pin its SHA256 in CENTROSOME_SHA256 to make this compiler-free."
+            )
+            return
+
+        self._preinstall_prebuilt_wheel(
+            venv_dir,
+            bfs_dir,
+            label="centrosome",
+            version=CENTROSOME_VERSION,
+            abi_tag=abi_tag,
+            platform_tag=platform_tag,
+            release_url=CENTROSOME_WHEEL_RELEASE,
+            expected_sha=expected_sha,
+            sha_constant="CENTROSOME_SHA256",
+        )
+
+    def _preinstall_prebuilt_wheel(
+        self,
+        venv_dir: Path,
+        bfs_dir: Path,
+        *,
+        label: str,
+        version: str,
+        abi_tag: str,
+        platform_tag: str,
+        release_url: str,
+        expected_sha: str,
+        sha_constant: str,
+    ) -> None:
+        """Install one SHA-pinned prebuilt wheel we host, bundled copy first.
+
+        Shared by _preinstall_mahotas and _preinstall_centrosome: both cover a
+        compiled cp_measure dependency PyPI ships no wheel for at the target ABI,
+        so uv would source-build it and fail where no compiler exists.
+
+        Download failure is NON-FATAL (log and return, so uv can source-build
+        where a toolchain exists). A SHA mismatch or a failed install DOES raise:
+        those mean the artifact is wrong, not merely absent. ``sha_constant``
+        names the pin table so the mismatch message stays actionable.
+
+        Callers own the platform/ABI gate and the unpinned-SHA warning, because
+        the remediation text differs per package (which workflow to dispatch).
+
+        NOTE: this deliberately does not reuse _install_fork_wheel, which raises
+        on a failed download — the fork wheels are mandatory, these two are not.
+        """
+        # PEP 427: dist name normalizes '-' to '_'. The filename carries the
+        # interpreter tag then the ABI tag, e.g.
+        # mahotas-1.4.18-cp313-cp313-win_amd64.whl,
+        # centrosome-1.3.3-cp314-cp314-win_amd64.whl,
+        # mahotas-1.4.18-cp314-cp314t-win_amd64.whl (free-threaded).
+        dist = label.replace("-", "_")
+        py_tag = "cp314" if abi_tag.endswith("t") else abi_tag
+        wheel_filename = f"{dist}-{version}-{py_tag}-{abi_tag}-{platform_tag}.whl"
+
+        self.log(f"  Pre-installing {label} {version} prebuilt wheel ({abi_tag} for {platform_tag})...")
 
         # Prefer a wheel bundled into the installer: it needs no compiler and no
         # network, so it works even when the wheel-release host is private or
         # unreachable (the failure mode that 404'd every cp313/cp314 install).
         bundled = self._find_bundled_prebuilt_wheel(wheel_filename)
         if bundled is not None:
-            self.log(f"  Installing bundled mahotas wheel {bundled.name}")
+            self.log(f"  Installing bundled {label} wheel {bundled.name}")
             result = _run(
                 [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(bundled)],
                 cwd=bfs_dir,
                 log_fn=self.log,
             )
             if result.returncode != 0:
-                raise RuntimeError(f"mahotas {abi_tag} bundled wheel install failed: {result.stderr}")
-            # Same marking as the download path below: without it `mahotas>=1.4`
-            # (features extra) stays in the main resolve and uv can source-build
-            # it — the exact compiler dependency bundling the wheel removes.
-            self._mark_preinstalled("mahotas")
+                raise RuntimeError(f"{label} {abi_tag} bundled wheel install failed: {result.stderr}")
+            # Same marking as the download path below: without it `mahotas>=1.4` /
+            # `centrosome>=1.3` (features extra) stay in the main resolve and uv
+            # can source-build them — the exact compiler dependency bundling the
+            # wheel removes.
+            self._mark_preinstalled(label)
             return
 
-        wheel_url = f"{MAHOTAS_WHEEL_RELEASE}/{wheel_filename}"
+        wheel_url = f"{release_url}/{wheel_filename}"
 
-        with tempfile.TemporaryDirectory(prefix=f"mahotas_{abi_tag}_") as tmpdir:
+        with tempfile.TemporaryDirectory(prefix=f"{dist}_{abi_tag}_") as tmpdir:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")
             try:
@@ -2514,14 +2656,14 @@ class BFS2Installer:
                 self._download_file(wheel_url, local_path, timeout=60)
             except (OSError, urllib.error.URLError) as e:
                 # Non-fatal: with no bundled wheel and an unreachable host, fall
-                # through so uv can source-build mahotas where MSVC Build Tools
-                # exist. Hard-failing here is what aborted the whole install when
-                # the (private) wheel-release host returned 404.
+                # through so uv can source-build where a compiler exists.
+                # Hard-failing here is what aborted the whole install when the
+                # (private) wheel-release host returned 404.
                 self.log(
-                    f"  WARNING: mahotas {abi_tag} wheel download failed ({e}).\n"
+                    f"  WARNING: {label} {abi_tag} wheel download failed ({e}).\n"
                     f"  URL: {wheel_url}\n"
-                    "  Continuing — uv will source-build mahotas if Microsoft C++ "
-                    "Build Tools are installed."
+                    f"  Continuing — uv will source-build {label} if a C/C++ "
+                    "compiler (on Windows, the Microsoft C++ Build Tools) is installed."
                 )
                 return
 
@@ -2532,11 +2674,11 @@ class BFS2Installer:
             actual_sha = hasher.hexdigest()
             if actual_sha != expected_sha:
                 raise RuntimeError(
-                    f"mahotas {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
+                    f"{label} {abi_tag} wheel SHA256 mismatch — refusing to install.\n"
                     f"  URL:      {wheel_url}\n"
                     f"  Expected: {expected_sha}\n"
                     f"  Actual:   {actual_sha}\n"
-                    "If you trust a new build, update MAHOTAS_SHA256 in bfs2_installer.py."
+                    f"If you trust a new build, update {sha_constant} in bfs2_installer.py."
                 )
             self.log(f"  SHA256 verified ({actual_sha[:16]}...)")
 
@@ -2546,8 +2688,8 @@ class BFS2Installer:
                 log_fn=self.log,
             )
             if result.returncode != 0:
-                raise RuntimeError(f"mahotas {abi_tag} pip install failed: {result.stderr}")
-            self._mark_preinstalled("mahotas")
+                raise RuntimeError(f"{label} {abi_tag} pip install failed: {result.stderr}")
+            self._mark_preinstalled(label)
 
     def _preinstall_freethreaded(self, venv_dir: Path, bfs_dir: Path) -> None:
         """Pre-install prebuilt cp314t wheels for compiled deps PyPI lacks.

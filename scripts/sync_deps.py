@@ -845,6 +845,11 @@ FORK_SCALAR_CONSTANTS = [
     "TENSORRT_CP314_VERSION",
     "TORCH_TENSORRT_VERSION",
     "TORCH_TENSORRT_LINUX_PLATFORM_TAG",
+    # centrosome is the one cp_measure pre-install that IS ported to install.sh:
+    # its PyPI wheels stop at cp313 on Linux too, unlike mahotas (Windows-only
+    # gap), so the Linux pins have to be shared.
+    "CENTROSOME_VERSION",
+    "CENTROSOME_LINUX_PLATFORM_TAG",
 ]
 
 # Emitted into the bfs_fork_sha lookup as "<key> <platform_tag>" pairs.
@@ -854,6 +859,8 @@ FORK_SHA_CONSTANTS = [
     "OPENCV_CP314T_SHA256",
     "TENSORRT_CP314_SHA256",
     "TENSORRT_CP314T_SHA256",
+    # Flat {platform_tag: sha} — only the cp314 GIL ABI needs a pin here.
+    "CENTROSOME_SHA256",
 ]
 
 

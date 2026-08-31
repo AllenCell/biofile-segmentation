@@ -1182,6 +1182,47 @@ if ($archAMD64) {
     }
 }
 
+# centrosome (cp_measure requirement): PyPI ships centrosome wheels only through
+# cp313 on every platform, so cp314 (GIL) source-builds (needs MSVC). Pre-install
+# a prebuilt wheel. cp314-only: 3.13 uses the upstream PyPI wheel and cp314t is
+# handled by the free-threaded set below. BFS-repo release (sync rewrites
+# derekthirstrup/BFS -> AllenCell). An empty SHA => skip-with-warning (uv
+# source-builds where MSVC exists); non-fatal throughout. SHA (win_amd64) from
+# CENTROSOME_SHA256 in bfs2_installer.py.
+if ($archAMD64 -and ($actualPyMinor -eq "3.14")) {
+    $centrosomeVersion = "1.3.3"
+    $centrosomeSha = ""
+    if ([string]::IsNullOrWhiteSpace($centrosomeSha)) {
+        Write-Host "  No prebuilt centrosome cp314 wheel pinned for win_amd64; uv will source-build centrosome (needs Microsoft C++ Build Tools)." -ForegroundColor Yellow
+    } else {
+        $centrosomeWheelName = "centrosome-${centrosomeVersion}-cp314-cp314-win_amd64.whl"
+        $centrosomeWheel = "https://github.com/AllenCell/biofile-segmentation/releases/download/centrosome-wheels-v${centrosomeVersion}/$centrosomeWheelName"
+        Write-Host "  Pre-installing centrosome $centrosomeVersion prebuilt wheel (cp314 for win_amd64)..." -ForegroundColor Cyan
+        $tmpWheel = Join-Path $env:TEMP $centrosomeWheelName
+        $centrosomeDownloaded = $true
+        try {
+            Invoke-WebRequest -Uri $centrosomeWheel -OutFile $tmpWheel -UseBasicParsing
+        } catch {
+            Write-Host "  Warning: centrosome cp314 download failed (non-fatal; uv will source-build if MSVC Build Tools exist): $_" -ForegroundColor Yellow
+            $centrosomeDownloaded = $false
+        }
+        if ($centrosomeDownloaded) {
+            $actualSha = (Get-FileHash -Path $tmpWheel -Algorithm SHA256).Hash.ToLower()
+            if ($actualSha -ne $centrosomeSha) {
+                Write-Host "  Warning: centrosome cp314 SHA256 mismatch - skipping (non-fatal)." -ForegroundColor Yellow
+                Write-Host "    Expected: $centrosomeSha" -ForegroundColor Yellow
+                Write-Host "    Actual:   $actualSha" -ForegroundColor Yellow
+            } else {
+                & uv pip install $tmpWheel 2>&1 | Write-Host
+                if ($LASTEXITCODE -ne 0) {
+                    Write-Host "  Warning: centrosome cp314 install failed (non-fatal)." -ForegroundColor Yellow
+                }
+            }
+            Remove-Item -Force $tmpWheel -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 # Free-threaded (cp314t) set: zstandard / duckdb / numcodecs / centrosome have
 # no cp314t wheel on PyPI; pre-install prebuilt ones so 3.14t doesn't need a
 # compiler. cp314t-only. BFS-repo release (sync -> AllenCell). Each empty SHA =>
