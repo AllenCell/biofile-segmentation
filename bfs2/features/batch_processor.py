@@ -45,6 +45,7 @@ import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, as_completed, wait
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -1031,6 +1032,57 @@ def run_feature_extraction(args) -> None:
     sys.stderr.write(f"[info] Done. Wrote: {args.out}\n")
 
 
+class FeatureTaskFailure(NamedTuple):
+    """One GPU feature task that raised, kept so the caller can refuse to aggregate.
+
+    Without this the only trace of a failed task was a ``[warn]`` line on stderr: the
+    results dict simply had no entry, which is byte-for-byte what a scene containing no
+    objects looks like. A run could therefore drop scenes and still exit 0 (#654 saw 13
+    of 25 combined and reported success).
+    """
+
+    scene_idx: int
+    scene_id: str
+    comp_label: str
+    timepoint: int
+    error: str
+
+
+class GpuFeatureRunResult(NamedTuple):
+    """What the flat GPU queue produced: the frames, and the tasks that raised.
+
+    Named rather than a bare tuple so the contract cannot be misread at the call site
+    -- ``results`` alone was the old return, and silently dropping the second half is
+    exactly the bug this record exists to prevent (#680).
+    """
+
+    results: dict[tuple[int, str], list[pd.DataFrame]]
+    failures: list[FeatureTaskFailure]
+
+
+def _abort_on_gpu_task_failures(failures: list[FeatureTaskFailure]) -> None:
+    """Refuse to continue when any GPU feature task raised.
+
+    Called immediately after the queue drains, BEFORE per-scene assembly. Waiting until
+    aggregation would already have written partial ``_scene_tmp_*.csv`` files and run
+    the whole CP measurement stage on an input known to be incomplete -- and a scene
+    with one failed and one successful timepoint has a non-empty ``primary_dfs``, so it
+    would sail through assembly looking healthy.
+    """
+    if not failures:
+        return
+    shown = "\n  ".join(
+        f"scene {f.scene_id} (idx {f.scene_idx}), {f.comp_label}, t={f.timepoint}: {f.error}" for f in failures[:10]
+    )
+    more = "" if len(failures) <= 10 else f"\n  ... and {len(failures) - 10} more"
+    raise RuntimeError(
+        f"{len(failures)} GPU feature task(s) failed, so the combined table would be missing "
+        f"rows while still reporting success. Refusing to aggregate a partial result.\n"
+        f"  {shown}{more}\n"
+        f"Fix the cause above and re-run feature extraction for this project."
+    )
+
+
 def _run_gpu_features_flat(
     tasks: list[tuple],
     gpu_devices: list[int],
@@ -1039,7 +1091,7 @@ def _run_gpu_features_flat(
     prefetch: int | None,
     mem_budget_gb: float | None,
     project_root: Path | None = None,
-) -> dict[tuple[int, str], list[pd.DataFrame]]:
+) -> tuple[dict[tuple[int, str], list[pd.DataFrame]], list[FeatureTaskFailure]]:
     """Run GPU feature extraction for ALL tasks in a single flat queue.
 
     Each task is a tuple:
@@ -1051,7 +1103,7 @@ def _run_gpu_features_flat(
     Returns dict mapping (scene_idx, comp_label) -> list[DataFrame].
     """
     if not tasks:
-        return {}
+        return GpuFeatureRunResult(results={}, failures=[])
 
     total_tasks = len(tasks)
     effective_workers = min(workers, max(1, total_tasks))
@@ -1095,6 +1147,7 @@ def _run_gpu_features_flat(
     )
 
     results: dict[tuple[int, str], list[pd.DataFrame]] = {}
+    failures: list[FeatureTaskFailure] = []
     ctx = mp.get_context("spawn")
     submit_counter = 0
     task_idx = 0
@@ -1146,7 +1199,16 @@ def _run_gpu_features_flat(
                 mask_type,
                 device,
             )
-            task_meta[fut] = (scene_idx, comp_label, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix)
+            task_meta[fut] = (
+                scene_idx,
+                comp_label,
+                scene_id,
+                voxel_um3,
+                voxel_xy_um,
+                voxel_z_um,
+                source_suffix,
+                timepoint,
+            )
             pending.add(fut)
             return True
 
@@ -1165,11 +1227,33 @@ def _run_gpu_features_flat(
 
             done, pending = wait(pending, return_when=FIRST_COMPLETED)
             for fut in done:
-                scene_idx, comp_label, scene_id, voxel_um3, voxel_xy_um, voxel_z_um, source_suffix = task_meta.pop(fut)
+                (
+                    scene_idx,
+                    comp_label,
+                    scene_id,
+                    voxel_um3,
+                    voxel_xy_um,
+                    voxel_z_um,
+                    source_suffix,
+                    timepoint,
+                ) = task_meta.pop(fut)
                 try:
                     df = fut.result()
                 except Exception as e:
-                    sys.stderr.write(f"[warn] Task failed (scene={scene_idx}, comp={comp_label}): {e}\n")
+                    # Recorded, not just logged. Returning only `results` made a failed
+                    # task indistinguishable from a scene that legitimately has no
+                    # objects, so the caller could not tell data loss from an empty
+                    # scene and the run reported success (#680).
+                    sys.stderr.write(f"[warn] Task failed (scene={scene_idx}, comp={comp_label}, t={timepoint}): {e}\n")
+                    failures.append(
+                        FeatureTaskFailure(
+                            scene_idx=scene_idx,
+                            scene_id=str(scene_id),
+                            comp_label=str(comp_label),
+                            timepoint=timepoint,
+                            error=f"{type(e).__name__}: {e}",
+                        )
+                    )
                     df = None
                 pbar.update(1)
                 if df is not None:
@@ -1183,7 +1267,7 @@ def _run_gpu_features_flat(
                     break
 
     pbar.close()
-    return results
+    return GpuFeatureRunResult(results=results, failures=failures)
 
 
 # ==================== NEW API BRIDGE ====================
@@ -2801,7 +2885,7 @@ def run_feature_extraction_pipeline(
 
     # --- GPU feature extraction: single flat queue ---
     t0_gpu_all = time.perf_counter()
-    gpu_results = _run_gpu_features_flat(
+    gpu_results, gpu_task_failures = _run_gpu_features_flat(
         tasks=all_tasks,
         gpu_devices=all_gpu_devices,
         gpu_slots_per_device=_gpu_slots,
@@ -2810,6 +2894,10 @@ def run_feature_extraction_pipeline(
         mem_budget_gb=_mem_budget_gb,
         project_root=None,
     )
+    # Before ANY per-scene assembly: a failed task means the table would be short,
+    # and continuing would write partial _scene_tmp_*.csv files and run the whole CP
+    # stage on input already known to be incomplete.
+    _abort_on_gpu_task_failures(gpu_task_failures)
     sys.stderr.write(f"[timing] GPU features total: {time.perf_counter() - t0_gpu_all:.2f}s\n")
 
     # Structure-mask (megaseg/nellie) per-compartment feature toggles.
@@ -2837,17 +2925,19 @@ def run_feature_extraction_pipeline(
     # --- Assemble per-scene CSVs from flat results ---
     scene_csvs: list[tuple[int, Path]] = []
     scenes_without_primary: list[str] = []
+    _failed_scene_indices = {f.scene_idx for f in gpu_task_failures}
     for scene_idx, (scene, _smd, _srd) in enumerate(scene_info):
         # Primary compartment
         primary_label = compartments[0]["label"]
         primary_dfs = gpu_results.get((scene_idx, primary_label), [])
         if not primary_dfs:
-            # No rows for the primary compartment. That is legitimate for a scene with
-            # no objects, and also what a FAILED GPU task looks like -- gpu_results
-            # carries no failure marker, so the two are indistinguishable here. The
-            # scene never reaches scene_csvs, so _read_scene_csvs cannot see it either;
-            # surface it by name rather than let it vanish silently.
-            scenes_without_primary.append(str(scene))
+            # No rows for the primary compartment. gpu_task_failures now says WHICH of
+            # the two this is: a scene with a recorded task failure lost data, one
+            # without genuinely contains no objects. Only the first is fatal.
+            if scene_idx in _failed_scene_indices:
+                pass  # counted below; the run is refused after the loop
+            else:
+                scenes_without_primary.append(str(scene))
             continue
         scene_df = pd.concat(primary_dfs, ignore_index=True)
 
@@ -3178,11 +3268,12 @@ def run_feature_extraction_pipeline(
             sys.stderr.write("[warn] Proceeding with GPU-only features (no CP columns)\n")
 
     if scenes_without_primary:
+        # Not a failure: no task raised for these, so they really do contain no objects
+        # in the primary compartment. Reported so an unexpected count is still visible.
         sys.stderr.write(
-            f"[warn] {len(scenes_without_primary)} of {len(scene_info)} scene(s) produced no "
-            f"'{compartments[0]['label']}' rows and are absent from the combined table. This is "
-            f"expected only if those scenes truly contain no objects; a failed GPU task looks "
-            f"identical here. Scenes: {', '.join(scenes_without_primary[:10])}"
+            f"[info] {len(scenes_without_primary)} of {len(scene_info)} scene(s) contain no "
+            f"'{compartments[0]['label']}' objects and contribute no rows (no task failed for "
+            f"them). Scenes: {', '.join(scenes_without_primary[:10])}"
             f"{' ...' if len(scenes_without_primary) > 10 else ''}\n"
         )
 
