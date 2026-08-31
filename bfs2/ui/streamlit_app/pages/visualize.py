@@ -2602,7 +2602,6 @@ napari.run()
 '''
 
     try:
-        import platform
         import time
         from datetime import datetime
 
@@ -2625,7 +2624,9 @@ napari.run()
         # redirected stdout is block-buffered, so on a segfault the last
         # several KB — the lines right before the crash — are never flushed.
         with open(log_file, "w", encoding="utf-8") as log_fh:  # noqa: PTH123 - name already claimed above
-            if platform.system() == "Windows":
+            # sys.platform, not platform.system(): the checker recognises the
+            # former as a platform guard, so CREATE_NEW_CONSOLE resolves.
+            if sys.platform == "win32":
                 proc = subprocess.Popen(
                     [sys.executable, "-u", "-c", script],
                     stdout=log_fh,
@@ -3003,16 +3004,40 @@ def run_export(
             before = _snapshot()
 
             if export_type == "Max Projection":
+                assert isinstance(request, MaxProjectionExportRequest), (
+                    f"EXPORT_REQUEST_TYPES maps {export_type!r} to {type(request).__name__}, "
+                    f"but export_max_projection needs a MaxProjectionExportRequest."
+                )
                 export_max_projection(request)
             elif export_type == "Z-Stack Movie":
+                assert isinstance(request, ZStackMovieExportRequest), (
+                    f"EXPORT_REQUEST_TYPES maps {export_type!r} to {type(request).__name__}, "
+                    f"but export_zstack_movie needs a ZStackMovieExportRequest."
+                )
                 export_zstack_movie(request)
             elif export_type == "Track Overlay Video":
+                assert isinstance(request, TrackOverlayExportRequest), (
+                    f"EXPORT_REQUEST_TYPES maps {export_type!r} to {type(request).__name__}, "
+                    f"but export_track_overlay needs a TrackOverlayExportRequest."
+                )
                 export_track_overlay(request)
             elif export_type == "Feature Heatmap":
+                assert isinstance(request, FeatureHeatmapExportRequest), (
+                    f"EXPORT_REQUEST_TYPES maps {export_type!r} to {type(request).__name__}, "
+                    f"but export_feature_heatmap needs a FeatureHeatmapExportRequest."
+                )
                 export_feature_heatmap(request)
             elif export_type == "Montage":
+                assert isinstance(request, MontageExportRequest), (
+                    f"EXPORT_REQUEST_TYPES maps {export_type!r} to {type(request).__name__}, "
+                    f"but export_montage needs a MontageExportRequest."
+                )
                 export_montage(request)
             elif export_type == "Timepoint Series":
+                assert isinstance(request, TimepointSeriesExportRequest), (
+                    f"EXPORT_REQUEST_TYPES maps {export_type!r} to {type(request).__name__}, "
+                    f"but export_timepoint_series needs a TimepointSeriesExportRequest."
+                )
                 export_timepoint_series(request)
             else:
                 # EXPORT_REQUEST_TYPES gained a key without a branch here.

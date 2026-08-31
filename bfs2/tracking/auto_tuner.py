@@ -1043,10 +1043,12 @@ class AutoTrackingTuner:
             # Compute quality score
             quality_analyzer = TrackQualityAnalyzer()
             # Use first-pass tracker stats as proxy
-            tracker_stats = {
+            # TrackerStats, and avg_track_length coerced: np.mean returns a numpy
+            # scalar, which is not the float the TypedDict declares.
+            tracker_stats: TrackerStats = {
                 "total_tracks": len(first_pass._track_lengths),
                 "total_nuclei": sum(first_pass._track_lengths),
-                "avg_track_length": np.mean(first_pass._track_lengths) if first_pass._track_lengths else 0,
+                "avg_track_length": float(np.mean(first_pass._track_lengths)) if first_pass._track_lengths else 0.0,
                 # S13: use the actual number of sampled frames processed rather
                 # than an estimate from sample_fraction (which under/over-counts).
                 "timepoints_processed": first_pass._timepoints_processed,

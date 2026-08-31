@@ -20,6 +20,7 @@ from bfs2.types import (
     PreprocessRequest,
     SegmentationRequest,
     TrackingRequest,
+    as_literal,
 )
 
 
@@ -307,9 +308,31 @@ def params_to_segmentation_request(
         cellprob_threshold=_get_param(params, "cellpose_cellprob_threshold", 0.0),
         min_size=_get_param(params, "cellpose_min_size", 100),
         use_gpu=_get_param(params, "cellpose_use_gpu", True),
-        nuclei_method=seg_method,
-        cell_method=seg_method,
-        seg_method=seg_method,
+        nuclei_method=as_literal(
+            seg_method,
+            (
+                "2d_stitched",
+                "3d_flows",
+            ),
+            field="nuclei_method",
+        ),
+        cell_method=as_literal(
+            seg_method,
+            (
+                "2d_stitched",
+                "3d_flows",
+            ),
+            field="cell_method",
+        ),
+        seg_method=as_literal(
+            seg_method,
+            (
+                "2d_stitched",
+                "3d_flows",
+                "both",
+            ),
+            field="seg_method",
+        ),
         stitch_threshold=_get_param(params, "cellpose_stitch_threshold", 0.5),
         # No silent default for anisotropy — wrong values silently corrupt Cellpose
         # 3D segmentation. resolve_anisotropy_ratio raises with an actionable error

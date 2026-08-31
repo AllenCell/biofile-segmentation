@@ -468,7 +468,7 @@ def save_sensor_metrics_csv(
     acquisition_date: datetime | None,
     channel: str,
     metrics: dict[str, float],
-    br_file_path: Path,
+    br_file_path: str | Path,
     scene: str = "",
     append: bool = True,
 ) -> None:
@@ -685,7 +685,7 @@ def save_column_profile_video(
 
 
 def save_br_column_analysis(
-    br_file: Path,
+    br_file: str | Path,
     br_channel_map: dict[str, np.ndarray],
     output_dir: Path,
     scene_index: int = 0,
@@ -1179,7 +1179,7 @@ def _zmedian_project_in_bands(read_band, height: int, y_band: int | None = None)
     return out
 
 
-def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
+def median_project_stack(file_path: str | Path, scene_index: int = 0) -> np.ndarray:
     """Load file and median-project Z-stack to 2D.
 
     Always uses scene_index=0 for BR files (single scene acquisitions).
@@ -1438,7 +1438,9 @@ def load_br_all_channels(
 
     # Check disk cache first (local BR only — remote reads stream in place)
     if cache_dir is not None and not remote:
-        cache_file = _br_cache_path(file_path, cache_dir)
+        # Path(): guarded by `not remote` just above, and _br_cache_path
+        # needs .stem.
+        cache_file = _br_cache_path(Path(file_path), cache_dir)
         cached = _load_br_from_disk_cache(cache_file)
         if cached is not None:
             return cached
@@ -1746,7 +1748,7 @@ def process_single_file(
 
 
 def run_black_reference_subtraction(
-    in_path: str,
+    in_path: str | Path,
     out_path: str | Path,
     br_auto_detect: bool = True,
     br_manual_paths: dict[str, str] | None = None,
@@ -1894,7 +1896,9 @@ def run_black_reference_subtraction(
     br_file_map: dict[str, str | Path]
     if br_auto_detect:
         logger.info("Auto-detecting BR files...")
-        br_file_map = find_black_reference_files(in_path, pattern=br_pattern)
+        # dict(...) copy, not a direct assignment: dict is invariant in its
+        # value type, so dict[str, Path] does not fit dict[str, str | Path].
+        br_file_map = dict(find_black_reference_files(in_path, pattern=br_pattern))
     else:
         if not br_manual_paths:
             raise ValueError("Manual mode requires br_manual_paths")
@@ -1986,22 +1990,22 @@ def run_black_reference_subtraction(
 
     # Save BR info log
     info_path = out_path / "BR_info.txt"
-    with open(info_path, "w") as f:
-        f.write("Black Reference Subtraction Info\n")
-        f.write("=" * 50 + "\n\n")
-        f.write(f"Mode: {'Auto-detect' if br_auto_detect else 'Manual'}\n")
-        f.write(f"Input: {in_path}\n")
-        f.write(f"Output: {out_path}\n")
-        f.write(f"SensorQC: {qc_dir}\n\n")
-        f.write("BR Files Used:\n")
+    with open(info_path, "w") as info_fh:
+        info_fh.write("Black Reference Subtraction Info\n")
+        info_fh.write("=" * 50 + "\n\n")
+        info_fh.write(f"Mode: {'Auto-detect' if br_auto_detect else 'Manual'}\n")
+        info_fh.write(f"Input: {in_path}\n")
+        info_fh.write(f"Output: {out_path}\n")
+        info_fh.write(f"SensorQC: {qc_dir}\n\n")
+        info_fh.write("BR Files Used:\n")
         for channel, br_file in br_file_map.items():
-            f.write(f"  {channel}: {_br_basename(br_file)}\n")
-        f.write("\nChannel Mapping Available:\n")
+            info_fh.write(f"  {channel}: {_br_basename(br_file)}\n")
+        info_fh.write("\nChannel Mapping Available:\n")
         # Show all channels in br_channel_map (includes named channels like "488", "640")
         for ch_key in sorted(br_channel_map.keys()):
             is_fallback = ch_key.startswith("C") and ch_key[1:].isdigit()
             ch_type = "(index fallback)" if is_fallback else "(named)"
-            f.write(f"  {ch_key} {ch_type}\n")
+            info_fh.write(f"  {ch_key} {ch_type}\n")
 
     logger.info(f"Saved BR info: {info_path.name}")
 
@@ -2137,7 +2141,7 @@ def run_black_reference_subtraction(
             microscope_name = extract_microscope_name(str(br_file))
             # extract_acquisition_date reads local file metadata via Path.suffix; skip for
             # remote BR URLs (the projection QC still saves, just without the date).
-            acquisition_date = None if is_remote_url(br_file) else extract_acquisition_date(br_file)
+            acquisition_date = None if is_remote_url(br_file) else extract_acquisition_date(Path(br_file))
 
             # Determine which channels to save QC for (exclude index fallback keys)
             # Source images for the QC. Per-position QC shows the crop that
@@ -2733,7 +2737,7 @@ def apply_fixed_offset_to_tiffs(
 
 
 def run_pixel_offset_subtraction(
-    in_path: str,
+    in_path: str | Path,
     out_path: str | Path,
     offset_value: int = 100,
     glob: str = "**/*.tif*",

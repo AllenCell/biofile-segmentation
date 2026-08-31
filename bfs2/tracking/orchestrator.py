@@ -12,7 +12,7 @@ import logging
 import re
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any
@@ -59,6 +59,7 @@ def _resolve_post_filter_config(params: dict) -> tuple[bool, dict]:
     ``post_filter`` arrives as a CSV string once registered, and ``"False"`` is
     truthy — coerce it, or every project would run the post-filter.
     """
+
     def _num(key, default, cast):
         # Blank CSV cells (Excel edits) must fall back, not abort tracking.
         v = params.get(key, default)
@@ -279,7 +280,7 @@ def _save_debug_masks(
 
 def _resolve_search_radius(
     search_radius: float | str | None,
-    mask_files: list[str | Path],
+    mask_files: Sequence[str | Path],
 ) -> float:
     """Resolve tracking search radius, estimating from masks when set to ``auto``."""
     if search_radius is None or (isinstance(search_radius, str) and search_radius.lower() == "auto"):

@@ -1364,6 +1364,68 @@ class AnnotationState:
         # Reverse lookup: {(scene_id, timepoint, track_id): object_id}
         self.track_id_to_object_id_lut: dict = {}
 
+    # ------------------------------------------------------------------
+    # Attributes attached later by create_annotation_widgets() and friends.
+    #
+    # Declared here because they were not declared anywhere: 34 names bound
+    # with `state.X = ...` scattered across ~4000 lines, invisible to the
+    # reader and to the checker. That is how `_protected_row` and
+    # `_pending_row_selection` -- two similarly-named guards with different
+    # arming points -- got confused in #651, which took three round trips to
+    # find. Types are what the assignments actually store.
+    #
+    # Callables and Qt/magicgui widgets are `Any`, matching the style of the
+    # napari handles above; the data fields carry real types.
+    # ------------------------------------------------------------------
+
+    # Widgets and tables
+    _annotation_widget: Any
+    _annotations_table: Any
+    _annotations_table_native: Any
+    _predictions_table: Any
+    _predictions_table_native: Any
+
+    # Handlers and handler factories
+    _annotation_layer_insert_handler: Any
+    _apply_annotation_colors: Any
+    _apply_prediction_colors: Any
+    _forget_highlight: Any
+    _make_sync_predictions_to_canvas_handler: Any
+    _make_sync_table_to_canvas_handler: Any
+    _make_update_object_id_handler: Any
+    _nav_z_center: Any
+    _on_predictions_scene_changed: Any
+    _painting_layers: Any
+    _predictions_selection_handler: Any
+    _restore_secondary_label_colormaps: Any
+    _select_prediction_rows: Any
+    _select_summary_row: Any
+    _summary_filter_refresh: Any
+    _update_scene_id: Any
+    _update_summary: Any
+
+    # Data
+    _annotation_coloring_active: bool
+    _prediction_coloring_active: bool
+    _class_colors: dict[Any, Any]
+    _connected_labels_layers: list[Any]
+    _nav_vol_cache: dict[str, Any]
+    _predictions_df: Any  # pandas DataFrame
+    _summary_filter_state: dict[str, Any]
+    _visualization_state: Any  # VisualizationState
+
+    #: One-element list used as a mutable re-entrancy flag in closures.
+    _syncing: list[bool]
+
+    #: Row-selection guards. NOT interchangeable: ``_pending_row_selection`` is
+    #: armed at scene-switch REQUEST time and is what protects the table from a
+    #: scene load's `selected_label` events; ``_protected_row`` is armed later,
+    #: after `_select_summary_row` has run, which is why guarding on it alone
+    #: made the #651 bug intermittent. Both are (scene, object_id, timepoint).
+    _pending_row_selection: tuple[str, int, int] | None
+    _protected_row: tuple[str, int, int] | None
+    _row_selection_settled: bool
+
 
 def discover_lut_path(mask_dir: Path, scene_id: str, tracking_dir: Path | str | None = None) -> Path | None:
     """Locate the object_id_to_track_id.csv LUT for a scene.

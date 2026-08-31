@@ -19,7 +19,7 @@ import gc
 import logging
 import tempfile
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import tifffile
@@ -96,7 +96,9 @@ def _stage_ome_input(
     """Convert a TIFF to a clean OME-TIFF with explicit axes metadata for Nellie."""
     staged_data = tifffile.imread(str(source_path))
     staged_data, staged_axes = _normalize_nellie_array(staged_data, label="Nellie input")
-    ome_metadata = {"axes": staged_axes}
+    # dict[str, Any]: the PhysicalSize* entries below are floats, the axes
+    # and unit entries str.
+    ome_metadata: dict[str, Any] = {"axes": staged_axes}
     if voxel_xy_um is not None:
         ome_metadata["PhysicalSizeX"] = float(voxel_xy_um)
         ome_metadata["PhysicalSizeXUnit"] = "µm"

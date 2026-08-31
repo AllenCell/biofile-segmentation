@@ -364,7 +364,7 @@ class InspectionViewer:
                     viewer,
                     image,
                     f"{scene_id}_C{channel}",
-                    tuple(scale),
+                    (float(scale[0]), float(scale[1]), float(scale[2])),
                     blending="additive",
                     channel=channel,
                     layer_suffix=raw_folder,
@@ -384,7 +384,7 @@ class InspectionViewer:
                     viewer,
                     labels,
                     f"{scene_id}_C{channel}",
-                    tuple(scale),
+                    (float(scale[0]), float(scale[1]), float(scale[2])),
                     blending="additive",
                     is_tracked=is_tracked,
                 )

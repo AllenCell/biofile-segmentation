@@ -184,9 +184,10 @@ def get_array_module(backend: Backend = "numpy") -> Any:
     Raises:
         ImportError: If GPU requested but CuPy not available
     """
-    backend = backend.lower()
+    # A new name: `backend` is a Literal, and .lower() widens it to str.
+    backend_name = backend.lower()
 
-    if backend in ("cupy", "gpu"):
+    if backend_name in ("cupy", "gpu"):
         if not HAS_CUPY:
             msg = "CuPy unavailable for GPU backend. Install with: pip install cupy-cuda13x"
             if _cupy_import_error is not None:
@@ -303,9 +304,10 @@ def to_backend(arr: ArrayLike, backend: Backend) -> ArrayLike:
     Returns:
         Array on target backend
     """
-    backend = backend.lower()
+    # A new name: `backend` is a Literal, and .lower() widens it to str.
+    backend_name = backend.lower()
 
-    if backend in ("cupy", "gpu"):
+    if backend_name in ("cupy", "gpu"):
         return ascupy(arr)
     return asnumpy(arr)
 

@@ -209,7 +209,7 @@ def coerce_channel_index(value: Any, fallback: int) -> int:
 # Bounded LRU cache (U22 / U4 support)
 # --------------------------------------------------------------------------- #
 def lru_put(
-    cache: dict[Hashable, Any],
+    cache: dict[Any, Any],
     key: Hashable,
     value: Any,
     maxsize: int,

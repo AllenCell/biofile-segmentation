@@ -10,6 +10,7 @@ Lines: 1115-1657
 
 import os
 import time
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -111,6 +112,16 @@ class VisualizationState:
         # Resolved tracking_data.json for the loaded scene. Set for zarr sources,
         # where the TIF layout ({mask_dir}/{scene}/tracking_data.json) does not apply.
         self.current_tracking_json_path: str | None = None
+
+        # Attached later, from outside this module. Declared here for the same
+        # reason as AnnotationState's block: `state.X = ...` from another file
+        # leaves the attribute invisible to both the reader and the checker.
+        #: Per-layer napari display settings captured across a scene switch.
+        self._layer_settings_memory: dict[str, Any] = {}
+        #: Explicit Track ID LUT directory (launch_annotator GUI/CLI override).
+        self.tracking_dir: Path | str | None = None
+        #: Predictions CSV chosen in launch_annotator, alongside _predictions_df.
+        self._predictions_path: Path | str | None = None
 
 
 def create_position_selector_widget(state: VisualizationState, available_scene_ids: list[str]):

@@ -216,9 +216,11 @@ class _Axis:
 
     def ticks(self) -> list[float]:
         if self.log:
-            first = math.floor(math.log10(self.lo))
-            last = math.ceil(math.log10(self.hi))
-            return [10.0**e for e in range(first, last + 1) if self.lo <= 10.0**e <= self.hi]
+            # log_first/log_last: integer EXPONENTS, unlike the linear
+            # branch's `first`, which is a float tick value.
+            log_first = math.floor(math.log10(self.lo))
+            log_last = math.ceil(math.log10(self.hi))
+            return [10.0**e for e in range(log_first, log_last + 1) if self.lo <= 10.0**e <= self.hi]
         span = self.hi - self.lo
         step = 10.0 ** math.floor(math.log10(span / 5)) if span > 0 else 1.0
         for mult in (1.0, 2.0, 2.5, 5.0, 10.0):

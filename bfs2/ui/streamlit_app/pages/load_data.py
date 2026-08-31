@@ -5911,7 +5911,9 @@ def render_image_preview(file_path: str, params: dict, meta: dict):
 
                 # Open with system default viewer
                 try:
-                    if platform.system() == "Windows":
+                    # sys.platform, not platform.system(): the checker treats the
+                    # former as a platform guard, so os.startfile resolves.
+                    if sys.platform == "win32":
                         os.startfile(str(save_path))
                     elif platform.system() == "Darwin":  # macOS
                         subprocess.run(["open", str(save_path)], check=True)
@@ -5977,7 +5979,13 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
     which case the caller proceeds to ``render_single_file_mode``). Returns
     ``False`` while still being configured.
     """
-    from bfs2.io.tiff_folder import DEFAULT_REGEX_NAME, DEFAULT_REGEX_PRESETS, TiffFolderLayout, read_tiff_voxel_sizes
+    from bfs2.io.tiff_folder import (
+        DEFAULT_REGEX_NAME,
+        DEFAULT_REGEX_PRESETS,
+        TiffFolderLayout,
+        VoxelSizes,
+        read_tiff_voxel_sizes,
+    )
 
     st.success(f"TIFF folder: {Path(directory).name}")
     st.caption(
@@ -6060,7 +6068,9 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
     )
 
     # -- Voxel size auto-detect with override --
-    detected = {"x": None, "y": None, "z": None, "source": None}
+    # VoxelSizes: the placeholder alone fixes the type at dict[str, None],
+    # which read_tiff_voxel_sizes' result then cannot be assigned to.
+    detected: VoxelSizes = {"x": None, "y": None, "z": None, "source": None}
     try:
         # Case-insensitive TIFF probe — matches _directory_is_tiff_folder's
         # extension handling so .TIF / .TIFF acquisitions still get auto-detect.
@@ -6327,11 +6337,13 @@ def render_csv_mode(params: dict):
                 # (which handles cache clearing, dataset_paths, and param updates)
                 paths_csv_dir.mkdir(parents=True, exist_ok=True)
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                saved_csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
-                df.to_csv(saved_csv_path, index=False)
-                _load_file_list_csv_into_state(saved_csv_path, show_feedback=False)
+                # new_csv_path, not saved_csv_path: that name already holds the
+                # configured CSV path as a str earlier in this function.
+                new_csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
+                df.to_csv(new_csv_path, index=False)
+                _load_file_list_csv_into_state(new_csv_path, show_feedback=False)
 
-                st.success(f"Loaded {len(df)} paths. Saved to {saved_csv_path.name}")
+                st.success(f"Loaded {len(df)} paths. Saved to {new_csv_path.name}")
             except Exception as e:
                 st.error(f"Failed: {e}")
                 return

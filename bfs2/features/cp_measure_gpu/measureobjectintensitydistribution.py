@@ -167,9 +167,10 @@ def _geodesic_distance(mask, centre: tuple[int, ...], xp):
     dist[centre] = 0.0
 
     offsets = _neighbour_offsets(mask.ndim)
-    slices = []
+    slices: list[tuple[tuple[slice, ...], tuple[slice, ...], float]] = []
     for offset, cost in offsets:
-        dst, src = [], []
+        dst: list[slice] = []
+        src: list[slice] = []
         for size, step in zip(mask.shape, offset, strict=True):
             dst.append(slice(max(step, 0), size + min(step, 0)))
             src.append(slice(max(-step, 0), size - max(step, 0)))
@@ -177,11 +178,13 @@ def _geodesic_distance(mask, centre: tuple[int, ...], xp):
 
     for _ in range(int(mask.size) + 1):
         previous = dist.copy()
-        for dst, src, cost in slices:
-            target = dist[dst]
+        # dst_sl/src_sl: `dst` and `src` are LISTS in the builder loop above,
+        # while these are the tuples it stored.
+        for dst_sl, src_sl, cost in slices:
+            target = dist[dst_sl]
             # ``target`` is inf outside the mask and stays inf, so the object
             # can never be entered or crossed through background.
-            candidate = xp.where(mask[dst], dist[src] + cost, inf)
+            candidate = xp.where(mask[dst_sl], dist[src_sl] + cost, inf)
             xp.minimum(target, candidate, out=target)
         if bool((dist == previous).all()):
             return dist

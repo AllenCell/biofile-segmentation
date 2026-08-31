@@ -688,7 +688,11 @@ class TestCLIBatchLayout:
             "track_workers": "1",
             "track_chunk_frames": "32",
             "track_prefetch": "2",
-            "track_output_format": "json",
+            # "csv", not "json": json is not a supported tracking output format
+            # (the CSV parameter and api.py both list parquet/csv/hdf5), and it
+            # used to fall through to CSV silently. This test is about the
+            # search radius; the format is incidental.
+            "track_output_format": "csv",
             "track_save_lineage": "true",
             "track_save_costs": "false",
         }

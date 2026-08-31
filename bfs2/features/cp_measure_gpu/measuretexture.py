@@ -347,15 +347,16 @@ def _accumulate_glcm_batch(
     """
     glcm_batch.fill(0)
     if is_3d:
-        block = (8, 8, 8)
-        grid = (
-            (width + block[0] - 1) // block[0],
-            (height + block[1] - 1) // block[1],
-            (depth + block[2] - 1) // block[2],
+        # block_3d, not block: the 2-D arm below binds `block` to a PAIR.
+        block_3d = (8, 8, 8)
+        grid_3d = (
+            (width + block_3d[0] - 1) // block_3d[0],
+            (height + block_3d[1] - 1) // block_3d[1],
+            (depth + block_3d[2] - 1) // block_3d[2],
         )
         _glcm_3d_batched_kernel(
-            grid,
-            block,
+            grid_3d,
+            block_3d,
             (
                 pixels_flat,
                 masks_flat,
@@ -432,14 +433,14 @@ def _compute_glcm_gpu(
         # block_3d, not block: the 2-D branch above binds `block` to a PAIR, so
         # reusing the name made block[2] an out-of-range index to the checker.
         block_3d = (8, 8, 8)
-        grid = (
+        grid_3d = (
             (width + block_3d[0] - 1) // block_3d[0],
             (height + block_3d[1] - 1) // block_3d[1],
             (depth + block_3d[2] - 1) // block_3d[2],
         )
 
         _glcm_3d_kernel(
-            grid,
+            grid_3d,
             block_3d,
             (
                 image.ravel(),

@@ -349,6 +349,79 @@ Pushing to an open PR cancels the in-flight Tests run via the concurrency group;
 - **The "Debug Mode" toggle must set the console to `DEBUG`, not `INFO`.** Load-time diagnostics are `logger.debug(...)` (metadata_extractor / remote_file_utils), and `configure_logging` runs the root logger at INFO — so a console capped at INFO drops them silently and the toggle looks dead. `set_console_level` must ALSO lower the `bfs2` logger namespace (cap at INFO so third-party debug stays quiet and the JSONL file stays INFO-clean); `configure_logging` resets it each rerun so nothing leaks. **Files**: `bfs2/utils/logging_setup.py`, `app.py` (`resolve_console_debug`).
 - **Wire filelist parallelism into the path that runs on load, not the guarded sync path.** The concurrent metadata reader must warm `get_cached_metadata` in `_expand_paths_to_per_scene_rows` (the skeleton-CSV load hot path). Putting it only in the signature-guarded `_sync_metadata_to_all_files` leaves the actual load reading one file per row. Slow case = many *distinct* files; many scenes in one file was never slow. **File**: `bfs2/ui/streamlit_app/pages/load_data.py`.
 
+### Typing — the patterns that produced 454 suppressed mypy errors (CRITICAL)
+
+mypy is **BLOCKING** in CI (#691) and stage 13 is complete: 16 of 18 codes enabled, **zero**
+`[[tool.mypy.overrides]]`. Only `annotation-unchecked` (a note) and `import-untyped` (missing
+third-party stubs) stay off. **Never re-add a code to `disable_error_code`, and never reintroduce
+an override block, to silence a new failure** — a new error is a new defect. Clearing 454 of them
+found an unreachable import, a use-after-`del`, a one-arg callback declared as two, and a typo
+that silently ran 2-D segmentation. None had a failing test.
+
+**1. One name bound to two types in one function — by far the most common.** mypy keeps the FIRST
+binding and every later use goes unchecked. `cli.py` reused `result` and `request` across five
+pipeline stages, so `result.num_objects` was read off `PreprocessResult`. Also seen with `key`,
+`fut`, `order`, `used`, `suffix`, `block`, `grid`, `value`, `f`, `proc`, `ex`, `requested`,
+`shape`, `first` — almost always in functions long enough that the two bindings are hundreds of
+lines apart. **Give the second one its own name.** A `with open(...) as f` makes every later
+`for f in <paths>` a TextIOWrapper.
+
+**2. Annotate what a value HOLDS, not what its constructor accepts.** `BaseRequest.output_dir` was
+`Path | str` while `__post_init__` coerces it to `Path` — that one union cost **38 errors**, every
+`.mkdir()` / `.glob()` / `.suffix` in the tree. Declare `Path`; keep the coercion for the CLI/CSV/
+Streamlit callers that pass strings. Same for a parameter rebound as `x = Path(x)`: mypy keeps the
+declared `str`, so widen the parameter to `str | Path` (or use a new local) — that is what made
+`join_paths` resolve `.replace(a, b)` to one-argument `Path.replace`.
+
+**3. `except ImportError` around a first-party import is dead code — and it hides worse.** Three
+instances: seven modules shadowed the real `PerformanceTimer` with a no-op; `classification/
+__init__` rebound eleven names to `None` that nothing checked (sklearn is a *required* dep);
+`crop.py` did `from BFS import get_param`, which **never existed** — BFS.py has one top-level name
+— so a blanket `except Exception` swallowed it and ran the fallback forever. **Before writing a
+fallback, check the import can actually fail.**
+
+**4. A fallback mirror must keep the real function's signature.** #697 added `use_tile_levels` to
+`compute_optimize_contrast_edits` and not to `batch_norm`'s mirror of it → `TypeError` on the one
+path the fallback exists for. mypy reports this as *"All conditional function variants must have
+identical signatures"*. If the fallback cannot honour a new parameter, take it and **raise**;
+silently ignoring an opt-in returns different numbers with no indication.
+
+**5. CSV/CLI strings must be validated into `Literal` fields.** Nothing checked them at any layer,
+and `SegmentationRequest.__post_init__` derives `use_3d = (nuclei_method == "3d_flows")` — so
+`"3dflows"` silently ran 2-D while every log line said 3-D. Tracking's `output_format` behaved the
+same way (an unrecognised value fell through to CSV; a test was passing `"json"`). Use
+**`as_literal(value, allowed, field=...)`** from `bfs2.types.requests`.
+
+**6. Container mechanics that look like noise but are not.**
+- `tuple(seq)` / `tuple(genexpr)` is `tuple[X, ...]` — it **widens** a fixed-width tuple. Rebuild
+  element-wise (`(a[0], a[1], a[2])`) when the callee declares `(z, y, x)`. A `tuple[int, ...]`
+  reached a six-element bounding-box parameter unchecked this way.
+- `list` and `dict` are **invariant**: `list[Path]` does not fit `list[str | Path]`, and
+  `dict[str, X]` does not fit `dict[Hashable, X]`. For read-only parameters use `Sequence` /
+  `Mapping`.
+- A `**kwargs` dict splatted into a many-parameter call needs `dict[str, Any]`; a joined value
+  union matches no parameter and yields one error *per parameter* (30 errors from 3 annotations).
+- Empty containers (`[]`, `{}`, `[None]`, `set()`) need the annotation, or the whole container
+  degrades and every downstream use goes unchecked.
+- A heterogeneous record is a **TypedDict**, not `dict[str, A | B]` — that union made
+  `profile["settings"]` a `str | dict` and `detected["x"]` a `float | tuple | None`.
+
+**7. Measuring the debt — three rules, each learned the hard way.**
+- **Flags are part of the number.** CI and `.pre-commit-config.yaml` pass
+  `--ignore-missing-imports --no-strict-optional`; that second flag hides **45%** of the errors.
+  A count without its flags is meaningless.
+- **Verify the run finished.** Trust a count only if the output ends in `Found N errors` or
+  `Success`. Reading a partially-written log once produced "99 errors / 23 files" and the
+  conclusion that the debt had collapsed. It had not.
+- **Re-measure, never subtract.** Clearing 79 errors dropped the total by 106, because better
+  types let mypy resolve expressions the other codes had given up on — and `attr-defined` *rose*
+  83 → 108 as previously-`object` expressions became checkable.
+
+**8. After any rename, run `ruff check` before mypy.** Ruff's `F821` catches a missed occurrence
+instantly; mypy will not, because the old name usually still resolves to something in an outer
+scope. A `requested` → `requested_indices` rename shipped broken for one commit that way — the
+loop kept iterating the outer *string*. **Rename by scope, not by a hand-picked list of lines.**
+
 ### Test Coverage (CI Requirement)
 - **All new functions MUST have tests** — Codecov CI will fail if coverage drops
 - New UI helper functions, utility functions, and any non-trivial logic need unit tests

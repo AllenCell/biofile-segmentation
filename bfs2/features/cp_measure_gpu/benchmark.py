@@ -156,7 +156,7 @@ def benchmark_measurement(
     cpu_func = cpu_funcs[measurement_name]
     gpu_func = gpu_funcs.get(measurement_name)
 
-    results = {
+    results: dict[str, Any] = {
         "measurement": measurement_name,
         "sizes": sizes,
         "n_objects": n_objects,

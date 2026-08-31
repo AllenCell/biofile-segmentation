@@ -857,6 +857,11 @@ def _parse_tp_count(params: dict[str, Any]) -> int:
     tp_range = params.get("tp_range") or params.get("timepoint_range")
     if not tp_range:
         return 1
+    # A list/tuple reaches here because timepoint_range accepts PreprocessRequest.
+    # timepoints. str([1, 2, 3]) partitions to "[1, 2, 3]" and falls through to 1,
+    # which would make the completeness check look for T0001 alone.
+    if isinstance(tp_range, (list, tuple)):
+        return len(tp_range) or 1
     try:
         s, _, e = str(tp_range).partition("-")
         start = int(s)
@@ -1176,7 +1181,9 @@ def run_preprocessing_pipeline(
     output_dir: Path,
     channels: list[str] | None = None,
     scene: str | None = None,
-    timepoint_range: str | None = None,
+    # str | list[int]: parse_timepoint_range accepts both, and the API layer
+    # passes PreprocessRequest.timepoints, which is a list[int].
+    timepoint_range: str | list[int] | None = None,
     # Output options
     save_raw: bool = False,
     # Black reference settings
@@ -1319,7 +1326,7 @@ def run_preprocessing_pipeline(
             # CSV mode: read file paths from CSV
             logger.info(f"Reading file paths from CSV: {input_path}")
             return _process_csv_batch(
-                csv_path=input_path,
+                csv_path=Path(input_path),
                 output_dir=output_dir,
                 params=params,
                 black_reference=black_reference,
@@ -2295,7 +2302,7 @@ def _process_single_stage(
             # dropped somewhere between the request and the result, so its output
             # does not exist and nothing above would have noticed.
             for entry in scene_entries:
-                expected_dir = Path(entry["output_dir"])
+                expected_dir = Path(str(entry["output_dir"]))
                 if expected_dir not in reported:
                     logger.error(f"No denoise result returned for {expected_dir.name}")
                     failures.append((expected_dir, "no result returned by the denoise runner"))
@@ -3385,10 +3392,12 @@ def _process_csv_batch(
             # on a short timeout keeps it responsive without busy-waiting.
             while outstanding:
                 finished, outstanding = wait(outstanding, timeout=2.0, return_when=FIRST_COMPLETED)
-                for fut in finished:
+                # row_fut, not fut: the per-device batch loop earlier in this
+                # function binds `fut` to a future returning list[tuple[int, Path]].
+                for row_fut in finished:
                     # Annotated explicitly: mypy otherwise infers the element type
                     # from the iterrows() tuple and rejects the string column lookup.
-                    done: tuple[Any, Any, dict[str, Any] | None, str | None] = fut.result()
+                    done: tuple[Any, Any, dict[str, Any] | None, str | None] = row_fut.result()
                     res_idx, res_row, res_result, res_error = done
                     done_count += 1
                     if progress_callback:

@@ -38,6 +38,7 @@ import os
 import re
 import time
 import warnings
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -1032,7 +1033,7 @@ _WRITE_RETRIES = 5
 _WRITE_RETRY_BACKOFF_S = 0.4
 
 
-def _retry_write(write_fn: Any, path: Path) -> None:
+def _retry_write(write_fn: Any, path: Path | BytesIO) -> None:
     """Run ``write_fn`` retrying transient Windows file locks.
 
     Output files are frequently held briefly by antivirus / the search indexer,
@@ -1060,8 +1061,12 @@ def _safe_to_csv(df: pd.DataFrame, path: Path, **kwargs: Any) -> None:
     _retry_write(lambda: df.to_csv(path, **kwargs), path)
 
 
-def _safe_savefig(fig: Any, path: Path, **kwargs: Any) -> None:
-    """``fig.savefig(path, **kwargs)`` that tolerates transient file locks."""
+def _safe_savefig(fig: Any, path: Path | BytesIO, **kwargs: Any) -> None:
+    """``fig.savefig(path, **kwargs)`` that tolerates transient file locks.
+
+    ``path`` may also be a BytesIO: four callers render a figure to memory
+    for the HTML report rather than to disk.
+    """
     _retry_write(lambda: fig.savefig(path, **kwargs), path)
 
 
@@ -5133,8 +5138,8 @@ def _generate_reports(
     findings = _build_findings(summary)
     if findings:
         parts.append("<h2>Key Findings</h2><ul>")
-        for f in findings:
-            parts.append(f"<li>{f}</li>")
+        for finding in findings:
+            parts.append(f"<li>{finding}</li>")
         parts.append("</ul>")
 
     csvs = [

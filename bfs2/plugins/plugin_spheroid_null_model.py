@@ -37,7 +37,7 @@ import numpy as np
 from bfs2.plugins._null_model_core import fit_sphere_from_tracks, simulate_abp_sphere
 from bfs2.plugins._null_model_simularium import simulariumio_available, trajectory_to_simularium
 from bfs2.plugins.base import BFS2Plugin, PluginArtifact, PluginResult, PluginWidget
-from bfs2.types.requests import NullModelRequest
+from bfs2.types.requests import NullModelRequest, as_literal
 from bfs2.types.results import ArtifactManifest, NullModelResult
 
 logger = logging.getLogger(__name__)
@@ -466,7 +466,14 @@ class SpheroidNullModelPlugin(BFS2Plugin):
             n_particles=int(params.get("n_particles", 200)),
             radius_um=float(params.get("radius_um", 50.0)),
             fit_from_tracks_path=fit_path,
-            seeding=str(params.get("seeding", "fibonacci")),
+            seeding=as_literal(
+                str(params.get("seeding", "fibonacci")),
+                (
+                    "fibonacci",
+                    "random",
+                ),
+                field="seeding",
+            ),
             v0_um_per_min=float(params.get("v0_um_per_min", 1.0)),
             tau_min=float(params.get("tau_min", 10.0)),
             sigma_um=float(params.get("sigma_um", 10.0)),
@@ -632,7 +639,7 @@ class SpheroidNullModelPlugin(BFS2Plugin):
             simularium_path=simularium_path,
             n_particles=int(n_particles),
             radius_um=float(radius_um),
-            centre_zyx=tuple(float(c) for c in centre_zyx),
+            centre_zyx=(float(centre_zyx[0]), float(centre_zyx[1]), float(centre_zyx[2])),
             n_timepoints=n_timepoints,
             fit_from_tracks=fit_from_tracks,
             artifacts=manifest,

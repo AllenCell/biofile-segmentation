@@ -178,7 +178,7 @@ def get_gpu_info() -> dict[str, Any]:
     Returns:
         Dictionary with GPU details or empty if unavailable
     """
-    result = {
+    result: dict[str, Any] = {
         "available": False,
         "name": None,
         "memory_gb": None,

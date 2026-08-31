@@ -129,7 +129,10 @@ class ErrorCallback(Protocol):
 
 # Type aliases for common callback patterns
 ProgressCallbackType = Callable[[str, int, int, str], None] | None
-OutputCallbackType = Callable[[str, str], None] | None
+# One argument, not two: every call site in the tree passes a single message
+# string, and every implementation takes one. The two-parameter form would
+# have raised TypeError on the first call.
+OutputCallbackType = Callable[[str], None] | None
 StageCallbackType = Callable[[str, str, dict | None], None] | None
 ErrorCallbackType = Callable[[Exception, str, dict | None], None] | None
 

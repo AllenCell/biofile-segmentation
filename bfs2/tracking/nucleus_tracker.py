@@ -1143,8 +1143,14 @@ class NucleusTracker:
             spans[tid] = (ns[0].timepoint, ns[-1].timepoint)
             first_vol[tid] = float(ns[0].volume_um3 or 0.0)
             last_vol[tid] = float(ns[-1].volume_um3 or 0.0)
-            first_c[tid] = tuple(ns[0].centroid) if ns[0].centroid else None
-            last_c[tid] = tuple(ns[-1].centroid) if ns[-1].centroid else None
+            # Indexed, not tuple(...): converting an iterable gives
+            # tuple[float, ...] and these dicts hold (z, y, x) triples.
+            if ns[0].centroid:
+                c0 = ns[0].centroid
+                first_c[tid] = (float(c0[0]), float(c0[1]), float(c0[2]))
+            if ns[-1].centroid:
+                c1 = ns[-1].centroid
+                last_c[tid] = (float(c1[0]), float(c1[1]), float(c1[2]))
             parents = {int(n.parent_id) for n in nuclei if n.parent_id is not None}
             if parents:
                 graph[tid] = sorted(parents)

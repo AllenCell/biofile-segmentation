@@ -719,30 +719,47 @@ show_error_codes = true
 # no-any-return, truthy-function, valid-type and list-item are now CLEAN and are
 # deliberately absent from this list. Do not re-add them without fixing the
 # errors first. The remaining codes are staged 13b-13e by error count.
+# Stage 13 of the staged mypy re-enable is COMPLETE. Sixteen of the original
+# eighteen codes are enabled with NO per-module grandfathering: attr-defined,
+# assignment, arg-type, union-attr, misc, operator and the ten cleared by 13a
+# and 13b. The two below are the only suppressions left in the repo, and they
+# are deliberate rather than debt -- neither says anything about BFS2's code:
+#
+#   annotation-unchecked  A note, not an error: "the bodies of untyped functions
+#                         are not checked". Enabling it emits one note per
+#                         untyped def and fails nothing.
+#   import-untyped        Missing THIRD-PARTY stubs (pyyaml, requests). Clearing
+#                         it means adding types-PyYAML / types-requests to the
+#                         Lint job's install, not changing any code here.
+#
+# Do not add a code back to this list, and do not reintroduce
+# [[tool.mypy.overrides]], to silence a new failure. mypy is BLOCKING in CI as
+# of #691; a new error is a new defect. Stage 13 found several that had been
+# sitting behind these entries for months -- an unreachable `from BFS import
+# get_param`, a `del arr` followed by `arr.shape`, a one-argument callback
+# declared as two, and `use_3d` silently deriving False from a mistyped
+# segmentation method. See docs/MASTER_FIX_REGISTER.md §7.
 disable_error_code = [
-    "attr-defined",       # Attribute access on dynamic types (numpy arrays)
-    "assignment",         # Type mismatches that work at runtime
-    "arg-type",           # Argument type mismatches (common with numpy)
-    "annotation-unchecked",  # Unchecked annotations
-    "import-untyped",     # Importing untyped modules
+    "annotation-unchecked",  # A note about untyped function bodies, not an error
+    "import-untyped",        # Missing third-party stubs; needs a CI dep, not a code fix
 ]
 
-# Stage 13b of the staged mypy re-enable is DONE (docs/MASTER_FIX_REGISTER.md
-# §7). `index`, `var-annotated`, `no-redef`, `return-value`, `call-overload`
-# and `call-arg` are enabled globally with NO per-module grandfathering: the
-# 15 [[tool.mypy.overrides]] blocks that used to exempt 44 modules are gone,
-# and `mypy bfs2/ --ignore-missing-imports --no-strict-optional` is clean.
+# Stage 13 of the staged mypy re-enable is COMPLETE (docs/MASTER_FIX_REGISTER.md
+# §7). Sixteen of the original eighteen codes are enabled with NO per-module
+# grandfathering -- the 15 [[tool.mypy.overrides]] blocks that once exempted 44
+# modules are gone -- and `mypy bfs2/ --ignore-missing-imports
+# --no-strict-optional`, the command CI and .pre-commit-config.yaml both run, is
+# clean. 454 suppressed errors went to 0 with zero inline `# type: ignore` added.
 #
-# Do not re-add an override to silence one of those six. They are gated now;
-# a new failure is a new defect, and the whole point of clearing the stage was
-# to stop debt accumulating behind a suppression the way #683's 25 findings
-# accumulated behind a crashed checker (#682).
+# Do NOT add a code back to the list below, and do NOT reintroduce an override
+# block, to silence a new failure. mypy is BLOCKING in CI as of #691; a new
+# error is a new defect. Clearing the stage found several that had been sitting
+# behind these entries: an unreachable `from BFS import get_param`, a `del arr`
+# followed by `arr.shape`, a one-argument callback declared as two, and `use_3d`
+# silently deriving False from a mistyped segmentation method.
 #
-# The codes still disabled above are stages 13c/13d/13e: 454 errors across 68
-# files with every suppression stripped, under the gate's flags. Counts, both
-# flag sets, and the reproduction procedure are in §7 — a mypy count for this
-# repo is meaningless without the flags it was taken under (--no-strict-optional
-# alone moves the total from 1025 to 560), and it must be MEASURED, not derived
-# (13b cleared 79 and the total fell by 106, because fixing these codes also
-# lets mypy resolve expressions the other codes had given up on).
+# When quoting a mypy count for this repo, state the flags: --no-strict-optional
+# alone hides ~45% of the errors. And MEASURE rather than derive -- clearing one
+# code changes the others, because better types let mypy resolve expressions it
+# had given up on. See §7 for the reproduction procedure.
 

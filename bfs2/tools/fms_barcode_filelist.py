@@ -54,6 +54,7 @@ import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
@@ -716,7 +717,9 @@ def build_filelist_dataframe(
     positions = sorted(positions, key=scene_sort_key)
     rows = []
     for i, pos in enumerate(positions):
-        row = dict.fromkeys(CSV_COLUMN_ORDER, "")
+        # dict[str, Any]: a CSV row holds ints and bools before it is
+        # serialised, and dict.fromkeys(..., "") types the values as str.
+        row: dict[str, Any] = dict.fromkeys(CSV_COLUMN_ORDER, "")
         row["path"] = render_position_path(pos, variant)
         row["br_path"] = br_path
         row["bead_path"] = bead_path

@@ -329,7 +329,10 @@ class ResegSettings:
     def with_role(self, role: str, **kwargs: Any) -> ResegSettings:
         """A copy with one compartment's eval settings changed."""
         updated = replace(self.role(role), **kwargs)
-        return replace(self, **{"cell" if role == "cell" else "nuclei": updated})
+        # dict[str, Any]: the key is computed, so the literal types as
+        # dict[str, RoleSettings] and matches none of the other fields.
+        role_update: dict[str, Any] = {"cell" if role == "cell" else "nuclei": updated}
+        return replace(self, **role_update)
 
 
 @dataclass(frozen=True)

@@ -652,7 +652,7 @@ async def _run_features_job(job_id: str, request: FeatureRequestModel):
 
     try:
         from bfs2.api import run_features
-        from bfs2.types import FeatureRequest
+        from bfs2.types import FeatureRequest, as_literal
 
         feat_request = FeatureRequest(
             masks_dir=Path(request.masks_dir).expanduser().resolve(),
@@ -665,7 +665,15 @@ async def _run_features_job(job_id: str, request: FeatureRequestModel):
             gpu_devices=request.gpu_devices,
             gpu_slots_per_device=request.gpu_slots_per_device,
             gpu_auto_tune=request.gpu_auto_tune,
-            output_format=request.output_format,
+            output_format=as_literal(
+                request.output_format,
+                (
+                    "parquet",
+                    "csv",
+                    "hdf5",
+                ),
+                field="output_format",
+            ),
         )
 
         def on_progress(stage: str, current: int, total: int, message: str = ""):
@@ -749,6 +757,20 @@ async def _run_pipeline_job(job_id: str, request: PipelineRequestModel):
         # every run with "Masks directory not found".
         preprocessed_dir = output_dir / "preprocessed"
         seg_input = preprocessed_dir if request.run_preprocessing else input_path
+        # Segmentation globs a local DIRECTORY of TIFFs. With preprocessing off,
+        # seg_input is the caller's input_path, which may be a remote URL -- and
+        # SegmentationRequest.__post_init__ would Path() it, collapsing
+        # "https://" to "https:/" and failing later with an unrecognisable path.
+        # Reject the combination here, where the cause is still visible.
+        if request.run_segmentation and not request.run_preprocessing and is_remote_url(seg_input):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Segmentation needs a local directory of TIFFs, but input_path is remote "
+                    f"({seg_input!r}) and preprocessing is disabled. Enable run_preprocessing so "
+                    f"the remote source is staged locally first, or pass a local input_path."
+                ),
+            )
         masks_dir = output_dir
         pipe_request = PipelineRequest(
             input_path=input_path,
@@ -762,7 +784,7 @@ async def _run_pipeline_job(job_id: str, request: PipelineRequestModel):
             if request.run_preprocessing
             else None,
             segmentation=SegmentationRequest(
-                input_path=seg_input,
+                input_path=Path(seg_input),  # local by the guard above
                 output_dir=output_dir,
                 channel=request.segmentation_channel,
                 use_gpu=request.use_gpu,
