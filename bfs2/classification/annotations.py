@@ -185,6 +185,9 @@ class Annotation:
     timepoint: int
     label: str
     scene_id: str = ""  # Scene identifier
+    # Project/plate of origin. Empty for a single-project set, which is every
+    # annotation file written before pooling existed.
+    dataset_id: str = ""
     track_id: int | None = None  # Track ID from tracking (linked to object_id via LUT)
     timestamp: str = ""
     confidence: float | None = None
@@ -201,6 +204,7 @@ class Annotation:
             "timepoint": self.timepoint,
             "label": self.label,
             "scene_id": self.scene_id,
+            "dataset_id": self.dataset_id,
             "track_id": self.track_id,
             "timestamp": self.timestamp,
             "confidence": self.confidence,
@@ -254,12 +258,25 @@ class AnnotationManager:
         # Annotations are keyed by (scene_id, object_id, timepoint) so that
         # the same (object_id, timepoint) pair across different scenes does
         # not collide. scene_id is normalized to str ("" for legacy data).
-        self._annotations: dict[tuple[str, int, int], Annotation] = {}
+        self._annotations: dict[tuple[str, str, int, int], Annotation] = {}
         self._history: list[dict[str, Any]] = []
 
     @staticmethod
-    def _make_key(scene_id: Any, object_id: int, timepoint: int) -> tuple[str, int, int]:
-        """Normalize a key tuple (scene_id, object_id, timepoint).
+    def _make_key(scene_id: Any, object_id: int, timepoint: int, dataset_id: Any = "") -> tuple[str, str, int, int]:
+        """Normalize a key tuple ``(dataset_id, scene_id, object_id, timepoint)``.
+
+        ``dataset_id`` identifies the project/plate a row came from. It leads
+        the tuple but trails the signature so the existing three-argument
+        calls keep working unchanged, and it defaults to "" so every
+        annotation file written before this column existed keys exactly as it
+        did before.
+
+        Pooling two projects is only safe if scene ids happen to be unique
+        across them. They usually are — the barcode and date are embedded in
+        the name — but that is a property of one naming convention, not
+        something the code enforced, and the failure is silent: feature rows
+        from one plate quietly acquire another plate's labels. An explicit
+        column is a guarantee rather than an accident.
 
         Only ``None`` collapses to "". Falsey-but-not-None values like
         ``0`` or ``False`` would silently collide with the empty / legacy
@@ -268,7 +285,8 @@ class AnnotationManager:
         IDs (CodeRabbit feedback on PR #161).
         """
         normalized_scene = "" if scene_id is None else str(scene_id)
-        return (normalized_scene, int(object_id), int(timepoint))
+        normalized_dataset = "" if dataset_id is None else str(dataset_id)
+        return (normalized_dataset, normalized_scene, int(object_id), int(timepoint))
 
     @property
     def class_names(self) -> list[str]:
@@ -292,6 +310,7 @@ class AnnotationManager:
         notes: str = "",
         annotator: str = "",
         track_id: int | None = None,
+        dataset_id: str = "",
     ) -> None:
         """
         Add or update an annotation.
@@ -316,6 +335,10 @@ class AnnotationManager:
             Track ID from tracking (linked to object_id via LUT)
             If object_id is None and track_id is provided, track_id is used as object_id
             for backwards compatibility
+        dataset_id : str, optional
+            Project/plate this annotation came from. Empty for a
+            single-project set; required to pool several, and to run the
+            leave-one-plate-out check that says whether pooling is safe.
         """
         # Handle backwards compatibility: if only track_id provided, use it as object_id
         if object_id is None and track_id is not None:
@@ -325,12 +348,13 @@ class AnnotationManager:
         if label not in self.class_names:
             raise ValueError(f"Invalid label '{label}'. Valid labels: {self.class_names}")
 
-        key = self._make_key(scene_id, object_id, timepoint)
+        key = self._make_key(scene_id, object_id, timepoint, dataset_id)
         annotation = Annotation(
             object_id=object_id,
             timepoint=timepoint,
             label=label,
             scene_id=scene_id,
+            dataset_id=dataset_id,
             track_id=track_id,
             confidence=confidence,
             notes=notes,
@@ -365,22 +389,34 @@ class AnnotationManager:
         object_id: int,
         timepoint: int,
         scene_id: str | None,
-    ) -> tuple[str, int, int] | None:
+        dataset_id: str | None = None,
+    ) -> tuple[str, str, int, int] | None:
         """Resolve a lookup key.
 
-        If ``scene_id`` is provided, return the exact ``(scene_id, object_id,
-        timepoint)`` tuple. Otherwise, find the unique matching entry ignoring
-        scene_id (for backwards compatibility with single-scene callers). If
-        multiple scenes contain the same (object_id, timepoint), we pick the
-        first match — callers who care about disambiguation should pass
-        scene_id explicitly.
+        Keys are ``(dataset_id, scene_id, object_id, timepoint)``. Given both a
+        scene and a dataset the key is exact. Given a scene alone, an exact
+        match on the empty dataset is tried first and then any dataset is
+        accepted -- without that fallback a *pooled* annotation, stored under
+        its plate's dataset_id, is invisible to every caller that does not
+        happen to know it, and remove_annotation silently removes nothing.
+        Given neither, the first entry matching (object_id, timepoint) wins,
+        which is the single-scene behaviour callers have always had.
         """
-        if scene_id is not None:
-            return self._make_key(scene_id, object_id, timepoint)
         oid = int(object_id)
         tp = int(timepoint)
+        if scene_id is not None and dataset_id is not None:
+            return self._make_key(scene_id, oid, tp, dataset_id)
+        if scene_id is not None:
+            exact = self._make_key(scene_id, oid, tp)
+            if exact in self._annotations:
+                return exact
+            for key in self._annotations:
+                if key[1] == str(scene_id) and key[2] == oid and key[3] == tp:
+                    return key
+            return exact
         for key in self._annotations:
-            if key[1] == oid and key[2] == tp:
+            # key is (dataset_id, scene_id, object_id, timepoint)
+            if key[2] == oid and key[3] == tp:
                 return key
         return None
 
@@ -390,17 +426,22 @@ class AnnotationManager:
         timepoint: int = None,
         track_id: int = None,
         scene_id: str | None = None,
-    ) -> None:
-        """Remove an annotation.
+        dataset_id: str | None = None,
+    ) -> bool:
+        """Remove an annotation. Returns whether one was actually removed.
 
         When ``scene_id`` is provided, only the annotation belonging to that
         scene is removed. Without it, the first matching (object_id, timepoint)
         across any scene is removed for backwards compatibility.
+
+        The return value matters: a caller removing bad training examples has
+        no other way to tell "removed" from "never found", and silently
+        removing nothing looks exactly like success.
         """
         # Backwards compatibility
         if object_id is None and track_id is not None:
             object_id = track_id
-        key = self._resolve_key(object_id, timepoint, scene_id)
+        key = self._resolve_key(object_id, timepoint, scene_id, dataset_id)
         if key is not None and key in self._annotations:
             self._history.append(
                 {
@@ -412,6 +453,8 @@ class AnnotationManager:
 
             if self.save_path:
                 self.save(self.save_path)
+            return True
+        return False
 
     def get_annotation(
         self,
@@ -453,15 +496,24 @@ class AnnotationManager:
         lookups via ``get_annotation(..., scene_id=...)`` for unambiguous
         retrieval.
         """
-        return {tp: ann.label for (_sid, oid, tp), ann in self._annotations.items() if oid == object_id}
+        # Keys are (dataset_id, scene_id, object_id, timepoint).
+        return {tp: ann.label for (_did, _sid, oid, tp), ann in self._annotations.items() if oid == object_id}
 
     def get_annotations_for_track(self, track_id: int) -> dict[int, str]:
         """Deprecated: Use get_annotations_for_object instead."""
         return self.get_annotations_for_object(track_id)
 
     def get_annotations_for_timepoint(self, timepoint: int) -> dict[int, str]:
-        """Get all annotations for a timepoint."""
-        return {oid: ann.label for (_sid, oid, tp), ann in self._annotations.items() if tp == timepoint}
+        """Get all annotations for a timepoint, keyed by object_id.
+
+        Collapses across scenes AND datasets: the same object_id in two scenes,
+        or in two pooled plates, yields one entry and the last one wins. That is
+        why nothing in BFS2 calls this — use
+        :meth:`get_annotations_for_scene_timepoint`, which filters by scene, and
+        pass a scene explicitly when pooling.
+        """
+        # Keys are (dataset_id, scene_id, object_id, timepoint).
+        return {oid: ann.label for (_did, _sid, oid, tp), ann in self._annotations.items() if tp == timepoint}
 
     def get_annotations_for_scene_timepoint(self, scene_id: str | None, timepoint: int) -> dict[int, str]:
         """Get {object_id: label} for a given scene and timepoint.
@@ -470,12 +522,13 @@ class AnnotationManager:
         same object_id in different scenes does not collide. When scene_id is
         empty or None, falls back to all scenes (single-scene behavior).
         """
+        # Keys are (dataset_id, scene_id, object_id, timepoint).
         if scene_id is None or scene_id == "":
-            return {oid: ann.label for (_sid, oid, tp), ann in self._annotations.items() if tp == timepoint}
+            return {oid: ann.label for (_did, _sid, oid, tp), ann in self._annotations.items() if tp == timepoint}
         scene_key = str(scene_id)
         return {
             oid: ann.label
-            for (sid, oid, tp), ann in self._annotations.items()
+            for (_did, sid, oid, tp), ann in self._annotations.items()
             if tp == timepoint and str(sid) == scene_key
         }
 
@@ -559,6 +612,16 @@ class AnnotationManager:
         # DataFrame has the column.
         features_scene_series = df["scene_id"].fillna("").astype(str) if features_has_scene else None
 
+        # dataset_id extends the same logic one level out. Two projects can
+        # hold the same (scene_id, object_id, timepoint) — that is the whole
+        # reason the column exists — so a pooled feature table joined without
+        # it would label one plate's cells from another plate's annotations.
+        # Only filter on it when BOTH sides carry it, so a single-project
+        # table (every dataset_id "") joins exactly as it did before.
+        features_has_dataset = "dataset_id" in df.columns
+        features_dataset_series = df["dataset_id"].fillna("").astype(str) if features_has_dataset else None
+        annotations_have_dataset = any(str(getattr(ann, "dataset_id", "") or "") for ann in self._annotations.values())
+
         for ann in self._annotations.values():
             object_id = ann.object_id
             timepoint = ann.timepoint
@@ -569,6 +632,10 @@ class AnnotationManager:
             ann_scene = "" if ann_scene_raw is None else str(ann_scene_raw)
             if features_has_scene and features_scene_series is not None:
                 mask &= features_scene_series == ann_scene
+            if annotations_have_dataset and features_has_dataset and features_dataset_series is not None:
+                ann_dataset_raw = getattr(ann, "dataset_id", None)
+                ann_dataset = "" if ann_dataset_raw is None else str(ann_dataset_raw)
+                mask &= features_dataset_series == ann_dataset
             df.loc[mask, label_column] = ann.label
 
         return df
@@ -630,7 +697,9 @@ class AnnotationManager:
 
         for ann_dict in data.get("annotations", []):
             ann = Annotation.from_dict(ann_dict)
-            manager._annotations[cls._make_key(ann.scene_id, ann.object_id, ann.timepoint)] = ann
+            manager._annotations[
+                cls._make_key(ann.scene_id, ann.object_id, ann.timepoint, getattr(ann, "dataset_id", ""))
+            ] = ann
 
         logger.info(f"Loaded {len(manager._annotations)} annotations from {path}")
 

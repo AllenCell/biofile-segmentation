@@ -768,6 +768,15 @@ class ClassifierTrainer:
         self.model: BaseEstimator | None = None
         self.class_names: list[str] = []
         self.feature_names: list[str] = []
+        # Part of the model's CONTRACT, not a hyperparameter: a model trained
+        # on per-batch normalized features must have the same transform
+        # applied at predict time, derived from the plate being predicted.
+        # It lives here rather than on LabelClassifier because BatchClassifier
+        # holds a ClassifierTrainer — putting it on the other class made the
+        # inference check `getattr(trainer, "batch_normalized", False)` read
+        # False forever, silently disabling the correction.
+        self.batch_normalized: bool = False
+        self.training_manifest: dict | None = None
         self.training_result: ClassifierTrainingResult | None = None
         self.scaler: Any = None
         self.normalize_method: str = "none"
@@ -1313,12 +1322,64 @@ class ClassifierTrainer:
                     }
                 )
 
-        # Top features
+        # Ranked features. Every feature the model was actually trained on,
+        # not a fixed 20 — training with "top 50" used to produce a report
+        # naming 20 of them, so the record of which features the model used
+        # was incomplete precisely when feature selection made it matter.
         importance_df = self.get_feature_importance_df()
         if importance_df is not None:
-            summary["top_features"] = importance_df.head(20).to_dict("records")
+            summary["top_features"] = importance_df.to_dict("records")
+            summary["n_features"] = int(len(importance_df))
 
         return summary
+
+    def export_feature_importance(
+        self,
+        path: str | Path,
+        selected_features: list[str] | None = None,
+    ) -> Path | None:
+        """Write the full ranked feature list to CSV. Returns the path written.
+
+        Columns: ``rank``, ``feature``, ``importance``, ``selected``.
+
+        The ranking lives in the model pickle but nothing wrote it out, and
+        both the report summary and the GUI table stopped at 20 rows — so a
+        model trained on the top 50 features had no artifact recording which
+        50, which is what a methods section and any cross-run comparison need.
+
+        When feature selection ran, call this on the PRELIMINARY trainer and
+        pass the chosen names as ``selected_features``. That trainer ranked
+        every candidate, so the CSV shows what was rejected and by how little;
+        the final trainer only ever saw the survivors. With
+        ``selected_features`` omitted every row is marked selected, which is
+        correct for a run that used all its features.
+
+        Returns None when the model exposes no importances (some estimators
+        do not), rather than writing a misleading empty file.
+
+        Call this during the training run. ``ClassifierTrainer.load`` does not
+        restore ``training_result``, so a reloaded trainer has no importances
+        to export and this returns None — which reads as "this model type has
+        none" rather than "the ranking was not saved".
+        """
+        importance_df = self.get_feature_importance_df()
+        if importance_df is None:
+            logger.warning("No feature importances available; skipping feature_importance.csv")
+            return None
+
+        df = importance_df.copy()
+        if selected_features is None:
+            df["selected"] = True
+        else:
+            chosen = set(selected_features)
+            df["selected"] = df["feature"].isin(chosen)
+
+        df.insert(0, "rank", range(1, len(df) + 1))
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(path, index=False)
+        logger.info(f"Wrote {len(df)} ranked features ({int(df['selected'].sum())} selected) to {path}")
+        return path
 
     def compute_feature_selection_curve(
         self,
@@ -1457,6 +1518,8 @@ class ClassifierTrainer:
             "training_result": (self.training_result.to_dict() if self.training_result else None),
             "scaler": self.scaler,
             "normalize_method": self.normalize_method,
+            "batch_normalized": self.batch_normalized,
+            "training_manifest": self.training_manifest,
             "version": "1.0",
             "timestamp": datetime.now().isoformat(),
         }
@@ -1495,6 +1558,11 @@ class ClassifierTrainer:
         trainer.feature_names = data["feature_names"]
         trainer.scaler = data.get("scaler")
         trainer.normalize_method = data.get("normalize_method", "none")
+        # Absent in bundles written before pooling existed; False is what they
+        # meant and the only safe default — applying a transform the model was
+        # not trained with is the worse error.
+        trainer.batch_normalized = bool(data.get("batch_normalized", False))
+        trainer.training_manifest = data.get("training_manifest")
 
         logger.info(f"Loaded {data['model_type']} model from {path}")
         return trainer

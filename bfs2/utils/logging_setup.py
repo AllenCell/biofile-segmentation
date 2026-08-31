@@ -15,8 +15,10 @@ Usage:
 
 from __future__ import annotations
 
+import io
 import logging
 import sys
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -32,8 +34,11 @@ except ImportError:
     structlog = None
 
 __all__ = [
+    "open_new_log_file",
     "configure_logging",
     "get_logger",
+    "mirror_prints_to_log",
+    "classify_console_line",
     "HAS_STRUCTLOG",
 ]
 
@@ -99,6 +104,145 @@ class JSONLFileWriter:
             self._file = None
 
 
+# Console lines the annotator prints carry their own severity tag. Mapping them
+# back to log levels is what makes the JSONL filterable — without it every line
+# lands at INFO and a crash reads like routine chatter.
+_CONSOLE_LEVEL_TAGS: dict[str, int] = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "TIP": logging.INFO,
+    "DIAG": logging.INFO,
+    "TIMING": logging.INFO,
+    "WARN": logging.WARNING,
+    "WARNING": logging.WARNING,
+    "ERROR": logging.ERROR,
+}
+
+
+def classify_console_line(line: str) -> tuple[int, str, str | None]:
+    """Split a printed line into ``(level, message, tag)``.
+
+    ``"[WARN] disk is full"`` -> ``(logging.WARNING, "disk is full", "WARN")``.
+    An untagged line keeps its text and lands at INFO.
+    """
+    text = line.rstrip("\n")
+    stripped = text.lstrip()
+    if stripped.startswith("[") and "]" in stripped:
+        tag = stripped[1 : stripped.index("]")]
+        level = _CONSOLE_LEVEL_TAGS.get(tag.upper())
+        if level is not None:
+            return level, stripped[stripped.index("]") + 1 :].strip(), tag.upper()
+    return logging.INFO, text, None
+
+
+class _ConsoleMirror(io.TextIOBase):
+    """A stdout/stderr stand-in that also emits each finished line to a logger.
+
+    Writes reach the real stream first, so console behaviour is unchanged even
+    if logging raises. Partial writes are buffered until a newline: ``print``
+    emits the text and the terminator separately, and logging each fragment
+    would shred every message into two records.
+    """
+
+    def __init__(self, stream, logger: logging.Logger, default_level: int = logging.INFO):
+        self._stream = stream
+        self._logger = logger
+        self._default_level = default_level
+        self._buffer = ""
+
+    def write(self, text: str) -> int:  # type: ignore[override]
+        written = self._stream.write(text)
+        self._buffer += text
+        while "\n" in self._buffer:
+            line, self._buffer = self._buffer.split("\n", 1)
+            self._emit(line)
+        return written
+
+    def _emit(self, line: str) -> None:
+        if not line.strip():
+            return
+        try:
+            level, message, tag = classify_console_line(line)
+            self._logger.log(max(level, self._default_level), message, extra={"tag": tag} if tag else {})
+        except Exception:  # noqa: BLE001 - logging must never break the program's output
+            pass
+
+    def flush(self) -> None:  # type: ignore[override]
+        if self._buffer.strip():
+            self._emit(self._buffer)
+        self._buffer = ""
+        try:
+            self._stream.flush()
+        except Exception:  # noqa: BLE001 - the stream may already be closed
+            # restore() flushes during shutdown, when the real stdout can already
+            # be gone; raising there would replace a clean exit with a traceback.
+            pass
+
+    def fileno(self) -> int:  # type: ignore[override]
+        """The wrapped stream's descriptor.
+
+        Required, not cosmetic: ``faulthandler.dump_traceback_later`` writes to
+        the raw fd of ``sys.stderr`` and raises ``UnsupportedOperation`` without
+        it. The annotator re-arms that watchdog on a QTimer AFTER this mirror is
+        installed, so inheriting TextIOBase's refusal would break the stack dump
+        that diagnoses a wedged GUI — the one diagnostic a frozen app still has.
+        """
+        return self._stream.fileno()
+
+    def isatty(self) -> bool:  # type: ignore[override]
+        return getattr(self._stream, "isatty", lambda: False)()
+
+    @property
+    def encoding(self) -> str:  # type: ignore[override]
+        return getattr(self._stream, "encoding", "utf-8")
+
+
+def mirror_prints_to_log(logger_name: str = "bfs2.annotator") -> Callable[[], None]:
+    """Send everything printed to the JSONL as well. Returns a restore callable.
+
+    For programs whose operator-facing output is ``print`` — the napari
+    annotator prints hundreds of lines and calls the logger for almost none, so
+    its JSONL was empty while the events existed only in a console capture.
+
+    Records go to the JSONL file handler through a NON-propagating logger, so
+    they never reach the console handler: the printed line is already on screen
+    and propagating would double every line. That also rules out recursion,
+    since nothing in the emit path writes to the replaced stream.
+
+    Requires ``configure_logging`` to have installed a file handler first; with
+    no JSONL to write to this is a no-op.
+    """
+    handler = next(
+        (
+            h
+            for h in logging.getLogger().handlers
+            if getattr(h, _BFS2_HANDLER_ATTR, False) and isinstance(h, logging.FileHandler)
+        ),
+        None,
+    )
+    if handler is None:
+        return lambda: None
+
+    mirror_logger = logging.getLogger(logger_name)
+    mirror_logger.setLevel(logging.DEBUG)
+    mirror_logger.propagate = False
+    if handler not in mirror_logger.handlers:
+        mirror_logger.addHandler(handler)
+
+    saved_out, saved_err = sys.stdout, sys.stderr
+    sys.stdout = _ConsoleMirror(saved_out, mirror_logger)
+    sys.stderr = _ConsoleMirror(saved_err, mirror_logger, default_level=logging.ERROR)
+
+    def restore() -> None:
+        for stream in (sys.stdout, sys.stderr):
+            if isinstance(stream, _ConsoleMirror):
+                stream.flush()
+        sys.stdout, sys.stderr = saved_out, saved_err
+        mirror_logger.removeHandler(handler)
+
+    return restore
+
+
 def configure_logging(
     log_dir: Path | None = None,
     level: str = "INFO",
@@ -120,6 +264,19 @@ def configure_logging(
         Path to log file if json_output enabled, None otherwise
     """
     global _configured, _log_file_path
+    # Remembered before the reset below: Streamlit calls configure_logging on
+    # EVERY rerun, and minting a fresh timestamped filename each time scattered
+    # the session across dozens of files — nearly all of them 0 KB, because a
+    # rerun that logs nothing still gets its own file. Reuse the session's file
+    # so the JSONL stays the continuous event log it is meant to be.
+    #
+    # Process-global, like the root handlers it installs. Two browser sessions
+    # on the SAME project share one JSONL (one process, one log); two on
+    # DIFFERENT projects alternate log_dir, so each rerun opens a new file in
+    # its own directory — no cross-contamination, just the old
+    # one-file-per-rerun behaviour for that case. Per-session isolation would
+    # mean session-scoped handlers, not a filename change.
+    _previous_log_file = _log_file_path
     _log_file_path = None
 
     if not HAS_STRUCTLOG:
@@ -203,8 +360,12 @@ def configure_logging(
         log_dir = Path(log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        _log_file_path = log_dir / f"bfs2_{timestamp}.jsonl"
+        if _previous_log_file is not None and _previous_log_file.parent == log_dir:
+            # Same destination as the last call: keep appending to that file.
+            _log_file_path = _previous_log_file
+        else:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            _log_file_path = log_dir / f"bfs2_{timestamp}.jsonl"
 
         file_handler = logging.FileHandler(_log_file_path, encoding="utf-8")
         file_handler.setLevel(level_value)
@@ -305,3 +466,34 @@ def unbind_context(*keys: str) -> None:
     """
     if HAS_STRUCTLOG:
         structlog.contextvars.unbind_contextvars(*keys)
+
+
+def open_new_log_file(log_dir, prefix: str, suffix: str = ".log", timestamp: str | None = None):
+    """Create and open a fresh log file, never reusing an existing name.
+
+    Returns ``(path, handle)``. The caller closes the handle.
+
+    A formatted timestamp is an identifier only by luck. Two launches that
+    land in the same clock tick both open the same path with mode ``"w"``, and
+    the second truncates the first — losing exactly the crash log someone
+    opened the app twice to capture. Exclusive creation (``"x"``) makes the
+    filesystem arbitrate: a name that already exists is a miss, not an
+    overwrite, and a counter suffix is appended until one is free.
+    """
+    from datetime import datetime
+    from pathlib import Path
+
+    log_dir = Path(log_dir)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    stamp = timestamp or datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+
+    attempt = 0
+    while True:
+        name = f"{prefix}{stamp}{suffix}" if attempt == 0 else f"{prefix}{stamp}_{attempt}{suffix}"
+        path = log_dir / name
+        try:
+            return path, open(path, "x", encoding="utf-8")
+        except FileExistsError:
+            attempt += 1
+            if attempt > 100:  # pragma: no cover - 100 collisions is a broken clock
+                raise

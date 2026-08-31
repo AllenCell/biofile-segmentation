@@ -2182,6 +2182,9 @@ def launch_napari_subprocess(
     # Convert paths for safe embedding (handle Windows backslashes)
     safe_raw_dir = str(raw_dir).replace("\\", "/") if raw_dir else ""
     safe_mask_dir = str(mask_dir).replace("\\", "/") if mask_dir else ""
+    # Async slicing exists here only to serve 3D view, and its worker thread
+    # has deadlocked a 2D session; don't pay that risk when 2D was requested.
+    async_slicing_default = "1" if viz_3d else "0"
     safe_project_root = str(project_root).replace("\\", "/")
 
     # Convert additional directories (initialized above based on provided lists)
@@ -2237,11 +2240,25 @@ def launch_napari_subprocess(
 Napari visualization launched from BFS2 Streamlit UI.
 Supports multiple image and mask sources loaded as separate layers.
 """
+import faulthandler
 import os
 import sys
 
-# Enable napari async mode for proper slicing of 4D Dask arrays in 3D view
-os.environ["NAPARI_ASYNC"] = "1"
+# Dump a native traceback if the interpreter hard-crashes. A Qt/PySide6
+# segfault or stack overflow never reaches Python's excepthook, so without
+# this the launch log stays completely silent -- which is exactly what a
+# crashed annotation session looks like. faulthandler writes straight to the
+# stderr file descriptor, so its output survives the crash even though
+# Python's own buffered prints may not.
+faulthandler.enable()
+
+# Napari async slicing, on ONLY when this launch actually asked for 3D view —
+# that is its sole justification (slicing 4D Dask arrays in 3D). Its worker
+# thread has been caught deadlocked against the main thread's dims-slider
+# update during a 2D-mode session, where it was buying nothing. setdefault, so
+# NAPARI_ASYNC in the environment still overrides. Full note in
+# bfs2/scripts/launch_annotator.py.
+os.environ.setdefault("NAPARI_ASYNC", "{async_slicing_default}")
 
 # Add BFS2 to path
 sys.path.insert(0, r"{safe_project_root}")
@@ -2579,6 +2596,14 @@ if enable_annotations:
             if is_labels_layer or has_labels_name:
                 add_annotation_widget()
 
+# Open maximized; napari only persists geometry on a clean close.
+try:
+    from bfs2.utils.qt_dock import maximize_napari_window
+
+    maximize_napari_window(state.viewer)
+except Exception as _max_err:
+    print(f"[WARN] Could not maximize the napari window: {{_max_err}}")
+
 napari.run()
 '''
 
@@ -2587,25 +2612,35 @@ napari.run()
         import time
         from datetime import datetime
 
-        log_dir = Path(mask_dir)
-        log_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_file = log_dir / f"napari_launch_{timestamp}.log"
+        # Keep launch logs with the rest of the project's logs rather than
+        # scattering them through whichever mask folder happened to be first
+        # in the selection — same directory configure_logging() uses for the
+        # Streamlit JSONL, so there is one place to look after a crash.
+        # Exclusive creation, not a timestamp plus mode "w": a formatted clock
+        # value is an identifier only by luck, and two launches in the same
+        # tick would truncate each other's log.
+        from bfs2.utils.logging_setup import open_new_log_file
+
+        log_file, _log_probe = open_new_log_file(Path(project_root) / "logs", "napari_launch_")
+        _log_probe.close()
         # The child process inherits its own handle via Popen(stdout=...),
         # so close ours immediately after spawn to avoid locking the log
         # file (and its parent folder) for the lifetime of the Streamlit
         # process on Windows.
-        with open(log_file, "w", encoding="utf-8") as log_fh:
+        # -u (unbuffered) is what makes the log usable after a hard crash:
+        # redirected stdout is block-buffered, so on a segfault the last
+        # several KB — the lines right before the crash — are never flushed.
+        with open(log_file, "w", encoding="utf-8") as log_fh:  # noqa: PTH123 - name already claimed above
             if platform.system() == "Windows":
                 proc = subprocess.Popen(
-                    [sys.executable, "-c", script],
+                    [sys.executable, "-u", "-c", script],
                     stdout=log_fh,
                     stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NEW_CONSOLE,
                 )
             else:
                 proc = subprocess.Popen(
-                    [sys.executable, "-c", script],
+                    [sys.executable, "-u", "-c", script],
                     stdout=log_fh,
                     stderr=subprocess.STDOUT,
                 )

@@ -427,6 +427,8 @@ def eval_3d_flows_for_resegmentation(
     flow3D_smooth: float | list[float] = 1.5,
     anisotropy: float | None = None,
     min_size: int = 1000,
+    normalize: bool = True,
+    niter: int = 0,
     gpu_device: int | None = None,
 ) -> tuple[np.ndarray, np.ndarray | None, np.ndarray | None]:
     """
@@ -456,6 +458,13 @@ def eval_3d_flows_for_resegmentation(
         Z/XY anisotropy ratio (default: 3.125)
     min_size : int, optional
         Minimum object size (default: 1000)
+    normalize : bool, optional
+        Per-image intensity normalisation (default: True). Exposed because a
+        merged object is retried interactively and this is one of the knobs
+        that changes whether it separates; eval_3d_flows has always had it.
+    niter : int, optional
+        Dynamics iterations, 0 meaning cellpose's own heuristic (default: 0).
+        Elongated or merged objects often need more than the heuristic picks.
 
     Returns
     -------
@@ -510,6 +519,8 @@ def eval_3d_flows_for_resegmentation(
                 channel_axis=None,
                 anisotropy=anisotropy,
                 min_size=min_size,
+                normalize=normalize,
+                niter=niter,
             )
 
         return masks, flows, styles

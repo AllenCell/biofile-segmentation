@@ -267,6 +267,6 @@ class TestRunNellieSegmentation:
         mock_unlink.assert_called_once()
         with tifffile.TiffFile(second_path) as tif:
             ome = tif.ome_metadata
-        assert "PhysicalSizeX=\"0.5416666667\"" in ome
-        assert "PhysicalSizeY=\"0.5416666667\"" in ome
-        assert "PhysicalSizeZ=\"2.0\"" in ome
+        assert 'PhysicalSizeX="0.5416666667"' in ome
+        assert 'PhysicalSizeY="0.5416666667"' in ome
+        assert 'PhysicalSizeZ="2.0"' in ome

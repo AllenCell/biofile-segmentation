@@ -19,6 +19,8 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from bfs2.classification.class_palette import assign_distinct_colors, find_duplicate_colors
+
 # ==================== AVAILABILITY CHECKS ====================
 # ==================== ANALYTICS CATALOG HELPERS ====================
 from .._analytics_pool import (
@@ -26,6 +28,9 @@ from .._analytics_pool import (
 )
 from .._analytics_pool import (
     open_global_catalog as _open_global_catalog,
+)
+from .._analytics_pool import (
+    prune_stale_selection as _prune_stale_selection,
 )
 from .._analytics_pool import (
     safe_multiselect_default as _safe_multiselect_default,
@@ -563,7 +568,15 @@ def render_classification_page():
 
     # Create tabs for workflow
     tabs = st.tabs(
-        ["Annotation Template", "Launch Annotator", "Training Data", "Train Model", "Predict", "Model Management"]
+        [
+            "Annotation Template",
+            "Launch Annotator",
+            "Training Data",
+            "Train Model",
+            "Pool Projects",
+            "Predict",
+            "Model Management",
+        ]
     )
 
     # ==================== ANNOTATION TEMPLATE ====================
@@ -582,16 +595,290 @@ def render_classification_page():
     with tabs[3]:
         render_train_model_tab(params, project_root, CUML_AVAILABLE, AVAILABLE_CLASSIFIERS)
 
-    # ==================== PREDICT ====================
+    # ==================== POOL PROJECTS ====================
     with tabs[4]:
+        render_pool_projects_tab(params, project_root)
+
+    # ==================== PREDICT ====================
+    with tabs[5]:
         render_predict_tab(params, project_root)
 
     # ==================== MODEL MANAGEMENT ====================
-    with tabs[5]:
+    with tabs[6]:
         render_model_management_tab(params, project_root)
 
 
 # ==================== TAB RENDERERS ====================
+
+
+def render_pool_projects_tab(params: dict, project_root: Path):
+    """Train one classifier across several project roots.
+
+    Deliberately a separate tab from Train Model rather than a checkbox on it.
+    Pooling changes what a model *means* — it is no longer "the model for this
+    plate" — and the prerequisites are properties of the data that no code
+    here can verify. Making it a distinct, explicit action keeps pooling from
+    happening by accident.
+    """
+    st.subheader("Pool Training Data Across Projects")
+    st.caption(
+        "Combine annotated cells from several project roots into one classifier. "
+        "Each project keeps its identity (`dataset_id`), which is what makes the "
+        "leave-one-plate-out check below possible."
+    )
+
+    from bfs2.classification.multi_project import discover_poolable_projects
+
+    # Browse a folder, pick from what is actually poolable. A free-text box
+    # made every typo a runtime error and recorded nothing.
+    default_search = str(get_param(params, "cls_pool_search_dir", "") or "") or str(project_root.parent)
+    # Seed session state instead of passing `value=` alongside `key=`: the CSV
+    # hydration has already written this key, and supplying both makes
+    # Streamlit warn and silently prefer one over the other. Seeding on falsy
+    # (not just missing) matters because hydration writes "" when the CSV has
+    # no value yet, which would leave the box empty and throw away the
+    # project_root.parent default.
+    if not st.session_state.get("cls_pool_search_dir"):
+        st.session_state["cls_pool_search_dir"] = default_search
+    search_dir = st.text_input(
+        "Folder containing your projects",
+        help="Scanned one level deep for projects that have both a features CSV and an annotations file.",
+        key="cls_pool_search_dir",
+    )
+
+    candidates = discover_poolable_projects(search_dir) if search_dir else []
+    if not candidates:
+        st.warning(
+            f"No poolable projects found under {search_dir or '(none set)'}. A project needs a CSV under "
+            "`features/` and a JSON or CSV under `annotations/` — the two files pooling reads."
+        )
+
+    labels = {p.name: str(p) for p in candidates}
+    # Re-seed from the params CSV so a reopened session shows the same choice,
+    # dropping any project that has since moved rather than failing on it.
+    saved = [r.strip() for r in str(get_param(params, "cls_pool_project_roots", "") or "").split(";") if r.strip()]
+    saved_names = [name for name, path in labels.items() if path in saved]
+    missing = [r for r in saved if r not in labels.values()]
+    if missing:
+        st.info(f"{len(missing)} previously pooled project(s) are not under this folder: {missing}")
+
+    # Validated against the options that exist right now. A saved selection
+    # naming a project since renamed, moved, or scanned from a different folder
+    # is not a valid default, and default= alongside key= makes Streamlit raise
+    # InvalidOptionValue rather than fall back.
+    pool_options = sorted(labels)
+    chosen = st.multiselect(
+        "Projects to pool",
+        options=pool_options,
+        default=_safe_multiselect_default(pool_options, saved_names),
+        help="Each becomes one dataset_id. Leave-one-plate-out holds each of these out in turn.",
+        key="cls_pool_projects",
+    )
+    roots = [labels[name] for name in chosen]
+
+    # Recorded in the processing parameters CSV, so which projects a model was
+    # pooled from is answerable from the run's config and not only from memory.
+    # set_param(name, value) — it fetches the params dict itself. NOT
+    # symmetric with get_param(params, name, default), and passing params
+    # here put a dict in the `name` slot: `params[{...}] = ...` ->
+    # "TypeError: unhashable type: 'dict'", which crashed the whole page.
+    set_param("cls_pool_project_roots", ";".join(roots))
+    set_param("cls_pool_search_dir", search_dir)
+
+    col_a, col_b, col_c = st.columns(3)
+    with col_a:
+        batch_normalize = st.selectbox(
+            "Per-batch normalization",
+            options=["auto", "on", "off"],
+            index=0,
+            help=(
+                "auto measures the batch effect first and enables normalization only if the "
+                "plates actually disagree — that measurement is the point, not a formality."
+            ),
+            key="cls_pool_batch_norm",
+        )
+    with col_b:
+        threshold = st.number_input(
+            "Auto threshold (accuracy gap)",
+            min_value=0.0,
+            max_value=1.0,
+            value=0.05,
+            step=0.01,
+            help=(
+                "Accuracy is the fraction of held-out cells whose predicted class matches your "
+                "annotation. The gap is (random-split accuracy - leave-one-plate-out accuracy): "
+                "how much the model loses on a plate it has never seen. Above this value, auto "
+                "turns per-batch normalization on. There is no universally right number — it "
+                "depends on how much error your downstream use tolerates."
+            ),
+            key="cls_pool_threshold",
+        )
+    with col_c:
+        cv_folds = st.number_input("CV folds (baseline)", min_value=2, max_value=10, value=5, key="cls_pool_folds")
+
+    measure_only = st.checkbox(
+        "Measure only (do not train a model)",
+        value=False,
+        help="Answers 'can these plates be pooled at all?' without committing to a model.",
+        key="cls_pool_measure_only",
+    )
+
+    # Streamlit reruns the whole script on every widget interaction, so a bare
+    # `if not st.button(): return` erased the results the moment the user
+    # touched anything else — including the Save button below, which was
+    # therefore unreachable. Run on click, persist, and render from state.
+    if st.button("Run", type="primary", key="cls_pool_run"):
+        set_state("cls_pool_result", None)
+    elif get_state("cls_pool_result") is not None:
+        stored = get_state("cls_pool_result")
+        _render_pool_result(stored["result"], stored["manifest"], project_root, stored["measure_only"])
+        return
+    else:
+        return
+
+    if len(roots) < 2 and not measure_only:
+        st.warning(
+            "Pooling needs two or more projects. With one, leave-one-plate-out cannot run, "
+            "so there is no way to check whether the result travels."
+        )
+
+    try:
+        from bfs2.classification.multi_project import (
+            manifest_from_projects,
+            run_multi_project_training,
+        )
+    except ImportError as exc:
+        st.error(f"Multi-project training unavailable: {exc}")
+        return
+
+    normalize: str | bool = {"auto": "auto", "on": True, "off": False}[batch_normalize]
+
+    with st.spinner("Loading projects, measuring the batch effect, training..."):
+        try:
+            manifest = manifest_from_projects(roots)
+            result = run_multi_project_training(
+                manifest,
+                batch_normalize=normalize,
+                batch_effect_threshold=float(threshold),
+                cv_folds=int(cv_folds),
+            )
+        except (ValueError, FileNotFoundError) as exc:
+            st.error(str(exc))
+            return
+
+    set_state("cls_pool_result", {"result": result, "manifest": manifest, "measure_only": measure_only})
+    _render_pool_result(result, manifest, project_root, measure_only)
+
+
+def _render_pool_result(result: dict, manifest, project_root: Path, measure_only: bool):
+    """Show the evidence, then offer to save. Extracted so it stays testable."""
+    st.success(f"Pooled {result['n_rows']} labelled rows from {result['assembly']['n_datasets']} project(s)")
+
+    for problem in result["prerequisites"]["problems"]:
+        st.error(f"Prerequisite: {problem}")
+    for warning in result["prerequisites"]["warnings"]:
+        st.warning(f"Prerequisite: {warning}")
+
+    assembly = result["assembly"]
+    st.dataframe(
+        pd.DataFrame(
+            {"dataset_id": list(assembly["rows_per_dataset"]), "rows": list(assembly["rows_per_dataset"].values())}
+        ),
+        hide_index=True,
+    )
+    if assembly["dropped_features"]:
+        st.warning(
+            "These feature columns are not present in every project and were dropped: "
+            + "; ".join(f"{name}: {len(cols)}" for name, cols in assembly["dropped_features"].items())
+        )
+
+    st.markdown("#### Does this model travel to an unseen plate?")
+    effect = result.get("batch_effect") or {}
+    if "error" in effect:
+        st.warning(f"Batch effect could not be measured: {effect['error']}")
+    elif effect:
+        col1, col2, col3 = st.columns(3)
+        col1.metric("Random-split accuracy", f"{effect['random_split']['accuracy']:.3f}")
+        col2.metric("Leave-one-plate-out", f"{effect['leave_one_plate_out']['mean_accuracy']:.3f}")
+        col3.metric("Gap", f"{effect['accuracy_gap']:.3f}")
+        st.caption(
+            "Random-split puts rows from every plate in every fold, so it flatters the model. "
+            "Leave-one-plate-out is the real deployment case. The gap is the batch effect."
+        )
+    st.info(result["batch_normalize_decision"])
+
+    groups = result.get("feature_groups") or {}
+    if groups and "error" not in groups:
+        st.markdown("#### Which features travel?")
+        st.caption(
+            "The same leave-one-plate-out score, run on shape features and on intensity/texture "
+            "features separately. If morphology holds up while intensity collapses, dropping the "
+            "intensity features is a configuration change and needs no normalization at all. "
+            "The split is by column name, so check the counts below against what you expect."
+        )
+        rows = []
+        for name, scores in sorted(groups.items()):
+            if "error" in scores:
+                rows.append({"feature group": name, "leave-one-plate-out": "n/a", "note": scores["error"]})
+            else:
+                rows.append(
+                    {
+                        "feature group": name,
+                        "leave-one-plate-out": round(scores["mean_accuracy"], 3),
+                        "balanced": round(scores["mean_balanced_accuracy"], 3),
+                        "plates scored": scores["n_batches_scored"],
+                    }
+                )
+        st.dataframe(pd.DataFrame(rows), hide_index=True)
+
+    validation = result.get("validation") or {}
+    if "error" in validation:
+        st.warning(f"Leave-one-plate-out not run: {validation['error']}")
+    elif validation.get("per_batch"):
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "held-out plate": name,
+                        "accuracy": round(scores["accuracy"], 3),
+                        "balanced accuracy": round(scores["balanced_accuracy"], 3),
+                        "rows": scores["n_test"],
+                    }
+                    for name, scores in sorted(validation["per_batch"].items())
+                ]
+            ),
+            hide_index=True,
+        )
+
+    if measure_only:
+        st.info("Measure only — a model was trained for the validation above, but not saved.")
+        return
+
+    models_dir = project_root / "models"
+    models_dir.mkdir(exist_ok=True)
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    default_name = f"pooled_classifier_{timestamp}.pkl"
+    name = st.text_input("Save pooled model as", value=default_name, key="cls_pool_model_name")
+    if st.button("Save pooled model", key="cls_pool_save"):
+        # `name` is free text. "../../x.pkl" or an absolute path would escape
+        # models_dir and write a pickle wherever it pointed, so the name must be
+        # a bare .pkl filename with no directory part at all.
+        requested = Path(name.strip())
+        if requested.name != name.strip() or requested.suffix.lower() != ".pkl":
+            st.error(
+                f"'{name}' is not a valid model name. Use a plain filename ending in .pkl "
+                "with no folders in it — the model is always written to the project's models/ folder."
+            )
+            return
+        out_path = models_dir / requested.name
+        # trainer.save(), so the Predict tab can actually load it: prediction
+        # goes through ClassifierTrainer.load, which needs model_type,
+        # model_params and feature_names. batch_normalized rides along in that
+        # bundle and is re-applied per predicted plate at inference.
+        result["trainer"].save(out_path)
+        manifest_path = out_path.with_name(f"{out_path.stem}_manifest.json")
+        manifest.save(manifest_path)
+        st.success(f"Saved {out_path.name} and {manifest_path.name}")
 
 
 def render_annotation_template_tab(params: dict, project_root: Path):
@@ -603,7 +890,14 @@ def render_annotation_template_tab(params: dict, project_root: Path):
     annotations_dir = project_root / "annotations"
     existing_annotation_files = []
     if annotations_dir.exists():
-        existing_annotation_files = list(annotations_dir.glob("*.json"))
+        # Newest first: annotation files accumulate one per save, and the one
+        # you want is nearly always the most recent. Matches the ordering the
+        # "Continue existing annotation file" picker already uses.
+        existing_annotation_files = sorted(
+            annotations_dir.glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
 
     # Template source selection
     template_options = ["Mitotic Stages (Default)", "Custom Classes"]
@@ -626,6 +920,9 @@ def render_annotation_template_tab(params: dict, project_root: Path):
 
     elif sm.get("cls_template_source") == "Load from Annotation File":
         ann_file_names = [f.name for f in existing_annotation_files]
+        # A file deleted between reruns leaves a stored value that is no longer
+        # an option, and Streamlit raises InvalidOptionValue on render.
+        _prune_stale_selection("cls_load_ann_file", ann_file_names)
         selected_ann_file = st.selectbox(
             "Select Annotation File",
             options=ann_file_names,
@@ -695,23 +992,16 @@ def render_annotation_template_tab(params: dict, project_root: Path):
     st.divider()
     st.markdown("**Annotation Classes, Colors & Keyboard Shortcuts:**")
 
-    default_colors = [
-        "#FF0000",
-        "#00FF00",
-        "#0000FF",
-        "#FFFF00",
-        "#FF00FF",
-        "#00FFFF",
-        "#FFA500",
-        "#800080",
-        "#008000",
-        "#FFC0CB",
-    ]
-
     # Initialize class colors from session state or defaults
     class_colors = get_state("cls_class_colors", {})
     if not isinstance(class_colors, dict):
         class_colors = {}
+
+    # Defaults are resolved for the whole class list at once so no two classes
+    # start on the same color. Picking them independently as
+    # `palette[i % len(palette)]` wrapped past 10 classes, and could also hand
+    # a new class the color already remembered by name for another one.
+    default_colors = assign_distinct_colors(class_names, class_colors)
 
     num_cols = min(3, len(class_names)) if class_names else 1
     cols = st.columns(num_cols)
@@ -719,7 +1009,7 @@ def render_annotation_template_tab(params: dict, project_root: Path):
     for i, cls_name in enumerate(class_names):
         col_idx = i % num_cols
         shortcut = shortcuts.get(cls_name, "")
-        default_color = class_colors.get(cls_name, default_colors[i % len(default_colors)])
+        default_color = default_colors.get(cls_name, "#A9A9A9")
         with cols[col_idx]:
             col_label, col_color = st.columns([3, 1])
             with col_label:
@@ -735,10 +1025,38 @@ def render_annotation_template_tab(params: dict, project_root: Path):
 
     set_state("cls_class_colors", class_colors)
 
+    # Defaults can no longer collide, but the pickers above are free-form, so
+    # two classes can still be set to the same color by hand. Warn rather than
+    # silently reassigning: class color is the only thing telling annotated
+    # cells apart in the napari canvas, so a duplicate makes the overlay lie
+    # about what has been labeled — but overriding a deliberate pick would be
+    # its own surprise.
+    duplicate_colors = find_duplicate_colors(class_colors)
+    if duplicate_colors:
+        clashes = "; ".join(f"{color} — {', '.join(names)}" for color, names in duplicate_colors.items())
+        st.warning(
+            f"These classes share a color and will be indistinguishable in Napari: {clashes}. "
+            "Give each class its own color."
+        )
+
     st.caption(f"Total: {len(class_names)} classes. Press the shortcut key in Napari to quickly assign a class.")
 
     # Save to params
     set_param("cls_custom_classes", ",".join(class_names), save=True)
+
+
+def _parse_voxel(value: object, default: float) -> float:
+    """A voxel size from the params CSV, guarding None and blank strings.
+
+    Module level because both the annotator launcher and the sheet reviewer read
+    the same canonical `voxel_z_um` / `voxel_xy_um` keys; a second copy is how
+    the two ended up disagreeing about the scale in the first place.
+    """
+    text = "" if value is None else str(value).strip()
+    try:
+        return float(text) if text else default
+    except ValueError:
+        return default
 
 
 def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no cover
@@ -926,11 +1244,6 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
                             annotations_file = annotations_dir / f"{ann_save_name}.json"
 
                     # Launch annotator as a module (works in both dev and installed modes)
-                    # Read voxel sizes from params; guard against None or blank string values
-                    def _parse_voxel(value: object, default: float) -> float:
-                        text = "" if value is None else str(value).strip()
-                        return float(text) if text else default
-
                     voxel_z = _parse_voxel(get_param(params, "voxel_z_um", None), 1.0)
                     voxel_xy = _parse_voxel(get_param(params, "voxel_xy_um", None), 1.0)
 
@@ -951,6 +1264,9 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
 
                     cmd = [
                         sys.executable,
+                        # Unbuffered: redirected stdout is block-buffered, so a
+                        # hard crash would drop the last several KB of the log.
+                        "-u",
                         "-m",
                         "bfs2.scripts.launch_annotator",
                         "--raw_dir",
@@ -991,15 +1307,20 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
                         cmd.extend(["--predictions_file", str(predictions_file_path)])
 
                     # Launch in background with output captured to a
-                    # timestamped log file under performance_reports/
-                    # napari_launch_log/, keeping these alongside other
-                    # pipeline performance artifacts instead of cluttering
-                    # the annotations JSON directory.
-                    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                    launch_log_dir = project_root / "performance_reports" / "napari_launch_log"
-                    launch_log_dir.mkdir(parents=True, exist_ok=True)
-                    log_file = launch_log_dir / f"napari_launch_{timestamp}.log"
-                    log_fh = open(log_file, "w", encoding="utf-8")
+                    # timestamped log file under <project_root>/logs, the same
+                    # directory configure_logging() and the Visualize page use.
+                    # These are crash logs, not performance artifacts, so there
+                    # is exactly one place to look after napari dies.
+                    # Exclusive creation, not a timestamp plus mode "w": a
+                    # formatted clock value is an identifier only by luck, and
+                    # two launches in the same tick would truncate each
+                    # other's log — losing exactly the crash log someone
+                    # double-clicked to capture.
+                    # "annotator_", not "napari_": the Visualize page writes
+                    # napari_launch_<ts>.log into this same directory now.
+                    from bfs2.utils.logging_setup import open_new_log_file
+
+                    log_file, log_fh = open_new_log_file(project_root / "logs", "annotator_launch_")
                     try:
                         if platform.system() == "Windows":
                             proc = subprocess.Popen(
@@ -1050,6 +1371,122 @@ def render_launch_annotator_tab(params: dict, project_root: Path):  # pragma: no
 
                 st.code(traceback.format_exc())
 
+    _render_sheet_reviewer_panel(project_root, image_dirs=image_dirs, mask_dirs=mask_dirs, params=params)
+
+
+def _render_sheet_reviewer_panel(project_root: Path, image_dirs=None, mask_dirs=None, params=None):  # pragma: no cover
+    """Launch the contact-sheet reviewer on an export already on disk.
+
+    Sits beside the annotator launcher because it is the other half of the same
+    loop: the annotator exports sheets, this steps through them and writes the
+    corrections back as a new stamped annotation file. Without a launcher here
+    the reviewer is reachable only by typing a CLI command, which in practice
+    means it does not get used.
+    """
+    from bfs2.visualization.sheet_review_launch import (
+        build_reviewer_command,
+        find_index_csvs,
+        launch_reviewer,
+    )
+
+    st.markdown("---")
+    st.markdown("### Review Contact Sheets")
+    st.caption(
+        "Step through an exported sheet, correct classes with the annotator's own shortcuts, "
+        "flag bad masks, and append the corrections to a NEW timestamped annotation file. "
+        "The original is never modified."
+    )
+
+    sheets = find_index_csvs(project_root)
+    if not sheets:
+        st.info(
+            "No exported contact sheets found. Launch the annotator and use "
+            "'Export contact sheets' (annotations or disagreements) to make one."
+        )
+        return
+
+    annotations_dir = project_root / "annotations"
+    annotation_files = sorted(annotations_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not annotation_files:
+        st.warning("No annotations JSON in the project; the reviewer appends to a copy of one.")
+        return
+
+    # sm.* rather than st.*: Streamlit garbage-collects the state of widgets that
+    # were not rendered on the last run, so a bare st.selectbox here silently
+    # reverts to its first option every time the user visits another page and
+    # comes back. sm.selectbox also validates the stored value against the
+    # current options, so an export that has since been deleted falls back
+    # instead of raising InvalidOptionValue.
+    sheet_labels = {f"{p.parent.name}  ({p.parent.parent.name})": p for p in sheets}
+    annotation_names = [f.name for f in annotation_files]
+
+    col_sheet, col_ann = st.columns(2)
+    with col_sheet:
+        # Newest first: the export just made is the one being reviewed. Labelled
+        # by the export folder rather than the filename, which is always the same.
+        sm.selectbox("Exported sheet", "cls_review_sheet", options=list(sheet_labels))
+    with col_ann:
+        sm.selectbox("Append corrections to", "cls_review_annotations", options=annotation_names)
+
+    sm.checkbox(
+        "Enable 'open in napari' (needs the image and mask sources above)",
+        "cls_review_napari",
+        default=bool(image_dirs and mask_dirs),
+        help=(
+            "Opens the selected object as a 3D volume with every other mask hidden. "
+            "Reviewing itself needs neither the raw data nor a GPU."
+        ),
+    )
+
+    chosen_sheet = sm.get("cls_review_sheet") or next(iter(sheet_labels))
+    chosen_annotations = sm.get("cls_review_annotations") or annotation_names[0]
+    enable_napari = bool(sm.get("cls_review_napari"))
+
+    if st.button("Launch Sheet Reviewer", key="cls_launch_reviewer"):
+        index_csv = sheet_labels[chosen_sheet]
+        annotations_file = annotations_dir / chosen_annotations
+        raw_dir = image_dirs[0] if (enable_napari and image_dirs) else None
+        mask_dir = mask_dirs[0] if (enable_napari and mask_dirs) else None
+        cmd = build_reviewer_command(
+            index_csv,
+            annotations_file,
+            raw_dir=raw_dir,
+            mask_dir=mask_dir,
+            # The canonical parameter names, the same ones the annotator
+            # launcher above reads. cls_voxel_z / cls_voxel_xy were invented
+            # synonyms that exist nowhere else, so they always fell back to the
+            # defaults and the reviewer scaled every scene wrong.
+            voxel_z=_parse_voxel(get_param(params or get_params(), "voxel_z_um", None), 0.5),
+            voxel_xy=_parse_voxel(get_param(params or get_params(), "voxel_xy_um", None), 0.16),
+        )
+        from bfs2.utils.logging_setup import open_new_log_file
+
+        log_file = None
+        log_handle = None
+        try:
+            log_file, log_handle = open_new_log_file(project_root / "logs", "sheet_review_launch_")
+        except Exception:  # noqa: BLE001 - a missing log must not block the launch
+            pass
+
+        try:
+            launch_reviewer(cmd, log_file=log_handle)
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"Failed to launch the sheet reviewer: {exc}")
+            st.code(" ".join(cmd), language="bash")
+            return
+        finally:
+            # The child inherited its own copy of the descriptor; this handle is
+            # the parent's and would otherwise hold the file open for the session.
+            if log_handle is not None:
+                log_handle.close()
+
+        st.success(f"Launched the reviewer on {index_csv.parent.name}")
+        st.info(f"Corrections will be written to a new timestamped copy of {chosen_annotations}")
+        if log_file is not None:
+            st.info(f"Launch log: {log_file}")
+        if not (raw_dir and mask_dir):
+            st.caption("'Open in napari' is disabled: pick image and mask sources above and re-launch.")
+
 
 def render_training_data_tab(params: dict, project_root: Path):
     """Render training data loading tab."""
@@ -1098,9 +1535,17 @@ def render_training_data_tab(params: dict, project_root: Path):
         annotations_dir = project_root / "annotations"
         annotations_dir.mkdir(exist_ok=True)
 
-        annotation_files = list(annotations_dir.glob("*.json")) + list(annotations_dir.glob("*.csv"))
+        # Newest first, across both formats — Save writes a .json and a .csv,
+        # so a plain glob-concat would list every json before any csv
+        # regardless of age.
+        annotation_files = sorted(
+            [*annotations_dir.glob("*.json"), *annotations_dir.glob("*.csv")],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
         if annotation_files:
             annotation_file_options = [f.name for f in annotation_files]
+            _prune_stale_selection("cls_annotations_file", annotation_file_options)
             selected_annotation = st.selectbox(
                 "Annotations File",
                 options=annotation_file_options,
@@ -1266,6 +1711,9 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
         )
 
     if train_button:
+        # A new model makes the displayed evaluation stale; require an
+        # explicit Evaluate click rather than showing the previous model's.
+        set_state("cls_show_evaluation", False)
         run_training(
             params,
             project_root,
@@ -1280,7 +1728,13 @@ def render_train_model_tab(params: dict, project_root: Path, cuml_available: boo
             use_balanced_weights,
         )
 
+    # Streamlit reruns the whole script on every widget interaction, so
+    # `if evaluate_button:` erased the results the moment the user touched
+    # anything else — including the "Download ranked features" button directly
+    # underneath them. Latch the intent instead of rendering off the click.
     if evaluate_button:
+        set_state("cls_show_evaluation", True)
+    if get_state("cls_show_evaluation"):
         show_evaluation_popup(project_root)
 
 
@@ -1288,7 +1742,12 @@ def show_evaluation_popup(project_root: Path):
     """Show evaluation metrics popup with ROC curves and confusion matrix, and save report."""
     # Check if we have a trained model in session state
     trainer = get_state("cls_trained_model")
-    model_name = "classifier"
+    # The name of the model actually in session state. Defaulting to
+    # "classifier" put every freshly-trained model's evaluation into
+    # reports/classifier — a second folder beside the run's own
+    # reports/<model_stem>, holding the same content under a name that
+    # says nothing, and overwritten by the next model evaluated.
+    model_name = str(get_state("cls_trained_model_name") or "") or "classifier"
 
     if trainer is None:
         # Try to load most recent model
@@ -1449,20 +1908,33 @@ def show_evaluation_popup(project_root: Path):
 
         # Feature importance
         st.markdown("---")
-        st.markdown("### Top Feature Importances")
+        st.markdown("### Feature Importances")
         importance_df = trainer.get_feature_importance_df()
         if importance_df is not None:
-            top_n = min(20, len(importance_df))
-            top_features = importance_df.head(top_n)
+            # The chart stays capped — 50+ bars is unreadable — but the table
+            # below it shows every feature the model was trained on. Capping
+            # both at 20 meant training with "top 50" displayed 20, with
+            # nothing saying the list was cut short.
+            chart_n = min(20, len(importance_df))
+            top_features = importance_df.head(chart_n)
 
             # Bar chart
             try:
                 st.bar_chart(data=top_features.set_index("feature")["importance"], width="stretch")
+                if len(importance_df) > chart_n:
+                    st.caption(f"Chart shows the top {chart_n} of {len(importance_df)} features; full list below.")
             except Exception:
                 pass
 
-            # Also show as table
-            st.dataframe(top_features, hide_index=True, width="stretch")
+            # Every feature the model was trained on, not the chart's top 20.
+            st.dataframe(importance_df, hide_index=True, width="stretch")
+            st.download_button(
+                "Download ranked features (CSV)",
+                data=importance_df.to_csv(index=False).encode(),
+                file_name="feature_importance.csv",
+                mime="text/csv",
+                key="cls_eval_feature_importance_csv",
+            )
         else:
             st.info("Feature importances not available for this model type")
 
@@ -1960,6 +2432,10 @@ def run_training(
 
                 feature_names_to_use = loader.feature_columns
                 X_train = X
+                # Set when feature selection runs; the preliminary trainer is the
+                # only one that ranked the rejected features.
+                selection_ranker = None
+                selected_feature_names = None
 
                 # Feature Selection: Train initial model to get importances, then retrain with top features
                 if use_top_features and n_top_features < len(loader.feature_columns):
@@ -1984,6 +2460,13 @@ def run_training(
                         importance_df = preliminary_trainer.get_feature_importance_df()
                         if importance_df is not None:
                             st.dataframe(importance_df.head(n_top_features), hide_index=True)
+
+                    # Keep the preliminary trainer: it ranked EVERY candidate
+                    # feature, so it is the only thing that can say what was
+                    # rejected and by how little. The final trainer never sees
+                    # the losers.
+                    selection_ranker = preliminary_trainer
+                    selected_feature_names = list(top_features)
 
                     # Filter X to only use top features
                     feature_indices = [
@@ -2085,7 +2568,25 @@ def run_training(
                 else:
                     model_path = models_dir / f"{model_type}_classifier.pkl"
                 trainer.save(model_path)
+                set_state("cls_trained_model_name", model_path.stem)
                 st.success(f"Model saved to: {model_path}")
+
+                # Ranked-feature export. The ranking was only ever in the
+                # model pickle; the report summary and the GUI table both
+                # stopped at 20 rows, so a model trained on the top 50 had no
+                # artifact saying which 50. Export from the preliminary
+                # trainer when selection ran — it ranked every candidate, so
+                # the CSV also shows what was rejected and by how little.
+                try:
+                    importance_csv = model_path.with_name(f"{model_path.stem}_feature_importance.csv")
+                    written = (selection_ranker or trainer).export_feature_importance(
+                        importance_csv, selected_features=selected_feature_names
+                    )
+                    if written is not None:
+                        st.success(f"Ranked features saved to: {written}")
+                except Exception as e:
+                    # Never fail a completed training run over a side artifact.
+                    st.warning(f"Could not write the ranked-feature CSV: {e}")
 
                 # Generate report
                 if generate_report:

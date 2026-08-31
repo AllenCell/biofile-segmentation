@@ -192,6 +192,21 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
         # Update track filter to show no tracks available
         update_track_filter_choices(state)
 
+        # Snapshot display settings BEFORE the teardown below destroys them.
+        # Contrast limits, which layers were toggled off, and the Labels
+        # contour width all reverted to defaults on every scene change, so
+        # walking a plate meant re-doing the same setup per position.
+        try:
+            from bfs2.visualization.layer_settings import capture_layer_settings
+
+            previous_scene = getattr(state, "current_scene_id", "") or ""
+            captured = capture_layer_settings(list(state.viewer.layers), previous_scene)
+            if captured:
+                state._layer_settings_memory = captured
+                print(f"[INFO] Remembered display settings for {len(captured)} layer(s)")
+        except Exception as exc:
+            print(f"[WARN] Could not remember layer display settings: {exc}")
+
         # Clear existing layers safely (line 1135)
         # Remove layers one by one in reverse order to avoid index issues
         # and give Qt time to clean up
@@ -594,6 +609,28 @@ def create_position_selector_widget(state: VisualizationState, available_scene_i
         # Load additional mask/image layers for the new scene
         if state.additional_mask_dirs or state.additional_raw_dirs:
             load_additional_layers(state, scene_id)
+
+        # Re-apply the settings captured before teardown (visibility, contour,
+        # opacity, blending), then auto-contrast EVERY layer that supports it.
+        # Contrast limits are deliberately not remembered: a previous scene's
+        # range is usually wrong for the next one. Runs after the
+        # additional layers load so those are covered too, and before the
+        # scene-loaded callbacks so annotation colouring gets the last word on
+        # the Labels colormap.
+        try:
+            from bfs2.visualization.layer_settings import apply_layer_settings
+
+            outcome = apply_layer_settings(
+                list(state.viewer.layers),
+                scene_id,
+                getattr(state, "_layer_settings_memory", None),
+            )
+            print(
+                f"[INFO] Layer display: restored {len(outcome['restored'])}, "
+                f"auto-contrasted {len(outcome['auto_contrast'])}"
+            )
+        except Exception as exc:
+            print(f"[WARN] Could not re-apply layer display settings: {exc}")
 
         # Fire scene-loaded callbacks (annotation handler reconnection)
         for callback in state.on_scene_loaded_callbacks:

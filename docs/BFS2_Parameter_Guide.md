@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **678** — io: 21, preprocessing: 83, denoise: 45, segment: 188, track: 69, features: 76, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 31, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **686** — io: 21, preprocessing: 84, denoise: 45, segment: 192, track: 69, features: 76, analytics: 3, visualization: 66, classification: 24, debug: 3, general: 1, load_data: 32, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -52,7 +52,7 @@ _21 parameter(s) in stage `io`._
 
 ## Preprocessing
 
-_83 parameter(s) in stage `preprocessing`._
+_84 parameter(s) in stage `preprocessing`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -65,7 +65,8 @@ _83 parameter(s) in stage `preprocessing`._
 | `blackref_channels` | `all` | Channels to correct (comma-separated or 'all') |
 | `blackref_pixel_offset` | `100` | Fixed pixel offset value |
 | `blackref_nd2_pattern` | `*_BR*` | BR file glob pattern |
-| `blackref_save_projections` | `True` | Save median-projected BR images |
+| `blackref_qc_per_position` | `False` | BR QC scope: False = one set per BR file (default), True = one set per position (shows each position's own crop / fixed-pattern noise). Only applies when blackref_save_projections is on. |
+| `blackref_save_projections` | `False` | Save BR QC outputs (median projection, column-profile TIFF/MP4, sensor metrics). Written once per BR file, not per image. |
 | `blackref_skip_if_exists` | `True` | Skip if output exists |
 | `zatt_enabled` | `False` | Enable z-attenuation correction |
 | `zatt_use_gpu` | `True` | Use GPU acceleration |
@@ -85,7 +86,7 @@ _83 parameter(s) in stage `preprocessing`._
 | `zatt_time_auto_exp_margin` | `0.98` | Auto-exposure margin (0.98 = exp must be 2% better) |
 | `zatt_boost_only_z` | `True` | Boost only Z (not time) |
 | `zatt_boost_only_t` | `auto` | Boost only along time: True \| False \| auto (auto -> True for falling stats, False for rising) |
-| `zatt_target_percentile` | `60.0` | Target percentile for normalization |
+| `zatt_target_percentile` | `99.0` | Target percentile for normalization |
 | `zatt_z_fit_end_auto` | `occupancy` | How to find z_fit_end, the object z-extent above which the exp fit stops and the gain is pinned to 1 (so the out-of-focus slices above the objects are not boosted, which amplifies the noise floor). 'occupancy' (recommended) = deepest slice with enough above-noise pixels; 'snr' = SNR floor; 'frac' = fraction-of-peak signal; 'none' = disable. |
 | `zatt_trust_crop_extent` | `True` | When the input's Z was object-count 3D-bbox cropped (crop_enabled=True, not crop_xy_only, crop_z_obj_count=True), the cropped Z already IS the object extent (the crop trims to the last slice with a compact object + crop_z_obj_pad). Trust it: fit and boost the z-gain across the FULL cropped stack instead of re-detecting z_fit_end via occupancy. The two detectors disagree — a few dim nuclei near the top cover <1% of the frame area, so occupancy (an areal fraction) truncates z_fit_end early even though the crop's compact-object count kept those slices — which left the dim top uncorrected and inflated the target over the truncated bright band (~1.5x over-boost of the lower band). Only affects object-count Z-cropped, non-LLS inputs without a manual z_fit_end/nuclei-range override; set False to always re-detect z_fit_end. |
 | `zatt_occ_k` | `4.0` | Occupancy object threshold = global_bg + zatt_occ_k * global_noise. Pixels above this count as object. Lower to include dimmer objects (deeper z_fit_end), raise to require brighter objects. |
@@ -194,7 +195,7 @@ _45 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_188 parameter(s) in stage `segment`._
+_192 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -259,43 +260,43 @@ _188 parameter(s) in stage `segment`._
 | `seg_anisotropy_override` | `false` | Override auto-calculated anisotropy ratio |
 | `seg_anisotropy_override_value` | `1.0` | Explicit anisotropy ratio value when override enabled |
 | `seg_model_nuc` | `_(empty)_` | Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default |
-| `seg_nuclei_method` | `2d_stitched` | Nuclei segmentation method: 2d_stitched, 3d_flows |
-| `seg_nuclei_flow_threshold` | `0.4` | Nuclei flow threshold |
+| `seg_nuclei_method` | `3d_flows` | Nuclei segmentation method: 2d_stitched, 3d_flows |
+| `seg_nuclei_flow_threshold` | `0.0` | Nuclei flow threshold |
 | `seg_nuclei_cellprob_threshold` | `0.0` | Nuclei cell probability threshold |
-| `seg_nuclei_flow3d_smooth_z` | `3.0` | Nuclei 3D flow smoothing Z-axis |
+| `seg_nuclei_flow3d_smooth_z` | `0.0` | Nuclei 3D flow smoothing Z-axis |
 | `seg_nuclei_flow3d_smooth_xy` | `0.0` | Nuclei 3D flow smoothing XY-axis |
-| `seg_nuclei_min_size` | `1000` | Nuclei minimum size (voxels) |
+| `seg_nuclei_min_size` | `100` | Nuclei minimum size (voxels) |
 | `seg_nuclei_stitch_threshold` | `0.5` | Nuclei stitch threshold for 2D stitching |
 | `seg_model_cyto` | `_(empty)_` | Cellpose cell model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default |
-| `seg_cell_method` | `2d_stitched` | Cell segmentation method: 2d_stitched, 3d_flows |
-| `seg_cell_flow_threshold` | `0.4` | Cell flow threshold |
+| `seg_cell_method` | `3d_flows` | Cell segmentation method: 2d_stitched, 3d_flows |
+| `seg_cell_flow_threshold` | `0.0` | Cell flow threshold |
 | `seg_cell_cellprob_threshold` | `0.0` | Cell probability threshold |
-| `seg_cell_flow3d_smooth_z` | `3.0` | Cell 3D flow smoothing Z-axis |
+| `seg_cell_flow3d_smooth_z` | `0.0` | Cell 3D flow smoothing Z-axis |
 | `seg_cell_flow3d_smooth_xy` | `0.0` | Cell 3D flow smoothing XY-axis |
-| `seg_cell_min_size` | `2000` | Cell minimum size (voxels) |
+| `seg_cell_min_size` | `200` | Cell minimum size (voxels) |
 | `seg_cell_stitch_threshold` | `0.5` | Cell stitch threshold for 2D stitching |
 | `seg_nuclei_2d_stretch_method` | `Percentile Stretch` | Nuclei 2D contrast stretch method |
 | `seg_nuclei_2d_enable_percentile_stretch` | `True` | Nuclei 2D enable percentile stretch |
 | `seg_nuclei_2d_percentile_low` | `1.0` | Nuclei 2D percentile low |
-| `seg_nuclei_2d_percentile_high` | `90.0` | Nuclei 2D percentile high |
+| `seg_nuclei_2d_percentile_high` | `99.0` | Nuclei 2D percentile high |
 | `seg_nuclei_2d_norm3d` | `True` | Nuclei 2D normalize across 3D volume |
 | `seg_nuclei_2d_invert` | `False` | Nuclei 2D invert intensity |
 | `seg_nuclei_3d_stretch_method` | `Percentile Stretch` | Nuclei 3D contrast stretch method |
 | `seg_nuclei_3d_enable_percentile_stretch` | `True` | Nuclei 3D enable percentile stretch |
 | `seg_nuclei_3d_percentile_low` | `1.0` | Nuclei 3D percentile low |
-| `seg_nuclei_3d_percentile_high` | `90.0` | Nuclei 3D percentile high |
+| `seg_nuclei_3d_percentile_high` | `99.0` | Nuclei 3D percentile high |
 | `seg_nuclei_3d_norm3d` | `True` | Nuclei 3D normalize across volume |
 | `seg_nuclei_3d_invert` | `False` | Nuclei 3D invert intensity |
 | `seg_cell_2d_stretch_method` | `Percentile Stretch` | Cell 2D contrast stretch method |
 | `seg_cell_2d_enable_percentile_stretch` | `True` | Cell 2D enable percentile stretch |
 | `seg_cell_2d_percentile_low` | `1.0` | Cell 2D percentile low |
-| `seg_cell_2d_percentile_high` | `90.0` | Cell 2D percentile high |
+| `seg_cell_2d_percentile_high` | `99.0` | Cell 2D percentile high |
 | `seg_cell_2d_norm3d` | `True` | Cell 2D normalize across 3D volume |
 | `seg_cell_2d_invert` | `False` | Cell 2D invert intensity |
 | `seg_cell_3d_stretch_method` | `Percentile Stretch` | Cell 3D contrast stretch method |
 | `seg_cell_3d_enable_percentile_stretch` | `True` | Cell 3D enable percentile stretch |
 | `seg_cell_3d_percentile_low` | `1.0` | Cell 3D percentile low |
-| `seg_cell_3d_percentile_high` | `90.0` | Cell 3D percentile high |
+| `seg_cell_3d_percentile_high` | `99.0` | Cell 3D percentile high |
 | `seg_cell_3d_norm3d` | `True` | Cell 3D normalize across volume |
 | `seg_cell_3d_invert` | `False` | Cell 3D invert intensity |
 | `seg_roi_source` | `auto` | ROI source: auto, nuclei, cyto, channel |
@@ -314,7 +315,7 @@ _188 parameter(s) in stage `segment`._
 | `seg_multi_roi_min_gap_vox` | `50` | Minimum gap between ROIs (voxels) |
 | `seg_multi_roi_open_radius` | `3` | Morphological opening radius |
 | `seg_stitch_percentile_low` | `1.0` | Stitched method percentile low |
-| `seg_stitch_percentile_high` | `90.0` | Stitched method percentile high |
+| `seg_stitch_percentile_high` | `99.0` | Stitched method percentile high |
 | `seg_stitch_norm3d` | `True` | Stitched method normalize 3D |
 | `seg_stitch_invert` | `False` | Stitched method invert intensity |
 | `seg_stitch_stretch_method` | `Percentile Stretch` | Stitched method stretch type |
@@ -322,7 +323,7 @@ _188 parameter(s) in stage `segment`._
 | `seg_stitch_noise_floor_enable` | `False` | Stitched method noise floor |
 | `seg_stitch_noise_floor_value` | `0.0` | Stitched method noise floor value |
 | `seg_flow_percentile_low` | `1.0` | 3D flows percentile low |
-| `seg_flow_percentile_high` | `90.0` | 3D flows percentile high |
+| `seg_flow_percentile_high` | `99.0` | 3D flows percentile high |
 | `seg_flow_norm3d` | `True` | 3D flows normalize 3D |
 | `seg_flow_invert` | `False` | 3D flows invert intensity |
 | `seg_flow_stretch_method` | `Percentile Stretch` | 3D flows stretch type |
@@ -330,7 +331,7 @@ _188 parameter(s) in stage `segment`._
 | `seg_flow_noise_floor_enable` | `False` | 3D flows noise floor |
 | `seg_flow_noise_floor_value` | `0.0` | 3D flows noise floor value |
 | `seg_cell_stitch_percentile_low` | `1.0` | Cell stitched method percentile low |
-| `seg_cell_stitch_percentile_high` | `90.0` | Cell stitched method percentile high |
+| `seg_cell_stitch_percentile_high` | `99.0` | Cell stitched method percentile high |
 | `seg_cell_stitch_norm3d` | `True` | Cell stitched method normalize 3D |
 | `seg_cell_stitch_invert` | `False` | Cell stitched method invert intensity |
 | `seg_cell_stitch_stretch_method` | `Percentile Stretch` | Cell stitched method stretch type |
@@ -338,7 +339,7 @@ _188 parameter(s) in stage `segment`._
 | `seg_cell_stitch_noise_floor_enable` | `False` | Cell stitched method noise floor |
 | `seg_cell_stitch_noise_floor_value` | `0.0` | Cell stitched method noise floor value |
 | `seg_cell_flow_percentile_low` | `1.0` | Cell 3D flows percentile low |
-| `seg_cell_flow_percentile_high` | `90.0` | Cell 3D flows percentile high |
+| `seg_cell_flow_percentile_high` | `99.0` | Cell 3D flows percentile high |
 | `seg_cell_flow_norm3d` | `True` | Cell 3D flows normalize 3D |
 | `seg_cell_flow_invert` | `False` | Cell 3D flows invert intensity |
 | `seg_cell_flow_stretch_method` | `Percentile Stretch` | Cell 3D flows stretch type |
@@ -357,6 +358,10 @@ _188 parameter(s) in stage `segment`._
 | `seg_merged_padding` | `1,1,1` | ROI padding for re-segmentation (z,y,x) |
 | `seg_merged_min_overlap_ratio` | `0.5` | Minimum overlap ratio for merge assignment |
 | `seg_reseg_batch_size` | `16` | Batch size for re-segmentation |
+| `seg_reseg_flow_threshold` | `0.0` | Flow error threshold for merged-nucleus re-segmentation (0 = accept all flows) |
+| `seg_reseg_cellprob_threshold` | `0.0` | Cell probability threshold for re-segmentation; lower splits more readily |
+| `seg_reseg_min_size` | `1000` | Minimum voxel count for a re-segmented fragment to be kept |
+| `seg_reseg_flow3d_smooth` | `1.5` | 3D flow smoothing sigma for re-segmentation (lower preserves finer separations) |
 | `seg_nuclei_normalize` | `True` | Normalize 3D volume for nuclei |
 | `seg_nuclei_niter` | `0` | Cellpose iterations for nuclei (0=auto) |
 | `seg_cell_normalize` | `True` | Normalize 3D volume for cells |
@@ -631,7 +636,7 @@ _66 parameter(s) in stage `visualization`._
 
 ## Classification
 
-_22 parameter(s) in stage `classification`._
+_24 parameter(s) in stage `classification`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -644,6 +649,8 @@ _22 parameter(s) in stage `classification`._
 | `cls_custom_classes` | `_(empty)_` | Custom class labels (comma-separated) |
 | `cls_use_top_features` | `False` | Use top features only |
 | `cls_n_top_features` | `50` | Number of top features to use |
+| `cls_pool_project_roots` | `_(empty)_` | Project roots pooled for multi-project classifier training (semicolon-separated) |
+| `cls_pool_search_dir` | `_(empty)_` | Folder scanned for poolable BFS projects (defaults to the parent of the project root) |
 | `cls_min_confidence` | `0.5` | Minimum classification confidence |
 | `cls_template_source` | `Mitotic Stages (Default)` | Annotation template source |
 | `cls_annotation_save_name` | `annotations` | Annotation file name |
@@ -678,7 +685,7 @@ _1 parameter(s) in stage `general`._
 
 ## Load_Data
 
-_31 parameter(s) in stage `load_data`._
+_32 parameter(s) in stage `load_data`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -696,6 +703,7 @@ _31 parameter(s) in stage `load_data`._
 | `crop_z_obj_min_area` | `30` | Only used when crop_z_obj_count=True: minimum connected-component area (px) to count as a nucleus/membrane object. Excludes single-pixel noise specks. Lower to keep dimmer/smaller boundary objects. |
 | `crop_z_obj_max_area` | `4000` | Only used when crop_z_obj_count=True: maximum connected-component area (px) to count as an object. Excludes very large diffuse blobs. Raise if objects are larger at your resolution. |
 | `crop_z_obj_min_count` | `1` | Only used when crop_z_obj_count=True: minimum number of compact objects a slice must have to be inside the Z-extent. 1 = most inclusive (stop at the last slice with any object). |
+| `crop_z_obj_min_count_frac` | `0.10` | Only used when crop_z_obj_count=True: a slice must also reach this fraction of the PEAK per-slice object count to be inside the Z-extent. Scales the floor to how dense the sample is, so a stack whose empty planes still yield a stray object or two does not extend the Z range to the full stack. 0 disables (crop_z_obj_min_count alone). |
 | `crop_z_obj_pad` | `4` | Only used when crop_z_obj_count=True: extend the object-count Z bounds by this many slices on each side (clamped to the stack). A small generous margin so dim boundary slices just past the last countable object are kept (bias toward more slices, never crop too early). |
 | `crop_xy_mip_stretch_pct` | `98.5` | XY-crop detection: high percentile for contrast-stretching the ROI-channel Z-MIP before a low Otsu threshold finds the tissue edge. A LOW value (98-99) blows out the brightest few % of pixels so the DIM membrane edge survives — missing dim edge signal (cropping into tissue) is worse than saturating hot pixels. Robust to granular out-of-focus scatter that makes a raw percentile/robust threshold blow the XY box up to the full frame. |
 | `crop_xy_mip_close_iter` | `10` | XY-crop detection: binary_closing iterations to consolidate the fragmented membrane MIP mask into a solid tissue region before taking its largest-connected-component bbox. Larger = fills bigger gaps in the membrane network. |

@@ -1959,6 +1959,7 @@ def _run_merge_detection_and_resegmentation(
     save_analysis: bool,
     save_crops: bool,
     crop_preprocess_kwargs: dict | None = None,
+    reseg_eval_kwargs: dict | None = None,
 ) -> np.ndarray:
     """Detect merged nuclei and split them via targeted 3D-flow re-segmentation (S1).
 
@@ -2003,6 +2004,7 @@ def _run_merge_detection_and_resegmentation(
         return nuclei_masks
     borrowed = reseg_model is not model
 
+    n_split = n_no_fragments = n_eval_failed = n_crop_failed = 0
     try:
         new_id_start = int(nuclei_masks.max()) + 1
         for merged_info in merged_nuclei:
@@ -2010,6 +2012,10 @@ def _run_merge_detection_and_resegmentation(
                 volume, nuclei_masks, merged_info, padding=merged_padding
             )
             if volume_crop is None or crop_coords is None:
+                # create_merged_nucleus_crop_gpu returns (None, None, None) from
+                # a bare except that also catches a missing CuPy, so this is
+                # counted rather than skipped in silence.
+                n_crop_failed += 1
                 continue
 
             crop_preprocessed = preprocess_merged_nucleus_crop(
@@ -2025,10 +2031,16 @@ def _run_merge_detection_and_resegmentation(
                     batch_size=reseg_batch_size,
                     anisotropy=anisotropy,
                     gpu_device=gpu_device,
+                    # The seg_reseg_* settings. Without these the pipeline ran
+                    # the eval function's own defaults, so a reviewer who found
+                    # values that split an object and wrote them to the CSV got
+                    # nothing here -- the settings existed and were ignored.
+                    **(reseg_eval_kwargs or {}),
                 )
                 del _flows, _styles
             except Exception as reseg_e:
                 logger.warning(f"Re-segmentation of object {merged_info.get('obj_id')} failed: {reseg_e}")
+                n_eval_failed += 1
                 continue
 
             nuclei_masks, new_ids = integrate_resegmented_results_gpu(
@@ -2040,6 +2052,13 @@ def _run_merge_detection_and_resegmentation(
                 merged_min_overlap_ratio=merged_min_overlap_ratio,
             )
             merged_info["new_object_ids"] = new_ids
+            if new_ids:
+                n_split += 1
+            else:
+                # Not an error, and not nothing: the object was flagged as
+                # merged and came back whole. Counted so a run cannot report
+                # "found N merged nuclei" and quietly split none of them.
+                n_no_fragments += 1
             new_id_start = int(nuclei_masks.max()) + 1
 
             if save_crops:
@@ -2062,6 +2081,22 @@ def _run_merge_detection_and_resegmentation(
     finally:
         if borrowed:
             _return_model_to_pool(model_cache, gpu_device, "nuclei", reseg_model)
+
+    summary = (
+        f"Merge re-segmentation: {n_split} of {len(merged_nuclei)} detected object(s) split "
+        f"(no fragments: {n_no_fragments}, crop failed: {n_crop_failed}, eval failed: {n_eval_failed})"
+    )
+    if n_split:
+        logger.info(summary)
+    else:
+        # Every layer below returns an empty result from an except that also
+        # catches a missing CuPy, so "detected N, split none" is indistinguishable
+        # from "the GPU stack is absent" unless it is said out loud.
+        logger.warning(
+            f"{summary}. Merge detection flagged objects but none were split -- check that cupy and "
+            f"cellpose are installed and that seg_reseg_* settings are permissive enough "
+            f"(eval settings used: {reseg_eval_kwargs or 'defaults'})"
+        )
 
     if save_analysis:
         save_merged_analysis(merged_nuclei, str(output_dir), base_name, save_merged_analysis=True)
@@ -3679,6 +3714,8 @@ def run_segmentation(
             # preprocessed nuclei volume/mask BEFORE un-cropping so crop coords
             # line up. Previously fully plumbed but never invoked.
             if enable_merged:
+                from .reseg_settings import ResegSettings
+
                 try:
                     with performance_timer(
                         "nuclei_merge_resegmentation", scene=_perf_scene, timepoint=_perf_tp, method=seg_method
@@ -3705,6 +3742,10 @@ def run_segmentation(
                             save_analysis=save_merged_analysis_enabled,
                             save_crops=save_merged_crops_enabled,
                             crop_preprocess_kwargs=crop_preprocess_kwargs,
+                            # Read through ResegSettings so the pipeline and the
+                            # review GUI resolve the seg_reseg_* keys with one
+                            # set of rules and cannot disagree about them.
+                            reseg_eval_kwargs=ResegSettings.from_params(params).eval_kwargs(),
                         )
                 except Exception as merge_e:
                     # Merge re-segmentation is an enhancement; never fail the

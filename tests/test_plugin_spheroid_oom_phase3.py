@@ -303,7 +303,7 @@ class TestThicknessColonyBboxParity:
         assert set(a) == set(b)
         for k in a:
             if k == "_cell_rows":
-                assert a[k] == b[k], f"_cell_rows differ"
+                assert a[k] == b[k], "_cell_rows differ"
                 continue
             va, vb = a[k], b[k]
             if isinstance(va, np.ndarray) or isinstance(vb, np.ndarray):

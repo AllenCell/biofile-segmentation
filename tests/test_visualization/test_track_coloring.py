@@ -18,11 +18,13 @@ class TestColorMapping:
         # Create mock labels layer
         class MockColormap:
             def __init__(self):
-                self.colors = np.array([
-                    [1.0, 0.0, 0.0, 1.0],  # Red
-                    [0.0, 1.0, 0.0, 1.0],  # Green
-                    [0.0, 0.0, 1.0, 1.0],  # Blue
-                ])
+                self.colors = np.array(
+                    [
+                        [1.0, 0.0, 0.0, 1.0],  # Red
+                        [0.0, 1.0, 0.0, 1.0],  # Green
+                        [0.0, 0.0, 1.0, 1.0],  # Blue
+                    ]
+                )
                 self.name = "test_colormap"
 
         class MockLabelsLayer:
@@ -101,10 +103,12 @@ class TestDirectLabelColormap:
         # Create mock labels layer
         class MockColormap:
             def __init__(self):
-                self.colors = np.array([
-                    [1.0, 0.0, 0.0, 1.0],
-                    [0.0, 1.0, 0.0, 1.0],
-                ])
+                self.colors = np.array(
+                    [
+                        [1.0, 0.0, 0.0, 1.0],
+                        [0.0, 1.0, 0.0, 1.0],
+                    ]
+                )
                 self.name = "test"
 
         class MockLabelsLayer:
@@ -132,10 +136,12 @@ class TestColorSynchronization:
         # Create minimal mock objects
         class MockColormap:
             def __init__(self):
-                self.colors = np.array([
-                    [1.0, 0.0, 0.0, 1.0],
-                    [0.0, 1.0, 0.0, 1.0],
-                ])
+                self.colors = np.array(
+                    [
+                        [1.0, 0.0, 0.0, 1.0],
+                        [0.0, 1.0, 0.0, 1.0],
+                    ]
+                )
                 self.name = "test"
 
         class MockLabelsLayer:
@@ -152,12 +158,14 @@ class TestColorSynchronization:
         tracks_layer = MockTracksLayer()
 
         # Create simple track data: [track_id, time, z, y, x]
-        track_data = np.array([
-            [1, 0, 50, 100, 200],
-            [1, 1, 51, 101, 201],
-            [2, 0, 60, 110, 210],
-            [2, 1, 61, 111, 211],
-        ])
+        track_data = np.array(
+            [
+                [1, 0, 50, 100, 200],
+                [1, 1, 51, 101, 201],
+                [2, 0, 60, 110, 210],
+                [2, 1, 61, 111, 211],
+            ]
+        )
 
         # Test synchronization
         result = sync_track_colors_direct(tracks_layer, labels_layer, track_data)
@@ -183,9 +191,7 @@ class TestColormapChangeCallback:
         labels_layer = MockLayer()
         track_data = np.array([[1, 0, 50, 100, 200]])
 
-        callback = create_colormap_change_callback(
-            tracks_layer, labels_layer, track_data
-        )
+        callback = create_colormap_change_callback(tracks_layer, labels_layer, track_data)
 
         assert callable(callback)
 

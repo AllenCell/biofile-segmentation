@@ -260,3 +260,26 @@ class TestMergeWithFeaturesEmptySceneNoWildcard:
         # With strict scene filtering, the empty-scene annotation matches
         # no real-scene row in features → nothing is labeled.
         assert merged["annotation"].isna().all(), "empty scene_id must not wildcard-match loaded-scene features"
+
+
+@pytest.mark.unit
+class TestFourPartKeyDestructuring:
+    """The annotation key is (dataset_id, scene_id, object_id, timepoint).
+
+    Any lookup that destructures it has to consume all four parts. These two
+    getters unpacked three and raised ``ValueError`` for every populated
+    manager — with no test invoking them, that shipped twice.
+    """
+
+    def _manager(self) -> AnnotationManager:
+        manager = AnnotationManager(template=_template())
+        manager.add_annotation(object_id=1, timepoint=1, label="healthy", scene_id="S0", dataset_id="plate_a")
+        manager.add_annotation(object_id=1, timepoint=2, label="apoptotic", scene_id="S0", dataset_id="plate_a")
+        manager.add_annotation(object_id=2, timepoint=1, label="healthy", scene_id="S1", dataset_id="plate_b")
+        return manager
+
+    def test_get_annotations_for_object_returns_every_timepoint(self):
+        assert self._manager().get_annotations_for_object(1) == {1: "healthy", 2: "apoptotic"}
+
+    def test_get_annotations_for_timepoint_returns_every_object(self):
+        assert self._manager().get_annotations_for_timepoint(1) == {1: "healthy", 2: "healthy"}

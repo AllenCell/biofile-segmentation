@@ -95,6 +95,10 @@ seg_merged_min_overlap_ratio,0.5,segment,Merged min overlap ratio
 seg_save_merged_analysis,True,segment,Save merged analysis results
 seg_save_merged_crops,True,segment,Save merged nuclei crops
 seg_reseg_batch_size,16,segment,Re-segmentation batch size
+seg_reseg_flow_threshold,0.0,segment,Flow error threshold for merged-nucleus re-segmentation (0 = accept all flows)
+seg_reseg_cellprob_threshold,0.0,segment,Cell probability threshold for re-segmentation; lower splits more readily
+seg_reseg_min_size,1000,segment,Minimum voxel count for a re-segmented fragment to be kept
+seg_reseg_flow3d_smooth,1.5,segment,3D flow smoothing sigma for re-segmentation (lower preserves finer separations)
 seg_enable_crop_preprocessing,True,segment,Enable crop preprocessing
 seg_crop_normalize,True,segment,Crop normalization
 seg_crop_norm3d,True,segment,Crop 3D normalization

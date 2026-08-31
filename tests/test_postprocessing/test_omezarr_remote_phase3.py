@@ -22,7 +22,6 @@ import pytest
 
 import bfs2.postprocessing.omezarr_converter as oc
 
-
 # ---------------------------------------------------------------------------
 # I23: fsspec-aware source open via get_bioimage_kwargs
 # ---------------------------------------------------------------------------

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -27,6 +28,12 @@ if TYPE_CHECKING:
     import napari
 
 logger = logging.getLogger(__name__)
+
+# Bumped whenever the row-click/selection behaviour changes. Printed when the
+# annotation interface is created, because these fixes get tested by copying
+# this file into an installed .venv and there was no way to tell from a log
+# whether the running copy contained the fix being discussed.
+ANNOTATION_WIDGET_BUILD = "sheet-review-launch-2026-08-19"
 
 
 # Shared styling for the annotation-summary and predictions tables.
@@ -78,7 +85,7 @@ def _make_highlight_delegate():
     Returns a new delegate instance each call so a single delegate object
     isn't shared between two tables (Qt doesn't like that).
     """
-    from qtpy.QtGui import QBrush, QColor, QFont
+    from qtpy.QtGui import QBrush, QColor, QFont, QPalette
     from qtpy.QtWidgets import QStyle, QStyledItemDelegate
 
     selection_active_bg = QColor(_SELECTION_BG_HEX)
@@ -95,8 +102,14 @@ def _make_highlight_delegate():
                 active = bool(option.state & QStyle.State_Active)
                 bg = selection_active_bg if active else selection_inactive_bg
                 option.backgroundBrush = QBrush(bg)
-                option.palette.setColor(option.palette.Highlight, bg)
-                option.palette.setColor(option.palette.HighlightedText, selection_fg)
+                # Read-modify-write: `option.palette` may hand back a copy,
+                # and the roles must be the scoped `QPalette.ColorRole.*`
+                # names — PySide6 only forgives the unscoped aliases on the
+                # class, not on a QPalette instance.
+                palette = option.palette
+                palette.setColor(QPalette.ColorRole.Highlight, bg)
+                palette.setColor(QPalette.ColorRole.HighlightedText, selection_fg)
+                option.palette = palette
                 # Bold the text so the contrast is unmistakable.
                 bold = QFont(option.font)
                 bold.setBold(True)
@@ -116,7 +129,9 @@ def _make_highlight_delegate():
                 # the state is NOT selected so Qt doesn't re-fill with the
                 # stylesheet's selection color.
                 option.state &= ~QStyle.State_Selected
-                option.palette.setColor(option.palette.Text, selection_fg)
+                palette = option.palette
+                palette.setColor(QPalette.ColorRole.Text, selection_fg)
+                option.palette = palette
             super().paint(painter, option, index)
 
     return _HighlightRowDelegate()
@@ -184,6 +199,433 @@ def _apply_selected_row_highlight(native_table) -> None:
         logger.debug(f"Could not install selected-row delegate: {exc}")
 
 
+# Cap on the largest label value for which per-label Z centres are
+# pre-computed; see z_centers_for_all_labels.
+MAX_Z_CENTER_LABELS = 1_000_000
+
+# Fill for objects NOT in the current row selection, as RGBA floats.
+#
+# The primary (cell) layer keeps the original faint grey — big masks stay
+# readable at alpha 0.3 and it puts all the emphasis on the selected class
+# colour. Secondary layers (C1 / nuclei) need a more opaque grey: nuclei are
+# small, so once every unselected label fell through to alpha 0.3 the whole
+# layer read as having disappeared. C0 and C1 are harmonized to share object
+# ids, so the selected object still gets its class colour on both. Cell masks
+# can carry extra fragments that overlap no nucleus; those are numbered above
+# the harmonized range and exist only in C0, so selecting one legitimately
+# highlights nothing on C1 — hence this fill has to stay legible on its own.
+_UNSELECTED_RGBA = (0.5, 0.5, 0.5, 0.3)
+_UNSELECTED_RGBA_SECONDARY = (0.6, 0.6, 0.6, 0.75)
+
+
+def header_label(model, column: int) -> str:
+    """Header text for ``column``, or "" when it cannot be read.
+
+    ``model.headerData(col, 1, 0)`` worked under PyQt5, which coerced ints to
+    enums. PySide6 does not: it raises
+
+        TypeError: headerData called with wrong argument types (int, int, int)
+
+    Every prediction row click raised here before doing anything, so the View
+    Predictions panel highlighted nothing and navigated nowhere — and the
+    canvas->row sync raised on every mask click too. Same PySide6 scoped-enum
+    trap as the QPalette crash: PyQt5 was permissive, PySide6 is not.
+
+    Role stays an int (PySide6 accepts that); only the ORIENTATION must be the
+    real enum.
+    """
+    from qtpy.QtCore import Qt
+
+    try:
+        value = model.headerData(int(column), Qt.Orientation.Horizontal, Qt.ItemDataRole.DisplayRole)
+    except Exception as exc:  # noqa: BLE001 - a header we cannot read is not fatal
+        logger.debug(f"Could not read header for column {column}: {exc}")
+        return ""
+    return "" if value is None else str(value)
+
+
+def labels_z_axis(ndim: int) -> int | None:
+    """Viewer axis holding Z for a labels layer of ``ndim`` dims, else None.
+
+    Only ``(T, Z, Y, X)`` has an unambiguous Z, and that is what this app
+    loads. A 3D layer cannot be resolved from shape alone — ``(T, Y, X)`` and
+    ``(Z, Y, X)`` are indistinguishable — and guessing was actively wrong: the
+    Z navigation treated the whole 3D array as one volume, so the "Z centre"
+    it computed was really a timepoint index, and writing it to axis 1 moved
+    the canvas along Y to an unrelated spatial position.
+
+    Returning None makes the callers skip Z navigation, which is the correct
+    outcome for a layer with no Z to navigate.
+    """
+    return 1 if ndim == 4 else None
+
+
+def z_centers_for_all_labels(volume) -> dict[int, float]:
+    """Z centre of every label in one pass, as ``{label: z}``.
+
+    Scanning the volume per click costs ~200 ms on a (305, 1271, 1263) stack —
+    measured, not estimated — and that is paid again for every row clicked at
+    the same timepoint. ``find_objects`` returns each label's bounding box from
+    a single pass, so the per-click cost afterwards is a dict lookup.
+
+    The bounding-box midpoint is used rather than the intensity-weighted
+    centroid: for navigation the difference is at most a slice or two, and it
+    avoids a second full pass. Returns an empty dict when the labels cannot be
+    scanned, which the caller treats as "fall back to the per-object scan".
+    """
+    import numpy as np
+
+    volume = np.asarray(volume)
+    if volume.ndim != 3 or not np.issubdtype(volume.dtype, np.integer):
+        return {}
+    try:
+        from scipy.ndimage import find_objects
+    except ImportError:
+        return {}
+    max_label = int(volume.max(initial=0))
+    if max_label <= 0 or max_label > MAX_Z_CENTER_LABELS:
+        # find_objects allocates one slot per label value up to the maximum,
+        # so a sparse mask with huge ids would allocate proportionally.
+        return {}
+    centers: dict[int, float] = {}
+    for label, slices in enumerate(find_objects(volume), start=1):
+        if slices is None:
+            continue
+        z_slice = slices[0]
+        centers[label] = (z_slice.start + z_slice.stop - 1) / 2.0
+    return centers
+
+
+def z_center_of_label(volume, label_id) -> float | None:
+    """Return the Z centre of mass of ``label_id`` in a (Z, Y, X) volume.
+
+    Equivalent to the Z component of ``scipy.ndimage.center_of_mass`` on the
+    label's mask, but in a single reduction. The row-click handler used to run
+    three separate full-volume passes (``==``, ``.any()``, ``center_of_mass``)
+    on every click, which is expensive on a full Z-stack.
+
+    Returns None when the label isn't present, so the caller leaves the
+    current Z alone rather than jumping to slice 0.
+
+    Plain numpy on purpose, not ``get_array_module_from_array``: this is CPU
+    display code and the input is always a host array (the caller computes it
+    off a Dask-backed napari layer), matching the rest of
+    ``bfs2/visualization``. Reaching for the xp abstraction here would pull
+    CuPy into the napari process for no benefit.
+    """
+    import numpy as np
+
+    counts = (volume == label_id).sum(axis=(1, 2))
+    total = counts.sum()
+    if not total:
+        return None
+    return float((np.arange(counts.size) * counts).sum() / total)
+
+
+# Fill for the mask the user just clicked when it has no annotation yet.
+# Opaque mid-grey: it has to read as deliberate against the random label
+# palette, which is saturated, so a translucent grey would just look like a
+# dimmed cell.
+_CLICKED_MASK_RGBA = (0.55, 0.55, 0.55, 1.0)
+
+
+def build_click_feedback_colors(base_colormap, label_ids, clicked_id, clicked_rgba=_CLICKED_MASK_RGBA):
+    """Colors that mark one mask grey and leave every other mask alone.
+
+    Clicking an *unannotated* mask gave no visual feedback at all — the only
+    sign anything happened was the object_id field changing in the widget, so
+    there was no way to confirm the right cell had been picked. Annotated
+    masks already answer this with their class color, which is why this only
+    applies to unannotated ones.
+
+    Every other label keeps the exact color it is showing now, read back out
+    of ``base_colormap``. That is the whole point: a colormap listing only the
+    clicked label would drop everything else to a single default and destroy
+    the surrounding context.
+
+    Returns a ``color_dict`` for ``DirectLabelColormap``, or None if the
+    labels present could not be enumerated — better no feedback than
+    flattening the view.
+    """
+    if label_ids is None:
+        return None
+    # Iterate rather than truth-test: `not label_ids` raises "truth value of an
+    # array is ambiguous" on the numpy arrays this is called with.
+    ids = [int(i) for i in label_ids if int(i) != 0]
+    if not ids:
+        return None
+
+    import numpy as _np
+
+    try:
+        mapped = base_colormap.map(_np.asarray(ids, dtype=_np.int64))
+    except Exception as exc:  # noqa: BLE001 - feedback is best-effort
+        print(f"[DEBUG] Could not read current label colors: {exc}")
+        return None
+
+    colors: dict = {int(i): tuple(float(c) for c in rgba) for i, rgba in zip(ids, mapped, strict=False)}
+    colors[int(clicked_id)] = tuple(float(c) for c in clicked_rgba)
+    # Anything outside the volume's label set is background.
+    colors[None] = (0.0, 0.0, 0.0, 0.0)
+    return colors
+
+
+def describe_clear_scope(annotations_to_clear) -> str:
+    """One line describing what a Clear Annotation is about to delete.
+
+    Spells out the scene count because that is the surprising part: the clear
+    is NOT filtered to the loaded scene, unlike the highlight path, so a
+    select-all reaches every scene in the file.
+    """
+    n = len(annotations_to_clear)
+    scenes = sorted({str(scene or "") for _, _, scene in annotations_to_clear})
+    named = [s for s in scenes if s]
+    plural = "annotation" if n == 1 else "annotations"
+    if len(named) > 1:
+        return f"{n} {plural} across {len(named)} scenes"
+    if named:
+        return f"{n} {plural} in {named[0]}"
+    return f"{n} {plural}"
+
+
+def confirm_bulk_clear(annotations_to_clear) -> bool:
+    """Ask before deleting more than one annotation. True means go ahead.
+
+    The corner select-all handle selects every row in the table — 889 of them
+    in a real session — and Clear Annotation applies to the whole selection,
+    across every scene, then autosaves. A misplaced click was one keystroke
+    from wiping a training set with only an ``[INFO] Cleared N annotation(s)``
+    line to show for it.
+
+    Single-row clears are never interrupted; that is the normal workflow.
+
+    If no Qt binding or no running application is available we cannot ask, so
+    we proceed and say so loudly. That path is tests only — the button exists
+    solely inside a running GUI — and failing closed there would make Clear
+    silently do nothing, which is its own trap.
+    """
+    if len(annotations_to_clear) <= 1:
+        return True
+
+    scope = describe_clear_scope(annotations_to_clear)
+    try:
+        from qtpy.QtWidgets import QApplication, QMessageBox
+
+        if QApplication.instance() is None:
+            raise RuntimeError("no running QApplication")
+    except Exception as exc:  # noqa: BLE001 - never block the GUI on a dialog
+        print(f"[WARN] Could not confirm bulk clear ({exc}); deleting {scope}")
+        return True
+
+    answer = QMessageBox.question(
+        None,
+        "Clear annotations?",
+        f"Delete {scope}?\n\nThis cannot be undone and is saved immediately.",
+        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+        QMessageBox.StandardButton.Cancel,
+    )
+    confirmed = answer == QMessageBox.StandardButton.Yes
+    print(f"[INFO] Bulk clear of {scope}: {'confirmed' if confirmed else 'cancelled'}")
+    return confirmed
+
+
+def make_paint_guard(state, syncing):
+    """Build the context manager that holds canvas handlers off during writes.
+
+    napari's ``Labels._set_colormap`` re-emits ``events.selected_label``, so
+    assigning ``layer.colormap`` — not only ``selected_label`` — is read back
+    as a user click by every panel subscribed to that event. On a secondary
+    layer nobody clicked (C1, whose ``selected_label`` sits at its default 1)
+    the handlers then act on the wrong object, and each repaint re-emits:
+    object 20 selects object 1 selects object 20, forever, until the GUI
+    watchdog dumps the stacks. Every layer write must therefore be wrapped.
+
+    ``syncing`` alone is not enough: the predictions panel's canvas handler
+    does not read it, which is how an annotation repaint escaped into that
+    panel and came straight back. Prefer the predictions panel's own guard
+    (``state._painting_layers`` — it holds BOTH flags) and fall back to
+    ``syncing`` only when no predictions panel exists.
+
+    Re-entrant: a nested acquisition releases nothing the outer one holds.
+    """
+
+    @contextmanager
+    def _painting_labels_layers():
+        hold_both = getattr(state, "_painting_layers", None)
+        if hold_both is not None:
+            with hold_both():
+                yield
+            return
+        held = not syncing[0]
+        if held:
+            syncing[0] = True
+        try:
+            yield
+        finally:
+            if held:
+                syncing[0] = False
+
+    return _painting_labels_layers
+
+
+def _row_selection_is_protected(state) -> bool:
+    """True while a cross-scene row click owns the table selection.
+
+    Loading a scene adds every Labels layer, and each one fires
+    ``selected_label`` with its default of 1. On a secondary (nuclei) layer
+    that label is almost never annotated, so the canvas->table handler treated
+    it as "user clicked an unannotated cell": it cleared the table selection
+    AND ran its colormap recovery, which strips the class-color highlight and
+    leaves the cell grey. Both reported symptoms, one event.
+
+    ``_pending_row_selection`` is what must be checked, not just
+    ``_protected_row``. The order in a real run is:
+
+        C0 selected_label=168   -> row selected
+        C1 selected_label=1     -> THIS clear, and the highlight reset
+        _select_summary_row     -> arms _protected_row (too late)
+
+    ``_pending_row_selection`` is armed back in the scene-switch request,
+    before any layer is added, so it is the flag that is actually set when the
+    damaging event arrives. Checking only ``_protected_row`` is why the row
+    still came back deselected — and why it was intermittent, since it
+    depended on which fired first.
+    """
+    return (
+        getattr(state, "_pending_row_selection", None) is not None or getattr(state, "_protected_row", None) is not None
+    )
+
+
+def apply_selected_label(layers, object_id) -> int:
+    """Point EVERY Labels layer at the same object. Returns how many took it.
+
+    Setting it on the primary layer alone is invisible in 2D — with "show
+    selected" off, all masks render and the highlight colour is what marks the
+    object — but it is glaring in 3D. There each layer draws ONLY its own
+    ``selected_label``, so a nuclei layer left at its default of 1 renders
+    cell 1's nucleus beside the selected cell: a nucleus apparently outside
+    its cell. "Show selected" is not optional in 3D either, since the full
+    field occludes the object under review.
+
+    This used to be primary-only on purpose: assigning it on a secondary layer
+    re-emits ``events.selected_label`` and the canvas handlers read that back
+    as a click on a layer nobody touched. Callers must hold the paint guard,
+    which is what makes those writes safe now — that is the whole reason it
+    exists (see make_paint_guard).
+
+    An id absent from a layer is not an error: a cell with no nucleus in the
+    nuclei mask simply renders nothing there, which is the truth.
+    """
+    applied = 0
+    for layer in layers:
+        try:
+            layer.selected_label = int(object_id)
+            applied += 1
+        except Exception as exc:  # noqa: BLE001 - one bad layer must not stop the rest
+            logger.debug(f"Could not set selected_label on {getattr(layer, 'name', layer)!r}: {exc}")
+    return applied
+
+
+def show_selected_only_in_3d(ndisplay: int) -> bool:
+    """Whether the selection highlight should isolate the selected label.
+
+    3D only. napari draws the Labels layers without sorting the selected label
+    to the front, so any mask in front of it occludes it whatever the opacity
+    — the object under review is buried in the field. Isolating it is the only
+    way to see it.
+
+    In 2D the opposite is true, and it was a reported bug: isolating hid every
+    other mask, so after clicking one cell the user had to turn "show selected"
+    off by hand before they could find the next one. There, every mask stays
+    visible and colour marks the selection.
+    """
+    return int(ndisplay) == 3
+
+
+def apply_show_selected(layers, enabled: bool) -> int:
+    """Set napari's "show selected label" on EVERY Labels layer.
+
+    Both layers, always: isolating the cell but not its nucleus (or the other
+    way round) leaves the canvas showing one of the pair against the full field
+    of the other, which is the occlusion this exists to avoid.
+    """
+    applied = 0
+    for layer in layers:
+        try:
+            if not hasattr(layer, "show_selected_label"):
+                continue
+            layer.show_selected_label = bool(enabled)
+            applied += 1
+        except Exception as exc:  # noqa: BLE001 - one bad layer must not stop the rest
+            logger.debug(f"Could not set show_selected_label on {getattr(layer, 'name', layer)!r}: {exc}")
+    return applied
+
+
+def ordered_labels_layers(layers, primary=None) -> list:
+    """Return ``layers`` with ``primary`` first, otherwise in viewer order.
+
+    Row-click highlighting applies to every Labels layer (a session commonly
+    has cell segmentation *and* nuclei loaded as separate sources), but the
+    primary layer must be handled first because its original colormap is
+    tracked separately from the secondaries'.
+    """
+    if primary is not None and any(layer is primary for layer in layers):
+        return [primary] + [layer for layer in layers if layer is not primary]
+    return list(layers)
+
+
+# Delays (ms) at which the post-scene-switch row re-selection is attempted.
+# Spread wide because the table can be repopulated by several independent
+# paths after a scene loads, and the last one wins.
+_RESELECT_RETRY_MS: tuple[int, ...] = (0, 150, 400, 900)
+
+
+def resolve_visible_annotations(state) -> list:
+    """The annotation list the summary table was populated from.
+
+    Table row indices are indices into *this* list, so a caller must never
+    substitute a different one — resolving a row against the wrong list picks
+    a different cell, and in the clear path deletes a different record.
+
+    ``None`` means ``update_summary`` has not run yet, so the full list is the
+    best available. ``[]`` is a real answer, not a missing one: a filter is
+    hiding every row. Falling back there would index the full list against a
+    table showing nothing, which is the bug this helper exists to prevent
+    recurring — the same conflation had drifted into four separate call sites.
+    """
+    visible = getattr(state, "_summary_visible_annotations", None)
+    if visible is not None:
+        return visible
+    manager = getattr(state, "annotation_manager", None)
+    if manager is None:
+        return []
+    return manager.get_all_annotations()
+
+
+def find_summary_row(
+    visible_annotations,
+    object_id: int,
+    storage_timepoint: int,
+    scene_id: str,
+) -> int | None:
+    """Index of the summary row for one object, or None if it isn't visible.
+
+    ``visible_annotations`` is the list the table was populated from, so the
+    index returned is a *source-model* row. None means the object has no row
+    on screen — usually an active filter hiding it — which the caller should
+    report rather than treat as an error.
+    """
+    for row_idx, ann in enumerate(visible_annotations or []):
+        if annotation_matches_mask_click(
+            ann,
+            selected_id=int(object_id),
+            storage_t=int(storage_timepoint),
+            current_scene=str(scene_id or ""),
+        ):
+            return row_idx
+    return None
+
+
 def annotation_matches_mask_click(
     ann: dict,
     selected_id: int,
@@ -216,37 +658,102 @@ def annotation_matches_mask_click(
     return ann_scene == cur_scene
 
 
-def _make_numeric_sort_proxy_model(numeric_columns: set[str]):
-    """Factory: QSortFilterProxyModel subclass that sorts given columns numerically.
+def configure_predictions_table(native_table, on_header_clicked=None) -> None:
+    """Set up the predictions table's selection, styling and header sorting.
 
-    Without this, Qt sorts DisplayRole strings lexicographically — "10" sorts
-    before "2", which is wrong for Object ID / Track ID / Timepoint. Scene ID
-    stays as a string sort (alphanumeric scene names like "Pos0", "Pos1",
-    "plate1_A1_P0" should stay in natural string order).
+    The order matters. Callers wrap this in a best-effort ``try/except``, so
+    anything that raises before the selection calls leaves the table at Qt's
+    defaults — single-cell selection, no visible highlight — and every symptom
+    then looks like a broken selection handler rather than a skipped setup
+    line. Installing a ``QSortFilterProxyModel`` here used to do exactly that:
+    magicgui's ``Table`` is a ``QTableWidget``, whose ``setModel()`` is a
+    private method that raises, and it took row selection, the selected-row
+    highlight and the corner-button select-all down with it.
     """
-    from qtpy.QtCore import QSortFilterProxyModel
+    from qtpy.QtWidgets import QAbstractItemView, QSizePolicy
 
-    class _NumericSortProxyModel(QSortFilterProxyModel):
-        def lessThan(self, left, right):  # type: ignore[override]
-            model = self.sourceModel()
-            if model is None:
-                return super().lessThan(left, right)
-            try:
-                header = model.headerData(left.column(), 1, 0)
-                col_name = str(header) if header is not None else ""
-            except Exception:
-                col_name = ""
-            left_val = left.data()
-            right_val = right.data()
-            if col_name in numeric_columns:
-                try:
-                    return float(left_val) < float(right_val)
-                except (TypeError, ValueError):
-                    pass
-            # Fall back to string comparison (handles Scene ID, class names)
-            return str(left_val or "") < str(right_val or "")
+    native_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+    native_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    # Same high-contrast selected-row styling as the annotation summary, so
+    # mask-click sync lands on an obvious highlighted row here too.
+    _apply_selected_row_highlight(native_table)
+    # Top-left corner button selects every row (matches the summary table).
+    native_table.setCornerButtonEnabled(True)
+    # Qt's own sort stays off; header clicks re-sort the dataframe instead.
+    native_table.setSortingEnabled(False)
 
-    return _NumericSortProxyModel
+    # Generous minimum height so many predictions are visible without requiring
+    # manual resize. Safe because _apply_dock_features removes
+    # FramelessWindowHint on floating docks, letting the OS handle drag/resize.
+    native_table.setMinimumHeight(400)
+    native_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+    header = native_table.horizontalHeader()
+    if header is not None:
+        header.setStretchLastSection(True)
+        header.setSectionsClickable(True)
+        header.setSortIndicatorShown(True)
+        if on_header_clicked is not None:
+            header.sectionClicked.connect(on_header_clicked)
+
+
+def prediction_rows_for_objects(model, object_ids, storage_timepoint, scene_id) -> list[int]:
+    """Row indices in the predictions table for the given object ids.
+
+    Matched by (scene, object id, timepoint) read out of the model, never by
+    position: the table is re-sorted on header clicks, so a row index is not
+    an object id and the two drift apart the moment anything is sorted. The
+    scene match is strict when the table carries a Scene ID column — the same
+    (object_id, timepoint) exists in most scenes, and picking the wrong one
+    highlights an unrelated cell.
+
+    Returns rows in table order; ``[]`` when nothing matches.
+    """
+    if model is None or not object_ids or storage_timepoint is None:
+        return []
+    try:
+        wanted = {int(o) for o in object_ids}
+        want_t = int(storage_timepoint)
+    except (TypeError, ValueError):
+        return []
+    if not wanted:
+        return []
+    columns = {header_label(model, c): c for c in range(model.columnCount())}
+    obj_col = columns.get("Object ID")
+    tp_col = columns.get("Timepoint")
+    scene_col = columns.get("Scene ID")
+    if obj_col is None or tp_col is None:
+        return []
+
+    rows: list[int] = []
+    for row in range(model.rowCount()):
+        try:
+            row_obj = int(model.data(model.index(row, obj_col)))
+            row_t = int(model.data(model.index(row, tp_col)))
+        except (TypeError, ValueError):
+            continue
+        if row_obj not in wanted or row_t != want_t:
+            continue
+        if scene_col is not None:
+            row_scene = str(model.data(model.index(row, scene_col)) or "")
+            if row_scene != str(scene_id or ""):
+                continue
+        rows.append(row)
+    return rows
+
+
+# Predictions table header -> predictions dataframe column. Sorting happens on
+# the dataframe (where Object ID / Timepoint / Confidence are already numeric)
+# rather than on the table's DisplayRole strings, which would put "10" before
+# "2". magicgui's Table is a QTableWidget, so a QSortFilterProxyModel is not an
+# option: QTableWidget.setModel() is private and raises.
+_PRED_COLUMN_TO_FRAME = {
+    "Scene ID": "scene_id",
+    "Object ID": "object_id",
+    "Timepoint": "timepoint",
+    "Predicted Class": "predicted_class",
+    "Confidence": "confidence",
+}
 
 
 def create_annotation_summary_widget(state: AnnotationState, template: Any):
@@ -303,6 +810,14 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
     # accept one, which is why header clicks were falling back to lexicographic
     # order ("10" before "2").
     _sort_state = {"column": None, "ascending": True}
+
+    def _table_has_selection() -> bool:
+        """True if the table currently has at least one selected row."""
+        try:
+            selection_model = annotations_table.native.selectionModel()
+            return selection_model is not None and bool(selection_model.selectedRows())
+        except (AttributeError, RuntimeError):
+            return False
 
     # Configure table to expand and show more rows
     try:
@@ -473,6 +988,17 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
 
         # Repopulate the table in the freshly sorted order, then reflect the
         # active sort column/direction in the header indicator.
+        #
+        # Hold the canvas<->table sync guard across the repopulate. Replacing
+        # the table contents makes Qt emit itemSelectionChanged, and the
+        # handler cannot tell that from a click: it read whatever row Qt was
+        # left sitting on, highlighted THAT object and drove Z to it — so a
+        # cross-scene click landed correctly and was then overwritten by a
+        # phantom selection of an unrelated cell one line later in the log.
+        _syncing = getattr(state, "_syncing", None)
+        _guarding = _syncing is not None and not _syncing[0]
+        if _guarding:
+            _syncing[0] = True
         try:
             annotations_table.value = {
                 "Scene ID": scene_ids,
@@ -491,6 +1017,31 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
                     )
         except Exception as e:
             logger.debug(f"Could not update table: {e}")
+        finally:
+            if _guarding:
+                _syncing[0] = False
+
+        # Re-apply the row selection AFTER the repopulate, never before: the
+        # repopulate above clears the selection, so selecting first meant the
+        # row the user clicked came back unhighlighted every time.
+        #   * `_pending_row_selection` — a cross-scene click still waiting for
+        #     its scene to finish loading. This is the point at which the row
+        #     is guaranteed to exist, which no timer can know.
+        #   * `_protected_row` — a cross-scene click already applied by the
+        #     retry timer. Restore the selection only (no second Z navigation)
+        #     and only when the repopulate left the table with none, so an
+        #     unrelated refresh never yanks a live selection away.
+        _pending = getattr(state, "_pending_row_selection", None)
+        _protected = getattr(state, "_protected_row", None)
+        _reselect_fn = getattr(state, "_select_summary_row", None)
+        if _reselect_fn is not None and (_pending or _protected):
+            try:
+                if _pending:
+                    _reselect_fn(*_pending)
+                elif not _table_has_selection():
+                    _reselect_fn(*_protected, navigate=False)
+            except Exception as exc:  # noqa: BLE001 - never break a table refresh
+                print(f"[DEBUG] Could not re-apply the pending row selection: {exc}")
 
         # Get class distribution
         class_dist = state.annotation_manager.get_class_distribution()
@@ -552,6 +1103,7 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
                 f"[INFO] Annotation contact sheets: {summary.get('n_objects', 0)} objects, "
                 f"{summary.get('n_skipped', 0)} skipped -> {summary.get('version_dir')}"
             )
+            state._last_sheet_index = summary.get("csv_path")
         except Exception as exc:
             print(f"[ERROR] Annotation contact-sheet export failed: {exc}")
             import traceback
@@ -559,6 +1111,182 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
             traceback.print_exc()
 
     annotation_export_btn.changed.connect(_on_export_annotations)
+
+    # The same export restricted to the confusion matrix's off-diagonal: only
+    # the annotations the loaded classifier disagreed with. That is the review
+    # queue for the next training round, and it loads far fewer volumes than
+    # the full set, so it is also much quicker.
+    disagreement_export_btn = PushButton(text="Export contact sheets (disagreements)")
+
+    def _on_export_disagreements():
+        try:
+            from bfs2.visualization import contact_sheet_app
+
+            print("[INFO] Building disagreement contact sheets (annotation != prediction)...")
+            summary = contact_sheet_app.export_disagreements(state)
+            if not summary.get("n_objects"):
+                # Two very different situations reach zero objects — no
+                # predictions loaded, or genuine full agreement — and the log
+                # line from the export says which.
+                print("[INFO] No disagreement tiles were written; see the reason logged above")
+                return
+            print(
+                f"[INFO] Disagreement contact sheets: {summary.get('n_objects', 0)} objects, "
+                f"{summary.get('n_skipped', 0)} skipped -> {summary.get('version_dir')}"
+            )
+            state._last_sheet_index = summary.get("csv_path")
+            print("[TIP] Click 'Review contact sheets' to step through them and correct the classes")
+        except Exception as exc:
+            print(f"[ERROR] Disagreement contact-sheet export failed: {exc}")
+            import traceback
+
+            traceback.print_exc()
+
+    disagreement_export_btn.changed.connect(_on_export_disagreements)
+
+    # Opens the exported sheets in the review window: step through the tiles,
+    # relabel with these same shortcuts, flag bad masks, and append the
+    # corrections to a new stamped annotation file. A separate PROCESS on
+    # purpose — it runs with no GPU and no raw data, and a crash here must not
+    # take a half-finished review with it — but it should not need a terminal
+    # to find, which is what this button is for.
+    review_btn = PushButton(text="Review contact sheets...")
+
+    def _on_review_sheets():
+        from pathlib import Path as _Path
+
+        from qtpy.QtWidgets import QFileDialog
+
+        from bfs2.visualization.sheet_review_launch import (
+            INDEX_FILENAME,
+            build_reviewer_command,
+            find_index_csvs,
+            launch_reviewer,
+        )
+
+        save_path = getattr(state.annotation_manager, "save_path", None)
+        if not save_path:
+            print("[ERROR] Save the annotations first: the reviewer appends to a stamped copy of them")
+            return
+
+        # The export just made, else the newest under the usual output root,
+        # else ask. Typing a path is the last resort, not the first.
+        index_csv = getattr(state, "_last_sheet_index", None)
+        if not index_csv or not _Path(index_csv).is_file():
+            from bfs2.visualization import contact_sheet_app
+
+            vis_state = getattr(state, "_visualization_state", None)
+            try:
+                found = find_index_csvs(contact_sheet_app.default_output_root(vis_state, state))
+            except Exception as exc:  # noqa: BLE001 - fall through to the dialog
+                print(f"[DEBUG] Could not scan for exported sheets: {exc}")
+                found = []
+            index_csv = found[0] if found else None
+            if index_csv:
+                print(f"[INFO] Using the most recent export: {index_csv}")
+
+        if not index_csv:
+            picked, _ = QFileDialog.getOpenFileName(
+                None,
+                f"Pick a {INDEX_FILENAME} to review",
+                str(_Path(save_path).parent),
+                f"{INDEX_FILENAME} (*.csv);;All files (*)",
+            )
+            if not picked:
+                print("[INFO] Review cancelled")
+                return
+            index_csv = picked
+
+        vis_state = getattr(state, "_visualization_state", None)
+        voxel = getattr(vis_state, "voxel_size", (0.5, 0.16, 0.16)) or (0.5, 0.16, 0.16)
+        cmd = build_reviewer_command(
+            index_csv,
+            save_path,
+            # Passing the session's own directories is what enables the
+            # reviewer's "open in napari" button; without them it is disabled
+            # rather than broken.
+            raw_dir=getattr(vis_state, "raw_dir", None),
+            mask_dir=getattr(vis_state, "mask_dir", None),
+            voxel_z=float(voxel[0]),
+            voxel_xy=float(voxel[1]),
+        )
+        try:
+            launch_reviewer(cmd)
+        except Exception as exc:  # noqa: BLE001 - a failed spawn must not end the session
+            print(f"[ERROR] Could not launch the reviewer: {exc}")
+            return
+        print(f"[INFO] Reviewing {index_csv}")
+        print(f"[INFO] Corrections will be appended to a new stamped copy of {_Path(save_path).name}")
+
+    review_btn.changed.connect(_on_review_sheets)
+
+    # Re-segmenting a dataset renumbers every object, so a training set built
+    # against the old masks silently stops matching (get_training_data joins on
+    # object_id with an inner merge). This maps the annotations onto the new
+    # masks by voxel overlap instead of re-annotating hundreds of cells by hand.
+    transfer_btn = PushButton(text="Transfer annotations to a new segmentation...")
+
+    def _on_transfer_annotations():
+        from pathlib import Path as _Path
+
+        from qtpy.QtWidgets import QFileDialog, QMessageBox
+
+        try:
+            from bfs2.classification.annotation_transfer import transfer_annotations, write_worklist
+            from bfs2.classification.annotation_versioning import save_annotations_stamped
+            from bfs2.visualization.transfer_masks import mask_pair_loader
+        except Exception as exc:  # noqa: BLE001 - report rather than a dead button
+            print(f"[ERROR] Annotation transfer is unavailable: {exc}")
+            return
+
+        old_mask_dir = getattr(getattr(state, "_visualization_state", None), "mask_dir", None)
+        if not old_mask_dir:
+            print("[ERROR] This session has no mask directory, so there is nothing to transfer FROM")
+            return
+
+        new_mask_dir = QFileDialog.getExistingDirectory(
+            None, "Pick the NEW segmentation's mask directory", str(_Path(old_mask_dir).parent)
+        )
+        if not new_mask_dir:
+            print("[INFO] Transfer cancelled")
+            return
+
+        save_path = getattr(state.annotation_manager, "save_path", None)
+        if not save_path:
+            print("[ERROR] Save the annotations first: the transfer writes a new stamped file beside them")
+            return
+
+        print(f"[INFO] Transferring annotations from {old_mask_dir} to {new_mask_dir}...")
+        try:
+            loader = mask_pair_loader(old_mask_dir, new_mask_dir)
+            transferred, report = transfer_annotations(state.annotation_manager, loader)
+        except Exception as exc:  # noqa: BLE001 - a failed transfer must not lose the loaded set
+            print(f"[ERROR] Transfer failed: {exc}")
+            import traceback
+
+            traceback.print_exc()
+            return
+
+        print(f"[INFO] {report.summary()}")
+        if report.transferred == 0:
+            print("[WARN] Nothing transferred; the new masks may not correspond to these scenes")
+            return
+
+        json_path, _csv_path = save_annotations_stamped(transferred, save_path, repoint=False)
+        worklist = write_worklist(report, _Path(save_path).parent / "transfer_worklist.csv")
+        print(f"[INFO] New annotation set: {json_path}")
+        if report.needs_review:
+            print(f"[INFO] {report.needs_review} case(s) need review: {worklist}")
+            print("[TIP] Open that worklist with 'bfs review-sheets --index_csv <worklist>'")
+        QMessageBox.information(
+            None,
+            "Annotations transferred",
+            f"{report.summary()}\n\nNew set: {json_path}\n"
+            f"{'Worklist: ' + str(worklist) if report.needs_review else 'Nothing needs review.'}\n\n"
+            "Re-extract features on the new masks before training: the join is on object_id.",
+        )
+
+    transfer_btn.changed.connect(_on_transfer_annotations)
 
     # Build container
     container = Container(
@@ -571,6 +1299,9 @@ def create_annotation_summary_widget(state: AnnotationState, template: Any):
             filter_status_label,
             annotations_table,
             annotation_export_btn,
+            disagreement_export_btn,
+            review_btn,
+            transfer_btn,
         ],
         layout="vertical",
     )  # type: ignore[type-var]
@@ -820,6 +1551,13 @@ def create_annotation_widgets(
         Save annotations widget
     state : AnnotationState
         Annotation state manager
+
+    Returns
+    -------
+    tuple
+        ``(annotation_widget, save_widget, load_widget, append_csv_widget,
+        clear_widget, bulk_assign_widget, edit_class_color_widget, state)`` —
+        eight values, in that order, matching how callers unpack it.
     """
     from bfs2.classification.annotations import AnnotationManager
 
@@ -944,31 +1682,23 @@ def create_annotation_widgets(
         Each save creates a fresh file with the current timestamp so
         previous annotations are never overwritten.
         """
-        import re
-        from datetime import datetime
+        from bfs2.classification.annotation_versioning import save_annotations_stamped
 
-        if state.annotation_manager.save_path:
-            # Sync class colors from state to annotation_manager before saving
-            state_colors = getattr(state, "_class_colors", {})
-            if state_colors:
-                state.annotation_manager.class_colors = state_colors.copy()
-
-            # Build a new path with a fresh timestamp.  Strip any
-            # existing ``_YYYYMMDD_HHMMSS`` suffix first so we don't
-            # accumulate multiple timestamps.
-            original = state.annotation_manager.save_path
-            stem = original.stem
-            stem = re.sub(r"_\d{8}_\d{6}$", "", stem)
-            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            new_path = original.parent / f"{stem}_{timestamp}{original.suffix}"
-
-            state.annotation_manager.save(new_path)
-            # Update save_path so the UI reflects the latest file
-            state.annotation_manager.save_path = new_path
-            n_annotations = len(state.annotation_manager)
-            print(f"[INFO] Saved {n_annotations} annotations to {new_path}")
-        else:
-            print("[WARN] No save path configured")
+        try:
+            json_path, csv_path = save_annotations_stamped(
+                state.annotation_manager,
+                # Edited colors reach the JSON only through the template; the
+                # old `manager.class_colors = ...` set a stray attribute that
+                # save() never read, so recoloured classes were lost.
+                class_colors=getattr(state, "_class_colors", None),
+            )
+        except ValueError as exc:
+            print(f"[WARN] {exc}")
+            return
+        n_annotations = len(state.annotation_manager)
+        print(f"[INFO] Saved {n_annotations} annotations to {json_path}")
+        if csv_path is not None:
+            print(f"[INFO] Saved {n_annotations} annotations to {csv_path}")
 
     # Create load widget
     @magicgui(call_button="Load Annotations")
@@ -1102,6 +1832,129 @@ def create_annotation_widgets(
         print(f"[INFO] Annotation manager now has {len(state.annotation_manager)} annotations")
 
     # Create clear widget
+    @magicgui(call_button="Append from CSV")
+    def append_csv_widget():
+        """Merge annotations from a CSV into the training set already loaded.
+
+        Accepts the CSV written beside the JSON on save, a contact-sheet index
+        CSV, or a classifier ``predictions.csv``. Correcting labels in a
+        spreadsheet while looking at a contact sheet is far quicker than
+        re-clicking cells here, and seeding from a classifier's own output is
+        how a model gets adapted to a new dataset.
+
+        Rows already present are OVERWRITTEN, because the whole point is that
+        the CSV carries corrections.
+        """
+        from qtpy.QtWidgets import QApplication, QFileDialog
+
+        from bfs2.classification.annotation_csv import (
+            apply_rows_to_manager,
+            describe_import,
+            load_annotation_rows,
+            suggest_class_column,
+        )
+
+        app = QApplication.instance()
+        if app:
+            app.processEvents()
+
+        start_dir = ""
+        try:
+            existing = getattr(state.annotation_manager, "save_path", None)
+            if existing:
+                start_dir = str(Path(existing).parent)
+        except Exception as exc:
+            logger.debug(f"Could not derive a starting directory: {exc}")
+
+        csv_path, _ = QFileDialog.getOpenFileName(
+            None,
+            "Append annotations from CSV (annotations, contact sheet, or predictions)",
+            start_dir,
+            "CSV files (*.csv);;All files (*)",
+        )
+        if not csv_path:
+            print("[INFO] Append cancelled")
+            return
+
+        try:
+            rows, report = load_annotation_rows(csv_path)
+        except ValueError as exc:
+            # A refused import names the column that actually holds the labels —
+            # most often a predictions contact sheet, whose annotation_class
+            # column is present but empty on every row. Offer the retry here,
+            # because there is otherwise no way to act on that advice from the
+            # GUI.
+            print(f"[WARN] {exc}")
+            suggestion = suggest_class_column(csv_path)
+            if suggestion is None:
+                return
+            column, n_values = suggestion
+            from qtpy.QtWidgets import QMessageBox
+
+            answer = QMessageBox.question(
+                None,
+                "Read labels from a different column?",
+                f"'{column}' has {n_values} label(s). Read the annotations from it?\n\n{exc}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                print("[INFO] Append cancelled")
+                return
+            try:
+                rows, report = load_annotation_rows(csv_path, class_column=column)
+            except Exception as retry_exc:  # noqa: BLE001 - surface the retry failure too
+                print(f"[ERROR] Could not read {csv_path} using '{column}': {retry_exc}")
+                return
+        except Exception as exc:  # noqa: BLE001 - surface any parse failure to the user
+            print(f"[ERROR] Could not read {csv_path}: {exc}")
+            return
+
+        print(f"[INFO] {describe_import(report)}")
+        if report["n_imported"] == 0:
+            print("[WARN] Nothing to append — every row was blank, uncertain, or filtered out")
+            return
+
+        before = len(state.annotation_manager)
+        # A corrections CSV from the sheet reviewer marks the examples its
+        # reviewer rejected. Honour that here too, or the same file prunes the
+        # set through the review app's button and silently leaves the bad
+        # examples in when imported through this one.
+        remove_excluded = "exclude_from_training" in rows.columns
+        try:
+            counts = apply_rows_to_manager(state.annotation_manager, rows, remove_excluded=remove_excluded)
+        except Exception as exc:  # noqa: BLE001 - a bad row must not lose the loaded set
+            print(f"[ERROR] Could not append annotations: {exc}")
+            return
+        after = len(state.annotation_manager)
+        print(
+            f"[INFO] Appended from CSV: {counts['applied']} row(s) applied, "
+            f"{counts['removed']} removed as QC-flagged, "
+            f"{counts['skipped']} skipped, {before} -> {after} annotations"
+        )
+        if counts["new_classes"]:
+            # Also where a spreadsheet typo shows up, so print it rather than
+            # quietly widening the template.
+            print(f"[INFO] Registered new class(es) from the CSV: {counts['new_classes']}")
+        if counts["rejected_labels"]:
+            print(f"[WARN] Labels the template rejected: {counts['rejected_labels']}")
+
+        # Pick up any class the CSV introduced that the dropdown lacks.
+        try:
+            known = [c for c in state.annotation_manager.class_names if c != "unlabeled"]
+            if known:
+                annotation_widget.selected_class.choices = known
+                if annotation_widget.selected_class.value not in known:
+                    annotation_widget.selected_class.value = known[0]
+        except Exception as exc:
+            logger.debug(f"Could not refresh the class dropdown after append: {exc}")
+
+        summary_update = getattr(state, "_update_summary", None)
+        if summary_update is None:
+            summary_update = update_summary_func
+        if summary_update:
+            summary_update()
+
     @magicgui(call_button="Clear Annotation")
     def clear_widget():
         """Clear annotations for ALL selected table rows OR the current object_id field."""
@@ -1120,9 +1973,13 @@ def create_annotation_widgets(
                     # Resolve row indices against the same sorted/filtered list
                     # used to populate the table, not raw insertion order, or a
                     # clear could remove the wrong record.
-                    visible_annotations = getattr(state, "_summary_visible_annotations", None)
-                    if not visible_annotations:
-                        visible_annotations = state.annotation_manager.get_all_annotations()
+                    #
+                    # Only `None` (cache never populated) may fall back. `[]`
+                    # means a filter is hiding every row, and falling back
+                    # would index the FULL list against a table showing a
+                    # different set — deleting whichever annotation happened to
+                    # sit at that index.
+                    visible_annotations = resolve_visible_annotations(state)
                     # Collect ALL selected rows
                     for idx in selected_indexes:
                         row_idx = idx.row()
@@ -1152,6 +2009,11 @@ def create_annotation_widgets(
             except (ValueError, TypeError) as e:
                 print(f"[ERROR] Could not parse object_id or timepoint: {e}")
                 return
+
+        # Confirm anything beyond a single row. The clear is not filtered to
+        # the loaded scene, so a select-all reaches the whole file.
+        if not confirm_bulk_clear(annotations_to_clear):
+            return
 
         # Clear all selected annotations — always pass scene_id (empty string
         # included) so we do an exact (scene_id, object_id, timepoint) match
@@ -1577,7 +2439,16 @@ def create_annotation_widgets(
     # Store handler factory for reconnection after scene change
     state._make_update_object_id_handler = make_update_object_id_handler
 
-    return annotation_widget, save_widget, load_widget, clear_widget, bulk_assign_widget, edit_class_color_widget, state
+    return (
+        annotation_widget,
+        save_widget,
+        load_widget,
+        append_csv_widget,
+        clear_widget,
+        bulk_assign_widget,
+        edit_class_color_widget,
+        state,
+    )
 
 
 def setup_keyboard_shortcuts(
@@ -1674,6 +2545,7 @@ def create_predictions_viewer_widget(
     widget : Container
         Widget container with predictions controls
     """
+
     import numpy as np
     from magicgui.widgets import CheckBox, Container, FloatSpinBox, Label, LineEdit, PushButton, SpinBox, Table
 
@@ -1736,66 +2608,51 @@ def create_predictions_viewer_widget(
         }
     pred_table = Table(value=table_data)
 
-    # Configure table with sorting support
-    _proxy_model = [None]  # Store proxy model for use in selection handler
-    try:
-        native = pred_table.native
-        from qtpy.QtWidgets import QAbstractItemView, QSizePolicy
+    # Sort state and the last frame handed to the table, so a header click can
+    # re-sort the data and rebuild. See _on_pred_header_clicked.
+    _pred_sort_state: dict[str, Any] = {"column": None, "ascending": True}
+    # Seeded with the frame the table was just built from. Left empty, a header
+    # click on a freshly opened panel — before any filter button has been
+    # pressed — would find no view to re-sort and silently do nothing.
+    _last_pred_view: list[Any] = [predictions_df, f"({n_predictions} total)"]
 
-        # Generous minimum height so many predictions are visible without
-        # requiring manual resize. Safe to use setMinimumHeight here because
-        # _apply_dock_features removes FramelessWindowHint on floating docks,
-        # letting the OS handle drag/resize via a native frame. The Expanding
-        # size policy + stretch factor on the container ensure the table
-        # still grows beyond this minimum when the dock is resized larger.
-        native.setMinimumHeight(400)
-        native.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+    def _on_pred_header_clicked(col_index: int) -> None:
+        """Re-sort the predictions data on a header click.
 
-        # Enable sorting via a numeric-aware proxy model so clicking Object ID
-        # / Timepoint / Confidence headers sorts numerically ("10" after "2"),
-        # not as strings.
-        proxy_cls = _make_numeric_sort_proxy_model({"Object ID", "Timepoint", "Confidence"})
-        proxy_model = proxy_cls()
-        proxy_model.setSourceModel(native.model())
-        native.setModel(proxy_model)
-        native.setSortingEnabled(True)
-
-        header = native.horizontalHeader()
-        if header is not None:
-            header.setStretchLastSection(True)
-            header.setSectionsClickable(True)
-        native.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        native.setSelectionBehavior(QAbstractItemView.SelectRows)
-        # Same high-contrast selected-row styling as the annotation summary
-        # so mask-click sync lands on an obvious orange row here too.
-        _apply_selected_row_highlight(native)
-        _proxy_model[0] = proxy_model
-    except Exception as e:
-        logger.debug(f"Could not configure predictions table: {e}")
-
-    def _reattach_pred_proxy():
-        """Re-install the proxy model after a pred_table.value reassignment.
-
-        magicgui's Table builds a new source model on every .value set, which
-        detaches our proxy — sorting by column headers and our source/proxy
-        row mapping silently stop working. Rebind after every filter update.
+        Data-side, exactly like the annotation summary table — see
+        configure_predictions_table for why a proxy model is not an option.
         """
         try:
-            native = pred_table.native
-            if _proxy_model[0] is None:
+            name = header_label(pred_table.native.model(), col_index)
+            if not name:
                 return
-            current = native.model()
-            if current is _proxy_model[0]:
+            if _pred_sort_state["column"] == name:
+                _pred_sort_state["ascending"] = not _pred_sort_state["ascending"]
+            else:
+                _pred_sort_state["column"] = name
+                _pred_sort_state["ascending"] = True
+            frame, label_text = _last_pred_view
+            if frame is None:
                 return
-            _proxy_model[0].setSourceModel(current)
-            native.setModel(_proxy_model[0])
-            native.setSortingEnabled(True)
-            # setModel can reset/invalidate the view's current style delegates
-            # on some Qt backends. Re-apply the selected-row stylesheet so
-            # the high-contrast highlight survives every filter update.
-            _apply_selected_row_highlight(native)
+            _filter_predictions_to_table(frame, label_text)
+            # Qt's own sorting is off, so nothing moves the header arrow for
+            # us; without this it stays wherever it was last painted and
+            # points at the wrong column.
+            from qtpy.QtCore import Qt
+
+            header = pred_table.native.horizontalHeader()
+            if header is not None:
+                header.setSortIndicator(
+                    col_index,
+                    Qt.SortOrder.AscendingOrder if _pred_sort_state["ascending"] else Qt.SortOrder.DescendingOrder,
+                )
         except Exception as exc:
-            logger.debug(f"Could not reattach predictions proxy model: {exc}")
+            logger.debug(f"Could not sort predictions table: {exc}")
+
+    try:
+        configure_predictions_table(pred_table.native, _on_pred_header_clicked)
+    except Exception as e:
+        logger.debug(f"Could not configure predictions table: {e}")
 
     # Create checkbox for enabling/disabling prediction coloring
     color_by_prediction_checkbox = CheckBox(value=False, text="Color cells by prediction")
@@ -1844,6 +2701,44 @@ def create_predictions_viewer_widget(
 
         return colors
 
+    # Set while WE are writing to a Labels layer, so those writes are not read
+    # back as a user click. See _painting_layers.
+    _pred_syncing = [False]
+
+    @contextmanager
+    def _painting_layers():
+        """Hold both panels' canvas handlers off while we write to a layer.
+
+        Assigning ``layer.colormap`` and especially ``layer.selected_label``
+        re-emits ``events.selected_label``, which BOTH panels listen to. Each
+        then selects a table row, which re-runs that table's row handler, which
+        paints again. The loop re-applied the colormap hundreds of times per
+        click and kept re-asserting a stale object over the one actually
+        clicked (object 589 in the reported log).
+
+        The guard covers the writes only — not a whole handler — so a genuine
+        mask click still reaches both panels.
+        """
+        held_pred = not _pred_syncing[0]
+        guard = getattr(state, "_syncing", None)
+        held_anno = guard is not None and not guard[0]
+        if held_pred:
+            _pred_syncing[0] = True
+        if held_anno:
+            guard[0] = True
+        try:
+            yield
+        finally:
+            if held_pred:
+                _pred_syncing[0] = False
+            if held_anno:
+                guard[0] = False
+
+    # Published so the annotation panel's layer writes hold BOTH flags too.
+    # Its own `_syncing` does not reach this panel's canvas handler, so an
+    # annotation repaint leaked in here as a click and came straight back.
+    state._painting_layers = _painting_layers
+
     def apply_prediction_colors():
         """Apply prediction-based coloring to the labels layer."""
         from napari.utils.colormaps import DirectLabelColormap
@@ -1860,8 +2755,15 @@ def create_predictions_viewer_widget(
             # predicted cells (and the opaque-gray unpredicted ones) to
             # render when the user asks for prediction coloring.
             try:
-                if hasattr(current_ll, "show_selected_label") and current_ll.show_selected_label:
-                    current_ll.show_selected_label = False
+                # Colour-by-class shows the WHOLE field, so isolation must come
+                # off everywhere. Only the primary was reset here, so after a 3D
+                # row click (which isolates both layers) the nuclei layer stayed
+                # isolated and the colour-all view was one nucleus.
+                import napari as _napari
+
+                _all_labels = [ly for ly in viewer.layers if isinstance(ly, _napari.layers.Labels)]
+                with _painting_layers():
+                    apply_show_selected(_all_labels, False)
             except Exception as ssl_err:
                 logger.debug(f"Could not disable show_selected_label: {ssl_err}")
 
@@ -1918,7 +2820,8 @@ def create_predictions_viewer_widget(
             applied = False
             try:
                 direct_cmap = DirectLabelColormap(color_dict=color_map)
-                current_ll.colormap = direct_cmap
+                with _painting_layers():
+                    current_ll.colormap = direct_cmap
                 applied = True
                 print(f"[INFO] Applied prediction coloring for {len(filtered)} cells at t={storage_t}{scene_info}")
             except Exception as cmap_err:
@@ -1927,7 +2830,8 @@ def create_predictions_viewer_widget(
                 # signature / acceptance differs — setting the .color
                 # property with the same dict still works.
                 try:
-                    current_ll.color = color_map
+                    with _painting_layers():
+                        current_ll.color = color_map
                     applied = True
                     print("[INFO] Applied prediction coloring via color dict fallback")
                 except Exception as color_err:
@@ -1952,7 +2856,8 @@ def create_predictions_viewer_widget(
         try:
             current_ll = _get_labels_layer()
             if _original_colormap[0] is not None and current_ll is not None:
-                current_ll.colormap = _original_colormap[0]
+                with _painting_layers():
+                    current_ll.colormap = _original_colormap[0]
                 print("[INFO] Restored original colors")
         except Exception as e:
             print(f"[WARN] Could not restore original colormap: {e}")
@@ -2011,10 +2916,12 @@ def create_predictions_viewer_widget(
 
     def _filter_predictions_to_table(filtered, label_text):
         """Update the predictions table with filtered data."""
-        # Pre-sort so the default (unsorted) order groups by (scene_id,
-        # object_id, timepoint). Combined with Qt's stable sort, clicking the
-        # Scene ID header keeps within-scene rows in (object_id, timepoint)
-        # order instead of arbitrary dataframe order.
+        # Remember the unsorted frame so a header click can re-sort it.
+        _last_pred_view[0] = filtered
+        _last_pred_view[1] = label_text
+        # Pre-sort so the default order groups by (scene_id, object_id,
+        # timepoint). A stable user sort on top of this keeps within-group
+        # rows in that order instead of arbitrary dataframe order.
         if len(filtered) > 0:
             sort_cols = []
             if has_scene_id and "scene_id" in filtered.columns:
@@ -2022,6 +2929,11 @@ def create_predictions_viewer_widget(
             sort_cols += [c for c in ("object_id", "timepoint") if c in filtered.columns]
             if sort_cols:
                 filtered = filtered.sort_values(sort_cols, kind="stable")
+            sort_column = _PRED_COLUMN_TO_FRAME.get(str(_pred_sort_state["column"] or ""))
+            if sort_column and sort_column in filtered.columns:
+                filtered = filtered.sort_values(
+                    sort_column, ascending=bool(_pred_sort_state["ascending"]), kind="stable"
+                )
 
         if len(filtered) == 0:
             info_label.value = f"No predictions {label_text}"
@@ -2045,7 +2957,9 @@ def create_predictions_viewer_widget(
             if has_scene_id:
                 new_data = {"Scene ID": filtered["scene_id"].astype(str).tolist(), **new_data}
             pred_table.value = new_data
-        _reattach_pred_proxy()
+        # magicgui rebuilds the table items on every .value set; re-assert the
+        # styling so the selected row stays visible after a filter update.
+        _apply_selected_row_highlight(pred_table.native)
 
     # Create button to show all predictions at current timepoint
     show_current_btn = PushButton(text="Show Current Timepoint")
@@ -2100,10 +3014,13 @@ def create_predictions_viewer_widget(
             # the colormap will be visible. Force it off so the full set of
             # masks renders.
             try:
-                if hasattr(current_ll, "show_selected_label") and current_ll.show_selected_label:
-                    current_ll.show_selected_label = False
+                import napari as _napari
+
+                _all_labels = [ly for ly in viewer.layers if isinstance(ly, _napari.layers.Labels)]
+                with _painting_layers():
+                    apply_show_selected(_all_labels, show_selected_only_in_3d(getattr(viewer.dims, "ndisplay", 2)))
             except Exception as ssl_err:
-                logger.debug(f"Could not disable show_selected_label: {ssl_err}")
+                logger.debug(f"Could not set show_selected_label: {ssl_err}")
 
             class_colors = get_class_colors()
 
@@ -2116,23 +3033,32 @@ def create_predictions_viewer_widget(
             if _original_colormap[0] is None:
                 _original_colormap[0] = current_ll.colormap
 
-            try:
-                direct_cmap = DirectLabelColormap(color_dict=color_map)
-                current_ll.colormap = direct_cmap
-                _showing_selected_rows[0] = True
-                print(f"[INFO] Predictions: applied DirectLabelColormap with {len(color_map) - 1} colors + default")
-            except Exception as cmap_err:
-                print(f"[DEBUG] DirectLabelColormap failed: {cmap_err}")
-                # Fallback: set the color property directly (older napari)
+            with _painting_layers():
                 try:
-                    current_ll.color = color_map
+                    direct_cmap = DirectLabelColormap(color_dict=color_map)
+                    current_ll.colormap = direct_cmap
                     _showing_selected_rows[0] = True
-                    print("[INFO] Predictions: applied color dict directly")
-                except Exception as color_err:
-                    print(f"[WARN] Predictions: color dict fallback failed: {color_err}")
+                    print(f"[INFO] Predictions: applied DirectLabelColormap with {len(color_map) - 1} colors + default")
+                except Exception as cmap_err:
+                    print(f"[DEBUG] DirectLabelColormap failed: {cmap_err}")
+                    # Fallback: set the color property directly (older napari)
+                    try:
+                        current_ll.color = color_map
+                        _showing_selected_rows[0] = True
+                        print("[INFO] Predictions: applied color dict directly")
+                    except Exception as color_err:
+                        print(f"[WARN] Predictions: color dict fallback failed: {color_err}")
 
-            if selected_object_ids:
-                current_ll.selected_label = int(selected_object_ids[0])
+                # Inside the guard: this is the write that re-emits
+                # events.selected_label and drove the feedback loop. Applied to
+                # EVERY Labels layer — in 3D each draws only its own selected
+                # label, so leaving the nuclei layer at its default renders a
+                # different cell's nucleus beside the selected one.
+                if selected_object_ids:
+                    import napari as _napari
+
+                    _labels = [ly for ly in viewer.layers if isinstance(ly, _napari.layers.Labels)]
+                    apply_selected_label(ordered_labels_layers(_labels, current_ll), int(selected_object_ids[0]))
 
             # Force a refresh so the new colormap actually repaints. Without
             # this the layer sometimes holds the previous colormap on screen
@@ -2186,6 +3112,17 @@ def create_predictions_viewer_widget(
                 highlight_selected_predictions(selected_object_ids, selected_class_labels)
             except Exception as exc:
                 print(f"[WARN] Predictions: could not highlight after scene switch: {exc}")
+            # Mirror into the annotation summary here too. The caller returned
+            # as soon as the switch was queued, so it never reached the
+            # mirroring at the end of the row handler and the summary stayed
+            # on whatever the previous scene had selected.
+            _mirror = getattr(state, "_select_summary_row", None)
+            if _mirror is not None and selected_object_ids:
+                try:
+                    with _painting_layers():
+                        _mirror(target_scene, selected_object_ids[0], first_timepoint, navigate=False)
+                except Exception as exc:
+                    print(f"[WARN] Predictions: could not mirror into the summary after scene switch: {exc}")
 
         vis_state.on_scene_loaded_callbacks.append(_finish)
         try:
@@ -2200,142 +3137,181 @@ def create_predictions_viewer_widget(
                 pass
             return False
 
+    # Set while another panel is mirroring its selection into this table.
+    # Distinct from _painting_layers: the canvas sync's selectRow *should*
+    # still run the row handler (that is what paints a mask click), but a
+    # mirrored selection must not, or the two panels drive each other in a
+    # loop and the second paint fights the first.
+    _mirroring = [False]
+
     # Handle table row click to navigate to cell and highlight selected
     def on_table_selection_changed():
         """Navigate to selected prediction and highlight only selected objects."""
+        if _mirroring[0]:
+            return
+        # No blanket stand-down of the annotation panel here. _painting_layers
+        # guards the layer writes that used to leak into it, so a genuine mask
+        # click still reaches BOTH panels and an object present in both tables
+        # highlights in both.
         try:
-            native = pred_table.native
-            selection_model = native.selectionModel()
-            if selection_model is None:
-                return
+            _on_table_selection_changed_inner()
+        except Exception as e:
+            print(f"[ERROR] Failed to handle prediction selection: {e}")
+            import traceback
 
-            # Get unique rows from all selected indexes (more reliable method)
-            all_selected = selection_model.selectedIndexes()
-            if all_selected:
-                selected_rows = sorted({idx.row() for idx in all_selected})
-            else:
-                # No selection - if we were showing selected rows, restore based on checkbox state
-                if _showing_selected_rows[0]:
-                    _showing_selected_rows[0] = False
-                    if color_by_prediction_checkbox.value:
-                        apply_prediction_colors()
-                    else:
-                        restore_original_colors()
-                return
+            traceback.print_exc()
 
-            # Read data from the view model (respects sort order via proxy model)
-            # When sorting is active, visual row indices differ from source data indices
-            model = native.model()
+    def _on_table_selection_changed_inner():
+        native = pred_table.native
+        selection_model = native.selectionModel()
+        if selection_model is None:
+            return
 
-            # Find column indices by header name
-            col_count = model.columnCount()
-            col_names = {}
-            for c in range(col_count):
-                name = model.headerData(c, 1, 0)  # Qt.Horizontal=1, Qt.DisplayRole=0
-                if name is not None:
-                    col_names[str(name)] = c
-
-            obj_col = col_names.get("Object ID")
-            tp_col = col_names.get("Timepoint")
-            cls_col = col_names.get("Predicted Class")
-            scene_col = col_names.get("Scene ID")
-
-            if obj_col is None or tp_col is None or cls_col is None:
-                # Fallback: assume standard column order
-                obj_col, tp_col, cls_col = 0, 1, col_count - 2
-
-            # Collect each selected row's full identity up front. The label
-            # layer renders one (scene, timepoint) at a time, and the
-            # DirectLabelColormap is a flat {label_value -> color} mapping —
-            # so a select-all that spans multiple scenes or timepoints will
-            # paint the current-scene's masks with the wrong class (the last
-            # row with that object_id wins), and any current-scene object_id
-            # that also exists in another scene may get silently replaced.
-            # Keeping per-row (scene, timepoint) lets us filter below.
-            row_records: list[tuple[int, int, str, str]] = []  # (obj, t, scene, class)
-            for row_idx in selected_rows:
-                try:
-                    object_id = int(model.data(model.index(row_idx, obj_col)))
-                    timepoint = int(model.data(model.index(row_idx, tp_col)))
-                    pred_class = str(model.data(model.index(row_idx, cls_col)))
-                    row_scene = ""
-                    if scene_col is not None:
-                        row_scene = str(model.data(model.index(row_idx, scene_col)) or "")
-                    row_records.append((object_id, timepoint, row_scene, pred_class))
-                except (ValueError, TypeError, IndexError):
-                    continue
-
-            if not row_records:
-                return
-
-            current_scene = str(_get_current_scene_id() or "")
-
-            # Decision table (mirrors the annotation-summary handler):
-            # * Single row → navigation click; switch scene if needed.
-            # * Multi-row → stay put, keep only rows that match
-            #   (scene_id, timepoint, object_id) coherent with what the
-            #   viewer is actually showing.
-            is_single_selection = len(row_records) == 1
-
-            if is_single_selection:
-                relevant = row_records
-                target_scene = row_records[0][2]
-                if target_scene and current_scene and target_scene != current_scene:
-                    if _switch_predictions_scene(
-                        target_scene=target_scene,
-                        selected_object_ids=[row_records[0][0]],
-                        selected_class_labels=[row_records[0][3]],
-                        first_timepoint=row_records[0][1],
-                    ):
-                        return
-            else:
-                # Multi-select: filter to rows whose scene matches the
-                # currently-loaded scene (if a scene column exists). Do NOT
-                # additionally filter by timepoint — the user wants to paint
-                # every selected row's class color, and they can scroll the
-                # T slider to see cells at other timepoints. Mirrors the
-                # annotation-summary multi-select behavior.
-                if scene_col is None:
-                    scene_filtered = row_records
+        # Get unique rows from all selected indexes (more reliable method)
+        all_selected = selection_model.selectedIndexes()
+        if all_selected:
+            selected_rows = sorted({idx.row() for idx in all_selected})
+        else:
+            # No selection - if we were showing selected rows, restore based on checkbox state
+            if _showing_selected_rows[0]:
+                _showing_selected_rows[0] = False
+                if color_by_prediction_checkbox.value:
+                    apply_prediction_colors()
                 else:
-                    scene_filtered = [r for r in row_records if r[2] == current_scene]
-                if not scene_filtered:
-                    print(
-                        f"[INFO] Predictions select-all: {len(row_records)} rows selected, "
-                        f"none match current scene={current_scene!r}; skipping highlight"
-                    )
+                    restore_original_colors()
+            return
+
+        # Read data from the view model (respects sort order via proxy model)
+        # When sorting is active, visual row indices differ from source data indices
+        model = native.model()
+
+        # Find column indices by header name
+        col_count = model.columnCount()
+        col_names = {}
+        for c in range(col_count):
+            name = header_label(model, c)
+            if name is not None:
+                col_names[str(name)] = c
+
+        obj_col = col_names.get("Object ID")
+        tp_col = col_names.get("Timepoint")
+        cls_col = col_names.get("Predicted Class")
+        scene_col = col_names.get("Scene ID")
+
+        if obj_col is None or tp_col is None or cls_col is None:
+            # Fallback: assume standard column order
+            obj_col, tp_col, cls_col = 0, 1, col_count - 2
+
+        # Collect each selected row's full identity up front. The label
+        # layer renders one (scene, timepoint) at a time, and the
+        # DirectLabelColormap is a flat {label_value -> color} mapping —
+        # so a select-all that spans multiple scenes or timepoints will
+        # paint the current-scene's masks with the wrong class (the last
+        # row with that object_id wins), and any current-scene object_id
+        # that also exists in another scene may get silently replaced.
+        # Keeping per-row (scene, timepoint) lets us filter below.
+        row_records: list[tuple[int, int, str, str]] = []  # (obj, t, scene, class)
+        for row_idx in selected_rows:
+            try:
+                object_id = int(model.data(model.index(row_idx, obj_col)))
+                timepoint = int(model.data(model.index(row_idx, tp_col)))
+                pred_class = str(model.data(model.index(row_idx, cls_col)))
+                row_scene = ""
+                if scene_col is not None:
+                    row_scene = str(model.data(model.index(row_idx, scene_col)) or "")
+                row_records.append((object_id, timepoint, row_scene, pred_class))
+            except (ValueError, TypeError, IndexError):
+                continue
+
+        if not row_records:
+            return
+
+        current_scene = str(_get_current_scene_id() or "")
+
+        # Decision table (mirrors the annotation-summary handler):
+        # * Single row → navigation click; switch scene if needed.
+        # * Multi-row → stay put, keep only rows that match
+        #   (scene_id, timepoint, object_id) coherent with what the
+        #   viewer is actually showing.
+        is_single_selection = len(row_records) == 1
+
+        if is_single_selection:
+            relevant = row_records
+            target_scene = row_records[0][2]
+            if target_scene and current_scene and target_scene != current_scene:
+                if _switch_predictions_scene(
+                    target_scene=target_scene,
+                    selected_object_ids=[row_records[0][0]],
+                    selected_class_labels=[row_records[0][3]],
+                    first_timepoint=row_records[0][1],
+                ):
                     return
-                relevant = scene_filtered
-                dropped = len(row_records) - len(relevant)
-                if dropped:
-                    print(
-                        f"[INFO] Predictions select: coloring {len(relevant)} current-scene "
-                        f"rows (dropped {dropped} from other scenes)"
-                    )
+        else:
+            # Multi-select: filter to rows whose scene matches the
+            # currently-loaded scene (if a scene column exists). Do NOT
+            # additionally filter by timepoint — the user wants to paint
+            # every selected row's class color, and they can scroll the
+            # T slider to see cells at other timepoints. Mirrors the
+            # annotation-summary multi-select behavior.
+            if scene_col is None:
+                scene_filtered = row_records
+            else:
+                scene_filtered = [r for r in row_records if r[2] == current_scene]
+            if not scene_filtered:
+                print(
+                    f"[INFO] Predictions select-all: {len(row_records)} rows selected, "
+                    f"none match current scene={current_scene!r}; skipping highlight"
+                )
+                return
+            relevant = scene_filtered
+            dropped = len(row_records) - len(relevant)
+            if dropped:
+                print(
+                    f"[INFO] Predictions select: coloring {len(relevant)} current-scene "
+                    f"rows (dropped {dropped} from other scenes)"
+                )
 
-            selected_object_ids = [r[0] for r in relevant]
-            selected_class_labels = [r[3] for r in relevant]
-            first_timepoint = relevant[0][1]
+        selected_object_ids = [r[0] for r in relevant]
+        selected_class_labels = [r[3] for r in relevant]
+        first_timepoint = relevant[0][1]
 
-            print(f"[INFO] Predictions: {len(selected_object_ids)} objects to highlight")
+        print(f"[INFO] Predictions: {len(selected_object_ids)} objects to highlight")
 
-            # Navigate to first selected timepoint (convert 1-based to 0-based).
-            # For multi-select we've already filtered to the current timepoint,
-            # so this is effectively a no-op then; for single-select it's the
-            # expected navigation.
-            if first_timepoint is not None and viewer.dims.ndim >= 1:
-                viewer_t = first_timepoint - 1
+        # Navigate to first selected timepoint (convert 1-based to 0-based).
+        # For multi-select we've already filtered to the current timepoint,
+        # so this is effectively a no-op then; for single-select it's the
+        # expected navigation.
+        if first_timepoint is not None and viewer.dims.ndim >= 1:
+            viewer_t = first_timepoint - 1
+            # Guarded like the layer writes: a dims change fires
+            # events.current_step, and the annotation panel recolours on it —
+            # which would repaint over the prediction colours we are about to
+            # apply. This is what the old whole-handler stand-down covered.
+            with _painting_layers():
                 viewer.dims.set_current_step(axis=0, value=viewer_t)
 
-            # Navigate to Z plane of the selected object (best-effort).
-            if selected_object_ids:
-                try:
-                    data = _get_labels_layer().data
-                    viewer_t_z = first_timepoint - 1 if first_timepoint is not None else 0
-                    if data.ndim == 4:
-                        vol = data[viewer_t_z]
-                    else:
-                        vol = data
+        # Navigate to Z plane of the selected object (best-effort).
+        if selected_object_ids:
+            try:
+                data = _get_labels_layer().data
+                viewer_t_z = first_timepoint - 1 if first_timepoint is not None else 0
+                if labels_z_axis(getattr(data, "ndim", 0)) is None:
+                    # Same trap as the annotation path: for (T, Y, X) the
+                    # whole array was treated as a Z volume, so the
+                    # "centre" was a timepoint index and writing it to
+                    # axis 1 moved the canvas along Y.
+                    raise ValueError(f"no Z axis in labels data with ndim={getattr(data, 'ndim', 0)}")
+                # Use the annotation panel's cached per-volume lookup when
+                # it is available: this used to recompute `vol == id` and a
+                # center_of_mass over the whole volume on EVERY row click,
+                # ~800 ms on a 305x1400x1400 mask. One find_objects pass
+                # serves every object in the volume.
+                _shared_z = getattr(state, "_nav_z_center", None)
+                z_center = None
+                if _shared_z is not None:
+                    z_center = _shared_z(_get_labels_layer(), viewer_t_z, int(selected_object_ids[0]))
+                if z_center is None:
+                    vol = data[viewer_t_z]
                     if hasattr(vol, "compute"):
                         vol = vol.compute()
                     mask = vol == selected_object_ids[0]
@@ -2343,23 +3319,66 @@ def create_predictions_viewer_widget(
                         from scipy import ndimage
 
                         z_center = ndimage.center_of_mass(mask)[0]
+                if z_center is not None:
+                    with _painting_layers():
                         viewer.dims.set_current_step(axis=1, value=int(round(z_center)))
-                except Exception:
-                    pass  # Z navigation is best-effort
+            except Exception:
+                pass  # Z navigation is best-effort
 
-            # Highlight only selected objects with class colors
-            highlight_selected_predictions(selected_object_ids, selected_class_labels)
+        # Highlight only selected objects with class colors
+        highlight_selected_predictions(selected_object_ids, selected_class_labels)
 
-        except Exception as e:
-            print(f"[ERROR] Failed to handle prediction selection: {e}")
-            import traceback
-
-            traceback.print_exc()
+        # Mirror into the annotation summary. This direction never worked: the
+        # annotation panel learned about a prediction click only through the
+        # `selected_label` write, and that write is guarded now, so it has to
+        # be explicit. navigate=False because Z was handled above.
+        _mirror = getattr(state, "_select_summary_row", None)
+        if _mirror is not None and selected_object_ids:
+            try:
+                with _painting_layers():
+                    _mirror(current_scene, selected_object_ids[0], first_timepoint, navigate=False)
+            except Exception as mirror_err:
+                print(f"[WARN] Could not mirror selection into the annotation summary: {mirror_err}")
 
     # Store the selection handler in state so it can be connected after widget is docked
     # This mirrors how the annotation summary table works - connection happens in create_full_annotation_interface
     state._predictions_selection_handler = on_table_selection_changed
     state._predictions_table = pred_table
+
+    def _select_prediction_rows(object_ids, storage_timepoint, scene_id) -> bool:
+        """Mirror another panel's selection into this table.
+
+        Explicit, not event-driven. The reverse direction used to work only
+        because the annotation panel's `selected_label` write leaked through
+        `events.selected_label` into this panel's canvas sync — the same
+        leakage that produced the feedback storm, and it did not work at all
+        the other way once those writes were guarded.
+
+        The previous selection is cleared first, so the two tables cannot end
+        up showing different objects (a stale row 471 highlighted next to the
+        461 just clicked).
+        """
+        try:
+            native = pred_table.native
+            rows = prediction_rows_for_objects(native.model(), object_ids, storage_timepoint, scene_id)
+            # Held so this selection does not re-run our own row handler,
+            # which would re-paint and drive the other panel straight back.
+            _mirroring[0] = True
+            try:
+                native.clearSelection()
+                for row in rows:
+                    native.selectRow(row)
+                if rows:
+                    native.scrollTo(native.model().index(rows[0], 0))
+            finally:
+                _mirroring[0] = False
+            print(f"[INFO] Predictions table mirrored {len(rows)} row(s) for objects {sorted(set(object_ids))}")
+            return bool(rows)
+        except Exception as exc:
+            print(f"[WARN] Could not mirror selection into the predictions table: {exc}")
+            return False
+
+    state._select_prediction_rows = _select_prediction_rows
 
     def _on_predictions_scene_changed():
         """Reset prediction coloring state after scene change."""
@@ -2377,8 +3396,6 @@ def create_predictions_viewer_widget(
     # doesn't select a row that belongs to a different scene with the same
     # (object_id, timepoint) pair.
     # --------------------------------------------------------------------
-    _pred_syncing = [False]
-
     def make_sync_predictions_to_canvas_handler(layer):
         """Create a canvas->predictions-row sync handler for a labels layer."""
 
@@ -2400,7 +3417,7 @@ def create_predictions_viewer_widget(
                 col_count = model.columnCount()
                 col_names = {}
                 for c in range(col_count):
-                    name = model.headerData(c, 1, 0)  # Qt.Horizontal, Qt.DisplayRole
+                    name = header_label(model, c)
                     if name is not None:
                         col_names[str(name)] = c
 
@@ -2470,6 +3487,10 @@ def create_predictions_viewer_widget(
             native = pred_table.native
             native.clearSelection()
             _showing_selected_rows[0] = False
+            # A later 2D/3D switch must not re-isolate what was just cleared.
+            _forget = getattr(state, "_forget_highlight", None)
+            if _forget is not None:
+                _forget()
             if color_by_prediction_checkbox.value:
                 apply_prediction_colors()
             else:
@@ -2486,9 +3507,15 @@ def create_predictions_viewer_widget(
     # be pulled out for review and added to the training set. Output subfolder is
     # named after the model. Placed after pred_table so it stays at index 6.
     _vis_state_for_export = getattr(state, "_visualization_state", None)
-    _default_model = str(getattr(_vis_state_for_export, "model_name", None) or "predictions")
+    try:
+        from bfs2.visualization.contact_sheet_app import prediction_set_name
+
+        _default_model = prediction_set_name(state, _vis_state_for_export)
+    except Exception as exc:
+        logger.debug(f"Could not derive the model name for export: {exc}")
+        _default_model = "predictions"
     export_model_name = LineEdit(value=_default_model, label="Model name")
-    export_max_count = SpinBox(value=100, min=0, max=1000000, label="Max objects")
+    export_max_count = SpinBox(value=100, min=0, max=1000000, label="Max objects per class")
     export_prob_min = FloatSpinBox(value=0.0, min=0.0, max=1.0, step=0.05, label="Prob min")
     export_prob_max = FloatSpinBox(value=1.0, min=0.0, max=1.0, step=0.05, label="Prob max")
     export_predictions_btn = PushButton(text="Export contact sheets (predictions)")
@@ -2608,15 +3635,22 @@ def create_full_annotation_interface(
     save_path_obj = Path(save_path) if save_path else None
 
     # Create widgets first (without summary update function - we'll add it after)
-    annotation_widget, save_widget, load_widget, clear_widget, bulk_assign_widget, edit_class_color_widget, state = (
-        create_annotation_widgets(
-            viewer=viewer,
-            labels_layer=labels_layer,
-            template=template,
-            save_path=save_path_obj,
-            on_annotation_change=on_annotation_change,
-            update_summary_func=None,  # Will be set below
-        )
+    (
+        annotation_widget,
+        save_widget,
+        load_widget,
+        append_csv_widget,
+        clear_widget,
+        bulk_assign_widget,
+        edit_class_color_widget,
+        state,
+    ) = create_annotation_widgets(
+        viewer=viewer,
+        labels_layer=labels_layer,
+        template=template,
+        save_path=save_path_obj,
+        on_annotation_change=on_annotation_change,
+        update_summary_func=None,  # Will be set below
     )
 
     # Mutable reference to labels_layer so closures survive scene changes
@@ -2826,6 +3860,105 @@ def create_full_annotation_interface(
                     )
             except (ValueError, TypeError) as exc:
                 print(f"[WARN] Could not highlight object after scene switch: {exc}")
+                object_id_int = None
+
+            # Navigate Z as well. The same-scene path does this in
+            # sync_canvas_to_table_selection, but this callback only ever set
+            # the timepoint — so a cross-scene click landed on the right cell
+            # at the right T and the wrong Z, and the object was usually not
+            # in the displayed slice at all.
+            _z_ll = _labels_layer_ref[0]
+            if object_id_int is not None and _z_ll is not None and viewer.dims.ndim >= 2:
+                try:
+                    _t_idx = max(0, int(selected_timepoint) - 1)
+                    _z = _nav_z_center(_z_ll, _t_idx, object_id_int)
+                    if _z is not None:
+                        viewer.dims.set_current_step(axis=1, value=int(round(_z)))
+                        print(f"[INFO] Scene-switched Z -> {int(round(_z))} for object {object_id_int}")
+                except Exception as exc:  # noqa: BLE001 - Z nav is best-effort
+                    print(f"[DEBUG] Could not navigate Z after scene switch: {exc}")
+
+            # Re-select the row in the summary table. Without this the row the
+            # user clicked comes back unhighlighted and has to be clicked
+            # twice: once to load the scene, again to select the cell.
+            #
+            # Retried at increasing delays rather than scheduled once. The
+            # exact point at which the table settles after a scene switch is
+            # not something this callback can observe — repopulates can land
+            # from the dims change, from annotation colouring, or from the
+            # scene-loaded callbacks still running — and a single attempt that
+            # lands before the last of them is silently undone. Re-selecting an
+            # already-selected row is idempotent, so over-trying is cheap.
+            # Record the intent, not just a timer. update_summary re-applies
+            # this after every repopulate, which is the only deterministic
+            # point — timers alone lose whenever a repopulate lands last.
+            # Only arm when there is a real object to return to. Highlighting
+            # can fail (bad id, layer gone), and a pending tuple carrying
+            # object_id=None protected the table selection for the rest of the
+            # session while every retry raised on int(None) — a latched guard
+            # suppressing legitimate clears, from a navigation that never
+            # happened.
+            state._row_selection_settled = False
+            # Coerced with the same guard object_id gets above: a blank or
+            # non-numeric timepoint would raise here, inside a scene-loaded
+            # callback, aborting the rest of the chain — the scene would load
+            # and then nothing after this point would run.
+            try:
+                timepoint_int: int | None = int(selected_timepoint)
+            except (ValueError, TypeError) as exc:
+                print(f"[WARN] Could not read the timepoint after scene switch: {exc}")
+                timepoint_int = None
+            if object_id_int is not None and timepoint_int is not None:
+                state._pending_row_selection = (target_scene, object_id_int, timepoint_int)
+                # Arm the protection now, not once the row is applied. The
+                # secondary layer's default selected_label lands in between.
+                state._protected_row = (target_scene, int(object_id_int), timepoint_int)
+            else:
+                state._pending_row_selection = None
+                state._protected_row = None
+
+            selector_fn = getattr(state, "_select_summary_row", None)
+            if selector_fn is None:
+                # Loud, because a missing hook here is invisible otherwise:
+                # navigation still works and only the highlight goes missing.
+                print("[WARN] No _select_summary_row hook on state; the clicked row will not be re-selected")
+            elif object_id_int is not None and timepoint_int is not None:
+
+                def _reselect() -> None:
+                    # Keep re-asserting across the whole retry chain instead of
+                    # stopping at the first success. Applying the row clears
+                    # `_pending_row_selection`, so the old guard made the first
+                    # attempt the only one — and that attempt lands while the
+                    # scene is still settling. Anything that resets dims
+                    # afterwards (the load path resets the camera and the
+                    # timepoint slider) then silently undid the Z navigation,
+                    # leaving the row selected on the wrong slice: exactly
+                    # "the scene loads and the row highlights, but it does not
+                    # zoom to Z".
+                    #
+                    # `_protected_row` survives the apply and is cleared by a
+                    # genuine user selection, so it is the right stop
+                    # condition: the retries stop the moment the user takes
+                    # over, and re-selecting an already-selected row costs a
+                    # cached Z lookup.
+                    if not _row_selection_is_protected(state):
+                        return
+                    # Row already selected and Z already correct: a further
+                    # re-assert costs a highlight repaint (~47 ms) and changes
+                    # nothing. Four delays x that was ~190 ms of pure repaint
+                    # on every scene switch.
+                    if getattr(state, "_row_selection_settled", False):
+                        return
+                    selector_fn(target_scene, object_id_int, selected_timepoint)
+
+                try:
+                    from qtpy.QtCore import QTimer
+
+                    for _delay in _RESELECT_RETRY_MS:
+                        QTimer.singleShot(_delay, _reselect)
+                except Exception as exc:  # noqa: BLE001 - fall back to selecting inline
+                    print(f"[DEBUG] Could not defer row re-selection ({exc}); selecting now")
+                    _reselect()
 
         # Register the follow-up callback BEFORE triggering the load so we
         # don't miss the load event for fast-loading scenes.
@@ -2967,6 +4100,7 @@ def create_full_annotation_interface(
     # ========================================================================
     # Track whether we're currently syncing to avoid infinite loops
     _syncing = [False]  # Use list for mutability in closures
+    _painting_labels_layers = make_paint_guard(state, _syncing)
 
     try:
         annotations_table = summary_widget[6]
@@ -2985,6 +4119,91 @@ def create_full_annotation_interface(
         # --------------------------------------------------------------------
         # Store original colormap for restoration
         _original_colormap = [None]  # Use list for mutability in closure
+
+        # One-entry cache for the materialized labels volume used by row-click
+        # Z navigation. Layers are Dask-backed, so without this every row click
+        # re-read the whole Z-stack for the timepoint off disk — the 2-4 s
+        # pause between clicking a row and the canvas responding. Keyed by
+        # (layer, timepoint); cleared on scene load, where the data changes.
+        # Holds the layer itself, not id(layer): an id can be recycled after
+        # the old layer is collected, which would serve a stale volume for a
+        # replaced layer. Compared by identity, never ==, because a napari
+        # layer's __eq__ would drag whole arrays into the comparison.
+        _nav_vol_cache: dict[str, Any] = {"layer": None, "t_idx": None, "vol": None, "z_centers": None}
+        state._nav_vol_cache = _nav_vol_cache
+
+        def _nav_volume(layer, t_idx):
+            """Return the 3D label volume at ``t_idx``, materialized once.
+
+            Returns None if the data can't be indexed, since Z navigation is
+            best-effort and must never block selection.
+            """
+            if _nav_vol_cache["layer"] is layer and _nav_vol_cache["t_idx"] == t_idx:
+                return _nav_vol_cache["vol"]
+            data = layer.data
+            if labels_z_axis(getattr(data, "ndim", 0)) is None:
+                # No resolvable Z axis. Returning None here is what stops all
+                # three navigation sites at once — each already treats a None
+                # centre as "leave Z alone".
+                return None
+            vol = data[t_idx]
+            if hasattr(vol, "compute"):
+                vol = vol.compute()
+            _nav_vol_cache["layer"] = layer
+            _nav_vol_cache["t_idx"] = t_idx
+            _nav_vol_cache["vol"] = vol
+            _nav_vol_cache["z_centers"] = None  # recomputed lazily for this volume
+            return vol
+
+        def _nav_z_center(layer, t_idx, object_id):
+            """Z centre of one object, via a per-volume lookup built once.
+
+            Scanning the volume per click measured ~214 ms on a real stack —
+            paid again for every row clicked at the same timepoint. One
+            find_objects pass yields every label's Z, so the first click at a
+            timepoint pays for the pass and the rest are dict lookups.
+            """
+            vol = _nav_volume(layer, t_idx)
+            if vol is None:
+                return None
+            centers = _nav_vol_cache.get("z_centers")
+            if centers is None:
+                centers = z_centers_for_all_labels(vol)
+                _nav_vol_cache["z_centers"] = centers
+                print(f"[DEBUG] Built Z-centre lookup for {len(centers)} objects at t_idx={t_idx}")
+            if centers:
+                return centers.get(int(object_id))
+            # Empty lookup means the volume could not be scanned wholesale
+            # (non-integer labels, or ids above the cap); fall back per object.
+            return z_center_of_label(vol, int(object_id))
+
+        def _mark_clicked_mask(layer, object_id: int, storage_timepoint: int) -> None:
+            """Paint one unannotated mask grey, leaving every other mask as-is.
+
+            Label ids come from the same per-volume lookup the Z navigation
+            already builds and caches, so the first click in a scene pays one
+            find_objects pass and the rest are free — no extra scan per click.
+            """
+            try:
+                _t_idx = max(0, int(storage_timepoint) - 1)
+                vol = _nav_volume(layer, _t_idx)
+                if vol is None:
+                    return
+                centers = _nav_vol_cache.get("z_centers")
+                if centers is None:
+                    centers = z_centers_for_all_labels(vol)
+                    _nav_vol_cache["z_centers"] = centers
+                colors = build_click_feedback_colors(layer.colormap, list(centers), object_id)
+                if colors is None:
+                    print(f"[DEBUG] No click feedback for object {object_id}: labels could not be enumerated")
+                    return
+                from napari.utils.colormaps import DirectLabelColormap
+
+                with _painting_labels_layers():
+                    layer.colormap = DirectLabelColormap(color_dict=colors)
+                print(f"[INFO] Marked unannotated object {object_id} grey on {layer.name!r}")
+            except Exception as exc:  # noqa: BLE001 - feedback must never break selection
+                print(f"[DEBUG] Could not mark the clicked mask: {exc}")
 
         # Define class colors for visualization (uses state colors set by edit widget)
         def get_class_colors():
@@ -3035,11 +4254,46 @@ def create_full_annotation_interface(
                     colors[cls] = color
             return colors
 
+        def _all_labels_layers():
+            """Every Labels layer in the viewer, primary first.
+
+            A session commonly has two — cell segmentation and nuclei — loaded
+            as separate mask sources. ``_labels_layer_ref`` holds only the
+            first one napari happens to list, so highlighting through it alone
+            left the other layer completely unchanged: the clicked cell lit up
+            while its nuclei stayed at full brightness.
+            """
+            import napari as _napari
+
+            found = [ly for ly in viewer.layers if isinstance(ly, _napari.layers.Labels)]
+            return ordered_labels_layers(found, _labels_layer_ref[0])
+
+        def _restore_secondary_label_colormaps():
+            """Undo highlighting on the non-primary Labels layers.
+
+            The primary layer's original is tracked by ``_original_colormap``,
+            which several other paths also read; secondaries stash theirs on
+            the layer so those paths keep working untouched.
+            """
+            for layer in _all_labels_layers():
+                original = getattr(layer, "_bfs2_original_colormap", None)
+                if original is None:
+                    continue
+                try:
+                    with _painting_labels_layers():
+                        layer.colormap = original
+                    layer._bfs2_original_colormap = None
+                except Exception as exc:
+                    logger.debug(f"Could not restore colormap on {layer.name}: {exc}")
+
+        state._restore_secondary_label_colormaps = _restore_secondary_label_colormaps
+
         def highlight_selected_objects(selected_object_ids, class_labels):
             """Highlight multiple objects with class-specific colors on labels layer.
 
             Uses napari's direct colormap (color dict) to set per-label colors.
-            The color dict maps label values to RGBA colors.
+            The color dict maps label values to RGBA colors. Applied to EVERY
+            Labels layer so a nuclei layer dims in step with the cell layer.
             """
             import numpy as np
             from napari.utils.colormaps import DirectLabelColormap
@@ -3056,10 +4310,16 @@ def create_full_annotation_interface(
                 # A later single mask click (via _update_object_id_on_select)
                 # will flip it back on.
                 try:
-                    if hasattr(_ll, "show_selected_label") and _ll.show_selected_label:
-                        _ll.show_selected_label = False
+                    _isolate = show_selected_only_in_3d(getattr(viewer.dims, "ndisplay", 2))
+                    with _painting_labels_layers():
+                        apply_show_selected(_all_labels_layers(), _isolate)
+                    if _isolate and len(selected_object_ids) > 1:
+                        print(
+                            f"[INFO] 3D shows one object at a time: displaying {selected_object_ids[0]} "
+                            f"of {len(selected_object_ids)} selected"
+                        )
                 except Exception as ssl_err:
-                    logger.debug(f"Could not disable show_selected_label: {ssl_err}")
+                    logger.debug(f"Could not set show_selected_label: {ssl_err}")
 
                 # Get class colors
                 class_colors = get_class_colors()
@@ -3075,7 +4335,15 @@ def create_full_annotation_interface(
                 # Add default color for unlisted labels (key=None)
                 # This prevents the warning about missing keys being transparent
                 # Use a semi-transparent gray for non-selected objects
-                color_map[None] = np.array([0.5, 0.5, 0.5, 0.3], dtype=np.float32)
+                color_map[None] = np.array(_UNSELECTED_RGBA, dtype=np.float32)
+
+                # Secondary layers get the same per-label colours (C0 and C1
+                # share object ids, so the matching nucleus lights up with its
+                # cell) but a MORE OPAQUE default. Nuclei are small, and at the
+                # primary's alpha 0.3 the whole C1 layer read as "disappeared"
+                # once every unselected label fell through to this entry.
+                secondary_color_map = dict(color_map)
+                secondary_color_map[None] = np.array(_UNSELECTED_RGBA_SECONDARY, dtype=np.float32)
 
                 print(f"[DEBUG] Color map for {len(selected_object_ids)} objects (+ default)")
 
@@ -3083,34 +4351,76 @@ def create_full_annotation_interface(
                 if _original_colormap[0] is None:
                     _original_colormap[0] = _ll.colormap
 
-                # Create a DirectLabelColormap with the custom colors
-                # This maps specific label IDs to specific colors
-                try:
-                    # Try using DirectLabelColormap (napari >= 0.4.18)
-                    direct_cmap = DirectLabelColormap(color_dict=color_map)
-                    _ll.colormap = direct_cmap
-                    print(f"[DEBUG] Applied DirectLabelColormap with {len(color_map) - 1} colors + default")
-                except Exception as cmap_err:
-                    print(f"[DEBUG] DirectLabelColormap failed: {cmap_err}")
-                    # Fallback: try setting color property directly
-                    # In newer napari, this should work with a dict
-                    try:
-                        _ll.color = color_map
-                        print("[DEBUG] Applied color dict directly")
-                    except Exception as color_err:
-                        print(f"[DEBUG] Direct color dict failed: {color_err}")
+                # Apply to EVERY Labels layer, so a nuclei layer dims along
+                # with the cell layer instead of staying fully lit.
+                # The primary's original is tracked by _original_colormap
+                # (several other paths read it); secondaries stash theirs on
+                # the layer, restored by _restore_secondary_label_colormaps.
+                # Guarded as one block: a colormap assignment re-emits
+                # selected_label, so without this the writes below are read
+                # back as clicks — by this panel AND the predictions panel —
+                # and each click repaints. See _painting_labels_layers.
+                with _painting_labels_layers():
+                    for _target in _all_labels_layers():
+                        if _target is not _ll and getattr(_target, "_bfs2_original_colormap", None) is None:
+                            _target._bfs2_original_colormap = _target.colormap
 
-                # Set first selected as the "active" one
-                _ll.selected_label = selected_object_ids[0]
+                        _target_map = color_map if _target is _ll else secondary_color_map
 
-                # Force refresh of the labels layer to ensure colormap is applied
-                try:
-                    _ll.refresh()
-                    print("[DEBUG] Forced labels_layer.refresh()")
-                except Exception as refresh_err:
-                    print(f"[DEBUG] labels_layer.refresh() failed: {refresh_err}")
+                        # Create a DirectLabelColormap with the custom colors
+                        # This maps specific label IDs to specific colors
+                        try:
+                            # Try using DirectLabelColormap (napari >= 0.4.18)
+                            _target.colormap = DirectLabelColormap(color_dict=_target_map)
+                        except Exception as cmap_err:
+                            print(f"[DEBUG] DirectLabelColormap failed on {_target.name}: {cmap_err}")
+                            # Fallback: try setting color property directly
+                            # In newer napari, this should work with a dict
+                            try:
+                                _target.color = _target_map
+                            except Exception as color_err:
+                                print(f"[DEBUG] Direct color dict failed on {_target.name}: {color_err}")
 
+                        # Force refresh of the labels layer to ensure colormap is applied
+                        try:
+                            _target.refresh()
+                        except Exception as refresh_err:
+                            logger.debug(f"refresh() failed on {_target.name}: {refresh_err}")
+
+                    # Every layer, not just the primary: in 3D each one draws
+                    # only its own selected_label, so a nuclei layer left at
+                    # its default 1 shows another cell's nucleus next to the
+                    # selected cell. Inside the guard, so these writes are not
+                    # read back as clicks.
+                    _n_sel = apply_selected_label(_all_labels_layers(), selected_object_ids[0])
+                # Remembered for the 2D/3D switch below: Ctrl+Y changes which
+                # display needs isolation, but it does not re-run the click.
+                state._last_highlighted_ids = [int(o) for o in selected_object_ids]
+                # Scene-stamped: object ids repeat across scenes, so re-asserting
+                # a remembered id after a scene switch would isolate a DIFFERENT
+                # cell — or nothing at all, leaving a blank canvas.
+                state._last_highlighted_scene = str(getattr(state, "current_scene_id", "") or "")
+
+                print(f"[DEBUG] Applied DirectLabelColormap to {len(_all_labels_layers())} labels layer(s)")
+                print(f"[DEBUG] selected_label={selected_object_ids[0]} applied to {_n_sel} labels layer(s)")
                 print(f"[INFO] Highlighted {len(selected_object_ids)} objects with class colors")
+
+                # Mirror into the predictions table explicitly, and clear its
+                # previous selection first. This used to happen only as a side
+                # effect of the `selected_label` write above leaking into that
+                # panel's canvas sync, which left a stale row selected next to
+                # the new one — two tables showing different objects.
+                _mirror_pred = getattr(state, "_select_prediction_rows", None)
+                if _mirror_pred is not None:
+                    try:
+                        # What the viewer is showing decides which prediction
+                        # rows correspond: the same (object_id, timepoint)
+                        # exists in most scenes.
+                        _mirror_scene = str(getattr(state, "current_scene_id", "") or "")
+                        _mirror_t = int(viewer.dims.current_step[0]) + 1 if viewer.dims.ndim >= 1 else 1
+                        _mirror_pred(selected_object_ids, _mirror_t, _mirror_scene)
+                    except Exception as mirror_err:
+                        logger.debug(f"Could not mirror selection into the predictions table: {mirror_err}")
                 print(
                     f"[DEBUG] Color map sample: {[(k, list(v) if hasattr(v, '__iter__') else v) for k, v in list(color_map.items())[:3]]}"
                 )
@@ -3122,7 +4432,8 @@ def create_full_annotation_interface(
                 traceback.print_exc()
                 # Fallback: just select first object
                 if selected_object_ids:
-                    _labels_layer_ref[0].selected_label = selected_object_ids[0]
+                    with _painting_labels_layers():
+                        _labels_layer_ref[0].selected_label = selected_object_ids[0]
 
         def apply_annotation_colors():
             """Color every annotated mask at the current scene/timepoint by its class.
@@ -3142,8 +4453,10 @@ def create_full_annotation_interface(
                 # Turn off "show only selected label" so ALL annotated cells
                 # render, not just the last-clicked one.
                 try:
-                    if hasattr(_ll, "show_selected_label") and _ll.show_selected_label:
-                        _ll.show_selected_label = False
+                    # Same as the prediction colour-all path: this renders every
+                    # annotated cell, so isolation must be off on BOTH layers.
+                    with _painting_labels_layers():
+                        apply_show_selected(_all_labels_layers(), False)
                 except Exception as ssl_err:
                     logger.debug(f"Could not disable show_selected_label: {ssl_err}")
 
@@ -3165,14 +4478,15 @@ def create_full_annotation_interface(
                 # Opaque mid-gray for unannotated cells so their outlines stay visible.
                 color_map[None] = np.array([0.45, 0.45, 0.45, 0.85], dtype=np.float32)
 
-                try:
-                    _ll.colormap = DirectLabelColormap(color_dict=color_map)
-                except Exception as cmap_err:
-                    logger.debug(f"DirectLabelColormap failed, using color dict: {cmap_err}")
+                with _painting_labels_layers():
                     try:
-                        _ll.color = color_map
-                    except Exception as color_err:
-                        print(f"[WARN] Annotation colormap fallback also failed: {color_err}")
+                        _ll.colormap = DirectLabelColormap(color_dict=color_map)
+                    except Exception as cmap_err:
+                        logger.debug(f"DirectLabelColormap failed, using color dict: {cmap_err}")
+                        try:
+                            _ll.color = color_map
+                        except Exception as color_err:
+                            print(f"[WARN] Annotation colormap fallback also failed: {color_err}")
                 try:
                     _ll.refresh()
                 except Exception as refresh_err:
@@ -3183,12 +4497,19 @@ def create_full_annotation_interface(
 
         def restore_annotation_colors():
             """Restore the original colormap (re-applying predictions if still on)."""
+            _forget = getattr(state, "_forget_highlight", None)
+            if _forget is not None:
+                _forget()
             _ll = _labels_layer_ref[0]
             try:
                 if _original_colormap[0] is not None and _ll is not None:
-                    _ll.colormap = _original_colormap[0]
+                    with _painting_labels_layers():
+                        _ll.colormap = _original_colormap[0]
             except Exception as e:
                 logger.debug(f"Could not restore colormap: {e}")
+            # Highlighting now also dims the nuclei layer; undo that too, or it
+            # stays greyed out after the primary has been restored.
+            _restore_secondary_label_colormaps()
             if getattr(state, "_prediction_coloring_active", False):
                 fn = getattr(state, "_apply_prediction_colors", None)
                 if fn is not None:
@@ -3242,12 +4563,200 @@ def create_full_annotation_interface(
         except Exception as e:
             print(f"[WARN] Could not set up annotation-class coloring widget: {e}")
 
+        def _select_summary_row(scene_id_val, object_id_val, storage_timepoint, navigate: bool = True) -> bool:
+            """Select the summary row for one object, and highlight its mask.
+
+            Used after a cross-scene row click: switching scene rebuilds the
+            table, which drops the selection, so the row the user clicked came
+            back unhighlighted and had to be clicked a second time.
+
+            ``navigate=False`` restores the selection without moving Z. That is
+            for the repopulate path, where the click was already handled and
+            only the selection was lost — re-running the Z navigation there
+            would fight the user if they had since scrolled Z themselves.
+
+            Returns True if a matching row was found and selected.
+            """
+            try:
+                # `None` means the cache was never populated; `[]` means a
+                # filter is hiding every row. Falling back on `[]` would index
+                # into the full annotation list while the table shows a
+                # different (empty) set, so the row index would not be the
+                # row the user sees.
+                visible = resolve_visible_annotations(state)
+                if not visible:
+                    return False
+
+                matched_row = find_summary_row(
+                    visible,
+                    object_id=int(object_id_val),
+                    storage_timepoint=int(storage_timepoint),
+                    scene_id=str(scene_id_val or ""),
+                )
+                matched = visible[matched_row] if matched_row is not None else None
+                if matched_row is None:
+                    # Most predicted objects are simply not annotated (601
+                    # objects per scene against ~5 annotations), so this is the
+                    # common outcome when the predictions panel mirrors a click
+                    # here. Leaving the PREVIOUS row selected is what makes the
+                    # two tables disagree — the panel then reads as "it did not
+                    # sync" when in truth there was nothing to sync to. Clear.
+                    # NOT gated on _row_selection_is_protected. That guard
+                    # exists for the canvas handler, whose clears are fired by
+                    # scene-load noise (every Labels layer reports its default
+                    # label 1 on load). Reaching HERE is always a deliberate
+                    # request — a row click in either table, or a scene switch
+                    # re-selecting a row — and the guard stays armed from the
+                    # last successful call until someone clicks the annotation
+                    # table, so honouring it here suppressed every clear after
+                    # the first mirrored selection: the previous row simply
+                    # stayed highlighted.
+                    state._pending_row_selection = None
+                    state._protected_row = None
+                    _forget = getattr(state, "_forget_highlight", None)
+                    if _forget is not None:
+                        _forget()
+                    _held_clear = not _syncing[0]
+                    if _held_clear:
+                        _syncing[0] = True
+                    try:
+                        native_table.clearSelection()
+                    finally:
+                        if _held_clear:
+                            _syncing[0] = False
+                    # Logged after the fact, so the message cannot claim a
+                    # clear that an early return skipped.
+                    print(
+                        f"[INFO] Object {object_id_val} (t={storage_timepoint}, scene={scene_id_val!r}) "
+                        f"has no annotation summary row — cleared the stale selection"
+                    )
+                    return False
+
+                model = native_table.model()
+                if hasattr(model, "mapFromSource") and hasattr(model, "sourceModel"):
+                    src_index = model.sourceModel().index(matched_row, 0)
+                    proxy_index = model.mapFromSource(src_index)
+                    visible_row = proxy_index.row() if proxy_index.isValid() else matched_row
+                else:
+                    visible_row = matched_row
+
+                # Re-select only if needed. This must NOT short-circuit the
+                # rest: the user clicked this row, so it is *already* selected
+                # (the summary lists every scene, so nothing repopulates the
+                # selection away) — an early return here skipped the highlight
+                # and the Z navigation entirely, which is exactly the reported
+                # "row highlights but the cell does not".
+                selection_model = native_table.selectionModel()
+                already = set()
+                if selection_model is not None:
+                    already = {idx.row() for idx in selection_model.selectedRows()}
+                if already != {visible_row}:
+                    # Guard the sync handler: it would otherwise re-run the
+                    # whole navigation for a row we just navigated to.
+                    # Re-entrant: the predictions panel calls this from INSIDE
+                    # its own guard, and an unconditional release here un-muted
+                    # the annotation handlers for the rest of that click.
+                    _held_select = not _syncing[0]
+                    if _held_select:
+                        _syncing[0] = True
+                    try:
+                        native_table.selectRow(visible_row)
+                        if model is not None:
+                            native_table.scrollTo(model.index(visible_row, 0))
+                    finally:
+                        if _held_select:
+                            _syncing[0] = False
+
+                class_label = matched.get("label", "") if matched else ""
+                if class_label:
+                    highlight_selected_objects([int(object_id_val)], [class_label])
+
+                # Navigate Z here rather than only in the scene-switch
+                # callback: this runs once the table and layers have settled,
+                # and it re-resolves the labels layer instead of trusting a
+                # reference captured before the new scene finished loading.
+                _z_already_correct = False
+                _z_layer = _labels_layer_ref[0]
+                if _z_layer is None:
+                    import napari as _napari
+
+                    _z_layer = next(
+                        (ly for ly in viewer.layers if isinstance(ly, _napari.layers.Labels)),
+                        None,
+                    )
+                if navigate and _z_layer is not None and viewer.dims.ndim >= 2:
+                    try:
+                        _t_idx = max(0, int(storage_timepoint) - 1)
+                        _z = _nav_z_center(_z_layer, _t_idx, int(object_id_val))
+                        if _z is not None:
+                            _want = int(round(_z))
+                            viewer.dims.set_current_step(axis=1, value=_want)
+                            # Read back rather than trusting the write. Z is
+                            # set while the scene is still settling, and a
+                            # later dims/camera reset silently reverts it —
+                            # which looked identical in the log to never
+                            # having navigated. Now the log distinguishes
+                            # them, and the retry chain re-asserts.
+                            _got = int(viewer.dims.current_step[1])
+                            _z_already_correct = _got == _want
+                            if _z_already_correct:
+                                print(f"[INFO] Navigated Z -> {_want} for object {object_id_val}")
+                            else:
+                                print(
+                                    f"[WARN] Z navigation did not stick for object {object_id_val}: "
+                                    f"asked for {_want}, dims reports {_got} "
+                                    f"(layer={_z_layer.name!r}, shape={getattr(_z_layer.data, 'shape', '?')})"
+                                )
+                        else:
+                            print(
+                                f"[DEBUG] Object {object_id_val} not present at t={storage_timepoint} "
+                                f"in layer {_z_layer.name!r}; leaving Z alone"
+                            )
+                    except Exception as exc:  # noqa: BLE001 - Z nav is best-effort
+                        print(f"[DEBUG] Could not navigate Z: {exc}")
+
+                state._pending_row_selection = None
+                # Protect this row: loading a scene fires selected_label on
+                # every Labels layer, and a secondary layer reporting its
+                # default label (1, usually unannotated) drives the
+                # canvas->table handler straight into clearSelection() — which
+                # wiped the row we just applied.
+                state._protected_row = (str(scene_id_val or ""), int(object_id_val), int(storage_timepoint))
+                # Settled == the row was already selected AND Z already reads
+                # the target. Only then is another re-assert pure waste; the
+                # chain otherwise keeps running, because a single early
+                # attempt is what let a later dims reset undo the navigation.
+                settled = (already == {visible_row}) and _z_already_correct
+                state._row_selection_settled = settled
+                print(
+                    f"[INFO] Applied row {visible_row} (object {object_id_val}) after scene switch"
+                    + (" — settled, stopping retries" if settled else "")
+                )
+                return True
+            except Exception as exc:  # noqa: BLE001 - selection is best-effort
+                print(f"[WARN] Could not re-select the summary row: {exc}")
+                return False
+
+        state._select_summary_row = _select_summary_row
+        # Shared with the predictions panel, which otherwise re-scanned the
+        # whole volume on every row click (~800 ms on a 305x1400x1400 mask).
+        state._nav_z_center = _nav_z_center
+
         def sync_canvas_to_table_selection():
             """When user clicks rows in the table, update the canvas selection."""
             print(f"[DEBUG] sync_canvas_to_table_selection called, _syncing[0]={_syncing[0]}")
             if _syncing[0]:
                 print("[DEBUG] Returning early due to _syncing flag")
-                return  # Prevent recursion
+                return
+
+            # A genuine user selection supersedes any cross-scene click still
+            # waiting for its row; without this a stale intent would yank the
+            # selection back on the next repopulate.
+            state._pending_row_selection = None
+            # A genuine click also releases the protection guarding the row a
+            # scene switch applied; otherwise a stale guard would keep
+            # suppressing legitimate clears for the rest of the session.
+            state._protected_row = None
 
             selection_model = native_table.selectionModel()
             if selection_model is None:
@@ -3276,11 +4785,11 @@ def create_full_annotation_interface(
                     source_rows.append(idx.row())
 
             # Use the cached visible annotations (set by update_summary) so
-            # the row indices line up with what the user sees. Fall back to
-            # the raw list if the cache hasn't been populated yet.
-            visible_annotations = getattr(state, "_summary_visible_annotations", None)
-            if not visible_annotations:
-                visible_annotations = state.annotation_manager.get_all_annotations()
+            # the row indices line up with what the user sees. Fall back to the
+            # raw list ONLY when the cache was never populated (`None`); `[]`
+            # means a filter is hiding every row, and falling back there would
+            # resolve row indices against a different list than the table shows.
+            visible_annotations = resolve_visible_annotations(state)
             if not visible_annotations:
                 return
 
@@ -3366,6 +4875,16 @@ def create_full_annotation_interface(
 
             print(f"[INFO] Table selection: {len(selected_object_ids)} objects selected")
 
+            # Per-phase timing. A row click was reported at 2-4 s and the
+            # obvious suspect (the Z-navigation volume read) turned out not to
+            # be the whole story, so measure each phase instead of guessing:
+            # the [TIMING] line below says which one actually costs.
+            import time as _time
+
+            _t0 = _time.perf_counter()
+            _phase: dict[str, float] = {}
+            _cache_hit = True  # bound before the try: the finally reads it
+
             _syncing[0] = True
             try:
                 # Update annotation widget fields with first selection. These
@@ -3388,41 +4907,65 @@ def create_full_annotation_interface(
                 # Update timepoint slider in napari viewer (navigate to first selected)
                 # Convert 1-based storage timepoint to 0-based viewer timepoint
                 # Ensure non-negative
+                _phase["fields"] = _time.perf_counter() - _t0
+
+                _t_mark = _time.perf_counter()
                 if first_timepoint is not None and viewer.dims.ndim >= 1:
                     viewer_t = max(0, first_timepoint - 1)
                     viewer.dims.set_current_step(axis=0, value=viewer_t)
+                _phase["set_timepoint"] = _time.perf_counter() - _t_mark
 
                 # Navigate to the Z-plane of the first selected object so a row
                 # click jumps to the slice where the cell actually is, not just
                 # its timepoint — mirrors the predictions table. Best-effort:
                 # any failure here must not block selection/highlighting.
+                _t_mark = _time.perf_counter()
                 _nav_ll = _labels_layer_ref[0]
                 if selected_object_ids and _nav_ll is not None:
                     try:
-                        from scipy import ndimage
-
-                        _data = _nav_ll.data
                         _t_idx = max(0, first_timepoint - 1) if first_timepoint is not None else 0
-                        _vol = _data[_t_idx] if getattr(_data, "ndim", 0) == 4 else _data
-                        if hasattr(_vol, "compute"):
-                            _vol = _vol.compute()
-                        _mask = _vol == selected_object_ids[0]
-                        if _mask.any() and viewer.dims.ndim >= 2:
-                            _z_center = ndimage.center_of_mass(_mask)[0]
+                        _cache_hit = _nav_vol_cache["layer"] is _nav_ll and _nav_vol_cache["t_idx"] == _t_idx
+                        _z_center = _nav_z_center(_nav_ll, _t_idx, selected_object_ids[0])
+                        if viewer.dims.ndim >= 2 and _z_center is not None:
                             viewer.dims.set_current_step(axis=1, value=int(round(_z_center)))
                     except Exception:
                         pass  # Z navigation is best-effort
+                _phase["z_nav"] = _time.perf_counter() - _t_mark
 
                 # Highlight only the current-scene (relevant) objects with
                 # class-specific colors.
+                _t_mark = _time.perf_counter()
                 highlight_selected_objects(selected_object_ids, selected_class_labels)
+                _phase["highlight"] = _time.perf_counter() - _t_mark
 
                 # Update class dropdown if first annotation exists
+                _t_mark = _time.perf_counter()
                 if selected_class_labels:
-                    annotation_widget.selected_class.value = selected_class_labels[0]
+                    # The dropdown is built from the template, but a loaded
+                    # annotation file can use classes the template never had
+                    # (mitotic stages loaded against a healthy/apoptotic/...
+                    # template). magicgui raises ValueError on an unknown
+                    # choice, which aborted the handler on every such row.
+                    # Widen the choices instead of failing.
+                    _label = selected_class_labels[0]
+                    try:
+                        _choices = list(annotation_widget.selected_class.choices)
+                        if _label not in _choices:
+                            annotation_widget.selected_class.choices = [*_choices, _label]
+                            print(f"[INFO] Added '{_label}' to the class dropdown (present in the annotations)")
+                        annotation_widget.selected_class.value = _label
+                    except Exception as exc:  # noqa: BLE001 - never abort the click
+                        print(f"[WARN] Could not set the class dropdown to {_label!r}: {exc}")
+                _phase["class_dropdown"] = _time.perf_counter() - _t_mark
 
             finally:
                 _syncing[0] = False
+                _phase["total"] = _time.perf_counter() - _t0
+                print(
+                    "[TIMING] row click: "
+                    + " ".join(f"{k}={v * 1000:.0f}ms" for k, v in _phase.items())
+                    + f" (z_nav cache {'HIT' if _cache_hit else 'MISS'})"
+                )
 
         # Connect to itemSelectionChanged signal (fires when row selection changes)
         if hasattr(native_table, "itemSelectionChanged"):
@@ -3452,8 +4995,12 @@ def create_full_annotation_interface(
                 selected_id = layer.selected_label
                 print(f"[DEBUG] sync_table_to_canvas ({layer_name}): selected_id={selected_id}")
                 if selected_id is None or selected_id <= 0:
+                    if _row_selection_is_protected(state):
+                        print(f"[DEBUG] Background selected on {layer_name}; keeping the just-applied row")
+                        return
                     # Background selected - optionally clear table selection
                     print(f"[DEBUG] Background selected (id <= 0) on {layer_name}, clearing table selection")
+                    _forget_highlight()
                     native_table.clearSelection()
                     return
 
@@ -3471,11 +5018,12 @@ def create_full_annotation_interface(
 
                 # Use the cached visible annotations — same list (and same
                 # order) that populates the table, so source-row index i here
-                # corresponds to table row i in the source model. Falls back
-                # to the full list if the cache hasn't populated yet.
-                visible_annotations = getattr(state, "_summary_visible_annotations", None)
-                if not visible_annotations:
-                    visible_annotations = state.annotation_manager.get_all_annotations()
+                # corresponds to table row i in the source model. Falls back to
+                # the full list ONLY when the cache was never populated
+                # (`None`); on `[]` a filter is hiding every row, so there is
+                # genuinely no row to select and the full list would yield an
+                # index into something the table is not showing.
+                visible_annotations = resolve_visible_annotations(state)
                 if not visible_annotations:
                     return
 
@@ -3524,6 +5072,13 @@ def create_full_annotation_interface(
                                     f"row for object={selected_id} storage_t={storage_t} "
                                     "— may be hidden by an active filter."
                                 )
+                        if _row_selection_is_protected(state):
+                            print(
+                                f"[DEBUG] {layer_name} reported unannotated object {selected_id}; "
+                                "keeping the row just applied by the scene switch"
+                            )
+                            return
+                        _forget_highlight()
                         native_table.clearSelection()
                         # Colormap recovery for unannotated-mask clicks. The
                         # previous annotated-mask highlight installed a
@@ -3535,6 +5090,17 @@ def create_full_annotation_interface(
                         # the user's prediction overlay will silently vanish
                         # the first time they click an unannotated cell.
                         _ll_reset = _labels_layer_ref[0]
+                        # The row-click highlight dims EVERY labels layer, so
+                        # restoring only the primary brought the cell masks
+                        # back while the C1/nuclei layer stayed hidden. Undo
+                        # the secondaries first; all three branches below want
+                        # them back at their original palette.
+                        _restore_secondary = getattr(state, "_restore_secondary_label_colormaps", None)
+                        if _restore_secondary is not None:
+                            try:
+                                _restore_secondary()
+                            except Exception as sec_err:
+                                print(f"[WARN] Could not restore secondary labels colormaps: {sec_err}")
                         if getattr(state, "_annotation_coloring_active", False):
                             # Color-by-annotation-class is on — keep the class
                             # palette painted rather than reverting to the raw
@@ -3562,7 +5128,8 @@ def create_full_annotation_interface(
                                     )
                         elif _original_colormap[0] is not None and _ll_reset is not None:
                             try:
-                                _ll_reset.colormap = _original_colormap[0]
+                                with _painting_labels_layers():
+                                    _ll_reset.colormap = _original_colormap[0]
                             except Exception as cmap_reset_err:
                                 print(
                                     f"[WARN] Could not restore labels colormap after "
@@ -3573,6 +5140,13 @@ def create_full_annotation_interface(
                             # we'd stash the DirectLabelColormap as the
                             # original and never get back to the real palette.
                             _original_colormap[0] = None
+
+                        # Mark the clicked mask grey, on top of whatever
+                        # palette the branches above just restored. Without
+                        # this, clicking an unannotated cell changed nothing
+                        # on screen and the only confirmation that the right
+                        # cell was picked was the object_id field.
+                        _mark_clicked_mask(layer, int(selected_id), storage_t)
                         return
 
                     # Map source row -> visible (proxy) row so selectRow hits
@@ -3686,6 +5260,14 @@ def create_full_annotation_interface(
             import napari as _napari
 
             # Update labels_layer reference to first new labels layer
+            # The cached Z-navigation volume belongs to the old scene's data.
+            _nav_cache = getattr(state, "_nav_vol_cache", None)
+            if isinstance(_nav_cache, dict):
+                # Also drops the layer reference held for identity comparison.
+                _nav_cache["layer"] = None
+                _nav_cache["t_idx"] = None
+                _nav_cache["vol"] = None
+
             for layer in viewer.layers:
                 if isinstance(layer, _napari.layers.Labels):
                     _labels_layer_ref[0] = layer
@@ -3765,8 +5347,59 @@ def create_full_annotation_interface(
     except Exception as exc:
         logger.debug(f"Could not connect summary timepoint refresh: {exc}")
 
-    # Note: show_selected_label is left entirely under user control — clicking a
-    # mask no longer toggles it, so all masks stay visible/selectable while annotating.
+    def _forget_highlight():
+        """Drop the remembered selection so a later 2D/3D switch cannot revive it.
+
+        ``_on_ndisplay_changed`` re-isolates whatever is remembered. After the
+        selection is cleared that object is no longer selected, and isolating it
+        would hide every mask to show one the user had deselected.
+        """
+        state._last_highlighted_ids = []
+        state._last_highlighted_scene = ""
+
+    state._forget_highlight = _forget_highlight
+
+    def _on_ndisplay_changed(event=None):
+        """Re-apply isolation when the user switches 2D/3D (Ctrl+Y).
+
+        The highlight is applied at click time, so without this a row selected
+        in 2D stays buried when the view flips to 3D, and one selected in 3D
+        stays isolated — hiding every other mask — after flipping back.
+        """
+        highlighted = getattr(state, "_last_highlighted_ids", None)
+        if not highlighted:
+            return
+        remembered_scene = str(getattr(state, "_last_highlighted_scene", "") or "")
+        if remembered_scene != str(getattr(state, "current_scene_id", "") or ""):
+            # A scene switch invalidated it: the same object id in the new scene
+            # is a different cell.
+            _forget_highlight()
+            return
+        try:
+            isolate = show_selected_only_in_3d(getattr(viewer.dims, "ndisplay", 2))
+            layers = _all_labels_layers()
+            with _painting_labels_layers():
+                apply_show_selected(layers, isolate)
+                if isolate:
+                    # Re-assert: a layer added since the click (or a scene load)
+                    # sits at its default 1, and in 3D that draws another cell.
+                    apply_selected_label(layers, highlighted[0])
+            print(
+                f"[INFO] Display switched to {'3D' if isolate else '2D'}: "
+                f"show-selected {'on' if isolate else 'off'} for object {highlighted[0]}"
+            )
+        except Exception as exc:  # noqa: BLE001 - a view toggle must never raise
+            print(f"[WARN] Could not re-apply the highlight for the new display mode: {exc}")
+
+    try:
+        viewer.dims.events.ndisplay.connect(_on_ndisplay_changed)
+    except Exception as exc:
+        logger.debug(f"Could not connect the 2D/3D display-mode handler: {exc}")
+
+    # show_selected_label is no longer purely user-driven: 3D needs isolation
+    # (napari does not draw the selected label last, so it is occluded), while
+    # 2D must NOT isolate or picking the next mask becomes impossible. See
+    # show_selected_only_in_3d.
 
     # Add widgets to viewer as separate dock widgets (following working example pattern)
     # Re-enable floating/movable on each dock widget so users can detach
@@ -3790,13 +5423,23 @@ def create_full_annotation_interface(
     from magicgui.widgets import Container as _ActionContainer
 
     save_load_clear_widget = _ActionContainer(
-        widgets=[save_widget, load_widget, clear_widget],
+        widgets=[save_widget, load_widget, append_csv_widget, clear_widget],
         layout="vertical",
         labels=False,
     )
     _add_floatable(save_load_clear_widget, area="right", name="Save / Load / Clear")
 
     # Create predictions viewer widget if predictions_df is provided
+    if predictions_df is None:
+        # Loud, and at INFO. Absence used to show only as
+        # "[DEBUG] predictions_df is None: True" hundreds of lines earlier,
+        # so a log with no predictions activity at all was indistinguishable
+        # from a broken View Predictions panel — and cost a round trip
+        # diagnosing a panel that had never been created.
+        print(
+            "[INFO] View Predictions panel NOT created: no predictions loaded. "
+            "Pass --predictions_file, or pick a predictions CSV in the Classify tab before launching."
+        )
     if predictions_df is not None:
         predictions_widget = create_predictions_viewer_widget(
             viewer=viewer,
@@ -3809,9 +5452,16 @@ def create_full_annotation_interface(
 
         # Connect predictions table selection handler AFTER widget is added to dock
         try:
-            # predictions_widget is a Container - table is at index 6
-            # (info, dist, checkbox, show_timepoint, show_scene, clear, table)
-            pred_table = predictions_widget[6]
+            # Find the table by type, not by position. `predictions_widget[6]`
+            # was correct only for the current widget order, and this whole
+            # block is wrapped in a `except Exception: print(WARN)` — so
+            # inserting one widget above the table would silently disconnect
+            # the row-click handler and the panel would just stop responding.
+            from magicgui.widgets import Table as _Table
+
+            pred_table = next((w for w in predictions_widget if isinstance(w, _Table)), None)
+            if pred_table is None:
+                raise RuntimeError("No Table in the predictions widget; the row-selection handler cannot be connected")
             native_pred_table = pred_table.native
             state._predictions_table_native = native_pred_table
 
@@ -3835,9 +5485,14 @@ def create_full_annotation_interface(
                         except Exception as _exc:
                             print(f"[WARN] Could not connect predictions canvas sync for {_layer.name}: {_exc}")
         except Exception as e:
-            print(f"[WARN] Could not connect predictions table selection: {e}")
+            # Loud: with this disconnected the View Predictions panel looks
+            # normal and simply does nothing when a row is clicked, which is
+            # indistinguishable from a logic bug in the handler itself.
+            print(f"[ERROR] View Predictions row selection is DISCONNECTED: {e}")
+            logger.error(f"Could not connect predictions table selection: {e}", exc_info=True)
 
     print(f"[INFO] Created annotation interface with {len(template.classes)} classes")
+    print(f"[INFO] annotation_widget build: {ANNOTATION_WIDGET_BUILD}")
     print(f"[INFO] Keyboard shortcuts: {template.shortcuts}")
     print(f"[INFO] Default class for bulk annotation: '{template.class_names[0]}'")
     print("[INFO] Class colors can be edited in 'Edit Class Colors' panel")

@@ -917,6 +917,8 @@ def collect_classification_widgets() -> dict[str, str]:
         "cls_use_top_features",
         "cls_n_top_features",
         "cls_use_balanced_weights",
+        "cls_pool_project_roots",
+        "cls_pool_search_dir",
         # Prediction settings
         "cls_min_confidence",
         "cls_model_file",

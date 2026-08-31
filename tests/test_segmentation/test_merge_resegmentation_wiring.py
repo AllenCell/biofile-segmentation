@@ -106,9 +106,7 @@ def test_merged_nucleus_is_resegmented_and_integrated(monkeypatch, tmp_path):
     integrate_args = {}
 
     def _fake_integrate(orig, reseg, coords, obj_id, new_id_start, merged_min_overlap_ratio=0.5):
-        integrate_args.update(
-            obj_id=obj_id, new_id_start=new_id_start, overlap=merged_min_overlap_ratio, coords=coords
-        )
+        integrate_args.update(obj_id=obj_id, new_id_start=new_id_start, overlap=merged_min_overlap_ratio, coords=coords)
         return integrated, [2, 3]
 
     monkeypatch.setattr(mr, "integrate_resegmented_results_gpu", _fake_integrate)

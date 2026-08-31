@@ -2385,7 +2385,7 @@ class TestTensorrtWheelBundlingCoverage:
     def test_triton_cp314t_is_staged_at_the_pinned_version(self):
         """The release also holds a stale 3.6.0 triton; the glob must exclude it."""
         step = self._staging_step()
-        assert f"triton_windows-{{TRITON_WINDOWS_VERSION}}-cp314-cp314t-win_amd64.whl" in step
+        assert "triton_windows-{TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl" in step
         glob = f"triton_windows-{inst_mod.TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl"
         assert not fnmatch.fnmatch("triton_windows-3.6.0+git16c8545cpost26-cp314-cp314t-win_amd64.whl", glob)
 

@@ -21,6 +21,23 @@ def safe_multiselect_default(options: list[str], default: list[str] | None) -> l
     return [d for d in default if d in option_set]
 
 
+def prune_stale_selection(key: str, options: list[str]) -> None:
+    """Drop a stored selectbox value that is no longer among ``options``.
+
+    Streamlit restores ``st.session_state[key]`` before rendering and raises
+    InvalidOptionValue if it is not in the current options. File-backed pickers
+    hit this whenever a file is deleted, renamed or written by another run
+    between reruns — the page then crashes on load rather than falling back.
+
+    Deletes the key instead of overwriting it, so the widget re-seeds from its
+    own default rather than being pinned to a value the caller guessed.
+    """
+    import streamlit as st
+
+    if key in st.session_state and st.session_state[key] not in options:
+        del st.session_state[key]
+
+
 def open_global_catalog() -> tuple[Any | None, str | None]:
     """Return (catalog, error_message). catalog is None on failure."""
     try:

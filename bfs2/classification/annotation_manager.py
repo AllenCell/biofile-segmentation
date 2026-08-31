@@ -60,6 +60,9 @@ class CellAnnotation:
     label_id: int | None = None
     centroid: tuple[float, float, float] | None = None
     scene_id: str = ""
+    # Project/plate of origin. Empty for a single-project set, which is every
+    # annotation file written before pooling existed.
+    dataset_id: str = ""
     confidence: float = 1.0
     source: str = "manual"
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
@@ -74,6 +77,7 @@ class CellAnnotation:
             "label_id": self.label_id,
             "centroid": list(self.centroid) if self.centroid else None,
             "scene_id": self.scene_id,
+            "dataset_id": self.dataset_id,
             "confidence": self.confidence,
             "source": self.source,
             "timestamp": self.timestamp,
@@ -92,7 +96,9 @@ class CellAnnotation:
             centroid = tuple(centroid)
 
         # Support both 'class_label' (new format) and 'label' (annotations.py format)
-        class_label = data.get("class_label") or data.get("label")
+        class_label = data.get("class_label")
+        if class_label is None:
+            class_label = data.get("label")
         if class_label is None:
             raise KeyError(
                 f"Annotation data must contain 'class_label' or 'label' key. Available keys: {list(data.keys())}"
@@ -101,8 +107,14 @@ class CellAnnotation:
         # class_id may not exist in annotations.py format, default to 0
         class_id = data.get("class_id", 0)
 
-        # Support both 'object_id' (new) and 'track_id' (old) for backwards compatibility
-        object_id = data.get("object_id") or data.get("track_id")
+        # Support both 'object_id' (new) and 'track_id' (old) for backwards
+        # compatibility. Explicit None checks, not `or`: object_id 0 is falsy,
+        # so `a or b` skipped straight past a real id and raised "must contain
+        # object_id" for an annotation that had one. Same trap `_make_key`
+        # documents for scene_id.
+        object_id = data.get("object_id")
+        if object_id is None:
+            object_id = data.get("track_id")
         if object_id is None:
             raise KeyError("Annotation data must contain 'object_id' or 'track_id'")
 
@@ -114,7 +126,8 @@ class CellAnnotation:
             label_id=data.get("label_id"),
             centroid=centroid,
             # Support both 'scene_id' (new) and 'position' (old annotations.py format)
-            scene_id=data.get("scene_id") or data.get("position", ""),
+            scene_id=data.get("scene_id") if data.get("scene_id") is not None else data.get("position", ""),
+            dataset_id=data.get("dataset_id", "") or "",
             confidence=data.get("confidence", 1.0),
             source=data.get("source", "manual"),
             timestamp=data.get("timestamp", datetime.now().isoformat()),
@@ -160,7 +173,7 @@ class CellAnnotationManager:
         """
         # Keyed by (scene_id, object_id, timepoint) so identical
         # (object_id, timepoint) pairs across different scenes do not collide.
-        self.annotations: dict[tuple[str, int, int], CellAnnotation] = {}
+        self.annotations: dict[tuple[str, str, int, int], CellAnnotation] = {}
         self.class_names: list[str] = class_names if class_names else ["unlabeled"]
         self.class_colors: dict[str, str] = class_colors if class_colors else {}
         self.metadata: dict[str, Any] = {
@@ -231,6 +244,7 @@ class CellAnnotationManager:
         scene_id: str = "",
         confidence: float = 1.0,
         source: str = "manual",
+        dataset_id: str = "",
         # Backwards compatibility alias
         track_id: int = None,
     ) -> CellAnnotation:
@@ -255,6 +269,10 @@ class CellAnnotationManager:
             Confidence score (default 1.0 for manual)
         source : str, optional
             Annotation source ("manual", "predicted", "imported")
+        dataset_id : str, optional
+            Project/plate this annotation came from. Empty for a
+            single-project set; required to pool several, and to run the
+            leave-one-plate-out check that says whether pooling is safe.
         track_id : int, optional
             Deprecated alias for object_id (backwards compatibility)
 
@@ -277,11 +295,12 @@ class CellAnnotationManager:
             label_id=label_id,
             centroid=centroid,
             scene_id=scene_id,
+            dataset_id=dataset_id,
             confidence=confidence,
             source=source,
         )
 
-        key = self._make_key(scene_id, object_id, timepoint)
+        key = self._make_key(scene_id, object_id, timepoint, dataset_id)
         self.annotations[key] = annotation
         self._update_modified()
 
@@ -289,8 +308,18 @@ class CellAnnotationManager:
         return annotation
 
     @staticmethod
-    def _make_key(scene_id: Any, object_id: int, timepoint: int) -> tuple[str, int, int]:
-        """Normalize a (scene_id, object_id, timepoint) key tuple.
+    def _make_key(
+        scene_id: Any, object_id: int, timepoint: int, dataset_id: Any = ""
+    ) -> tuple[str, str, int, int]:
+        """Normalize a ``(dataset_id, scene_id, object_id, timepoint)`` key.
+
+        ``dataset_id`` leads the tuple but trails the signature, so existing
+        three-argument calls keep working and files written before this column
+        existed key exactly as they did before (dataset_id "").
+
+        Pooling projects is only safe if scene ids happen to be unique across
+        them; without this element, feature rows from one plate silently
+        acquire another plate's labels.
 
         Only ``None`` collapses to "". Falsey-but-not-None values (e.g.
         ``0`` or ``False``) preserve their string form so they don't
@@ -299,14 +328,15 @@ class CellAnnotationManager:
         (CodeRabbit feedback on PR #161).
         """
         normalized_scene = "" if scene_id is None else str(scene_id)
-        return (normalized_scene, int(object_id), int(timepoint))
+        normalized_dataset = "" if dataset_id is None else str(dataset_id)
+        return (normalized_dataset, normalized_scene, int(object_id), int(timepoint))
 
     def _resolve_key(
         self,
         object_id: int,
         timepoint: int,
         scene_id: str | None,
-    ) -> tuple[str, int, int] | None:
+    ) -> tuple[str, str, int, int] | None:
         """Resolve a key.
 
         If ``scene_id`` is provided, build the exact key. Otherwise search for
@@ -319,7 +349,8 @@ class CellAnnotationManager:
         oid = int(object_id)
         tp = int(timepoint)
         for key in self.annotations:
-            if key[1] == oid and key[2] == tp:
+            # key is (dataset_id, scene_id, object_id, timepoint)
+            if key[2] == oid and key[3] == tp:
                 return key
         return None
 
@@ -460,7 +491,8 @@ class CellAnnotationManager:
 
     def get_annotated_object_ids(self) -> set[int]:
         """Get set of all annotated object IDs."""
-        return {key[1] for key in self.annotations}
+        # key is (dataset_id, scene_id, object_id, timepoint)
+        return {key[2] for key in self.annotations}
 
     def get_annotated_track_ids(self) -> set[int]:
         """Deprecated: Use get_annotated_object_ids instead."""
@@ -482,7 +514,8 @@ class CellAnnotationManager:
         -------
         pd.DataFrame
             DataFrame with columns: object_id, timepoint, class_label, class_id,
-            label_id, scene_id, centroid_z, centroid_y, centroid_x, confidence, source
+            label_id, scene_id, dataset_id, centroid_z, centroid_y, centroid_x,
+            confidence, source
         """
         if not self.annotations:
             return pd.DataFrame(
@@ -493,6 +526,7 @@ class CellAnnotationManager:
                     "class_id",
                     "label_id",
                     "scene_id",
+                    "dataset_id",
                     "centroid_z",
                     "centroid_y",
                     "centroid_x",
@@ -510,6 +544,9 @@ class CellAnnotationManager:
                 "class_id": annotation.class_id,
                 "label_id": annotation.label_id,
                 "scene_id": annotation.scene_id,
+                # Carried through so a pooled export keeps its provenance; a
+                # round-trip that dropped it would silently un-pool the set.
+                "dataset_id": annotation.dataset_id,
                 "confidence": annotation.confidence,
                 "source": annotation.source,
             }
@@ -582,16 +619,64 @@ class CellAnnotationManager:
             else:
                 raise ValueError("DataFrame must have 'object_id' or 'track_id' column")
 
+        # Auto-detect the class column the way object_id already is. Four
+        # tools in this repo write this column under four names — the
+        # annotator's own CSV export uses `label`, the contact sheet uses
+        # `annotation_class`, the classifier uses `predicted_class` — so
+        # demanding `class_label` made "Train Classifier" die on a bare
+        # pandas KeyError against a CSV this codebase had just written.
+        if class_label_col not in df.columns:
+            from bfs2.classification.annotation_csv import CLASS_COLUMNS, detect_column
+
+            detected = detect_column(df.columns, CLASS_COLUMNS)
+            if detected is None:
+                raise ValueError(
+                    f"No class column found. Looked for {list(CLASS_COLUMNS)}; "
+                    f"the table has {list(df.columns)}. Is this an annotations or predictions file?"
+                )
+            logger.info(f"Using {detected!r} as the class column (no {class_label_col!r} column present)")
+            class_label_col = detected
+
+        # Same for the timepoint: a single-timepoint export may omit it
+        # entirely, and raising a KeyError over a column that has one obvious
+        # default is worse than assuming it.
+        if timepoint_col not in df.columns:
+            detected_t = next((c for c in ("timepoint", "t", "frame", "time") if c in df.columns), None)
+            if detected_t is None:
+                logger.warning(f"No timepoint column in {list(df.columns)}; assuming timepoint 1 for every row")
+            else:
+                logger.info(f"Using {detected_t!r} as the timepoint column")
+            timepoint_col = detected_t
+
         # scene_id is read inline per-row below — `scene_id_col and
         # scene_id_col in df.columns` is the guard so legacy single-scene
         # CSVs without a scene_id column still work (scene_id defaults to
         # "" in annotate).
 
+        from bfs2.classification.annotation_csv import UNCERTAIN_LABEL
+
         count = 0
+        skipped = 0
         for _, row in df.iterrows():
+            # Two ways a row becomes a fake class, both newly reachable now
+            # that this reads predictions CSVs too:
+            #   * `str(nan)` is the string "nan", so a blank cell would enter
+            #     the template as a class named "nan" and then into training;
+            #   * the classifier writes "uncertain" for rows below its
+            #     confidence threshold — a placeholder, not a label.
+            # annotation_csv.py already drops both on the Append-from-CSV
+            # path; this is the same rule on the training path.
+            raw_label = row[class_label_col]
+            class_label = "" if pd.isna(raw_label) else str(raw_label).strip()
+            if not class_label or class_label.lower() == UNCERTAIN_LABEL:
+                skipped += 1
+                continue
+            if pd.isna(row[object_id_col]) or (timepoint_col and pd.isna(row[timepoint_col])):
+                skipped += 1
+                continue
+
             object_id = int(row[object_id_col])
-            timepoint = int(row[timepoint_col])
-            class_label = str(row[class_label_col])
+            timepoint = int(row[timepoint_col]) if timepoint_col else 1
 
             label_id = None
             if label_id_col and label_id_col in df.columns:
@@ -601,16 +686,32 @@ class CellAnnotationManager:
             if scene_id_col and scene_id_col in df.columns and pd.notna(row[scene_id_col]):
                 scene_id = str(row[scene_id_col])
 
+            # Provenance, when the table carries it. Rows pooled from several
+            # projects need it in the key or two plates sharing a scene id
+            # silently collapse into one annotation.
+            dataset_id = ""
+            if "dataset_id" in df.columns and pd.notna(row["dataset_id"]):
+                dataset_id = str(row["dataset_id"])
+
             self.annotate(
                 object_id=object_id,
                 timepoint=timepoint,
                 class_label=class_label,
                 label_id=label_id,
                 scene_id=scene_id,
+                dataset_id=dataset_id,
                 source=source,
             )
             count += 1
 
+        if skipped:
+            # Loud, because a silent partial import is the failure mode this
+            # guard exists to prevent: 12 of 400 rows landing looks like
+            # success from the outside.
+            logger.warning(
+                f"Skipped {skipped} of {len(df)} rows with a blank or 'uncertain' class label "
+                "(or a missing object_id/timepoint); they are not annotations."
+            )
         logger.info(f"Imported {count} annotations from DataFrame")
         return count
 
@@ -712,7 +813,13 @@ class CellAnnotationManager:
                 manager.add_class(annotation.class_label)
             # Update class_id to match our schema
             annotation.class_id = manager.get_class_id(annotation.class_label)
-            key = cls._make_key(annotation.scene_id, annotation.object_id, annotation.timepoint)
+            # dataset_id belongs in the key here too. Without it a saved
+            # pooled set collapses on load: two plates sharing a
+            # (scene, object, timepoint) come back as one annotation,
+            # which is the exact corruption the column exists to stop.
+            key = cls._make_key(
+                annotation.scene_id, annotation.object_id, annotation.timepoint, annotation.dataset_id
+            )
             manager.annotations[key] = annotation
 
         logger.info(f"Loaded {len(manager.annotations)} annotations from {path}")

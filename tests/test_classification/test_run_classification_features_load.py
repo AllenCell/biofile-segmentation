@@ -60,9 +60,9 @@ def test_run_classification_predicts_with_model_path(tmp_path):
     trainer.save(model_file)
 
     feat = tmp_path / "features.csv"
-    pd.DataFrame(
-        {"object_id": [1, 2, 3], "feat_a": [1.5, -1.2, 0.8], "feat_b": [0.1, 0.2, -0.3]}
-    ).to_csv(feat, index=False)
+    pd.DataFrame({"object_id": [1, 2, 3], "feat_a": [1.5, -1.2, 0.8], "feat_b": [0.1, 0.2, -0.3]}).to_csv(
+        feat, index=False
+    )
 
     req = ClassificationRequest(
         features_path=feat,

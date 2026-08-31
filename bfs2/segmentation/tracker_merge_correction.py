@@ -89,13 +89,23 @@ def correct_merged_mask(
     min_overlap_ratio: float = 0.5,
     reseg_batch_size: int = 16,
     crop_preprocess_kwargs: dict | None = None,
-) -> tuple[np.ndarray, int]:  # pragma: no cover - requires cellpose + GPU
+    eval_kwargs: dict | None = None,
+) -> tuple[np.ndarray, int, list[int]]:  # pragma: no cover - requires cellpose + GPU
     """Split the given merged ``label`` ids in ``mask`` via targeted re-segmentation.
 
     Reuses the same low-level re-seg functions as the in-segmentation path; each
     flagged label is cropped from the (matching) intensity ``volume``, re-segmented
     with the nuclei model, and its fragments written back over the label's footprint.
-    Returns ``(corrected_mask, n_labels_split)``.
+
+    ``eval_kwargs`` overrides the cellpose eval settings — ``flow_threshold``,
+    ``cellprob_threshold``, ``min_size``, ``flow3D_smooth``. Retrying an object
+    with different values is the whole point of an interactive re-segmentation:
+    the defaults are what already failed to split it.
+
+    Returns ``(corrected_mask, n_labels_split, new_object_ids)``. The ids are
+    returned rather than discarded because a caller showing the result needs to
+    select one to display, and re-deriving them from the mask afterwards means
+    guessing which labels are new.
     """
     from .cellpose_wrapper import eval_3d_flows_for_resegmentation
     from .merge_resegmentation import create_merged_nucleus_crop_gpu, integrate_resegmented_results_gpu
@@ -108,21 +118,33 @@ def correct_merged_mask(
         )
 
     n_split = 0
+    all_new_ids: list[int] = []
     new_id_start = int(mask.max()) + 1
     for label in merged_labels:
         bbox = bbox_from_label(mask, int(label))
         if bbox is None:
+            logger.warning(f"Label {label} is not in the mask; nothing to re-segment")
             continue
         merged_info = {"obj_id": int(label), "bbox": bbox}
         crop, _binary, coords = create_merged_nucleus_crop_gpu(volume, mask, merged_info, padding=padding)
         if crop is None or coords is None:
+            # create_merged_nucleus_crop_gpu swallows every error, including a
+            # missing CuPy, and returns None — so this is a failure to report,
+            # not a label that turned out not to need splitting.
+            logger.warning(f"Could not crop label {label} for re-segmentation (is CuPy available?)")
             continue
         if crop_preprocess_kwargs:
             crop = preprocess_merged_nucleus_crop(crop, **crop_preprocess_kwargs)
         reseg, _, _ = eval_3d_flows_for_resegmentation(
-            model, crop, batch_size=reseg_batch_size, anisotropy=anisotropy, gpu_device=gpu_device
+            model,
+            crop,
+            batch_size=reseg_batch_size,
+            anisotropy=anisotropy,
+            gpu_device=gpu_device,
+            **(eval_kwargs or {}),
         )
         if reseg is None:
+            logger.warning(f"Re-segmentation of label {label} returned nothing")
             continue
         mask, new_ids = integrate_resegmented_results_gpu(
             mask, reseg, coords, int(label), new_id_start, merged_min_overlap_ratio=min_overlap_ratio
@@ -130,16 +152,28 @@ def correct_merged_mask(
         new_id_start = int(mask.max()) + 1
         if new_ids:
             n_split += 1
-    return mask, n_split
+            all_new_ids.extend(int(i) for i in new_ids)
+    return mask, n_split, all_new_ids
 
 
-def _find_frame_file(directory: Path, timepoint: int, suffix: str) -> Path | None:
-    """Locate the ``*_T{timepoint:04d}{suffix}`` file in ``directory``."""
+def _find_frame_file(directory: Path, timepoint: int, suffix: str, channel_token: str = "") -> Path | None:
+    """Locate the ``*_T{timepoint:04d}{suffix}`` file in ``directory``.
+
+    ``channel_token`` (``"_C1_"``, from ``channel_utils.channel_token``) picks
+    one channel when several are present. Nuclei and cell masks are both
+    ``*_cp_masks.tif`` in the same scene directory, differing only by that
+    token, so without it this returns whichever sorts first -- the cell mask, by
+    ``_C0_`` -- no matter which role the caller asked for. The same is true of
+    the per-channel intensity volumes beside them.
+
+    Left empty it keeps the original first-match behaviour, which is what the
+    batch merge-correction path has always done.
+    """
     if not directory.is_dir():
         return None
     token = f"_T{int(timepoint):04d}"
     for f in sorted(directory.glob(f"*{suffix}")):
-        if token in f.name:
+        if token in f.name and (not channel_token or channel_token in f.name):
             return f
     return None
 
@@ -203,7 +237,7 @@ def run_merge_correction(
             continue
         mask = tifffile.imread(str(mask_path))
         volume = tifffile.imread(str(vol_path))
-        corrected, n_split = _correct(
+        corrected, n_split, _new_ids = _correct(
             mask,
             volume,
             targets[tp],
