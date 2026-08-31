@@ -50,10 +50,13 @@ bioio==3.5.0
 bioio-base==3.5.0
     # via
     #   bioio
+    #   bioio-dv
     #   bioio-nd2
     #   bioio-ome-tiff
     #   bioio-ome-zarr
     #   bioio-tifffile
+bioio-dv==1.2.0
+    # via bfs2 (pyproject.toml)
 bioio-nd2==2.4.0
     # via bfs2 (pyproject.toml)
 bioio-ome-tiff==1.4.0
@@ -203,6 +206,7 @@ fsspec==2026.7.0
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-base
+    #   bioio-dv
     #   bioio-nd2
     #   bioio-ome-tiff
     #   bioio-ome-zarr
@@ -356,6 +360,8 @@ monai==1.6.0
     # via bfs2 (pyproject.toml)
 mpmath==1.3.0
     # via sympy
+mrc==0.4.0
+    # via bioio-dv
 msgpack==1.2.1
     # via distributed
 multidict==6.7.1
@@ -444,6 +450,7 @@ numpy==2.5.2
     #   mahotas
     #   matplotlib
     #   monai
+    #   mrc
     #   napari
     #   napari-arboretum
     #   napari-matplotlib
@@ -712,7 +719,9 @@ requests==2.34.2
     #   pyconify
     #   streamlit
 resource-backed-dask-array==0.1.0
-    # via nd2
+    # via
+    #   bioio-dv
+    #   nd2
 retrying==1.4.2
     # via dash
 rich==15.0.0
@@ -919,6 +928,7 @@ xarray==2026.7.0
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-base
+    #   bioio-dv
     #   bioio-nd2
     #   bioio-ome-tiff
     #   bioio-ome-zarr

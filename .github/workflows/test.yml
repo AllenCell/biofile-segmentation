@@ -414,10 +414,16 @@ jobs:
       run: |
         $paths = @(
           "${{ github.workspace }}",
+          # RUNNER_TEMP. The Run tests step redirects TMP/TEMP and pytest's
+          # --basetemp into a child of it, so the suite's temp files land here
+          # rather than in the service account's own %TEMP%. Excluding that
+          # account-wide %TEMP% instead would work too, but Add-MpPreference
+          # persists and nothing here removes it, so a self-hosted runner would
+          # be left with its whole temp directory unscanned forever.
           "${{ runner.temp }}",
           "C:\uv-cache",
           "C:\hostedtoolcache\windows\Python"
-        )
+        ) | Where-Object { $_ }
         try {
           Add-MpPreference -ExclusionPath $paths -ErrorAction Stop
           Write-Host "Defender exclusions added: $($paths -join ', ')"
@@ -499,7 +505,23 @@ jobs:
         if ($env:PYTEST_WORKERS -notmatch '^(logical|auto|[0-9]+)$') {
           throw "WINDOWS_PYTEST_WORKERS must be 'logical', 'auto', or a non-negative integer; got '$($env:PYTEST_WORKERS)'"
         }
-        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py -n $env:PYTEST_WORKERS --dist loadfile --junitxml=junit.xml --maxfail=5
+        # Keep every temp file the suite writes inside RUNNER_TEMP, which the
+        # Defender exclusion step above covers. pytest's tmp_path otherwise lands
+        # in the service account's %TEMP%, where real-time scanning holds a brief
+        # handle on each newly written file. The OME-Zarr tests write hundreds of
+        # tiny files per store, and zarr's LocalStore._atomic_write finishes each
+        # one with os.replace(tmp, final) -- a call Windows fails outright with
+        # "[WinError 5] Access is denied" when anything else has the destination
+        # open. That surfaced as a flake that moved between tests run to run
+        # (test_sharded_pyramid_levels_round_trip, then
+        # test_overwrite_publish_failure_points_at_staging_not_at_a_rerun, then
+        # test_convert_single_file_image_compliant_omero) rather than a stable
+        # failure, which is why it read as unrelated to whatever PR was in flight.
+        $tempRoot = Join-Path $env:RUNNER_TEMP 'pytest'
+        New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+        $env:TMP = $tempRoot
+        $env:TEMP = $tempRoot
+        pytest tests/ -m "not slow and not gpu and not requires_cellpose and not gui" --ignore=tests/test_segmentation/test_cellpose_wrapper.py -n $env:PYTEST_WORKERS --dist loadfile --basetemp="$tempRoot\bt" --junitxml=junit.xml --maxfail=5
 
     - name: Upload test results to Codecov
       if: ${{ !cancelled() }}
