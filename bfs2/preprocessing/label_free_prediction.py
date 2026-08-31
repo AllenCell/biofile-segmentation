@@ -854,6 +854,13 @@ def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeCo
                 ckpt_path=flat_ckpt,
             )
             logger.info(f"Discovered model '{subdir.name}': config={flat_config}, ckpt={flat_ckpt}")
+        elif flat_ckpt and _safe_exists(flat_ckpt):
+            # Checkpoint found but no config.yaml — load from checkpoint metadata alone.
+            models[subdir.name] = LabelFreeConfig(
+                config_path=None,
+                ckpt_path=flat_ckpt,
+            )
+            logger.info(f"Discovered model '{subdir.name}' (ckpt only, no config.yaml): ckpt={flat_ckpt}")
         elif flat_config and _safe_exists(flat_config):
             logger.warning(
                 f"Model '{subdir.name}': config found at {flat_config} but no checkpoint. "
@@ -866,6 +873,11 @@ def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeCo
             if config_path and ckpt_path:
                 fallback_models[subdir.name] = LabelFreeConfig(
                     config_path=config_path,
+                    ckpt_path=ckpt_path,
+                )
+            elif ckpt_path:
+                fallback_models[subdir.name] = LabelFreeConfig(
+                    config_path=None,
                     ckpt_path=ckpt_path,
                 )
             else:
@@ -884,6 +896,40 @@ def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeCo
                         )
                         logger.info(f"Discovered model '{subdir.name}' (TRT cache only): cache={trt_dir}")
                         break  # One TRT cache per model is enough
+
+    # Auto-detect variant layout: if nothing found and no variant was specified,
+    # each top-level subdir may itself be a variant dir containing role subdirs
+    # (e.g., model_dir/Nikon_40x_WI/nuclei/epoch.ckpt with label_free_model_variant="").
+    # This handles the case where the UI selected a variant but the param was never
+    # persisted, or where the user places models in variant layout without configuring
+    # the variant in BFS settings.
+    if not models and not fallback_models and not variant:
+        for variant_subdir in sorted(scan_root.iterdir()):
+            if not variant_subdir.is_dir():
+                continue
+            for role_subdir in sorted(variant_subdir.iterdir()):
+                if not role_subdir.is_dir() or role_subdir.name.startswith("trt_engines_"):
+                    continue
+                role_ckpt = _find_checkpoint_file(role_subdir)
+                role_config = _find_config_file(role_subdir)
+                if role_config and _safe_exists(role_config) and role_ckpt and _safe_exists(role_ckpt):
+                    models[role_subdir.name] = LabelFreeConfig(
+                        config_path=role_config,
+                        ckpt_path=role_ckpt,
+                    )
+                    logger.info(
+                        f"Discovered model '{role_subdir.name}' in auto-detected variant "
+                        f"'{variant_subdir.name}': config={role_config}, ckpt={role_ckpt}"
+                    )
+                elif role_ckpt and _safe_exists(role_ckpt):
+                    models[role_subdir.name] = LabelFreeConfig(
+                        config_path=None,
+                        ckpt_path=role_ckpt,
+                    )
+                    logger.info(
+                        f"Discovered model '{role_subdir.name}' (ckpt only) in auto-detected variant "
+                        f"'{variant_subdir.name}': ckpt={role_ckpt}"
+                    )
 
     # Use flat-layout models if any found, otherwise fall back to CytoDL layout
     if models:
