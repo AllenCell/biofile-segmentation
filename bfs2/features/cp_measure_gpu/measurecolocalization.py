@@ -12,6 +12,8 @@ import numpy as np
 
 from .backend import (
     GPU_AVAILABLE,
+    get_array_module,
+    to_cpu,
     to_gpu,
 )
 
@@ -36,6 +38,49 @@ def _extract_pixels_gpu(pixels_1: "cp.ndarray", pixels_2: "cp.ndarray", mask: "c
     labels = mask.astype(cp.uint32)[mask]
     lrange = cp.arange(labels.max(), dtype=cp.int32) + 1
     return fi, si, labels, lrange
+
+
+def _label_index(masks_gpu, unique_labels, *value_arrays):
+    """Return (idx, *flattened values, n_labels) for segmented reductions.
+
+    ``idx`` maps every labelled voxel to a dense 0..n-1 slot, so the whole
+    object set can be reduced with ``bincount`` in one pass instead of looping.
+    """
+    xp = get_array_module(masks_gpu)
+    flat = masks_gpu.ravel()
+    keep = flat > 0
+    lab = flat[keep]
+    idx = xp.searchsorted(unique_labels, lab).astype(xp.int32)
+    values = [arr.ravel()[keep] for arr in value_arrays]
+    return (idx, *values, int(unique_labels.size))
+
+
+def _segment_max(idx, values, n_labels):
+    """Per-label maximum, as one scatter-max rather than a reduction per label."""
+    xp = get_array_module(values)
+    # NaN-safe initializer. ``values.min()`` is NaN as soon as ANY voxel is NaN,
+    # and ``maximum.at`` propagates that NaN into EVERY label — so one bad voxel
+    # would invalidate the maximum, and hence Manders/RWC, for the whole image.
+    # ``nanmin`` keeps the NaN confined to the labels that actually contain one,
+    # which is what the per-label ``max()`` loop this replaced did.
+    fill = xp.nanmin(values) if values.size else 0
+    out = xp.full(n_labels, fill, dtype=values.dtype)
+    xp.maximum.at(out, idx, values)
+    return out
+
+
+def _segment_rank(idx, values, counts, starts):
+    """Ordinal rank of each value WITHIN its label, as one sort.
+
+    Equivalent to ``argsort(argsort(x))`` applied per label. Ties are broken by
+    sort position in both forms; the values themselves are what matter downstream.
+    """
+    xp = get_array_module(values)
+    order = xp.lexsort(xp.stack([values, idx]))
+    within = xp.arange(values.size, dtype=xp.int64) - starts[idx[order]]
+    rank = xp.empty(values.size, dtype=xp.int64)
+    rank[order] = within
+    return rank
 
 
 def get_correlation_pearson_gpu(
@@ -148,47 +193,45 @@ def get_correlation_manders_fold_gpu(
     pixels_1_gpu = to_gpu(pixels_1)
     pixels_2_gpu = to_gpu(pixels_2)
     masks_gpu = to_gpu(masks)
+    xp = get_array_module(masks_gpu)
 
-    unique_labels = cp.unique(masks_gpu)
+    unique_labels = xp.unique(masks_gpu)
     unique_labels = unique_labels[unique_labels > 0]
 
-    M1_list = []
-    M2_list = []
+    # Fully segmented: every object is handled in the same handful of kernels.
+    #
+    # The per-label loop ran ~8 reductions AND several float() host syncs per
+    # object, so a small volume with a few dozen labels took seconds. The
+    # `masks_gpu == label` scan was not the dominant cost — the syncs were.
+    idx, fi_all, si_all, n_labels = _label_index(masks_gpu, unique_labels, pixels_1_gpu, pixels_2_gpu)
+    if n_labels == 0:
+        return {f"{F_MANDERS_FORMAT}_1": [], f"{F_MANDERS_FORMAT}_2": []}
 
-    for label in unique_labels:
-        mask = masks_gpu == label
-        fi = pixels_1_gpu[mask]
-        si = pixels_2_gpu[mask]
+    max_fi = _segment_max(idx, fi_all, n_labels)
+    max_si = _segment_max(idx, si_all, n_labels)
 
-        if len(fi) == 0:
-            M1_list.append(0.0)
-            M2_list.append(0.0)
-            continue
+    tff = (thr / 100) * max_fi[idx]
+    tss = (thr / 100) * max_si[idx]
 
-        # Threshold as percentage of maximum
-        tff = (thr / 100) * cp.max(fi)
-        tss = (thr / 100) * cp.max(si)
+    above_fi = fi_all >= tff
+    above_si = si_all >= tss
+    combined = above_fi & above_si
 
-        combined_thresh = (fi >= tff) & (si >= tss)
+    zero = xp.zeros((), dtype=fi_all.dtype)
+    tot_fi = xp.bincount(idx, weights=xp.where(above_fi, fi_all, zero), minlength=n_labels)
+    tot_si = xp.bincount(idx, weights=xp.where(above_si, si_all, zero), minlength=n_labels)
+    num_fi = xp.bincount(idx, weights=xp.where(combined, fi_all, zero), minlength=n_labels)
+    num_si = xp.bincount(idx, weights=xp.where(combined, si_all, zero), minlength=n_labels)
 
-        if cp.any(combined_thresh):
-            fi_thresh = fi[combined_thresh]
-            si_thresh = si[combined_thresh]
-
-            tot_fi = cp.sum(fi[fi >= tff])
-            tot_si = cp.sum(si[si >= tss])
-
-            M1 = float(cp.sum(fi_thresh) / tot_fi) if tot_fi > 0 else 0.0
-            M2 = float(cp.sum(si_thresh) / tot_si) if tot_si > 0 else 0.0
-        else:
-            M1, M2 = 0.0, 0.0
-
-        M1_list.append(M1)
-        M2_list.append(M2)
+    # A label with no voxels past the threshold, or a zero total, yields 0.0 —
+    # matching the loop's `if any(...)` / `if tot > 0` branches.
+    any_combined = xp.bincount(idx, weights=combined.astype(xp.float64), minlength=n_labels) > 0
+    M1 = xp.where(any_combined & (tot_fi > 0), num_fi / xp.where(tot_fi > 0, tot_fi, 1), 0.0)
+    M2 = xp.where(any_combined & (tot_si > 0), num_si / xp.where(tot_si > 0, tot_si, 1), 0.0)
 
     return {
-        f"{F_MANDERS_FORMAT}_1": M1_list,
-        f"{F_MANDERS_FORMAT}_2": M2_list,
+        f"{F_MANDERS_FORMAT}_1": [float(v) for v in to_cpu(M1)],
+        f"{F_MANDERS_FORMAT}_2": [float(v) for v in to_cpu(M2)],
     }
 
 
@@ -227,58 +270,51 @@ def get_correlation_rwc_gpu(
     pixels_1_gpu = to_gpu(pixels_1)
     pixels_2_gpu = to_gpu(pixels_2)
     masks_gpu = to_gpu(masks)
+    xp = get_array_module(masks_gpu)
 
-    unique_labels = cp.unique(masks_gpu)
+    unique_labels = xp.unique(masks_gpu)
     unique_labels = unique_labels[unique_labels > 0]
 
-    RWC1_list = []
-    RWC2_list = []
+    # Same segmented treatment as manders, plus a per-label rank. Note R in the
+    # original reduces to the label's voxel count: ranks run 0..count-1, so both
+    # maxima are count-1 and R = count.
+    idx, fi_all, si_all, n_labels = _label_index(masks_gpu, unique_labels, pixels_1_gpu, pixels_2_gpu)
+    if n_labels == 0:
+        return {f"{F_RWC_FORMAT}_1": [], f"{F_RWC_FORMAT}_2": []}
 
-    for label in unique_labels:
-        mask = masks_gpu == label
-        fi = pixels_1_gpu[mask]
-        si = pixels_2_gpu[mask]
+    counts = xp.bincount(idx, minlength=n_labels)
+    starts = xp.cumsum(counts) - counts
 
-        if len(fi) == 0:
-            RWC1_list.append(0.0)
-            RWC2_list.append(0.0)
-            continue
+    rank_fi = _segment_rank(idx, fi_all, counts, starts)
+    rank_si = _segment_rank(idx, si_all, counts, starts)
 
-        # Thresholds
-        tff = (thr / 100) * cp.max(fi)
-        tss = (thr / 100) * cp.max(si)
-        combined_thresh = (fi >= tff) & (si >= tss)
+    r_per_voxel = counts[idx].astype(xp.float64)
+    weight = (r_per_voxel - xp.abs(rank_fi - rank_si).astype(xp.float64)) / r_per_voxel
 
-        if not cp.any(combined_thresh):
-            RWC1_list.append(0.0)
-            RWC2_list.append(0.0)
-            continue
+    max_fi = _segment_max(idx, fi_all, n_labels)
+    max_si = _segment_max(idx, si_all, n_labels)
+    tff = (thr / 100) * max_fi[idx]
+    tss = (thr / 100) * max_si[idx]
 
-        # Compute ranks
-        Rank1 = cp.argsort(cp.argsort(fi))
-        Rank2 = cp.argsort(cp.argsort(si))
+    above_fi = fi_all >= tff
+    above_si = si_all >= tss
+    combined = above_fi & above_si
 
-        # Weight based on rank difference
-        R = max(int(cp.max(Rank1)), int(cp.max(Rank2))) + 1
-        Di = cp.abs(Rank1 - Rank2)
-        weight = (R - Di.astype(cp.float64)) / R
+    zero = xp.zeros((), dtype=xp.float64)
+    fi64 = fi_all.astype(xp.float64)
+    si64 = si_all.astype(xp.float64)
+    tot_fi = xp.bincount(idx, weights=xp.where(above_fi, fi64, zero), minlength=n_labels)
+    tot_si = xp.bincount(idx, weights=xp.where(above_si, si64, zero), minlength=n_labels)
+    num_fi = xp.bincount(idx, weights=xp.where(combined, fi64 * weight, zero), minlength=n_labels)
+    num_si = xp.bincount(idx, weights=xp.where(combined, si64 * weight, zero), minlength=n_labels)
 
-        fi_thresh = fi[combined_thresh]
-        si_thresh = si[combined_thresh]
-        weight_thresh = weight[combined_thresh]
-
-        tot_fi = cp.sum(fi[fi >= tff])
-        tot_si = cp.sum(si[si >= tss])
-
-        RWC1 = float(cp.sum(fi_thresh * weight_thresh) / tot_fi) if tot_fi > 0 else 0.0
-        RWC2 = float(cp.sum(si_thresh * weight_thresh) / tot_si) if tot_si > 0 else 0.0
-
-        RWC1_list.append(RWC1)
-        RWC2_list.append(RWC2)
+    any_combined = xp.bincount(idx, weights=combined.astype(xp.float64), minlength=n_labels) > 0
+    RWC1 = xp.where(any_combined & (tot_fi > 0), num_fi / xp.where(tot_fi > 0, tot_fi, 1), 0.0)
+    RWC2 = xp.where(any_combined & (tot_si > 0), num_si / xp.where(tot_si > 0, tot_si, 1), 0.0)
 
     return {
-        f"{F_RWC_FORMAT}_1": RWC1_list,
-        f"{F_RWC_FORMAT}_2": RWC2_list,
+        f"{F_RWC_FORMAT}_1": [float(v) for v in to_cpu(RWC1)],
+        f"{F_RWC_FORMAT}_2": [float(v) for v in to_cpu(RWC2)],
     }
 
 
@@ -331,6 +367,10 @@ def get_correlation_costes_gpu(
     C1_list = []
     C2_list = []
 
+    # Left as a per-label loop deliberately. Grouping the voxels first measured
+    # 0.94x/0.97x at 64/128 labels — the sort costs more than the scans it
+    # replaces here, because costes is dominated by its per-label bisection
+    # (_bisection_costes_gpu), not by voxel extraction.
     for label in unique_labels:
         mask = masks_gpu == label
         fi = pixels_1_gpu[mask]
