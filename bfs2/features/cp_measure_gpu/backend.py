@@ -243,11 +243,18 @@ def get_scipy_module(arr: Union[np.ndarray, "cp.ndarray"]) -> tuple[Any, Any]:
 def to_gpu(arr: np.ndarray, stream: Optional["cp.cuda.Stream"] = None) -> Union[np.ndarray, "cp.ndarray"]:
     """
     Transfer array to GPU if available, optionally using a specific stream.
+
+    When ``stream`` is given, the caller's stream is made to wait on the copy
+    before this returns. The pool's streams are ``non_blocking=True`` and so are
+    unordered against the default stream where the kernels run; without the
+    event the compute could read the destination before the upload lands.
     """
     if GPU_AVAILABLE and not hasattr(arr, "__cuda_array_interface__"):
         if stream is not None:
             with stream:
-                return cp.asarray(arr)
+                out = cp.asarray(arr)
+            cp.cuda.get_current_stream().wait_event(stream.record())
+            return out
         return cp.asarray(arr)
     return arr
 
@@ -255,13 +262,90 @@ def to_gpu(arr: np.ndarray, stream: Optional["cp.cuda.Stream"] = None) -> Union[
 def to_cpu(arr: Union[np.ndarray, "cp.ndarray"], stream: Optional["cp.cuda.Stream"] = None) -> np.ndarray:
     """
     Transfer array to CPU (numpy), optionally using a specific stream.
+
+    When ``stream`` is given it is first made to wait on the caller's stream, so
+    the copy cannot overtake the compute that filled ``arr`` -- the same
+    ordering :func:`ensure_numpy` needs, and for the same reason.
     """
     if GPU_AVAILABLE and hasattr(arr, "__cuda_array_interface__"):
         if stream is not None:
+            stream.wait_event(cp.cuda.get_current_stream().record())
             with stream:
-                return cp.asnumpy(arr)
+                out = cp.asnumpy(arr)
+            stream.synchronize()
+            return out
         return cp.asnumpy(arr)
     return arr
+
+
+def _transfer_stream():
+    """A pooled stream that is safe to copy results on, or None for a sync copy.
+
+    Two things have to hold before a pooled stream may be used:
+
+    * **Device affinity.** Streams are bound to the device they were created on,
+      so a thread running on device 1 must not use a pool created on device 0.
+      Falling back to None makes the copy synchronous on the current device.
+    * **Ordering after the producer.** The pool's streams are created
+      ``non_blocking=True``, which by definition does NOT synchronize with the
+      default stream — and the measurement kernels run on the default stream.
+      Without the event below, the copy is free to start while the results are
+      still being written, and it transfers whatever happens to be in that
+      memory: the returned arrays are silently garbage, with no error anywhere.
+      The caller's ``stream.synchronize()`` does not help, since it waits only
+      for the copy it issued, not for the compute that copy should have
+      followed.
+
+    The producer is taken to be the *current* stream at call time, which is the
+    stream the caller just computed on. A caller that produced its arrays on
+    some other stream must order them itself before calling.
+    """
+    stream = _stream_pool.get_stream() if _stream_pool else None
+    if stream is None:
+        return None
+    try:
+        stream_dev = stream.device_id if hasattr(stream, "device_id") else None
+        current_dev = cp.cuda.runtime.getDevice()
+        if stream_dev is not None and stream_dev != current_dev:
+            return None  # Device mismatch — fall back to sync transfer
+        stream.wait_event(cp.cuda.get_current_stream().record())
+    except Exception:
+        return None
+    return stream
+
+
+def _source_device(arr) -> int | None:
+    """Device id a GPU array lives on, or None if it is not a GPU array."""
+    try:
+        return int(arr.device.id)
+    except Exception:
+        return None
+
+
+def _copy_to_host(arrays: list) -> list:
+    """Copy GPU arrays that all live on the CURRENTLY ACTIVE device to host."""
+    stream = _transfer_stream()
+    if stream is not None:
+        with stream:
+            out = [cp.asnumpy(a) for a in arrays]
+        stream.synchronize()
+        return out
+    return [cp.asnumpy(a) for a in arrays]
+
+
+def _group_by_device(arrays: list) -> dict:
+    """Group array indices by the device each array lives on.
+
+    Nothing guarantees the caller's active device matches where a result was
+    allocated -- a multi-GPU CP run has one thread per device, and a result can
+    outlive the context it was produced in. Copying it while another device is
+    active would record the ordering event on the wrong device's stream (so it
+    orders nothing) and, without peer access, raises ValueError instead.
+    """
+    groups: dict = {}
+    for index, arr in enumerate(arrays):
+        groups.setdefault(_source_device(arr), []).append(index)
+    return groups
 
 
 def ensure_numpy(result: dict) -> dict:
@@ -282,32 +366,18 @@ def ensure_numpy(result: dict) -> dict:
     if not gpu_keys:
         return result
 
-    # Use a stream for async transfers (only if stream matches current device)
-    stream = _stream_pool.get_stream() if _stream_pool else None
-
-    # Check device affinity — streams are bound to the device they were
-    # created on.  When running multi-GPU CP, a thread on device 1 must
-    # not use a stream pool created on device 0.
-    if stream is not None:
-        try:
-            stream_dev = stream.device_id if hasattr(stream, "device_id") else None
-            current_dev = cp.cuda.runtime.getDevice()
-            if stream_dev is not None and stream_dev != current_dev:
-                stream = None  # Device mismatch — fall back to sync transfer
-        except Exception:
-            stream = None
-
-    if stream is not None:
-        with stream:
-            # Initiate all transfers asynchronously
-            for k in gpu_keys:
-                result[k] = cp.asnumpy(result[k])
-        # Single sync point after all transfers initiated
-        stream.synchronize()
-    else:
-        # Fallback: sequential transfers (safe across devices)
-        for k in gpu_keys:
-            result[k] = cp.asnumpy(result[k])
+    # One pass per source device, each with that device active, so the ordering
+    # event and the transfer stream belong to the device that holds the data.
+    values = [result[k] for k in gpu_keys]
+    for device, indices in _group_by_device(values).items():
+        group = [values[i] for i in indices]
+        if device is None:  # pragma: no cover - not a GPU array after all
+            copied = group
+        else:
+            with cp.cuda.Device(device):
+                copied = _copy_to_host(group)
+        for i, value in zip(indices, copied, strict=True):
+            result[gpu_keys[i]] = value
 
     return result
 
@@ -329,15 +399,20 @@ def ensure_numpy_batch(arrays: list) -> list:
     if not GPU_AVAILABLE:
         return arrays
 
-    stream = _stream_pool.get_stream() if _stream_pool else None
-
-    if stream is not None:
-        with stream:
-            result = [cp.asnumpy(arr) if hasattr(arr, "__cuda_array_interface__") else arr for arr in arrays]
-        stream.synchronize()
-        return result
-    else:
-        return [cp.asnumpy(arr) if hasattr(arr, "__cuda_array_interface__") else arr for arr in arrays]
+    out = list(arrays)
+    gpu_indices = [i for i, a in enumerate(arrays) if hasattr(a, "__cuda_array_interface__")]
+    values = [arrays[i] for i in gpu_indices]
+    # Same per-source-device grouping as ensure_numpy; see _group_by_device.
+    for device, indices in _group_by_device(values).items():
+        group = [values[i] for i in indices]
+        if device is None:  # pragma: no cover - not a GPU array after all
+            copied = group
+        else:
+            with cp.cuda.Device(device):
+                copied = _copy_to_host(group)
+        for i, value in zip(indices, copied, strict=True):
+            out[gpu_indices[i]] = value
+    return out
 
 
 def to_gpu_batch(arrays: list, stream: Optional["cp.cuda.Stream"] = None) -> list:
