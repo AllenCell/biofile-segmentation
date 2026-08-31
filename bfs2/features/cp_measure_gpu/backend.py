@@ -1133,66 +1133,6 @@ def batch_labeled_all_stats(
 # =============================================================================
 
 
-def process_objects_parallel(
-    func,
-    masks: Union[np.ndarray, "cp.ndarray"],
-    pixels: Union[np.ndarray, "cp.ndarray"],
-    num_objects: int,
-    batch_size: int = 32,
-    **kwargs,
-) -> list[Any]:
-    """
-    Process multiple objects in parallel using CUDA streams.
-
-    Parameters
-    ----------
-    func : callable
-        Function to apply to each object (func(mask, pixels, **kwargs))
-    masks : array
-        Label mask array
-    pixels : array
-        Image pixels
-    num_objects : int
-        Number of objects to process
-    batch_size : int
-        Number of objects per batch
-    **kwargs : dict
-        Additional arguments to pass to func
-
-    Returns
-    -------
-    list
-        Results for each object
-    """
-    results = [None] * num_objects
-
-    if not GPU_AVAILABLE or _stream_pool is None:
-        # Sequential fallback
-        for obj_id in range(1, num_objects + 1):
-            obj_mask = masks == obj_id
-            results[obj_id - 1] = func(obj_mask, pixels, **kwargs)
-        return results
-
-    # Process in batches using streams
-    streams = [_stream_pool.get_stream() for _ in range(min(batch_size, num_objects))]
-
-    for batch_start in range(0, num_objects, batch_size):
-        batch_end = min(batch_start + batch_size, num_objects)
-
-        # Launch batch
-        for i, obj_id in enumerate(range(batch_start + 1, batch_end + 1)):
-            stream = streams[i % len(streams)]
-            with stream:
-                obj_mask = masks == obj_id
-                results[obj_id - 1] = func(obj_mask, pixels, **kwargs)
-
-        # Sync batch
-        for stream in streams[: batch_end - batch_start]:
-            stream.synchronize()
-
-    return results
-
-
 # =============================================================================
 # Utility Functions
 # =============================================================================

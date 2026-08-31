@@ -66,52 +66,6 @@ def _find_boundaries_gpu(labels: "cp.ndarray") -> "cp.ndarray":
     return boundaries
 
 
-def _compute_quartiles_gpu(
-    values: "cp.ndarray", labels: "cp.ndarray", unique_labels: "cp.ndarray", fractions: list
-) -> dict:
-    """
-    Compute quartile values for each label on GPU.
-
-    Parameters
-    ----------
-    values : cupy.ndarray
-        Pixel values
-    labels : cupy.ndarray
-        Label array
-    unique_labels : cupy.ndarray
-        Unique label values
-    fractions : list
-        List of fractions (e.g., [0.25, 0.5, 0.75])
-
-    Returns
-    -------
-    dict
-        Dictionary mapping fractions to arrays of quartile values
-    """
-    nobjects = len(unique_labels)
-    results = {f: cp.zeros(nobjects) for f in fractions}
-
-    for i, label in enumerate(unique_labels):
-        mask = labels == label
-        if cp.any(mask):
-            label_values = values[mask]
-            sorted_values = cp.sort(label_values)
-            n = len(sorted_values)
-
-            for f in fractions:
-                idx = f * (n - 1)
-                lower_idx = int(cp.floor(idx))
-                upper_idx = int(cp.ceil(idx))
-                frac = idx - lower_idx
-
-                if lower_idx == upper_idx or upper_idx >= n:
-                    results[f][i] = sorted_values[lower_idx]
-                else:
-                    results[f][i] = sorted_values[lower_idx] * (1 - frac) + sorted_values[upper_idx] * frac
-
-    return results
-
-
 def get_intensity_gpu(masks: np.ndarray, pixels: np.ndarray, use_gpu: bool | None = None) -> dict:
     """
     GPU-accelerated intensity measurements using vectorized bincount operations.
