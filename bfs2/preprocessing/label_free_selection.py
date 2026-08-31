@@ -7,10 +7,13 @@ re-exports :func:`select_models_to_run` for backward-compatible imports.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .label_free_prediction import LabelFreeConfig
+
+logger = logging.getLogger(__name__)
 
 
 def select_models_to_run(models: dict[str, LabelFreeConfig], selection: str | None) -> dict[str, LabelFreeConfig]:
@@ -27,6 +30,64 @@ def select_models_to_run(models: dict[str, LabelFreeConfig], selection: str | No
     if sel in ("nuclei", "cell"):
         return {name: cfg for name, cfg in models.items() if name == sel}
     raise ValueError(f"Invalid label-free model selection '{selection}'. Valid values: both (or all), nuclei, cell.")
+
+
+def _as_plain_container(obj):
+    """Convert an OmegaConf node to plain Python containers; pass anything else through.
+
+    Returns None when an OmegaConf node cannot be converted at all, so callers treat it as
+    "no usable config" rather than crashing. ``to_container(resolve=True)`` raises
+    ``InterpolationResolutionError`` on an unresolvable interpolation (missing key, cycle, failed
+    resolver), which must not take down a model load -- an unresolved config is still worth
+    reading, and if even that fails the caller can derive the architecture from the weights.
+    """
+    try:
+        from omegaconf import OmegaConf
+    except ImportError:  # pragma: no cover - omegaconf ships with the label-free extra
+        return obj
+    if not OmegaConf.is_config(obj):
+        return obj
+    for resolve in (True, False):
+        try:
+            return OmegaConf.to_container(obj, resolve=resolve)
+        except Exception as e:  # noqa: BLE001 - any resolution failure, not just interpolation
+            logger.warning("Could not convert checkpoint config (resolve=%s): %s: %s", resolve, type(e).__name__, e)
+    return None
+
+
+def _embedded_dynunet_config(ckpt: dict) -> dict | None:
+    """DynUNet kwargs from ``hyper_parameters.backbone``, or None when absent / not a DynUNet.
+
+    This is the EXACT architecture the weights were saved with, so it beats deriving from tensor
+    shapes wherever it exists: **strides are invisible in a state_dict**. Two DynUNets differing
+    only in ``strides`` have identical keys AND identical tensor shapes, so ``load_state_dict``
+    accepts a wrong guess and the mismatch surfaces later as an opaque size error inside
+    ``forward``. :func:`_derive_dynunet_config_from_ckpt` must assume ``[1] + [2] * (n - 1)``,
+    correct for the released label-free models and wrong for anything else.
+
+    The released checkpoints carry this config, and the label-free trainer embeds it. Returns None
+    rather than raising so the caller can fall back to derivation for checkpoints predating it.
+
+    ``deep_supervision`` is dropped: those heads are training-only and are stripped from the saved
+    weights, so honouring it would build parameters the checkpoint cannot fill.
+    """
+    # Normalize `hyper_parameters` ITSELF before indexing it: a Lightning/hydra checkpoint can
+    # store it as a DictConfig, and `isinstance(DictConfig, dict)` is False -- so testing the
+    # container type first would silently skip an embedded config that is present, which is the
+    # exact failure this function exists to prevent.
+    hp = _as_plain_container(ckpt.get("hyper_parameters")) or {}
+    if not isinstance(hp, dict):
+        return None
+    cfg = _as_plain_container(hp.get("backbone"))
+    if not isinstance(cfg, dict):
+        return None
+    # Compare the CLASS NAME exactly, not a suffix: "cyto_dl...ZAwareDynUNet".endswith("DynUNet")
+    # is True, which would build a different architecture as a plain DynUNet from its kwargs.
+    if str(cfg.get("_target_", "")).rsplit(".", 1)[-1] != "DynUNet":
+        # Another backbone (e.g. a cyto_dl ZAwareDynUNet); shape-derivation cannot help either,
+        # so fall through and let the caller fail with its own clearer message.
+        return None
+    return {k: v for k, v in cfg.items() if k not in ("_target_", "deep_supervision")}
 
 
 def _derive_dynunet_config_from_ckpt(state_dict: dict) -> dict:
