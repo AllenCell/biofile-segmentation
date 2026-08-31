@@ -87,6 +87,21 @@ jobs:
             esac
           done
 
+      - name: Relax centrosome's pillow<12 cap
+        shell: bash
+        run: |
+          set -eux
+          # centrosome 1.3.3 declares pillow<12, which pins every install to a
+          # Pillow carrying ~25 open advisories (#658/#659). The cap has no basis
+          # in centrosome's code -- it imports PIL in one function BFS never
+          # calls -- so the bound is rewritten out of the wheel METADATA here.
+          # METADATA-only: the compiled extensions are copied byte-for-byte.
+          for whl in "$GITHUB_WORKSPACE"/dist/*.whl; do
+            python "$GITHUB_WORKSPACE/scripts/relax_centrosome_pillow_cap.py" "$whl" "$whl.relaxed"
+            mv "$whl.relaxed" "$whl"
+            python "$GITHUB_WORKSPACE/scripts/relax_centrosome_pillow_cap.py" --check "$whl"
+          done
+
       - name: Smoke test (import under 3.14)
         shell: bash
         run: |
@@ -176,6 +191,18 @@ jobs:
                 echo "  auditwheel repair did not run — wheel is still $name"; exit 1 ;;
               *) echo "  NOT a cp314 GIL manylinux wheel: $name"; exit 1 ;;
             esac
+          done
+
+      - name: Relax centrosome's pillow<12 cap
+        shell: bash
+        run: |
+          set -eux
+          # Same rewrite as the Windows job; see its comment. Linux wheels live in
+          # /tmp/dist after the auditwheel repair.
+          for whl in /tmp/dist/*.whl; do
+            python3 "$GITHUB_WORKSPACE/scripts/relax_centrosome_pillow_cap.py" "$whl" "$whl.relaxed"
+            mv "$whl.relaxed" "$whl"
+            python3 "$GITHUB_WORKSPACE/scripts/relax_centrosome_pillow_cap.py" --check "$whl"
           done
 
       - name: Smoke test (import under 3.14)

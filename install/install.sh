@@ -723,23 +723,35 @@ fi
 # cp314-only: 3.13 resolves the upstream wheel and cp314t is covered by the
 # free-threaded set below. Empty SHA => skip-with-warning; non-fatal. Mirrors
 # CENTROSOME_SHA256 / _preinstall_centrosome.
-if [ "$ACTUAL_PY_MINOR" = "3.14" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+if { [ "$ACTUAL_PY_MINOR" = "3.13" ] || [ "$ACTUAL_PY_MINOR" = "3.14" ]; } \
+    && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
     # Public wheel host, from the generated pins so it cannot drift from the
     # .exe. It is deliberately NOT the derekthirstrup/BFS releases URL: that one
     # is private (and internal once rewritten for the mirror), so this download
     # 404'd on every machine without GitHub credentials and left uv to
     # source-build centrosome.
     centrosome_version="$BFS_CENTROSOME_VERSION"
-    centrosome_release="https://github.com/${BFS_PUBLIC_WHEEL_REPO}/releases/download/centrosome-wheels-v${centrosome_version}"
-    centrosome_tag="$BFS_CENTROSOME_LINUX_PLATFORM_TAG"
-    centrosome_sha="$(bfs_fork_sha "CENTROSOME_SHA256" "$centrosome_tag")"
-    if [ -z "$centrosome_sha" ]; then
-        echo -e "${YELLOW}  No prebuilt centrosome cp314 wheel pinned for '${centrosome_tag}'; uv will source-build it (needs a C/C++ compiler).${NC}"
+    # The -pillow12 tag: upstream centrosome declares pillow<12, which pins the
+    # environment to a Pillow carrying ~25 open advisories. These wheels have that
+    # bound rewritten out of their METADATA only.
+    centrosome_release="https://github.com/${BFS_PUBLIC_WHEEL_REPO}/releases/download/centrosome-wheels-v${centrosome_version}-pillow12"
+    # 3.13 IS pinned here even though PyPI ships a cp313 wheel: that wheel carries
+    # the same pillow cap, so resolving it from PyPI reintroduces the advisories.
+    if [ "$ACTUAL_PY_MINOR" = "3.13" ]; then
+        centrosome_abi="cp313"
+        centrosome_tag="$BFS_CENTROSOME_CP313_LINUX_PLATFORM_TAG"
     else
-        centrosome_url="${centrosome_release}/centrosome-${centrosome_version}-cp314-cp314-${centrosome_tag}.whl"
-        echo -e "${BLUE}  Pre-installing centrosome ${centrosome_version} prebuilt cp314 wheel (${centrosome_tag})...${NC}"
-        if ! install_verified_wheel "centrosome_cp314" "$centrosome_url" "$centrosome_sha"; then
-            echo -e "${YELLOW}  WARNING: centrosome cp314 wheel pre-install failed (non-fatal).${NC}"
+        centrosome_abi="cp314"
+        centrosome_tag="$BFS_CENTROSOME_LINUX_PLATFORM_TAG"
+    fi
+    centrosome_sha="$(bfs_fork_sha "CENTROSOME_SHA256_${centrosome_abi}" "$centrosome_tag")"
+    if [ -z "$centrosome_sha" ]; then
+        echo -e "${YELLOW}  No prebuilt centrosome ${centrosome_abi} wheel pinned for '${centrosome_tag}'; uv will source-build it (needs a C/C++ compiler).${NC}"
+    else
+        centrosome_url="${centrosome_release}/centrosome-${centrosome_version}-${centrosome_abi}-${centrosome_abi}-${centrosome_tag}.whl"
+        echo -e "${BLUE}  Pre-installing centrosome ${centrosome_version} prebuilt ${centrosome_abi} wheel (${centrosome_tag})...${NC}"
+        if ! install_verified_wheel "centrosome_${centrosome_abi}" "$centrosome_url" "$centrosome_sha"; then
+            echo -e "${YELLOW}  WARNING: centrosome ${centrosome_abi} wheel pre-install failed (non-fatal).${NC}"
         fi
     fi
 fi
@@ -763,7 +775,7 @@ if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_
         fi
     done <<< "$(bfs_freethreaded_wheels)"
     for ft_entry in "${freethreaded_set[@]}"; do
-        IFS='|' read -r ft_name ft_version ft_tag <<< "$ft_entry"
+        IFS='|' read -r ft_name ft_version ft_tag ft_release <<< "$ft_entry"
         ft_sha="$(bfs_fork_sha "FREETHREADED_${ft_name}" "$ft_tag")"
         if [ -z "$ft_sha" ]; then
             echo -e "${YELLOW}  No prebuilt ${ft_name} cp314t wheel pinned for '${ft_tag}'; uv will source-build it (needs a C/C++ compiler).${NC}"
@@ -771,7 +783,9 @@ if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_
         fi
         # PEP 427: dist name normalizes '-' to '_'; python tag is always cp314.
         ft_dist="${ft_name//-/_}"
-        ft_url="${freethreaded_release}/${ft_dist}-${ft_version}-cp314-cp314t-${ft_tag}.whl"
+        # Per-package host override (centrosome lives under its own tag because its
+        # wheels carry a rewritten pillow bound); empty means the shared release.
+        ft_url="${ft_release:-$freethreaded_release}/${ft_dist}-${ft_version}-cp314-cp314t-${ft_tag}.whl"
         echo -e "${BLUE}  Pre-installing ${ft_name} ${ft_version} prebuilt cp314t wheel (${ft_tag})...${NC}"
         if ! install_verified_wheel "${ft_name}_cp314t" "$ft_url" "$ft_sha"; then
             echo -e "${YELLOW}  WARNING: ${ft_name} cp314t wheel pre-install failed (non-fatal).${NC}"

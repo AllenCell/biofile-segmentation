@@ -2805,13 +2805,33 @@ class TestPreinstallCentrosome:
             installer._preinstall_centrosome(tmp_path, tmp_path)
         mock_pre.assert_not_called()
 
-    def test_skips_on_3_13_which_has_an_upstream_wheel(self, tmp_path):
-        """PyPI ships a cp313 centrosome wheel, so 3.13 needs no pre-install."""
+    def test_pins_3_13_even_though_pypi_has_a_cp313_wheel(self, tmp_path):
+        """3.13 is pinned too: the upstream cp313 wheel carries centrosome's pillow<12.
+
+        PyPI does ship a cp313 wheel, but it declares ``pillow>=7.1.0,<12``, which pins
+        the environment to a Pillow with ~25 open advisories (#659). Resolving it from
+        PyPI would reintroduce them, so 3.13 takes the BFS wheel whose METADATA has that
+        bound rewritten out.
+        """
         installer = self._make()
         with (
             patch.object(inst_mod, "IS_WINDOWS", True),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
+        ):
+            installer._preinstall_centrosome(tmp_path, tmp_path)
+        mock_pre.assert_called_once()
+        assert mock_pre.call_args.kwargs["abi_tag"] == "cp313"
+        assert mock_pre.call_args.kwargs["platform_tag"] == "win_amd64"
+
+    def test_skips_on_3_12_and_below(self, tmp_path):
+        """Only 3.13 and 3.14 are pinned; anything older falls through to uv."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.12"),
             patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
         ):
             installer._preinstall_centrosome(tmp_path, tmp_path)
@@ -2836,7 +2856,7 @@ class TestPreinstallCentrosome:
             patch.object(inst_mod, "IS_WINDOWS", True),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
-            patch.object(inst_mod, "CENTROSOME_SHA256", {"win_amd64": ""}),
+            patch.object(inst_mod, "CENTROSOME_SHA256", {"cp314": {"win_amd64": ""}}),
             patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
         ):
             installer._preinstall_centrosome(tmp_path, tmp_path)
@@ -2852,7 +2872,7 @@ class TestPreinstallCentrosome:
             patch.object(inst_mod, "IS_WINDOWS", True),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
-            patch.object(inst_mod, "CENTROSOME_SHA256", {"win_amd64": "a" * 64}),
+            patch.object(inst_mod, "CENTROSOME_SHA256", {"cp314": {"win_amd64": "a" * 64}}),
             patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
         ):
             installer._preinstall_centrosome(tmp_path, tmp_path)
@@ -2871,7 +2891,7 @@ class TestPreinstallCentrosome:
             patch.object(inst_mod, "IS_LINUX", True),
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
-            patch.object(inst_mod, "CENTROSOME_SHA256", {tag: "b" * 64}),
+            patch.object(inst_mod, "CENTROSOME_SHA256", {"cp314": {tag: "b" * 64}}),
             patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
         ):
             installer._preinstall_centrosome(tmp_path, tmp_path)
@@ -2887,9 +2907,39 @@ class TestCentrosomePinConsistency:
         """cp314 and cp314t must track the same centrosome release."""
         assert inst_mod.CENTROSOME_VERSION == inst_mod.FREETHREADED_WHEELS["centrosome"]["version"]
 
-    def test_sha_table_covers_both_shipped_platforms(self):
-        """The pin table's keys must match the two platforms the workflow builds."""
-        assert set(inst_mod.CENTROSOME_SHA256) == {"win_amd64", inst_mod.CENTROSOME_LINUX_PLATFORM_TAG}
+    def test_sha_table_covers_every_abi_and_platform_shipped(self):
+        """Both pinned ABIs must cover both platforms.
+
+        The table is nested abi -> platform since 3.13 gained a pinned wheel (#659):
+        its upstream cp313 wheel exists but carries centrosome's pillow<12 bound. The
+        cp313 manylinux tag is upstream's own, which differs from the auditwheel tag on
+        the cp314 wheels BFS builds.
+        """
+        assert set(inst_mod.CENTROSOME_SHA256) == {"cp313", "cp314"}
+        assert set(inst_mod.CENTROSOME_SHA256["cp313"]) == {
+            "win_amd64",
+            inst_mod.CENTROSOME_CP313_LINUX_PLATFORM_TAG,
+        }
+        assert set(inst_mod.CENTROSOME_SHA256["cp314"]) == {
+            "win_amd64",
+            inst_mod.CENTROSOME_LINUX_PLATFORM_TAG,
+        }
+        assert all(len(sha) == 64 for table in inst_mod.CENTROSOME_SHA256.values() for sha in table.values()), (
+            "every pin must be a full sha256"
+        )
+
+    def test_release_tag_is_the_pillow_relaxed_one(self):
+        """The wheels must come from the -pillow12 tag, not the original.
+
+        The original assets are SHA-pinned by already-released installers, which refuse
+        to install on a mismatch, so the relaxed wheels had to go under a new tag rather
+        than replace them.
+        """
+        assert inst_mod.CENTROSOME_WHEEL_RELEASE.endswith(f"centrosome-wheels-v{inst_mod.CENTROSOME_VERSION}-pillow12")
+
+    def test_freethreaded_centrosome_uses_the_same_relaxed_release(self):
+        """cp314t must not silently fall back to the shared freethreaded tag."""
+        assert inst_mod.FREETHREADED_WHEELS["centrosome"]["release"] == inst_mod.CENTROSOME_WHEEL_RELEASE
 
     def test_release_url_uses_the_public_wheel_host(self):
         """The .exe is mirrored as-is, so the host must be reachable anonymously.
@@ -2905,12 +2955,32 @@ class TestCentrosomePinConsistency:
         """install.ps1 hardcodes its own SHA; nothing else stops it drifting."""
         ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
         assert f'$centrosomeVersion = "{inst_mod.CENTROSOME_VERSION}"' in ps1
-        assert f'$centrosomeSha = "{inst_mod.CENTROSOME_SHA256["win_amd64"]}"' in ps1
+        for abi in ("cp313", "cp314"):
+            assert f'$centrosomeSha = "{inst_mod.CENTROSOME_SHA256[abi]["win_amd64"]}"' in ps1, abi
 
-    def test_ps1_block_is_gated_on_3_14_not_3_14t(self):
+    def test_ps1_block_covers_3_13_and_3_14_but_not_3_14t(self):
         """cp314t centrosome comes from the free-threaded loop, not this block."""
         ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
-        assert '$archAMD64 -and ($actualPyMinor -eq "3.14")' in ps1
+        assert '($actualPyMinor -eq "3.13") -or ($actualPyMinor -eq "3.14")' in ps1
+        assert '$actualPyMinor -eq "3.14t"' not in ps1.split("centrosome")[1][:800]
+
+    def test_ps1_cp314t_entry_matches_the_freethreaded_pin(self):
+        """The .ps1 free-threaded array hardcodes its own SHA and release tag.
+
+        Regression: the cp314t centrosome entry was left on freethreaded-wheels-v1 with
+        the pre-rewrite SHA while every other consumer moved to -pillow12, so Windows
+        3.14t silently kept installing the capped wheel.
+        """
+        ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+        expected_sha = inst_mod.FREETHREADED_WHEELS["centrosome"]["sha256"]["win_amd64"]
+        assert expected_sha in ps1, "cp314t centrosome SHA drifted from FREETHREADED_WHEELS"
+        release_tag = str(inst_mod.FREETHREADED_WHEELS["centrosome"]["release"]).rsplit("/", 1)[-1]
+        assert f'Release = "{release_tag}"' in ps1, "cp314t centrosome release tag drifted"
+
+    def test_ps1_uses_the_pillow_relaxed_release_tag(self):
+        """The .ps1 hardcodes its own URL; nothing else stops it drifting from the pins."""
+        ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+        assert "centrosome-wheels-v${centrosomeVersion}-pillow12" in ps1
 
 
 @pytest.mark.unit

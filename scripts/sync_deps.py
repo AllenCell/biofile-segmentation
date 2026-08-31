@@ -853,6 +853,7 @@ FORK_SCALAR_CONSTANTS = [
     # gap), so the Linux pins have to be shared.
     "CENTROSOME_VERSION",
     "CENTROSOME_LINUX_PLATFORM_TAG",
+    "CENTROSOME_CP313_LINUX_PLATFORM_TAG",
     # Unlike WHEEL_RELEASE_REPO, this host is NOT rewritten between the personal
     # repo and the AllenCell mirror (the rewriters match github.com/
     # derekthirstrup/BFS, which this is not), so it is safe to generate — and
@@ -868,7 +869,6 @@ FORK_SHA_CONSTANTS = [
     "TENSORRT_CP314_SHA256",
     "TENSORRT_CP314T_SHA256",
     # Flat {platform_tag: sha} — only the cp314 GIL ABI needs a pin here.
-    "CENTROSOME_SHA256",
 ]
 
 
@@ -947,7 +947,15 @@ def generate_fork_wheel_pins() -> str:
 
     # Includes the two nested tables indexed directly below, so renaming any pin
     # constant fails with this actionable message rather than a bare KeyError.
-    required = FORK_SCALAR_CONSTANTS + FORK_SHA_CONSTANTS + ["TORCH_TENSORRT_SHA256", "FREETHREADED_WHEELS"]
+    required = (
+        FORK_SCALAR_CONSTANTS
+        + FORK_SHA_CONSTANTS
+        + [
+            "TORCH_TENSORRT_SHA256",
+            "CENTROSOME_SHA256",
+            "FREETHREADED_WHEELS",
+        ]
+    )
     missing = [n for n in required if n not in constants]
     if missing:
         raise SystemExit(
@@ -998,10 +1006,14 @@ def generate_fork_wheel_pins() -> str:
         for platform_tag, sha in _require_mapping(constants[name], name).items():
             lines.append(f'        "{name}|{platform_tag}") echo "{sha}" ;;')
 
-    torch_trt = _require_mapping(constants["TORCH_TENSORRT_SHA256"], "TORCH_TENSORRT_SHA256")
-    for abi_tag, table in torch_trt.items():
-        for platform_tag, sha in _require_mapping(table, f"TORCH_TENSORRT_SHA256[{abi_tag}]").items():
-            lines.append(f'        "TORCH_TENSORRT_SHA256_{abi_tag}|{platform_tag}") echo "{sha}" ;;')
+    # Both of these are nested abi_tag -> platform_tag -> sha, so they are emitted
+    # with an abi-qualified key ("NAME_cp314|<plat>") rather than the flat
+    # "NAME|<plat>" the single-level constants above use.
+    for nested_name in ("TORCH_TENSORRT_SHA256", "CENTROSOME_SHA256"):
+        nested = _require_mapping(constants[nested_name], nested_name)
+        for abi_tag, table in nested.items():
+            for platform_tag, sha in _require_mapping(table, f"{nested_name}[{abi_tag}]").items():
+                lines.append(f'        "{nested_name}_{abi_tag}|{platform_tag}") echo "{sha}" ;;')
 
     freethreaded = _require_mapping(constants["FREETHREADED_WHEELS"], "FREETHREADED_WHEELS")
     for pkg, raw_spec in freethreaded.items():
@@ -1033,15 +1045,21 @@ def generate_fork_wheel_pins() -> str:
         "    esac",
         "}",
         "",
-        '# bfs_freethreaded_wheels: one "name|version|linux_tag" record per package,',
-        "# matching FREETHREADED_WHEELS in bfs2_installer.py. The linux_tag is the",
-        "# COMPOUND auditwheel tag that appears verbatim in the asset filename.",
+        '# bfs_freethreaded_wheels: one "name|version|linux_tag|release" record per',
+        "# package, matching FREETHREADED_WHEELS in bfs2_installer.py. The linux_tag is",
+        "# the COMPOUND auditwheel tag that appears verbatim in the asset filename.",
+        "# `release` is empty for the usual case (the shared freethreaded-wheels tag) and",
+        "# set only where a package is hosted elsewhere -- centrosome, whose wheels carry",
+        "# a rewritten pillow bound and live under their own tag.",
         "bfs_freethreaded_wheels() {",
         "    cat <<'EOF'",
     ]
     for pkg, spec in freethreaded.items():
         # Shape already validated above when the sha256 table was emitted.
-        lines.append(f"{pkg}|{spec['version']}|{spec['linux_tag']}")
+        release = spec.get("release") or ""
+        if "|" in str(release):
+            raise SystemExit(f"ERROR: FREETHREADED_WHEELS['{pkg}']['release'] must not contain '|'.")
+        lines.append(f"{pkg}|{spec['version']}|{spec['linux_tag']}|{release}")
     lines += ["EOF", "}", ""]
 
     return "\n".join(lines)
