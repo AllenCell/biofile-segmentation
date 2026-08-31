@@ -16,11 +16,38 @@ import sys
 from pathlib import Path
 from typing import Any
 
+# How long a disconnected browser session survives before Streamlit reaps it and
+# stops the script (Streamlit's default is 120s). A pipeline run executes inside
+# the script run, so reaping the session kills the run -- and it dies silently,
+# because Streamlit signals the stop with StopException, which derives from
+# BaseException and so slips past every `except Exception` in the pipeline. A
+# 10h47m preprocess was lost this way: it finished cleanly, then the overnight
+# disconnect meant segmentation and features never ran. Kept in sync with
+# .streamlit/config.toml, which covers the CWD-based launchers.
+_DISCONNECTED_SESSION_TTL_SECONDS = 86400
+
 
 def _build_command() -> list[str]:
-    """Build the ``streamlit run`` command for the packaged entrypoint."""
+    """Build the ``streamlit run`` command for the packaged entrypoint.
+
+    The TTL override is passed on the command line rather than left to
+    ``.streamlit/config.toml``: Streamlit reads that file relative to the
+    current working directory, and the ``bfs2-ui`` console script inherits
+    whatever CWD the shortcut had (typically the user's home) -- the same
+    CWD-independence problem ``BFS2_MODELS_DIR`` solves in :func:`_build_env`.
+    A user-supplied value in ``sys.argv`` wins, since it is appended after.
+    """
     entrypoint = Path(__file__).resolve().with_name("streamlit_entrypoint.py")
-    return [sys.executable, "-m", "streamlit", "run", str(entrypoint), *sys.argv[1:]]
+    return [
+        sys.executable,
+        "-m",
+        "streamlit",
+        "run",
+        str(entrypoint),
+        "--server.disconnectedSessionTTL",
+        str(_DISCONNECTED_SESSION_TTL_SECONDS),
+        *sys.argv[1:],
+    ]
 
 
 def _build_env() -> dict[str, str]:

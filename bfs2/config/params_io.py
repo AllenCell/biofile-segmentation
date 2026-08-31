@@ -13,17 +13,21 @@ UI code continues to work unchanged.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
+import os
 import re
+import tempfile
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
-from ..utils.path_utils import win_safe_path
+from ..utils.path_utils import atomic_replace, win_safe_path
 from ._default_params import DEFAULT_PARAMS, PARAMS_COLUMNS
 
 logger = logging.getLogger(__name__)
@@ -94,30 +98,73 @@ def _validate_params_columns(df: pd.DataFrame, csv_path: Path) -> None:
         )
 
 
-def load_params_csv(csv_path: Path) -> dict[str, str]:
-    """Load parameters from CSV file."""
+def load_params_csv(csv_path: Path, *, attempts: int = 20, delay: float = 0.02) -> dict[str, str]:
+    """Load parameters from CSV file.
+
+    A transient OS error is retried before giving up. This is the read-side twin
+    of :func:`save_params_csv`'s atomic swap: on Windows, opening a file while
+    another process renames over it can fail with a sharing violation, and this
+    function's fallback is an empty dict -- which every caller then reads as "no
+    parameters set" and silently replaces with defaults. Windows CI caught
+    exactly that, a reader observing 0 of 400 rows mid-write.
+
+    A file that is genuinely missing, malformed, or unreadable still degrades to
+    ``{}`` with a warning, as before; only the transient case is retried.
+    """
     params: dict[str, str] = {}
     if not csv_path.exists():
         return params
-    try:
-        df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
-        _validate_params_columns(df, csv_path)
-        for _, row in df.iterrows():
-            value = row.get("Value", "")
-            if pd.isna(value):
-                value = ""
-            else:
-                value = str(value).strip()
-            param_name = str(row.get("Parameter", "")).strip()
-            if param_name:
-                params[param_name] = value
-    except Exception as e:
-        logger.warning("Failed to load parameters from %s: %s", csv_path, e)
+    last_os_error: OSError | None = None
+    for attempt in range(max(1, attempts)):
+        try:
+            df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
+            _validate_params_columns(df, csv_path)
+            for _, row in df.iterrows():
+                value = row.get("Value", "")
+                if pd.isna(value):
+                    value = ""
+                else:
+                    value = str(value).strip()
+                param_name = str(row.get("Parameter", "")).strip()
+                if param_name:
+                    params[param_name] = value
+            return params
+        except OSError as e:
+            # Transient: the file is being replaced right now. Retry.
+            last_os_error = e
+            params = {}
+            if attempt == max(1, attempts) - 1:
+                break
+            time.sleep(delay)
+        except Exception as e:  # noqa: BLE001 — malformed CSV: report and degrade
+            logger.warning("Failed to load parameters from %s: %s", csv_path, e)
+            return {}
+    logger.warning("Failed to load parameters from %s: %s", csv_path, last_os_error)
     return params
 
 
 def save_params_csv(csv_path: Path, params_rows: list[dict[str, str]], backup: bool = True) -> None:
-    """Save parameters to CSV with optional timestamped backup."""
+    """Save parameters to CSV with optional timestamped backup.
+
+    The write is atomic: the rows go to a temporary file in the same directory
+    and are then moved into place with :func:`os.replace`. A plain
+    ``df.to_csv(path)`` truncates the file and refills it, so any concurrent
+    reader can observe a partial file — every parameter that had not been
+    written yet is simply absent, and each caller then silently falls back to
+    that parameter's default.
+
+    That is not hypothetical. ``bfs batch`` migrates this file at startup, so
+    launching it as N shards against one project had shards read the config
+    mid-rewrite: two of four came up with ``crop_enabled``, ``denoise`` and
+    ``black_reference`` all False and wrote 110 GB of uncropped output before
+    anyone noticed. A reader now sees either the whole old file or the whole
+    new one.
+
+    The swap goes through :func:`atomic_replace` rather than ``os.replace``
+    directly: on Windows the rename fails with ``PermissionError`` while any
+    other handle has the destination open, so the very concurrency this exists
+    to support would break it (Windows CI caught exactly that).
+    """
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     df = pd.DataFrame(params_rows)
     # Ensure columns are in correct order
@@ -125,7 +172,22 @@ def save_params_csv(csv_path: Path, params_rows: list[dict[str, str]], backup: b
         if col not in df.columns:
             df[col] = ""
     df = df[PARAMS_COLUMNS]
-    df.to_csv(win_safe_path(csv_path), index=False)
+
+    # Every path here goes through win_safe_path: configs/ can sit past
+    # MAX_PATH, and mkstemp/os.replace hit the same 260-char wall as open().
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=f".{csv_path.stem}.", suffix=".tmp", dir=win_safe_path(csv_path.parent))
+    os.close(tmp_fd)
+    safe_tmp = win_safe_path(tmp_name)
+    try:
+        df.to_csv(safe_tmp, index=False)
+        # atomic_replace, not os.replace: on Windows the swap fails with
+        # PermissionError while a reader holds the destination open, which is
+        # exactly the concurrent case this write exists for.
+        atomic_replace(safe_tmp, csv_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(safe_tmp)
+        raise
 
     # Create timestamped backup only on explicit user actions
     if backup:
@@ -222,6 +284,10 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
 
     df = pd.read_csv(csv_path, keep_default_na=False, na_values=[""])
     _validate_params_columns(df, csv_path)
+
+    # Snapshot of what is on disk, so a migration that changes nothing can skip
+    # the write entirely (see the no-op guard before save_params_csv below).
+    _before = df.reindex(columns=PARAMS_COLUMNS).astype(str).to_dict(orient="records")
 
     # Force the Value column to object/string dtype. pandas (>=3) infers a
     # numeric/bool dtype when every row in a (small) CSV is numeric-looking,
@@ -424,7 +490,20 @@ def migrate_params_csv(csv_path: Path) -> tuple[int, int, int]:
     df["_stage_order"] = df["Stage"].map(lambda s: stage_order.get(s, 99))
     df = df.sort_values(["_stage_order", "Parameter"]).drop(columns=["_stage_order"])
 
-    save_params_csv(csv_path, df.to_dict(orient="records"))
+    records = df.to_dict(orient="records")
+
+    # A migration that changed nothing must not rewrite the file. Every
+    # `bfs batch` run migrates the project config at startup, so an
+    # unconditional write meant each run mutated the tuned CSV and dropped
+    # another timestamped backup beside it — and, when several runs start at
+    # once (`--num-shards`), left a window where the file on disk was
+    # incomplete. Healing an old config is worth a write; re-saving an
+    # already-current one is not.
+    _after = pd.DataFrame(records).reindex(columns=PARAMS_COLUMNS).astype(str).to_dict(orient="records")
+    if _after == _before:
+        return (stages_updated, duplicates_removed, params_added)
+
+    save_params_csv(csv_path, records)
     return (stages_updated, duplicates_removed, params_added)
 
 

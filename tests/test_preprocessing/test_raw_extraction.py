@@ -583,3 +583,75 @@ def test_extract_scenes_wires_the_remote_cap_with_is_nd2_not_the_local_flag(tmp_
         rx.extract_scenes_to_tiff("https://example.com/bucket/plate.nd2", output_dir, params)
 
     assert captured == {"read_workers": 12, "use_czi_reader": False, "use_nd2_reader": True}
+
+
+@pytest.mark.unit
+def test_local_nd2_metadata_uses_the_nd2_reader_not_bioimage(tmp_path, monkeypatch):
+    """A local/UNC ND2 must read its metadata through RemoteND2Reader.
+
+    Metadata was the last step that still opened a non-URL ND2 with BioImage,
+    which routes through the ``nd2`` package -- and ``nd2`` raises
+    NotImplementedError on a file whose experiment record never finalized
+    (``LoopType.Unknown``). That killed 116 of 379 files in one run at
+    "Reading image dimensions", even though the pixel path (already on
+    RemoteND2Reader) reads them back fine.
+    """
+    import bfs2.preprocessing.raw_extraction as rx
+
+    class _UsedNd2Reader(Exception):
+        pass
+
+    class _UsedBioImage(Exception):
+        pass
+
+    def _nd2_spy(path, *a, **kw):
+        raise _UsedNd2Reader
+
+    def _bioimage_spy(path, *a, **kw):
+        raise _UsedBioImage
+
+    monkeypatch.setattr(rx, "RemoteND2Reader", _nd2_spy)
+    monkeypatch.setattr(rx, "BioImage", _bioimage_spy)
+
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    local_nd2 = tmp_path / "unfinalized_plate.nd2"
+    local_nd2.write_bytes(b"")
+    params = {"channels_to_process": "0", "raw_skip_if_exists": "False"}
+
+    with pytest.raises(_UsedNd2Reader):
+        rx.extract_scenes_to_tiff(str(local_nd2), output_dir, params)
+
+
+@pytest.mark.unit
+def test_local_nd2_falls_back_to_bioimage_when_the_local_reader_is_disabled(tmp_path, monkeypatch):
+    """``use_nd2_reader_local=False`` must still opt out, for metadata as for pixels.
+
+    The metadata branch reuses the pixel path's predicate, so the escape hatch
+    has to keep working -- otherwise the flag silently means nothing.
+    """
+    import bfs2.preprocessing.raw_extraction as rx
+
+    class _UsedNd2Reader(Exception):
+        pass
+
+    class _UsedBioImage(Exception):
+        pass
+
+    def _nd2_spy(path, *a, **kw):
+        raise _UsedNd2Reader
+
+    def _bioimage_spy(path, *a, **kw):
+        raise _UsedBioImage
+
+    monkeypatch.setattr(rx, "RemoteND2Reader", _nd2_spy)
+    monkeypatch.setattr(rx, "BioImage", _bioimage_spy)
+
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    local_nd2 = tmp_path / "plate_optout.nd2"
+    local_nd2.write_bytes(b"")
+    params = {"channels_to_process": "0", "raw_skip_if_exists": "False", "use_nd2_reader_local": "False"}
+
+    with pytest.raises(_UsedBioImage):
+        rx.extract_scenes_to_tiff(str(local_nd2), output_dir, params)

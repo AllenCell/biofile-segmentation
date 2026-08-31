@@ -3222,7 +3222,14 @@ def run_preprocessing_action(params: dict):
             result = run_preprocessing(request)
 
             if result.success:
-                st.success(f"Preprocessing complete! Output: {output_dir}")
+                # Persist state BEFORE any st.* call. Streamlit stops a script by
+                # raising StopException from the first widget write after the
+                # browser session is reaped (default: 120s after disconnect) — and
+                # it derives from BaseException, so no `except Exception` here or in
+                # run_full_pipeline sees it. A 10h preprocess that finished cleanly
+                # would then unwind silently at the st.success below, leaving the
+                # stage unmarked, no run history, and nothing in the log to say why
+                # segmentation never started.
                 set_state("preprocess_result", result.to_dict())
                 # Store the preprocessing folder name for downstream steps
                 set_param("preproc_output_folder", output_folder)
@@ -3233,6 +3240,7 @@ def run_preprocessing_action(params: dict):
                 # bumped — it counts the real acquired channels, and label-free
                 # derives its own virtual indices from it (channel_count,
                 # channel_count + 1), which would drift if it grew here.
+                merge_notice: str | None = None
                 merged_idx = (result.summary_metrics or {}).get("merged_nuclei_channel_index")
                 if merged_idx is not None:
                     merged_idx = int(merged_idx)
@@ -3249,7 +3257,10 @@ def run_preprocessing_action(params: dict):
                         save=True,
                         backup=False,
                     )
-                    st.info(
+                    # Held back rather than rendered here: every st.* call is a
+                    # point at which a reaped session raises, and the label-free
+                    # routing params below still have to be persisted.
+                    merge_notice = (
                         f"Dual nuclei merge complete: merged channel is C{merged_idx} "
                         f"(nuclei_merged, method={method}). Segmentation will run one pass "
                         f"on it and write the masks as C{_primary_nuc_idx}, so tracking, "
@@ -3269,7 +3280,15 @@ def run_preprocessing_action(params: dict):
                         if any(f"_C{n_real + 1}_" in n for n in lf_file_names):
                             set_param("lf_cell_channel_index", str(n_real + 1), save=True)
 
+                # Every routing param the downstream stages read is now persisted,
+                # so the stage can be marked complete — and only then rendered. A
+                # marker written before batch_update_params / the lf_* writes would
+                # let a reaped session leave segmentation pointed at a stale
+                # channel with the pipeline believing preprocessing succeeded.
                 add_completed_stage("preprocessing")
+                st.success(f"Preprocessing complete! Output: {output_dir}")
+                if merge_notice:
+                    st.info(merge_notice)
             else:
                 st.error(f"Preprocessing failed: {result.error_message}")
 

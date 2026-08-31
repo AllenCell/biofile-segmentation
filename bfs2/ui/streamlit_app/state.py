@@ -631,8 +631,22 @@ def add_completed_stage(stage: str, save_to_csv: bool = True) -> None:
                 from .params import set_param
 
                 set_param("stages_completed", ",".join(completed), save=True)
-            except Exception:
-                pass  # Silently ignore if params not available
+            except Exception as exc:  # noqa: BLE001 — logged, never fatal to the run
+                # The in-memory marker above already stands, so the current
+                # session proceeds correctly; what is lost is the *persisted*
+                # record. That matters: a session reaped before the next write
+                # takes the marker with it, and the stage re-runs from scratch on
+                # resume -- the exact failure this file's callers try to avoid by
+                # marking completion before any st.* call. Recovery falls back to
+                # auto_detect_completed_stages(), so this degrades rather than
+                # corrupts, but it must not do so silently.
+                logger.warning(
+                    "Could not persist completed stage %r to the params CSV (%s). The stage is "
+                    "marked for this session only; a restart will fall back to detecting "
+                    "completion from the output directories.",
+                    stage,
+                    exc,
+                )
 
 
 def is_stage_completed(stage: str) -> bool:
