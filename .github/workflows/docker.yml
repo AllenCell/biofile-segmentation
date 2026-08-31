@@ -99,7 +99,36 @@ jobs:
 
           MANIFEST="$MODELS_CACHE_DIR/.sync-manifest.json"
 
-          if [ -n "${MODELS_SOURCE_DIR:-}" ] && [ -d "$MODELS_SOURCE_DIR" ]; then
+          # The share is a drvfs mount that does not survive `wsl --shutdown`, and
+          # the runner is a systemd service with no WSL_INTEROP, so it cannot call
+          # wsl.exe to remount it the way the logon task does. Try sudo instead —
+          # /usr/local/sbin/mount-vast-models.sh is root-owned and allowlisted
+          # NOPASSWD for exactly that path, so a workflow cannot rewrite it and
+          # escalate. Best-effort: if it is absent or fails we fall through to the
+          # normal reachability check and its error.
+          # Trigger on EMPTINESS, not on `! mountpoint -q`: a legitimate local
+          # MODELS_SOURCE_DIR is a plain directory and is not a mountpoint, so the
+          # mountpoint test would fire the privileged remount helper on every
+          # local-tree build. An empty source is the actual symptom of a dropped
+          # mount, and is never valid regardless of what the path points at.
+          if [ -n "${MODELS_SOURCE_DIR:-}" ] \
+             && [ -z "$(find "$MODELS_SOURCE_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+            if [ -x /usr/local/sbin/mount-vast-models.sh ]; then
+              echo "$MODELS_SOURCE_DIR not mounted - attempting automatic remount"
+              sudo -n /usr/local/sbin/mount-vast-models.sh || \
+                echo "::warning::automatic remount failed; falling back to the reachability check"
+            else
+              echo "::warning::$MODELS_SOURCE_DIR not mounted and /usr/local/sbin/mount-vast-models.sh is absent"
+            fi
+          fi
+
+          # Non-empty, not just present. When the drvfs mount drops, the
+          # mountpoint remains as a bare directory, so `[ -d ]` still passes and a
+          # --delete sync from it would wipe the cache and bake a models-less
+          # image. `mountpoint -q` is deliberately NOT used: MODELS_SOURCE_DIR is
+          # legitimately a plain directory when pointed at a local tree.
+          if [ -n "${MODELS_SOURCE_DIR:-}" ] \
+             && [ -n "$(find "$MODELS_SOURCE_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
             echo "Canonical tree reachable — re-syncing cache from $MODELS_SOURCE_DIR"
             # `bash <script>` not `./<script>`: this repo lives on a Windows
             # filesystem with core.filemode=false, so an exec bit set locally does
