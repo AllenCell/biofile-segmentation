@@ -27,7 +27,7 @@ from bfs2.visualization.sheet_review_keys import (
 @pytest.mark.unit
 class TestResolveShortcuts:
     def test_the_default_template_keeps_every_preferred_qc_key(self):
-        """q w g h j k c n u were chosen to dodge napari; the QC keys dodge them."""
+        """q w g h j k n were chosen to dodge napari; the QC keys dodge them."""
         resolved = resolve_shortcuts(AnnotationTemplate().shortcuts)
         assert set(resolved.qc) == {key for key, _ in PREFERRED_QC_KEYS}
         assert resolved.displaced == ()
@@ -85,5 +85,6 @@ class TestResolveShortcuts:
         assert resolved.classes == {"q": "interphase"}
 
     def test_describe_counts_both_families(self):
-        text = resolve_shortcuts(AnnotationTemplate().shortcuts).describe()
-        assert "9 class key(s)" in text and "4 QC key(s)" in text
+        template = AnnotationTemplate()
+        text = resolve_shortcuts(template.shortcuts).describe()
+        assert f"{len(template.shortcuts)} class key(s)" in text and "4 QC key(s)" in text

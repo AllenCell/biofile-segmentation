@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from bfs2.classification.annotations import DEFAULT_MITOTIC_STAGES
 from bfs2.types.requests import (
     MONTAGE_TYPES,
     PROJECTION_TYPES,
@@ -165,17 +166,7 @@ def load_classes_from_annotation_file(file_path):
 
 def get_default_mitotic_classes():
     """Return default mitotic stage class names."""
-    return [
-        "interphase",
-        "prophase",
-        "prometaphase",
-        "metaphase",
-        "anaphase",
-        "telophase",
-        "cytokinesis",
-        "apoptosis",
-        "artifact",
-    ]
+    return [c["name"] for c in DEFAULT_MITOTIC_STAGES]
 
 
 def save_annotation_template(
