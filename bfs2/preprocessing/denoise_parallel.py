@@ -214,7 +214,6 @@ def get_available_channels_from_tiff_dir(tiff_dir: Path) -> set[int]:
     return channels_found
 
 
-
 def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, scene_idx: int | None) -> str:
     """
     Generate the expected output filename for a denoise task.
@@ -699,16 +698,14 @@ def denoise_all_channels_task(
                 del env[key]
 
         # Use Popen for real-time progress streaming to the UI callback.
-        if use_shell:
-            popen_kwargs = {"args": subprocess.list2cmdline(cmd), "shell": True}
-        else:
-            popen_kwargs = {"args": cmd, "shell": False}
+        popen_args: str | list[str] = subprocess.list2cmdline(cmd) if use_shell else cmd
 
         import time as _time
 
         stdout_lines = []
         proc = subprocess.Popen(
-            **popen_kwargs,
+            args=popen_args,
+            shell=use_shell,
             stdout=subprocess.PIPE,
             # Merge stderr into stdout so the child can never block on a full
             # stderr pipe while parent is reading only stdout.

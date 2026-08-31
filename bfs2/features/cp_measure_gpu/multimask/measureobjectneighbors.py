@@ -39,7 +39,7 @@ def _trim_memory_pool() -> None:
 
 def _get_adjacency_offsets(ndim: int) -> list[tuple[int, ...]]:
     """All immediate neighbor offsets (8-connected for 2D, 26-connected for 3D)."""
-    offsets = []
+    offsets: list[tuple[int, ...]] = []
     if ndim == 2:
         for dy in (-1, 0, 1):
             for dx in (-1, 0, 1):
@@ -57,7 +57,7 @@ def _get_adjacency_offsets(ndim: int) -> list[tuple[int, ...]]:
 def _get_disk_offsets(distance: int, ndim: int) -> list[tuple[int, ...]]:
     """All integer offsets within Euclidean disk/sphere of given radius."""
     dist_sq = distance * distance
-    offsets = []
+    offsets: list[tuple[int, ...]] = []
     r = range(-distance, distance + 1)
     if ndim == 2:
         for dy in r:
@@ -230,7 +230,9 @@ def _compute_neighbors_expand_dt(
             raise RuntimeError("_compute_neighbors_expand_dt requires GPU when xp is not provided")
         xp = cp
     if ndi is None:
-        from cupyx.scipy import ndimage as ndi  # noqa: PLC0415
+        from cupyx.scipy import ndimage as _cupyx_ndi  # noqa: PLC0415
+
+        ndi = _cupyx_ndi
     if find_objects is None:
         # find_objects runs on CPU; transfer once per call.
         from scipy.ndimage import find_objects as _scipy_find_objects  # noqa: PLC0415

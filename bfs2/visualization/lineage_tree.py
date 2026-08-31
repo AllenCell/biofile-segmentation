@@ -118,7 +118,7 @@ def layout_tree(
                 generations[child] = generations[node] + 1
                 queue.append(child)
 
-    nodes = {}
+    nodes: dict[int, tuple[float, float, float, float]] = {}
     for tid in subtree_ids:
         if tid in x_positions and tid in track_times:
             t_start, t_end = track_times[tid]

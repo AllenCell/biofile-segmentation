@@ -8,7 +8,7 @@ import threading
 import time
 import traceback
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from queue import Queue
@@ -105,7 +105,7 @@ class PipelinedSaver:
         self._completed = 0
         self._save_wait_ns = 0  # accumulated time blocked on _pending_sem.acquire()
         self.executor = ThreadPoolExecutor(max_workers=max(1, int(max_workers)), thread_name_prefix="saver")
-        self.futures = []
+        self.futures: list[Future[Any]] = []
 
     def save_async(self, path: str, data: np.ndarray, compression: str | None = None) -> int:
         """Queue a save operation to run in background.

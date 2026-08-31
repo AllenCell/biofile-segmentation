@@ -156,7 +156,7 @@ class PerformanceTracker:
                 return {"total_events": 0, "total_duration_s": 0}
 
             total_duration = sum(e.duration_s for e in self._events)
-            operations = {}
+            operations: dict[str, dict[str, Any]] = {}
 
             for event in self._events:
                 op = event.operation

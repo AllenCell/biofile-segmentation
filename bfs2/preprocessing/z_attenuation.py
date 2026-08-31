@@ -102,31 +102,9 @@ from bfs2.utils.path_utils import safe_path_exists, win_safe_path
 from bfs2.utils.xp import HAS_CUPY as _HAVE_CUPY
 from bfs2.utils.xp import xp_median, xp_percentile
 
+from ..utils.debug_utils import PerformanceTimer, log_step
+
 logger = logging.getLogger(__name__)
-
-# Import debug utilities
-try:
-    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
-except ImportError:
-    # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True):
-        pass
-
-    def log_file_io(*args, **kwargs):
-        pass
-
-    def log_array_operation(*args, **kwargs):
-        pass
-
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
 
 
 # Default ceiling on the *bytes* held by in-flight async writes. The saver
@@ -2132,6 +2110,165 @@ def _dispatch_apply_loop(
     return scheduler_devices
 
 
+def _regenerate_plots_from_diag(
+    out_dir: Path,
+    diag_data_file: str,
+    plots_pdf_name: str,
+    save_plots: bool,
+    time_window: int,
+) -> None:
+    """Rebuild the QC PDF from a previously pickled diagnostic dump.
+
+    The ``regenerate_plots_only`` path of :func:`_run_z_normalization`. It is a
+    separate function because it shares no state with the normal path -- it
+    reloads ``diag``/``z_overlays``/``rows``/``by_chan`` from the pickle and
+    returns -- and inlining it shadowed six of that function's locals with
+    differently-typed ones.
+    """
+    import pickle
+
+    diag_path = out_dir / diag_data_file
+    if not safe_path_exists(diag_path):
+        logging.error(f"Cannot regenerate plots: diagnostic data file not found at {diag_path}")
+        logging.error("Run z-attenuation with save_plots=True first to generate this file.")
+        return
+
+    logging.info(f"Loading diagnostic data from {diag_path} for plot regeneration...")
+    with open(win_safe_path(diag_path), "rb") as f:
+        diag_data = pickle.load(f)
+
+    diag = diag_data["diag"]
+    # Convert z_overlays keys back from string to tuple
+    z_overlays = {tuple(k.rsplit("_", 1)): v for k, v in diag_data["z_overlays"].items()}
+    # Fix: convert time index back to int
+    z_overlays = {(ch, int(t)): v for (ch, t), v in z_overlays.items()}
+    rows = diag_data["rows"]
+    by_chan_keys = diag_data["by_chan_keys"]
+    time_window = diag_data.get("time_window", time_window)
+
+    # Create minimal by_chan dict for iteration
+    by_chan: dict[str, list[Any]] = {ch: [] for ch in by_chan_keys}
+
+    logging.info(f"Loaded: {len(diag)} channel(s), {len(z_overlays)} z_overlay entries, {len(rows)} rows")
+
+    # Jump directly to plot generation
+    if save_plots:
+        pdf_path = out_dir / plots_pdf_name
+        with PdfPages(pdf_path) as pdf:
+            # Time curves per channel
+            for ch in by_chan.keys():
+                d = diag[ch]
+                stats_t = d["stats_t"]
+                mexp, mma = d["model_exp"], d["model_ma"]
+                rmse_exp, rmse_ma, chosen = d["rmse_exp"], d["rmse_ma"], d["chosen"]
+                a = float(d.get("exp_a", np.nan))
+                b = float(d.get("exp_b", np.nan))
+                t = np.arange(len(stats_t))
+                fig, ax1 = plt.subplots(figsize=(7.2, 4.5))
+                # Add z-plane info to title if available
+                z_idx = d.get("z_indices")
+                z_info = ""
+                if z_idx is not None:
+                    if len(z_idx) <= 5:
+                        z_info = f" | z-planes: {z_idx.tolist()}"
+                    else:
+                        z_info = f" | z-planes: [{z_idx[0]}..{z_idx[-1]}] (n={len(z_idx)})"
+                ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}{z_info}")
+                ax1.plot(t, stats_t, marker="o", linestyle="", label="M_t data")
+                ax1.plot(t, mexp, label="exp fit")
+                ax1.plot(t, mma, label="MA fit")
+                ax1.set_xlabel("time index")
+                ax1.set_ylabel("median_z(Δ̂_z)")
+                # Right axis for SNR if available
+                snr_t = d.get("snr_t", None)
+                ax2 = ax1.twinx()
+                if snr_t is not None and not (isinstance(snr_t, float) and np.isnan(snr_t)):
+                    ax2.plot(t, snr_t, color="purple", linestyle="--", label="SNR")
+                    ax2.set_ylabel("SNR (median_z)")
+                # Compose equation text
+                exp_txt = (
+                    f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}"
+                    if np.isfinite(a) and np.isfinite(b)
+                    else f"exp fit  |  RMSE={rmse_exp:.4g}"
+                )
+                ma_txt = f"MA(window={time_window}, reflect)  |  RMSE={rmse_ma:.4g}"
+                ax1.text(
+                    0.99,
+                    0.12,
+                    exp_txt,
+                    transform=ax1.transAxes,
+                    va="bottom",
+                    ha="right",
+                    fontsize=8,
+                    bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
+                )
+                ax1.text(
+                    0.99,
+                    0.02,
+                    ma_txt,
+                    transform=ax1.transAxes,
+                    va="bottom",
+                    ha="right",
+                    fontsize=8,
+                    bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
+                )
+                # Unified legend
+                lines1, labels1 = ax1.get_legend_handles_labels()
+                lines2, labels2 = ax2.get_legend_handles_labels()
+                ax1.legend(lines1 + lines2, labels1 + labels2, loc="best")
+                fig.tight_layout()
+                pdf.savefig(fig)
+                plt.close(fig)
+
+            # Z overlays (Δ_z raw + fitted + post) for first/last time of each channel
+            df = pd.DataFrame(rows)
+            if df.empty or "channel" not in df.columns:
+                logging.warning("Skipping Z overlay plots: DataFrame missing 'channel' column")
+            else:
+                for ch in df["channel"].unique():
+                    sub = df[df["channel"] == ch]
+                    for t_pick in [sub["time_index"].min(), sub["time_index"].max()]:
+                        zz = z_overlays.get((ch, t_pick))
+                        if zz is None:
+                            continue
+                        z = np.arange(len(zz["stat_model"]))
+                        fig, ax = plt.subplots(figsize=(7.2, 4.5))
+                        zz_raw = zz.get("stat_raw")
+                        if zz_raw is not None:
+                            ax.plot(
+                                z, zz_raw, ".", markersize=3, color="tab:red", alpha=0.5, label="Δ_z raw (pre-mask)"
+                            )
+                        ax.plot(z, zz["stat"], "o", markersize=3, label="Δ_z (apoptotic-masked)")
+                        ax.plot(z, zz["stat_model"], "-", label="Δ_z model")
+                        ax.plot(z, zz["post"], "--", label="Δ_z post")
+                        target_val = zz.get("target_val")
+                        if target_val is not None:
+                            ax.axhline(target_val, color="gray", linestyle=":", label=f"target={target_val:.1f}")
+                        ax.set_xlabel("z index")
+                        ax.set_ylabel("Δ̂_z")
+                        ax.set_title(f"Z profile (ch {ch}, T={t_pick})")
+                        ax.legend(loc="best")
+                        fig.tight_layout()
+                        pdf.savefig(fig)
+                        plt.close(fig)
+                        # CNR plot (detectability vs fixed noise floor). Only CNR
+                        # pre is shown — a valid corrected CNR needs per-object
+                        # local noise from the segmentation masks (not available
+                        # here), so the old "post" curve was a misleading proxy.
+                        fig2, ax2 = plt.subplots(figsize=(7.2, 4.5))
+                        if "cnr_pre_z" in zz:
+                            ax2.plot(z, zz["cnr_pre_z"], "o", markersize=3, label="CNR pre")
+                        ax2.set_xlabel("z index")
+                        ax2.set_ylabel("CNR (vs fixed noise floor)")
+                        ax2.set_title(f"CNR (ch {ch}, T={t_pick})")
+                        ax2.legend(loc="best")
+                        fig2.tight_layout()
+                        pdf.savefig(fig2)
+                        plt.close(fig2)
+
+        logging.info(f"Regenerated PDF -> {pdf_path}")
+
+
 # ---------------- main internal run function ----------------
 def _run_z_normalization(
     input_dir: str,
@@ -2266,148 +2403,13 @@ def _run_z_normalization(
     # ---------- Regenerate plots only mode ----------
     # Load saved diagnostic data and skip all processing
     if regenerate_plots_only:
-        import pickle
-
-        diag_path = out_dir / diag_data_file
-        if not safe_path_exists(diag_path):
-            logging.error(f"Cannot regenerate plots: diagnostic data file not found at {diag_path}")
-            logging.error("Run z-attenuation with save_plots=True first to generate this file.")
-            return
-
-        logging.info(f"Loading diagnostic data from {diag_path} for plot regeneration...")
-        with open(win_safe_path(diag_path), "rb") as f:
-            diag_data = pickle.load(f)
-
-        diag = diag_data["diag"]
-        # Convert z_overlays keys back from string to tuple
-        z_overlays = {tuple(k.rsplit("_", 1)): v for k, v in diag_data["z_overlays"].items()}
-        # Fix: convert time index back to int
-        z_overlays = {(ch, int(t)): v for (ch, t), v in z_overlays.items()}
-        rows = diag_data["rows"]
-        by_chan_keys = diag_data["by_chan_keys"]
-        time_window = diag_data.get("time_window", time_window)
-
-        # Create minimal by_chan dict for iteration
-        by_chan = {ch: [] for ch in by_chan_keys}
-
-        logging.info(f"Loaded: {len(diag)} channel(s), {len(z_overlays)} z_overlay entries, {len(rows)} rows")
-
-        # Jump directly to plot generation
-        if save_plots:
-            pdf_path = out_dir / plots_pdf_name
-            with PdfPages(pdf_path) as pdf:
-                # Time curves per channel
-                for ch in by_chan.keys():
-                    d = diag[ch]
-                    stats_t = d["stats_t"]
-                    mexp, mma = d["model_exp"], d["model_ma"]
-                    rmse_exp, rmse_ma, chosen = d["rmse_exp"], d["rmse_ma"], d["chosen"]
-                    a = float(d.get("exp_a", np.nan))
-                    b = float(d.get("exp_b", np.nan))
-                    t = np.arange(len(stats_t))
-                    fig, ax1 = plt.subplots(figsize=(7.2, 4.5))
-                    # Add z-plane info to title if available
-                    z_idx = d.get("z_indices")
-                    z_info = ""
-                    if z_idx is not None:
-                        if len(z_idx) <= 5:
-                            z_info = f" | z-planes: {z_idx.tolist()}"
-                        else:
-                            z_info = f" | z-planes: [{z_idx[0]}..{z_idx[-1]}] (n={len(z_idx)})"
-                    ax1.set_title(f"Time curve (ch {ch}) — chosen: {chosen}{z_info}")
-                    ax1.plot(t, stats_t, marker="o", linestyle="", label="M_t data")
-                    ax1.plot(t, mexp, label="exp fit")
-                    ax1.plot(t, mma, label="MA fit")
-                    ax1.set_xlabel("time index")
-                    ax1.set_ylabel("median_z(Δ̂_z)")
-                    # Right axis for SNR if available
-                    snr_t = d.get("snr_t", None)
-                    ax2 = ax1.twinx()
-                    if snr_t is not None and not (isinstance(snr_t, float) and np.isnan(snr_t)):
-                        ax2.plot(t, snr_t, color="purple", linestyle="--", label="SNR")
-                        ax2.set_ylabel("SNR (median_z)")
-                    # Compose equation text
-                    exp_txt = (
-                        f"exp: y = exp({a:.3g} + {b:.3g}·t)  |  RMSE={rmse_exp:.4g}"
-                        if np.isfinite(a) and np.isfinite(b)
-                        else f"exp fit  |  RMSE={rmse_exp:.4g}"
-                    )
-                    ma_txt = f"MA(window={time_window}, reflect)  |  RMSE={rmse_ma:.4g}"
-                    ax1.text(
-                        0.99,
-                        0.12,
-                        exp_txt,
-                        transform=ax1.transAxes,
-                        va="bottom",
-                        ha="right",
-                        fontsize=8,
-                        bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
-                    )
-                    ax1.text(
-                        0.99,
-                        0.02,
-                        ma_txt,
-                        transform=ax1.transAxes,
-                        va="bottom",
-                        ha="right",
-                        fontsize=8,
-                        bbox={"boxstyle": "round", "facecolor": "#fff", "alpha": 0.6},
-                    )
-                    # Unified legend
-                    lines1, labels1 = ax1.get_legend_handles_labels()
-                    lines2, labels2 = ax2.get_legend_handles_labels()
-                    ax1.legend(lines1 + lines2, labels1 + labels2, loc="best")
-                    fig.tight_layout()
-                    pdf.savefig(fig)
-                    plt.close(fig)
-
-                # Z overlays (Δ_z raw + fitted + post) for first/last time of each channel
-                df = pd.DataFrame(rows)
-                if df.empty or "channel" not in df.columns:
-                    logging.warning("Skipping Z overlay plots: DataFrame missing 'channel' column")
-                else:
-                    for ch in df["channel"].unique():
-                        sub = df[df["channel"] == ch]
-                        for t_pick in [sub["time_index"].min(), sub["time_index"].max()]:
-                            zz = z_overlays.get((ch, t_pick))
-                            if zz is None:
-                                continue
-                            z = np.arange(len(zz["stat_model"]))
-                            fig, ax = plt.subplots(figsize=(7.2, 4.5))
-                            zz_raw = zz.get("stat_raw")
-                            if zz_raw is not None:
-                                ax.plot(
-                                    z, zz_raw, ".", markersize=3, color="tab:red", alpha=0.5, label="Δ_z raw (pre-mask)"
-                                )
-                            ax.plot(z, zz["stat"], "o", markersize=3, label="Δ_z (apoptotic-masked)")
-                            ax.plot(z, zz["stat_model"], "-", label="Δ_z model")
-                            ax.plot(z, zz["post"], "--", label="Δ_z post")
-                            target_val = zz.get("target_val")
-                            if target_val is not None:
-                                ax.axhline(target_val, color="gray", linestyle=":", label=f"target={target_val:.1f}")
-                            ax.set_xlabel("z index")
-                            ax.set_ylabel("Δ̂_z")
-                            ax.set_title(f"Z profile (ch {ch}, T={t_pick})")
-                            ax.legend(loc="best")
-                            fig.tight_layout()
-                            pdf.savefig(fig)
-                            plt.close(fig)
-                            # CNR plot (detectability vs fixed noise floor). Only CNR
-                            # pre is shown — a valid corrected CNR needs per-object
-                            # local noise from the segmentation masks (not available
-                            # here), so the old "post" curve was a misleading proxy.
-                            fig2, ax2 = plt.subplots(figsize=(7.2, 4.5))
-                            if "cnr_pre_z" in zz:
-                                ax2.plot(z, zz["cnr_pre_z"], "o", markersize=3, label="CNR pre")
-                            ax2.set_xlabel("z index")
-                            ax2.set_ylabel("CNR (vs fixed noise floor)")
-                            ax2.set_title(f"CNR (ch {ch}, T={t_pick})")
-                            ax2.legend(loc="best")
-                            fig2.tight_layout()
-                            pdf.savefig(fig2)
-                            plt.close(fig2)
-
-            logging.info(f"Regenerated PDF -> {pdf_path}")
+        _regenerate_plots_from_diag(
+            out_dir=out_dir,
+            diag_data_file=diag_data_file,
+            plots_pdf_name=plots_pdf_name,
+            save_plots=save_plots,
+            time_window=time_window,
+        )
         return
 
     # Get full channel list from metadata (prioritizes processing_parameters.csv)

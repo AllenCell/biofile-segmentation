@@ -69,7 +69,7 @@ def parse_gpu_devices(value: Any) -> list[int]:
                 continue
         return out
 
-    out: list[int] = []
+    out = []
     try:
         for item in value:  # type: ignore[assignment]
             if item is None:

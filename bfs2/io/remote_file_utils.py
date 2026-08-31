@@ -1195,6 +1195,10 @@ class RemoteND2Reader:
         self._loop_order: list[str] = []  # e.g., ['Z', 'T'] or ['T', 'Z']
         self._loop_counts: dict[str, int] = {}
 
+        # Maps channel index to component index (populated by _parse_metadata,
+        # or restored from the cache by _initialize).
+        self._channel_to_component: list[int] = []
+
         # Channel intensity statistics (populated by _verify_channel_mapping)
         # Contains: component (str), name (str), mode, p99, p99.9 for each channel
         self.channel_stats: list[dict[str, str | float]] = []
@@ -1373,7 +1377,7 @@ class RemoteND2Reader:
                 logger.warning(f"Failed to parse ImageAttributesLV!: {e}")
 
         # Read ImageMetadataSeqLV|0! for channel info and component mapping
-        self._channel_to_component: list[int] = []  # Maps channel index to component index
+        self._channel_to_component = []
         if b"ImageMetadataSeqLV|0!" in self._chunkmap:
             offset, _ = self._chunkmap[b"ImageMetadataSeqLV|0!"]
             meta_data = read_nd2_chunk(self._file, offset)
@@ -1917,7 +1921,7 @@ class RemoteND2Reader:
         logger.debug("Verifying channel-to-component mapping for HTTP byte-range reads...")
 
         # Initialize channel statistics storage
-        self.channel_stats: list[dict[str, str | float]] = []
+        self.channel_stats = []
 
         try:
             frame_idx = 0

@@ -253,7 +253,7 @@ def scan_preproc_directories(project_root: Path) -> list[tuple[str, str]]:
     Returns:
         List of (display_name, directory_name) tuples for existing directories
     """
-    preproc_dirs = []
+    preproc_dirs: list[tuple[str, str]] = []
 
     if not project_root.exists():
         return preproc_dirs
@@ -290,7 +290,7 @@ def scan_seg_directories(project_root: Path) -> list[tuple[str, str]]:
     Returns:
         List of (display_name, directory_name) tuples for existing directories
     """
-    seg_dirs = []
+    seg_dirs: list[tuple[str, str]] = []
 
     if not project_root.exists():
         return seg_dirs
@@ -636,7 +636,7 @@ def scan_mask_directories(project_root: Path) -> list[tuple[str, str]]:
         List of (display_name, relative_path) tuples for directories with masks.
         relative_path is relative to project_root (e.g., "segmented/Raw_Denoised_2d_stitched")
     """
-    mask_dirs = []
+    mask_dirs: list[tuple[str, str]] = []
 
     segmented_root = project_root / "segmented"
     if not segmented_root.exists():

@@ -33,6 +33,7 @@ __all__ = [
 # Check for PyArrow
 try:
     import pyarrow as pa
+
     HAS_PYARROW = True
 except ImportError:
     pa = None
@@ -46,137 +47,125 @@ REQUIRED_COLUMNS = ["object_id", "timepoint"]
 
 # Object-level feature schema (per nucleus per timepoint)
 if HAS_PYARROW:
-    OBJECT_SCHEMA = pa.schema([
-        # Identity columns
-        ("object_id", pa.int64()),
-        ("timepoint", pa.int32()),
-        ("position", pa.string()),
-        ("channel", pa.string()),
-
-        # Tracking
-        ("track_id", pa.int64()),
-        ("parent_track_id", pa.int64()),
-
-        # Frame-to-frame linkage (CellProfiler TrackObjects)
-        ("parent_object_number", pa.int64()),
-        ("parent_image_number", pa.int32()),
-
-        # Trajectory (3D)
-        ("trajectory_x", pa.float64()),
-        ("trajectory_y", pa.float64()),
-        ("trajectory_z", pa.float64()),
-        ("distance_traveled", pa.float64()),
-
-        # Accumulated tracking stats (CellProfiler TrackObjects)
-        ("lifetime", pa.int32()),
-        ("integrated_distance", pa.float64()),
-        ("displacement", pa.float64()),
-        ("linearity", pa.float64()),
-        ("final_age", pa.int32()),
-
-        # Spatial
-        ("centroid_x", pa.float64()),
-        ("centroid_y", pa.float64()),
-        ("centroid_z", pa.float64()),
-        ("bbox_x_min", pa.int32()),
-        ("bbox_x_max", pa.int32()),
-        ("bbox_y_min", pa.int32()),
-        ("bbox_y_max", pa.int32()),
-        ("bbox_z_min", pa.int32()),
-        ("bbox_z_max", pa.int32()),
-
-        # Shape features
-        ("area", pa.float64()),
-        ("volume", pa.float64()),
-        ("surface_area", pa.float64()),
-        ("sphericity", pa.float64()),
-        ("eccentricity", pa.float64()),
-        ("major_axis_length", pa.float64()),
-        ("minor_axis_length", pa.float64()),
-        ("aspect_ratio", pa.float64()),
-        ("solidity", pa.float64()),
-        ("extent", pa.float64()),
-        ("compactness", pa.float64()),
-
-        # Intensity features (per channel)
-        ("intensity_mean", pa.float64()),
-        ("intensity_std", pa.float64()),
-        ("intensity_min", pa.float64()),
-        ("intensity_max", pa.float64()),
-        ("intensity_median", pa.float64()),
-        ("intensity_sum", pa.float64()),
-
-        # Texture features
-        ("texture_contrast", pa.float64()),
-        ("texture_dissimilarity", pa.float64()),
-        ("texture_homogeneity", pa.float64()),
-        ("texture_energy", pa.float64()),
-        ("texture_correlation", pa.float64()),
-        ("texture_asm", pa.float64()),
-
-        # Classification
-        ("predicted_class", pa.string()),
-        ("class_probability", pa.float64()),
-
-        # Metadata
-        ("run_id", pa.string()),
-        ("analysis_id", pa.string()),
-    ])
+    OBJECT_SCHEMA = pa.schema(
+        [
+            # Identity columns
+            ("object_id", pa.int64()),
+            ("timepoint", pa.int32()),
+            ("position", pa.string()),
+            ("channel", pa.string()),
+            # Tracking
+            ("track_id", pa.int64()),
+            ("parent_track_id", pa.int64()),
+            # Frame-to-frame linkage (CellProfiler TrackObjects)
+            ("parent_object_number", pa.int64()),
+            ("parent_image_number", pa.int32()),
+            # Trajectory (3D)
+            ("trajectory_x", pa.float64()),
+            ("trajectory_y", pa.float64()),
+            ("trajectory_z", pa.float64()),
+            ("distance_traveled", pa.float64()),
+            # Accumulated tracking stats (CellProfiler TrackObjects)
+            ("lifetime", pa.int32()),
+            ("integrated_distance", pa.float64()),
+            ("displacement", pa.float64()),
+            ("linearity", pa.float64()),
+            ("final_age", pa.int32()),
+            # Spatial
+            ("centroid_x", pa.float64()),
+            ("centroid_y", pa.float64()),
+            ("centroid_z", pa.float64()),
+            ("bbox_x_min", pa.int32()),
+            ("bbox_x_max", pa.int32()),
+            ("bbox_y_min", pa.int32()),
+            ("bbox_y_max", pa.int32()),
+            ("bbox_z_min", pa.int32()),
+            ("bbox_z_max", pa.int32()),
+            # Shape features
+            ("area", pa.float64()),
+            ("volume", pa.float64()),
+            ("surface_area", pa.float64()),
+            ("sphericity", pa.float64()),
+            ("eccentricity", pa.float64()),
+            ("major_axis_length", pa.float64()),
+            ("minor_axis_length", pa.float64()),
+            ("aspect_ratio", pa.float64()),
+            ("solidity", pa.float64()),
+            ("extent", pa.float64()),
+            ("compactness", pa.float64()),
+            # Intensity features (per channel)
+            ("intensity_mean", pa.float64()),
+            ("intensity_std", pa.float64()),
+            ("intensity_min", pa.float64()),
+            ("intensity_max", pa.float64()),
+            ("intensity_median", pa.float64()),
+            ("intensity_sum", pa.float64()),
+            # Texture features
+            ("texture_contrast", pa.float64()),
+            ("texture_dissimilarity", pa.float64()),
+            ("texture_homogeneity", pa.float64()),
+            ("texture_energy", pa.float64()),
+            ("texture_correlation", pa.float64()),
+            ("texture_asm", pa.float64()),
+            # Classification
+            ("predicted_class", pa.string()),
+            ("class_probability", pa.float64()),
+            # Metadata
+            ("run_id", pa.string()),
+            ("analysis_id", pa.string()),
+        ]
+    )
 
     # Track-level schema (one row per complete track)
-    TRACK_SCHEMA = pa.schema([
-        ("track_id", pa.int64()),
-        ("position", pa.string()),
-        ("channel", pa.string()),
-
-        # Temporal
-        ("start_frame", pa.int32()),
-        ("end_frame", pa.int32()),
-        ("duration", pa.int32()),
-
-        # Lineage
-        ("parent_track_id", pa.int64()),
-        ("generation", pa.int32()),
-        ("has_division", pa.bool_()),
-        ("num_children", pa.int32()),
-
-        # Aggregate features
-        ("mean_area", pa.float64()),
-        ("mean_volume", pa.float64()),
-        ("mean_intensity", pa.float64()),
-        ("total_displacement", pa.float64()),
-        ("mean_speed", pa.float64()),
-
-        # Quality metrics
-        ("completeness", pa.float64()),  # 1.0 if no gaps
-        ("num_gaps", pa.int32()),
-
-        # Metadata
-        ("run_id", pa.string()),
-    ])
+    TRACK_SCHEMA = pa.schema(
+        [
+            ("track_id", pa.int64()),
+            ("position", pa.string()),
+            ("channel", pa.string()),
+            # Temporal
+            ("start_frame", pa.int32()),
+            ("end_frame", pa.int32()),
+            ("duration", pa.int32()),
+            # Lineage
+            ("parent_track_id", pa.int64()),
+            ("generation", pa.int32()),
+            ("has_division", pa.bool_()),
+            ("num_children", pa.int32()),
+            # Aggregate features
+            ("mean_area", pa.float64()),
+            ("mean_volume", pa.float64()),
+            ("mean_intensity", pa.float64()),
+            ("total_displacement", pa.float64()),
+            ("mean_speed", pa.float64()),
+            # Quality metrics
+            ("completeness", pa.float64()),  # 1.0 if no gaps
+            ("num_gaps", pa.int32()),
+            # Metadata
+            ("run_id", pa.string()),
+        ]
+    )
 
     # Event schema (divisions, apoptosis, etc.)
-    EVENT_SCHEMA = pa.schema([
-        ("event_id", pa.int64()),
-        ("event_type", pa.string()),  # "division", "apoptosis", "merge", "split"
-        ("timepoint", pa.int32()),
-        ("position", pa.string()),
-
-        # Related objects/tracks
-        ("track_id", pa.int64()),
-        ("object_id", pa.int64()),
-        ("parent_track_id", pa.int64()),
-        ("child_track_ids", pa.list_(pa.int64())),
-
-        # Event details
-        ("confidence", pa.float64()),
-        ("centroid_x", pa.float64()),
-        ("centroid_y", pa.float64()),
-        ("centroid_z", pa.float64()),
-
-        # Metadata
-        ("run_id", pa.string()),
-    ])
+    EVENT_SCHEMA = pa.schema(
+        [
+            ("event_id", pa.int64()),
+            ("event_type", pa.string()),  # "division", "apoptosis", "merge", "split"
+            ("timepoint", pa.int32()),
+            ("position", pa.string()),
+            # Related objects/tracks
+            ("track_id", pa.int64()),
+            ("object_id", pa.int64()),
+            ("parent_track_id", pa.int64()),
+            ("child_track_ids", pa.list_(pa.int64())),
+            # Event details
+            ("confidence", pa.float64()),
+            ("centroid_x", pa.float64()),
+            ("centroid_y", pa.float64()),
+            ("centroid_z", pa.float64()),
+            # Metadata
+            ("run_id", pa.string()),
+        ]
+    )
 else:
     OBJECT_SCHEMA = None
     TRACK_SCHEMA = None
@@ -232,7 +221,7 @@ def validate_dataframe(
     if schema is None:
         schema = OBJECT_SCHEMA
 
-    result = {
+    result: dict[str, list[str]] = {
         "missing": [],
         "extra": [],
         "type_mismatches": [],

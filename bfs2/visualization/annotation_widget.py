@@ -1521,7 +1521,9 @@ def create_annotation_widgets(
     save_path: Path | None = None,
     on_annotation_change: Callable | None = None,
     update_summary_func: Callable | None = None,
-) -> tuple[Any, Any, AnnotationState]:
+    # Seven magicgui widgets (annotation, save, load, append_csv, clear,
+    # bulk_assign, edit_class_color) then the shared AnnotationState.
+) -> tuple[Any, Any, Any, Any, Any, Any, Any, AnnotationState]:
     """
     Create annotation widgets using @magicgui decorator pattern.
 
@@ -2891,7 +2893,7 @@ def create_predictions_viewer_widget(
     # DirectLabelColormap can re-emit selected_label — kicks the annotation
     # summary sync handler, which selects the first annotation row and
     # yanks the user out of their Z review. Gate the callback to T-only.
-    _last_t = [None]
+    _last_t: list[int | None] = [None]
     try:
         if viewer.dims.ndim >= 1:
             _last_t[0] = int(viewer.dims.current_step[0])
@@ -5317,7 +5319,7 @@ def create_full_annotation_interface(
     # only" filtering stays in sync. Guarded on the filter being active to
     # avoid pointless rebuilds during normal Z/Y scrolling (the timepoint
     # filter is usually off).
-    _last_summary_t = [None]
+    _last_summary_t: list[int | None] = [None]
     try:
         if viewer.dims.ndim >= 1:
             _last_summary_t[0] = int(viewer.dims.current_step[0])

@@ -149,7 +149,7 @@ class LabelClassifier:
         self._use_gpu = use_gpu and HAS_CUML
         self._model = None
         self._label_encoder = None
-        self._feature_columns = []
+        self._feature_columns: list[str] = []
         self._is_fitted = False
         self._feature_importances = None
         self.scaler: Any = None

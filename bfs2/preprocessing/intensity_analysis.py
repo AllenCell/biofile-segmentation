@@ -250,7 +250,7 @@ def analyze_channel_intensities(
         indices = np.linspace(0, len(tiff_files) - 1, sample_count, dtype=int)
         sampled_files = [tiff_files[i] for i in indices]
 
-    results = {
+    results: dict[str, Any] = {
         "channel": channel,
         "files_total": len(tiff_files),
         "files_sampled": len(sampled_files),

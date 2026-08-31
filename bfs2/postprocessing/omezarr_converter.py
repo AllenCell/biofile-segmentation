@@ -1425,7 +1425,11 @@ def parse_index_list(spec: str | None) -> list[int] | None:
     return indices
 
 
-def parse_ome_sizes(ome_xml: str) -> tuple[int | None, ...]:
+# The trailing element is DimensionOrder (e.g. "XYZCT"), not a size -- the
+# old tuple[int | None, ...] claimed otherwise.
+def parse_ome_sizes(
+    ome_xml: str,
+) -> tuple[int | None, int | None, int | None, int | None, int | None, str | None]:
     """
     Extract dimension sizes from OME-XML metadata.
 
@@ -1905,6 +1909,7 @@ def build_pyramid_metadata(is_mask: bool) -> tuple[str, dict[str, str | dict[str
         ``True`` for integer masks (nearest-neighbor), ``False`` for
         intensity images (local-mean).
     """
+    kwargs: dict[str, str | int]
     if is_mask:
         pyramid_type = _PYRAMID_TYPE_MASK
         kwargs = {"method": "nearest", "factor_per_level": 2}
@@ -1912,7 +1917,7 @@ def build_pyramid_metadata(is_mask: bool) -> tuple[str, dict[str, str | dict[str
         pyramid_type = _PYRAMID_TYPE_INTENSITY
         kwargs = {"method": "mean", "factor_per_level": 2}
 
-    metadata = {
+    metadata: dict[str, str | dict[str, str | int]] = {
         "method": "bfs2.postprocessing.omezarr_converter.downsample_volume",
         "version": _get_bfs_version(),
         "kwargs": kwargs,
@@ -3538,7 +3543,7 @@ def convert_folder(
 
     # Summary. "completed" must mean every file converted: a caller that reads
     # only the status was told the run finished cleanly while failed > 0.
-    summary = {
+    summary: ConvertFolderSummary = {
         "status": "completed" if not failed_files else "failed",
         "total": total_files,
         "success": success_count,
@@ -3773,7 +3778,7 @@ def _convert_position_folders(
                         output_callback(f"  FAILED: {detail}")
                     logger.error(f"Failed to convert {pos_name}: {detail}\n{traceback.format_exc()}")
 
-    summary = {
+    summary: ConvertFolderSummary = {
         "status": "completed" if not failed_positions else "failed",
         "total": total_positions,
         "success": success_count,
@@ -4717,7 +4722,7 @@ def _convert_with_time_combine(
                 output_callback(f"  FAILED: {base_name}: {e}")
             logger.error(f"Concat failed {base_name}: {e}")
 
-    summary = {
+    summary: ConvertFolderSummary = {
         "status": "completed" if not failed_files and not concat_failed else "failed",
         "total_files": total_files,
         "success": success_count,

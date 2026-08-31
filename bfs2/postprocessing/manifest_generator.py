@@ -499,6 +499,7 @@ def copy_to_network(
             start_time = time.time()
             if item_type == "file":
                 _copy_single_file(src_path, dst_path)
+                file_errors: list[tuple[str, str]]
                 files_copied, files_failed, file_errors = 1, 0, []
             else:
                 dst_path.mkdir(parents=True, exist_ok=True)

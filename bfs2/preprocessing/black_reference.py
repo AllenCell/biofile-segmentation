@@ -62,6 +62,8 @@ from bfs2.io.remote_file_utils import get_file_extension
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.path_utils import win_safe_path
 
+from ..utils.debug_utils import log_array_operation, log_file_io, log_step
+
 logger = logging.getLogger(__name__)
 
 
@@ -233,31 +235,6 @@ def is_br_qc_saved(br_file_path: str) -> bool:
 def clear_br_qc_tracking() -> None:
     """Clear the BR QC tracking set."""
     _BR_QC_SAVED.clear()
-
-
-# Import debug utilities
-try:
-    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
-except ImportError:
-    # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True):
-        pass
-
-    def log_file_io(*args, **kwargs):
-        pass
-
-    def log_array_operation(*args, **kwargs):
-        pass
-
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
 
 
 # =============================================================================
@@ -774,6 +751,7 @@ def save_br_column_analysis(
 
             def read_channel_zyx(idx: int) -> np.ndarray:
                 return bio.get_image_data("ZYX", C=idx, T=0)
+
         name_to_index = {name: idx for idx, name in enumerate(meta_channel_names)}
 
         for ch_name in br_channel_map:
@@ -1136,7 +1114,7 @@ def find_black_reference_files(input_dir: Path, pattern: str = "*_BR*") -> dict[
 
     # Search for BR files with supported extensions
     supported_exts = [".nd2", ".czi", ".tif", ".tiff"]
-    br_files = []
+    br_files: list[Path] = []
 
     for ext in supported_exts:
         br_files.extend(input_dir.glob(f"{pattern}{ext}"))
@@ -1148,7 +1126,7 @@ def find_black_reference_files(input_dir: Path, pattern: str = "*_BR*") -> dict[
     logger.info(f"Found {len(br_files)} BR file(s): {[f.name for f in br_files]}")
 
     # Read metadata to map channels
-    channel_map = {}
+    channel_map: dict[str, Path] = {}
     for br_file in br_files:
         try:
             channel = read_channel_from_metadata(br_file)
@@ -2404,7 +2382,9 @@ def resolve_target_slab(
 
     if not (0 <= target_scene < n_scenes):
         if file_scene is not None:
-            logger.warning(f"{where}filename scene S{file_scene} out of range (file has {n_scenes} scene(s)); using scene 0.")
+            logger.warning(
+                f"{where}filename scene S{file_scene} out of range (file has {n_scenes} scene(s)); using scene 0."
+            )
         target_scene = 0
     if not (0 <= target_channel < n_channels):
         if file_channel is not None:

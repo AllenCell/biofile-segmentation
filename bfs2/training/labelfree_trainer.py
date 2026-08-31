@@ -1612,9 +1612,12 @@ def finetune_labelfree(
             # input_path, not stem (#618): stems collide across plates.
             flags = oversample_flags.get(p.input_path, [])
             if flags and len(flags) == s.n_tiles:
-                order = _bos(flags, eff_oversample_fraction, _rep_rng)
-                crops_per_epoch += len(order)
-                boosted_over += sum(1 for i in order if flags[i])
+                # Not `order`: that name already holds the list[tuple[int, ...]]
+                # coordinate order from the stack-stats loop above, whereas _bos
+                # returns tile INDICES into `flags`.
+                boost_order = _bos(flags, eff_oversample_fraction, _rep_rng)
+                crops_per_epoch += len(boost_order)
+                boosted_over += sum(1 for i in boost_order if flags[i])
             else:
                 crops_per_epoch += s.n_tiles
         achieved_fraction = (boosted_over / crops_per_epoch) if crops_per_epoch else 0.0

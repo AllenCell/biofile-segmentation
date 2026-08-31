@@ -37,6 +37,8 @@ from bfs2.utils.path_utils import (
     win_safe_path,
 )
 
+from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
+
 logger = logging.getLogger(__name__)
 
 # Module-level metadata cache to avoid reloading for same file
@@ -266,31 +268,6 @@ def _tune_extraction_for_dims(
             f"write_buffer {write_buffer}->{tuned[2]}"
         )
     return tuned
-
-
-# Import debug utilities
-try:
-    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
-except ImportError:
-    # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True):
-        pass
-
-    def log_file_io(*args, **kwargs):
-        pass
-
-    def log_array_operation(*args, **kwargs):
-        pass
-
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
 
 
 def parse_scene_selection(scene_str: str, num_scenes: int) -> list[int]:
@@ -1372,7 +1349,12 @@ def extract_scenes_to_tiff(
     # further down (`is_remote_nd2 or ...`), so probing a URL here would download
     # or fail for nothing and emit an override warning about a flag that never
     # applied to it.
-    if is_nd2 and not use_nd2_reader_local and not is_url_path(raw_path_str) and not nd2_readable_by_bioio(raw_path_str):
+    if (
+        is_nd2
+        and not use_nd2_reader_local
+        and not is_url_path(raw_path_str)
+        and not nd2_readable_by_bioio(raw_path_str)
+    ):
         # The opt-out routes local ND2s through BioImage -> bioio-nd2 -> `nd2`,
         # and `nd2` refuses a file whose experiment record never finalized. Those
         # files read back perfectly through RemoteND2Reader, so honour the
@@ -2081,10 +2063,12 @@ def extract_scenes_to_tiff(
                         for scene_idx, ch, tp in tasks_to_process
                     }
 
-                    for future in as_completed(future_to_task):
-                        scene_idx, ch, tp = future_to_task[future]
+                    # task_future, not future: the multi-task loop above binds
+                    # `future` to a Future[list[...]], this one to a Future[tuple[...]].
+                    for task_future in as_completed(future_to_task):
+                        scene_idx, ch, tp = future_to_task[task_future]
                         try:
-                            output_filename, was_skipped = future.result()
+                            output_filename, was_skipped = task_future.result()
                             if was_skipped:
                                 skipped_count += 1
                             else:

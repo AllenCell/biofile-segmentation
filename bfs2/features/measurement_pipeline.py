@@ -49,30 +49,6 @@ from .image_readers import MaskReader, RawReader
 # processes touch the device simultaneously.
 _GPU_PROCESS_LOCK = threading.Lock()
 
-# Import debug utilities
-try:
-    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
-except ImportError:
-    # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True):
-        pass
-
-    def log_file_io(*args, **kwargs):
-        pass
-
-    def log_array_operation(*args, **kwargs):
-        pass
-
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
 
 # Lazy CuPy initialization — deferred to first process_timepoint() call.
 # This prevents the main process from creating a CUDA context at import time,
