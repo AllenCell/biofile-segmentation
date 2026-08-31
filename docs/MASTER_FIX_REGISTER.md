@@ -284,10 +284,10 @@ shared workflow file, merge them into one lane.
 
 | ID | Sev | Evidence | Location | Defect | Fix direction |
 |---|---|---|---|---|---|
-| N20 | Medium | **CONFIRMED** | `bfs2/ui/streamlit_app/pages/visualize.py:2646` | Streamlit cache-busting mtime token is named `_mtime_token`, so it never enters the cache key — stale tracking/feature data served | Rename to `mtime_token` in all four functions (`visualize.py:41,2646,2668`, `features.py:136`). |
-| N21 | Medium | **CONFIRMED** | `bfs2/ui/streamlit_app/pages/visualize.py:2825` | `run_export` always reports success; **5 of 6** export types emit `st.error` and `st.success` in the same run | `rglob` instead of `glob`; gate `st.success` on `output_file.exists()`. |
-| N23 | Medium | **CONFIRMED** | `bfs2/ui/streamlit_app/pages/visualize.py:2713` | `find_image_files` reads an unsorted `subdirs[0]`, one level deep — **zero** files under the real layout | Take the selected scene explicitly, `rglob`, filter to one channel, sort by parsed timepoint. |
-| N22 | Low | **CONFIRMED** | `bfs2/ui/streamlit_app/pages/visualize.py:2831` | Max-Projection export ignores every projection parameter the UI collects (mean/sum/std become max) | Dispatch on `params['proj_type']` and slice per `proj_z_range` — or delete the widgets. `proj_overlay_masks`/`proj_opacity` are ignored too. |
+| N20 | Medium | **FIXED** (#610) | `bfs2/ui/streamlit_app/pages/visualize.py:2646` | Streamlit cache-busting mtime token is named `_mtime_token`, so it never enters the cache key — stale tracking/feature data served | Rename to `mtime_token` in all four functions (`visualize.py:41,2646,2668`, `features.py:136`). |
+| N21 | Medium | **FIXED** (#610) | `bfs2/ui/streamlit_app/pages/visualize.py:2825` | `run_export` always reports success; **5 of 6** export types emit `st.error` and `st.success` in the same run | `rglob` instead of `glob`; gate `st.success` on `output_file.exists()`. |
+| N23 | Medium | **FIXED** (#610) | `bfs2/ui/streamlit_app/pages/visualize.py:2713` | `find_image_files` reads an unsorted `subdirs[0]`, one level deep — **zero** files under the real layout | Take the selected scene explicitly, `rglob`, filter to one channel, sort by parsed timepoint. |
+| N22 | Low | **FIXED** (#610) | `bfs2/ui/streamlit_app/pages/visualize.py:2831` | Max-Projection export ignores every projection parameter the UI collects (mean/sum/std become max) | Dispatch on `params['proj_type']` and slice per `proj_z_range` — or delete the widgets. `proj_overlay_masks`/`proj_opacity` are ignored too. |
 
 ### Lane 10 — `fix/sql-injection-guard`
 
@@ -713,9 +713,9 @@ corroboration — do not create a second entry.
 | 04 | `fix/segmentation-steps-api` | ☐ not started | — | — |
 | 05 | `fix/cli-exit-codes` | ☑ implemented | #602 | — |
 | 06 | `fix/classifier-train-api` | ☑ implemented | #607 | — |
-| 07 | `fix/perf-object-scans` | ◐ in progress (colocalization + dead-code removal) | — | — |
+| 07 | `fix/perf-object-scans` | ☑ implemented (re-scoped) | #612 | — |
 | 08 | `fix/cross-cutting-c18` | ☐ not started | — | — |
-| 09 | `fix/visualize-export` | ☐ not started | — | — |
+| 09 | `fix/visualize-export` | ☑ implemented | #610 | — |
 | 10 | `fix/sql-injection-guard` | ☑ implemented | #604 | — |
 | 11 | `fix/seg-gpu-cpu-parity` | ☐ not started | — | — |
 | 12 | `fix/structure-features` | ☐ not started | — | — |
@@ -826,3 +826,32 @@ Two further corrections for whoever picks this up:
   cause was a test shim that patched `module.cp` but not `to_gpu`. Reproducing
   standalone takes a minute and settles it. Two of the three "production" GPU
   failures found this session were harness bugs.
+
+---
+
+## 12. Lane 07 outcome — C23 closed as re-scoped (#612)
+
+Two commits, deliberately separable:
+
+- **Dead code deleted** (106 lines). `_compute_quartiles_gpu` and
+  `process_objects_parallel` had zero callers. C23's cited "hot, enabled by
+  default" site was inside the first one and never ran.
+- **Manders/RWC de-looped.** Numerically **exact** (0.000e+00), but with **no
+  measured speedup** — see below. Costes keeps its loop; grouping measured slower
+  because it is dominated by its per-label bisection.
+
+### GPU benchmarking on this box is not currently reliable
+
+Recorded because it cost several hours and will otherwise be repeated:
+
+- Both GPUs carry 4.5 GB / 7.6 GB allocated by processes `nvidia-smi` cannot
+  enumerate under WSL2. Wall-clock reflects that contention.
+- A call whose body **profiles at 4 ms** measured **3.9 s** wall-clock.
+- Concurrent benchmark jobs silently corrupt each other's numbers; every
+  colocalization timing quoted before the final serialized run was wrong.
+- The tool's 120 s foreground limit truncates GPU benchmarks — run them with
+  `run_in_background`, and a 41-minute serialized attempt still could not finish
+  one min-of-5 pass over the old code.
+
+**Rule for the remaining GPU lanes (11, 13, 17, 21, 35, 37): verify exactness,
+and do not claim a speedup from this machine.**
