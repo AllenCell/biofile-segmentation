@@ -430,6 +430,54 @@ class TestDiscoverModels:
         result = discover_models(tmp_path, variant="nonexistent_variant")
         assert result == {}
 
+    @pytest.mark.unit
+    def test_discovers_ckpt_only_flat_layout(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        # ckpt present but no config.yaml — should still be discovered
+        _make_flat_model(tmp_path, "nuclei", has_config=False, has_ckpt=True)
+        result = discover_models(tmp_path)
+        assert "nuclei" in result
+        cfg = result["nuclei"]
+        assert cfg.config_path is None
+        assert cfg.ckpt_path.exists()
+
+    @pytest.mark.unit
+    def test_discovers_ckpt_only_variant_layout(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        # Exact layout from the field: labelfree/Nikon_40x_WI/nuclei/epoch090.ckpt (no config.yaml)
+        variant_dir = tmp_path / "Nikon_40x_WI"
+        nuclei_dir = variant_dir / "nuclei"
+        nuclei_dir.mkdir(parents=True)
+        ckpt = nuclei_dir / "n_l1gb_nogate_epoch090.ckpt"
+        ckpt.write_bytes(b"fake checkpoint")
+
+        result = discover_models(tmp_path, variant="Nikon_40x_WI")
+        assert "nuclei" in result
+        cfg = result["nuclei"]
+        assert cfg.config_path is None
+        assert cfg.ckpt_path == ckpt
+
+    @pytest.mark.unit
+    def test_auto_detects_variant_layout_when_no_variant_specified(self, tmp_path):
+        from bfs2.preprocessing.label_free_prediction import discover_models
+
+        # Exact field scenario: label_free_model_variant="" but layout is variant-style
+        # model_dir/Nikon_40x_WI_l1grad_boundary/nuclei/n_l1gb_nogate_epoch090.ckpt
+        variant_dir = tmp_path / "Nikon_40x_WI_l1grad_boundary"
+        nuclei_dir = variant_dir / "nuclei"
+        nuclei_dir.mkdir(parents=True)
+        ckpt = nuclei_dir / "n_l1gb_nogate_epoch090.ckpt"
+        ckpt.write_bytes(b"fake checkpoint")
+
+        # Called with no variant (default "") — should still find the model
+        result = discover_models(tmp_path)
+        assert "nuclei" in result
+        cfg = result["nuclei"]
+        assert cfg.config_path is None
+        assert cfg.ckpt_path == ckpt
+
 
 # ---------------------------------------------------------------------------
 # tile_starts (shared tiling coordinates)
