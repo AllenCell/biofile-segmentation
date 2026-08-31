@@ -337,3 +337,57 @@ def ensure_option_for_value(
     if any(value == current_value for _, value in options):
         return options
     return [*options, (f"custom: {current_value}", current_value)]
+
+
+def build_classification_model_options(
+    local_files: list[Path],
+    bundled: list[tuple[str, str]],
+    *,
+    saved_value: str = "",
+    session_value: str = "",
+) -> list[tuple[str, str]]:
+    """Build ``(display_label, stored_value)`` options for the Trained Model selector.
+
+    ``local_files`` are project-local ``.pkl``/``.joblib`` models, ``bundled`` is the
+    output of :func:`list_classification_models` (its empty-path sentinel is dropped).
+
+    Both ``saved_value`` (the CSV's ``cls_model_file``) and ``session_value`` (a path
+    the user just typed into the selector) are appended as custom entries when they
+    aren't discovered on disk. Keeping the typed value in the list is what lets the
+    selector accept a brand-new path: the page drops widget state that isn't a valid
+    option, so an absent typed value would snap the widget back to the CSV path.
+
+    Values are unique: pointing ``classification_model_dir`` at the project's own
+    ``models/`` folder would otherwise list a model twice, and the page's
+    value -> label mapping would keep only the last label.
+    """
+    options: list[tuple[str, str]] = [(f.name, str(f)) for f in local_files]
+    seen = {value for _, value in options}
+    for label, path in bundled:
+        if path and path not in seen:
+            options.append((f"[bundled] {label}", path))
+            seen.add(path)
+    options = ensure_option_for_value(options, saved_value)
+    return ensure_option_for_value(options, session_value)
+
+
+CLASSIFICATION_MODEL_SUFFIXES = frozenset({".pkl", ".joblib"})
+
+
+def classification_model_error(model_path: Path | None) -> str | None:
+    """Return an actionable error for an unusable Trained Model selection, else ``None``.
+
+    The selector accepts free-text paths, so the value reaching prediction can be a
+    folder, a missing file, or a file the classifier loader cannot read. Checking
+    here turns those into a specific message instead of an unpickling traceback.
+    """
+    if model_path is None:
+        return "No model selected. Pick a trained model or type the path to a .pkl file."
+    if model_path.is_dir():
+        return f"{model_path} is a folder, not a model file. Type the path to a .pkl file inside it."
+    if not model_path.is_file():
+        return f"Model file not found: {model_path}. Check the path, or pick a discovered model."
+    if model_path.suffix.lower() not in CLASSIFICATION_MODEL_SUFFIXES:
+        expected = ", ".join(sorted(CLASSIFICATION_MODEL_SUFFIXES))
+        return f"Unsupported model file: {model_path}. Expected one of: {expected}."
+    return None

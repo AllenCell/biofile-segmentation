@@ -30,7 +30,11 @@ from .._analytics_pool import (
 from .._analytics_pool import (
     safe_multiselect_default as _safe_multiselect_default,
 )
-from ..model_discovery import ensure_option_for_value, list_classification_models
+from ..model_discovery import (
+    build_classification_model_options,
+    classification_model_error,
+    list_classification_models,
+)
 from ..params import get_param, get_params, set_param
 from ..state import add_completed_stage, get_state, is_stage_completed, restore_completed_stages_from_disk, set_state
 from ..state_manager import sm
@@ -1470,42 +1474,48 @@ def render_predict_tab(params: dict, project_root: Path):
     models_dir = project_root / "models"
     models_dir.mkdir(exist_ok=True)
 
-    # Project-local trained models + bundled classifiers from classification_model_dir.
+    # Project-local trained models + bundled classifiers from classification_model_dir,
+    # plus the saved CSV path and any path the user just typed into the selector.
     local_files = list(models_dir.glob("*.pkl")) + list(models_dir.glob("*.joblib"))
     bundled_dir = get_param(params, "classification_model_dir", "models/classification")
-    bundled_options = list_classification_models(bundled_dir)
-    # Drop the leading "(no bundled classifier)" sentinel here — we only surface real options.
-    bundled_real = [(label, path) for label, path in bundled_options if path]
-
-    option_values: list[str] = [str(f) for f in local_files]
-    option_labels: dict[str, str] = {str(f): f.name for f in local_files}
-    for label, abs_path in bundled_real:
-        option_values.append(abs_path)
-        option_labels[abs_path] = f"[bundled] {label}"
-
-    # Preserve stale absolute paths (e.g. from pre-installer CSV) as a custom entry
-    # rather than silently dropping them, so the user's saved selection survives.
-    current_cls = str(get_param(params, "cls_model_file", "") or "")
-    raw_options = ensure_option_for_value([(option_labels[v], v) for v in option_values], current_cls)
+    raw_options = build_classification_model_options(
+        local_files,
+        list_classification_models(bundled_dir),
+        saved_value=str(get_param(params, "cls_model_file", "") or ""),
+        session_value=str(get_state("cls_model_file", "") or ""),
+    )
     option_values = [v for _, v in raw_options]
     option_labels = {v: lbl for lbl, v in raw_options}
 
+    # Raw del (not reset_state): breaking Streamlit's widget cache for a no-longer-valid
+    # option requires the key to be absent, and reset_state only rewrites AppState fields.
     if "cls_model_file" in st.session_state and st.session_state["cls_model_file"] not in option_values:
         del st.session_state["cls_model_file"]
 
-    if option_values:
-        selected_model = st.selectbox(
-            "Trained Model",
-            options=option_values,
-            format_func=lambda v: option_labels.get(v, v),
-            key="cls_model_file",
-            help="Select a project-trained model or a bundled classifier from classification_model_dir.",
-        )
+    selected_model = st.selectbox(
+        "Trained Model",
+        options=option_values,
+        index=None,
+        format_func=lambda v: option_labels.get(v, v),
+        key="cls_model_file",
+        accept_new_options=True,
+        placeholder="Select a model or type the path to a .pkl file",
+        help=(
+            "Select a project-trained model or a bundled classifier from "
+            "classification_model_dir, or type/paste the path to any .pkl file."
+        ),
+    )
+
+    if selected_model:
         model_path = Path(selected_model)
         set_param("cls_model_file", selected_model, save=True)
     else:
-        st.info("No trained models found. Train a classifier first or import an existing model.")
         model_path = None
+        # index=None so a project with discovered models does not silently adopt the
+        # first one. Mirror the empty selection into the CSV: a stale cls_model_file
+        # would make a headless `bfs batch` classify reuse a model nobody picked.
+        set_param("cls_model_file", "", save=True)
+        st.caption("No model selected. Train a classifier, import one, or type a model path above.")
 
     col1, col2 = st.columns(2)
 
@@ -1524,8 +1534,9 @@ def render_predict_tab(params: dict, project_root: Path):
         predict_button = st.button("Predict All Cells", key="cls_predict_button", type="primary")
 
     if predict_button:
-        if model_path is None or not model_path.exists():
-            st.error("Please select a valid model file")
+        model_error = classification_model_error(model_path)
+        if model_error:
+            st.error(model_error)
         else:
             run_prediction(params, project_root, model_path, sm.get("cls_min_confidence"))
 
