@@ -84,6 +84,7 @@ nav:
       - Environment Setup: environment-setup.md
       - Contributing: contributing.md
       - AllenCell Mirror: allencell-mirror.md
+      - Self-Hosted CI Runners: self-hosted-runners.md
       - Deployment: DEPLOY.md
       - Testing Reference: TESTING.md
   - Reference:

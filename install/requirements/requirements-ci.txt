@@ -2,117 +2,132 @@
 # This file filters out GPU dependencies that are not needed for unit tests
 # Use requirements.txt for local development with GPU support
 #
-# Version pins match the bfs2_3.13 pip freeze for reproducible CI builds
-# Last updated: 2026-03-23
+# PARTIALLY AUTO-GENERATED — run: python scripts/sync_deps.py
+#
+# The package list, grouping and comments below are hand-curated: this is
+# deliberately a subset, and the exclusions at the bottom are the point of the
+# file. The VERSIONS are not hand-maintained — sync_deps.py rewrites every
+# `name==version` from install/requirements/locked/py313-linux.txt so the set CI
+# installs cannot drift from the set users actually get. Editing a version here
+# will be overwritten; change the resolve instead.
+#
+# A package with no lockfile entry (btrack, h5py, numba, llvmlite) keeps the pin
+# written here, since there is nothing authoritative to copy it from.
 
 # Core scientific computing
-numpy==2.4.3
-pandas==2.2.3
-scipy==1.17.1
+numpy==2.5.2
+pandas==2.3.3
+scipy==1.18.0
 scikit-image==0.26.0
-scikit-learn==1.8.0
+scikit-learn==1.9.0
 
 # Image I/O
-opencv-python-headless==4.13.0.92
-bioio==3.2.0
-bioio-base==3.2.0
-bioio-nd2==1.6.2
+opencv-python-headless==4.14.0.94
+bioio==3.5.0
+bioio-base==3.5.0
+bioio-nd2==2.4.0
 bioio-ome-tiff==1.4.0
-bioio-ome-zarr==3.2.2
+bioio-ome-zarr==3.8.0
 bioio-tifffile==1.3.0
-tifffile==2026.3.3
-imagecodecs==2026.1.14
-ImageIO==2.37.3
-nd2==0.11.2
+tifffile==2026.8.16
+imagecodecs==2026.8.16
+ImageIO==2.37.4
+nd2==0.11.3
 pylibCZIrw==6.1.0
-roifile==2026.2.10
+roifile==2026.7.30
 
 # Zarr and OME support
-zarr==3.1.5
+zarr==3.3.0
 numcodecs==0.16.5
 ome-types==0.6.3
-ome-zarr==0.14.0
+ome-zarr==0.18.0
 
-# Dask for parallel processing
-# Note: ome-zarr 0.14.0 requires dask<=2026.1.1, distributed must match
-dask==2026.1.1
-distributed==2026.1.1
+# Dask for parallel processing. distributed must match dask; both now come from
+# the lockfile, so the old hand-maintained note about ome-zarr 0.14.0 capping
+# dask<=2026.1.1 is gone with it — ome-zarr is 0.18.0 there and the cap lifted.
+dask==2026.7.1
+distributed==2026.7.1
 
 # Data handling
 h5py==3.15.1
-lxml==6.0.2
-xarray==2026.2.0
-pyarrow==23.0.1
+lxml==6.1.2
+xarray==2026.7.0
+pyarrow==25.0.1
 
 # Tracking
 btrack==0.7.0
 
 # Visualization (minimal - no PyQt for headless CI)
-matplotlib==3.10.8
+matplotlib==3.11.1
 
 # CLI and utilities
-click==8.3.1
-tqdm==4.67.3
+click==8.4.2
+tqdm==4.70.0
 psutil==7.2.2
 pyyaml==6.0.3
-requests==2.32.5
+requests==2.34.2
 
 # Pydantic for data validation
-pydantic==2.12.5
-pydantic_core==2.41.5
+pydantic==2.13.4
+pydantic_core==2.46.4
 
 # CLI
 fire==0.7.1
 
 # Service + analytics runtime deps for critical endpoint tests
-fastapi==0.133.1
-uvicorn==0.41.0
-duckdb==1.4.4
+fastapi==0.141.1
+uvicorn==0.52.4
+duckdb==1.5.5
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
 # importable headless; gated behind lazy import in dashboard/launch.py).
-plotly==6.8.0
-dash==4.3.0
+plotly==6.9.0
+dash==4.4.1
 # Polished Data Viewer UI deps (DMC 2.x / Mantine 8, icons, ag-grid table,
 # draggable/resizable panel grid). Pure-Python, importable headless so CI can
 # test the analytics helpers. Pins track install/requirements/locked/* — the
 # uv-resolved versions the app is built against.
 dash-mantine-components==2.8.0
 dash-iconify==0.1.2
-dash-ag-grid==35.2.0
+dash-ag-grid==35.3.0
 dash-dynamic-grid-layout==0.1.3
 
 # Networking / async
-aiobotocore==3.2.1
-aiohttp==3.13.3
-fsspec==2026.2.0
-s3fs==2026.2.0
+aiobotocore==3.9.0
+aiohttp==3.14.3
+fsspec==2026.7.0
+s3fs==2026.7.0
 
-# Numba for JIT compilation (CPU only)
-numba==0.64.0
-llvmlite==0.46.0
+# Numba for JIT compilation (CPU only). Not in the lockfile — no LOCK_EXTRAS
+# path reaches it — so sync_deps.py leaves these two alone and they are pinned
+# by hand. That makes them the one place this file can still go stale: numba
+# caps numpy, so a numpy bump in the lock can render the whole file
+# unresolvable (0.64.0 caps numpy<2.5, which the numpy 2.5.2 bump broke).
+# If a numpy bump fails to resolve here, this is the pin to move.
+numba==0.67.0
+llvmlite==0.49.0
 
 # Other utilities
 networkx==3.6.1
 natsort==8.4.0
-pillow==11.2.1
-packaging==26.0
-rich==14.3.3
-typer==0.24.1
+pillow==12.3.0
+packaging==26.3
+rich==15.0.0
+typer==0.27.1
 joblib==1.5.3
 
 # Feature extraction
-cp_measure==0.1.19
+cp_measure==0.2.0
 
 # Streamlit for GUI tests (lightweight, no GPU deps)
 # Must match requirements.txt version for BFS.py import compatibility
-streamlit==1.55.0
+streamlit==1.62.0
 
 # MagicGUI for widget tests
-magicgui==0.10.1
+magicgui==0.10.2
 
 # Structured logging
-structlog==25.5.0
+structlog==26.1.0
 
 # NOTE: The following heavy packages are EXCLUDED from CI:
 # - cupy-cuda13x (~1.5GB) - GPU array operations

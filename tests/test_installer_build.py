@@ -3200,6 +3200,11 @@ class TestDropPreinstalledRequirements:
 class TestInstallResolvedDependencies:
     """Test the shared dependency-install helper used by both install paths."""
 
+    # Class-level rather than a decorator on the new test alone: none of these
+    # five carried the marker, so marking one would leave the class
+    # inconsistent. They are all mock-only and sub-millisecond.
+    pytestmark = pytest.mark.unit
+
     def test_drops_preinstalled_from_base_install(self, tmp_path):
         """A pre-installed dist is excluded from the base `uv pip install` args."""
         installer = _make_installer()
@@ -3292,6 +3297,25 @@ class TestInstallResolvedDependencies:
         assert 'pyside6 ; python_version < "0"' in body
         assert "napari[pyside6]" not in body
 
+    def test_unavailable_qt_overrides_keep_the_non_qt_entries(self, tmp_path):
+        """Dropping napari on cp314t must not drop the security overrides with it.
+
+        The Qt branch replaces the napari/pyside6 entries wholesale. If it
+        returned only those markers, cp314t would be the one platform where
+        centrosome's `pillow<12` cap still applied and the vulnerable pillow 11.x
+        came back.
+        """
+        installer = self._base_installer()
+        installer._mark_unavailable("napari")
+        installer._mark_unavailable("pyside6")
+        with patch.object(inst_mod, "BFS2_OVERRIDE_DEPS", ["napari[pyside6]>=0.8", "pillow>=12.3.0"]):
+            cmd, body = self._capture_overrides(installer, tmp_path)
+
+        assert "--overrides" in cmd
+        assert body is not None
+        assert 'napari ; python_version < "0"' in body
+        assert "pillow>=12.3.0" in body
+
 
 @pytest.mark.unit
 def test_pyproject_declares_the_gpl_qt_binding_override():
@@ -3330,6 +3354,41 @@ def test_pyproject_overrides_numcodecs_past_geffs_malformed_marker():
     assert any(_dist_name_of(o) == "numcodecs" for o in overrides), (
         "pyproject's [tool.uv] override-dependencies must pin numcodecs>=0.16.4, "
         "or geff's malformed marker caps it at 0.15.1 (no cp314 wheel)"
+    )
+
+
+@pytest.mark.unit
+def test_pyproject_overrides_centrosomes_pillow_cap():
+    """pyproject must lift pillow past centrosome's blanket upper bound.
+
+    centrosome 1.3.3 (newest release, via cp_measure) declares `pillow<12`,
+    which held the whole tree on pillow 11.x and left ~25 advisories unfixable
+    (fixed across pillow 12.1.1/12.2.0/12.3.0). The cap is not a real API
+    constraint — centrosome's only PIL use is a function-local import in
+    `bg_compensate`, which BFS2 never calls and which is already dead under
+    numpy 2.
+    """
+    import tomllib
+
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    overrides = pyproject.get("tool", {}).get("uv", {}).get("override-dependencies", [])
+    pillow = next((Requirement(o) for o in overrides if _dist_name_of(o) == "pillow"), None)
+    assert pillow is not None, (
+        "pyproject's [tool.uv] override-dependencies must pin pillow>=12.3.0, or "
+        "centrosome's `pillow<12` cap keeps the known-vulnerable 11.x in every resolve"
+    )
+    # Assert the property, not the spelling. Checking only that an override
+    # *names* pillow would pass for `pillow>=11`, which restores exactly the
+    # resolve this override exists to prevent; matching the literal string
+    # `pillow>=12.3.0` would instead break on `pillow >= 12.3.0`.
+    assert not pillow.specifier.contains(Version("11.3.0")), (
+        f"{pillow} still admits pillow 11.3.0, which carries 25 open advisories"
+    )
+    assert pillow.specifier.contains(Version("12.3.0")), (
+        f"{pillow} excludes 12.3.0, the first release with every advisory fixed"
     )
 
 

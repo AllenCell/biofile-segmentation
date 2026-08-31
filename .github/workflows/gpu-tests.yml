@@ -1,0 +1,184 @@
+name: GPU Tests
+
+# The `gpu` and `requires_cellpose` markers are deselected by every job in
+# test.yml, so ~12 test modules have never run anywhere in CI — GitHub-hosted
+# runners have no NVIDIA GPU at any price tier. This workflow is the only place
+# they execute, and it exists because a self-hosted workstation can run them for
+# free.
+#
+# It is NOT a required check. Treat it as a signal, not a gate, at least until
+# it has been green for a while: GPU tests fail for reasons that have nothing to
+# do with a diff (driver update, another process holding VRAM, the box asleep).
+#
+# Both jobs are gated on their runner variable being set, so with no self-hosted
+# runner registered they skip rather than queue. That matters because this file
+# is mirrored to the PUBLIC AllenCell/biofile-segmentation repo, where a job
+# pinned to a nonexistent label would sit pending on every push.
+#
+# Variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   LINUX_GPU_RUNNER          label of the WSL2 runner        (unset -> job skipped)
+#   WINDOWS_GPU_RUNNER        label of the native Win runner  (unset -> job skipped)
+#   GPU_TEST_PYTHON_LINUX     interpreter carrying the CUDA stack (default: python3)
+#   GPU_TEST_PYTHON_WINDOWS   same, on Windows                    (default: python)
+#   LINUX_GPU_DEVICES         CUDA_VISIBLE_DEVICES for WSL    (default: 0)
+#   WINDOWS_GPU_DEVICES       CUDA_VISIBLE_DEVICES for Windows (default: 1)
+#
+# See docs/self-hosted-runners.md.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'bfs2/**'
+      - 'tests/**'
+      - 'pyproject.toml'
+      - '.github/workflows/gpu-tests.yml'
+  # `labeled` is included here, unlike test.yml, precisely because the job
+  # conditions below test for the label: an unrelated label produces a skipped
+  # job and costs nothing, while adding `ci:gpu` starts the run immediately
+  # instead of waiting for the next push.
+  pull_request:
+    types: [ opened, synchronize, reopened, ready_for_review, labeled ]
+    branches: [ main ]
+    paths:
+      - 'bfs2/**'
+      - 'tests/**'
+      - 'pyproject.toml'
+      - '.github/workflows/gpu-tests.yml'
+
+# Least privilege, and load-bearing now that these jobs can run on a self-hosted
+# machine. With no permissions block the GITHUB_TOKEN takes the repository
+# default, which on this repo is read/write; actions/checkout then persists that
+# token into .git/config, where a non-ephemeral runner keeps it in the workspace
+# between jobs. Nothing here does an authenticated git operation — the Codecov
+# uploads use CODECOV_TOKEN, not GITHUB_TOKEN — so read is enough.
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gpu-linux:
+    name: GPU Tests (WSL)
+    if: >-
+      vars.LINUX_GPU_RUNNER != ''
+      && (github.event_name != 'pull_request'
+          || (github.event.pull_request.draft == false
+              && contains(github.event.pull_request.labels.*.name, 'ci:gpu')))
+    runs-on: ${{ vars.LINUX_GPU_RUNNER }}
+    timeout-minutes: 60
+    env:
+      # Never leave this empty: CUDA_VISIBLE_DEVICES="" hides every device, so a
+      # blank variable would silently turn the whole suite into skips. The
+      # default pins each runner to its own card so the WSL and Windows jobs do
+      # not fight over VRAM when they run concurrently.
+      CUDA_VISIBLE_DEVICES: ${{ vars.LINUX_GPU_DEVICES || '0' }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Install uv for fast package management
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: false  # self-hosted: uv's own cache already persists
+
+    # --system-site-packages is the whole trick. cupy/torch/cellpose are a
+    # multi-GB CUDA stack that is already installed and working on this box; the
+    # centrosome dependency needs a C compiler on 3.13 unless a prebuilt wheel
+    # is staged, which is why install.sh/install.ps1 do that dance. Resolving
+    # all of it again per job would be slow and fragile. Inheriting it from the
+    # provisioned interpreter and installing ONLY bfs2 (editable) plus the test
+    # tooling into the venv keeps the job fast and leaves that environment
+    # untouched — nothing here writes outside the workspace.
+    - name: Create venv inheriting the provisioned CUDA stack
+      run: |
+        uv venv .venv \
+          --python "${{ vars.GPU_TEST_PYTHON_LINUX || 'python3' }}" \
+          --system-site-packages
+        echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+        echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
+    - name: Install test tooling and bfs2 (no deps)
+      run: |
+        uv pip install -r install/requirements/requirements-dev.txt
+        uv pip install -e . --no-deps
+
+    # Cheap, and the first thing to read when the suite fails for a reason that
+    # is not the diff. torch is imported before cupy on purpose: CLAUDE.md
+    # records that importing CuPy first poisons torch's batched cublasSgemm on
+    # Windows + Blackwell, and keeping one order everywhere avoids teaching the
+    # wrong habit here.
+    - name: GPU diagnostics
+      run: |
+        nvidia-smi || echo "nvidia-smi unavailable"
+        python - <<'PY'
+        import torch
+        print("torch", torch.__version__, "cuda avail:", torch.cuda.is_available())
+        for i in range(torch.cuda.device_count()):
+            print(f"  torch cuda:{i}", torch.cuda.get_device_name(i))
+        import cupy
+        print("cupy", cupy.__version__, "devices:", cupy.cuda.runtime.getDeviceCount())
+        PY
+
+    # Serial on purpose. xdist workers each open their own CUDA context and
+    # allocate their own pools, so -n on a GPU suite trades a little wall clock
+    # for OOM. `not gui` because a runner installed as a service has no desktop
+    # session for Qt.
+    - name: Run GPU tests
+      run: |
+        pytest tests/ -m "(gpu or requires_cellpose) and not gui" \
+          --no-cov -ra --durations=20
+
+  gpu-windows:
+    name: GPU Tests (Windows)
+    if: >-
+      vars.WINDOWS_GPU_RUNNER != ''
+      && (github.event_name != 'pull_request'
+          || (github.event.pull_request.draft == false
+              && contains(github.event.pull_request.labels.*.name, 'ci:gpu')))
+    runs-on: ${{ vars.WINDOWS_GPU_RUNNER }}
+    timeout-minutes: 60
+    env:
+      CUDA_VISIBLE_DEVICES: ${{ vars.WINDOWS_GPU_DEVICES || '1' }}
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Install uv for fast package management
+      uses: astral-sh/setup-uv@v7
+      with:
+        enable-cache: false
+
+    - name: Create venv inheriting the provisioned CUDA stack
+      shell: pwsh
+      run: |
+        uv venv .venv --python "${{ vars.GPU_TEST_PYTHON_WINDOWS || 'python' }}" --system-site-packages
+        "VIRTUAL_ENV=$env:GITHUB_WORKSPACE\.venv" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "$env:GITHUB_WORKSPACE\.venv\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+    - name: Install test tooling and bfs2 (no deps)
+      shell: pwsh
+      run: |
+        uv pip install -r install/requirements/requirements-dev.txt
+        uv pip install -e . --no-deps
+
+    - name: GPU diagnostics
+      shell: pwsh
+      run: |
+        nvidia-smi
+        python -c "import torch; print('torch', torch.__version__, 'cuda avail:', torch.cuda.is_available())"
+        python -c "import cupy; print('cupy', cupy.__version__, 'devices:', cupy.cuda.runtime.getDeviceCount())"
+
+    - name: Run GPU tests
+      shell: pwsh
+      run: |
+        pytest tests/ -m "(gpu or requires_cellpose) and not gui" --no-cov -ra --durations=20
