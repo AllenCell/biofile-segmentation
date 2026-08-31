@@ -55,20 +55,66 @@ def module_scope_import_nodes(tree: ast.Module) -> list[ast.Import | ast.ImportF
     """
     found: list[ast.Import | ast.ImportFrom] = []
 
+    # Names currently bound to the `typing` module, so that only *typing's*
+    # TYPE_CHECKING is treated as a deferred guard. An unrelated attribute that
+    # happens to be spelled the same (`RuntimeConfig.TYPE_CHECKING`) guards a
+    # branch that really does run at import time.
+    #
+    # This is maintained as the traversal walks the module in execution order,
+    # not collected up front: a name that is rebound before the guard
+    # (`import typing as t` ... `t = RuntimeConfig`) no longer refers to typing,
+    # and treating it as a guard would silently defer a branch that runs. Names
+    # bound inside a function body never enter the set, because those bodies are
+    # not traversed at all.
+    typing_aliases = {"typing"}
+
+    def rebind(node: ast.AST) -> None:
+        """Drop any alias this statement rebinds to something that is not typing."""
+        targets: list[ast.expr] = []
+        if isinstance(node, ast.Assign):
+            targets = list(node.targets)
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.For, ast.AsyncFor)):
+            targets = [node.target]
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            targets = [item.optional_vars for item in node.items if item.optional_vars]
+        for target in targets:
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name):
+                    typing_aliases.discard(name.id)
+
+    def bind_imports(node: ast.Import | ast.ImportFrom) -> None:
+        """Add aliases bound to typing; drop those rebound to anything else."""
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                typing_aliases.discard(alias.asname or alias.name)
+            return
+        for alias in node.names:
+            if alias.name == "typing":
+                typing_aliases.add(alias.asname or "typing")
+            else:
+                typing_aliases.discard(alias.asname or alias.name.split(".")[0])
+
     def is_type_checking_guard(node: ast.If) -> bool:
         """True for ``if TYPE_CHECKING:`` / ``if typing.TYPE_CHECKING:``."""
         test = node.test
         if isinstance(test, ast.Name):
             return test.id == "TYPE_CHECKING"
-        return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+        return (
+            isinstance(test, ast.Attribute)
+            and test.attr == "TYPE_CHECKING"
+            and isinstance(test.value, ast.Name)
+            and test.value.id in typing_aliases
+        )
 
     def visit(node: ast.AST) -> None:
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             found.append(node)
+            bind_imports(node)
             return
         # A function body runs on call, not on import.
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             return
+        rebind(node)
         if isinstance(node, ast.If) and is_type_checking_guard(node):
             for statement in node.orelse:
                 visit(statement)
@@ -432,4 +478,93 @@ def test_module_scope_import_nodes_skips_type_checking_guard_body():
     assert "bfs2.eager" in modules, (
         "The else branch of an 'if TYPE_CHECKING:' guard runs at import time "
         f"and must be collected; collected {sorted(modules)}."
+    )
+
+
+@pytest.mark.unit
+def test_module_scope_import_nodes_only_defers_typings_type_checking():
+    """Test that a look-alike ``X.TYPE_CHECKING`` guard is not treated as deferred.
+
+    Only ``typing.TYPE_CHECKING`` defers execution. An unrelated attribute that
+    happens to share the name guards a branch that really runs at import time,
+    so imports inside it are eager dependencies and must be collected.
+    """
+    tree = ast.parse(
+        "import typing\n"
+        "from bfs2.config import RuntimeConfig\n\n"
+        "if typing.TYPE_CHECKING:\n    from bfs2.deferred import Deferred\n"
+        "if RuntimeConfig.TYPE_CHECKING:\n    from bfs2.lookalike import Eager\n"
+    )
+    modules = {
+        node.module for node in module_scope_import_nodes(tree) if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert "bfs2.deferred" not in modules, (
+        f"'if typing.TYPE_CHECKING:' is deferred and must not be collected; collected {sorted(modules)}."
+    )
+    assert "bfs2.lookalike" in modules, (
+        "'if RuntimeConfig.TYPE_CHECKING:' is an ordinary runtime branch that "
+        "executes at import time, so its imports are real edges and must be "
+        f"collected; collected {sorted(modules)}."
+    )
+
+
+@pytest.mark.unit
+def test_module_scope_import_nodes_honours_a_typing_module_alias():
+    """Test that ``import typing as t`` still defers ``t.TYPE_CHECKING``."""
+    tree = ast.parse(
+        "import typing as t\n\n"
+        "if t.TYPE_CHECKING:\n    from bfs2.deferred import Deferred\n"
+        "else:\n    from bfs2.eager import Eager\n"
+    )
+    modules = {
+        node.module for node in module_scope_import_nodes(tree) if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert modules == {"bfs2.eager"}, (
+        "An aliased 'import typing as t' guard must still defer its body while "
+        f"collecting the else branch; collected {sorted(modules)}."
+    )
+
+
+@pytest.mark.unit
+def test_module_scope_import_nodes_drops_a_rebound_typing_alias():
+    """Test that rebinding a typing alias stops it deferring a later guard.
+
+    ``import typing as t`` then ``t = RuntimeConfig`` leaves ``t.TYPE_CHECKING``
+    an ordinary runtime branch, so its imports run at import time and are real
+    edges.
+    """
+    tree = ast.parse(
+        "import typing as t\n"
+        "from bfs2.config import RuntimeConfig\n\n"
+        "t = RuntimeConfig\n"
+        "if t.TYPE_CHECKING:\n    from bfs2.rebound import Eager\n"
+    )
+    modules = {
+        node.module for node in module_scope_import_nodes(tree) if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert "bfs2.rebound" in modules, (
+        "'t' was rebound to RuntimeConfig before the guard, so "
+        "'if t.TYPE_CHECKING:' is an ordinary runtime branch and its imports "
+        f"must be collected; collected {sorted(modules)}."
+    )
+
+
+@pytest.mark.unit
+def test_module_scope_import_nodes_ignores_a_typing_alias_bound_in_a_function():
+    """Test that a function-local ``import typing as t`` does not leak out.
+
+    The function body never runs at import time, so its binding must not make a
+    module-level ``t.TYPE_CHECKING`` look like typing's.
+    """
+    tree = ast.parse(
+        "from bfs2.config import RuntimeConfig\n\n"
+        "def helper():\n    import typing as t\n    return t\n\n"
+        "t = RuntimeConfig\n"
+        "if t.TYPE_CHECKING:\n    from bfs2.leaked import Eager\n"
+    )
+    modules = {
+        node.module for node in module_scope_import_nodes(tree) if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert "bfs2.leaked" in modules, (
+        f"A typing alias bound inside a function body must not defer a module-level guard; collected {sorted(modules)}."
     )
