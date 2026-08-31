@@ -12,6 +12,7 @@ import logging
 
 import numpy as np
 
+from bfs2.preprocessing.intensity_analysis import tile_norm_levels
 from bfs2.utils.xp import (
     get_array_module_from_array,
     xp_clip,
@@ -144,6 +145,22 @@ def compute_background_noise_floor(
     return noise_floor, bg_median, bg_mad
 
 
+def _warn_if_tile_norm_with_minmax(tile_norm_blocksize: float) -> None:
+    """Min/Max and local tile normalization are mutually exclusive strategies.
+
+    Min/Max holds one constant level pair for the whole volume; applying
+    cellpose's per-tile normalization on top would rescale every tile locally
+    and undo exactly that property, so a configured blocksize is refused
+    loudly instead of applied silently.
+    """
+    if (tile_norm_blocksize or 0) > 0:
+        logger.warning(
+            f"tile_norm_blocksize={tile_norm_blocksize} is a Percentile Stretch option and is "
+            "ignored by Min/Max stretch: Min/Max holds one constant level pair per volume, "
+            "which local per-tile normalization would undo"
+        )
+
+
 def minmax_stretch(
     volume: np.ndarray,
     *,
@@ -166,7 +183,11 @@ def minmax_stretch(
     volume : np.ndarray
         Input volume (Z,Y,X) or (Z,C,Y,X)
     auto : bool, optional
-        If True, compute min/max from the data; if False, use provided min_val/max_val (default: True)
+        If True, compute robust per-timepoint bounds from the tile-norm
+        statistic (median per-tile P1 floor, max per-tile P99 ceiling) — the
+        literal min/max would import camera-offset noise and the negative
+        floor of denoised float outputs. If False, use the provided
+        min_val/max_val, held constant across the timelapse (default: True)
     min_val : float, optional
         Fixed minimum value for stretching (used when auto=False)
     max_val : float, optional
@@ -197,8 +218,6 @@ def minmax_stretch(
     dtype('float32')
     """
     try:
-        from cellpose import transforms
-
         # Convert to float32
         vol_f32 = volume.astype(np.float32)
 
@@ -208,9 +227,14 @@ def minmax_stretch(
 
         # Determine min/max values
         if auto:
-            vmin = vol_f32.min()
-            vmax = vol_f32.max()
-            logger.info(f"Min/max stretch (auto): min={vmin:.2f}, max={vmax:.2f}")
+            # Robust per-volume bounds from the tile-norm statistic, NOT the
+            # literal min/max: denoised float outputs go negative and the raw
+            # minimum carries camera-offset noise, so the floor is the median
+            # per-tile P1 (typical local background) and the ceiling the
+            # brightest tile's P99 — tile normalization's local levels folded
+            # into one volume-constant pair, recomputed per timepoint.
+            vmin, vmax = tile_norm_levels(vol_f32)
+            logger.info(f"Min/max stretch (auto, tile-norm levels): min={vmin:.2f}, max={vmax:.2f}")
         else:
             vmin = float(min_val) if min_val is not None else 0.0
             vmax = float(max_val) if max_val is not None else 65535.0
@@ -227,6 +251,8 @@ def minmax_stretch(
 
         # Optional post-normalization filtering
         if (smooth_radius or 0) > 0 or (sharpen_radius or 0) > 0:
+            from cellpose import transforms
+
             vol_f32 = transforms.smooth_sharpen_img(
                 vol_f32,
                 smooth_radius=smooth_radius or 0,
@@ -527,6 +553,7 @@ def preprocess_flow_volume(
         return volume
 
     if stretch_method == "minmax":
+        _warn_if_tile_norm_with_minmax(tile_norm_blocksize)
         logger.info(
             f"3D flows preprocessing -> min/max stretch, auto:{minmax_auto}, "
             f"min:{minmax_min}, max:{minmax_max}, invert:{invert}, "
@@ -688,6 +715,7 @@ def preprocess_stitched_volume(
         return volume
 
     if stretch_method == "minmax":
+        _warn_if_tile_norm_with_minmax(tile_norm_blocksize)
         logger.info(
             f"2D stitched preprocessing -> min/max stretch, auto:{minmax_auto}, "
             f"min:{minmax_min}, max:{minmax_max}, invert:{invert}, "
