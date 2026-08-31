@@ -300,6 +300,15 @@ class BenchmarkRow(TypedDict, total=False):
 # ---------------------------------------------------------------------------
 
 
+#: Drivers differ in how they label the CUDA line: older ones print
+#: "CUDA Version: 13.2", the 610.x series prints "CUDA UMD Version: 13.3".
+#: Matching only the former recorded an EMPTY cuda_version on exactly the driver
+#: whose CUDA release we needed to identify -- which is the whole point of
+#: stamping results with it. Owned here so a test cannot widen a private copy and
+#: still pass while this one stays narrow.
+CUDA_VERSION_RE = re.compile(r"CUDA(?:\s+\w+)?\s+Version:\s*([\d.]+)")
+
+
 def _nvidia_smi() -> str:
     """Locate nvidia-smi (PATH first, then the Windows default)."""
     exe = shutil.which("nvidia-smi")
@@ -325,7 +334,7 @@ def gpu_metadata() -> dict[str, str]:
         raise RuntimeError(f"nvidia-smi --query-gpu failed (rc={q.returncode}): {q.stderr.strip()[:300]}")
     banner = subprocess.run([smi], capture_output=True, text=True, timeout=30).stdout
     cuda = ""
-    m = re.search(r"CUDA Version:\s*([\d.]+)", banner)
+    m = CUDA_VERSION_RE.search(banner)
     if m:
         cuda = m.group(1)
     return {"gpus": q.stdout.strip(), "cuda_version": cuda}
