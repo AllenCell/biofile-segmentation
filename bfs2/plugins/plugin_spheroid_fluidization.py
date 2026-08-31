@@ -2921,9 +2921,10 @@ def _run_fluidization_analysis(
             sff_per_frame: list[dict[str, np.ndarray]] = []
             n_t = len(pos_per_t)
             half = max(0, int(streamline_time_window) - 1) // 2
-            for k in range(n_t):
-                lo = max(0, k - half)
-                hi = min(n_t, k + half + 1)
+            # t_idx, not k: the vac_variants loop above binds `k` to a str.
+            for t_idx in range(n_t):
+                lo = max(0, t_idx - half)
+                hi = min(n_t, t_idx + half + 1)
                 sff_per_frame.append(
                     spherical_flow_field(pos_per_t[lo:hi], vel_per_t[lo:hi], centres_per_t[lo:hi], n_lat=9, n_lon=18)
                 )

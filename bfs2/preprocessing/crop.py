@@ -369,7 +369,9 @@ def calculate_test_crop_coords(
     else:
         roi_method = roi_params.get("roi_method", "robust")
 
-    roi_kwargs = {
+    # dict[str, Any]: splatted into detect_roi_gpu, whose overloads cannot be
+    # resolved against dict[str, object].
+    roi_kwargs: dict[str, Any] = {
         "min_size": int(roi_params.get("roi_min_size", 5000)),
         "padding": tuple(map(int, roi_params.get("roi_padding", "5,8,8").split(","))),
         "method": roi_method,

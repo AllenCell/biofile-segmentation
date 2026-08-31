@@ -1690,13 +1690,17 @@ def get_zernike_gpu(
         result_cpu = result_matrix.get()
         del proj_gpu, result_matrix
 
-        zernike_indices = []
+        # zernike_nm, not zernike_indices: the full-3D branch above binds that
+        # name to _compute_zernike_3d_gpu's (n, l, m) TRIPLES, while these are
+        # (n, m) pairs. One name for both shapes is what made the unpack below
+        # unverifiable.
+        zernike_nm: list[tuple[int, int]] = []
         for n in range(zernike_numbers + 1):
             for m in range(n % 2, n + 1, 2):
-                zernike_indices.append((n, m))
+                zernike_nm.append((n, m))
 
         suffix = f"_{plane_name}" if is_3d else ""
-        for poly_idx, (n, m) in enumerate(zernike_indices):
+        for poly_idx, (n, m) in enumerate(zernike_nm):
             results[f"Zernike_{n}_{m}{suffix}"] = result_cpu[:, poly_idx]
 
     return results

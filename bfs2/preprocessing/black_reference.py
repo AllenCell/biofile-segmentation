@@ -1747,7 +1747,7 @@ def process_single_file(
 
 def run_black_reference_subtraction(
     in_path: str,
-    out_path: str,
+    out_path: str | Path,
     br_auto_detect: bool = True,
     br_manual_paths: dict[str, str] | None = None,
     br_pattern: str = "*_BR*",
@@ -1887,7 +1887,11 @@ def run_black_reference_subtraction(
 
     logger.info(f"Black reference subtraction: {in_path} -> {out_path}")
 
-    # Step 1: Get BR files
+    # Step 1: Get BR files.
+    # Declared across both arms: auto-detection yields Paths, while the manual
+    # arm deliberately keeps remote BR URLs as str (see below), so the auto arm
+    # alone would fix the type at dict[str, Path].
+    br_file_map: dict[str, str | Path]
     if br_auto_detect:
         logger.info("Auto-detecting BR files...")
         br_file_map = find_black_reference_files(in_path, pattern=br_pattern)
@@ -2730,7 +2734,7 @@ def apply_fixed_offset_to_tiffs(
 
 def run_pixel_offset_subtraction(
     in_path: str,
-    out_path: str,
+    out_path: str | Path,
     offset_value: int = 100,
     glob: str = "**/*.tif*",
     workers: int = 8,
@@ -2998,8 +3002,10 @@ def black_ref_batch_from_csv(
             br_path_dir = Path(br_path_override)
             if br_path_dir.is_file():
                 br_path_dir = br_path_dir.parent
-            br_manual_paths = find_black_reference_files(br_path_dir, pattern=br_pattern)
-            br_manual_paths = {ch: str(p) for ch, p in br_manual_paths.items()}
+            # discovered, not br_manual_paths: that parameter is dict[str, str],
+            # and find_black_reference_files returns Paths.
+            discovered = find_black_reference_files(br_path_dir, pattern=br_pattern)
+            br_manual_paths = {ch: str(p) for ch, p in discovered.items()}
 
             if output_callback:
                 output_callback(f"  Found {len(br_manual_paths)} BR file(s) in {br_path_dir}")

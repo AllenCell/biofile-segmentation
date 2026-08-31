@@ -954,11 +954,25 @@ except Exception:  # noqa: BLE001 — bfs2 not importable here; keep the local f
         roles: dict[str, int],
         headroom: float = DEFAULT_HEADROOM,
         out_max_percentile: float = DEFAULT_OUT_MAX_PERCENTILE,
+        # Present so this mirror's signature matches the real function's (#697
+        # added it there and not here). This fallback cannot honour it --
+        # apply_tile_levels_recast lives in bfs2.preprocessing.denoise_contrast,
+        # which is by definition unimportable on this path -- so it refuses
+        # rather than silently returning the non-tile numbers for an opt-in the
+        # caller explicitly asked for.
+        use_tile_levels: bool = False,
         raw_max_mult: dict[str, float] | None = None,
         raw_max_mult_default: float = DEFAULT_RAW_MAX_MULT_DEFAULT,
     ) -> dict[str, str]:
         """Fallback mirror of ``bfs2.preprocessing.denoise_contrast.compute_optimize_contrast_edits``
         (used only when bfs2 is not importable)."""
+        if use_tile_levels:
+            raise RuntimeError(
+                "use_tile_levels=True needs bfs2.preprocessing.denoise_contrast, which is not "
+                "importable here, so batch_norm's fallback cannot apply tile-norm levels. "
+                "Run this from an environment where bfs2 imports, or set "
+                "denoise_recast_use_tile_levels=False."
+            )
         import math
 
         if raw_max_mult is None:

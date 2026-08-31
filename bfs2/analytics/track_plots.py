@@ -712,8 +712,10 @@ def build_scatter3d(df, spec: ChartSpec):
     # Z prefers centroid_z, else the first centroid-like column not already used.
     zcol = "centroid_z" if "centroid_z" in cols else None
     if zcol is None:
-        used = {xcol, ycol}
-        zcol = next((c for c in cols if "centroid" in c.lower() and c not in used), None)
+        # taken_cols, not `used`: the context-track budget below counts points
+        # into an int named `used`, and one name cannot be both.
+        taken_cols = {xcol, ycol}
+        zcol = next((c for c in cols if "centroid" in c.lower() and c not in taken_cols), None)
     if not xcol or not ycol or not zcol:
         return _empty_figure("Need 3D centroid columns (x/y/z) for the spatial scatter.")
 

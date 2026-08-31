@@ -82,14 +82,22 @@ class PerformanceTracker:
     _instance: PerformanceTracker | None = None
     _lock = threading.Lock()
 
+    # Declared here rather than inline in __new__: an annotation is only allowed
+    # on `self.x`, not on `instance.x`, so the inline forms were rejected and the
+    # instance state went undeclared.
+    _events: list[PerformanceEvent]
+    _events_lock: threading.Lock
+    _start_time: str | None
+    _run_id: str
+
     def __new__(cls) -> PerformanceTracker:
         with cls._lock:
             if cls._instance is None:
                 instance = super().__new__(cls)
-                instance._events: list[PerformanceEvent] = []
+                instance._events = []
                 instance._events_lock = threading.Lock()
-                instance._start_time: str | None = None
-                instance._run_id: str = ""
+                instance._start_time = None
+                instance._run_id = ""
                 cls._instance = instance
             return cls._instance
 

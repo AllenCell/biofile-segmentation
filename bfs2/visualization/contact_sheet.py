@@ -1343,7 +1343,9 @@ def _prefetch_volumes(
 
     slots = threading.Semaphore(1 + prefetch)
     abandoned = threading.Event()
-    pairs: queue.Queue[tuple[np.ndarray | None, ...] | None] = queue.Queue()
+    # The exact 3-tuple _fetch_volume_pair returns, not a variadic one: the
+    # generator yields these straight through and declares three elements.
+    pairs: queue.Queue[tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None] | None] = queue.Queue()
 
     def read() -> None:
         try:

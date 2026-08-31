@@ -28,7 +28,7 @@ Usage:
 from __future__ import annotations
 
 import logging
-from typing import Any, Literal, TypeVar, Union
+from typing import TYPE_CHECKING, Any, Literal, TypeVar, Union, overload
 
 import numpy as np
 
@@ -157,8 +157,15 @@ if HAS_CUPY:
         _mempool = None
         _pinned_mempool = None
 
-# Type alias that works with or without cupy
-if HAS_CUPY:
+# Type alias that works with or without cupy.
+#
+# The checker always sees the union: a cupy array is a possibility worth
+# modelling regardless of whether cupy happens to be installed where mypy runs,
+# and binding one name to two different types is not something it can follow.
+# The runtime value still narrows, because ArrayLike is re-exported in __all__.
+if TYPE_CHECKING:
+    type ArrayLike = np.ndarray | "cp.ndarray"
+elif HAS_CUPY:
     ArrayLike = Union[np.ndarray, "cp.ndarray"]
 else:
     ArrayLike = np.ndarray
@@ -694,6 +701,22 @@ def xp_clip(
     return xp.clip(arr, a_min, a_max, out=out)
 
 
+@overload
+def xp_unique(
+    arr: ArrayLike,
+    return_counts: Literal[False] = False,
+    return_inverse: Literal[False] = False,
+) -> ArrayLike: ...
+
+
+@overload
+def xp_unique(
+    arr: ArrayLike,
+    return_counts: bool = ...,
+    return_inverse: bool = ...,
+) -> ArrayLike | tuple: ...
+
+
 def xp_unique(
     arr: ArrayLike,
     return_counts: bool = False,
@@ -709,6 +732,10 @@ def xp_unique(
 
     Returns:
         Unique values (and optionally counts/inverse), on same backend as input
+
+    The overloads above matter: without them every caller gets
+    ``ArrayLike | tuple`` even when it passes no flags, so ordinary array use
+    (``labels[labels > 0]``) is reported as indexing a tuple.
     """
     xp = get_array_module_from_array(arr)
     return xp.unique(arr, return_counts=return_counts, return_inverse=return_inverse)

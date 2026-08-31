@@ -29,10 +29,15 @@ from pathlib import Path
 
 faulthandler.enable()
 
-try:
-    sys.stdout.reconfigure(line_buffering=True)
-except (AttributeError, ValueError):  # pragma: no cover - non-standard stdout
-    pass
+# getattr, not a bare call in a try: sys.stdout is typed TextIO, and
+# reconfigure exists only on TextIOWrapper -- the probe IS the check the
+# except-AttributeError was making implicitly.
+_reconfigure = getattr(sys.stdout, "reconfigure", None)
+if _reconfigure is not None:
+    try:
+        _reconfigure(line_buffering=True)
+    except ValueError:  # pragma: no cover - non-standard stdout
+        pass
 
 # Matching launch_annotator: async slicing runs a worker thread that has been
 # caught deadlocked against the dims slider, and this window does not slice at all.

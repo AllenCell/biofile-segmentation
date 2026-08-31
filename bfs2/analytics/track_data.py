@@ -1006,7 +1006,9 @@ class TrackDataStore:
                 daughters.setdefault(int(parent), set()).add(int(child))
         return {p: ds for p, ds in daughters.items() if len(ds) >= 2}
 
-    def _track_first_last_volumes(self, scene: str | None = None) -> tuple[dict[int, object], dict[int, object]]:
+    def _track_first_last_volumes(
+        self, scene: str | None = None
+    ) -> tuple[dict[int, float | None], dict[int, float | None]]:
         """Per-track µm³ volume at its FIRST and LAST timepoint (F51/F59).
 
         Returns ``(first_vol, last_vol)`` mapping ``track_id -> volume`` using the
@@ -1030,8 +1032,13 @@ class TrackDataStore:
             f"FROM merged WHERE {where_sql} GROUP BY track_id",
             params,
         ).fetchall()
-        first_vol = {int(r[0]): r[1] for r in rows}
-        last_vol = {int(r[0]): r[2] for r in rows}
+        # Coerced here rather than at each of the three call sites: DuckDB hands
+        # back untyped rows, and leaving them `object` meant every downstream
+        # float() was unverifiable (one of them carried a blanket
+        # `# type: ignore[arg-type]`). NULL stays None; volume is numeric by
+        # construction, since volume_column() picked it.
+        first_vol = {int(r[0]): (None if r[1] is None else float(r[1])) for r in rows}
+        last_vol = {int(r[0]): (None if r[2] is None else float(r[2])) for r in rows}
         return first_vol, last_vol
 
     @_memoize_query
@@ -1084,7 +1091,10 @@ class TrackDataStore:
             daughter_firsts = [first_vol.get(d) for d in ds]
             if any(v is None for v in daughter_firsts):
                 continue
-            out[parent] = sum(float(v) for v in daughter_firsts) / float(parent_last)  # type: ignore[arg-type]
+            # The `is not None` filter is redundant after the guard above, but it
+            # is what narrows the element type -- and it replaces a blanket
+            # `# type: ignore[arg-type]` that would have hidden a real None.
+            out[parent] = sum(float(v) for v in daughter_firsts if v is not None) / float(parent_last)
         return out
 
     @_memoize_query

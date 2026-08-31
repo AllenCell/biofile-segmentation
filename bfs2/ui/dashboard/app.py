@@ -2235,7 +2235,7 @@ def sync_layout(panels: list[dict] | None, current_layout: list[dict] | None) ->
         pid = str(panel.get("id"))
         item = geom.get(pid)
         if item is not None:
-            entry = {
+            entry: dict[str, Any] = {
                 "i": pid,
                 "x": int(item.get("x", 0)),
                 "y": int(item.get("y", 0)),
