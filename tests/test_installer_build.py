@@ -925,6 +925,7 @@ class TestPublicWheelHost:
             assert "derekthirstrup/BFS/" not in url, f"{name} points at the private repo"
             assert "biofile-segmentation" not in url, f"{name} points at the internal mirror"
 
+    @pytest.mark.personal_repo_only
     def test_public_host_survives_the_allencell_url_rewriters(self, tmp_path):
         """Both sides must resolve the SAME url, or one of them breaks.
 

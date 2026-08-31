@@ -341,6 +341,7 @@ def _step_run(workflow: str, name_prefix: str) -> str:
     raise AssertionError(f"no step named {name_prefix!r} with a run: body in {workflow}")
 
 
+@pytest.mark.personal_repo_only
 def test_asset_mirror_fails_the_run_when_a_release_fails_to_mirror():
     """A ::warning:: reaches nobody, so mirror failures must fail the job.
 
@@ -363,6 +364,7 @@ def test_asset_mirror_fails_the_run_when_a_release_fails_to_mirror():
         assert "return 1" in tail, f"{failure!r} must return 1 so ASSET_FAILED is set"
 
 
+@pytest.mark.personal_repo_only
 def test_asset_mirror_reads_the_source_asset_count_before_downloading():
     """`gh release download` fails both when assets are not built yet and when
     the download breaks; conflating them reported 'no assets' for a real error."""
@@ -424,6 +426,7 @@ def test_windows_tests_keep_their_temp_files_inside_a_defender_exclusion():
 
 
 @pytest.mark.unit
+@pytest.mark.personal_repo_only
 def test_verify_gate_hook_mypy_flags_match_ci():
     """Test that the Stop-hook's mypy invocation matches CI's exactly.
 
@@ -441,9 +444,7 @@ def test_verify_gate_hook_mypy_flags_match_ci():
     # MYPY_CI_FLAGS constant would pass even if CHECKS stopped using it (a bare `mypy bfs2/`
     # entry alongside an untouched constant), which is precisely the drift under test. The
     # module is import-safe: only assignments and defs at module level, main() is __main__-gated.
-    spec = importlib.util.spec_from_file_location(
-        "bfs2_verify_gate_hook", REPO_ROOT / ".claude/hooks/verify_gate.py"
-    )
+    spec = importlib.util.spec_from_file_location("bfs2_verify_gate_hook", REPO_ROOT / ".claude/hooks/verify_gate.py")
     assert spec and spec.loader, "could not load .claude/hooks/verify_gate.py"
     hook_mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hook_mod)
@@ -513,9 +514,7 @@ def test_workflow_doc_anchors_also_resolve_when_github_renders_the_markdown():
     for md in doc_dir.rglob("*.md"):
         text = md.read_text(encoding="utf-8")
         targets = {
-            _github_heading_slug(line.lstrip("#").strip())
-            for line in text.splitlines()
-            if re.match(r"^#{1,6}\s", line)
+            _github_heading_slug(line.lstrip("#").strip()) for line in text.splitlines() if re.match(r"^#{1,6}\s", line)
         }
         targets |= set(re.findall(r'<a id="([^"]+)">', text))
         for anchor in sorted(set(re.findall(r"\]\(#([^)]+)\)", text))):
