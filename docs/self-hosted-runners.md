@@ -38,6 +38,7 @@ Nothing is hardcoded. `runs-on` is indirected through repository variables
 | Variable | Used by | Unset behaviour |
 | --- | --- | --- |
 | `LINUX_RUNNER` | `test.yml`: Lint, Dependency Audit, Test (Linux), Docs Build | falls back to `ubuntu-latest` |
+| `LINUX_RUNNER` | `docker.yml`: Docker Image Build & Push | job is **skipped** (no hosted fallback — a hosted runner cannot see the models tree) |
 | `WINDOWS_RUNNER` | `test.yml`: Test (Windows) | falls back to `windows-latest` |
 | `LINUX_GPU_RUNNER` | `gpu-tests.yml`: GPU Tests (WSL) | job is **skipped** |
 | `WINDOWS_GPU_RUNNER` | `gpu-tests.yml`: GPU Tests (Windows) | job is **skipped** |
@@ -46,6 +47,9 @@ Nothing is hardcoded. `runs-on` is indirected through repository variables
 | `LINUX_GPU_DEVICES` | GPU Tests (WSL) | defaults to `0` |
 | `WINDOWS_GPU_DEVICES` | GPU Tests (Windows) | defaults to `1` |
 | `WINDOWS_PYTEST_WORKERS` | `test.yml`: Test (Windows) `-n` | defaults to `logical` |
+| `MODELS_CACHE_DIR` | `docker.yml`: local ext4 cache of the models bundle | **build fails** |
+| `MODELS_SOURCE_DIR` | `docker.yml`: canonical models tree to re-sync from | **build fails** unless `MODELS_ALLOW_STALE=1` |
+| `MODELS_ALLOW_STALE` | `docker.yml`: build from an unverifiable cache | unset = require verification |
 
 Two consequences worth internalising:
 

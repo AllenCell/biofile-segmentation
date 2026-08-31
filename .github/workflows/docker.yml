@@ -25,50 +25,34 @@ env:
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/bfs2-gpu
 
+# Self-hosted only, and one image only.
+#
+# There is no hosted fallback and no slim variant. Both used to exist for the
+# same reason: a GitHub-hosted runner cannot see the models tree, so it could
+# only ever produce a models-less image. That constraint does not apply here —
+# the workstation has the bundle — and the public AllenCell mirror never built
+# this image in the first place. It receives bfs2-gpu through
+# mirror-release-assets-to-allencell.yml, which is explicit that "the build only
+# ever runs on personal". So with LINUX_RUNNER unset the job skips, exactly as
+# gpu-tests.yml skips rather than falling back to a runner that cannot do the
+# work.
+#
+# podman rather than docker: it is already installed on the WSL runner and is
+# rootless by default, so no daemon and no docker-group membership (which is
+# root-equivalent and would hand every CI job root on the workstation).
 jobs:
   build-and-push:
-    runs-on: ubuntu-latest
+    if: ${{ vars.LINUX_RUNNER != '' }}
+    runs-on: ${{ vars.LINUX_RUNNER }}
     permissions:
       contents: read
       packages: write
 
     steps:
-      # Free maximum disk space on the runner. GitHub ubuntu-latest ships
-      # with ~30 GB free; jlumbroso/free-disk-space frees ~40-44 GB total
-      # by removing pre-installed tools (dotnet, android SDK, haskell,
-      # large apt packages, docker images, swap). Required because the
-      # BFS2 image has two full Python venvs each with CUDA libraries
-      # from CuPy + PyTorch wheels, which previously hit "no space left
-      # on device" during the image export step (libcusolver.so.12).
-      - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@v1.3.1
-        with:
-          tool-cache: true
-          android: true
-          dotnet: true
-          haskell: true
-          large-packages: true
-          docker-images: true
-          swap-storage: true
-
       - name: Checkout
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.tag_name || github.sha }}
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GHCR
-        # Inside a workflow_call, github.event_name is the CALLER's event
-        # (typically "push"), so gate on inputs.tag_name instead — it's
-        # only set when a tag is being released or manually republished.
-        if: inputs.tag_name != ''
-        uses: docker/login-action@v4
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Extract metadata
         id: meta
@@ -83,17 +67,144 @@ jobs:
             type=sha,prefix=
             type=raw,value=latest,enable=${{ inputs.tag_name != '' || github.ref == 'refs/heads/main' }}
 
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: ${{ inputs.tag_name != '' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=min
-          build-args: |
-            PYTHON_VERSION=3.13
+      # Every image ships the models bundle, so this step is load-bearing rather
+      # than best-effort: it refuses to build rather than produce an image whose
+      # weights are stale or absent.
+      #
+      # MODELS_SOURCE_DIR is the canonical tree (the VAST share, mounted into
+      # WSL). When it is reachable the cache is re-synced from it here, so a
+      # retrain that landed on the share since the last build is picked up
+      # automatically — that is the whole point of syncing in-build rather than
+      # trusting a human to remember. sync_models_cache.sh does the three-way
+      # digest validation and rewrites .sync-manifest.json.
+      #
+      # When it is NOT reachable — the mount dropped, or credentials expired —
+      # the build fails rather than silently baking whatever the cache last had.
+      # Set MODELS_ALLOW_STALE=1 to downgrade that to a warning when you know the
+      # cache is current and just need a build out.
+      - name: Sync and stage the models bundle
+        id: models
+        env:
+          MODELS_CACHE_DIR: ${{ vars.MODELS_CACHE_DIR }}
+          MODELS_SOURCE_DIR: ${{ vars.MODELS_SOURCE_DIR }}
+          MODELS_ALLOW_STALE: ${{ vars.MODELS_ALLOW_STALE }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${MODELS_CACHE_DIR:-}" ]; then
+            echo "::error::MODELS_CACHE_DIR is not set. Every image bakes the models bundle;"
+            echo "::error::run scripts/sync_models_cache.sh then: gh variable set MODELS_CACHE_DIR --body <path>"
+            exit 1
+          fi
+
+          MANIFEST="$MODELS_CACHE_DIR/.sync-manifest.json"
+
+          if [ -n "${MODELS_SOURCE_DIR:-}" ] && [ -d "$MODELS_SOURCE_DIR" ]; then
+            echo "Canonical tree reachable — re-syncing cache from $MODELS_SOURCE_DIR"
+            # `bash <script>` not `./<script>`: this repo lives on a Windows
+            # filesystem with core.filemode=false, so an exec bit set locally does
+            # not reach the index and the checkout lands 0644 (exit 126).
+            bash scripts/sync_models_cache.sh "$MODELS_SOURCE_DIR" "$MODELS_CACHE_DIR"
+          elif [ "${MODELS_ALLOW_STALE:-}" = "1" ] && [ -f "$MANIFEST" ]; then
+            echo "::warning::$MODELS_SOURCE_DIR unreachable; MODELS_ALLOW_STALE=1 so building from the existing cache"
+          else
+            echo "::error::canonical models tree not reachable at '${MODELS_SOURCE_DIR:-<unset>}'."
+            echo "::error::Mount it (see scripts/sync_models_cache.sh) so the bundle can be verified,"
+            echo "::error::or set MODELS_ALLOW_STALE=1 to build from the existing cache anyway."
+            exit 1
+          fi
+
+          if [ ! -f "$MANIFEST" ]; then
+            echo "::error::$MODELS_CACHE_DIR has no .sync-manifest.json - run scripts/sync_models_cache.sh"
+            exit 1
+          fi
+          DIGEST=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["digest"])' "$MANIFEST")
+          SYNCED_AT=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["synced_at"])' "$MANIFEST")
+
+          # COPY is context-relative and does not follow symlinks out of the
+          # context, so the tree has to be copied in rather than linked. Named
+          # .models-bake so repo-root models/ stays in .dockerignore and an
+          # ad-hoc `podman build .` does not ship a multi-GB context.
+          mkdir -p "$GITHUB_WORKSPACE/.models-bake"
+          cp -a "$MODELS_CACHE_DIR/." "$GITHUB_WORKSPACE/.models-bake/"
+          rm -f "$GITHUB_WORKSPACE/.models-bake/.sync-manifest.json"
+
+          # Verify the copy, not just the cache's provenance — this is the tree
+          # that actually enters the build. cp -a preserves sizes and mtimes, so
+          # a faithful copy reproduces the digest exactly.
+          #
+          # Delegated to the script rather than reimplemented here, so the two
+          # sides cannot diverge: BFS2_MODELS_STRICT_DIGEST switches the algorithm
+          # and an inline copy would keep using the old one, failing every build
+          # on a spurious mismatch.
+          STAGED=$(bash scripts/sync_models_cache.sh --digest "$GITHUB_WORKSPACE/.models-bake")
+          if [ "$STAGED" != "$DIGEST" ]; then
+            echo "::error::staged bundle does not match the cache manifest (staged=$STAGED expected=$DIGEST)"
+            exit 1
+          fi
+
+          {
+            echo "digest=$DIGEST"
+            echo "synced_at=$SYNCED_AT"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Baked models"
+            echo "| field | value |"
+            echo "| --- | --- |"
+            echo "| source | \`${MODELS_SOURCE_DIR:-<unreachable>}\` |"
+            echo "| synced_at | $SYNCED_AT |"
+            echo "| digest | \`$DIGEST\` |"
+            echo "| size | $(du -sh "$MODELS_CACHE_DIR" | cut -f1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build and push (podman)
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+          LABELS: ${{ steps.meta.outputs.labels }}
+          MODELS_DIGEST: ${{ steps.models.outputs.digest }}
+          MODELS_SYNCED_AT: ${{ steps.models.outputs.synced_at }}
+          PUSH: ${{ inputs.tag_name != '' }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && args+=(-t "$tag")
+          done <<< "$TAGS"
+          while IFS= read -r label; do
+            [ -n "$label" ] && args+=(--label "$label")
+          done <<< "$LABELS"
+
+          # Provenance for the baked bundle, so a running container can be traced
+          # back to an exact models tree.
+          args+=(--label "bfs2.models.digest=$MODELS_DIGEST")
+          args+=(--label "bfs2.models.synced_at=$MODELS_SYNCED_AT")
+
+          # --layers reuses podman's local overlay store as the build cache,
+          # which is what cache-to: type=gha was emulating on hosted runners.
+          # --format docker because podman defaults to OCI manifests and the
+          # consumers of this image expect the Docker manifest type.
+          podman build \
+            --layers \
+            --format docker \
+            --build-arg PYTHON_VERSION=3.13 \
+            --build-arg MODELS_SRC=.models-bake \
+            "${args[@]}" \
+            -f Dockerfile .
+
+          if [ "$PUSH" != "true" ]; then
+            echo "tag_name empty - build-only validation, not pushing"
+            exit 0
+          fi
+
+          echo "$GHCR_TOKEN" | podman login "$REGISTRY" -u "$GHCR_USER" --password-stdin
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            echo "pushing $tag"
+            podman push "$tag"
+          done <<< "$TAGS"
 
       - name: Print image tags
         run: |
