@@ -87,7 +87,9 @@ def select_compartment_preproc_prefix(params: dict[str, Any], compartment: str) 
     if compartment in ("cell", "cyto"):
         method = str(get_param(params, "seg_cell_method", "2d_stitched"))
     else:
-        method = str(get_param(params, "seg_method", "2d_stitched"))
+        # seg_method is a migrate-deleted duplicate of seg_nuclei_method, so a
+        # migrated CSV only carries the canonical key — read it first.
+        method = str(get_param(params, "seg_nuclei_method", get_param(params, "seg_method", "2d_stitched")))
 
     method_suffix = "stitch" if method == "2d_stitched" else "flow"
     if compartment in ("cell", "cyto"):

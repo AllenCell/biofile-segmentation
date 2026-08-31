@@ -14,7 +14,7 @@ import pytest
 from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.features.batch_processor import _resolve_timepoint_range
 from bfs2.preprocessing.denoise import _normalize_cuda_visible_devices
-from bfs2.segmentation.orchestrator import validate_segmentation_config
+from bfs2.segmentation.orchestrator import select_compartment_preproc_prefix, validate_segmentation_config
 from bfs2.tracking.orchestrator import _resolve_post_filter_config
 
 _BY_NAME = {p["Parameter"]: p for p in DEFAULT_PARAMS}
@@ -70,6 +70,22 @@ _REGISTERED_READ_KEYS = (
     ("seg_use_denoised", "True", "segment"),
     ("seg_use_raw", "False", "segment"),
     ("seg_model_type", "cpsam", "segment"),
+    ("seg_stitch_noise_floor_scale", "2.0", "segment"),
+    ("seg_stitch_noise_floor_min", "0", "segment"),
+    ("seg_stitch_smooth_radius", "0", "segment"),
+    ("seg_stitch_sharpen_radius", "0", "segment"),
+    ("seg_flow_noise_floor_scale", "2.0", "segment"),
+    ("seg_flow_noise_floor_min", "0", "segment"),
+    ("seg_flow_smooth_radius", "0", "segment"),
+    ("seg_flow_sharpen_radius", "0", "segment"),
+    ("seg_cell_stitch_noise_floor_scale", "2.0", "segment"),
+    ("seg_cell_stitch_noise_floor_min", "0", "segment"),
+    ("seg_cell_stitch_smooth_radius", "0", "segment"),
+    ("seg_cell_stitch_sharpen_radius", "0", "segment"),
+    ("seg_cell_flow_noise_floor_scale", "2.0", "segment"),
+    ("seg_cell_flow_noise_floor_min", "0", "segment"),
+    ("seg_cell_flow_smooth_radius", "0", "segment"),
+    ("seg_cell_flow_sharpen_radius", "0", "segment"),
 )
 
 
@@ -188,3 +204,36 @@ def test_lf_variant_blank_registered_key_falls_back_to_legacy_name(tmp_path):
     }
     with pytest.raises(ValueError, match="legacy_missing"):
         validate_segmentation_config(params, tmp_path)
+
+
+@pytest.mark.unit
+def test_nuclei_prefix_selection_reads_canonical_method_key():
+    """seg_method is migrate-deleted; a migrated CSV only carries seg_nuclei_method."""
+    method, prefix = select_compartment_preproc_prefix({"seg_nuclei_method": "3d_flows"}, "nuclei")
+    assert (method, prefix) == ("3d_flows", "seg_flow_")
+    # legacy fallback still honored
+    method, prefix = select_compartment_preproc_prefix({"seg_method": "3d_flows"}, "nuclei")
+    assert (method, prefix) == ("3d_flows", "seg_flow_")
+    assert select_compartment_preproc_prefix({}, "nuclei") == ("2d_stitched", "seg_stitch_")
+
+
+@pytest.mark.unit
+def test_migrate_heals_legacy_seg_preproc_rows(tmp_path):
+    """The unreachable 2d/3d generation and noise_floor_value rows are removed on migrate."""
+    from bfs2.config.params_io import load_params_csv, migrate_params_csv, save_params_csv
+
+    csv_path = tmp_path / "old.csv"
+    save_params_csv(
+        csv_path,
+        [
+            {"Parameter": "seg_nuclei_3d_invert", "Value": "True", "Stage": "segment", "Description": ""},
+            {"Parameter": "seg_stitch_noise_floor_value", "Value": "0.05", "Stage": "segment", "Description": ""},
+        ],
+        backup=False,
+    )
+    migrate_params_csv(csv_path)
+    params = load_params_csv(csv_path)
+    assert "seg_nuclei_3d_invert" not in params
+    assert "seg_stitch_noise_floor_value" not in params
+    # the live replacements are seeded from defaults
+    assert params["seg_stitch_noise_floor_scale"] == "2.0"
