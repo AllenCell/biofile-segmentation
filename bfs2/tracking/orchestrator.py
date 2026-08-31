@@ -715,6 +715,11 @@ def process_position_group(
                 f"stopping further mask writes for this position: {e}"
             )
 
+    # Timepoints whose processing raised. A per-timepoint failure must not be
+    # invisible: it silently drops that frame's nuclei from the whole result
+    # while the position still reported every file as processed.
+    failed_timepoints: list[int] = []
+
     for i, (file_path, timepoint) in enumerate(file_list):
         if progress_callback:
             try:
@@ -726,6 +731,9 @@ def process_position_group(
             # Load mask
             mask = load_single_mask(file_path, debug_mode=debug_mode)
             if mask is None:
+                # Counts as a failed timepoint: its nuclei are missing from the
+                # result exactly as if processing had raised.
+                failed_timepoints.append(timepoint)
                 logger.warning(f"Skipping timepoint {timepoint}: failed to load mask")
                 continue
 
@@ -781,6 +789,7 @@ def process_position_group(
             del mask
 
         except Exception as exc:
+            failed_timepoints.append(timepoint)
             logger.error(
                 f"Exception while processing timepoint {timepoint} for {position}_{channel}: "
                 f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}"
@@ -823,7 +832,15 @@ def process_position_group(
                                 win_safe_path(tracked_mask_path), tracked_mask.astype(np.uint16), tp_commit
                             )
         except Exception as e:
-            logger.warning(f"Error while flushing global window: {e}")
+            # Anything still queued in the window was never committed or
+            # written. Record it, or those trailing frames are silently absent
+            # from the result while the position reports complete.
+            remaining = list(getattr(tracker, "window_timepoints", None) or [])
+            failed_timepoints.extend(tp for tp in remaining if tp not in failed_timepoints)
+            logger.warning(
+                f"Error while flushing global window: {e}"
+                + (f" ({len(remaining)} un-flushed timepoint(s) recorded as failed)" if remaining else "")
+            )
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
@@ -1132,6 +1149,14 @@ def process_position_group(
             if debug_mode:
                 logger.debug(traceback.format_exc())
 
+    if failed_timepoints:
+        logger.error(
+            f"Position {position}_{channel} INCOMPLETE: {len(failed_timepoints)} of {len(file_list)} "
+            f"timepoint(s) failed and are missing from the result "
+            f"(timepoints: {', '.join(str(t) for t in failed_timepoints)}). "
+            f"Track counts below cover only the timepoints that succeeded."
+        )
+
     logger.info(
         f"Position {position}_{channel} completed: {stats.get('total_tracks', 0)} tracks, "
         f"{stats.get('total_nuclei', 0)} nuclei"
@@ -1139,7 +1164,14 @@ def process_position_group(
 
     if output_callback:
         try:
-            output_callback(f"Completed {position}_{channel}: {stats.get('total_tracks', 0)} tracks")
+            if failed_timepoints:
+                output_callback(
+                    f"INCOMPLETE {position}_{channel}: {stats.get('total_tracks', 0)} tracks from "
+                    f"{len(file_list) - len(failed_timepoints)}/{len(file_list)} timepoints "
+                    f"({len(failed_timepoints)} failed)"
+                )
+            else:
+                output_callback(f"Completed {position}_{channel}: {stats.get('total_tracks', 0)} tracks")
         except Exception:
             pass
 
@@ -1147,7 +1179,10 @@ def process_position_group(
         "position": position,
         "channel": channel,
         "stats": stats,
-        "files_processed": len(file_list),
+        # Count only timepoints that actually completed — the run summary sums
+        # this, so reporting len(file_list) hid dropped frames entirely.
+        "files_processed": len(file_list) - len(failed_timepoints),
+        "failed_timepoints": failed_timepoints,
         "tracker": tracker,
         "geff_export_error": geff_export_error,
     }
@@ -1451,6 +1486,8 @@ def run_tracking(
 
     start_time = time.time()
     all_results = []
+    # Position groups whose processing raised; see the aggregate summary below.
+    failed_positions: list[tuple[str, str]] = []
 
     def _run_group(position_key: tuple[str, str], file_list: list[tuple[str, int]], assigned_device: int | None):
         with scheduler.acquire(assigned_device) as active_device:
@@ -1485,6 +1522,10 @@ def run_tracking(
                     result = future.result()
                     all_results.append(result)
                 except Exception as e:
+                    # A group that raises contributes no result, so its
+                    # timepoints cannot show up in total_failed_tps. Record the
+                    # position itself or the summary reports a clean run.
+                    failed_positions.append(position_key)
                     logger.error(f"Failed to process {position_key}: {e}")
                     logger.debug(traceback.format_exc())
     else:
@@ -1495,6 +1536,7 @@ def run_tracking(
                 result = _run_group(position_key, file_list, assigned_device)
                 all_results.append(result)
             except Exception as e:
+                failed_positions.append(position_key)
                 logger.error(f"Failed to process {position_key}: {e}")
                 logger.debug(traceback.format_exc())
 
@@ -1516,9 +1558,28 @@ def run_tracking(
     logger.info(f"Processing time: {processing_time:.2f} seconds")
     logger.info("=" * 80)
 
+    total_failed_tps = sum(len(r.get("failed_timepoints") or []) for r in all_results)
+    incomplete = bool(total_failed_tps or failed_positions)
+    if incomplete:
+        detail = []
+        if total_failed_tps:
+            detail.append(
+                f"{total_failed_tps} timepoint(s) across "
+                f"{sum(1 for r in all_results if r.get('failed_timepoints'))} position(s)"
+            )
+        if failed_positions:
+            detail.append(f"{len(failed_positions)} position group(s) ({', '.join(map(str, failed_positions))})")
+        logger.error(f"TRACKING INCOMPLETE: {' and '.join(detail)} failed and are missing from the totals above.")
+
     if output_callback:
         try:
-            output_callback(f"Tracking complete: {total_tracks} tracks, {total_nuclei} nuclei")
+            if incomplete:
+                output_callback(
+                    f"Tracking INCOMPLETE: {total_tracks} tracks, {total_nuclei} nuclei "
+                    f"({total_failed_tps} timepoint(s), {len(failed_positions)} position(s) failed)"
+                )
+            else:
+                output_callback(f"Tracking complete: {total_tracks} tracks, {total_nuclei} nuclei")
         except Exception:
             pass
 

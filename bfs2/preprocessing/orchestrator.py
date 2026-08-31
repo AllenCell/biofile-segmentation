@@ -3449,6 +3449,44 @@ def _run_stage_row(
     return stage_fn(row_data, stage_name, None)
 
 
+def _ensure_label_free_bf_channel(params: dict, label_free_enabled: bool) -> None:
+    """Keep the brightfield channel in ``channels_to_process`` when label-free is on.
+
+    Staging honors ``channels_to_process``, so a selection of only the
+    fluorescence channels drops the brightfield TIFFs that label-free
+    prediction reads — and the stage then fails with "no brightfield TIFFs
+    found". Mirrors :func:`_ensure_dual_nuclei_stage_channels`. In place; no-op
+    when label-free is off, the index is unset, or the list is empty/``all``.
+    """
+    if not label_free_enabled:
+        return
+    raw = params.get("bf_channel_index")
+    if raw in (None, "", "None"):
+        return
+    try:
+        bf_idx = int(raw)
+    except (TypeError, ValueError):
+        return
+    if bf_idx < 0:
+        return
+
+    current = str(params.get("channels_to_process", "")).strip()
+    if not current or current.lower() == "all":
+        return
+    try:
+        existing = {int(x.strip()) for x in current.split(",") if x.strip()}
+    except ValueError:
+        # Unparseable — leave untouched, user edited manually.
+        return
+    if bf_idx in existing:
+        return
+    params["channels_to_process"] = ",".join(str(i) for i in sorted(existing | {bf_idx}))
+    logger.info(
+        f"[label-free] Auto-included brightfield channel {bf_idx} in channels_to_process "
+        f"(was: {current}, now: {params['channels_to_process']})"
+    )
+
+
 def _ensure_dual_nuclei_stage_channels(params: dict) -> None:
     """When dual nuclei merge is enabled, force both nuclei channels into every
     channel list so neither is accidentally excluded from preprocessing.
@@ -4517,6 +4555,93 @@ def _process_single_raw_file(
     return result
 
 
+#: Canonical per-scene directory suffix produced by staging/extraction: ``..._S<n>``.
+_SCENE_DIR_RE = re.compile(r"_S\d+$")
+
+
+def collect_brightfield_tiffs(root: Path, bf_channel_idx: int) -> list[Path]:
+    """Brightfield TIFFs directly under ``root`` for ``bf_channel_idx``.
+
+    Matches the canonical ``_C<idx>_`` token first, then falls back to a looser
+    ``C<idx>`` search bounded so ``C1`` cannot also match ``C10``/``C12``.
+    Extensions compare case-insensitively: ``Path.glob`` is case-sensitive on
+    Linux and acquisitions use ``.tif`` / ``.tiff`` / ``.TIF``.
+    """
+    tiffs = [f for f in root.glob("*") if f.suffix.lower() in (".tif", ".tiff")]
+    exact = sorted(f for f in tiffs if f"_C{bf_channel_idx}_" in f.name)
+    if exact:
+        return exact
+    loose = re.compile(rf"C0*{bf_channel_idx}(?!\d)", re.IGNORECASE)
+    return sorted(f for f in tiffs if loose.search(f.name))
+
+
+def discover_brightfield_items(root: Path, bf_channel_idx: int, output_root: Path) -> list[tuple[Path, Path]]:
+    """``(brightfield tiff, output directory)`` pairs for label-free prediction.
+
+    Canonical staging writes one scene subdirectory per position
+    (``Raw/<stem>_S<n>/...``), so the root itself often holds no TIFFs. Descend
+    into the ``_S<n>`` scene dirs — and only those, not arbitrary siblings —
+    carrying each file's scene through to its output directory so predictions
+    land in the per-scene layout every other stage writes.
+    """
+    items: list[tuple[Path, Path]] = [(f, output_root) for f in collect_brightfield_tiffs(root, bf_channel_idx)]
+    for scene_dir in sorted(d for d in root.iterdir() if d.is_dir() and _SCENE_DIR_RE.search(d.name)):
+        items.extend((f, output_root / scene_dir.name) for f in collect_brightfield_tiffs(scene_dir, bf_channel_idx))
+    return items
+
+
+#: Canonical staged/extracted filename: ``..._C<channel>_T<timepoint>.tif``.
+_CANONICAL_TIFF_RE = re.compile(r"_C\d+_T\d+", re.IGNORECASE)
+
+
+def _is_canonical_tiff_layout(tiff_dir: Path) -> bool:
+    """True when ``tiff_dir`` already holds BFS2-canonical ``*_C<c>_T<t>.tif``.
+
+    Either the directory itself is one scene, or it is a multi-scene root whose
+    ``*_S<n>`` subdirectories hold the canonical files.
+    """
+
+    def _has_canonical(d: Path) -> bool:
+        # Path.glob is case-sensitive on Linux, so a literal "*.tif" pattern
+        # misses .tiff and .TIF acquisitions entirely.
+        return any(f.suffix.lower() in (".tif", ".tiff") and _CANONICAL_TIFF_RE.search(f.name) for f in d.glob("*"))
+
+    if _has_canonical(tiff_dir):
+        return True
+    return any(d.is_dir() and _has_canonical(d) for d in tiff_dir.glob("*_S*"))
+
+
+def _ensure_canonical_tiff_input(tiff_dir: Path, output_dir: Path, params: dict) -> Path:
+    """Stage a raw acquisition TIFF folder into the canonical layout.
+
+    Every preprocessing stage (black reference, z-attenuation, denoise) locates
+    its inputs by the canonical ``*_C<c>_T<t>.tif`` naming; the CP3 denoise
+    runner fails outright with "no input files were discovered" when handed a
+    raw acquisition folder. ``_process_csv_row`` already stages such folders,
+    but this single-path route (used by the API and ``bfs batch``) passed the
+    raw directory straight through, so a folder-of-TIFs input could never be
+    denoised. Returns the directory downstream stages should read.
+    """
+    if _is_canonical_tiff_layout(tiff_dir):
+        return tiff_dir
+
+    from .raw_extraction import stage_tiff_folder_to_canonical
+
+    staged_root = Path(output_dir) / "Raw"
+    logger.info("Staging raw TIFF folder into canonical layout: %s -> %s", tiff_dir, staged_root)
+    stage_tiff_folder_to_canonical(
+        raw_path=str(tiff_dir),
+        output_dir=staged_root,
+        params=params,
+        # "scene" (singular) is the key the rest of this module reads
+        # (see _run_preprocessing_stage / _process_single_raw_file). Looking up
+        # "scenes" always missed, so a per-scene request silently staged every
+        # scene in the folder.
+        scenes=params.get("scene", "all") if params else "all",
+    )
+    return staged_root
+
+
 def _process_tiff_directory(
     tiff_dir: Path,
     output_dir: Path,
@@ -4546,15 +4671,26 @@ def _process_tiff_directory(
     from .z_attenuation import run_z_attenuation_correction
 
     stages_run = []
-    current_input = tiff_dir
     total_stages = sum([black_reference, z_attenuation, denoise])
     current_stage = 0
 
     # Both nuclei channels must survive every stage's channel filter so the
     # dual-nuclei merge below has two channels to combine.
     _ensure_dual_nuclei_stage_channels(params)
+    # Must run BEFORE staging: staging applies channels_to_process, so the
+    # brightfield channel has to be in the filter or it is never staged.
+    _ensure_label_free_bf_channel(params, label_free_enabled)
 
     try:
+        # Inside the try: staging raises ValueError for an unreadable folder or
+        # one with no matching TIFFs, and this function's contract is to report
+        # failure as {"success": False, "error": ...} rather than propagate.
+        # Keep the staged raw directory: current_input advances to each stage's
+        # output (BR -> z-atten -> denoise), but label-free prediction below
+        # must read the uncorrected raw TIFFs.
+        staged_raw_input = _ensure_canonical_tiff_input(tiff_dir, output_dir, params)
+        current_input = staged_raw_input
+
         # Stage 1: Black Reference / Pixel Offset
         if black_reference:
             if progress_callback:
@@ -4741,8 +4877,10 @@ def _process_tiff_directory(
                     )
                 bf_channel_idx = int(bf_channel_raw)
 
-                # Always use original tiff_dir (raw input) for label-free prediction
-                lf_raw_input = tiff_dir
+                # Raw (uncorrected) input, but the STAGED copy: tiff_dir may be a
+                # raw acquisition folder whose names carry no _C<c>_T<t> tokens,
+                # so the brightfield glob below would match nothing there.
+                lf_raw_input = staged_raw_input
                 logger.info(f"Label-free prediction using raw input: {lf_raw_input}")
 
                 # Parse timepoint range for filtering
@@ -4756,10 +4894,9 @@ def _process_tiff_directory(
                     except (ValueError, IndexError):
                         pass
 
-                bf_pattern = f"_C{bf_channel_idx}_"
-                bf_tiffs = sorted(f for f in lf_raw_input.glob("*.tif") if bf_pattern in f.name)
-                if not bf_tiffs:
-                    bf_tiffs = sorted(lf_raw_input.glob(f"*C{bf_channel_idx}*.tif"))
+                bf_items = discover_brightfield_items(lf_raw_input, bf_channel_idx, lf_output)
+                bf_tiffs = [f for f, _ in bf_items]
+                bf_out_dirs = dict(bf_items)
 
                 # Filter by timepoint range
                 if lf_tp_min is not None:
@@ -4800,7 +4937,9 @@ def _process_tiff_directory(
                                         volume = LabelFreePredictor.rescale_float_to_uint16(volume, out_min, out_max)
                                     virtual_ch = n_real_channels + lf_offset
                                     out_name = f"{base_stem}_C{virtual_ch}{tp_str}.tif"
-                                    out_path = lf_output / out_name
+                                    out_dir = bf_out_dirs.get(bf_tiff, lf_output)
+                                    out_dir.mkdir(parents=True, exist_ok=True)
+                                    out_path = out_dir / out_name
                                     tifffile.imwrite(
                                         win_safe_path(out_path),
                                         volume,
@@ -4843,6 +4982,17 @@ def _process_tiff_directory(
                             params["lf_nuclei_channel_index"] = str(n_real_channels)
                         if "cell" in lf_models:
                             params["lf_cell_channel_index"] = str(n_real_channels + 1)
+                else:
+                    # Enabled, models present, but nothing to predict on. Marking
+                    # the stage complete here would leave downstream stages
+                    # expecting virtual channels that were never written.
+                    _release_label_free_resources(lf_model_pool, lf_scheduler)
+                    raise ValueError(
+                        f"Label-free prediction is enabled but no brightfield TIFFs for channel "
+                        f"{bf_channel_idx} were found in {lf_raw_input}. "
+                        f"Expected files named *_C{bf_channel_idx}_T*.tif. Check the Brightfield "
+                        f"Channel setting in Load Data → Channel Specification, and the timepoint range."
+                    )
 
                 _release_label_free_resources(lf_model_pool, lf_scheduler)
                 del lf_model_pool

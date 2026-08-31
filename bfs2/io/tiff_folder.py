@@ -145,18 +145,175 @@ def parse_filename(name: str, regex: str) -> dict[str, int | str | None]:
     }
 
 
+#: Length units that may appear in OME-XML ``PhysicalSize*Unit`` or ImageJ's
+#: ``unit`` field, mapped to micrometers.
+_LENGTH_UNIT_TO_UM: dict[str, float] = {
+    "m": 1e6,
+    "meter": 1e6,
+    "meters": 1e6,
+    "cm": 1e4,
+    "centimeter": 1e4,
+    "centimeters": 1e4,
+    "mm": 1e3,
+    "millimeter": 1e3,
+    "millimeters": 1e3,
+    "um": 1.0,
+    "µm": 1.0,  # U+00B5 micro sign
+    "μm": 1.0,  # U+03BC greek small mu
+    "micron": 1.0,
+    "microns": 1.0,
+    "micrometer": 1.0,
+    "micrometers": 1.0,
+    "nm": 1e-3,
+    "nanometer": 1e-3,
+    "nanometers": 1e-3,
+    "inch": 25400.0,
+    "in": 25400.0,
+    "pixel": 0.0,  # uncalibrated — treated as "no physical size"
+    "pixels": 0.0,
+}
+
+#: Time units that may appear in OME-XML ``TimeIncrementUnit``, in milliseconds.
+_TIME_UNIT_TO_MS: dict[str, float] = {
+    "ms": 1.0,
+    "millisecond": 1.0,
+    "milliseconds": 1.0,
+    "s": 1000.0,
+    "sec": 1000.0,
+    "second": 1000.0,
+    "seconds": 1000.0,
+    "min": 60_000.0,
+    "minute": 60_000.0,
+    "minutes": 60_000.0,
+    "h": 3_600_000.0,
+    "hr": 3_600_000.0,
+    "hour": 3_600_000.0,
+    "hours": 3_600_000.0,
+    "us": 1e-3,
+    "µs": 1e-3,  # U+00B5 micro sign
+    "μs": 1e-3,  # U+03BC greek small mu
+    "microsecond": 1e-3,
+    "microseconds": 1e-3,
+}
+
+
+def _length_to_um(value: float, unit: str | None) -> float | None:
+    """Convert ``value`` in ``unit`` to micrometers; ``None`` if uncalibrated.
+
+    An unrecognized unit is assumed to be micrometers — both ImageJ and OME
+    default to µm, and guessing wrong by a factor of 1000 is worse than
+    trusting the overwhelmingly common case.
+    """
+    factor = _LENGTH_UNIT_TO_UM.get((unit or "").strip().lower(), 1.0)
+    if factor == 0.0:
+        return None
+    return value * factor
+
+
+def _ome_pixels_element(tif: Any) -> Any:
+    """Return the OME-XML ``Pixels`` element of the first image, or ``None``.
+
+    Reads ``ImageDescription`` directly rather than relying on ``tif.is_ome``:
+    writers occasionally emit OME-XML without the header tifffile keys off.
+    """
+    import xml.etree.ElementTree as ET
+
+    xml = getattr(tif, "ome_metadata", None)
+    if not xml:
+        page = tif.pages[0] if tif.pages else None
+        desc = getattr(page.tags.get("ImageDescription"), "value", None) if page else None
+        if not isinstance(desc, str) or "<OME" not in desc:
+            return None
+        xml = desc
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError as exc:
+        logger.debug("_ome_pixels_element: OME-XML parse failed: %s", exc)
+        return None
+    for elem in root.iter():
+        if elem.tag.rsplit("}", 1)[-1] == "Pixels":
+            return elem
+    return None
+
+
+def _ome_pixels_attrib(tif: Any) -> dict[str, str]:
+    """Return the OME-XML ``Pixels`` attributes of the first image, or ``{}``."""
+    elem = _ome_pixels_element(tif)
+    return dict(elem.attrib) if elem is not None else {}
+
+
+#: Bio-Formats flattens vendor metadata into ``key = value`` lines inside the
+#: ImageJ ``Info`` block. ZEN/CZI exports carry per-channel names as
+#: ``Information|Image|Channel|Name #1 = mCher-T3`` (the ``#N`` suffix is absent
+#: for single-channel files). Anchored so the unrelated, single-valued
+#: ``DisplaySetting|Channel|Name`` key cannot match.
+_INFO_CHANNEL_NAME_RE = re.compile(
+    r"^Information\|Image\|Channel\|Name(?:\s*#(?P<idx>\d+))?\s*=\s*(?P<name>.+?)\s*$",
+    re.MULTILINE,
+)
+
+
+def read_tiff_channel_names(path: Path, n_channels: int) -> list[str] | None:
+    """Return per-channel names embedded in one TIFF, or ``None``.
+
+    Sources, in order: OME-XML ``<Channel Name=...>`` elements, then the
+    Bio-Formats ``Info`` block that ImageJ exports carry (see
+    :data:`_INFO_CHANNEL_NAME_RE`).
+
+    Returns ``None`` when no source yields a usable name, so callers keep their
+    ``Channel_N`` fallback. A partial hit is padded with ``Channel_N`` rather
+    than dropped, and the result is always ``n_channels`` long so it lines up
+    with the channel axis.
+    """
+    import tifffile
+
+    if n_channels <= 0:
+        return None
+
+    names: dict[int, str] = {}
+    try:
+        with tifffile.TiffFile(str(path)) as tif:
+            pixels = _ome_pixels_element(tif)
+            if pixels is not None:
+                channels = [e for e in pixels if e.tag.rsplit("}", 1)[-1] == "Channel"]
+                for i, elem in enumerate(channels):
+                    name = (elem.attrib.get("Name") or "").strip()
+                    if name:
+                        names[i] = name
+
+            if not names:
+                info = (getattr(tif, "imagej_metadata", None) or {}).get("Info")
+                if isinstance(info, str):
+                    for order, match in enumerate(_INFO_CHANNEL_NAME_RE.finditer(info)):
+                        raw_idx = match.group("idx")
+                        # The "#N" suffix is 1-based; a bare key means channel 0.
+                        idx = int(raw_idx) - 1 if raw_idx else order
+                        name = match.group("name").strip()
+                        if name and 0 <= idx < n_channels:
+                            names.setdefault(idx, name)
+    except Exception as exc:  # noqa: BLE001 — best-effort metadata read
+        logger.debug("read_tiff_channel_names(%s) failed: %s", path, exc)
+        return None
+
+    if not names:
+        return None
+    return [names.get(i, f"Channel_{i}") for i in range(n_channels)]
+
+
 def read_tiff_voxel_sizes(path: Path) -> dict[str, float | tuple[str, float] | None]:
     """Peek at one TIFF and return whatever physical pixel sizes we can find.
 
     Tries three sources in order:
 
-    1. OME-XML embedded in ``ImageDescription`` — ``PhysicalSizeX/Y/Z``
-       (matches the layout :func:`bfs2.segmentation.nellie_wrapper._describe_tiff`
-       reads).
-    2. ImageJ TIFF: ``imagej_metadata['spacing']`` for Z; ``XResolution`` /
-       ``YResolution`` for XY (after unit normalization).
-    3. Plain TIFF resolution tags (``XResolution`` = pixels per unit; pixel
-       size = unit / value).
+    1. OME-XML embedded in ``ImageDescription`` — ``PhysicalSizeX/Y/Z``, each
+       converted from its ``PhysicalSize*Unit`` (OME defaults to µm).
+    2. ImageJ TIFF: ``imagej_metadata['spacing']`` for Z and the
+       ``XResolution`` / ``YResolution`` tags for XY, both interpreted in the
+       ``imagej_metadata['unit']`` unit. ImageJ writes ``ResolutionUnit=1``
+       ("none") and carries the real unit in its own metadata block, so the
+       resolution tags must be read through that unit rather than skipped.
+    3. Plain TIFF resolution tags with an explicit inch/cm ``ResolutionUnit``
+       (``XResolution`` = pixels per unit; pixel size = unit / value).
 
     Returns a dict with keys ``x``, ``y``, ``z`` (in µm) plus a ``source``
     string. Missing axes are ``None``. Returns all-``None`` when reading
@@ -169,75 +326,139 @@ def read_tiff_voxel_sizes(path: Path) -> dict[str, float | tuple[str, float] | N
     try:
         with tifffile.TiffFile(str(path)) as tif:
             # 1) OME-XML
-            if tif.is_ome and tif.ome_metadata:
-                ome_xml = tif.ome_metadata
+            pixels = _ome_pixels_attrib(tif)
+            if pixels:
                 for field, key in (("PhysicalSizeX", "x"), ("PhysicalSizeY", "y"), ("PhysicalSizeZ", "z")):
-                    marker = f'{field}="'
-                    idx = ome_xml.find(marker)
-                    if idx == -1:
-                        continue
-                    start = idx + len(marker)
-                    end = ome_xml.find('"', start)
-                    if end == -1:
+                    raw = pixels.get(field)
+                    if raw is None:
                         continue
                     try:
-                        result[key] = float(ome_xml[start:end])
+                        result[key] = _length_to_um(float(raw), pixels.get(f"{field}Unit"))
                     except ValueError:
                         pass
                 if any(result[k] is not None for k in ("x", "y", "z")):
                     result["source"] = "ome_xml"
                     return result
 
-            # 2) ImageJ metadata
+            # 2) ImageJ metadata. ``unit`` applies to spacing AND to the
+            # XResolution/YResolution tags (ImageJ leaves ResolutionUnit=none).
             ij_meta = getattr(tif, "imagej_metadata", None) or {}
+            ij_unit = str(ij_meta.get("unit") or "") if ij_meta else ""
             if ij_meta:
                 spacing = ij_meta.get("spacing")
-                unit = (ij_meta.get("unit") or "").lower()
                 if spacing is not None:
                     try:
-                        z = float(spacing)
-                        # Convert common units to µm.
-                        if unit in ("micron", "µm", "um", "micrometer", "micrometers"):
-                            result["z"] = z
-                        elif unit in ("nm", "nanometer", "nanometers"):
-                            result["z"] = z / 1000.0
-                        elif unit in ("mm", "millimeter", "millimeters"):
-                            result["z"] = z * 1000.0
-                        else:
-                            result["z"] = z  # assume µm if unknown
+                        result["z"] = _length_to_um(abs(float(spacing)), ij_unit)
                     except (TypeError, ValueError):
                         pass
 
-            # 3) XResolution / YResolution tags. Only trust them when
-            # ResolutionUnit is explicitly inch (2) or cm (3) — TIFF writers
-            # often emit XResolution=(1,1) with no meaningful unit, which
-            # would otherwise give a bogus 10000 µm/pixel reading.
+            # 3) XResolution / YResolution tags. The unit comes from the ImageJ
+            # block when present, else from an explicit inch (2) / cm (3)
+            # ResolutionUnit — TIFF writers often emit XResolution=(1,1) with
+            # ResolutionUnit=none, which would otherwise give a bogus reading.
             page = tif.pages[0] if tif.pages else None
             if page is not None:
-                rcm = page.tags.get("ResolutionUnit")
-                unit_value = getattr(rcm, "value", None) if rcm else None
-                unit_to_um = {2: 25400.0, 3: 10000.0}.get(unit_value)
-                if unit_to_um is not None:
-                    xres = page.tags.get("XResolution")
-                    yres = page.tags.get("YResolution")
-                    for tag, key in ((xres, "x"), (yres, "y")):
+                unit_value = getattr(page.tags.get("ResolutionUnit"), "value", None)
+                if ij_unit:
+                    unit_to_um = _LENGTH_UNIT_TO_UM.get(ij_unit.strip().lower(), 1.0)
+                else:
+                    unit_to_um = {2: 25400.0, 3: 10000.0}.get(int(unit_value or 0), 0.0)
+                if unit_to_um:
+                    for tag_name, key in (("XResolution", "x"), ("YResolution", "y")):
+                        tag = page.tags.get(tag_name)
                         if tag is None or result[key] is not None:
                             continue
                         try:
                             num, den = tag.value
                             if num and den:
                                 pixels_per_unit = float(num) / float(den)
-                                if pixels_per_unit > 1.0:  # >1 px/unit = sub-unit pixel size
-                                    result[key] = unit_to_um / pixels_per_unit
+                                size_um = unit_to_um / pixels_per_unit
+                                # Reject uncalibrated defaults (XResolution=1/1
+                                # with an assumed unit) and absurd readings.
+                                if 1e-4 < size_um < 1e4:
+                                    result[key] = size_um
                         except (TypeError, ValueError, ZeroDivisionError):
                             pass
 
             if any(result[k] is not None for k in ("x", "y", "z")):
-                result["source"] = result["source"] or "tiff_tags"
+                result["source"] = result["source"] or ("imagej" if ij_meta else "tiff_tags")
     except Exception as exc:  # noqa: BLE001 — best-effort metadata read
         logger.debug("read_tiff_voxel_sizes(%s) failed: %s", path, exc)
 
     return result
+
+
+def read_tiff_time_interval_ms(path: Path) -> float | None:
+    """Return the interval between timepoints in milliseconds, or ``None``.
+
+    Sources, in order: OME-XML ``TimeIncrement`` (converted from
+    ``TimeIncrementUnit``, which OME defaults to seconds), then ImageJ's
+    ``finterval`` (always seconds) or its reciprocal ``fps``.
+    """
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(str(path)) as tif:
+            pixels = _ome_pixels_attrib(tif)
+            raw = pixels.get("TimeIncrement")
+            if raw is not None:
+                try:
+                    unit = (pixels.get("TimeIncrementUnit") or "s").strip().lower()
+                    interval = float(raw) * _TIME_UNIT_TO_MS.get(unit, 1000.0)
+                    if interval > 0:
+                        return interval
+                except ValueError:
+                    pass
+
+            ij_meta = getattr(tif, "imagej_metadata", None) or {}
+            finterval = ij_meta.get("finterval")
+            if finterval is not None:
+                try:
+                    interval = float(finterval) * 1000.0
+                    if interval > 0:
+                        return interval
+                except (TypeError, ValueError):
+                    pass
+            fps = ij_meta.get("fps")
+            if fps:
+                try:
+                    return 1000.0 / float(fps)
+                except (TypeError, ValueError, ZeroDivisionError):
+                    pass
+    except Exception as exc:  # noqa: BLE001 — best-effort metadata read
+        logger.debug("read_tiff_time_interval_ms(%s) failed: %s", path, exc)
+
+    return None
+
+
+def read_tiff_axis_sizes(path: Path) -> dict[str, int]:
+    """Return the per-axis sizes a single TIFF file declares.
+
+    Keys are the axis letters tifffile reports for the first series (``T``,
+    ``C``, ``Z``, ``Y``, ``X``, ...) mapped to their length. Axes the file does
+    not carry are absent.
+
+    This exists because the trailing dimensions of a hyperstack are *not*
+    ZYX: an ImageJ ``TZCYX`` stack ends in ``CYX``, so slicing off the last
+    three dimensions reports the channel count as the z-depth. Reading the
+    declared axis string instead keeps T/C/Z attached to the right axis.
+    """
+    import tifffile
+
+    try:
+        with tifffile.TiffFile(str(path)) as tif:
+            series = tif.series[0] if tif.series else None
+            if series is None:
+                return {}
+            axes = str(series.axes)
+            shape = tuple(int(s) for s in series.shape)
+            if len(axes) != len(shape):
+                logger.debug("read_tiff_axis_sizes(%s): axes %r vs shape %r mismatch", path, axes, shape)
+                return {}
+            return dict(zip(axes, shape, strict=True))
+    except Exception as exc:  # noqa: BLE001 — best-effort metadata read
+        logger.debug("read_tiff_axis_sizes(%s) failed: %s", path, exc)
+        return {}
 
 
 _TIFF_SUFFIXES = {".tif", ".tiff"}
@@ -390,34 +611,36 @@ def tiff_folder_to_image_metadata(
     n_timepoints = stats["n_timepoints"]
     n_channels = stats["n_channels"]
 
-    # Probe shape from first file (Z, Y, X) so the ImageMetadata.shape tuple is real.
+    # Probe shape from the first file. Axis sizes come from the declared axis
+    # string, not from trailing dimensions: a hyperstack written as TZCYX ends
+    # in CYX, so shape[-3] is the channel count, not the z-depth.
     first_file = Path(first_scene.iloc[0]["file_path"])
-    z_size = 1
-    y_size = 1
-    x_size = 1
-    try:
-        import tifffile
+    axis_sizes = read_tiff_axis_sizes(first_file)
+    y_size = axis_sizes.get("Y", 1)
+    x_size = axis_sizes.get("X", 1)
 
-        with tifffile.TiffFile(str(first_file)) as tif:
-            series = tif.series[0] if tif.series else None
-            shape = list(series.shape) if series is not None else list(tif.pages[0].shape)
-            # If the regex carried a Z group then each file is one slice; else file is a Z-stack.
-            if stats["n_z_per_file"] is not None:
-                z_size = stats["n_z_per_file"]
-                # XY come from any 2D plane.
-                if len(shape) >= 2:
-                    y_size, x_size = shape[-2], shape[-1]
-            else:
-                if len(shape) == 3:
-                    z_size, y_size, x_size = shape
-                elif len(shape) == 2:
-                    z_size = 1
-                    y_size, x_size = shape
-                elif len(shape) >= 4:
-                    # Take trailing ZYX.
-                    z_size, y_size, x_size = shape[-3], shape[-2], shape[-1]
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not probe shape from %s: %s", first_file, exc)
+    if stats["n_z_per_file"] is not None:
+        # The regex carried a Z group, so each file is a single slice and the
+        # file count is authoritative for z-depth.
+        z_size = stats["n_z_per_file"]
+    else:
+        z_size = axis_sizes.get("Z", 1)
+        if "Z" not in axis_sizes and len(axis_sizes) == 3:
+            # Bare 3D stack whose depth axis carries no meaningful label
+            # (tifffile reports 'QYX'/'IYX'/'SYX'). T and C are excluded: a
+            # 'CYX' or 'TYX' file has depth 1, and treating its channel/time
+            # axis as z would also double-count it as n_channels below.
+            z_size = next(
+                (v for k, v in axis_sizes.items() if k not in ("Z", "Y", "X", "T", "C")),
+                1,
+            )
+
+    # T and C come from the filenames when the regex resolved them (one file
+    # per timepoint/channel); otherwise the file carries those axes itself.
+    if not stats["t_values"]:
+        n_timepoints = axis_sizes.get("T", n_timepoints)
+    if not stats["c_values"]:
+        n_channels = axis_sizes.get("C", n_channels)
 
     # Voxel sizes — override → autodetect → fail. Pixel sampling drives
     # Cellpose anisotropy and tracking z_scale; silent defaults silently
@@ -453,8 +676,9 @@ def tiff_folder_to_image_metadata(
         n_timepoints=n_timepoints,
         n_channels=n_channels,
         n_scenes=n_scenes,
-        channel_names=[f"Channel_{i}" for i in range(n_channels)],
+        channel_names=(read_tiff_channel_names(first_file, n_channels) or [f"Channel_{i}" for i in range(n_channels)]),
         scene_names=scene_names,
+        time_interval_ms=read_tiff_time_interval_ms(first_file),
         file_type="tiff_folder",
     )
 
@@ -484,6 +708,103 @@ def _load_plain_tiff_zyx_local(path: str) -> np.ndarray:
     if data.ndim == 2:
         data = data[np.newaxis, :, :]
     return data
+
+
+#: Sentinel: the file carries no in-file T/C axes, so the caller should fall
+#: back to reading it as a plain Z-stack. Distinct from ``None``, which means
+#: "this IS a hyperstack but the requested (t, c) does not exist in it".
+_NOT_HYPERSTACK: Any = object()
+
+
+def _load_zyx_from_hyperstack(file_path: str, *, t: int, c: int) -> Any:
+    """Read the (Z, Y, X) volume for one ``(t, c)`` out of a hyperstack file.
+
+    Returns the volume, ``None`` when the file is a hyperstack but ``(t, c)``
+    is outside its T/C extent, or :data:`_NOT_HYPERSTACK` when the file carries
+    neither axis (a plain Z-stack) or holds dimensions this cannot address.
+
+    Out-of-range must NOT be clamped: the sibling multi-file path returns
+    ``None`` when no file matches a requested ``(t, c)``, and clamping here
+    would instead hand back the nearest existing frame. A ``tp_range`` that
+    overshoots the file would then silently yield the last timepoint repeated,
+    with no warning anywhere.
+
+    ``t`` follows the filelist's 1-based timepoint convention; ``c`` is a
+    0-based channel index. Only the requested pages are read, so a
+    multi-gigabyte time series never lands in memory whole.
+    """
+    import tifffile
+
+    # Bound BEFORE the try: the handler reads it for every failure, including
+    # ones raised by TiffFile() itself on an unreadable file. Assigning it only
+    # after the axis checks left the handler raising UnboundLocalError, so the
+    # function never returned and staging failed with that instead of the
+    # actionable ValueError from stage_tiff_folder_to_canonical.
+    confirmed_hyperstack = False
+
+    try:
+        with tifffile.TiffFile(win_safe_path(file_path)) as tif:
+            series = tif.series[0] if tif.series else None
+            if series is None:
+                # No series at all: not a hyperstack, so let the caller try the
+                # plain reader rather than reporting "no data for this (t, c)".
+                return _NOT_HYPERSTACK
+            axes = str(series.axes)
+            shape = tuple(int(v) for v in series.shape)
+            if len(axes) != len(shape) or len(axes) < 3:
+                return _NOT_HYPERSTACK
+            # Page selection below treats every axis before the last two as a
+            # page index, which only holds when those last two ARE the in-page
+            # dimensions. Anything else (e.g. a trailing sample axis) would be
+            # indexed as if it were a page.
+            if axes[-2:] != "YX":
+                logger.debug("_load_zyx_from_hyperstack(%s): trailing axes %r are not YX", file_path, axes[-2:])
+                return _NOT_HYPERSTACK
+            page_axes, page_shape = axes[:-2], shape[:-2]
+            if not set(page_axes) & {"T", "C"}:
+                return _NOT_HYPERSTACK  # plain Z-stack — nothing to index
+            if set(page_axes) - {"T", "C", "Z"}:
+                logger.debug("_load_zyx_from_hyperstack(%s): unhandled axes %r", file_path, axes)
+                return _NOT_HYPERSTACK
+
+            confirmed_hyperstack = True
+
+            index = [0] * len(page_axes)
+            for letter, value in (("T", int(t) - 1), ("C", int(c))):
+                pos = page_axes.find(letter)
+                if pos < 0:
+                    continue
+                if not 0 <= value < page_shape[pos]:
+                    logger.warning(
+                        "_load_zyx_from_hyperstack(%s): %s index %d out of range (file has %d); "
+                        "no data for this request",
+                        file_path,
+                        letter,
+                        value,
+                        page_shape[pos],
+                    )
+                    return None
+                index[pos] = value
+
+            z_pos = page_axes.find("Z")
+            if z_pos >= 0:
+                keys = []
+                for z in range(page_shape[z_pos]):
+                    index[z_pos] = z
+                    keys.append(int(np.ravel_multi_index(tuple(index), page_shape)))
+            else:
+                keys = [int(np.ravel_multi_index(tuple(index), page_shape))]
+
+            vol = np.asarray(series.asarray(key=keys))
+    except Exception as exc:  # noqa: BLE001 — best-effort read
+        logger.warning("_load_zyx_from_hyperstack(%s) failed: %s", file_path, exc)
+        # Confirmed hyperstack -> report "no data"; otherwise let the caller try
+        # the plain reader, which is the correct path for a simple Z-stack.
+        return None if confirmed_hyperstack else _NOT_HYPERSTACK
+
+    if vol.ndim == 2:
+        vol = vol[np.newaxis, :, :]
+    return vol
 
 
 def load_zstack_from_tiff_folder(
@@ -535,6 +856,12 @@ def load_zstack_from_tiff_folder(
             slices.append(np.asarray(arr))
         return np.stack(slices, axis=0)
 
-    # Single file is the full Z-stack.
+    # Single file: either a plain Z-stack, or a hyperstack that carries the
+    # T/C axes internally (the filenames then hold no T/C tokens to match on).
     file_path = subset.iloc[0]["file_path"]
+    hyperstack = _load_zyx_from_hyperstack(file_path, t=t, c=c)
+    if hyperstack is not _NOT_HYPERSTACK:
+        # An ndarray, or None when this file has no such (t, c) — matching the
+        # multi-file branch above, which returns None on no match.
+        return hyperstack
     return _load_plain_tiff_zyx_local(file_path)

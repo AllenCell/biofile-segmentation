@@ -906,7 +906,14 @@ def stage_tiff_folder_to_canonical(
 
     import tifffile
 
-    from bfs2.io.tiff_folder import DEFAULT_REGEX_NAME, DEFAULT_REGEX_PRESETS, TiffFolderLayout, scan_tiff_folder
+    from bfs2.io.tiff_folder import (
+        DEFAULT_REGEX_NAME,
+        DEFAULT_REGEX_PRESETS,
+        TiffFolderLayout,
+        load_zstack_from_tiff_folder,
+        read_tiff_axis_sizes,
+        scan_tiff_folder,
+    )
 
     src = Path(raw_path)
     if not src.is_dir():
@@ -1028,6 +1035,61 @@ def stage_tiff_folder_to_canonical(
         scene_dir = output_dir / f"{raw_path_stem}_S{scene_idx}"
         scene_dir.mkdir(parents=True, exist_ok=True)
         staged_scenes.append(scene_dir)
+
+        # A single file whose name carries no T/C tokens may still hold those
+        # axes internally (an ImageJ/OME hyperstack, e.g. TZCYX). Grouping only
+        # by the filename-parsed (t, c) would emit ONE canonical file holding
+        # the whole 5D array, which every downstream stage then misreads as a
+        # single Z-stack. Enumerate the in-file axes and split them out.
+        hyperstack_tc: list[tuple[int, int]] | None = None
+        if len(scene_df) == 1 and scene_df["t"].isna().all() and scene_df["c"].isna().all():
+            axis_sizes = read_tiff_axis_sizes(Path(scene_df.iloc[0]["file_path"]))
+            n_t_in_file = int(axis_sizes.get("T", 1))
+            n_c_in_file = int(axis_sizes.get("C", 1))
+            if n_t_in_file > 1 or n_c_in_file > 1:
+                # t is 1-based (canonical filenames and load_zstack_from_tiff_folder
+                # both use the filelist convention); c is 0-based.
+                hyperstack_tc = [(t, c) for t in range(1, n_t_in_file + 1) for c in range(n_c_in_file)]
+                logger.info(
+                    "stage_tiff_folder_to_canonical: %s carries T=%d C=%d internally; "
+                    "splitting into %d canonical file(s)",
+                    Path(scene_df.iloc[0]["file_path"]).name,
+                    n_t_in_file,
+                    n_c_in_file,
+                    len(hyperstack_tc),
+                )
+
+        if hyperstack_tc is not None:
+            for t_int, c_int in hyperstack_tc:
+                if selected_channels is not None and c_int not in selected_channels:
+                    continue
+                if selected_timepoints is not None and t_int not in selected_timepoints:
+                    continue
+
+                out_path = scene_dir / f"{raw_path_stem}_S{scene_idx}_C{c_int}_T{t_int:04d}.tif"
+                if safe_path_exists(out_path):
+                    logger.debug("Staged file already exists, skipping: %s", out_path)
+                    continue
+
+                vol = load_zstack_from_tiff_folder(
+                    src, scene_idx=scene_idx, t=t_int, c=c_int, layout=layout, df=scene_df
+                )
+                if vol is None:
+                    raise ValueError(
+                        f"stage_tiff_folder_to_canonical: could not read T={t_int} C={c_int} from {src} "
+                        f"(the file declares T={n_t_in_file}, C={n_c_in_file}). "
+                        f"Check tp_range and channels_to_process against the file's internal axes, "
+                        f"or correct the axes metadata in the source TIFF."
+                    )
+                if vol.ndim == 2:
+                    vol = vol[np.newaxis, :, :]
+                tifffile.imwrite(
+                    win_safe_path(out_path),
+                    vol,
+                    ome=embed_ome,
+                    metadata=ome_meta if embed_ome else None,
+                )
+            continue
 
         # Group rows into (t, c) z-stacks.
         # Build an ordered list of (t, c) tuples present for this scene.

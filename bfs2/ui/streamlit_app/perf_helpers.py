@@ -185,6 +185,26 @@ def resolve_stale_selection(current: Any, options: list[Any]) -> Any:
     return options[0]
 
 
+def coerce_channel_index(value: Any, fallback: int) -> int:
+    """Coerce a channel widget value to an int channel index.
+
+    Streamlit hands a selectbox/multiselect value back as the raw *formatted*
+    label string whenever that label is no longer one of the widget's current
+    options -- which happens on the rerun that loads a file whose channel names
+    differ from the previous file's (the browser still submits the old label).
+    ``on_change`` callbacks run before the page can validate widget state, so
+    they see e.g. ``"0: 488"`` where an int index is expected.
+
+    The channel labels are ``"<idx>: <name>"``, so recover the leading index
+    when it is there and fall back to ``fallback`` otherwise.
+    """
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        head = str(value).split(":", 1)[0].strip()
+        return int(head) if head.isdigit() else fallback
+
+
 # --------------------------------------------------------------------------- #
 # Bounded LRU cache (U22 / U4 support)
 # --------------------------------------------------------------------------- #

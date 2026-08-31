@@ -55,6 +55,27 @@ if USE_GPU:
             pass
 
 
+def _pair_overlap_counts(pairs, base: int):
+    """Count co-occurrences of encoded ``(prev_label, curr_label)`` pairs on GPU.
+
+    Returns ``(prev_labels, curr_labels, counts)`` for pairs that actually share
+    at least one voxel, sorted by ``(prev_label, curr_label)`` — the same order
+    ``cp.nonzero`` yielded from the dense matrix this replaced.
+
+    A dense ``cp.bincount(pairs, minlength=(max_prev+1) * (max_curr+1))``
+    allocates one bin per label PAIR, which is quadratic in the label count:
+    ~2600 nuclei per frame already needs 6.9M bins, and every bin but the few
+    thousand co-occurring ones was discarded by the ``cp.nonzero`` that
+    immediately followed. It is also the exact shape that trips a CuPy 14.1.1
+    bug — a bincount with a large ``minlength`` AND a large input raises
+    ``cudaErrorIllegalAddress``, poisoning the CUDA context so the NEXT
+    timepoint dies at an unrelated ``cp.asarray``. Counting only the pairs that
+    occur avoids both the quadratic allocation and the bug.
+    """
+    pair_ids, counts = cp.unique(pairs, return_counts=True)
+    return pair_ids // base, pair_ids % base, counts
+
+
 def compute_intersection_counts_gpu(
     prev_mask: np.ndarray, curr_mask: np.ndarray, max_prev_label: int, max_curr_label: int
 ) -> np.ndarray | None:
@@ -100,11 +121,37 @@ def compute_intersection_counts_gpu(
         pid = prev_flat[valid]
         cid = curr_flat[valid]
 
+        # max_prev_label / max_curr_label are caller-supplied. If either
+        # under-reports what the mask actually contains, the `pid * key_base +
+        # cid` encoding stops being injective -- e.g. with key_base=2, (1, 3)
+        # and (2, 1) both encode to 5 -- so counts merge onto the wrong label
+        # pair, and the ids also run past the dense array this returns. Refuse
+        # the call instead of returning quietly wrong overlaps.
+        observed_prev = int(pid.max())
+        observed_curr = int(cid.max())
+        if observed_prev > int(max_prev_label) or observed_curr > int(max_curr_label):
+            logger.debug(
+                "GPU intersection count: declared maxima (prev=%s, curr=%s) do not cover "
+                "observed labels (prev=%d, curr=%d)",
+                max_prev_label,
+                max_curr_label,
+                observed_prev,
+                observed_curr,
+            )
+            return None
+
         # Encode pairs as single integers for bincount
         key_base = int(max_curr_label + 1)
         pairs = pid.astype(cp.int64) * key_base + cid.astype(cp.int64)
 
-        counts = cp.bincount(pairs, minlength=(int(max_prev_label) + 1) * (int(max_curr_label) + 1))
+        # Scatter the sparse pair counts into the dense flat array this
+        # function contracts to return. Building it with a single
+        # cp.bincount(minlength=(max_prev+1)*(max_curr+1)) hits the same CuPy
+        # 14.1.1 illegal-address bug described in _pair_overlap_counts. The
+        # guard above makes the dense length sufficient for every pair id.
+        pair_ids, pair_counts = cp.unique(pairs, return_counts=True)
+        counts = cp.zeros((int(max_prev_label) + 1) * (int(max_curr_label) + 1), dtype=pair_counts.dtype)
+        counts[pair_ids] = pair_counts
 
         return cp.asnumpy(counts)
 
@@ -358,7 +405,9 @@ def gpu_overlap_hungarian(
         areas_prev = cp.bincount(prev_gpu.ravel())
         areas_curr = cp.bincount(curr_gpu.ravel())
 
-        max_prev_label = int(cp.max(prev_gpu))
+        # Only the curr max is needed now: it is the pair-encoding base. The
+        # prev max was the other dimension of the dense matrix that
+        # _pair_overlap_counts replaced.
         max_curr_label = int(cp.max(curr_gpu))
 
         pf = prev_gpu.ravel()
@@ -370,13 +419,13 @@ def gpu_overlap_hungarian(
             cid = cf[valid]
             base = int(max_curr_label + 1)
             pairs = pid.astype(cp.int64) * base + cid.astype(cp.int64)
-            counts = cp.bincount(pairs, minlength=(max_prev_label + 1) * (max_curr_label + 1))
-            inter_mat = counts.reshape((max_prev_label + 1, max_curr_label + 1))
+            # Sparse pair counts — see _pair_overlap_counts. Only label pairs
+            # that actually share a voxel exist here, in the same (prev, curr)
+            # sorted order the dense nonzero() produced.
+            p_labels, c_labels, inter_counts = _pair_overlap_counts(pairs, base)
 
             prev_label_to_idx = {n.label_id: i for i, n in enumerate(prev_nuclei)}
             curr_label_to_idx = {n.label_id: i for i, n in enumerate(curr_nuclei)}
-
-            p_labels, c_labels = cp.nonzero(inter_mat)
 
             if p_labels.size > 0:
                 p_np = cp.asnumpy(p_labels)
@@ -388,7 +437,7 @@ def gpu_overlap_hungarian(
                     p_labels = p_labels[keep_idx]
                     c_labels = c_labels[keep_idx]
 
-                    inter_vals = inter_mat[p_labels, c_labels].astype(cp.float32)
+                    inter_vals = inter_counts[keep_idx].astype(cp.float32)
                     overlap_prev = inter_vals / cp.maximum(areas_prev[p_labels], 1)
                     overlap_curr = inter_vals / cp.maximum(areas_curr[c_labels], 1)
                     good = (overlap_prev >= min_overlap_fraction) & (overlap_curr >= min_overlap_fraction)
