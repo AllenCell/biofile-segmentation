@@ -773,6 +773,47 @@ def test_console_exposes_every_base_command_to_fire():
 
 
 @pytest.mark.unit
+def test_console_exposes_every_base_subcommand_group_to_fire():
+    """Every BFS2CLI subcommand GROUP must be an attribute of the console too.
+
+    A group (`bfs beaker ...`, `bfs tune ...`, `bfs analytics ...`) is an object
+    bound in `BFS2CLI.__init__`, not a method, so it is NOT callable -- which is
+    why the command check above cannot see it. `analytics` shipped unreachable
+    for exactly that reason while `docs/cli.md` listed it as a top-level
+    subcommand: `dir()` does not report a name answered only by `__getattr__`,
+    so Fire exits with "Could not consume arg: analytics".
+    """
+    from bfs2.cli import BFS2CLI
+    from bfs2.cli_entry import BFS2Console
+
+    base = BFS2CLI()
+    console = BFS2Console()
+
+    # A group is an instance of a class defined in bfs2.cli (BeakerCommands,
+    # TuneCommands, AnalyticsCommands) -- not a bound method and not plain data.
+    base_groups = {
+        name for name in vars(base) if not name.startswith("_") and type(getattr(base, name)).__module__ == "bfs2.cli"
+    }
+    assert base_groups, "expected BFS2CLI to bind at least one subcommand group"
+
+    missing = base_groups - {name for name in dir(console) if not name.startswith("_")}
+    assert not missing, (
+        f"BFS2CLI subcommand group(s) {sorted(missing)} are not attributes of BFS2Console, so "
+        f"Fire cannot route them and `bfs {sorted(missing)[0]} <subcommand>` fails with "
+        f"'Could not consume arg'. Bind them in CSVParityBFS2CLI.__init__ alongside self.beaker."
+    )
+
+    # Presence of the name is not enough: Fire dispatches to whatever object the
+    # attribute holds, so a group bound to None or to the wrong instance would
+    # satisfy the check above and still break `bfs <group> <subcommand>`.
+    for name in sorted(base_groups):
+        assert getattr(console, name) is getattr(console._base, name), (
+            f"BFS2Console.{name} is not the same object as BFS2CLI.{name}; Fire would dispatch "
+            f"`bfs {name} <subcommand>` to the wrong target."
+        )
+
+
+@pytest.mark.unit
 def test_console_profile_timing_delegates_to_base(monkeypatch):
     """BFS2Console.profile_timing forwards its arguments to BFS2CLI.profile_timing."""
     from bfs2.cli_entry import BFS2Console

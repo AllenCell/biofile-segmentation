@@ -66,7 +66,7 @@ Markers are defined in `pytest.ini` (which takes precedence over `pyproject.toml
 | `requires_cellpose` | Needs Cellpose model weights | Slow | Mixed |
 | `requires_data` | Needs external sample data on disk | Varies | No |
 
-**Total:** 3,000+ tests across 147 files — CI excludes `slow`, `gpu`, `requires_cellpose`, and `gui` so it stays under the GitHub Actions budget.
+**Total:** 9,500+ tests across 464 files — CI excludes `slow`, `gpu`, `requires_cellpose`, and `gui` so it stays under the GitHub Actions budget.
 
 ---
 
@@ -892,6 +892,6 @@ gh run download <run-id>
 
 ---
 
-**Test Count:** 3,000+ tests across 147 files
+**Test Count:** 9,500+ tests across 464 files
 **Python:** 3.13 (CI), 3.13-3.14 (supported)
 **CI/CD:** GitHub Actions — Ubuntu + Windows, Codecov coverage

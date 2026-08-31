@@ -74,12 +74,19 @@ BFS2 (Bioimage Feature Suite 2) is a comprehensive pipeline for processing 3D+ti
 
 For the per-release changelog see [`docs/CHANGELOG.md`](CHANGELOG.md).
 
-### v2.13.0 (Current)
+### v2.31.x (Current)
+- Blocking `mypy` gate in CI — 454 findings cleared, no per-module overrides
+- Reproducible GPU performance benchmark harness — see [Performance Benchmark](performance-benchmark.md)
+- Broadened microscope-format coverage via the bioio plugin ecosystem (`bfs formats`)
+- Measured timelapse intervals from ND2/CZI acquisition times (`bfs profile-timing`)
+- Parameter registry audit: every pipeline- and UI-read key registered, dead keys removed
+- 9,500+ tests across 464 files, CI on Ubuntu and Windows (Python 3.13)
+- Parameter guide auto-generated from `bfs2/config/_default_params.py` (724 parameters)
+
+### v2.13.x highlights
 - Multi-minute stall fix in feature `Neighbors` at large "Expand by pixels" distances
 - Bidirectional AllenCell mirror sync — see [AllenCell Mirror](allencell-mirror.md)
-- 3,000+ tests across 147 files, CI on Ubuntu and Windows (Python 3.13)
 - Python minimum raised to 3.13; 3.14 supported, 3.14t experimental
-- Parameter guide auto-generated from `bfs2/config/_default_params.py` (576 parameters)
 
 ### v2.2.x – v2.12.x highlights
 - Docker containerization and AI2 Beaker cluster support for distributed processing

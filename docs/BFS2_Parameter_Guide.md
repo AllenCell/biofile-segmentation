@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **723** — io: 21, preprocessing: 87, denoise: 50, segment: 199, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **724** — io: 21, preprocessing: 87, denoise: 50, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -177,7 +177,7 @@ _50 parameter(s) in stage `denoise`._
 | `denoise_cudnn_benchmark` | `true` | Enable cuDNN benchmark autotune (one-time cost, faster subsequent inference) |
 | `denoise_use_bfloat16` | `False` | Use bfloat16 precision for denoise inference |
 | `denoise_compile_model` | `False` | Use torch.compile for the denoise net |
-| `denoise_use_tensorrt` | `False` | Use ONNX->TensorRT engine for denoise net (cached .plan) |
+| `denoise_use_tensorrt` | `True` | Use ONNX->TensorRT engine for denoise net (cached .plan) |
 | `denoise_trt_cache_dir` | `_(empty)_` | Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH) |
 | `denoise_max_runtime_s` | `0` | Denoise watchdog: kill a shard after this many seconds (0 = no limit) |
 | `denoise_stall_timeout_s` | `1800` | Denoise watchdog: kill a shard after this many seconds without output |
@@ -203,7 +203,7 @@ _50 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_199 parameter(s) in stage `segment`._
+_200 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -251,7 +251,7 @@ _199 parameter(s) in stage `segment`._
 | `seg_gpu_devices` | `auto` | GPU device IDs (comma-separated, or 'auto' for all) |
 | `seg_gpu_slots_per_device` | `1` | Max concurrent segmentation tasks per GPU |
 | `seg_gpu_auto_tune` | `True` | Auto-tune segmentation GPU slots |
-| `seg_use_tensorrt` | `False` | Use TensorRT optimization for faster Cellpose inference |
+| `seg_use_tensorrt` | `True` | Use TensorRT optimization for faster Cellpose inference |
 | `seg_use_bfloat16` | `True` | Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM) |
 | `seg_generate_performance_report` | `False` | Generate performance report CSV after segmentation |
 | `seg_obj_filtering` | `False` | Enable object filtering |
@@ -264,6 +264,8 @@ _199 parameter(s) in stage `segment`._
 | `seg_filter_cyto_by_nuclei` | `False` | Filter cell masks by nuclei overlap |
 | `seg_anisotropy_override` | `false` | Override auto-calculated anisotropy ratio |
 | `seg_anisotropy_override_value` | `1.0` | Explicit anisotropy ratio value when override enabled |
+| `cellpose_model_dir` | `models/segmentation_models` | Root folder for bundled Cellpose models (relative to repo root) |
+| `cellpose_variant` | `_(empty)_` | Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout) |
 | `seg_model_nuc` | `_(empty)_` | Cellpose nuclei model: absolute path to a custom weights file, a built-in name (cpsam, cpsam_v2, cpdino, cpdino-vitb), or empty for the built-in 'cpsam' default |
 | `seg_nuclei_method` | `3d_flows` | Nuclei segmentation method: 2d_stitched, 3d_flows |
 | `seg_nuclei_flow_threshold` | `0.0` | Nuclei flow threshold |

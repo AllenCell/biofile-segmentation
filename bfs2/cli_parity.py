@@ -220,10 +220,14 @@ class CSVParityBFS2CLI:
     def __init__(self) -> None:
         """Create a composed legacy CLI instance for shared helper delegation."""
         self._base = _BaseBFS2CLI()
-        self.beaker = self._base.beaker
         # Expose subcommand groups explicitly so Fire lists them (the __getattr__
-        # fallback alone keeps them out of `bfs --help`).
+        # fallback alone keeps them out of `bfs --help`). A group is an object,
+        # not a function, so the routing guard test has to look for it separately
+        # from the plain commands -- `analytics` was unreachable for exactly that
+        # reason while `docs/cli.md` advertised it.
+        self.beaker = self._base.beaker
         self.tune = self._base.tune
+        self.analytics = self._base.analytics
 
     def __getattr__(self, name: str) -> Any:
         """Delegate attribute access for base-CLI internals to the composed instance.

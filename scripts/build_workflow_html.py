@@ -39,12 +39,18 @@ PAGES_BASE_URL = "https://allencell.github.io/biofile-segmentation/latest/workfl
 DISCUSSIONS_ENABLED = False
 
 # Files we render with the workflow template.
+# Every non-index *.md under docs/workflows/ belongs here. The list is explicit
+# rather than a glob so page order is stable, but that means a new workflow doc
+# is silently skipped until it is added -- `analytics` sat unrendered for exactly
+# that reason while mkdocs listed it under Workflows and the module docstring
+# above promised to render every file.
 GENERIC_PAGES = [
     "gui-to-batch",
     "single-file-pipeline",
     "individual-stages-resume",
     "direct-cli",
     "python-api-and-service",
+    "analytics",
 ]
 
 TRAINING_RECIPES = [
