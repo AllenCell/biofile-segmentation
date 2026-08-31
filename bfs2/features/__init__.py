@@ -45,7 +45,33 @@ Refactored from original cp_measure_extract_async_memaware_gpu_only_v2.py
 All algorithms preserved exactly for output compatibility.
 """
 
+import warnings
 from typing import TYPE_CHECKING
+
+
+def ignore_third_party_escape_warnings() -> None:
+    """Silence the invalid-escape SyntaxWarnings emitted by cp_measure/mahotas.
+
+    Both packages put reStructuredText escapes (``\\ ``, ``\\*``, ``\\|``) in
+    plain, non-raw docstrings. Python 3.12+ reports those as SyntaxWarning
+    while byte-compiling, so any run with a cold ``__pycache__`` interleaves a
+    dozen upstream warnings with the CP measurement progress bar.
+
+    Called at ``bfs2.features`` import time: every path into cp_measure imports
+    a ``bfs2.features`` submodule first, so the filter is in place before the
+    compile. ``append=True`` keeps a caller's own policy (e.g.
+    ``-W error::SyntaxWarning``) ahead of ours, and makes repeat calls a no-op.
+    """
+    warnings.filterwarnings(
+        "ignore",
+        message=r"invalid escape sequence",
+        category=SyntaxWarning,
+        module=r".*[\\/](cp_measure|mahotas)[\\/].*",
+        append=True,
+    )
+
+
+ignore_third_party_escape_warnings()
 
 # Lazy import mapping: attribute name -> (module, attribute)
 _LAZY_IMPORTS = {
@@ -82,6 +108,7 @@ def __getattr__(name: str):
     if name in _LAZY_IMPORTS:
         module_path, attr_name = _LAZY_IMPORTS[name]
         import importlib
+
         module = importlib.import_module(module_path, __package__)
         return getattr(module, attr_name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
