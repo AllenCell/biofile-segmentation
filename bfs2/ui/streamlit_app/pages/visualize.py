@@ -7,6 +7,7 @@ for creating publication-ready visualizations.
 
 from __future__ import annotations
 
+import glob
 import json
 from datetime import datetime
 from pathlib import Path
@@ -38,7 +39,7 @@ except ImportError:
 
 
 @st.cache_data(ttl=60, show_spinner=False)
-def _cached_preview_z_bound(source_path: str, _mtime_token: int) -> int:
+def _cached_preview_z_bound(source_path: str, mtime_token: int) -> int:
     """Return the 0-based max Z index for the Quick Preview slider (U26).
 
     Reads only the TIFF header (no pixel data) via ``get_tiff_metadata`` and
@@ -1605,6 +1606,10 @@ def get_available_data(params: dict, project_root: Path) -> list:
 
 def get_formats_for_type(export_type: str) -> list:
     """Get valid export formats for a given export type."""
+    if export_type == "Max Projection":
+        # Raster only: _write_projection_image cannot emit a vector container,
+        # so offering SVG/PDF here only produces an export error at click time.
+        return ["PNG", "TIFF"]
     if "Movie" in export_type or "Video" in export_type:
         return ["MP4", "GIF", "AVI", "WebM"]
     elif "Series" in export_type or "Montage" in export_type:
@@ -2643,7 +2648,7 @@ def render_preview_image(
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def _cached_load_tracking_data(project_root_str: str, _mtime_token: int) -> dict | None:
+def _cached_load_tracking_data(project_root_str: str, mtime_token: int) -> dict | None:
     """Cached tracking JSON load (U25), keyed on the tracked/ dir mtime token."""
     tracked_dir = Path(project_root_str) / "tracked"
     if not tracked_dir.exists():
@@ -2665,7 +2670,7 @@ def load_tracking_data(project_root: Path) -> dict | None:
 
 
 @st.cache_data(ttl=300, show_spinner=False)
-def _cached_load_feature_data(project_root_str: str, _mtime_token: int) -> pd.DataFrame | None:
+def _cached_load_feature_data(project_root_str: str, mtime_token: int) -> pd.DataFrame | None:
     """Cached feature-table load (U25), keyed on the features/ dir mtime token."""
     import pandas as pd
 
@@ -2695,7 +2700,9 @@ def load_feature_data(project_root: Path) -> pd.DataFrame | None:
     return _cached_load_feature_data(str(project_root), dir_mtime_token(project_root / "features"))
 
 
-def find_image_files(project_root: Path, data_type: str) -> list[Path]:
+def find_image_files(
+    project_root: Path, data_type: str, scene: str | None = None, channel: int | None = None
+) -> list[Path]:
     """Find and sort TIFF files by timepoint.
 
     Parameters
@@ -2709,23 +2716,53 @@ def find_image_files(project_root: Path, data_type: str) -> list[Path]:
     if not base_dir.exists():
         return []
 
-    # Find subdirectories
-    subdirs = [d for d in base_dir.iterdir() if d.is_dir()]
+    # Scene folders were taken as `subdirs[0]` from an UNSORTED iterdir(), so
+    # which scene you got depended on filesystem order. Sort them.
+    subdirs = sorted((d for d in base_dir.iterdir() if d.is_dir()), key=lambda d: d.name)
+
     if not subdirs:
-        # No subdirs, check for files directly
         tiff_files = list(base_dir.glob("*.tif*"))
     else:
-        # Use first subdir
-        tiff_files = list(subdirs[0].glob("*.tif*"))
+        if scene is not None:
+            chosen = next((d for d in subdirs if d.name == scene), None)
+            if chosen is None:
+                return []
+        else:
+            chosen = subdirs[0]
+        # rglob, not glob: the real layout nests
+        # `preprocessed/<stem>_S<n>/...`, and crop outputs nest one deeper
+        # (`preprocessed/Raw_Crop/S0/*.tif`), where a one-level glob found
+        # nothing at all.
+        tiff_files = list(chosen.rglob("*.tif*"))
+        if not tiff_files and scene is None:
+            # A flat layout can still hold a non-scene directory (`qc/`, `logs/`,
+            # `.ipynb_checkpoints/`). Sorting then picks that as `chosen`, rglob
+            # finds nothing, and the caller raises FileNotFoundError even though
+            # TIFFs sit directly under base_dir. Fall back to those.
+            tiff_files = list(base_dir.glob("*.tif*"))
 
-    # Sort by numeric suffix (e.g., _t001.tif)
-    def extract_number(p: Path) -> int:
-        match = re.search(r"_t?(\d+)\.tif", p.name, re.IGNORECASE)
-        if match:
-            return int(match.group(1))
-        return 0
+    if not tiff_files:
+        return []
 
-    return sorted(tiff_files, key=extract_number)
+    # Keep a single channel. A scene holding C0 and C1 otherwise yields two
+    # files per timepoint, so the caller silently interleaves channels.
+    def channel_of(p: Path) -> int | None:
+        m = re.search(r"_C(\d+)_", p.name, re.IGNORECASE)
+        return int(m.group(1)) if m else None
+
+    channels = {c for c in (channel_of(f) for f in tiff_files) if c is not None}
+    if channels:
+        wanted = channel if channel is not None else min(channels)
+        tiff_files = [f for f in tiff_files if channel_of(f) == wanted]
+
+    # Sort by timepoint. The real names are `..._C{c}_T{t:04d}.tif`, which the
+    # old `_t?(\d+)\.tif` pattern did not match, so everything scored 0 and the
+    # order was whatever the filesystem returned.
+    def timepoint_of(p: Path) -> tuple[int, str]:
+        m = re.search(r"_T(\d+)", p.name, re.IGNORECASE) or re.search(r"_t?(\d+)\.tif", p.name, re.IGNORECASE)
+        return (int(m.group(1)) if m else 0, p.name)
+
+    return sorted(tiff_files, key=timepoint_of)
 
 
 def get_scale_factor(scale_str: str) -> float:
@@ -2809,6 +2846,28 @@ def run_export(
 
             output_file = export_dir / f"{export_name}.{export_format.lower()}"
 
+            # Snapshot what is already on disk. Anything present now predates this
+            # run and cannot count as evidence that it succeeded.
+            #
+            # Compare against the SNAPSHOT, not against a wall-clock stamp: file
+            # mtimes on Windows come from the ~15.6 ms system tick while
+            # time.time_ns() is high-resolution, so a file written milliseconds
+            # after the stamp can carry an mtime BELOW it and be misread as stale.
+            # This comparison is clock-independent.
+            def _snapshot() -> dict[str, tuple[int, int]]:
+                snap = {}
+                # glob.escape: `[` and `?` in a user-supplied name are wildcards
+                # and would silently change which files this matches.
+                for f in export_dir.glob(f"{glob.escape(export_name)}*"):
+                    try:
+                        st = f.stat()
+                    except OSError:
+                        continue
+                    snap[str(f)] = (st.st_mtime_ns, st.st_size)
+                return snap
+
+            before = _snapshot()
+
             if export_type == "Max Projection":
                 export_max_projection(output_file, params, project_root)
             elif export_type == "Z-Stack Movie":
@@ -2821,30 +2880,164 @@ def run_export(
                 export_montage(output_file, params, project_root)
             elif export_type == "Timepoint Series":
                 export_timepoint_series(output_file, params, project_root)
+            else:
+                st.error(f"Unknown export type: {export_type}")
+                return
 
-            st.success(f"Exported to: {output_file}")
+            # Only claim success for a file written DURING this run. Checking
+            # mere existence is not enough: several exporters return quietly
+            # when they find no input, and a leftover file from an earlier
+            # export would then be reported as a fresh success.
+            # Produced == created during this run, or changed while it ran.
+            after = _snapshot()
+            produced = sorted(Path(path) for path, meta in after.items() if before.get(path) != meta)
+            if produced:
+                st.success(f"Exported to: {produced[0]}")
+            else:
+                st.error(
+                    f"Export produced no output for {export_type}. "
+                    f"Check that the required input data exists under {project_root}."
+                )
 
         except Exception as e:
             st.error(f"Export error: {e}")
 
 
-def export_max_projection(output_file: Path, params: dict, project_root: Path):
-    """Export max projection image."""
+def _write_projection_image(output_file: Path, array: np.ndarray) -> None:
+    """Write a projection into the container the chosen Format implies.
+
+    The Format selector only ever set the file *extension* -- every write here
+    went through ``tifffile``. Selecting PNG therefore produced a file named
+    ``.png`` that ``file(1)`` reports as ``TIFF image data`` and that imageio
+    refuses to open. The sibling exporters (feature heatmap, montage, timepoint
+    series) already branch on the suffix; this matches them.
+
+    Non-TIFF containers cannot hold floats, and ``mean``/``std``/``sum``
+    projections promote to float64, so those are min-max scaled to uint16 for
+    display. TIFF keeps the exact values.
+    """
     import tifffile
 
-    # Load preprocessed data
-    preprocessed_dir = project_root / "preprocessed"
-    if preprocessed_dir.exists():
-        tiff_files = list(preprocessed_dir.glob("*.tif*"))
-        if tiff_files:
-            data = tifffile.imread(str(tiff_files[0]))
-            if data.ndim >= 3:
-                # Max project along Z axis (assuming TZCYX or ZCYX)
-                max_proj = data.max(axis=-3 if data.ndim > 3 else 0)
-            else:
-                max_proj = data
+    suffix = output_file.suffix.lower()
+    if suffix in (".tif", ".tiff"):
+        tifffile.imwrite(str(output_file), array)
+        return
+    # Validate the suffix BEFORE the dependency check. Reversed, a .svg target in
+    # an environment without imageio raised "Writing .svg requires imageio",
+    # telling the user to install a package that cannot make SVG work either --
+    # and it made the vector-format test depend on imageio being present.
+    if suffix not in (".png", ".jpg", ".jpeg"):
+        raise ValueError(
+            f"Cannot write a projection as {suffix}: it is a raster image. "
+            f"Choose PNG or TIFF for Max Projection exports."
+        )
+    if not HAS_IMAGEIO:
+        raise RuntimeError(
+            f"Writing {suffix} requires imageio, which is not installed. Choose the TIFF format, or install imageio."
+        )
 
-            tifffile.imwrite(str(output_file), max_proj)
+    arr = np.asarray(array)
+    if arr.dtype in (np.uint8, np.uint16):
+        iio.imwrite(str(output_file), arr)
+        return
+
+    # Everything else is rescaled, never truncated. astype(np.uint16) WRAPS:
+    # a sum projection is uint32, and two 65535 slices sum to 131070, which
+    # lands as 65534 -- silent corruption in the writer added to prevent it.
+    finite = np.isfinite(arr) if arr.dtype.kind == "f" else np.ones(arr.shape, dtype=bool)
+    if not finite.any():
+        iio.imwrite(str(output_file), np.zeros(arr.shape, dtype=np.uint16))
+        return
+    lo = float(arr[finite].min())
+    hi = float(arr[finite].max())
+    if hi <= lo:
+        # Constant image: preserve the level when it fits, rather than zeroing.
+        level = int(np.clip(lo, 0, 65535)) if lo == lo else 0
+        iio.imwrite(str(output_file), np.full(arr.shape, level, dtype=np.uint16))
+        return
+    scaled = (np.clip(arr.astype(np.float64), lo, hi) - lo) / (hi - lo) * 65535.0
+    iio.imwrite(str(output_file), scaled.astype(np.uint16))
+
+
+def export_max_projection(output_file: Path, params: dict, project_root: Path) -> None:
+    """Export a Z projection.
+
+    Honours ``proj_type`` (max/mean/sum/std) and ``proj_z_range``. Both are
+    collected by the UI but were previously ignored: the projection was always
+    a max over the full stack, so mean/sum/std silently produced max.
+
+    Raises
+    ------
+    FileNotFoundError
+        If no source image is found, so the caller does not report success for
+        an export that wrote nothing.
+    """
+    import re
+
+    import numpy as np
+    import tifffile
+
+    # A plain glob of `preprocessed/` found nothing under the real layout,
+    # which nests scene folders (`<stem>_S<n>/`) and can nest deeper still for
+    # crop outputs. find_image_files handles both.
+    tiff_files = find_image_files(project_root, "preprocessed")
+    if not tiff_files:
+        raise FileNotFoundError(f"No preprocessed images found under {project_root / 'preprocessed'}")
+
+    data = tifffile.imread(str(tiff_files[0]))
+    if data.ndim < 3:
+        _write_projection_image(output_file, data)
+        return
+
+    z_axis = -3 if data.ndim > 3 else 0
+
+    z_range = str(params.get("proj_z_range", "") or "").strip()
+    if z_range:
+        match = re.match(r"^\s*(\d+)\s*-\s*(\d+)\s*$", z_range)
+        if not match:
+            raise ValueError(f"proj_z_range must look like '10-50', got {z_range!r}")
+        start, end = int(match.group(1)), int(match.group(2))
+        if start > end:
+            raise ValueError(f"proj_z_range start {start} is after end {end}")
+        z_count = data.shape[z_axis]
+        if start >= z_count:
+            raise ValueError(
+                f"proj_z_range {z_range!r} selects no Z slices: the stack has {z_count} (use indices 0-{z_count - 1})"
+            )
+        # An empty selection would export zeros for sum and NaNs for mean/std.
+        data = np.take(data, range(start, min(end + 1, z_count)), axis=z_axis)
+
+    projections = {
+        "max": np.max,
+        "mean": np.mean,
+        "sum": np.sum,
+        "std": np.std,
+    }
+    proj_type = str(params.get("proj_type", "max") or "max").lower()
+    if proj_type not in projections:
+        raise ValueError(f"Unknown proj_type {proj_type!r}. Valid: {', '.join(sorted(projections))}")
+
+    projected = projections[proj_type](data, axis=z_axis)
+    # mean/std/sum promote to float64; keep the source dtype for max so the
+    # output matches what the previous behaviour produced.
+    if proj_type == "max":
+        projected = projected.astype(data.dtype)
+    elif projected.dtype.itemsize == 8:
+        # numpy promotes these: mean/std -> float64, and sum over an unsigned
+        # source -> uint64. Either doubles the file size with no precision to
+        # gain from a uint16 input, and 64-bit samples are unusual in TIFF.
+        # Narrow to the 32-bit type of the SAME kind, and only when every value
+        # still fits -- silently wrapping a sum would be far worse than a large
+        # file. (Size/convention choice, NOT a readability fix: imageio and
+        # OpenCV both read float64 TIFFs. The unreadable files seen during
+        # /verify-app were TIFF bytes under a .png extension -- that is M07.)
+        narrowed = {"f": np.float32, "u": np.uint32, "i": np.int32}.get(projected.dtype.kind)
+        if narrowed is not None:
+            info = np.finfo(narrowed) if projected.dtype.kind == "f" else np.iinfo(narrowed)
+            if projected.size and float(np.nanmax(np.abs(projected))) <= float(info.max):
+                projected = projected.astype(narrowed)
+
+    _write_projection_image(output_file, projected)
 
 
 def export_zstack_movie(output_file: Path, params: dict, project_root: Path):

@@ -133,7 +133,7 @@ _CHANNEL_FILENAME_RE = CHANNEL_REGEX_LAST_RE
 
 
 @st.cache_data(ttl=30, show_spinner=False)
-def _cached_scan_channel_indices(source_dir: str, _mtime_token: int) -> set[int]:
+def _cached_scan_channel_indices(source_dir: str, mtime_token: int) -> set[int]:
     """Cached per-directory channel-index scan (U14).
 
     ``_detect_channel_indices`` previously ``rglob``-ed every TIFF on every
