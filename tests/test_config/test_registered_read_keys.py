@@ -12,7 +12,9 @@ from __future__ import annotations
 import pytest
 
 from bfs2.config._default_params import DEFAULT_PARAMS
+from bfs2.features.batch_processor import _resolve_timepoint_range
 from bfs2.preprocessing.denoise import _normalize_cuda_visible_devices
+from bfs2.segmentation.orchestrator import validate_segmentation_config
 from bfs2.tracking.orchestrator import _resolve_post_filter_config
 
 _BY_NAME = {p["Parameter"]: p for p in DEFAULT_PARAMS}
@@ -44,6 +46,30 @@ _REGISTERED_READ_KEYS = (
     ("crop_min_roi_x", "256", "load_data"),
     ("crop_min_roi_y", "256", "load_data"),
     ("crop_min_roi_z", "10", "load_data"),
+    ("feat_shape_basic", "", "features"),
+    ("feat_shape_advanced", "", "features"),
+    ("feat_percentiles", "", "features"),
+    ("feat_cp_areashape", "", "features"),
+    ("feat_cp_intensity", "", "features"),
+    ("feat_cp_texture", "", "features"),
+    ("feat_cp_neighbors", "", "features"),
+    ("feat_neighbors", "False", "features"),
+    ("feat_n_neighbors", "5", "features"),
+    ("feat_n_rings", "5", "features"),
+    ("feat_radial", "False", "features"),
+    ("cp_granularity_image_sample", "0.25", "features"),
+    ("cp_radial_max_radius", "100", "features"),
+    ("cp_timing_logs", "True", "features"),
+    ("label_free_models", "", "features"),
+    ("pipeline_use_gpu", "True", "pipeline"),
+    ("pipeline_continue_on_error", "False", "pipeline"),
+    ("viz_selected_annotation_file", "", "visualization"),
+    ("dist_features", "", "visualization"),
+    ("track_metrics", "track_length,velocity", "visualization"),
+    ("seg_brightfield_channel", "0", "segment"),
+    ("seg_use_denoised", "True", "segment"),
+    ("seg_use_raw", "False", "segment"),
+    ("seg_model_type", "cpsam", "segment"),
 )
 
 
@@ -98,3 +124,67 @@ def test_cuda_visible_devices_blank_is_unset_but_gpu_zero_survives():
     assert _normalize_cuda_visible_devices("0") == "0"
     assert _normalize_cuda_visible_devices(0) == "0"
     assert _normalize_cuda_visible_devices("0,1") == "0,1"
+
+
+@pytest.mark.unit
+def test_timepoint_range_reads_registered_csv_keys_first():
+    """batch_processor previously looked only for never-written feat_t_* synonyms."""
+    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "3", "feat_end_tp": "9"}) == (3, 9)
+    assert _resolve_timepoint_range({"all_timepoints": "False", "start_timepoint": 2, "end_timepoint": 7}) == (2, 7)
+    assert _resolve_timepoint_range({}) == (0, None)
+
+
+@pytest.mark.unit
+def test_timepoint_range_blank_and_sentinel_values_fall_back():
+    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "", "feat_end_tp": "-1"}) == (0, None)
+    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "abc", "feat_end_tp": "auto"}) == (0, None)
+    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_end_tp": "x"}) == (0, None)
+
+
+@pytest.mark.unit
+def test_lf_variant_preflight_reads_registered_csv_key(tmp_path):
+    """The variant check previously read only the request-path name, so a CSV's
+    lf_model_variant never triggered it."""
+    (tmp_path / "img.tif").write_bytes(b"II*\x00")
+    params = {
+        "seg_run_nuclei": "True",
+        "label_free_enabled": "True",
+        "label_free_model_dir": str(tmp_path),
+        "lf_model_variant": "no_such_variant",
+    }
+    with pytest.raises(ValueError, match="no_such_variant"):
+        validate_segmentation_config(params, tmp_path)
+    # existing variant passes the check
+    (tmp_path / "v2").mkdir()
+    params["lf_model_variant"] = "v2"
+    validate_segmentation_config(params, tmp_path)
+
+
+@pytest.mark.unit
+def test_cp_metric_list_defaults_stay_empty():
+    """batch_processor auto-enables CellProfiler from non-empty metric lists
+    (needs_cp_sizeshape / needs_cp_intensity), so populated registry defaults
+    would force CP on for every project regardless of feat_cp_enabled."""
+    by_name = {p["Parameter"]: p for p in DEFAULT_PARAMS}
+    for key in ("feat_shape_basic", "feat_shape_advanced", "feat_percentiles", "feat_cp_areashape", "feat_cp_intensity"):
+        assert by_name[key]["Value"] == "", f"{key} default must stay empty (opt-in)"
+
+
+@pytest.mark.unit
+def test_timepoint_range_tolerates_whitespace_padding():
+    assert _resolve_timepoint_range({"feat_all_timepoints": " true "}) == (0, None)
+    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": " 3 ", "feat_end_tp": " -1 "}) == (3, None)
+
+
+@pytest.mark.unit
+def test_lf_variant_blank_registered_key_falls_back_to_legacy_name(tmp_path):
+    (tmp_path / "img.tif").write_bytes(b"II*\x00")
+    params = {
+        "seg_run_nuclei": "True",
+        "label_free_enabled": "True",
+        "label_free_model_dir": str(tmp_path),
+        "lf_model_variant": "",
+        "label_free_model_variant": "legacy_missing",
+    }
+    with pytest.raises(ValueError, match="legacy_missing"):
+        validate_segmentation_config(params, tmp_path)

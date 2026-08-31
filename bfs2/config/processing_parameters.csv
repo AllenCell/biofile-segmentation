@@ -180,6 +180,7 @@ track_use_features,False,track,Use extracted features to refine tracking costs
 track_min_division_separation,5,track,Minimum frames between successive divisions of one track
 track_output_folder,,track,Explicit tracking output folder override (empty = auto)
 track_input_source,,features,Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto)
+track_metrics,"track_length,velocity",visualization,Track-statistics figure: metrics to plot
 feat_channels,0,features,Channels to measure
 voxel_xy_um,0.16,features,XY voxel size (um)
 voxel_z_um,0.5,features,Z voxel size (um)

@@ -5556,7 +5556,9 @@ def validate_segmentation_config(params: dict[str, Any], input_dir: str | Path |
                 f"Label-free model directory not found: '{lf_dir}'. Set label_free_model_dir to an existing directory."
             )
         else:
-            variant = str(params.get("label_free_model_variant", "")).strip()
+            # CSV carries lf_model_variant; label_free_model_variant is the
+            # request-path name — read both or the preflight never fires from CSV.
+            variant = str(params.get("lf_model_variant") or params.get("label_free_model_variant") or "").strip()
             if variant and not safe_path_exists(Path(lf_dir) / variant):
                 problems.append(f"Label-free model variant '{variant}' not found under '{lf_dir}'.")
 
