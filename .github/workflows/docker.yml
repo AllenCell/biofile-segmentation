@@ -186,6 +186,31 @@ jobs:
             echo "| size | $(du -sh "$MODELS_CACHE_DIR" | cut -f1) |"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Set up podman environment
+        run: |
+          # Rootless podman requires /run/user/UID to exist for OCI exit files.
+          # systemd-logind creates it on login, but the runner service has no
+          # PAM session, so it is absent unless loginctl linger is enabled.
+          # Fix: `sudo loginctl enable-linger $USER` once on the WSL machine.
+          RUN_USER="/run/user/$(id -u)"
+          if [ ! -d "$RUN_USER" ]; then
+            echo "::error::$RUN_USER does not exist. Run once on the WSL machine:"
+            echo "::error::  sudo loginctl enable-linger \$USER && sudo apt-get install -y crun"
+            exit 1
+          fi
+
+          # OCI runtime: prefer crun (podman's default), fall back to runc.
+          if command -v crun >/dev/null 2>&1; then
+            RUNTIME=$(command -v crun)
+          elif command -v runc >/dev/null 2>&1; then
+            RUNTIME=$(command -v runc)
+          else
+            echo "::error::Neither crun nor runc found. Run: sudo apt-get install -y crun"
+            exit 1
+          fi
+          echo "PODMAN_RUNTIME=$RUNTIME" >> "$GITHUB_ENV"
+          echo "OCI runtime: $RUNTIME ($("$RUNTIME" --version | head -1))"
+
       - name: Build and push (podman)
         env:
           TAGS: ${{ steps.meta.outputs.tags }}
@@ -216,6 +241,7 @@ jobs:
           # --format docker because podman defaults to OCI manifests and the
           # consumers of this image expect the Docker manifest type.
           podman build \
+            --runtime "$PODMAN_RUNTIME" \
             --layers \
             --format docker \
             --build-arg PYTHON_VERSION=3.13 \
