@@ -16,7 +16,7 @@ import streamlit as st
 
 from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
 from bfs2.utils.channel_naming import parse_channel_index
-from bfs2.utils.path_utils import join_paths, to_posix_path
+from bfs2.utils.path_utils import is_zarr_staging_path, join_paths, to_posix_path
 
 from ..params import get_param, get_params, save_params_csv_simple, set_param
 from ..state import add_completed_stage, get_state
@@ -659,6 +659,11 @@ def _discover_zarr_folders(project_root: Path) -> list[ZarrFolder]:
             return
         for entry in entries:
             if not entry.is_dir():
+                continue
+            if is_zarr_staging_path(entry.name):
+                # An unpublished conversion staging tree. Its suffix is not
+                # ``.zarr``, so without this the walk descends into it and lists
+                # the half-written store nested inside as a real output.
                 continue
             if entry.suffix == ".zarr":
                 dir_zarrs[str(entry.parent)].append(entry)
@@ -1703,6 +1708,7 @@ def _run_zarr_conversion(
 
     total = len(filtered_targets)
     overall_progress = st.progress(0, text="Starting conversion...")
+    failed_folders: list[str] = []
 
     # Process folders sequentially so each gets full GPU + SSD bandwidth.
     # Parallel folder conversion causes PCIe contention and thread starvation
@@ -1788,11 +1794,24 @@ def _run_zarr_conversion(
                     pipeline_steps=pipeline_steps,
                 )
                 n_converted = result.get("success", result.get("total", 0))
-                status.update(
-                    label=f"{folder_name}: {n_converted} files converted",
-                    state="complete",
-                )
+                # convert_folder reports per-position/per-file failures in its
+                # summary rather than raising, so reading only "success" showed a
+                # green "N files converted" for a folder that partly failed.
+                if result.get("status") == "failed":
+                    failed_folders.append(folder_name)
+                    n_failed = result.get("failed", 0)
+                    status.update(
+                        label=f"{folder_name}: FAILED ({n_failed} failed, {n_converted} converted)",
+                        state="error",
+                    )
+                    st.error(f"{folder_name}: {n_failed} item(s) failed to convert — see the log above.")
+                else:
+                    status.update(
+                        label=f"{folder_name}: {n_converted} files converted",
+                        state="complete",
+                    )
             except Exception as e:
+                failed_folders.append(folder_name)
                 logger.exception(f"Conversion failed for {folder_name}")
                 status.update(label=f"{folder_name}: FAILED", state="error")
                 st.error(f"Error converting {folder_name}: {e}")
@@ -1800,7 +1819,13 @@ def _run_zarr_conversion(
         overall_progress.progress(idx / total, text=f"Completed {idx}/{total} folders")
 
     overall_progress.progress(1.0, text="Conversion complete!")
-    st.success(f"OME-Zarr conversion finished for {total} folder(s)")
+    if failed_folders:
+        st.error(
+            f"OME-Zarr conversion finished with failures in {len(failed_folders)} of {total} folder(s): "
+            f"{', '.join(failed_folders)}"
+        )
+    else:
+        st.success(f"OME-Zarr conversion finished for {total} folder(s)")
     # New zarrs were just written — invalidate cached discovery so the next
     # render lists them.
     _discover_zarr_folders.clear()

@@ -116,6 +116,47 @@ def test_scan_zarr_outputs_recursive(temp_output_dir):
 
 
 @pytest.mark.unit
+def test_scan_zarr_outputs_skips_incomplete_staging_trees(temp_output_dir):
+    """Test that an unpublished staging tree is not reported as an output.
+
+    A conversion killed hard leaves ``.Position_S9.zarr.incomplete-<hex>/
+    Position_S9.zarr`` behind. The dot prefix hides the staging directory itself
+    but NOT the store nested inside it from the ``**/*.zarr`` glob, so the
+    partial store was listed as a real output and would be manifested and
+    copied to the network drive as finished data.
+    """
+    from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
+
+    published = temp_output_dir / "Position_S0.zarr"
+    (published / "0").mkdir(parents=True)
+    (published / "0" / "chunk.dat").write_bytes(b"x" * 100)
+
+    staged = temp_output_dir / ".Position_S9.zarr.incomplete-deadbeef" / "Position_S9.zarr"
+    (staged / "0").mkdir(parents=True)
+    (staged / "0" / "chunk.dat").write_bytes(b"x" * 100)
+
+    result = scan_zarr_outputs(str(temp_output_dir), recursive=True, compute_size=False)
+
+    assert [r["name"] for r in result] == ["Position_S0"]
+
+
+@pytest.mark.unit
+def test_scan_zarr_outputs_skips_staging_tree_used_as_the_scan_root(temp_output_dir):
+    """Test that the staging check looks at the whole path, not just below the root.
+
+    Pointing the scanner *at* a staging directory must not turn its unpublished
+    store into a finished output just because the marker is above the scan root.
+    """
+    from bfs2.postprocessing.manifest_generator import scan_zarr_outputs
+
+    root = temp_output_dir / ".Position_S9.zarr.incomplete-deadbeef"
+    (root / "Position_S9.zarr" / "0").mkdir(parents=True)
+    (root / "Position_S9.zarr" / "0" / "chunk.dat").write_bytes(b"x" * 100)
+
+    assert scan_zarr_outputs(str(root), recursive=True, compute_size=False) == []
+
+
+@pytest.mark.unit
 def test_scan_zarr_outputs_compute_size_false_skips_walk(temp_output_dir):
     """compute_size=False sets size_mb=0 and avoids per-chunk stat walk.
 

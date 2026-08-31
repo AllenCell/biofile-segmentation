@@ -313,3 +313,68 @@ class TestHasZarrDetection:
         assert not _has_zarr_children(zarr_out / "preprocessed")
         # But preprocessed/Raw_Crop/ does
         assert _has_zarr_children(zarr_out / "preprocessed" / "Raw_Crop")
+
+
+# ---------------------------------------------------------------------------
+# Tests: staging trees left by an unpublished conversion
+# ---------------------------------------------------------------------------
+
+
+class TestStagingTreesAreNotSources:
+    """A conversion stages into ``.<name>.zarr.incomplete-<hex8>/<name>.zarr``.
+
+    That directory's own name does not end in ``.zarr``, so it survives every
+    ``*.zarr`` filter — but the store nested one level inside it does not, and the
+    loaders descend exactly one level to support the container layout. A folder
+    holding nothing but a staging tree (what a publish failure now deliberately
+    leaves behind) was therefore offered as a real Zarr source, and its unwritten
+    chunks read back as zeros.
+    """
+
+    @pytest.mark.unit
+    def test_discover_positions_zarr_skips_incomplete_staging_trees(self, tmp_path: Path):
+        """Test that an unpublished staging store is not listed as a position."""
+        from bfs2.visualization.zarr_loaders import discover_positions_zarr
+
+        raw = tmp_path / "ZarrOut" / "Raw"
+        _make_minimal_zarr(raw / ".Position_S9.zarr.incomplete-deadbeef" / "Position_S9.zarr")
+
+        assert discover_positions_zarr(str(raw)) == []
+
+    @pytest.mark.unit
+    def test_discover_positions_zarr_still_lists_published_stores(self, tmp_path: Path):
+        """Test that a staging tree beside a real store hides only itself."""
+        from bfs2.visualization.zarr_loaders import discover_positions_zarr
+
+        raw = tmp_path / "ZarrOut" / "Raw"
+        _make_minimal_zarr(raw / "Position_S0.zarr")
+        _make_minimal_zarr(raw / ".Position_S9.zarr.incomplete-deadbeef" / "Position_S9.zarr")
+
+        assert discover_positions_zarr(str(raw)) == ["Position_S0"]
+
+    @pytest.mark.unit
+    def test_detect_source_type_ignores_incomplete_staging_trees(self, tmp_path: Path):
+        """Test that a TIF folder holding a staging tree is still detected as TIF."""
+        from bfs2.visualization.zarr_loaders import detect_source_type
+
+        tif_dir = tmp_path / "preprocessed" / "Raw"
+        (tif_dir / "Position_S0").mkdir(parents=True)
+        (tif_dir / "Position_S0" / "img_C0_T0.tif").touch()
+        _make_minimal_zarr(tif_dir / ".Position_S9.zarr.incomplete-deadbeef" / "Position_S9.zarr")
+
+        assert detect_source_type(str(tif_dir)) == "tif"
+
+    @pytest.mark.unit
+    def test_discover_zarr_subdirs_skips_incomplete_staging_trees(self, tmp_path: Path):
+        """Test that a staging tree is not offered as an image or mask directory."""
+        from bfs2.visualization.zarr_loaders import discover_zarr_subdirs
+
+        zarr_out = tmp_path / "ZarrOut"
+        _make_minimal_zarr(zarr_out / "Raw" / "Position_S0.zarr")
+        _make_minimal_zarr(zarr_out / ".Position_S9.zarr.incomplete-deadbeef" / "Position_S9.zarr")
+        _make_minimal_zarr(zarr_out / "tracked" / ".Position_S9.zarr.incomplete-c0ffee42" / "Position_S9.zarr")
+
+        result = discover_zarr_subdirs(str(zarr_out))
+
+        assert [Path(d).name for d in result["image_dirs"]] == ["Raw"]
+        assert result["mask_dirs"] == [], "an unpublished staging store was offered as a mask directory"

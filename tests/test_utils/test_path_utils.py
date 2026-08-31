@@ -20,6 +20,7 @@ from bfs2.utils.path_utils import (
     is_unc_path,
     is_url_path,
     is_windows_path,
+    is_zarr_staging_path,
     join_paths,
     normalize_path,
     path_relative_to,
@@ -63,6 +64,33 @@ class TestIsUncPath:
     @pytest.mark.unit
     def test_is_unc_path_accepts_path_object(self):
         assert is_unc_path(Path("//server/share")) is True
+
+
+class TestIsZarrStagingPath:
+    @pytest.mark.unit
+    def test_is_zarr_staging_path_staging_directory_returns_true(self):
+        assert is_zarr_staging_path("out/.Position_S9.zarr.incomplete-deadbeef") is True
+
+    @pytest.mark.unit
+    def test_is_zarr_staging_path_store_nested_in_staging_returns_true(self):
+        # The dot prefix hides the staging directory but not the store inside it
+        # from a `**/*.zarr` glob — this is the case the scanners have to catch.
+        assert is_zarr_staging_path(Path(".Position_S9.zarr.incomplete-deadbeef/Position_S9.zarr")) is True
+
+    @pytest.mark.unit
+    def test_is_zarr_staging_path_published_store_returns_false(self):
+        assert is_zarr_staging_path("out/Position_S0.zarr") is False
+
+    @pytest.mark.unit
+    def test_is_zarr_staging_path_hidden_but_not_staging_returns_false(self):
+        assert is_zarr_staging_path("out/.hidden/Position_S0.zarr") is False
+
+    @pytest.mark.unit
+    def test_is_zarr_staging_path_published_name_containing_the_token_returns_false(self):
+        # Substring matching would hide a real output whose own name happens to
+        # carry the token; only the whole staging directory name may match.
+        assert is_zarr_staging_path("out/my.zarr.incomplete-run.zarr") is False
+        assert is_zarr_staging_path("out/.my.zarr.incomplete-notahex.zarr") is False
 
 
 class TestIsWindowsPath:

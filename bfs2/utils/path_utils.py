@@ -66,6 +66,23 @@ def win_safe_path(p: str | Path) -> str:
     return "\\\\?\\" + abs_s
 
 
+# OME-Zarr conversions build into a dot-prefixed sibling directory carrying this
+# marker and publish with a single rename (bfs2/postprocessing/omezarr_converter.py).
+# A tree left behind by a hard kill therefore names itself as unpublished — but the
+# dot prefix does NOT hide the `<name>.zarr` store nested inside it from a
+# ``**/*.zarr`` glob, so anything scanning for finished stores must test for this.
+ZARR_STAGING_MARKER = ".zarr.incomplete-"
+
+# Match the whole staging directory name, not the marker as a substring: a published
+# store is free to have the token somewhere in its own name and must not be hidden.
+_ZARR_STAGING_DIR_RE = re.compile(r"^\..+\.zarr\.incomplete-[0-9a-f]{8}$")
+
+
+def is_zarr_staging_path(path: str | Path) -> bool:
+    """True when ``path`` is, or lives inside, an unpublished OME-Zarr staging directory."""
+    return any(_ZARR_STAGING_DIR_RE.match(part) for part in Path(path).parts)
+
+
 def is_unc_path(path: str | Path) -> bool:
     """
     Detect UNC paths (Windows network shares).

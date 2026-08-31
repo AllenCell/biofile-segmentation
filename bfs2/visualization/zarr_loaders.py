@@ -29,6 +29,8 @@ import dask.array as da
 import numpy as np
 import zarr
 
+from bfs2.utils.path_utils import is_zarr_staging_path
+
 logger = logging.getLogger(__name__)
 
 
@@ -42,15 +44,22 @@ def _iter_zarr_stores(directory: Path) -> Iterator[Path]:
     the descent stats every file of every subfolder, which is expensive on the TIF
     directories ``detect_source_type`` is also asked about.
 
+    Conversion staging trees are skipped. Their own name does not end in ``.zarr``,
+    so the descent into the container layout is exactly what walks inside one and
+    finds the unpublished ``<name>.zarr`` store nested there -- which napari would
+    then open as a finished output whose unwritten chunks read back as zeros.
+
     Yields nothing when the directory holds no stores either way. Order is
     unspecified; callers that need determinism sort their own output.
     """
+    if is_zarr_staging_path(directory):
+        return
     try:
         entries = list(directory.iterdir())
     except OSError:
         return
 
-    subdirs = [p for p in entries if p.is_dir()]
+    subdirs = [p for p in entries if p.is_dir() and not is_zarr_staging_path(p.name)]
     stores = [p for p in subdirs if p.suffix == ".zarr"]
     if stores:
         yield from stores
@@ -672,7 +681,10 @@ def discover_zarr_subdirs(zarr_out_root: str) -> dict[str, str]:
             result["raw_dir"] = str(dir_path)
 
     for subdir in root.iterdir():
-        if not subdir.is_dir():
+        if not subdir.is_dir() or is_zarr_staging_path(subdir.name):
+            # An unpublished staging tree holds a `<name>.zarr` store, so it looks
+            # like a container directory to _has_zarr_children and would be offered
+            # as a real image/mask directory.
             continue
         if _has_zarr_children(subdir):
             # Flat layout: ZarrOut/Raw/Position_S0.zarr
@@ -693,7 +705,7 @@ def discover_zarr_subdirs(zarr_out_root: str) -> dict[str, str]:
             except OSError:
                 continue
             for child in children:
-                if not child.is_dir() or not _has_zarr_children(child):
+                if not child.is_dir() or is_zarr_staging_path(child.name) or not _has_zarr_children(child):
                     continue
                 if _is_mask_name(child.name):
                     _add_mask(child)
