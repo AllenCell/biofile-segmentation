@@ -11,7 +11,9 @@ from bfs2.ui.streamlit_app.model_discovery import (
     _BUILTIN_MODEL_NAMES_FALLBACK,
     _resolve_models_root,
     add_builtin_model_options,
+    build_classification_model_options,
     builtin_cellpose_model_names,
+    classification_model_error,
     discover_cellpose_variants,
     ensure_option_for_value,
     list_cellpose_models,
@@ -796,3 +798,112 @@ def test_list_classification_models_cache_hit(tmp_path: Path) -> None:
         "model_a",
         "model_b",
     ]
+
+
+@pytest.mark.unit
+def test_build_classification_model_options_lists_local_and_bundled() -> None:
+    """Local files keep their filename label; bundled entries get a '[bundled]' prefix."""
+    local = [Path("project/models/rf.pkl"), Path("project/models/gb.joblib")]
+    bundled = [("(no bundled classifier)", ""), ("mitotic", "/opt/models/mitotic/classifier.pkl")]
+
+    result = build_classification_model_options(local, bundled)
+
+    assert result == [
+        ("rf.pkl", str(local[0])),
+        ("gb.joblib", str(local[1])),
+        ("[bundled] mitotic", "/opt/models/mitotic/classifier.pkl"),
+    ]
+
+
+@pytest.mark.unit
+def test_build_classification_model_options_keeps_saved_csv_path() -> None:
+    """A CSV path that is not discovered on disk survives as a custom entry."""
+    stale = "/mnt/old_install/classifier.pkl"
+
+    result = build_classification_model_options([], [], saved_value=stale)
+
+    assert result == [(f"custom: {stale}", stale)]
+
+
+@pytest.mark.unit
+def test_build_classification_model_options_keeps_typed_session_path() -> None:
+    """A path typed into the selector is an option, so it isn't reset to the CSV value."""
+    saved = "/opt/models/old.pkl"
+    typed = "/scratch/new_classifier.pkl"
+
+    result = build_classification_model_options([], [], saved_value=saved, session_value=typed)
+
+    assert [value for _, value in result] == [saved, typed]
+
+
+@pytest.mark.unit
+def test_build_classification_model_options_does_not_duplicate_discovered_value() -> None:
+    """A saved/typed value already discovered on disk is not appended twice."""
+    local = [Path("project/models/rf.pkl")]
+
+    result = build_classification_model_options(
+        local,
+        [],
+        saved_value=str(local[0]),
+        session_value=str(local[0]),
+    )
+
+    assert result == [("rf.pkl", str(local[0]))]
+
+
+@pytest.mark.unit
+def test_build_classification_model_options_dedupes_bundled_matching_local() -> None:
+    """A bundled path identical to a local file keeps the first (local) entry and its label."""
+    shared = Path("/project/models/rf.pkl")
+
+    result = build_classification_model_options([shared], [("rf", str(shared))])
+
+    assert result == [("rf.pkl", str(shared))]
+
+
+@pytest.mark.unit
+def test_classification_model_error_none_path_reports_no_selection() -> None:
+    """An unselected model is reported as such rather than as a missing file."""
+    assert "No model selected" in (classification_model_error(None) or "")
+
+
+@pytest.mark.unit
+def test_classification_model_error_directory_is_rejected(tmp_path: Path) -> None:
+    """A typed folder path is rejected with a folder-specific message."""
+    error = classification_model_error(tmp_path)
+
+    assert error is not None
+    assert "is a folder" in error
+
+
+@pytest.mark.unit
+def test_classification_model_error_missing_file_is_rejected(tmp_path: Path) -> None:
+    """A path that does not exist names the path in the error."""
+    missing = tmp_path / "absent.pkl"
+
+    error = classification_model_error(missing)
+
+    assert error is not None
+    assert str(missing) in error
+
+
+@pytest.mark.unit
+def test_classification_model_error_unsupported_suffix_is_rejected(tmp_path: Path) -> None:
+    """An existing file with a non-model extension is rejected before loading."""
+    other = tmp_path / "notes.txt"
+    other.write_text("not a model")
+
+    error = classification_model_error(other)
+
+    assert error is not None
+    assert "Unsupported model file" in error
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("suffix", [".pkl", ".joblib", ".PKL"])
+def test_classification_model_error_accepts_supported_model_files(tmp_path: Path, suffix: str) -> None:
+    """An existing .pkl/.joblib file (any case) passes validation."""
+    model = tmp_path / f"classifier{suffix}"
+    model.write_bytes(b"model")
+
+    assert classification_model_error(model) is None
