@@ -35,6 +35,7 @@ from typing import Any
 
 # Import cross-platform path utilities
 from bfs2.utils.path_utils import (
+    is_zarr_staging_path,
     join_paths,
     to_posix_path,
 )
@@ -85,6 +86,13 @@ def scan_zarr_outputs(
 
     for zarr_path in output_dir.glob(pattern):
         if zarr_path.is_dir():
+            # A conversion killed mid-flight leaves its staging tree behind, and the
+            # dot prefix does not hide the `<name>.zarr` store nested inside it from
+            # the `**/*.zarr` glob. Reporting that as an output is how a partial
+            # store gets manifested and copied to the network drive as real data.
+            if is_zarr_staging_path(zarr_path):
+                continue
+
             if compute_size:
                 total_size = sum(f.stat().st_size for f in zarr_path.rglob("*") if f.is_file())
                 size_mb = round(total_size / (1024 * 1024), 2)

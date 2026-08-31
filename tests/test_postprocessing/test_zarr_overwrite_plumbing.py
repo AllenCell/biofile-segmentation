@@ -79,3 +79,69 @@ def test_every_page_call_site_forwards_post_overwrite():
         value = _keyword(call, "overwrite")
         assert value is not None, "each call site must pass overwrite"
         assert ast.unparse(value) == expected
+
+
+def _run_zarr_conversion_ast() -> ast.FunctionDef:
+    return next(
+        node
+        for node in ast.walk(_page_module_ast())
+        if isinstance(node, ast.FunctionDef) and node.name == "_run_zarr_conversion"
+    )
+
+
+def _st_calls(nodes, attr: str) -> list[ast.Call]:
+    """`st.<attr>(...)` and `<obj>.<attr>(...)` calls anywhere under *nodes*."""
+    return [
+        node
+        for parent in nodes
+        for node in ast.walk(parent)
+        if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == attr
+    ]
+
+
+@pytest.mark.unit
+def test_run_zarr_conversion_branches_the_folder_badge_on_the_returned_status():
+    """A folder whose conversion reported failures must not be shown as complete.
+
+    ``convert_folder`` reports per-position/per-file failures in its summary and
+    does not raise, so the page's ``except`` never fired and every folder got the
+    green ``state="complete"`` badge. Only ``result["success"]`` was read, which is
+    a count, not an outcome.
+
+    Asserted structurally rather than by string presence: the point is that the
+    error branch hangs off the status test, not that the words appear somewhere in
+    a 230-line function.
+    """
+    func = _run_zarr_conversion_ast()
+    status_ifs = [
+        node for node in ast.walk(func) if isinstance(node, ast.If) and "result.get('status')" in ast.unparse(node.test)
+    ]
+    assert status_ifs, "the conversion summary's status must be tested, not just its counts"
+
+    branch = status_ifs[0]
+    assert _st_calls(branch.body, "error"), "the failure branch must reach the user, not just a local variable"
+    states = {
+        ast.unparse(kw.value) for call in _st_calls(branch.body, "update") for kw in call.keywords if kw.arg == "state"
+    }
+    assert states == {"'error'"}, f"the failed folder's badge must be the error state, got {states}"
+
+    ok_states = {
+        ast.unparse(kw.value)
+        for call in _st_calls(branch.orelse, "update")
+        for kw in call.keywords
+        if kw.arg == "state"
+    }
+    assert ok_states == {"'complete'"}, f"the clean branch must still report complete, got {ok_states}"
+
+
+@pytest.mark.unit
+def test_run_zarr_conversion_final_success_banner_is_conditional():
+    """The closing banner must not claim success when a folder failed."""
+    func = _run_zarr_conversion_ast()
+    banner_ifs = [
+        node
+        for node in ast.walk(func)
+        if isinstance(node, ast.If) and ast.unparse(node.test) == "failed_folders" and _st_calls(node.orelse, "success")
+    ]
+    assert banner_ifs, "st.success must sit in the else of a `if failed_folders:` branch"
+    assert _st_calls(banner_ifs[0].body, "error"), "the failure side of the banner must be an st.error"

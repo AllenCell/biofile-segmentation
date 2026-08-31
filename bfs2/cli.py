@@ -3224,8 +3224,18 @@ class BFS2CLI:
                     kw["voxel_xy_um"] = voxel_xy_um
                 if voxel_z_um is not None:
                     kw["voxel_z_um"] = voxel_z_um
-                convert_folder(**kw)
-                print(f"{indent}    {label} converted")
+                summary = convert_folder(**kw)
+                # convert_folder reports per-position/per-file failures in its
+                # summary and does not raise, so ignoring the return value
+                # printed "converted" over a folder that partly (or wholly)
+                # failed.
+                if summary.get("status") == "failed":
+                    n_failed = summary.get("failed", 0)
+                    n_ok = summary.get("success", 0)
+                    print(f"{indent}    Conversion failed for {label}: {n_failed} failed, {n_ok} succeeded")
+                    failed_folders.append(label)
+                else:
+                    print(f"{indent}    {label} converted")
             except Exception as e:
                 print(f"{indent}    Conversion failed for {label}: {e}")
                 failed_folders.append(label)

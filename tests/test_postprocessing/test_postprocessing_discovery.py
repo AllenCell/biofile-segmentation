@@ -662,3 +662,30 @@ class TestCoerceNumericWidgetArgs:
         default, lo, hi, step = _coerce_numeric_widget_args(0.5, 0.0, 1.0, 0.1)
         assert default == 0.5
         assert isinstance(default, float)
+
+
+# =============================================================================
+# Zarr Folder Discovery — staging trees
+# =============================================================================
+
+
+@pytest.mark.unit
+def test_discover_zarr_folders_skips_incomplete_staging_trees(tmp_path):
+    """Test that the picker does not offer an unpublished staging store.
+
+    ``.Position_S9.zarr.incomplete-<hex>`` does not have a ``.zarr`` suffix, so
+    the walk descends into it and finds the half-written ``Position_S9.zarr``
+    nested inside — offering a partial conversion as a real output.
+    """
+    pytest.importorskip("streamlit")
+    from bfs2.ui.streamlit_app.pages.postprocessing import _discover_zarr_folders
+
+    project = tmp_path / "proj"
+    (project / "ZarrOut" / "Position_S0.zarr" / "0").mkdir(parents=True)
+    (project / "ZarrOut" / ".Position_S9.zarr.incomplete-deadbeef" / "Position_S9.zarr" / "0").mkdir(parents=True)
+
+    _discover_zarr_folders.clear()
+    folders = _discover_zarr_folders(project)
+
+    assert [f["name"] for f in folders] == ["ZarrOut"]
+    assert [f["zarr_count"] for f in folders] == [1], "the staging store was counted as an output"

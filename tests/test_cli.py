@@ -1306,6 +1306,77 @@ class TestAutoDiscoveryFlag:
         assert ok is True
 
 
+class TestPostprocessReportsConversionFailures:
+    """``convert_folder`` reports per-item failures in its summary, not by raising."""
+
+    @pytest.mark.unit
+    @patch("bfs2.postprocessing.omezarr_converter.convert_folder")
+    def test_do_postprocess_fails_when_convert_folder_reports_failures(self, mock_convert_folder, tmp_path, capsys):
+        """Test that a folder whose conversion partly failed is not reported as converted.
+
+        The CLI discarded the summary, so a run where every position failed still
+        printed "<folder> converted" and returned success — and ``bfs postprocess``
+        exited 0.
+        """
+        from bfs2.cli import BFS2CLI
+
+        mock_convert_folder.return_value = {
+            "status": "failed",
+            "total": 3,
+            "success": 1,
+            "failed": 2,
+            "failed_positions": [("Position_S1", "FAILED: boom"), ("Position_S2", "FAILED: boom")],
+        }
+
+        project = tmp_path / "project"
+        raw_dir = project / "preprocessed" / "Raw_Crop" / "fileA_S0"
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "fileA_S0_C0_T0001.tif").touch()
+
+        cli = BFS2CLI()
+        ok = cli._do_postprocess(
+            project_path=project,
+            output_dir_name="ZarrOut",
+            include_image_folders=True,
+            include_mask_folders=True,
+            selected_zarr_dirs=None,
+        )
+
+        assert mock_convert_folder.call_count >= 1
+        assert ok is False, "a conversion that reported status='failed' was accepted as success"
+        out = capsys.readouterr().out
+        assert "Conversion failed for" in out
+        assert "2 failed, 1 succeeded" in out
+        # "<label> converted" is the success line; it must not appear alongside it.
+        assert not re.search(r"^\s+\S+ converted$", out, re.MULTILINE), (
+            f"the folder was reported as converted despite status='failed':\n{out}"
+        )
+
+    @pytest.mark.unit
+    @patch("bfs2.postprocessing.omezarr_converter.convert_folder")
+    def test_do_postprocess_succeeds_when_convert_folder_reports_completed(self, mock_convert_folder, tmp_path):
+        """Test that a clean summary still reports success."""
+        from bfs2.cli import BFS2CLI
+
+        mock_convert_folder.return_value = {"status": "completed", "total": 3, "success": 3, "failed": 0}
+
+        project = tmp_path / "project"
+        raw_dir = project / "preprocessed" / "Raw_Crop" / "fileA_S0"
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "fileA_S0_C0_T0001.tif").touch()
+
+        cli = BFS2CLI()
+        ok = cli._do_postprocess(
+            project_path=project,
+            output_dir_name="ZarrOut",
+            include_image_folders=True,
+            include_mask_folders=True,
+            selected_zarr_dirs=None,
+        )
+
+        assert ok is True
+
+
 class TestTimepointClamping:
     """Tests for timepoint clamping logic in _run_batch_pipeline."""
 

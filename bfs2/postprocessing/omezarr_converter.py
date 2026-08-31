@@ -39,8 +39,10 @@ import shutil
 import threading
 import time
 import traceback
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import contextmanager
 from datetime import UTC
 from functools import partial
 from pathlib import Path
@@ -54,7 +56,13 @@ import zarr
 
 from bfs2.io.remote_file_utils import get_bioimage_kwargs
 from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST
-from bfs2.utils.path_utils import is_url_path, safe_path_exists
+from bfs2.utils.path_utils import (
+    ZARR_STAGING_MARKER,
+    is_url_path,
+    is_zarr_staging_path,
+    safe_path_exists,
+    win_safe_path,
+)
 
 from .nvcomp_codec import (
     HAVE_NVCOMP,
@@ -766,12 +774,42 @@ def _direct_store_compressed(
     write_errors: list[str] = []
     _stats_lock = threading.Lock()
 
+    # A stage that dies must not strand the stage feeding it. Without this
+    # event, an exception in _compressor_stage stops it draining read_q, the
+    # reader threads block forever inside a full read_q.put(), and the
+    # reader_thread.join() below never returns — the process hangs instead of
+    # reporting the failure. Every queue operation is therefore timeout-aware
+    # and rechecks the event, so a raise in ANY stage unwinds all three.
+    _stop = threading.Event()
+    poll_s = 0.05  # bounds unwind latency; costs nothing while the queue moves
+
+    def _put(q: _queue.Queue, item: Any) -> bool:
+        """Enqueue unless the pipeline is unwinding; False means give up."""
+        while not _stop.is_set():
+            try:
+                q.put(item, timeout=poll_s)
+                return True
+            except _queue.Full:
+                continue
+        return False
+
+    def _get(q: _queue.Queue) -> Any:
+        """Dequeue; yields _SENTINEL once the pipeline is unwinding."""
+        while not _stop.is_set():
+            try:
+                return q.get(timeout=poll_s)
+            except _queue.Empty:
+                continue
+        return _SENTINEL
+
     # --- Stage 1: Reader threads ---
     def _reader_stage() -> None:
         nonlocal total_read_bytes
 
         def _read_one(idx_item: tuple[int, tuple[tuple[int, int], str]]) -> None:
             nonlocal total_read_bytes
+            if _stop.is_set():
+                return
             idx, ((chan_idx, time_idx), file_path) = idx_item
             try:
                 vol = tifffile.imread(file_path)
@@ -780,7 +818,7 @@ def _direct_store_compressed(
                     vol = vol.astype(dtype)
                 with _stats_lock:
                     total_read_bytes += vol.nbytes
-                read_q.put((idx, (chan_idx, time_idx), vol))  # blocks when full
+                _put(read_q, (idx, (chan_idx, time_idx), vol))
             except Exception as exc:
                 with _stats_lock:
                     read_errors.append(f"{file_path}: {exc}")
@@ -788,7 +826,7 @@ def _direct_store_compressed(
         with ThreadPoolExecutor(max_workers=max(1, threads)) as pool:
             list(pool.map(_read_one, enumerate(items)))
 
-        read_q.put(_SENTINEL)
+        _put(read_q, _SENTINEL)
 
     # --- Stage 2: GPU batch compressor ---
     def _compressor_stage() -> None:
@@ -796,7 +834,8 @@ def _direct_store_compressed(
         batch_idx = 0
         pending: list[tuple[int, tuple[int, int], np.ndarray]] = []
 
-        def _flush_batch(batch: list, b_idx: int) -> None:
+        def _flush_batch(batch: list, b_idx: int) -> bool:
+            """Compress one batch and hand it to the writers. False = unwinding."""
             nonlocal total_comp_bytes
             gpu_id = device_ids[b_idx % n_gpus]
             bufs = [np.ascontiguousarray(vol).tobytes() for _, _, vol in batch]
@@ -813,36 +852,49 @@ def _direct_store_compressed(
                 )
                 comp_list = [encode_on_gpu(b, device_id=gpu_id, level=clevel) for b in bufs]
 
-            # strict=False deliberately, pending #606.
-            #
-            # A short comp_list DOES silently drop chunks, and an unwritten chunk
-            # reads back as zeros. But raising here deadlocks: the compressor stops
-            # draining read_q, _reader_stage blocks forever on its "blocks when
-            # full" read_q.put(), and reader_thread.join() runs BEFORE the
-            # _thread_errors check -- so the process hangs instead of reporting.
-            # A correct fix needs a shared stop event and timeout-aware queue ops,
-            # and this file belongs to #606 (fix/omezarr-converter), which already
-            # owns the sibling zero-chunk path. Keeping main's exact behaviour here
-            # means this PR introduces no new failure mode in a file it does not own.
-            for (idx, key, _vol), compressed in zip(batch, comp_list, strict=False):
+            # A short comp_list drops chunks silently, and an unwritten chunk reads
+            # back as the fill value — zeros — indistinguishable from real black
+            # data. This used to zip(strict=False) because raising here hung the
+            # process; the stop event above now unwinds the reader, so the failure
+            # can finally be reported.
+            if len(comp_list) != len(bufs):
+                # Both directions are fatal, so the count has to describe the one
+                # that actually happened — subtracting blindly rendered a longer
+                # comp_list as "-1 chunk(s) would read back as zeros".
+                detail = (
+                    f"{len(bufs) - len(comp_list)} chunk(s) would read back as zeros"
+                    if len(comp_list) < len(bufs)
+                    else f"{len(comp_list) - len(bufs)} buffer(s) cannot be matched to a volume"
+                )
+                raise RuntimeError(
+                    f"OME-Zarr conversion failed: the compressor returned {len(comp_list)} buffer(s) "
+                    f"for {len(bufs)} volume(s) on device {gpu_id}, so {detail}. "
+                    "Rerun with compression_backend='blosc' to convert on the CPU."
+                )
+
+            for (idx, key, _vol), compressed in zip(batch, comp_list, strict=True):
                 total_comp_bytes += len(compressed)
-                write_q.put((idx, key, compressed))
+                if not _put(write_q, (idx, key, compressed)):
+                    return False
 
             del bufs
+            return True
 
         while True:
-            item = read_q.get()
+            item = _get(read_q)
             if item is _SENTINEL:
-                if pending:
+                if pending and not _stop.is_set():
                     _flush_batch(pending, batch_idx)
-                write_q.put(_SENTINEL)
+                _put(write_q, _SENTINEL)
                 break
 
             pending.append(item)
             if len(pending) >= batch_size:
-                _flush_batch(pending, batch_idx)
+                flushed = _flush_batch(pending, batch_idx)
                 pending = []
                 batch_idx += 1
+                if not flushed:
+                    break
 
     # --- Stage 3: Parallel writer threads ---
     # Multiple writers drain the write queue concurrently to saturate NVMe
@@ -875,7 +927,7 @@ def _direct_store_compressed(
         write_futures: list[tuple[Any, str]] = []
         try:
             while True:
-                item = write_q.get()
+                item = _get(write_q)
                 if item is _SENTINEL:
                     break
                 # Keep the source path beside the future: a failure has to name
@@ -897,29 +949,28 @@ def _direct_store_compressed(
             write_pool.shutdown(wait=True)
 
     # --- Launch all three stages concurrently ---
-    _thread_errors: list[Exception] = []
+    _thread_errors: list[BaseException] = []
     _thread_errors_lock = threading.Lock()
 
-    def _wrap_stage(fn, downstream_q=None):
+    def _wrap_stage(fn):
         def wrapper():
             try:
                 fn()
-            except Exception as exc:
+            # BaseException, not Exception: a SystemExit or KeyboardInterrupt raised
+            # inside a stage skipped _stop.set() and left the other two parked on a
+            # queue nobody would service again — the original hang, by another door.
+            except BaseException as exc:
                 with _thread_errors_lock:
                     _thread_errors.append(exc)
-                # Signal downstream to unblock so pipeline doesn't hang
-                if downstream_q is not None:
-                    try:
-                        downstream_q.put(_SENTINEL)
-                    except Exception:
-                        pass
+                # Release the stages upstream and downstream of this one: both
+                # may be parked on a queue that nobody will service again.
+                _stop.set()
+                raise
 
         return wrapper
 
-    reader_thread = threading.Thread(target=_wrap_stage(_reader_stage, read_q), name="zarr-reader", daemon=True)
-    compressor_thread = threading.Thread(
-        target=_wrap_stage(_compressor_stage, write_q), name="zarr-compressor", daemon=True
-    )
+    reader_thread = threading.Thread(target=_wrap_stage(_reader_stage), name="zarr-reader", daemon=True)
+    compressor_thread = threading.Thread(target=_wrap_stage(_compressor_stage), name="zarr-compressor", daemon=True)
     writer_thread = threading.Thread(target=_wrap_stage(_writer_stage), name="zarr-writer-mgr", daemon=True)
 
     reader_thread.start()
@@ -2548,6 +2599,210 @@ def create_zarr_array(
             )
 
 
+# A rename can transiently fail with PermissionError [WinError 32] on Windows while an
+# AV scanner or the search indexer holds a handle inside the tree — bfs2/visualization/ipc.py
+# carries the same incident on its heartbeat files. Waiting it out costs two seconds;
+# not waiting it out costs the whole conversion.
+_PUBLISH_RETRIES = 5
+_PUBLISH_BACKOFF_S = 0.2
+
+# Dropped into a staging tree that holds complete data a publish did not finish
+# moving. Such a tree is kept on purpose, so the reaper below has to be able to
+# tell it apart from the debris of a hard kill, which it deletes.
+_PUBLISH_FAILED_MARKER = "PUBLISH-FAILED.txt"
+
+
+class PublishError(RuntimeError):
+    """A finished store could not be renamed onto its published path.
+
+    Distinct from a conversion failure because the data survives: the staged
+    store is complete and is deliberately left on disk, so the remedy is to move
+    it, not to reconvert.
+    """
+
+
+def _new_staging_dir(final_path: Path) -> Path:
+    """Create a fresh dot-prefixed staging directory beside ``final_path``."""
+    staging_dir = final_path.parent / f".{final_path.stem}{ZARR_STAGING_MARKER}{uuid.uuid4().hex[:8]}"
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    return staging_dir
+
+
+def _publish_staged_store(staged: Path, final: Path) -> None:
+    """Move a finished store out of staging onto its published path.
+
+    Follows the repo's established atomic-commit pattern: ``os.replace`` through
+    ``win_safe_path`` on both operands, as in ``_commit_atomic_outputs``
+    (bfs2/preprocessing/orchestrator.py), plus the bounded ``PermissionError``
+    retry from ``_atomic_write_json`` (bfs2/visualization/ipc.py).
+
+    A store already sitting at ``final`` is *displaced*, not deleted: it is
+    renamed into a staging tree of its own, and only removed once the publish has
+    actually succeeded. Deleting it first would mean an ``rmtree`` that completes
+    and an ``os.replace`` that then fails destroys a good store and publishes
+    nothing — the previous output has to survive a failed replacement.
+
+    Raises ``PublishError`` naming the staged directory when the publish cannot
+    be completed; the caller keeps that directory, so the conversion is
+    recoverable by hand and does not have to be rerun.
+    """
+    last_exc: OSError | None = None
+    stranded: Path | None = None
+    for attempt in range(_PUBLISH_RETRIES):
+        displaced: Path | None = None
+        try:
+            # Long-path-safe on both operands, like every other filesystem call
+            # here: a >250-char destination would otherwise probe as missing and
+            # then fail the rename because it was there all along.
+            if safe_path_exists(final):
+                displaced = _new_staging_dir(final)
+                # Marked *before* the rename, not after a failed restore: a hard
+                # kill in between leaves the previous store as the only copy of
+                # that data, and an unmarked staging tree is exactly what
+                # _reap_stale_staging_trees deletes.
+                _keep_staging_tree(
+                    displaced,
+                    f"This is the OME-Zarr store that was published at {final}. It was moved aside while a "
+                    f"replacement was renamed in. If {final} is missing or wrong, move "
+                    f"{displaced / final.name} back to {final}.",
+                )
+                os.replace(win_safe_path(final), win_safe_path(displaced / final.name))
+            os.replace(win_safe_path(staged), win_safe_path(final))
+        except OSError as exc:
+            last_exc = exc
+            if displaced is not None:
+                stranded = _restore_displaced_store(displaced, final)
+            # Only a transient lock is worth waiting out; a cross-device link, a
+            # full disk or a bad path will not fix itself in two seconds.
+            if not isinstance(exc, PermissionError) or attempt == _PUBLISH_RETRIES - 1:
+                break
+            time.sleep(_PUBLISH_BACKOFF_S * (attempt + 1))
+        else:
+            if displaced is not None:
+                shutil.rmtree(displaced, ignore_errors=True)
+            if stranded is not None:
+                logger.warning(
+                    "Published %s, but an earlier attempt could not put the previous store back; it is kept at %s",
+                    final,
+                    stranded,
+                )
+            return
+
+    stranded_note = ""
+    if stranded is not None:
+        stranded_note = f" The output that was already there could not be put back either and is at {stranded}."
+    raise PublishError(
+        f"OME-Zarr conversion of {final.name} finished but could not be published to {final}: {last_exc}. "
+        f"The completed store is kept at {staged} — nothing needs reconverting. Move that directory to "
+        f"{final} once whatever holds the path open (antivirus, an open viewer, Explorer) has released it."
+        f"{stranded_note}"
+    ) from last_exc
+
+
+def _restore_displaced_store(displaced: Path, final: Path) -> Path | None:
+    """Put a displaced previous store back at ``final``; return where it is if that fails.
+
+    A failed publish has to leave the destination exactly as it found it. When even
+    the restore fails the previous store is still the only copy of that data, so the
+    tree keeps it — already marked, so the reaper will not delete it.
+    """
+    if safe_path_exists(final):
+        # The displacing rename never happened, so this tree is empty.
+        shutil.rmtree(displaced, ignore_errors=True)
+        return None
+    try:
+        os.replace(win_safe_path(displaced / final.name), win_safe_path(final))
+    except OSError:
+        return displaced
+    shutil.rmtree(displaced, ignore_errors=True)
+    return None
+
+
+def _keep_staging_tree(staging_dir: Path, note: str) -> None:
+    """Write the note that records why a staging tree is on disk, and keeps it there."""
+    try:
+        (staging_dir / _PUBLISH_FAILED_MARKER).write_text(
+            f"{note}\nBFS2 will not delete this directory on a later run while this file is present.\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:  # pragma: no cover - the store matters, the note does not
+        logger.warning("Could not write %s into %s: %s", _PUBLISH_FAILED_MARKER, staging_dir, exc)
+
+
+def _reap_stale_staging_trees(final_path: Path) -> None:
+    """Delete staging trees an earlier run abandoned for this same store.
+
+    ``_staged_store`` removes its directory only when the conversion failed or the
+    publish succeeded, so a hard kill leaves ``.<stem>.zarr.incomplete-<hex8>`` on
+    disk and every retry mints a fresh uuid beside it — one full-size partial store
+    per attempt until somebody notices the free space.
+
+    Scoped to the store about to be staged rather than sweeping the whole output
+    directory: a directory-wide sweep would delete the *live* staging tree of a
+    conversion another process is running into the same output directory. Two runs
+    writing the same store already conflict over the published path, so claiming
+    that store's abandoned trees here costs nothing.
+
+    A tree holding complete data a publish did not finish moving carries
+    ``_PUBLISH_FAILED_MARKER`` and is left alone — deleting it is exactly the data
+    loss the publish path exists to avoid.
+    """
+    prefix = f".{final_path.stem}{ZARR_STAGING_MARKER}"
+    try:
+        entries = list(final_path.parent.iterdir())
+    except OSError:
+        return
+
+    for entry in entries:
+        if not entry.name.startswith(prefix) or not is_zarr_staging_path(entry.name) or not entry.is_dir():
+            continue
+        if (entry / _PUBLISH_FAILED_MARKER).exists():
+            logger.warning("Keeping unpublished OME-Zarr store at %s (see %s)", entry, _PUBLISH_FAILED_MARKER)
+            continue
+        logger.info("Removing OME-Zarr staging tree abandoned by an earlier run: %s", entry)
+        shutil.rmtree(entry, ignore_errors=True)
+
+
+@contextmanager
+def _staged_store(final_path: Path) -> Iterator[Path]:
+    """Build an OME-Zarr store beside its destination and publish it with one rename.
+
+    A conversion that died partway used to leave a readable-looking store at the
+    published path whose unwritten chunks read back as the fill value — zeros —
+    and every ``exists()`` guard downstream then treated that wreck as a
+    finished output. The staging directory is a sibling of the destination so
+    the publish is a same-filesystem rename, and it is dot-prefixed and marked
+    incomplete so a tree left behind by a hard kill is never picked up as a
+    position folder or reported as a real output. The staged store keeps the
+    final file name because ``out_path.stem`` names the image in the OME
+    metadata.
+
+    A failed conversion's staging tree is removed. A conversion that *succeeded*
+    and failed only to publish is kept: it is complete and correct, and deleting
+    it would throw away the entire run over a transient file lock.
+    """
+    _reap_stale_staging_trees(final_path)
+    staging_dir = _new_staging_dir(final_path)
+    staged = staging_dir / final_path.name
+
+    converted = False
+    published = False
+    try:
+        yield staged
+        converted = True
+        _publish_staged_store(staged, final_path)
+        published = True
+    finally:
+        if published or not converted:
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        else:
+            _keep_staging_tree(
+                staging_dir,
+                f"This OME-Zarr store finished converting but could not be published to {final_path}. "
+                f"The data is complete — move {staged} to {final_path} by hand.",
+            )
+
+
 def write_omezarr(
     darr: da.Array,
     out_path: str,
@@ -2709,6 +2964,23 @@ def convert_single_file(
     lower = in_path.lower()
     _set_nvcomp_device(nvcomp_device if compression_backend == "nvcomp" else None)
 
+    # Build output path
+    stem = Path(in_path).stem
+    out_name = f"{stem}.zarr" if not channel_token else f"{stem}_C{channel_token}.zarr"
+    out_path = Path(out_dir) / out_name
+
+    # overwrite=False means "leave what is already there" — the contract the
+    # position route (`SKIPPED (exists)`) and _concatenate_timepoint_zarrs both
+    # honour. This route rebuilt regardless, because open_zarr_group opens
+    # mode="w" whatever the flag says, and staging then made that rebuild cost a
+    # second full copy on disk beside the store it was about to replace. Decided
+    # before the source is opened so a skip does not first read the whole file,
+    # and through safe_path_exists so a >250-char destination does not probe as
+    # missing and get silently rebuilt (the publish uses the same helper).
+    if safe_path_exists(out_path) and not overwrite:
+        logger.info("OME-Zarr output already exists, skipping (overwrite=False): %s", out_path)
+        return out_path
+
     # Load file
     if HAVE_BIOIO and lower.endswith((".nd2", ".czi")):
         darr, dims = bioimage_to_dask(in_path)
@@ -2723,26 +2995,29 @@ def convert_single_file(
     if dtype is not None:
         darr = darr.astype(np.dtype(dtype), copy=False)
 
-    # Build output path
-    stem = Path(in_path).stem
-    out_name = f"{stem}.zarr" if not channel_token else f"{stem}_C{channel_token}.zarr"
-    out_path = Path(out_dir) / out_name
-
-    write_omezarr(
-        darr=darr,
-        out_path=str(out_path),
-        chunk_mode=chunk_mode,
-        xy_chunk=xy_chunk,
-        z_chunk=z_chunk,
-        clevel=clevel,
-        compression_backend=compression_backend,
-        threads=threads,
-        overwrite=overwrite,
-        channel_label=channel_token,
-        zarr_format=zarr_format,
-        is_mask=is_mask,
-        voxel_size_um=voxel_size_um,
-    )
+    # Same staging/atomic-publish treatment as the position-folder path: a
+    # write_omezarr that dies partway (unreadable source block, full disk, GPU
+    # fault) otherwise leaves a store at out_path whose unwritten planes read
+    # back as zeros. This is convert_folder's per-file branch — reached with
+    # preserve_structure=False, or whenever _find_position_subfolders finds
+    # nothing — and it also builds the per-timepoint stores that
+    # _concatenate_timepoint_zarrs stacks.
+    with _staged_store(out_path) as staged:
+        write_omezarr(
+            darr=darr,
+            out_path=str(staged),
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
+            clevel=clevel,
+            compression_backend=compression_backend,
+            threads=threads,
+            overwrite=overwrite,
+            channel_label=channel_token,
+            zarr_format=zarr_format,
+            is_mask=is_mask,
+            voxel_size_um=voxel_size_um,
+        )
 
     return out_path
 
@@ -3128,9 +3403,10 @@ def convert_folder(
                     if output_callback:
                         output_callback(f"[{idx}/{total_files}] FAILED: {Path(f).name}: {e}")
 
-    # Summary
+    # Summary. "completed" must mean every file converted: a caller that reads
+    # only the status was told the run finished cleanly while failed > 0.
     summary = {
-        "status": "completed",
+        "status": "completed" if not failed_files else "failed",
         "total": total_files,
         "success": success_count,
         "failed": len(failed_files),
@@ -3365,7 +3641,7 @@ def _convert_position_folders(
                     logger.error(f"Failed to convert {pos_name}: {detail}\n{traceback.format_exc()}")
 
     summary = {
-        "status": "completed",
+        "status": "completed" if not failed_positions else "failed",
         "total": total_positions,
         "success": success_count,
         "failed": len(failed_positions),
@@ -3428,11 +3704,14 @@ def _convert_position_worker(
     effective_prefix = "_".join(parts)
 
     try:
-        if zarr_out_path.exists():
-            if overwrite:
-                shutil.rmtree(zarr_out_path)
-            else:
-                return pos_name, True, f"SKIPPED (exists): {zarr_out_path}"
+        # overwrite=True does NOT clear the destination here. The previous store is
+        # the operator's only good copy until this run produces a complete one, and
+        # a conversion that dies hours in would otherwise leave them with neither.
+        # _publish_staged_store displaces it at the moment of the rename instead,
+        # so replacement costs no extra peak disk (staging already holds a full
+        # copy) and a failure anywhere before that leaves the old store intact.
+        if safe_path_exists(zarr_out_path) and not overwrite:
+            return pos_name, True, f"SKIPPED (exists): {zarr_out_path}"
 
         files = _collect_files(pos_dir, patterns, recurse=False)
         if not files:
@@ -3446,34 +3725,40 @@ def _convert_position_worker(
             for chan_idx in orig_channels
         ]
 
-        _convert_position_to_zarr(
-            organized=organized,
-            out_path=zarr_out_path,
-            chunk_mode=chunk_mode,
-            xy_chunk=xy_chunk,
-            z_chunk=z_chunk,
-            clevel=clevel,
-            compression_backend=compression_backend,
-            threads=threads,
-            prefetch_readers=prefetch_readers,
-            dtype=dtype,
-            zarr_format=zarr_format,
-            nvcomp_device_ids=nvcomp_device_ids,
-            gpu_batch_size=gpu_batch_size,
-            output_callback=None,
-            channel_labels=resolved_channel_labels,
-            voxel_size_um=voxel_size_um,
-            layer_name_prefix=effective_prefix,
-            pyramid_levels=pyramid_levels,
-            is_mask=is_mask,
-            enable_sharding=enable_sharding,
-            shard_z_blocks=shard_z_blocks,
-            source_image_path=source_image_path,
-            pipeline_steps=pipeline_steps,
-            channel_metadata=channel_metadata,
-            acquisition_metadata=acquisition_metadata,
-            source_channels=orig_channels,
-        )
+        # Convert into a staging directory and publish with a single rename, so
+        # a conversion that dies partway cannot leave a readable-looking store
+        # at zarr_out_path that the exists() check above would then report as
+        # "SKIPPED (exists)" on the next run.
+        with _staged_store(zarr_out_path) as staged_zarr:
+            _convert_position_to_zarr(
+                organized=organized,
+                out_path=staged_zarr,
+                chunk_mode=chunk_mode,
+                xy_chunk=xy_chunk,
+                z_chunk=z_chunk,
+                clevel=clevel,
+                compression_backend=compression_backend,
+                threads=threads,
+                prefetch_readers=prefetch_readers,
+                dtype=dtype,
+                zarr_format=zarr_format,
+                nvcomp_device_ids=nvcomp_device_ids,
+                gpu_batch_size=gpu_batch_size,
+                output_callback=None,
+                channel_labels=resolved_channel_labels,
+                voxel_size_um=voxel_size_um,
+                layer_name_prefix=effective_prefix,
+                pyramid_levels=pyramid_levels,
+                is_mask=is_mask,
+                enable_sharding=enable_sharding,
+                shard_z_blocks=shard_z_blocks,
+                source_image_path=source_image_path,
+                pipeline_steps=pipeline_steps,
+                channel_metadata=channel_metadata,
+                acquisition_metadata=acquisition_metadata,
+                source_channels=orig_channels,
+            )
+
         return pos_name, True, f"SUCCESS: {zarr_out_path.name}"
 
     except Exception as e:
@@ -4300,7 +4585,7 @@ def _convert_with_time_combine(
             logger.error(f"Concat failed {base_name}: {e}")
 
     summary = {
-        "status": "completed",
+        "status": "completed" if not failed_files and not concat_failed else "failed",
         "total_files": total_files,
         "success": success_count,
         "failed": len(failed_files),
@@ -4369,7 +4654,7 @@ def _concatenate_timepoint_zarrs(
     out_name = f"{base_name}.zarr" if not channel_token else f"{base_name}_C{channel_token}.zarr"
     combined_path = out_dir / out_name
 
-    if combined_path.exists() and not overwrite:
+    if safe_path_exists(combined_path) and not overwrite:
         logger.info("Combined series already exists, skipping (overwrite=False): %s", combined_path)
         return
 
@@ -4381,63 +4666,62 @@ def _concatenate_timepoint_zarrs(
             shutil.move(str(source_path), str(combined_path))
         return
 
-    if combined_path.exists():
-        for _retry in range(3):
-            try:
-                shutil.rmtree(combined_path)
-                break
-            except Exception:
-                time.sleep(0.5)
+    # Build the combined series in staging and publish it with one rename. A
+    # concat that died partway used to leave the half-stacked series at
+    # combined_path, where the overwrite=False guard above would report it as
+    # "already exists, skipping" on every later run — the same trap the
+    # per-position path had, on the store this path actually produces.
+    with _staged_store(combined_path) as staged_combined:
+        root = open_zarr_group(
+            str(staged_combined), overwrite=False, zarr_format=zarr_format if zarr_format is not None else 2
+        )
 
-    # Create and write
-    root = open_zarr_group(
-        str(combined_path), overwrite=False, zarr_format=zarr_format if zarr_format is not None else 2
-    )
+        chunks = resolve_chunk_shape(
+            stacked.shape,
+            np.dtype(stacked.dtype),
+            chunk_mode=chunk_mode,
+            xy_chunk=xy_chunk,
+            z_chunk=z_chunk,
+        )
 
-    chunks = resolve_chunk_shape(
-        stacked.shape,
-        np.dtype(stacked.dtype),
-        chunk_mode=chunk_mode,
-        xy_chunk=xy_chunk,
-        z_chunk=z_chunk,
-    )
+        combined_arr = create_zarr_array(
+            root,
+            "0",
+            shape=stacked.shape,
+            chunks=chunks,
+            dtype=stacked.dtype,
+            clevel=clevel,
+            compression_backend=compression_backend,
+            dimension_names=["t", "c", "z", "y", "x"],
+        )
 
-    combined_arr = create_zarr_array(
-        root,
-        "0",
-        shape=stacked.shape,
-        chunks=chunks,
-        dtype=stacked.dtype,
-        clevel=clevel,
-        compression_backend=compression_backend,
-        dimension_names=["t", "c", "z", "y", "x"],
-    )
+        _configure_thread_env(blosc_threads=1)
+        _store_dask_array(stacked, combined_arr, threads=threads)
 
-    _configure_thread_env(blosc_threads=1)
-    _store_dask_array(stacked, combined_arr, threads=threads)
+        # Add metadata (spec-compliant, mask-aware) — see build_single_level_ome_metadata.
+        z_size = int(stacked.shape[2]) if stacked.ndim >= 3 else 1
+        n_channels = int(stacked.shape[1]) if stacked.ndim >= 2 else 1
+        multiscales, omero, image_label = build_single_level_ome_metadata(
+            image_name=Path(combined_path).stem,
+            n_channels=n_channels,
+            z_size=z_size,
+            dtype=np.dtype(stacked.dtype),
+            is_mask=is_mask,
+            voxel_size_um=voxel_size_um,
+            channel_labels=[str(channel_token)] if (channel_token is not None and not is_mask) else None,
+        )
+        write_ome_metadata(root, multiscales, omero, image_label=image_label)
 
-    # Add metadata (spec-compliant, mask-aware) — see build_single_level_ome_metadata.
-    z_size = int(stacked.shape[2]) if stacked.ndim >= 3 else 1
-    n_channels = int(stacked.shape[1]) if stacked.ndim >= 2 else 1
-    multiscales, omero, image_label = build_single_level_ome_metadata(
-        image_name=Path(combined_path).stem,
-        n_channels=n_channels,
-        z_size=z_size,
-        dtype=np.dtype(stacked.dtype),
-        is_mask=is_mask,
-        voxel_size_um=voxel_size_um,
-        channel_labels=[str(channel_token)] if (channel_token is not None and not is_mask) else None,
-    )
-    write_ome_metadata(root, multiscales, omero, image_label=image_label)
+        try:
+            zarr.consolidate_metadata(root)
+        except Exception:
+            pass
 
-    try:
-        zarr.consolidate_metadata(root)
-    except Exception:
-        pass
+        # Drop every handle into the staged store BEFORE leaving the block:
+        # Windows refuses to rename a directory while anything inside it is open.
+        del root, combined_arr, stacked, dask_arrays
+        gc.collect()
 
-    # Cleanup
-    del root, combined_arr, stacked, dask_arrays
-    gc.collect()
     time.sleep(0.3)
 
     # Delete individual zarrs
