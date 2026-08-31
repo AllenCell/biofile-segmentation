@@ -1454,6 +1454,82 @@ def parse_ome_sizes(ome_xml: str) -> tuple[int | None, ...]:
     return sx, sy, sz, sc, st, order
 
 
+def _warn_on_mixed_channel_pixel_types(path: str, dtype: np.dtype) -> None:
+    """Warn when a CZI's channels do not share one pixel type.
+
+    A dask array holds a single dtype, and ``CZIReader`` takes its dtype from channel 0
+    (``GetChannelPixelType(0)``), so a Gray16 channel alongside a Gray8 one is read
+    down-shifted to 8 bits -- signal preserved, precision lost. The bioio path this
+    replaced was worse (it returned such a channel as all zeros), but neither is
+    lossless, and silently narrowing a channel is exactly the kind of thing that should
+    not be discovered from the output.
+
+    Best-effort: any failure to inspect pixel types is ignored rather than blocking a
+    conversion that would otherwise succeed.
+    """
+    try:
+        from pylibCZIrw import czi as pyczi
+
+        with pyczi.open_czi(str(path)) as czi:
+            pixel_types = dict(czi.pixel_types)
+    except Exception:  # pragma: no cover - diagnostics must never break conversion
+        return
+
+    distinct = set(pixel_types.values())
+    if len(distinct) <= 1:
+        return
+    logger.warning(
+        "CZI %s has mixed per-channel pixel types %s; every channel is read as %s "
+        "because one array carries one dtype, so wider channels lose precision. "
+        "Convert channels separately if full bit depth matters.",
+        path,
+        pixel_types,
+        dtype,
+    )
+
+
+def czi_to_dask(path: str, scene: int = 0) -> tuple[da.Array, tuple[str, ...]]:
+    """Lazy ``(t, c, z, y, x)`` array for a CZI, via pylibczirw instead of bioio-czi.
+
+    ``bioio-czi``/``aicspylibczi`` are GPL-3.0 and live behind the opt-in ``[czi]``
+    extra (#586); OME-Zarr conversion was the largest remaining reason a CZI user
+    would install it (#590). ``CZIReader`` wraps pylibczirw (LGPLv3) and already
+    exposes everything needed, so the conversion path no longer needs the extra.
+
+    One ``dask.delayed`` block per ``(t, c)`` z-stack, matching the shape
+    ``create_lazy_stack`` uses in :mod:`bfs2.visualization`. Each block opens its own
+    reader, so the array stays valid after this function returns and the store is
+    still written a block at a time rather than materialising the volume.
+
+    Scene handling deliberately matches the previous bioio behaviour: ``BioImage``
+    yielded the file's full extent, and ``CZIReader.read_zstack`` does the same, so
+    conversion output is unchanged. ``convert_folder`` already treats immediate
+    children of ``input_dir`` as positions, so per-scene splitting is a separate
+    decision and not made here.
+    """
+    from bfs2.io.czi_reader import CZIReader
+
+    with CZIReader(path) as probe:
+        n_t, n_c, n_z = probe.num_timepoints, probe.num_channels, probe.num_z
+        height, width = probe.scene_shape(scene)
+        dtype = np.dtype(probe.dtype)
+
+    _warn_on_mixed_channel_pixel_types(path, dtype)
+
+    def _read_zstack(t: int, c: int) -> np.ndarray:
+        # A fresh reader per block: dask may execute these in any order, on any
+        # thread, long after this function has returned.
+        with CZIReader(path) as reader:
+            return np.asarray(reader.read_zstack(t, c, scene), dtype=dtype)
+
+    blocks = [
+        [da.from_delayed(dask.delayed(_read_zstack)(t, c), shape=(n_z, height, width), dtype=dtype) for c in range(n_c)]
+        for t in range(n_t)
+    ]
+    darr = da.stack([da.stack(row, axis=0) for row in blocks], axis=0)
+    return darr, ("t", "c", "z", "y", "x")
+
+
 def bioimage_to_dask(path: str) -> tuple[da.Array, tuple[str, ...]]:
     """
     Load an ND2 or CZI and return a lazy dask array with dimension labels.
@@ -3020,7 +3096,13 @@ def convert_single_file(
     # path for the TIFF family, and get_file_extension collapses .ome.tiff to
     # "tiff" so the whole family is caught by the one check.
     source_ext = get_file_extension(in_path)
-    if source_ext == "nd2" or (
+    if source_ext == "czi":
+        # pylibczirw (LGPLv3), not bioio-czi (GPL-3.0, opt-in `[czi]` extra) -- and
+        # not merely for licensing: BioImage hands back UPPERCASE dims ('T','C',...)
+        # which ensure_axes_order rejects, so this path raised
+        # "ValueError: axes don't match array" for every CZI (#590).
+        darr, dims = czi_to_dask(in_path)
+    elif source_ext == "nd2" or (
         HAVE_BIOIO
         and source_ext not in ("tif", "tiff")
         # The registry matches whole suffixes, so give it the path with the
