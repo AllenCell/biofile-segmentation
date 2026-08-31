@@ -4556,7 +4556,10 @@ def run_segmentation_batch(
     raw_devices = params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto"))
     gpu_devices = resolve_gpu_devices(raw_devices, fallback=0, use_gpu=gpu)
 
-    # Auto-scale workers to GPU count when left at default (1)
+    # Auto-scale workers to GPU count when left at default (1). NOT driven by
+    # the preprocessing `parallel_scenes` slider: segmentation workers are
+    # GPU-model-bound (~11 GB each for a 3D volume), so sizing them from an
+    # I/O knob saturates VRAM.
     if batch_workers == 1 and gpu and len(gpu_devices) > 1:
         batch_workers = len(gpu_devices)
         logger.info(f"Auto-scaled batch_workers to {batch_workers} (matching {len(gpu_devices)} GPUs)")
@@ -5074,7 +5077,10 @@ def segment_batch_from_csv(
     raw_devices = params.get("seg_gpu_devices", params.get("seg_gpu_device", "auto"))
     csv_gpu_devices = resolve_gpu_devices(raw_devices, fallback=0, use_gpu=use_gpu)
 
-    # Auto-scale workers to GPU count when left at default (1)
+    # Auto-scale workers to GPU count when left at default (1). NOT driven by
+    # the preprocessing `parallel_scenes` slider: segmentation workers are
+    # GPU-model-bound (~11 GB each for a 3D volume), so sizing them from an
+    # I/O knob saturates VRAM.
     if batch_workers == 1 and use_gpu and len(csv_gpu_devices) > 1:
         batch_workers = len(csv_gpu_devices)
         logger.info(f"Auto-scaled batch_workers to {batch_workers} (matching {len(csv_gpu_devices)} GPUs)")

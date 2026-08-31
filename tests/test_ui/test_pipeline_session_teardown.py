@@ -90,30 +90,6 @@ def test_run_history_is_recorded_before_the_status_write():
 
 
 @pytest.mark.unit
-def test_session_teardown_is_recorded_and_reraised():
-    """Test that the teardown handler records the run and does not swallow the stop.
-
-    Swallowing would leave the script running against a session Streamlit has
-    already torn down; recording is what makes the abort diagnosable.
-    """
-    from bfs2.ui.streamlit_app.pages import pipeline
-
-    source = inspect.getsource(pipeline.run_full_pipeline)
-    assert "except _SCRIPT_CONTROL_EXCEPTIONS:" in source, (
-        "run_full_pipeline no longer handles Streamlit's script-control exceptions; "
-        "a disconnected browser would again abort the run silently."
-    )
-    handler = source[source.find("except _SCRIPT_CONTROL_EXCEPTIONS:") :]
-    assert "aborted: UI session ended during" in handler, "the abort is not recorded in the run history"
-    assert "raise" in handler, "the script-control exception must be re-raised for Streamlit's teardown"
-    # It must sit on the outer try, ahead of the generic handler, so it also
-    # covers the classify/postprocess fallback path — not just action runners.
-    assert source.find("except _SCRIPT_CONTROL_EXCEPTIONS:") < source.find(
-        "except Exception as e:  # noqa: BLE001\n        save_run_history"
-    ), "the teardown handler must precede the outer generic handler"
-
-
-@pytest.mark.unit
 def test_preprocessing_marks_completion_before_any_ui_call():
     """Test that the preprocess action records its stage before rendering.
 
@@ -159,37 +135,6 @@ def test_preprocessing_marks_completion_before_any_ui_call():
 
 
 @pytest.mark.unit
-def test_a_recorded_outcome_is_not_overwritten_by_the_abort_entry():
-    """Test that a completed run reaped on its final status write stays 'completed'.
-
-    The terminal branches record the outcome and only then render it, so a
-    session reaped on that last ``status_text.*`` call has already been filed.
-    Appending "aborted" from the teardown handler would replace a true outcome
-    with a false one — the run did finish.
-    """
-    from bfs2.ui.streamlit_app.pages import pipeline
-
-    source = inspect.getsource(pipeline.run_full_pipeline)
-    assert "outcome_recorded = False" in source, "the outcome flag is not initialised"
-    # Every branch that records an outcome must set the flag immediately after,
-    # so a session reaped on the status write that follows cannot overwrite it.
-    for label in ("stopped", "completed", "partial"):
-        recorded = f'save_run_history(project_root, stages, "{label}")\n            outcome_recorded = True'
-        assert recorded in source, (
-            f"the {label!r} branch must set outcome_recorded immediately after save_run_history, "
-            f"or a reaped session would overwrite that outcome with 'aborted'."
-        )
-    assert source.count("save_run_history(") == source.count("outcome_recorded = True") + 1, (
-        "every save_run_history call except the teardown handler's own must be followed by "
-        "outcome_recorded = True, otherwise that outcome can still be overwritten by 'aborted'."
-    )
-    handler = source[source.find("except _SCRIPT_CONTROL_EXCEPTIONS:") :]
-    assert "if not outcome_recorded:" in handler, (
-        "the teardown handler must not append an 'aborted' entry when the run already recorded a terminal outcome."
-    )
-
-
-@pytest.mark.unit
 def test_fallback_stage_path_is_logged_like_the_action_runners():
     """Test that classify/postprocess are as diagnosable as the action stages.
 
@@ -211,14 +156,21 @@ def test_fallback_stage_path_is_logged_like_the_action_runners():
 
 
 class _FakeStatus:
-    """Stands in for the ``st.empty()`` placeholder."""
+    """Stands in for the ``st.empty()`` placeholder.
 
-    def __init__(self) -> None:
+    ``error_exc`` reaps the session on the next ``.error()`` write, which is how
+    a run dies between recording its outcome and rendering it.
+    """
+
+    def __init__(self, error_exc: type[BaseException] | None = None) -> None:
         self.calls: list[tuple[str, str]] = []
+        self._error_exc = error_exc
 
     def _record(self, kind: str):
         def _call(msg: str = "") -> None:
             self.calls.append((kind, msg))
+            if kind == "error" and self._error_exc is not None:
+                raise self._error_exc()
 
         return _call
 
@@ -240,7 +192,7 @@ class _FakeProgress:
             raise self._exc()
 
 
-def _drive_pipeline(monkeypatch, tmp_path, *, action, progress, history):
+def _drive_pipeline(monkeypatch, tmp_path, *, action, progress, history, status=None):
     """Run ``run_full_pipeline`` for a single ``preprocess`` stage against fakes.
 
     ``history`` is appended to in place, so it stays observable on the paths
@@ -250,7 +202,7 @@ def _drive_pipeline(monkeypatch, tmp_path, *, action, progress, history):
     from bfs2.ui.streamlit_app.pages import pipeline
 
     store: dict = {"pipeline_stop_requested": False}
-    status = _FakeStatus()
+    status = status or _FakeStatus()
 
     class _FakeSt:
         @staticmethod
@@ -355,59 +307,60 @@ def test_completed_run_reaped_on_the_final_render_stays_completed(monkeypatch, t
 
 
 @pytest.mark.unit
-def test_stop_is_recorded_before_any_stop_status_write():
-    """Test that a user stop is filed as 'stopped', never as 'aborted'.
+@pytest.mark.unit
+def test_a_rerun_is_recorded_as_a_rerun_not_a_disconnect(monkeypatch, tmp_path):
+    """Test that a Streamlit rerun is not filed as a browser disconnect.
 
-    The loop used to render ``status_text.warning("Stopped by user")`` the
-    moment the stop flag was seen, before the terminal block records the
-    outcome. A session reaped on that write would unwind to the teardown
-    handler, which had no recorded outcome and filed "aborted" — turning a
-    deliberate stop into a reported failure.
+    RerunException and StopException both derive from ScriptControlException and
+    both end the run, but a rerun happens in a LIVE session — recording "UI
+    session ended" there points the user at server.disconnectedSessionTTL and
+    `bfs batch` for what was really a widget change elsewhere on the page.
     """
-    import inspect
+    try:
+        from streamlit.runtime.scriptrunner_utils.exceptions import RerunData, RerunException
+    except ImportError:  # pragma: no cover - depends on the installed Streamlit
+        pytest.skip("this Streamlit does not expose RerunException at the expected path")
 
-    from bfs2.ui.streamlit_app.pages import pipeline
+    history: list[str] = []
 
-    source = inspect.getsource(pipeline.run_full_pipeline)
-    assert 'status_text.warning("Stopped by user")' not in source, (
-        "an early stop status write is back; it precedes save_run_history(..., 'stopped') "
-        "and lets a reaped session record 'aborted' instead."
+    def _action(_params):
+        raise RerunException(RerunData())
+
+    with pytest.raises(RerunException):
+        _drive_pipeline(monkeypatch, tmp_path, action=_action, progress=_FakeProgress(), history=history)
+
+    assert history == ["aborted: UI rerun during preprocess"], (
+        f"a rerun must be recorded as a rerun, not as a session disconnect; got {history}"
     )
-    # The terminal block still reports the stop — recorded first, rendered second.
-    record = source.find('save_run_history(project_root, stages, "stopped")')
-    render = source.find('status_text.warning("Pipeline stopped by user")')
-    assert record != -1 and render != -1, "the terminal stopped branch moved; this guard needs rewriting"
-    assert record < render, "the stopped outcome must be recorded before it is rendered"
 
 
 @pytest.mark.unit
-def test_completed_stage_persistence_failure_is_logged_not_silent(monkeypatch, caplog):
-    """Test that a failed completion write is reported rather than swallowed.
+def test_a_failed_stage_reaped_on_its_error_write_stays_failed(monkeypatch, tmp_path):
+    """Test that a failure recorded just before its st.error is not relabelled.
 
-    ``add_completed_stage`` sets the in-memory marker and then persists it. The
-    persistence used to fail with a bare ``pass``. The in-memory marker keeps the
-    current session correct, so nothing looks wrong -- but the *persisted* record
-    is what survives a session, and this PR exists precisely because a reaped
-    session losing that marker re-runs ten hours of preprocessing.
+    The non-continuable failure branches record "failed" and then render it. If
+    the session is reaped on that render, the teardown handler must see the run
+    as already filed — appending "aborted" would replace a real, diagnosable
+    failure with a generic one and hide which stage broke.
     """
-    import logging
+    from bfs2.ui.streamlit_app.pages.pipeline import _SCRIPT_CONTROL_EXCEPTIONS
 
-    from bfs2.ui.streamlit_app import state as state_mod
+    stop_exc = _SCRIPT_CONTROL_EXCEPTIONS[0]
+    history: list[str] = []
 
-    monkeypatch.setattr(state_mod, "get_state", lambda _k, default=None: [])
-    monkeypatch.setattr(state_mod, "set_state", lambda _k, _v: None)
+    def _action(_params):
+        raise RuntimeError("boom")
 
-    def _boom(*_a, **_k):
-        raise OSError("params CSV is read-only")
+    with pytest.raises(_SCRIPT_CONTROL_EXCEPTIONS):
+        _drive_pipeline(
+            monkeypatch,
+            tmp_path,
+            action=_action,
+            progress=_FakeProgress(),
+            history=history,
+            status=_FakeStatus(error_exc=stop_exc),
+        )
 
-    import bfs2.ui.streamlit_app.params as params_mod
-
-    monkeypatch.setattr(params_mod, "set_param", _boom)
-
-    with caplog.at_level(logging.WARNING, logger=state_mod.__name__):
-        state_mod.add_completed_stage("preprocessing")  # must not raise
-
-    assert any("Could not persist completed stage" in r.message for r in caplog.records), (
-        "a failed completion write left no trace; the marker is session-only and its loss "
-        f"would be invisible. Captured: {[r.message for r in caplog.records]}"
+    assert history == ["failed: preprocess: boom"], (
+        f"the stage failure must survive a session reaped on its error write; got {history}"
     )

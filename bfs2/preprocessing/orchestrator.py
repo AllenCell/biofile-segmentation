@@ -12,10 +12,12 @@ This module provides bridge functions for the new typed API.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -302,6 +304,45 @@ def _denoise_scene_complete(
     return True
 
 
+#: Bounds how many rows may hold a GPU denoise subprocess group at once.
+#: The multi-file path fans out across FILES, and each row's denoise claims every
+#: visible GPU (``gpu_device=None`` -> ``denoise_cp3_parallel`` over all devices),
+#: so N concurrent rows put N * workers CP3 models on the same cards. Sized to the
+#: GPU count: denoise is the GPU-bound majority of preprocessing, so more
+#: concurrent groups than devices buys nothing and risks the OOM that cost 13 of
+#: 25 files when segmentation was fanned out the same way.
+#: The stage-by-stage branch is unaffected — it schedules through
+#: GPUDeviceScheduler and does not call this function.
+_DENOISE_GPU_GATE: threading.Semaphore | None = None
+_DENOISE_GPU_GATE_SIZE = 0
+_DENOISE_GPU_GATE_LOCK = threading.Lock()
+
+
+def _denoise_gpu_gate(params: dict[str, Any]) -> Any:
+    """Serialise GPU denoise groups down to the number of devices."""
+    if not _param_bool(params, "denoise_use_gpu", True):
+        return contextlib.nullcontext()
+
+    devices = resolve_gpu_devices(params.get("gpu_devices", params.get("gpu_device", "0")), fallback=0, use_gpu=True)
+    capacity = max(1, len(devices))
+
+    global _DENOISE_GPU_GATE, _DENOISE_GPU_GATE_SIZE
+    with _DENOISE_GPU_GATE_LOCK:
+        if _DENOISE_GPU_GATE is None:
+            _DENOISE_GPU_GATE = threading.Semaphore(capacity)
+            _DENOISE_GPU_GATE_SIZE = capacity
+        elif capacity > _DENOISE_GPU_GATE_SIZE:
+            # Grow in place, never replace: a thread holding a permit releases it
+            # back to the object it acquired, so swapping in a new semaphore
+            # would leak that permit and let the two gates exceed the device
+            # count between them. Shrinking is skipped for the same reason —
+            # the live permits cannot be recalled.
+            for _ in range(capacity - _DENOISE_GPU_GATE_SIZE):
+                _DENOISE_GPU_GATE.release()
+            _DENOISE_GPU_GATE_SIZE = capacity
+        return _DENOISE_GPU_GATE
+
+
 def _run_checked_denoise(
     *,
     raw_path: Path | str,
@@ -314,16 +355,17 @@ def _run_checked_denoise(
     gpu_device: int | str | None = None,
 ) -> Path:
     """Run CP3 denoising and fail if the subprocess did not produce outputs."""
-    exit_code, denoised_dir = denoise_cp3_fn(
-        raw_path=str(raw_path),
-        output_dir=output_dir,
-        params=params,
-        scene_idx=None,
-        cp3_python=cp3_python if cp3_python else None,
-        cp3_env_name=cp3_env_name,
-        debug_mode=debug_mode,
-        gpu_device=gpu_device,
-    )
+    with _denoise_gpu_gate(params):
+        exit_code, denoised_dir = denoise_cp3_fn(
+            raw_path=str(raw_path),
+            output_dir=output_dir,
+            params=params,
+            scene_idx=None,
+            cp3_python=cp3_python if cp3_python else None,
+            cp3_env_name=cp3_env_name,
+            debug_mode=debug_mode,
+            gpu_device=gpu_device,
+        )
     denoised_dir = Path(denoised_dir)
     has_outputs = any(denoised_dir.rglob("*.tif"))
     if exit_code != 0:
@@ -1372,6 +1414,20 @@ def run_preprocessing_pipeline(
         }
 
 
+def _param_bool(params: dict | None, name: str, default: bool) -> bool:
+    """Read a boolean param, coercing the CSV's string values.
+
+    Params loaded from ``processing_parameters.csv`` are all strings, so
+    ``params.get(name, False)`` yields ``"False"`` -- truthy -- and the flag can
+    never be switched off. ``get_param`` performs the documented coercion.
+    """
+    from bfs2.config.params_io import get_param
+
+    if not params:
+        return default
+    return bool(get_param(params, name, default))
+
+
 def _process_csv_row(
     row,
     path_col: str,
@@ -1984,10 +2040,8 @@ def _process_single_stage(
                         br_auto_detect=br_auto,
                         br_manual_paths=br_manual,
                         skip_if_exists=True,
-                        save_br_projections=str(file_params.get("blackref_save_projections", "False")).lower()
-                        in ("true", "1", "yes")
-                        if file_params
-                        else False,
+                        save_br_projections=_param_bool(file_params, "blackref_save_projections", False),
+                        qc_per_position=_param_bool(file_params, "blackref_qc_per_position", False),
                         # Stage-by-stage runs up to ``parallel_scenes`` scenes concurrently;
                         # split the cpu_workers budget so total live threads stay ~= cpu_workers
                         # instead of exploding to parallel_scenes * cpu_workers.
@@ -2461,6 +2515,8 @@ def _process_csv_batch(
     they are processed in parallel to maximize throughput.
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    from bfs2.utils.stop_flag import StopProcessing
 
     # Read CSV
     df = pd.read_csv(csv_path)
@@ -3221,46 +3277,85 @@ def _process_csv_batch(
             batch_result["nuclei_merge_method"] = merge_method
         return batch_result
 
-    # Sequential processing for different source files (original behavior).
-    # Each file is independent, so one file's failure (e.g. a missing CP3 denoise
-    # environment) must not abort the remaining files. This mirrors the resilient
-    # stage-by-stage path above, which already logs per-row errors and continues.
+    # Multi-file processing: each row is an independent source file, so one
+    # file's failure (e.g. a missing CP3 denoise environment) must not abort the
+    # remaining files. This mirrors the resilient stage-by-stage path above,
+    # which already logs per-row errors and continues.
+    #
+    # `parallel_scenes` fans this loop out across FILES. It used to apply only to
+    # the stage-by-stage branch above (`unique_files == 1`), so for the common
+    # plate layout — many files, one scene each — the Performance-tab slider was
+    # inert and every downstream autotuner saw one file's worth of work and sized
+    # itself to 1: "Reduced gpu_slots 5 -> 1 (only 1 tasks per GPU across 1
+    # scene(s))" and "devices=[0, 1] x 1 slot(s)/device". Widening the fan-out
+    # here is what lets those autotuners scale, so no per-stage change is needed.
     failed_files: list[tuple[str, str]] = []
     row_merged_idx: int | None = None
     row_merge_method: str | None = None
-    for idx, row in df.iterrows():
-        _check_preprocess_stop(params)  # issue #242 — abort before the next file
-        file_path = row[path_col]
 
-        if progress_callback:
-            progress_callback("preprocessing", idx, len(df), f"Processing {Path(str(file_path)).name}")
+    rows = list(df.iterrows())
+    row_workers = max(1, min(int(params.get("parallel_scenes", 4) or 1), len(rows)))
 
+    def _run_row(row_data: tuple[Any, Any]) -> tuple[Any, Any, dict[str, Any] | None, str | None]:
+        """Process one row; return (idx, row, result, error) without raising."""
+        run_idx, run_row = row_data
         try:
-            result = _process_csv_row(
-                row=row,
-                path_col=path_col,
-                output_dir=output_dir,
-                params=params,
-                black_reference=black_reference,
-                black_reference_mode=black_reference_mode,
-                black_reference_offset=black_reference_offset,
-                black_reference_path=black_reference_path,
-                z_attenuation=z_attenuation,
-                z_attenuation_model=z_attenuation_model,
-                denoise=denoise,
-                denoise_model=denoise_model,
-                label_free_enabled=label_free_enabled,
-                label_free_backend=label_free_backend,
-                label_free_model_dir=label_free_model_dir,
-                label_free_model_variant=label_free_model_variant,
+            # A private copy per row: these run concurrently and nothing may
+            # observe another row's channel/crop overrides.
+            row_params = dict(params) if params else {}
+            if row_workers > 1:
+                # Split the inner budget across the outer fan-out, so N rows do
+                # not each claim the whole cpu_workers allowance and spawn
+                # N * cpu_workers live threads. Same reasoning as the
+                # stage-by-stage branch's plan_inner_workers call.
+                row_params["concurrent_extractions"] = row_workers
+                row_params["cpu_workers"] = str(
+                    plan_inner_workers(row_workers, int(row_params.get("cpu_workers", 8) or 8))
+                )
+            return (
+                run_idx,
+                run_row,
+                _process_csv_row(
+                    row=run_row,
+                    path_col=path_col,
+                    output_dir=output_dir,
+                    params=row_params,
+                    black_reference=black_reference,
+                    black_reference_mode=black_reference_mode,
+                    black_reference_offset=black_reference_offset,
+                    black_reference_path=black_reference_path,
+                    z_attenuation=z_attenuation,
+                    z_attenuation_model=z_attenuation_model,
+                    denoise=denoise,
+                    denoise_model=denoise_model,
+                    label_free_enabled=label_free_enabled,
+                    label_free_backend=label_free_backend,
+                    label_free_model_dir=label_free_model_dir,
+                    label_free_model_variant=label_free_model_variant,
+                ),
+                None,
             )
-        except Exception as e:
-            logger.error(
-                f"File failed, continuing with remaining files ({idx + 1}/{len(df)}): {Path(str(file_path)).name}: {e}"
-            )
-            failed_files.append((str(file_path), str(e)))
-            continue
+        except StopProcessing:
+            # A stop is not a per-row failure. _process_csv_row polls
+            # _check_preprocess_stop deep inside its stages, and swallowing that
+            # here logged the abort as "File failed" for every running row while
+            # the batch carried on until the outer poll noticed.
+            raise
+        except Exception as e:  # noqa: BLE001 — reported per row, never fatal
+            return (run_idx, run_row, None, str(e))
 
+    def _collect(idx: Any, done_row: Any, result: dict[str, Any] | None, error: str | None) -> None:
+        """Fold one row's outcome into the batch totals (caller-serialized)."""
+        nonlocal stages_run, row_merged_idx, row_merge_method
+        file_path = done_row[path_col]
+        if error is not None:
+            logger.error(
+                f"File failed, continuing with remaining files ({len(failed_files) + 1}/{len(rows)}): "
+                f"{Path(str(file_path)).name}: {error}"
+            )
+            failed_files.append((str(file_path), error))
+            return
+        assert result is not None
         if result.get("success"):
             all_outputs.append(result.get("output_dir"))
             stages_run = result.get("stages_run", [])
@@ -3271,6 +3366,52 @@ def _process_csv_batch(
                 row_merge_method = result.get("nuclei_merge_method")
         else:
             failed_files.append((str(file_path), str(result.get("error", "unknown error"))))
+
+    if row_workers > 1:
+        logger.info(f"Processing {len(rows)} file(s) with {row_workers} parallel worker(s) (parallel_scenes)")
+        from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
+        stop_requested = False
+        with ThreadPoolExecutor(max_workers=row_workers, thread_name_prefix="preprocess_row") as pool:
+            futures = {pool.submit(_run_row, rd): rd for rd in rows}
+            done_count = 0
+            outstanding = set(futures)
+            # Bounded waits rather than `for fut in as_completed(...)`: that call
+            # blocks until a row finishes, so with long-running rows the stop
+            # check below would not run for minutes at a time — issue #242's
+            # Stop button was dead for the whole of a parallel preprocess. Polling
+            # on a short timeout keeps it responsive without busy-waiting.
+            while outstanding:
+                finished, outstanding = wait(outstanding, timeout=2.0, return_when=FIRST_COMPLETED)
+                for fut in finished:
+                    # Annotated explicitly: mypy otherwise infers the element type
+                    # from the iterrows() tuple and rejects the string column lookup.
+                    done: tuple[Any, Any, dict[str, Any] | None, str | None] = fut.result()
+                    res_idx, res_row, res_result, res_error = done
+                    done_count += 1
+                    if progress_callback:
+                        progress_callback(
+                            "preprocessing", done_count, len(rows), f"Processed {Path(str(res_row[path_col])).name}"
+                        )
+                    _collect(res_idx, res_row, res_result, res_error)
+                if not stop_requested:
+                    try:
+                        _check_preprocess_stop(params)
+                    except Exception:
+                        # Rows already running finish; nothing queued is started.
+                        stop_requested = True
+                        for pending in outstanding:
+                            pending.cancel()
+                        raise
+    else:
+        for done_so_far, row_data in enumerate(rows, start=1):
+            _check_preprocess_stop(params)  # issue #242 — abort before the next file
+            seq_row = row_data[1]
+            if progress_callback:
+                progress_callback(
+                    "preprocessing", done_so_far, len(rows), f"Processing {Path(str(seq_row[path_col])).name}"
+                )
+            _collect(*_run_row(row_data))
 
     if failed_files:
         logger.warning(f"{len(failed_files)} of {len(df)} file(s) failed during preprocessing:")
@@ -3739,7 +3880,12 @@ def _process_single_raw_file(
                     br_auto_detect=br_auto,
                     br_manual_paths=br_manual,
                     skip_if_exists=skip_br,
-                    save_br_projections=params.get("blackref_save_projections", False) if params else False,
+                    # get_param, not params.get: CSV values are strings, so a raw
+                    # params.get("...", False) returns "False" -- a non-empty string,
+                    # i.e. truthy. The BR QC checkbox has never been able to turn
+                    # itself off through this path.
+                    save_br_projections=_param_bool(params, "blackref_save_projections", False),
+                    qc_per_position=_param_bool(params or {}, "blackref_qc_per_position", False),
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
                     workers=int(params.get("cpu_workers", 8)) if params else 8,
                     scene_index=scene_idx,
@@ -4481,7 +4627,12 @@ def _process_tiff_directory(
                     br_auto_detect=br_auto,
                     br_manual_paths=br_manual,
                     skip_if_exists=params.get("blackref_skip_if_exists", True) if params else True,
-                    save_br_projections=params.get("blackref_save_projections", False) if params else False,
+                    # get_param, not params.get: CSV values are strings, so a raw
+                    # params.get("...", False) returns "False" -- a non-empty string,
+                    # i.e. truthy. The BR QC checkbox has never been able to turn
+                    # itself off through this path.
+                    save_br_projections=_param_bool(params, "blackref_save_projections", False),
+                    qc_per_position=_param_bool(params or {}, "blackref_qc_per_position", False),
                     debug_mode=params.get("debug_mode_preproc", False) if params else False,
                     workers=int(params.get("cpu_workers", 8)) if params else 8,
                     crop_region=crop_region,

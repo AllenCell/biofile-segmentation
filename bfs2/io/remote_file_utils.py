@@ -1468,13 +1468,19 @@ class RemoteND2Reader:
                         nonlocal unparsed_loop_type_seen
                         unparsed_loop_type_seen = True
                         logger.debug(f"Unknown loop type: {loop_type_str} with count {count}")
-                    elif loop_type_str in ("0", "") and count > 0:
+                    elif loop_type_str == "0" and isinstance(loop_pars, dict) and int(loop_pars.get("uiCount", 0)) > 0:
                         # LoopType.Unknown carrying a real count: the typeless
                         # stub NIS leaves when an acquisition never finalized.
                         # Recorded positively rather than inferred from "no loop
                         # matched" -- an ImageMetadataLV! that fails to decode,
                         # or holds no loop at all, also leaves _loop_counts empty
                         # but is not this, and must not have frames claimed as Z.
+                        #
+                        # Both halves must be EXPLICIT. `loop_type` defaults to ""
+                        # and `count` to 1, so accepting "" or the default count
+                        # would let any dict that merely lacks eType/uiCount — a
+                        # nested non-loop container, a partially decoded record —
+                        # license the Z fallback and mislabel T frames as Z.
                         nonlocal typeless_loop_seen
                         typeless_loop_seen = True
                         logger.debug(f"Typeless (eType=0) loop with count {count}")

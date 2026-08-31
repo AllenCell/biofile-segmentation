@@ -295,10 +295,16 @@ DEFAULT_PARAMS = [
         "Description": "BR file glob pattern",
     },
     {
-        "Parameter": "blackref_save_projections",
-        "Value": "True",
+        "Parameter": "blackref_qc_per_position",
+        "Value": "False",
         "Stage": "preprocessing",
-        "Description": "Save median-projected BR images",
+        "Description": "BR QC scope: False = one set per BR file (default), True = one set per position (shows each position's own crop / fixed-pattern noise). Only applies when blackref_save_projections is on.",
+    },
+    {
+        "Parameter": "blackref_save_projections",
+        "Value": "False",
+        "Stage": "preprocessing",
+        "Description": "Save BR QC outputs (median projection, column-profile TIFF/MP4, sensor metrics). Written once per BR file, not per image.",
     },
     {
         "Parameter": "blackref_skip_if_exists",

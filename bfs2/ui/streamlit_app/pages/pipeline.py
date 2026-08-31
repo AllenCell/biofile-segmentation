@@ -1008,10 +1008,15 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                 except Exception as e:  # noqa: BLE001
                     logger.exception("[pipeline] stage %s raised", stage)
                     save_run_history(project_root, stages, f"failed: {stage}: {e}")
-                    status_text.error(f"{stage} error: {e}")
                     overall_success = False
                     if not continue_on_error:
+                        # Before the visible write, not after: status_text.error can
+                        # itself raise a script-control exception if the session is
+                        # being torn down, and the teardown handler would then file
+                        # an "aborted" record over a run that had already failed.
                         outcome_recorded = True
+                    status_text.error(f"{stage} error: {e}")
+                    if not continue_on_error:
                         return
                 else:
                     # Actions call add_completed_stage themselves on success; if
@@ -1021,10 +1026,13 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     if not is_stage_completed(state_stage):
                         logger.error("[pipeline] stage %s returned without marking itself complete", stage)
                         save_run_history(project_root, stages, f"failed: {stage}")
-                        status_text.error(f"{stage} did not complete (see messages above)")
                         overall_success = False
                         if not continue_on_error:
+                            # Recorded before the visible write — see the sibling
+                            # handler above.
                             outcome_recorded = True
+                        status_text.error(f"{stage} did not complete (see messages above)")
+                        if not continue_on_error:
                             return
                     else:
                         logger.info("[pipeline] stage %s complete", stage)
@@ -1067,10 +1075,16 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                 except Exception as e:  # noqa: BLE001
                     logger.exception("[pipeline] stage %s raised on %s", stage, info["input_path"])
                     save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}: {e}")
-                    status_text.error(f"{stage} error on {info['stem']}: {e}")
                     overall_success = False
                     if not continue_on_error:
+                        # Recorded before the visible write — see the stage handler above.
                         outcome_recorded = True
+                    status_text.error(
+                        f"{stage} error on {info['stem']} ({info['input_path']}): {e}. "
+                        f"See the pipeline log for the traceback, correct the input or its "
+                        f"parameters, and re-run."
+                    )
+                    if not continue_on_error:
                         return
                     result = False
 
@@ -1087,9 +1101,15 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
                     overall_success = False
                     logger.error("[pipeline] stage %s failed on %s", stage, info["input_path"])
                     save_run_history(project_root, stages, f"failed: {stage} on {info['stem']}")
-                    status_text.error(f"{stage} failed on {info['stem']}")
                     if not continue_on_error:
+                        # Recorded before the visible write — see the stage handler above.
                         outcome_recorded = True
+                    status_text.error(
+                        f"{stage} failed on {info['stem']} ({info['input_path']}). "
+                        f"See the pipeline log for details, correct the input or its "
+                        f"parameters, and re-run."
+                    )
+                    if not continue_on_error:
                         return
 
                 step += 1
@@ -1121,9 +1141,8 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
             logger.warning("[pipeline] finished with errors: %s", ", ".join(stages))
             status_text.warning("Pipeline finished with errors")
         progress_bar.progress(1.0)
-    except _SCRIPT_CONTROL_EXCEPTIONS:
-        # The browser session went away (tab closed, machine slept, VPN dropped)
-        # and Streamlit is tearing the script down. This is the only handler that
+    except _SCRIPT_CONTROL_EXCEPTIONS as script_control:
+        # Streamlit is tearing the script down. This is the only handler that
         # sees it -- the per-stage `except Exception` above cannot, since these
         # derive from BaseException -- and it covers both the action-runner and
         # the classify/postprocess fallback paths. Nothing further can touch
@@ -1131,19 +1150,42 @@ def run_full_pipeline(params: dict, project_root: Path, continue_from: str, forc
         # Streamlit completes its own teardown instead of running on against a
         # session it has already reaped.
         aborted_stage = get_state("current_stage") or "?"
-        logger.error(
-            "[pipeline] aborted during %s: the Streamlit session ended (browser disconnected). "
-            "Completed stages are recorded — resume with continue_from=%s. For unattended runs "
-            "longer than server.disconnectedSessionTTL, use `bfs batch` instead of the UI.",
-            aborted_stage,
-            aborted_stage,
-        )
+        # A rerun is a different event from a reaped session: the script is
+        # restarting in a live session (a widget elsewhere changed), so blaming a
+        # browser disconnect and telling the user to switch to `bfs batch` would
+        # be wrong. Both still end the run and both must be recorded.
+        is_rerun = type(script_control).__name__ == "RerunException"
+        if is_rerun:
+            logger.error(
+                "[pipeline] interrupted during %s: Streamlit restarted the script (rerun). "
+                "Completed stages are recorded — resume with continue_from=%s.",
+                aborted_stage,
+                aborted_stage,
+            )
+        else:
+            logger.error(
+                "[pipeline] aborted during %s: the Streamlit session ended (browser disconnected). "
+                "Completed stages are recorded — resume with continue_from=%s. For unattended runs "
+                "longer than server.disconnectedSessionTTL, use `bfs batch` instead of the UI.",
+                aborted_stage,
+                aborted_stage,
+            )
         # Only if the run had no outcome yet. The terminal branches record before
         # rendering, so a session reaped on that last status write has already
         # been filed as completed/stopped/partial — appending "aborted" there
         # would overwrite a true outcome with a false one.
         if not outcome_recorded:
-            save_run_history(project_root, stages, f"aborted: UI session ended during {aborted_stage}")
+            reason = (
+                f"aborted: UI rerun during {aborted_stage}"
+                if is_rerun
+                else f"aborted: UI session ended during {aborted_stage}"
+            )
+            try:
+                save_run_history(project_root, stages, reason)
+            except Exception:  # noqa: BLE001
+                # The teardown exception is the one that must propagate; a failed
+                # history write here would replace it and lose the abort signal.
+                logger.exception("[pipeline] could not persist aborted outcome for stage %s", aborted_stage)
         raise
     except Exception as e:  # noqa: BLE001
         save_run_history(project_root, stages, f"failed: {e}")
