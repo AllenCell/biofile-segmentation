@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -402,6 +403,23 @@ def extract_metadata(
     # Extract microscope info
     microscope_info = _extract_microscope_info(bio, file_type)
 
+    # Time interval — bioio does not surface it, so read the TIFF tags
+    # directly (OME-XML TimeIncrement / ImageJ finterval). Tracking converts
+    # this to minutes-per-frame; without it every frame is assumed 1 min apart.
+    time_interval_ms: float | None = None
+    if not is_url and file_type in ("tiff", "ome_tiff"):
+        from bfs2.io.tiff_folder import read_tiff_channel_names, read_tiff_time_interval_ms
+
+        time_interval_ms = read_tiff_time_interval_ms(Path(path))
+
+        # bioio's TIFF readers only surface placeholder channel names. Real
+        # names may still sit in OME-XML or the Bio-Formats Info block that
+        # ImageJ exports carry, so consult those before settling for Channel_N.
+        if all(_is_placeholder_channel_name(name) for name in channel_names):
+            embedded = read_tiff_channel_names(Path(path), dims_info["n_channels"])
+            if embedded:
+                channel_names = embedded
+
     return ImageMetadata(
         voxel_size_x_um=voxel_sizes["x"],
         voxel_size_y_um=voxel_sizes["y"],
@@ -413,6 +431,7 @@ def extract_metadata(
         n_scenes=dims_info["n_scenes"],
         channel_names=channel_names,
         scene_names=scene_names,
+        time_interval_ms=time_interval_ms,
         objective_na=microscope_info.get("na"),
         objective_mag=microscope_info.get("mag"),
         file_type=file_type,
@@ -817,6 +836,19 @@ def _extract_dimensions(bio: BioImage, scene: int | None) -> dict[str, Any]:
         raise ValueError(
             f"Could not extract image dimensions: {e}. The file dimensions are required for downstream processing."
         ) from e
+
+
+def _is_placeholder_channel_name(name: object) -> bool:
+    """True for the generic names readers emit when a file names no channels.
+
+    Requires the literal "Channel" token — a bare number is NOT a placeholder,
+    because wavelength names like "488"/"640" are real and drive black-reference
+    channel matching. Covers bioio's generated OME identifiers, which are
+    "Channel:<image_index>:<channel_index>" (e.g. "Channel:0:0"), as well as the
+    plain "Channel_0" / "Channel 0" forms.
+    """
+    text = str(name).strip()
+    return not text or bool(re.fullmatch(r"Channel[_ :]?\d*(?::\d+)*", text, re.IGNORECASE))
 
 
 def _extract_channel_names(bio: BioImage, n_channels: int) -> list[str]:

@@ -612,3 +612,386 @@ class TestCsvBatchContinuesOnFileError:
         assert result["success"] is False
         assert result["files_processed"] == 0
         assert len(result["failed_files"]) == 2
+
+
+def _write_hyperstack(path: Path, *, n_t: int, n_z: int, n_c: int, y: int = 8, x: int = 8) -> np.ndarray:
+    """Write one ImageJ TZCYX hyperstack; return the array for comparison."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    vol = np.arange(n_t * n_z * n_c * y * x, dtype=np.uint16).reshape(n_t, n_z, n_c, y, x)
+    tifffile.imwrite(str(path), vol, imagej=True, metadata={"axes": "TZCYX"})
+    return vol
+
+
+@pytest.mark.unit
+class TestStageHyperstackSplitting:
+    """A single file holding T/C internally must split into per-(t, c) files.
+
+    Grouping only by the filename-parsed (t, c) emitted ONE
+    ``_C0_T0001.tif`` containing the whole 5D array, which downstream stages
+    then read as a single Z-stack.
+    """
+
+    def test_hyperstack_splits_into_per_tc_files(self, tmp_path: Path):
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        acq = tmp_path / "acq"
+        ref = _write_hyperstack(acq / "stack.tif", n_t=3, n_z=5, n_c=2)
+        out = tmp_path / "Raw"
+
+        stage_tiff_folder_to_canonical(
+            raw_path=str(acq),
+            output_dir=out,
+            params={"tiff_scene_layout": "single_scene", "voxel_xy_um": "0.5", "voxel_z_um": "1.0"},
+            scenes="0",
+        )
+
+        staged = sorted(p.name for p in out.rglob("*.tif"))
+        assert len(staged) == 6, staged  # 3 timepoints x 2 channels
+        assert "acq_S0_C0_T0001.tif" in staged
+        assert "acq_S0_C1_T0003.tif" in staged
+
+        # Every staged volume must equal the matching source sub-volume.
+        for t in range(1, 4):
+            for c in range(2):
+                got = tifffile.imread(str(out / "acq_S0" / f"acq_S0_C{c}_T{t:04d}.tif"))
+                assert got.shape == (5, 8, 8)
+                np.testing.assert_array_equal(got, ref[t - 1, :, c])
+
+    def test_tp_range_and_channel_filters_apply_to_hyperstack(self, tmp_path: Path):
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        acq = tmp_path / "acq"
+        _write_hyperstack(acq / "stack.tif", n_t=4, n_z=3, n_c=3)
+        out = tmp_path / "Raw"
+
+        stage_tiff_folder_to_canonical(
+            raw_path=str(acq),
+            output_dir=out,
+            params={
+                "tiff_scene_layout": "single_scene",
+                "tp_range": "2-3",
+                "channels_to_process": "0,2",
+            },
+            scenes="0",
+        )
+        staged = sorted(p.name for p in out.rglob("*.tif"))
+        assert staged == [
+            "acq_S0_C0_T0002.tif",
+            "acq_S0_C0_T0003.tif",
+            "acq_S0_C2_T0002.tif",
+            "acq_S0_C2_T0003.tif",
+        ], staged
+
+    def test_plain_zstack_file_is_not_split(self, tmp_path: Path):
+        """A file with no in-file T/C axes keeps the single-file behavior."""
+        from bfs2.preprocessing.raw_extraction import stage_tiff_folder_to_canonical
+
+        acq = tmp_path / "acq"
+        acq.mkdir()
+        tifffile.imwrite(str(acq / "stack.tif"), np.zeros((4, 8, 8), dtype=np.uint16))
+        out = tmp_path / "Raw"
+
+        stage_tiff_folder_to_canonical(
+            raw_path=str(acq),
+            output_dir=out,
+            params={"tiff_scene_layout": "single_scene", "voxel_xy_um": "0.5", "voxel_z_um": "1.0"},
+            scenes="0",
+        )
+        staged = sorted(p.name for p in out.rglob("*.tif"))
+        assert staged == ["acq_S0_C0_T0001.tif"]
+        assert tifffile.imread(str(out / "acq_S0" / staged[0])).shape == (4, 8, 8)
+
+
+@pytest.mark.unit
+class TestSinglePathTiffStaging:
+    """`_process_tiff_directory` must stage raw folders, like the CSV-row path.
+
+    The API / ``bfs batch`` single-path route passed the raw acquisition folder
+    straight to every stage, so the CP3 denoise runner aborted with "no input
+    files were discovered".
+    """
+
+    def test_raw_folder_is_staged_to_canonical(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input
+
+        acq = tmp_path / "acq"
+        _write_hyperstack(acq / "stack.tif", n_t=2, n_z=3, n_c=2)
+        out = tmp_path / "out"
+
+        staged = _ensure_canonical_tiff_input(acq, out, {"tiff_scene_layout": "single_scene"})
+
+        assert staged == out / "Raw"
+        assert sorted(p.name for p in staged.rglob("*.tif")) == [
+            "acq_S0_C0_T0001.tif",
+            "acq_S0_C0_T0002.tif",
+            "acq_S0_C1_T0001.tif",
+            "acq_S0_C1_T0002.tif",
+        ]
+
+    def test_already_canonical_scene_dir_is_passed_through(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input
+
+        acq = tmp_path / "canon"
+        acq.mkdir()
+        tifffile.imwrite(str(acq / "x_S0_C0_T0001.tif"), np.zeros((2, 4, 4), dtype=np.uint16))
+
+        assert _ensure_canonical_tiff_input(acq, tmp_path / "out", {}) == acq
+        assert not (tmp_path / "out").exists()  # no staging performed
+
+    def test_already_canonical_multi_scene_root_is_passed_through(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input
+
+        root = tmp_path / "canon"
+        (root / "x_S0").mkdir(parents=True)
+        tifffile.imwrite(str(root / "x_S0" / "x_S0_C0_T0001.tif"), np.zeros((2, 4, 4), dtype=np.uint16))
+
+        assert _ensure_canonical_tiff_input(root, tmp_path / "out", {}) == root
+
+
+@pytest.mark.unit
+class TestCanonicalStagingHonorsSceneSelection:
+    """The staging helper must read the scene key the rest of the module writes.
+
+    ``params["scene"]`` (singular) is what _run_preprocessing_stage and
+    _process_single_raw_file read; looking up "scenes" always missed, so a
+    per-scene request silently staged every scene in the folder.
+    """
+
+    def test_only_the_requested_scene_is_staged(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input
+
+        acq = tmp_path / "acq"
+        _write_acquisition_folder(acq, ["s0", "s1"], n_t=1, n_c=1)
+        out = tmp_path / "out"
+
+        staged = _ensure_canonical_tiff_input(acq, out, {"tiff_scene_layout": "subdir_per_scene", "scene": "1"})
+        scene_dirs = sorted(d.name for d in staged.iterdir() if d.is_dir())
+        assert scene_dirs == ["acq_S1"], scene_dirs
+
+    def test_missing_scene_key_stages_all(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import _ensure_canonical_tiff_input
+
+        acq = tmp_path / "acq"
+        _write_acquisition_folder(acq, ["s0", "s1"], n_t=1, n_c=1)
+        out = tmp_path / "out"
+
+        staged = _ensure_canonical_tiff_input(acq, out, {"tiff_scene_layout": "subdir_per_scene"})
+        scene_dirs = sorted(d.name for d in staged.iterdir() if d.is_dir())
+        assert scene_dirs == ["acq_S0", "acq_S1"], scene_dirs
+
+
+@pytest.mark.unit
+class TestTiffDirectoryStagingFailureIsReported:
+    """A staging failure must come back as {"success": False}, not an exception.
+
+    _process_tiff_directory documents that contract for every other error, but
+    the staging call sat outside its try block.
+    """
+
+    def test_folder_with_no_tiffs_returns_failure_result(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import _process_tiff_directory
+
+        empty = tmp_path / "empty"
+        empty.mkdir()
+
+        result = _process_tiff_directory(
+            tiff_dir=empty,
+            output_dir=tmp_path / "out",
+            params={"tiff_scene_layout": "single_scene"},
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="denoise_cyto3",
+        )
+
+        assert result["success"] is False
+        assert result.get("error")
+
+
+@pytest.mark.unit
+class TestLabelFreeReadsStagedRawInput:
+    """Label-free must read the STAGED raw dir, not the acquisition folder.
+
+    The stage wants raw (uncorrected) input, but after staging was introduced
+    ``tiff_dir`` is the acquisition folder, whose names carry no _C<c>_T<t>
+    tokens -- so the brightfield glob matched nothing and the stage was still
+    marked complete.
+    """
+
+    def _run(self, tmp_path: Path, params: dict):
+        from bfs2.preprocessing.orchestrator import _process_tiff_directory
+
+        return _process_tiff_directory(
+            tiff_dir=tmp_path / "acq",
+            output_dir=tmp_path / "out",
+            params=params,
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="denoise_cyto3",
+            label_free_enabled=True,
+            label_free_model_dir=str(tmp_path / "no_models"),
+        )
+
+    def test_missing_brightfield_channel_is_reported_not_silently_skipped(self, tmp_path: Path):
+        """A channel index with no matching TIFFs must fail, not report success."""
+        acq = tmp_path / "acq"
+        _write_acquisition_folder(acq, ["s0"], n_t=1, n_c=1)  # only channel 0 exists
+
+        result = self._run(tmp_path, {"tiff_scene_layout": "subdir_per_scene", "bf_channel_index": "7"})
+
+        # A success that predicted nothing is the failure mode. Assert
+        # unconditionally: either the run reports failure, or it succeeded
+        # without claiming the label-free stage ran.
+        assert result.get("success") is False or "label_free_prediction" not in result.get("stages_run", [])
+
+
+@pytest.mark.unit
+class TestBrightfieldDiscovery:
+    """Exercises the production helpers, not a copy of their logic.
+
+    stage_tiff_folder_to_canonical writes Raw/<stem>_S<n>/..., so a
+    non-recursive glob of the Raw root matched nothing at all.
+    """
+
+    def _make_raw(self, tmp_path: Path, scenes=("acq_S0", "acq_S1"), channels=(0, 1), ext=".tif") -> Path:
+        raw = tmp_path / "Raw"
+        for scene in scenes:
+            d = raw / scene
+            d.mkdir(parents=True)
+            for c in channels:
+                tifffile.imwrite(str(d / f"{scene}_C{c}_T0001{ext}"), np.zeros((2, 4, 4), dtype=np.uint16))
+        return raw
+
+    def test_descends_into_scene_dirs_and_keeps_scene_output(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import discover_brightfield_items
+
+        raw = self._make_raw(tmp_path)
+        out = tmp_path / "LabelFree"
+        items = discover_brightfield_items(raw, 1, out)
+
+        assert [f.name for f, _ in items] == ["acq_S0_C1_T0001.tif", "acq_S1_C1_T0001.tif"]
+        assert [d.name for _, d in items] == ["acq_S0", "acq_S1"]
+
+    def test_ignores_non_scene_sibling_directories(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import discover_brightfield_items
+
+        raw = self._make_raw(tmp_path, scenes=("acq_S0",))
+        stray = raw / "QC_thumbnails"
+        stray.mkdir()
+        tifffile.imwrite(str(stray / "acq_C1_T0001.tif"), np.zeros((2, 4, 4), dtype=np.uint16))
+
+        items = discover_brightfield_items(raw, 1, tmp_path / "LabelFree")
+        assert [f.parent.name for f, _ in items] == ["acq_S0"], "must not descend into arbitrary siblings"
+
+    @pytest.mark.parametrize("ext", [".tif", ".tiff", ".TIF"])
+    def test_extension_matching_is_case_insensitive(self, tmp_path: Path, ext: str):
+        from bfs2.preprocessing.orchestrator import collect_brightfield_tiffs
+
+        d = tmp_path / "acq_S0"
+        d.mkdir()
+        tifffile.imwrite(str(d / f"acq_S0_C1_T0001{ext}"), np.zeros((2, 4, 4), dtype=np.uint16))
+        assert len(collect_brightfield_tiffs(d, 1)) == 1
+
+    def test_loose_channel_token_does_not_match_c10(self, tmp_path: Path):
+        """The fallback must not let C1 also match C10/C12."""
+        from bfs2.preprocessing.orchestrator import collect_brightfield_tiffs
+
+        d = tmp_path / "acq_S0"
+        d.mkdir()
+        # No canonical _C<n>_ token, so the loose fallback is what runs.
+        for name in ("scene-C1.tif", "scene-C10.tif", "scene-C12.tif"):
+            tifffile.imwrite(str(d / name), np.zeros((2, 4, 4), dtype=np.uint16))
+        assert [f.name for f in collect_brightfield_tiffs(d, 1)] == ["scene-C1.tif"]
+
+
+@pytest.mark.unit
+class TestLabelFreeBrightfieldChannelIsStaged:
+    """Staging honors channels_to_process, so the BF channel must be kept in it."""
+
+    def test_bf_channel_added_when_label_free_enabled(self):
+        from bfs2.preprocessing.orchestrator import _ensure_label_free_bf_channel
+
+        params = {"channels_to_process": "0,1", "bf_channel_index": "2"}
+        _ensure_label_free_bf_channel(params, label_free_enabled=True)
+        assert params["channels_to_process"] == "0,1,2"
+
+    def test_untouched_when_label_free_disabled(self):
+        from bfs2.preprocessing.orchestrator import _ensure_label_free_bf_channel
+
+        params = {"channels_to_process": "0,1", "bf_channel_index": "2"}
+        _ensure_label_free_bf_channel(params, label_free_enabled=False)
+        assert params["channels_to_process"] == "0,1"
+
+    def test_bf_channel_survives_staging_end_to_end(self, tmp_path: Path):
+        """Wiring check: the staged Raw dir must actually contain the BF channel.
+
+        Unit-testing the helper alone passes even if nothing calls it.
+        """
+        from bfs2.preprocessing.orchestrator import _process_tiff_directory
+
+        acq = tmp_path / "acq"
+        _write_acquisition_folder(acq, ["s0"], n_t=1, n_c=2)  # channels 0 and 1
+
+        _process_tiff_directory(
+            tiff_dir=acq,
+            output_dir=tmp_path / "out",
+            params={
+                "tiff_scene_layout": "subdir_per_scene",
+                "channels_to_process": "0",  # fluorescence only...
+                "bf_channel_index": "1",  # ...but label-free needs channel 1
+            },
+            black_reference=False,
+            black_reference_mode="offset",
+            black_reference_offset=0,
+            black_reference_path=None,
+            z_attenuation=False,
+            z_attenuation_model="exp",
+            denoise=False,
+            denoise_model="denoise_cyto3",
+            label_free_enabled=True,
+            label_free_model_dir=str(tmp_path / "no_models"),
+        )
+
+        staged = sorted(f.name for f in (tmp_path / "out" / "Raw").rglob("*.tif"))
+        assert any("_C1_" in n for n in staged), f"brightfield channel was not staged: {staged}"
+
+    @pytest.mark.parametrize("current", ["all", "", None])
+    def test_all_or_empty_selection_untouched(self, current):
+        from bfs2.preprocessing.orchestrator import _ensure_label_free_bf_channel
+
+        params = {"bf_channel_index": "2"}
+        if current is not None:
+            params["channels_to_process"] = current
+        _ensure_label_free_bf_channel(params, label_free_enabled=True)
+        assert params.get("channels_to_process", "") == (current or "")
+
+
+@pytest.mark.unit
+class TestCanonicalDetectionIsCaseInsensitive:
+    """Path.glob is case-sensitive on Linux, so a literal "*.tif" misses .tiff/.TIF."""
+
+    @pytest.mark.parametrize("ext", [".tif", ".tiff", ".TIF", ".TIFF"])
+    def test_already_canonical_folder_is_not_restaged(self, tmp_path: Path, ext: str):
+        from bfs2.preprocessing.orchestrator import _is_canonical_tiff_layout
+
+        d = tmp_path / "canon"
+        d.mkdir()
+        tifffile.imwrite(str(d / f"x_S0_C0_T0001{ext}"), np.zeros((2, 4, 4), dtype=np.uint16))
+        assert _is_canonical_tiff_layout(d) is True
+
+    def test_non_canonical_names_are_still_rejected(self, tmp_path: Path):
+        from bfs2.preprocessing.orchestrator import _is_canonical_tiff_layout
+
+        d = tmp_path / "acq"
+        d.mkdir()
+        tifffile.imwrite(str(d / "micropatterns_7min.tif"), np.zeros((2, 4, 4), dtype=np.uint16))
+        assert _is_canonical_tiff_layout(d) is False

@@ -16,6 +16,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -34,6 +35,7 @@ from ..params import (
     update_params_in_csv,
 )
 from ..perf_helpers import (
+    coerce_channel_index,
     file_table_signature,
     lru_put,
     preview_param_signature,
@@ -42,6 +44,9 @@ from ..perf_helpers import (
 )
 from ..state import add_completed_stage, get_state, set_state
 from ..state_manager import sm
+
+if TYPE_CHECKING:
+    from bfs2.io.tiff_folder import TiffFolderLayout
 
 # Bound for the module-level label-free caches (U22): keeps the most-recent
 # predictions/predictors and evicts the oldest so they no longer grow without
@@ -659,35 +664,9 @@ def get_cached_metadata(
     if _directory_is_tiff_folder(file_path):
         try:
             from bfs2.io.metadata_extractor import extract_metadata
-            from bfs2.io.tiff_folder import (
-                DEFAULT_REGEX_NAME,
-                DEFAULT_REGEX_PRESETS,
-                TiffFolderLayout,
-            )
 
             # Reconstruct layout from session params (set by render_tiff_folder_setup).
-            params = get_params()
-            regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
-            if not regex:
-                regex = DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
-            kind = str(get_param(params, "tiff_scene_layout", "auto") or "auto")
-
-            def _opt_float(key: str) -> float | None:
-                val = str(get_param(params, key, "") or "").strip()
-                if not val:
-                    return None
-                try:
-                    return float(val)
-                except ValueError:
-                    return None
-
-            layout = TiffFolderLayout(
-                kind=kind,  # type: ignore[arg-type]
-                regex=regex,
-                voxel_xy_um=_opt_float("voxel_xy_um"),
-                voxel_z_um=_opt_float("voxel_z_um"),
-            )
-            img_meta = extract_metadata(file_path, tiff_layout=layout)
+            img_meta = extract_metadata(file_path, tiff_layout=tiff_layout_from_params(file_path))
             meta = {
                 "dims": img_meta.dims,
                 "shape": list(img_meta.shape),
@@ -701,6 +680,7 @@ def get_cached_metadata(
                 "voxel_size_x_um": img_meta.voxel_size_x_um,
                 "voxel_size_y_um": img_meta.voxel_size_y_um,
                 "voxel_size_z_um": img_meta.voxel_size_z_um,
+                "time_interval_ms": img_meta.time_interval_ms,
             }
             if img_meta.voxel_size_x_um and img_meta.voxel_size_z_um:
                 meta["anisotropy_ratio"] = img_meta.voxel_size_z_um / img_meta.voxel_size_x_um
@@ -860,6 +840,113 @@ def get_cached_metadata(
         return None
 
 
+# Layouts resolved on the main thread, keyed by input path. Batch crop fans
+# scenes out to a ThreadPoolExecutor, and a worker thread has no Streamlit
+# ScriptRunContext — ``st.session_state`` there is a fresh empty proxy, so
+# ``get_params()`` would quietly return defaults and the layout would reparse
+# filenames under the wrong regex/kind, remapping every scene index. Threads
+# reuse the snapshot for THEIR OWN path: a bare global would let one Streamlit
+# session's layout be applied to another session's data, since all sessions
+# share this process.
+_tiff_layout_snapshots: dict[str, TiffFolderLayout] = {}
+_tiff_layout_lock = threading.Lock()
+
+
+def _has_script_run_ctx() -> bool:
+    """True when the caller can legitimately read ``st.session_state``."""
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        return get_script_run_ctx() is not None
+    except Exception:  # noqa: BLE001 — Streamlit internals moved; assume no ctx
+        return False
+
+
+def tiff_layout_from_params(file_path: str | None = None) -> TiffFolderLayout:
+    """Rebuild the folder-of-TIFs layout from the persisted params.
+
+    ``render_tiff_folder_setup`` writes ``tiff_scene_layout`` /
+    ``tiff_filename_regex`` / ``voxel_*_um``; every consumer (metadata,
+    preview, crop) must reconstruct the same layout or they disagree on scene
+    count and filename parsing.
+
+    Off the main thread the params are unreadable, so the layout most recently
+    resolved with a live session context is reused instead.
+    """
+    from bfs2.io.tiff_folder import DEFAULT_REGEX_NAME, DEFAULT_REGEX_PRESETS, TiffFolderLayout
+
+    key = str(file_path) if file_path is not None else ""
+
+    if not _has_script_run_ctx():
+        with _tiff_layout_lock:
+            snapshot = _tiff_layout_snapshots.get(key)
+        if snapshot is not None:
+            return snapshot
+
+    params = get_params()
+    regex = str(get_param(params, "tiff_filename_regex", "") or "").strip()
+    if not regex:
+        regex = DEFAULT_REGEX_PRESETS[DEFAULT_REGEX_NAME]
+    kind = str(get_param(params, "tiff_scene_layout", "auto") or "auto")
+
+    def _opt_float(key: str) -> float | None:
+        val = str(get_param(params, key, "") or "").strip()
+        if not val:
+            return None
+        try:
+            return float(val)
+        except ValueError:
+            return None
+
+    layout = TiffFolderLayout(
+        kind=kind,  # type: ignore[arg-type]
+        regex=regex,
+        voxel_xy_um=_opt_float("voxel_xy_um"),
+        voxel_z_um=_opt_float("voxel_z_um"),
+    )
+    with _tiff_layout_lock:
+        _tiff_layout_snapshots[key] = layout
+    return layout
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def _cached_tiff_folder_scan(file_path: str, kind: str, regex: str) -> pd.DataFrame:
+    """Cache the folder walk + filename parse behind the layout that drives it.
+
+    Every preview slice and crop volume needs this table; rescanning a folder
+    of thousands of TIFs per channel per timepoint makes the preview crawl.
+    Voxel overrides are not part of the key — they do not affect the scan.
+    """
+    from bfs2.io.tiff_folder import TiffFolderLayout, scan_tiff_folder
+
+    return scan_tiff_folder(Path(file_path), TiffFolderLayout(kind=kind, regex=regex))  # type: ignore[arg-type]
+
+
+def _load_tiff_folder_zstack(file_path: str, timepoint: int, channel: int, scene: int = 0) -> np.ndarray | None:
+    """Load one (Z, Y, X) volume from a folder-of-TIFs input.
+
+    ``timepoint`` is 0-based here (the preview/crop convention) while
+    ``load_zstack_from_tiff_folder`` matches the 1-based indices that TIF
+    filenames and the filelist use, so it is shifted on the way in.
+    """
+    from bfs2.io.tiff_folder import load_zstack_from_tiff_folder
+
+    layout = tiff_layout_from_params(file_path)
+    try:
+        df = _cached_tiff_folder_scan(file_path, layout.kind, layout.regex)
+        return load_zstack_from_tiff_folder(
+            Path(file_path),
+            scene_idx=scene,
+            t=int(timepoint) + 1,
+            c=int(channel),
+            layout=layout,
+            df=df,
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"Failed to load TIFF-folder Z-stack (T={timepoint}, C={channel}, S={scene}): {e}")
+        return None
+
+
 def _load_zstack_for_crop_uncached(file_path: str, timepoint: int, channel: int, scene: int = 0) -> np.ndarray | None:
     """Load a Z-stack for crop calculation without using Streamlit cache.
 
@@ -880,6 +967,10 @@ def _load_zstack_for_crop_uncached(file_path: str, timepoint: int, channel: int,
     from bfs2.io.remote_file_utils import get_file_extension
 
     print(f"[CROP] Requesting Z-stack: T={timepoint}, C={channel}, S={scene}")
+
+    # Folder-of-TIFs — read through tiff_folder, which BioImage cannot open.
+    if _directory_is_tiff_folder(file_path):
+        return _load_tiff_folder_zstack(file_path, timepoint, channel, scene)
 
     # Use ND2Reader for all ND2 files (much faster than BioImage)
     if get_file_extension(file_path) == "nd2":
@@ -1258,6 +1349,21 @@ def get_cached_preview_slice(
         except Exception as e:
             print(f"[PREVIEW] Z-stack cache miss or error for C={channel}: {e}")
 
+    # Folder-of-TIFs — BioImage cannot open the directory, so read the
+    # requested (t, c) volume through tiff_folder and reduce it here.
+    if _directory_is_tiff_folder(file_path):
+        vol = _load_tiff_folder_zstack(file_path, timepoint, channel, scene)
+        if vol is None:
+            return None
+        if use_gpu_max:
+            return gpu_max_projection(vol)
+        if is_max_proj:
+            return vol.max(axis=0)
+        if 0 <= z_slice < vol.shape[0]:
+            return vol[z_slice]
+        print(f"[PREVIEW] Z={z_slice} out of range for TIFF folder stack of {vol.shape[0]} slices")
+        return None
+
     # Use ND2Reader for all ND2 files (much faster than BioImage)
     if get_file_extension(file_path) == "nd2":
         try:
@@ -1521,6 +1627,7 @@ def clear_file_caches():
     get_cached_zstack_for_crop.clear()
     get_cached_preview_slice.clear()
     get_cached_bioimage.clear()
+    _cached_tiff_folder_scan.clear()
     _get_cached_br_channel_map.clear()
     _get_nd2_preview_batch.clear()
 
@@ -1985,22 +2092,10 @@ def render_single_file_mode(file_path: str, params: dict):
     with left_col:
         render_metadata_section(meta, params, file_path)
         render_processing_params(meta, params, file_path)
-        if not is_tiff_folder_input:
-            render_crop_settings(file_path, params, meta)
-        else:
-            st.caption(
-                "Interactive crop / preview is disabled for folder-of-TIFs inputs in this release. "
-                "Crops still flow through CSV per-row `crop_*` columns and the pipeline's automatic crop stage."
-            )
+        render_crop_settings(file_path, params, meta)
 
     with right_col:
-        if is_tiff_folder_input:
-            st.info(
-                "TIFF folder selected — interactive preview is not yet available for this input type. "
-                "Metadata, scene selection, and processing parameters above will still drive the pipeline."
-            )
-        else:
-            render_image_preview(file_path, params, meta)
+        render_image_preview(file_path, params, meta)
 
     # Save and complete button at bottom
     st.markdown("---")
@@ -2908,10 +3003,13 @@ def render_crop_dimensions_table(file_path: str, meta: dict):
     if len(file_rows) == 0:
         return
 
-    # Get original dimensions for header
+    # Get original dimensions for header. Y/X come from the trailing two
+    # entries of the TCZYX shape — no metadata path ever populated the
+    # "height"/"width" keys this used to read, so the header always said 0x0.
     orig_z = meta.get("num_z", 0)
-    orig_y = meta.get("height", 0)
-    orig_x = meta.get("width", 0)
+    shape = meta.get("shape") or []
+    orig_y = int(shape[-2]) if len(shape) >= 2 else 0
+    orig_x = int(shape[-1]) if len(shape) >= 2 else 0
 
     # Display columns in exact CSV order:
     # path, br_path, scene, valid, selected, scenes, tp_start, tp_end, channels, crop_*
@@ -3835,11 +3933,9 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
     _roi_index = channel_options.index(_roi_default) if _roi_default in channel_options else 0
 
     def _on_roi_channel_change():
-        _ch = st.session_state.get("crop_roi_channel", current_roi_ch)
-        if _ch is None:
-            _ch = current_roi_ch
-        if int(_ch) != int(get_param(get_params(), "crop_roi_channel", 0)):
-            set_param("crop_roi_channel", str(int(_ch)))
+        _ch = coerce_channel_index(st.session_state.get("crop_roi_channel"), current_roi_ch)
+        if _ch != int(get_param(get_params(), "crop_roi_channel", 0)):
+            set_param("crop_roi_channel", str(_ch))
             set_state("crop_histogram_data", None)
 
     roi_channel_sel = st.selectbox(
@@ -3886,7 +3982,8 @@ def render_crop_settings(file_path: str, params: dict, meta: dict):
         # repopulate a default here — the crop runner applies the ROI channel
         # fallback at execution time, so silently re-selecting it would make
         # clearing the field impossible.
-        _sel = sorted(dict.fromkeys(st.session_state.get("crop_z_channels", [])))
+        _raw = st.session_state.get("crop_z_channels") or []
+        _sel = sorted({c for c in (coerce_channel_index(v, -1) for v in _raw) if c >= 0})
         _new_str = ",".join(str(c) for c in _sel)
         st.session_state["crop_z_detect_channels"] = _new_str
         _saved = str(get_param(get_params(), "crop_z_detect_channels", ""))
@@ -4615,11 +4712,9 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     _roi_index = channel_options.index(_roi_default) if _roi_default in channel_options else 0
 
     def _on_csv_roi_channel_change():
-        _ch = st.session_state.get("csv_crop_roi_channel_sel", current_roi_ch)
-        if _ch is None:
-            _ch = current_roi_ch
-        if int(_ch) != int(get_param(get_params(), "crop_roi_channel", 0)):
-            set_param("crop_roi_channel", str(int(_ch)))
+        _ch = coerce_channel_index(st.session_state.get("csv_crop_roi_channel_sel"), current_roi_ch)
+        if _ch != int(get_param(get_params(), "crop_roi_channel", 0)):
+            set_param("crop_roi_channel", str(_ch))
             set_state("csv_crop_histogram_data", None)
 
     roi_channel_sel = st.selectbox(
@@ -4663,7 +4758,8 @@ def render_crop_settings_csv(file_path: str, params: dict, meta: dict, selected_
     def _on_csv_z_channels_change():
         # Allow an empty selection to persist ("clear all"); the crop runner
         # applies the ROI channel fallback at execution time.
-        _sel = sorted(dict.fromkeys(st.session_state.get("csv_crop_z_channels", [])))
+        _raw = st.session_state.get("csv_crop_z_channels") or []
+        _sel = sorted({c for c in (coerce_channel_index(v, -1) for v in _raw) if c >= 0})
         _new_str = ",".join(str(c) for c in _sel)
         st.session_state["crop_z_detect_channels"] = _new_str
         _saved = str(get_param(get_params(), "crop_z_detect_channels", ""))
@@ -5362,6 +5458,18 @@ def calculate_crop_for_all_files(params: dict, max_workers: int = 4) -> bool:
                     st.warning(f"Failed to load BR file '{Path(row_br_path).name}': {e}")
                     br_map_cache[row_br_path] = None
 
+    # Resolve each TIFF-folder layout on the main thread too, for the same
+    # reason: the workers below have no Streamlit ScriptRunContext, so
+    # tiff_layout_from_params cannot read the params there and would fall back
+    # to the default regex/scene-kind — remapping every scene index. Priming
+    # the per-path snapshot here is what lets the workers reuse the real one.
+    for _, _fp, _, _ in files_to_process:
+        if _directory_is_tiff_folder(_fp):
+            try:
+                tiff_layout_from_params(_fp)
+            except Exception as e:  # noqa: BLE001 — worker falls back and logs
+                print(f"[CROP] Could not pre-resolve TIFF layout for {_fp}: {e}")
+
     # Process files in parallel using ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         # Submit all tasks, passing the per-row BR map resolved above
@@ -5449,8 +5557,12 @@ def calculate_crop_for_all_files(params: dict, max_workers: int = 4) -> bool:
 
 def render_image_preview(file_path: str, params: dict, meta: dict):
     """Render image preview with preloading for instant display."""
-    if not BIOIO_AVAILABLE or not PIL_AVAILABLE:
-        st.info("Preview requires bioio and Pillow")
+    if not PIL_AVAILABLE:
+        st.info("Preview requires Pillow")
+        return
+    # Folder-of-TIFs reads through tifffile; every other input goes via BioImage.
+    if not BIOIO_AVAILABLE and not _directory_is_tiff_folder(file_path):
+        st.info("Preview requires bioio")
         return
 
     st.markdown("#### Image Preview")

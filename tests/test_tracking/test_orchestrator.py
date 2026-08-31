@@ -1,6 +1,8 @@
 from unittest.mock import patch
 
+import numpy as np
 import pytest
+import tifffile
 
 from bfs2.tracking.orchestrator import _resolve_search_radius
 
@@ -115,3 +117,206 @@ def test_process_position_group_empty_max_z_step(tmp_path):
     """Test that an empty string max_z_step is treated as None (no conversion)."""
     result = _run_position_group_empty(tmp_path, {"max_z_step": ""})
     assert result["files_processed"] == 0
+
+
+@pytest.mark.unit
+class TestFailedTimepointsAreVisible:
+    """A per-timepoint exception must not be reported as a fully processed position.
+
+    A CUDA fault on one timepoint was caught, logged, and then the position
+    still returned ``files_processed == len(file_list)``. The run summary sums
+    that field, so a run missing a third of its data reported success.
+    """
+
+    def test_files_processed_excludes_failed_timepoints(self, monkeypatch, tmp_path):
+        import bfs2.tracking.orchestrator as orch
+
+        file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2, 3)]
+
+        def _boom_on_third(file_path, **kwargs):
+            if file_path.endswith("m_T3.tif"):
+                raise RuntimeError("simulated CUDA fault")
+            return np.ones((2, 4, 4), dtype=np.uint16)
+
+        monkeypatch.setattr(orch, "load_single_mask", _boom_on_third)
+
+        result = orch.process_position_group(
+            ("pos", "C0"),
+            file_list,
+            tmp_path / "out",
+            {
+                "save_tracked_masks": False,
+                "write_outputs": False,
+                "voxel_xy_um": 0.5,
+                "voxel_z_um": 1.0,
+            },
+        )
+
+        assert result["failed_timepoints"] == [3]
+        assert result["files_processed"] == 2, "must not count the failed timepoint"
+
+    def test_clean_run_reports_all_files(self, monkeypatch, tmp_path):
+        import bfs2.tracking.orchestrator as orch
+
+        file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2)]
+        monkeypatch.setattr(orch, "load_single_mask", lambda file_path, **kw: np.ones((2, 4, 4), dtype=np.uint16))
+
+        result = orch.process_position_group(
+            ("pos", "C0"),
+            file_list,
+            tmp_path / "out",
+            {
+                "save_tracked_masks": False,
+                "write_outputs": False,
+                "voxel_xy_um": 0.5,
+                "voxel_z_um": 1.0,
+            },
+        )
+
+        assert result["failed_timepoints"] == []
+        assert result["files_processed"] == 2
+
+
+@pytest.mark.unit
+class TestFailedMaskLoadCountsAsFailure:
+    """A mask that fails to LOAD is as missing as one that fails to process.
+
+    That path logged and `continue`d without recording the timepoint, so
+    files_processed still counted the skipped frame as successful.
+    """
+
+    def test_none_mask_is_recorded_as_failed(self, monkeypatch, tmp_path):
+        import bfs2.tracking.orchestrator as orch
+
+        file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2, 3)]
+        monkeypatch.setattr(
+            orch,
+            "load_single_mask",
+            lambda fp, **kw: None if fp.endswith("m_T2.tif") else np.ones((2, 4, 4), dtype=np.uint16),
+        )
+
+        result = orch.process_position_group(
+            ("pos", "C0"),
+            file_list,
+            tmp_path / "out",
+            {
+                "save_tracked_masks": False,
+                "write_outputs": False,
+                "voxel_xy_um": 0.5,
+                "voxel_z_um": 1.0,
+            },
+        )
+
+        assert result["failed_timepoints"] == [2]
+        assert result["files_processed"] == 2
+
+    def test_callback_says_incomplete_not_completed(self, monkeypatch, tmp_path):
+        import bfs2.tracking.orchestrator as orch
+
+        file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2)]
+        monkeypatch.setattr(
+            orch,
+            "load_single_mask",
+            lambda fp, **kw: None if fp.endswith("m_T2.tif") else np.ones((2, 4, 4), dtype=np.uint16),
+        )
+        messages: list[str] = []
+
+        orch.process_position_group(
+            ("pos", "C0"),
+            file_list,
+            tmp_path / "out",
+            {
+                "save_tracked_masks": False,
+                "write_outputs": False,
+                "voxel_xy_um": 0.5,
+                "voxel_z_um": 1.0,
+            },
+            output_callback=messages.append,
+        )
+
+        assert messages, "the position must report something"
+        assert any("INCOMPLETE" in m for m in messages), messages
+        assert not any(m.startswith("Completed") for m in messages), messages
+
+
+@pytest.mark.unit
+class TestFailedPositionGroupsAreCounted:
+    """A position group that raises leaves no result, so its timepoints vanish.
+
+    total_failed_tps sums over all_results only, so a group-level exception
+    left the summary reporting a clean "Tracking complete".
+    """
+
+    def test_group_exception_makes_run_report_incomplete(self, monkeypatch, tmp_path, caplog):
+        import logging
+
+        import bfs2.tracking.orchestrator as orch
+
+        masks = tmp_path / "masks"
+        masks.mkdir()
+        for t in (1, 2):
+            tifffile.imwrite(str(masks / f"pos_C0_T{t:04d}_cp_masks.tif"), np.ones((2, 4, 4), dtype=np.uint16))
+
+        def _boom(*a, **kw):
+            raise RuntimeError("simulated group failure")
+
+        monkeypatch.setattr(orch, "process_position_group", _boom)
+
+        messages: list[str] = []
+        with caplog.at_level(logging.ERROR, logger="bfs2.tracking.orchestrator"):
+            orch.run_tracking(
+                input_dir=masks,
+                output_dir=tmp_path / "out",
+                params={"voxel_xy_um": 0.5, "voxel_z_um": 1.0, "write_outputs": False},
+                output_callback=messages.append,
+            )
+
+        assert any("INCOMPLETE" in r.message for r in caplog.records), [r.message for r in caplog.records]
+        assert not any(m.startswith("Tracking complete") for m in messages), messages
+
+
+@pytest.mark.unit
+class TestGlobalWindowFlushFailureIsRecorded:
+    """Frames still queued in the global window when the flush raises are lost.
+
+    The flush handler logged a warning and returned, so those trailing
+    timepoints were absent from the result while the position reported
+    complete.
+    """
+
+    def test_unflushed_window_timepoints_are_recorded(self, monkeypatch, tmp_path):
+        import bfs2.tracking.orchestrator as orch
+
+        file_list = [(str(tmp_path / f"m_T{t}.tif"), t) for t in (1, 2, 3)]
+        monkeypatch.setattr(orch, "load_single_mask", lambda fp, **kw: np.ones((2, 4, 4), dtype=np.uint16))
+
+        real_tracker_cls = orch.NucleusTracker
+
+        class _FlushBoom(real_tracker_cls):  # type: ignore[misc, valid-type]
+            """Leaves frames in the window and fails the flush."""
+
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                from collections import deque
+
+                self.window_timepoints = deque([2, 3])
+
+            def _optimize_window_and_commit_first(self):
+                raise RuntimeError("simulated flush failure")
+
+        monkeypatch.setattr(orch, "NucleusTracker", _FlushBoom)
+
+        result = orch.process_position_group(
+            ("pos", "C0"),
+            file_list,
+            tmp_path / "out",
+            {
+                "save_tracked_masks": False,
+                "write_outputs": False,
+                "voxel_xy_um": 0.5,
+                "voxel_z_um": 1.0,
+                "global_window": 2,
+            },
+        )
+
+        assert 2 in result["failed_timepoints"] and 3 in result["failed_timepoints"], result["failed_timepoints"]

@@ -19,6 +19,7 @@ import pytest
 import tifffile
 
 from bfs2.ui.streamlit_app.perf_helpers import (
+    coerce_channel_index,
     dir_mtime_token,
     directory_has_tifs,
     discover_mask_sources,
@@ -175,6 +176,26 @@ class TestResolveStaleSelection:
 
     def test_none_when_no_options(self):
         assert resolve_stale_selection(1, []) is None
+
+
+# --------------------------------------------------------------------------- #
+# Channel-index coercion (stale formatted label from Streamlit)
+# --------------------------------------------------------------------------- #
+class TestCoerceChannelIndex:
+    def test_int_value_passes_through(self):
+        assert coerce_channel_index(2, 0) == 2
+
+    def test_numeric_string_is_parsed(self):
+        assert coerce_channel_index("3", 0) == 3
+
+    def test_stale_label_yields_leading_index(self):
+        assert coerce_channel_index("0: 488", 7) == 0
+
+    def test_non_numeric_label_falls_back(self):
+        assert coerce_channel_index("TL", 5) == 5
+
+    def test_none_falls_back(self):
+        assert coerce_channel_index(None, 4) == 4
 
 
 # --------------------------------------------------------------------------- #
