@@ -36,7 +36,16 @@ REM  like 1"&calc&"2 closes the quotes of the very next `if not "%ISSUES%"==""` 
 REM  runs calc before any validation happens — quoting the echo below is not enough
 REM  when the value can supply its own quote. With quotes gone, the surrounding ones
 REM  keep every remaining metacharacter inert. Same guard as 2_build_filelists.
-set "ISSUES=%ISSUES:"=%"
+REM  `set "VAR="` UNSETS the variable and `set /p` leaves it untouched when the user
+REM  just presses Enter, so it is still UNDEFINED here. `%VAR:"=%` does not expand for
+REM  an undefined variable - it yields the literal `"=`, which turns the next
+REM  `if not "%ISSUES%"=="" ...` into `if not ""="=="" ...`: a hard parse error
+REM  ("was unexpected at this time") on the DOCUMENTED blank/default path.
+if defined ISSUES set "ISSUES=%ISSUES:"=%"
+REM  The prompt shows [processed] as the default; a typed `processed` is not a real
+REM  channel name (both args default to "" and expect names from image metadata),
+REM  so treat it as blank rather than passing it through as a literal.
+if /i "%ISSUES%"=="processed" set "ISSUES="
 REM  Validate through PowerShell reading $env:ISSUES, so the value is never placed on
 REM  a cmd command line at all. The previous `echo "%ISSUES%"| findstr ... >nul && (...)`
 REM  carried FIVE quotes: cmd was still inside the quoted region when it reached the
@@ -87,7 +96,16 @@ echo.
 echo Reference-camera channels - never warped (blank = auto-detect).
 set "REFCAM="
 set /p "REFCAM=  Reference camera [auto]: "
-set "REFCAM=%REFCAM:"=%"
+REM  `set "VAR="` UNSETS the variable and `set /p` leaves it untouched when the user
+REM  just presses Enter, so it is still UNDEFINED here. `%VAR:"=%` does not expand for
+REM  an undefined variable - it yields the literal `"=`, which turns the next
+REM  `if not "%REFCAM%"=="" ...` into `if not ""="=="" ...`: a hard parse error
+REM  ("was unexpected at this time") on the DOCUMENTED blank/default path.
+if defined REFCAM set "REFCAM=%REFCAM:"=%"
+REM  The prompt shows [auto] as the default; a typed `auto` is not a real
+REM  channel name (both args default to "" and expect names from image metadata),
+REM  so treat it as blank rather than passing it through as a literal.
+if /i "%REFCAM%"=="auto" set "REFCAM="
 set "REFCAM_ARG="
 if not "%REFCAM%"=="" set "REFCAM_ARG=--ref-camera-channels "%REFCAM%""
 echo.
@@ -95,7 +113,16 @@ echo Reference channel the fit registers against - a FLUORESCENCE channel on the
 echo reference camera (blank = auto-detect).
 set "REFCH="
 set /p "REFCH=  Reference channel [auto]: "
-set "REFCH=%REFCH:"=%"
+REM  `set "VAR="` UNSETS the variable and `set /p` leaves it untouched when the user
+REM  just presses Enter, so it is still UNDEFINED here. `%VAR:"=%` does not expand for
+REM  an undefined variable - it yields the literal `"=`, which turns the next
+REM  `if not "%REFCH%"=="" ...` into `if not ""="=="" ...`: a hard parse error
+REM  ("was unexpected at this time") on the DOCUMENTED blank/default path.
+if defined REFCH set "REFCH=%REFCH:"=%"
+REM  The prompt shows [auto] as the default; a typed `auto` is not a real
+REM  channel name (both args default to "" and expect names from image metadata),
+REM  so treat it as blank rather than passing it through as a literal.
+if /i "%REFCH%"=="auto" set "REFCH="
 set "REFCH_ARG="
 if not "%REFCH%"=="" set "REFCH_ARG=--ref-channel "%REFCH%""
 echo.
