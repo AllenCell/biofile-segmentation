@@ -335,7 +335,7 @@ def list_channels(pos: PositionFile) -> list[str]:
     """
     try:
         from bfs2.io.metadata_extractor import extract_metadata  # type: ignore[import-not-found]
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise RuntimeError(
             f"Channel enumeration needs bfs2/bioio installed to open the file. Underlying error: {exc}"
         ) from exc
@@ -810,11 +810,11 @@ def get_fms(env: str = "prod"):  # type: ignore[no-untyped-def]
     """Return a live ``FileManagementSystem`` for ``env`` (guarded import)."""
     try:
         from aicsfiles import FileManagementSystem  # type: ignore[import-not-found]
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise RuntimeError(f"{_AICSFILES_HINT}\n\nUnderlying error: {exc}") from exc
     try:
         return FileManagementSystem.from_env(env=env)
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise RuntimeError(
             f"Could not connect to FMS (env={env!r}). {_AICSFILES_HINT}\n\nUnderlying error: {exc}"
         ) from exc
@@ -843,7 +843,7 @@ def query_positions(
     """
     try:
         results = list(fms.find(annotations={"Plate Barcode": barcode}, limit=limit))  # type: ignore[attr-defined]
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         raise RuntimeError(
             f"FMS query for barcode {barcode!r} failed. {_AICSFILES_HINT}\n\nUnderlying error: {exc}"
         ) from exc

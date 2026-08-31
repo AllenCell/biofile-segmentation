@@ -754,7 +754,7 @@ def _plot_accuracy_vs_iou(  # pragma: no cover - plotting
 class _NullArtifacts:
     """Artifact sink for callers (e.g. the selection sweep) that don't keep a manifest."""
 
-    def add_artifact(self, *args: object, **kwargs: object) -> None:  # noqa: D401 - no-op sink
+    def add_artifact(self, *args: object, **kwargs: object) -> None:  # no-op sink
         return None
 
 

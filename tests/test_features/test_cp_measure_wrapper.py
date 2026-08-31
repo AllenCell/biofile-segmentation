@@ -1,5 +1,7 @@
 """Unit tests for cp_measure_wrapper gpu_device path."""
 
+import functools
+
 import numpy as np
 import pytest
 
@@ -1647,3 +1649,168 @@ class TestMergeSceneCpLogic:
         merged = full_df.merge(cp_df, on=merge_keys, how="left")
         assert len(merged) == 4
         assert list(merged["cp_Volume_voxel"]) == [100.0, 200.0, 300.0, 400.0]
+
+
+@pytest.mark.unit
+class TestIntensityPatchGuard:
+    """C7: an unusable cp_measure 3D intensity patch must fail loudly.
+
+    When the probe proves 3D `get_intensity` is broken and the source patch
+    cannot be applied, the unpatched function raises `UnboundLocalError` for
+    every timepoint. `run_measurements` catches that in a broad handler and
+    logs a warning, so the run completes "successfully" with the intensity
+    columns missing from every row — indistinguishable from a config choice.
+    """
+
+    def test_no_error_recorded_means_no_guard(self, monkeypatch):
+        from bfs2.features import cp_measure_wrapper as w
+
+        monkeypatch.setattr(w, "_INTENSITY_PATCH_ERROR", None)
+        w._check_intensity_patch_usable(object(), np.zeros((2, 3, 3), dtype=np.int32))
+
+    def test_broken_patch_on_3d_cpu_path_raises_actionable_error(self, monkeypatch):
+        from cp_measure.core import measureobjectintensity
+
+        from bfs2.features import cp_measure_wrapper as w
+
+        monkeypatch.setattr(w, "_INTENSITY_PATCH_ERROR", "patch pattern was not found")
+        with pytest.raises(SystemExit) as excinfo:
+            w._check_intensity_patch_usable(measureobjectintensity.get_intensity, np.zeros((2, 3, 3), dtype=np.int32))
+        message = str(excinfo.value)
+        assert "patch pattern was not found" in message
+        assert "enable_intensity=False" in message
+
+    def test_guard_is_not_downgraded_by_a_broad_exception_handler(self, monkeypatch):
+        """The guard must not be catchable as `Exception`.
+
+        Every production path into `run_cp_measurements` sits inside a broad
+        `except Exception`: `_process_timepoint_cp_unified` wraps the whole
+        timepoint (batch_processor.py:1449-1794) and the future-draining loop
+        wraps `future.result()` (batch_processor.py:1932-1937). A `RuntimeError`
+        here is therefore downgraded to a per-timepoint warning and the run
+        still finishes "successfully" — with *every* CP column missing instead
+        of only the intensity ones, i.e. strictly worse than the defect C7
+        describes. `_abort_if_fatal_cuda` in this module solves the identical
+        problem with `SystemExit`; so must this.
+        """
+        from cp_measure.core import measureobjectintensity
+
+        from bfs2.features import cp_measure_wrapper as w
+
+        monkeypatch.setattr(w, "_INTENSITY_PATCH_ERROR", "patch pattern was not found")
+
+        swallowed = False
+        escaped: BaseException | None = None
+        try:
+            try:
+                w._check_intensity_patch_usable(
+                    measureobjectintensity.get_intensity, np.zeros((2, 3, 3), dtype=np.int32)
+                )
+            except Exception:  # the production handler shape, verbatim
+                swallowed = True
+        except BaseException as exc:  # noqa: BLE001 - the guard must land here
+            escaped = exc
+
+        assert not swallowed, "the guard was caught by `except Exception` and downgraded to a warning"
+        assert isinstance(escaped, SystemExit)
+
+    def test_broken_patch_on_2d_input_does_not_raise(self, monkeypatch):
+        """The bug is 3D-only — a 2D mask must still measure."""
+        from cp_measure.core import measureobjectintensity
+
+        from bfs2.features import cp_measure_wrapper as w
+
+        monkeypatch.setattr(w, "_INTENSITY_PATCH_ERROR", "patch pattern was not found")
+        w._check_intensity_patch_usable(measureobjectintensity.get_intensity, np.zeros((3, 3), dtype=np.int32))
+
+    def test_broken_cpu_patch_does_not_block_the_gpu_implementation(self, monkeypatch):
+        """`config.use_gpu` stays True after the GPU import falls back, so the
+        guard keys on which backend defined the callable, not the flag."""
+        from bfs2.features import cp_measure_wrapper as w
+
+        monkeypatch.setattr(w, "_INTENSITY_PATCH_ERROR", "patch pattern was not found")
+
+        def _some_gpu_intensity(mask, image):  # pragma: no cover - never called
+            return {}
+
+        _some_gpu_intensity.__module__ = "bfs2.features.cp_measure_gpu.measureobjectintensity"
+        w._check_intensity_patch_usable(_some_gpu_intensity, np.zeros((2, 3, 3), dtype=np.int32))
+
+    def test_the_real_gpu_intensity_function_is_recognised(self, monkeypatch):
+        """Pin the module the guard whitelists to the real one — a package move
+        would otherwise make the guard abort every GPU run."""
+        from bfs2.features import cp_measure_wrapper as w
+        from bfs2.features.cp_measure_gpu.measureobjectintensity import get_intensity_gpu
+
+        monkeypatch.setattr(w, "_INTENSITY_PATCH_ERROR", "patch pattern was not found")
+        w._check_intensity_patch_usable(get_intensity_gpu, np.zeros((2, 3, 3), dtype=np.int32))
+
+    @pytest.mark.parametrize(
+        "make_func",
+        [
+            pytest.param(lambda f: f, id="module-attribute"),
+            pytest.param(
+                lambda f: functools.wraps(f)(lambda masks, pixels: f(masks, pixels)),
+                id="sanitizing-wrapper",
+            ),
+            pytest.param(lambda f: functools.partial(f), id="partial-with-no-__module__"),
+        ],
+    )
+    def test_guard_fires_for_any_cp_measure_cpu_callable_not_just_the_module_attribute(self, monkeypatch, make_func):
+        """cp_measure does not promise that `get_core_measurements()["intensity"]`
+        is the *same object* as `measureobjectintensity.get_intensity`; a
+        registry lookup or a wrapper would break identity while still routing to
+        the same broken 3D code. Keying on identity would silently skip the
+        guard — the exact defect it exists to prevent — so the check is by
+        defining backend and fails safe when that cannot be established.
+        """
+        from cp_measure.core import measureobjectintensity
+
+        from bfs2.features import cp_measure_wrapper as w
+
+        monkeypatch.setattr(w, "_INTENSITY_PATCH_ERROR", "patch pattern was not found")
+        intensity_func = make_func(measureobjectintensity.get_intensity)
+
+        with pytest.raises(SystemExit):
+            w._check_intensity_patch_usable(intensity_func, np.zeros((2, 3, 3), dtype=np.int32))
+
+    @pytest.mark.parametrize(
+        "source_available,pattern_present,expect_error",
+        [
+            (True, True, False),  # patch applies cleanly
+            (True, False, True),  # upstream source drifted -> unusable
+            (False, False, True),  # zipped install, no source -> unusable
+        ],
+    )
+    def test_patch_reports_an_unusable_reason_when_it_cannot_fix_3d(
+        self, monkeypatch, source_available, pattern_present, expect_error
+    ):
+        import inspect as _inspect
+
+        from cp_measure.core import measureobjectintensity
+
+        from bfs2.features import cp_measure_wrapper as w
+
+        buggy = """if pixels.ndim == 2:
+        img = pixels.reshape(1, *pixels.shape)
+        masked_image = img"""
+        real_source = f"""def get_intensity(masks, pixels):
+    {buggy if pattern_present else "img = pixels"}
+    return {{}}
+"""
+
+        def fake_get_intensity(masks, pixels):
+            raise UnboundLocalError("cannot access local variable 'img' where it is not associated with a value")
+
+        def fake_getsource(obj):
+            if not source_available:
+                raise OSError("could not get source code")
+            return real_source
+
+        monkeypatch.setattr(measureobjectintensity, "get_intensity", fake_get_intensity)
+        monkeypatch.setattr(_inspect, "getsource", fake_getsource)
+        monkeypatch.setattr(w.inspect, "getsource", fake_getsource)
+
+        patched, reason = w._patch_get_intensity()
+        assert patched is (not expect_error)
+        assert (reason is not None) is expect_error

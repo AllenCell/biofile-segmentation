@@ -1014,7 +1014,7 @@ def _warp_validity_mask(shape: tuple[int, ...], transform_json: dict[str, Any]) 
     xp, on_gpu = align_backend()
     try:
         warped = _warp(xp)
-    except Exception:  # noqa: BLE001 - pragma: no cover - GPU-only (e.g. VRAM exhausted)
+    except Exception:  # pragma: no cover - GPU-only (e.g. VRAM exhausted)
         if not on_gpu:
             raise
         warped = _warp(np)  # the mask is a cheap full-volume temp; CPU is a fine fallback

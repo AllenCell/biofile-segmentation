@@ -1068,3 +1068,56 @@ def test_sweep_output_path_suffixes_denoise_step_dir():
     out = runner._sweep_output_path(p, 3)
     assert out.parent.parent.name == "BROffsetCorrected_AttenuationCorrected_Denoised_Crop_k3"
     assert out.parent.name == "scene_S0" and out.name == "f_C1_T0001.tif"
+
+
+@pytest.mark.unit
+def test_every_accumulate_for_stats_call_site_passes_seen_and_unpacks_two_values():
+    """Every in-tree call of ``_accumulate_for_stats`` must pass ``seen`` and
+    unpack the ``(bytes, seen)`` pair.
+
+    The sequential (non-threaded) denoise path called it with three positional
+    arguments and bound the 2-tuple return to a single name, which is a
+    ``TypeError`` the moment the branch runs. The branch is currently
+    unreachable (``--threaded`` is ``store_true`` with ``default=True`` and
+    argparse rejects every false spelling), so only a static check can catch a
+    regression here — a runtime test cannot reach the code.
+    """
+    import ast
+    import inspect
+
+    tree = ast.parse(inspect.getsource(sys.modules[runner.__name__]))
+    sig = inspect.signature(runner._accumulate_for_stats)
+    required = [
+        name
+        for name, p in sig.parameters.items()
+        if p.default is inspect.Parameter.empty and p.kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
+    ]
+
+    call_sites = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_accumulate_for_stats"
+    ]
+    assert call_sites, "expected at least one call site to guard"
+
+    for call in call_sites:
+        supplied = {kw.arg for kw in call.keywords if kw.arg} | set(required[: len(call.args)])
+        missing = [name for name in required if name not in supplied]
+        assert not missing, f"line {call.lineno}: _accumulate_for_stats missing {missing}"
+
+    # Each call's value must be unpacked into exactly two targets.
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        value = node.value
+        if not (
+            isinstance(value, ast.Call)
+            and isinstance(value.func, ast.Name)
+            and value.func.id == "_accumulate_for_stats"
+        ):
+            continue
+        target = node.targets[0]
+        assert isinstance(target, ast.Tuple) and len(target.elts) == 2, (
+            f"line {node.lineno}: _accumulate_for_stats returns (bytes, seen); "
+            "bind both, e.g. `ch_bytes, ch_seen = _accumulate_for_stats(...)`"
+        )

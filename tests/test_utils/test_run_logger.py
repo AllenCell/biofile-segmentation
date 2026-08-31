@@ -5,7 +5,11 @@ Tests for run_logger.py - RunLogger singleton and tracking methods.
 from __future__ import annotations
 
 import json
+import logging
+import os
 import threading
+import time
+from datetime import UTC
 
 import pytest
 
@@ -357,3 +361,161 @@ def test_find_project_root_survives_unreadable_is_dir(tmp_path, monkeypatch):
 
     monkeypatch.setattr(pathlib.Path, "is_dir", boom)
     assert _find_project_root(out) == out  # must not raise
+
+
+@pytest.mark.unit
+class TestProvenanceTimestampsAreTimezoneAware:
+    """`start_time`/`end_time` in a run manifest must carry a UTC offset.
+
+    They were written with a bare `datetime.now().isoformat()`, so the record
+    was ambiguous: manifests from two machines could not be ordered, and a run
+    spanning a DST transition produced a duration off by the DST jump.
+    """
+
+    def test_start_run_writes_offset_aware_start_time(self, tmp_path):
+        from datetime import datetime
+
+        logger = RunLogger()
+        run = logger.start_run(analysis_id="a1", output_dir=str(tmp_path), run_id="r1")
+        assert datetime.fromisoformat(run.start_time).tzinfo is not None
+
+    @pytest.mark.parametrize("terminal", ["complete", "fail"])
+    def test_terminal_transition_writes_offset_aware_end_time(self, terminal):
+        from datetime import datetime
+
+        from bfs2.utils.run_logger import _now_iso
+
+        run = RunLog(run_id="r1", analysis_id="a1", start_time=_now_iso())
+        if terminal == "complete":
+            run.complete()
+        else:
+            run.fail("boom")
+        assert datetime.fromisoformat(run.end_time).tzinfo is not None
+        assert run.total_duration_seconds >= 0
+
+    @pytest.mark.parametrize("terminal", ["complete", "fail"])
+    def test_naive_legacy_start_time_still_computes_a_duration(self, terminal):
+        """A manifest written before the offset existed (or any caller still
+        passing a naive `datetime.now().isoformat()`) must not blow up when the
+        aware `end_time` is subtracted from it."""
+        from datetime import datetime, timedelta
+
+        naive_start = (datetime.now() - timedelta(seconds=5)).isoformat()
+        run = RunLog(run_id="r1", analysis_id="a1", start_time=naive_start)
+        if terminal == "complete":
+            run.complete()
+        else:
+            run.fail("boom")
+        assert run.total_duration_seconds >= 5
+
+    def test_offset_aware_start_time_from_another_zone_is_honoured(self):
+        """A start_time carrying a non-local offset must be interpreted at that
+        offset, not silently re-read as local time."""
+        from datetime import datetime, timedelta, timezone
+
+        start = (datetime.now(UTC) - timedelta(seconds=30)).astimezone(timezone(timedelta(hours=9)))
+        run = RunLog(run_id="r1", analysis_id="a1", start_time=start.isoformat())
+        run.complete()
+        assert 29 <= run.total_duration_seconds < 120
+
+
+@pytest.mark.unit
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="switching the process timezone needs time.tzset (POSIX only)")
+class TestLegacyNaiveTimestampDstAmbiguity:
+    """A naive legacy timestamp in a DST fall-back repeated hour has two valid
+    UTC instants, and nothing in the record chooses between them.
+
+    `2026-11-01T01:45:00` happens twice in America/New_York. Read as the first
+    occurrence (-04:00) it is 65 minutes before an end of `01:50:00-05:00`;
+    read as the second (-05:00) it is 5 minutes before. The parser must pick a
+    documented reading and say the derived duration is not exact, rather than
+    silently reporting 65 minutes as fact.
+    """
+
+    @pytest.fixture
+    def eastern(self):
+        """Pin the process to a zone with a known fall-back transition.
+
+        A POSIX TZ rule string, not a zone name: it needs no tzdata files, so
+        this behaves identically on a slim CI container and a dev box.
+        """
+        previous = os.environ.get("TZ")
+        os.environ["TZ"] = "EST5EDT,M3.2.0,M11.1.0"
+        time.tzset()
+        yield
+        if previous is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = previous
+        time.tzset()
+
+    def test_repeated_hour_resolves_to_the_first_occurrence_and_warns(self, eastern, caplog):
+        from datetime import timedelta
+
+        from bfs2.utils.run_logger import _parse_iso_aware
+
+        with caplog.at_level(logging.WARNING, logger="bfs2.utils.run_logger"):
+            parsed = _parse_iso_aware("2026-11-01T01:45:00")
+
+        assert parsed.utcoffset() == timedelta(hours=-4), "policy is the first occurrence (fold=0)"
+        assert "ambiguous" in caplog.text
+        assert "2026-11-01T01:45:00-04:00" in caplog.text
+        assert "2026-11-01T01:45:00-05:00" in caplog.text, "the other reading must be named"
+        assert "UPPER BOUND" in caplog.text
+        assert "1:00:00" in caplog.text, "the size of the possible error must be stated"
+
+    @pytest.mark.parametrize(
+        "naive,expected_offset_hours",
+        [
+            ("2026-07-01T12:00:00", -4),  # inside DST, single reading
+            ("2026-12-01T12:00:00", -5),  # standard time, single reading
+            ("2026-11-01T03:15:00", -5),  # after the transition, no longer repeated
+            ("2026-11-01T00:30:00", -4),  # before the transition, no longer repeated
+        ],
+    )
+    def test_unambiguous_naive_timestamps_are_silent(self, eastern, caplog, naive, expected_offset_hours):
+        """Only the repeated hour may warn — every other local time has one
+        reading, and warning on those would train operators to ignore this."""
+        from datetime import timedelta
+
+        from bfs2.utils.run_logger import _parse_iso_aware
+
+        with caplog.at_level(logging.WARNING, logger="bfs2.utils.run_logger"):
+            parsed = _parse_iso_aware(naive)
+
+        assert parsed.utcoffset() == timedelta(hours=expected_offset_hours)
+        assert caplog.text == ""
+
+    def test_offset_aware_value_in_the_repeated_hour_is_taken_at_its_offset(self, eastern, caplog):
+        """The same wall clock reading *with* an offset is not ambiguous — a
+        current manifest must not be second-guessed or warned about."""
+        from datetime import timedelta
+
+        from bfs2.utils.run_logger import _parse_iso_aware
+
+        with caplog.at_level(logging.WARNING, logger="bfs2.utils.run_logger"):
+            parsed = _parse_iso_aware("2026-11-01T01:45:00-05:00")
+
+        assert parsed.utcoffset() == timedelta(hours=-5)
+        assert caplog.text == ""
+
+    @pytest.mark.parametrize("terminal", ["complete", "fail"])
+    def test_terminal_transition_flags_the_duration_as_an_upper_bound(self, eastern, caplog, monkeypatch, terminal):
+        """The end-to-end case from the review: a legacy manifest completed at
+        `01:50:00-05:00` reports ~65 min for what may have been a 5 min run."""
+        from bfs2.utils import run_logger as rl
+
+        monkeypatch.setattr(rl, "_now_iso", lambda: "2026-11-01T01:50:00-05:00")
+        run = RunLog(run_id="r1", analysis_id="a1", start_time="2026-11-01T01:45:00")
+
+        with caplog.at_level(logging.WARNING, logger="bfs2.utils.run_logger"):
+            if terminal == "complete":
+                run.complete()
+            else:
+                run.fail("boom")
+
+        # fold=0 reading; the alternative reading gives 300 s. Reporting either
+        # number silently is the defect — the warning is what makes it honest.
+        assert run.total_duration_seconds == 3900.0
+        assert "UPPER BOUND" in caplog.text
+        assert "1:00:00" in caplog.text

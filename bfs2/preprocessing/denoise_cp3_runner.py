@@ -2711,11 +2711,13 @@ def main():
                 # without parking full-resolution volumes in host RAM.
                 ch_float_flats: list[np.ndarray] = []
                 ch_float_bytes = 0
+                ch_float_seen = 0
                 ch_float_mins: list[float] = []
                 ch_float_maxs: list[float] = []
                 # Pre-denoise INPUT distribution (attenuation-corrected raw), for raw_max guidance.
                 ch_input_flats: list[np.ndarray] = []
                 ch_input_bytes = 0
+                ch_input_seen = 0
                 ch_input_mins: list[float] = []
                 ch_input_maxs: list[float] = []
                 # Per-slice p99 accumulated at capture time (cannot be recovered from the
@@ -2741,7 +2743,9 @@ def main():
                     ch_input_maxs.append(float(vol.max()))
                     if vol.ndim == 3:
                         ch_input_slice_p99.extend(np.percentile(vol, 99, axis=(1, 2)).tolist())
-                    ch_input_bytes = _accumulate_for_stats(ch_input_flats, ch_input_bytes, vol)
+                    ch_input_bytes, ch_input_seen = _accumulate_for_stats(
+                        ch_input_flats, ch_input_bytes, vol, ch_input_seen
+                    )
 
                     # Generate output filename (per timepoint)
                     scene_suffix = f"_S{scene_idx}" if scene_idx is not None else ""
@@ -2862,7 +2866,9 @@ def main():
                     # miss sparse high-intensity tails like mitotic nuclei.
                     ch_float_mins.append(float(out.min()))
                     ch_float_maxs.append(float(out.max()))
-                    ch_float_bytes = _accumulate_for_stats(ch_float_flats, ch_float_bytes, out)
+                    ch_float_bytes, ch_float_seen = _accumulate_for_stats(
+                        ch_float_flats, ch_float_bytes, out, ch_float_seen
+                    )
 
                     # Dynamic mode: derive out_min/out_max from the denoised float now (parity with
                     # the constant/batch_norm recast) — out_min = P{out_min_pct} above the modal

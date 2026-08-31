@@ -497,7 +497,7 @@ def _record_detected_crop(output_dir: Path, file_stem: str, params: dict[str, An
             if write_header:
                 w.writerow(["file_stem", *keys])
             w.writerow([file_stem, *(int(coords[k]) for k in keys)])
-    except OSError as exc:  # noqa: BLE001 — provenance record is best-effort
+    except OSError as exc:  # provenance record is best-effort
         logger.warning(f"Could not write detected-crop record to {path}: {exc}")
 
 

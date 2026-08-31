@@ -730,7 +730,15 @@ def main(argv: list[str] | None = None) -> int:
             if args.beaker_submit and args.beaker_workspace and not args.dry_run:
                 sub = build_beaker_submit_argv(spec, args.beaker_workspace)
                 print("  " + " ".join(sub))
-                subprocess.run(resolve_bfs_argv(sub))  # noqa: S603
+                sub_rc = subprocess.run(resolve_bfs_argv(sub)).returncode  # noqa: S603
+                if sub_rc != 0:
+                    print(
+                        f"  ! beaker submit failed for {project.barcode} (exit {sub_rc}); "
+                        f"the job was NOT queued. Re-run this plate after fixing the beaker "
+                        f"workspace/auth, or submit the spec manually: {spec}",
+                        file=sys.stderr,
+                    )
+                    continue
             processed.append(project)
             continue
         filelist = project.filelist
