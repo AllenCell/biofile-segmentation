@@ -34,13 +34,30 @@ repos:
         files: ^(bfs2/config/_default_params\.py|scripts/gen_param_docs\.py|docs/BFS2_Parameter_Guide\.md)$
         pass_filenames: false
 
-  # Type checking (optional - can be slow)
-  # - repo: https://github.com/pre-commit/mirrors-mypy
-  #   rev: v1.5.1
-  #   hooks:
-  #     - id: mypy
-  #       additional_dependencies: [types-all]
-  #       args: [--ignore-missing-imports, --no-strict-optional]
+  # Type checking. Runs the project's own mypy over the whole package with the
+  # exact flags CI uses (.github/workflows/test.yml), so a green commit here
+  # means a green Lint job.
+  #
+  # Deliberately a `local`/`system` hook rather than mirrors-mypy: that runs in
+  # an isolated venv with none of our dependencies installed, so it reports
+  # import failures CI never sees. `pass_filenames: false` matters too — mypy on
+  # a subset of files resolves different types than mypy on the package, so a
+  # per-file hook disagrees with CI in both directions.
+  #
+  # The trigger set includes pyproject.toml: [tool.mypy] lives there, so with a
+  # bare `^bfs2/` filter a commit that only loosened or tightened the type
+  # config never re-ran mypy and CI Lint was the first place the new settings
+  # took effect. Not `always_run: true` — a full-package mypy run costs minutes,
+  # and paying it on every docs- or workflow-only commit is how a hook gets
+  # disabled with `--no-verify`.
+  - repo: local
+    hooks:
+      - id: mypy
+        name: Type check bfs2/ with mypy
+        entry: mypy bfs2/ --ignore-missing-imports --no-strict-optional
+        language: system
+        files: ^(bfs2/.*\.py|pyproject\.toml)$
+        pass_filenames: false
 
   # Pytest check (optional - run basic tests before commit)
   # - repo: local

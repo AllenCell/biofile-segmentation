@@ -41,7 +41,7 @@ jobs:
       # from CuPy + PyTorch wheels, which previously hit "no space left
       # on device" during the image export step (libcusolver.so.12).
       - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@main
+        uses: jlumbroso/free-disk-space@v1.3.1
         with:
           tool-cache: true
           android: true

@@ -113,7 +113,7 @@ try:
     # Patch cp_measure's get_intensity to fix 3D bug
     # The bug: 'img' variable is only assigned for 2D inputs, causing UnboundLocalError for 3D
     # See: https://github.com/afermg/cp_measure/blob/main/src/cp_measure/core/measureobjectintensity.py
-    def _patch_get_intensity():
+    def _patch_get_intensity() -> tuple[bool, str | None]:
         """
         Patch get_intensity to work with 3D images when needed.
 
@@ -121,6 +121,12 @@ try:
         1. Probe the currently installed function on a tiny 3D example.
         2. Only if the known UnboundLocalError appears, apply source patch.
         3. If source is unavailable (common in wheel/zip installs), avoid noisy warnings.
+
+        Returns ``(patched, unusable_reason)``. ``unusable_reason`` is non-None
+        only when the probe **proved** 3D intensity is broken and the patch
+        could not be applied — the caller must then refuse to run 3D intensity
+        rather than let every measurement raise into a broad handler and drop
+        the intensity columns from the whole run.
         """
         from cp_measure.core import measureobjectintensity
 
@@ -132,15 +138,15 @@ try:
         probe_pixels = np.ones((1, 2, 2), dtype=np.float32)
         try:
             _ = original_get_intensity(probe_labels, probe_pixels)
-            return True
+            return True, None
         except UnboundLocalError as e:
             # Continue only for the specific historical bug.
             if "img" not in str(e):
                 logger.warning(f"cp_measure get_intensity failed during probe: {e}")
-                return False
+                return False, f"cp_measure get_intensity raised UnboundLocalError on a 3D probe: {e}"
         except Exception:
             # Non-bug exceptions are not patch targets here.
-            return True
+            return True, None
 
         # Known bug detected: try source-based patch.
         try:
@@ -158,24 +164,30 @@ try:
 
             if buggy_pattern not in original_source:
                 logger.warning("cp_measure get_intensity 3D bug detected but patch pattern was not found")
-                return False
+                return False, (
+                    "the installed cp_measure's get_intensity no longer matches the source "
+                    "pattern this patch rewrites, so the 3D fix could not be applied"
+                )
 
             fixed_source = original_source.replace(buggy_pattern, fixed_pattern)
             module_globals = measureobjectintensity.__dict__.copy()
             exec(compile(fixed_source, "<patched>", "exec"), module_globals)
             measureobjectintensity.get_intensity = module_globals["get_intensity"]
-            return True
+            return True, None
 
         except OSError:
-            # Source unavailable (e.g., zipped/compiled install). Avoid startup warning spam.
+            # Source unavailable (e.g., zipped/compiled install).
             logger.info("cp_measure source unavailable; skipping source patch for get_intensity")
-            return False
+            return (
+                False,
+                "cp_measure's source is unavailable (zipped/compiled install), so the 3D fix cannot be applied",
+            )
         except Exception as e:
             logger.warning(f"Failed to patch cp_measure get_intensity: {e}")
-            return False
+            return False, f"applying the 3D fix to cp_measure get_intensity failed: {e}"
 
     # Apply the patch
-    _INTENSITY_PATCHED = _patch_get_intensity()
+    _INTENSITY_PATCHED, _INTENSITY_PATCH_ERROR = _patch_get_intensity()
 
     def get_core_measurements():
         """Get core measurements with patched intensity function."""
@@ -187,6 +199,66 @@ except ImportError:
     get_correlation_measurements = None
     get_multimask_measurements = None
     _INTENSITY_PATCHED = False
+    _INTENSITY_PATCH_ERROR = None
+
+
+# Package the GPU measurement functions are defined in. Used to tell "our GPU
+# backend" from "cp_measure's CPU backend" without relying on callable identity.
+_GPU_MEASUREMENT_PACKAGE = "bfs2.features.cp_measure_gpu"
+
+
+def _check_intensity_patch_usable(intensity_func, mask) -> None:
+    """Refuse to run 3D CPU intensity when the cp_measure 3D patch is missing.
+
+    Without this the unpatched function raises ``UnboundLocalError`` on every
+    object, the broad handler in :func:`run_measurements` logs one warning per
+    timepoint, and the run finishes "successfully" with **no** intensity
+    columns in any row — a result that looks like a configuration choice rather
+    than a broken install. Fail with an actionable message instead.
+
+    Only the CPU path is affected: ``cp_measure_gpu`` has its own
+    implementation, so the guard keys on which backend produced the callable
+    rather than trusting ``config.use_gpu`` (which stays True after the GPU
+    import falls back to CPU).
+
+    That check is by *defining module*, not by callable identity against
+    ``measureobjectintensity.get_intensity``. cp_measure gives no guarantee
+    that the dict from ``get_core_measurements()`` holds that same object —
+    today it re-reads the module attribute, but a registry lookup or a
+    sanitizing wrapper would break identity while still routing to the same
+    broken 3D code. An identity test would then silently skip the guard, i.e.
+    reintroduce exactly the defect it exists to prevent. The GPU
+    implementations all live under ``bfs2.features.cp_measure_gpu``; anything
+    else reaching here is a cp_measure CPU callable, and the import-time probe
+    has already proved that backend cannot do 3D intensity.
+
+    Raises ``SystemExit``, not ``Exception``, for the same reason
+    :func:`_abort_if_fatal_cuda` does: every production path into
+    :func:`run_cp_measurements` sits inside a broad ``except Exception`` —
+    ``_process_timepoint_cp_unified`` wraps the whole timepoint
+    (``batch_processor.py:1449-1794``) and the future-draining loop wraps
+    ``future.result()`` — so an ``Exception`` here is downgraded to a
+    per-timepoint warning and the run still finishes "successfully", except now
+    with *every* CP column missing instead of only the intensity ones. The
+    condition is deterministic and install-level (the probe already proved 3D
+    intensity is broken and the patch could not be applied), so it recurs
+    identically on every remaining timepoint: stop on the first one.
+    """
+    if _INTENSITY_PATCH_ERROR is None:
+        return
+    if getattr(mask, "ndim", 2) != 3:
+        return  # the bug is 3D-only; 2D input still measures correctly
+    if (getattr(intensity_func, "__module__", "") or "").startswith(_GPU_MEASUREMENT_PACKAGE):
+        return  # our GPU implementation, which does not go through cp_measure at all
+    message = (
+        f"3D intensity measurements are unavailable: {_INTENSITY_PATCH_ERROR}. "
+        f"Every intensity column would be missing from this run. Install a cp_measure "
+        f"build whose get_intensity handles 3D input (or one still matching the patched "
+        f"source), use the GPU measurement path, or disable intensity features "
+        f"(enable_intensity=False) to run the remaining measurements."
+    )
+    logger.critical(message)
+    raise SystemExit(message)
 
 
 # ============================================================================
@@ -1105,6 +1177,11 @@ def run_cp_measurements(
 
     # Run core measurements (3D supported via our patched get_intensity)
     if config.enable_intensity and "intensity" in core_funcs:
+        # Raises SystemExit outside the try: a missing 3D patch would otherwise
+        # be swallowed by the broad handler below (and by the two `except
+        # Exception` layers in batch_processor) and silently drop intensity from
+        # every row.
+        _check_intensity_patch_usable(core_funcs["intensity"], mask_gpu)
         t_stage = time.perf_counter()
         try:
             intensity_results = core_funcs["intensity"](mask_gpu, image_gpu)

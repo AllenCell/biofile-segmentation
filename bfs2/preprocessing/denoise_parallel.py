@@ -604,9 +604,9 @@ def denoise_all_channels_task(
     logger.info(
         f"[{task_id}] This loads the model ONCE and uses {threaded_workers} threads for parallel I/O with GPU inference"
     )
-    print(
-        f"[{task_id}] Processing {len(channels)} channels x {len(timepoints_for_task)} sharded timepoints with {threaded_workers} threaded workers",
-        flush=True,
+    logger.info(
+        f"[{task_id}] Processing {len(channels)} channels x {len(timepoints_for_task)} sharded timepoints "
+        f"with {threaded_workers} threaded workers"
     )
 
     try:
@@ -859,7 +859,6 @@ def denoise_all_channels_task(
 
         if files_found == expected_total:
             logger.info(f"[{task_id}] [OK] All {files_found} output files verified")
-            print(f"[{task_id}] [OK] All {files_found} files completed", flush=True)
             return (
                 0,
                 f"[OK] Completed {files_found} files ({len(channels)} channels x {len(timepoints_for_task)} tp x {n_scenes} scenes)",
@@ -872,7 +871,7 @@ def denoise_all_channels_task(
             logger.error(f"[{task_id}] No output files created")
             last_output = "\n".join(stdout_lines[-30:])
             if last_output:
-                print(f"[{task_id}] Subprocess output:\n{last_output}", flush=True)
+                logger.error(f"[{task_id}] Subprocess output:\n{last_output}")
             return 1, "[X] No output files created", 0
 
     except subprocess.TimeoutExpired:

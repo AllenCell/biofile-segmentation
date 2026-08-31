@@ -5887,7 +5887,7 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
             return "Open a project first.", False
         try:
             return _lineage_qc_export(scene, trueiou), False
-        except Exception as exc:  # noqa: BLE001 - report to the user, never silently fail
+        except Exception as exc:  # report to the user, never silently fail
             log.exception("[DV] lineage QC export failed")
             return f"Export failed: {type(exc).__name__}: {exc}", False
 

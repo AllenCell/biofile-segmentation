@@ -52,7 +52,7 @@ def trajectory_to_simularium(
     """
     try:
         from simulariumio import (
-            DISPLAY_TYPE,  # noqa: N811 -- library constant name
+            DISPLAY_TYPE,  # library constant name
             AgentData,
             DisplayData,
             MetaData,

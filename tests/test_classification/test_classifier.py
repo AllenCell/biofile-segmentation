@@ -25,12 +25,7 @@ class TestClassifierConfig:
 
     def test_custom_values(self):
         """Test custom configuration values."""
-        config = ClassifierConfig(
-            n_estimators=200,
-            max_depth=20,
-            test_size=0.3,
-            use_gpu=False
-        )
+        config = ClassifierConfig(n_estimators=200, max_depth=20, test_size=0.3, use_gpu=False)
         assert config.n_estimators == 200
         assert config.max_depth == 20
         assert config.test_size == 0.3
@@ -196,3 +191,127 @@ class TestLabelClassifier:
 
         with pytest.raises(ImportError, match="cuml-cu13.*scikit-learn"):
             clf.LabelClassifier(use_gpu=False)
+
+
+class TestLoadRejectsNonBundlePickles:
+    """`load` must name the offending file instead of failing opaquely.
+
+    The pickle trust boundary is the path (see the module docstring), but the
+    common real failure is an operator pointing `cls_model_file` at some other
+    `.pkl`. That used to surface as `TypeError: list indices must be integers
+    or slices, not str` from the first subscript, with no mention of the file.
+    """
+
+    @pytest.mark.unit
+    @pytest.mark.parametrize(
+        "payload,expected_fragment",
+        [
+            ([1, 2, 3], "unpickled to a list, not a dict"),
+            ({"model": None}, "missing ["),
+            ("just a string", "unpickled to a str, not a dict"),
+        ],
+    )
+    def test_wrong_pickle_contents_raise_actionable_error(self, tmp_path, payload, expected_fragment):
+        import pickle
+
+        (tmp_path / "m.pkl").write_bytes(pickle.dumps(payload))
+        with pytest.raises(ValueError) as excinfo:
+            LabelClassifier.load(tmp_path / "m", use_gpu=False)
+        message = str(excinfo.value)
+        assert expected_fragment in message
+        assert "m.pkl" in message
+        assert "LabelClassifier.save()" in message
+
+    @pytest.mark.unit
+    def test_truncated_pickle_raises_actionable_error(self, tmp_path):
+        import pickle
+
+        (tmp_path / "m.pkl").write_bytes(pickle.dumps({"model": 1})[:5])
+        with pytest.raises(ValueError) as excinfo:
+            LabelClassifier.load(tmp_path / "m", use_gpu=False)
+        message = str(excinfo.value)
+        assert "Could not read classifier model" in message
+        assert "m.pkl" in message
+        assert "Re-train the classifier" in message
+
+    @pytest.mark.unit
+    def test_pickle_raising_index_error_raises_actionable_error(self, tmp_path):
+        """A malformed stream can blow up inside the reconstruction it asks for.
+
+        A REDUCE opcode whose callable indexes out of range surfaces as
+        IndexError, not UnpicklingError, so it escaped the guard as a bare
+        `IndexError: list index out of range` naming no file.
+        """
+        import operator
+        import pickle
+
+        class _IndexesOutOfRange:
+            def __reduce__(self):
+                # The stream references only `_operator.getitem`, never this
+                # class, so it unpickles the same way from any process.
+                return (operator.getitem, ([], 0))
+
+        (tmp_path / "m.pkl").write_bytes(pickle.dumps(_IndexesOutOfRange()))
+        with pytest.raises(ValueError) as excinfo:
+            LabelClassifier.load(tmp_path / "m", use_gpu=False)
+        message = str(excinfo.value)
+        assert "Could not read classifier model" in message
+        assert "IndexError" in message
+        assert "m.pkl" in message
+        assert "Re-train the classifier" in message
+
+    @pytest.mark.unit
+    def test_missing_model_file_raises_actionable_error(self, tmp_path):
+        """`open()` raises OSError subclasses that the unpickling handler does
+        not cover, so a missing (or unreadable) file escaped as a bare
+        FileNotFoundError naming a `.pkl` the operator never typed."""
+        with pytest.raises(ValueError) as excinfo:
+            LabelClassifier.load(tmp_path / "nope", use_gpu=False)
+        message = str(excinfo.value)
+        assert "Could not open classifier model" in message
+        assert "nope.pkl" in message
+        assert "classifier training" in message
+
+    @pytest.mark.unit
+    def test_unreadable_model_file_raises_actionable_error(self, tmp_path, monkeypatch):
+        """PermissionError is the other common OSError here (a model on a share
+        the run user cannot read); it must not escape untranslated either."""
+        model = tmp_path / "m.pkl"
+        model.write_bytes(b"")
+        real_open = open
+
+        def deny(file, *args, **kwargs):
+            if str(file) == str(model):
+                raise PermissionError(13, "Permission denied")
+            return real_open(file, *args, **kwargs)
+
+        monkeypatch.setattr("builtins.open", deny)
+        with pytest.raises(ValueError) as excinfo:
+            LabelClassifier.load(tmp_path / "m", use_gpu=False)
+        message = str(excinfo.value)
+        assert "Could not open classifier model" in message
+        assert "PermissionError" in message
+
+    @pytest.mark.unit
+    def test_valid_bundle_still_loads(self, tmp_path):
+        """The guard must not reject a real bundle — including the optional
+        keys (`class_names`, `scaler`, `normalize_method`) being absent."""
+        import pickle
+
+        (tmp_path / "m.pkl").write_bytes(
+            pickle.dumps(
+                {
+                    "model": "sentinel-model",
+                    "label_encoder": "sentinel-encoder",
+                    "feature_columns": ["a", "b"],
+                    "feature_importances": None,
+                    "is_fitted": True,
+                }
+            )
+        )
+        clf = LabelClassifier.load(tmp_path / "m", use_gpu=False)
+        assert clf._model == "sentinel-model"
+        assert clf._feature_columns == ["a", "b"]
+        assert clf._is_fitted is True
+        assert clf._class_names == []
+        assert clf.normalize_method == "none"

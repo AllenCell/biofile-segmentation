@@ -20,6 +20,66 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 
+def _now_iso() -> str:
+    """Current local time as an ISO-8601 string *with* its UTC offset.
+
+    Provenance records were written with a bare ``datetime.now().isoformat()``,
+    so every ``start_time``/``end_time`` in a run manifest was ambiguous: two
+    manifests from machines in different zones (or either side of a DST shift)
+    could not be ordered, and the durations derived from them silently absorbed
+    the DST jump. ``.astimezone()`` attaches the offset while keeping the
+    wall-clock reading the operator expects, so existing reports stay readable.
+    """
+    return datetime.now().astimezone().isoformat()
+
+
+def _parse_iso_aware(value: str) -> datetime:
+    """Parse an ISO timestamp, treating a naive one as local time.
+
+    Manifests written before timestamps carried an offset (and any caller that
+    still supplies ``datetime.now().isoformat()``) parse as naive; subtracting
+    those from an offset-aware ``end_time`` raises ``TypeError``. Assume local
+    time for the naive case, which is what those values actually were.
+
+    Ambiguity policy for legacy naive values
+    ---------------------------------------
+    A naive local time inside a DST *fall-back* repeated hour maps to two valid
+    UTC instants (e.g. ``2026-11-01T01:45:00`` occurs at both -04:00 and -05:00
+    in America/New_York) and the record carries nothing to choose between them.
+    This resolves to the **first** occurrence — ``fold=0``, the pre-transition
+    offset, which is what plain ``datetime.astimezone()`` already picked — so
+    the choice is stable, and warns. A duration derived from such a value is an
+    **upper bound**, not an exact figure: the first occurrence is the earlier
+    UTC instant, so the derived duration is too long by the DST shift whenever
+    the run actually started after the clocks went back. The warning names both
+    readings so a reader can tell which applies.
+
+    Timestamps written by this module carry an offset and are never ambiguous.
+    """
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is not None:
+        return parsed
+
+    first = parsed.replace(fold=0).astimezone()
+    second = parsed.replace(fold=1).astimezone()
+    if first.utcoffset() != second.utcoffset():
+        shift = abs(second - first)
+        logger.warning(
+            "Legacy run timestamp %s is ambiguous: it occurs twice locally, at %s and again at %s "
+            "(a DST fall-back repeated hour), and the record has no offset to choose between them. "
+            "Reading it as the first occurrence, so any duration derived from it is an UPPER BOUND "
+            "and is %s too long if the run actually started after the clocks went back. "
+            "Subtract %s in that case, or take the duration from a manifest written by a current "
+            "BFS2 version (timestamps now carry a UTC offset).",
+            value,
+            first.isoformat(),
+            second.isoformat(),
+            shift,
+            shift,
+        )
+    return first
+
+
 def _find_project_root(output_dir: Path) -> Path:
     """Walk up from output_dir to find the project root.
 
@@ -169,17 +229,17 @@ class RunLog:
 
     def complete(self):
         """Mark run as completed."""
-        self.end_time = datetime.now().isoformat()
-        start = datetime.fromisoformat(self.start_time)
-        end = datetime.fromisoformat(self.end_time)
+        self.end_time = _now_iso()
+        start = _parse_iso_aware(self.start_time)
+        end = _parse_iso_aware(self.end_time)
         self.total_duration_seconds = (end - start).total_seconds()
         self.status = "completed"
 
     def fail(self, error: str):
         """Mark run as failed."""
-        self.end_time = datetime.now().isoformat()
-        start = datetime.fromisoformat(self.start_time)
-        end = datetime.fromisoformat(self.end_time)
+        self.end_time = _now_iso()
+        start = _parse_iso_aware(self.start_time)
+        end = _parse_iso_aware(self.end_time)
         self.total_duration_seconds = (end - start).total_seconds()
         self.status = "failed"
         self.error_message = error
@@ -308,7 +368,7 @@ class RunLogger:
             self._current_run = RunLog(
                 run_id=run_id,
                 analysis_id=analysis_id,
-                start_time=datetime.now().isoformat(),
+                start_time=_now_iso(),
                 input_file=input_file,
                 output_dir=str(output_dir),
                 config_hash=config_hash,

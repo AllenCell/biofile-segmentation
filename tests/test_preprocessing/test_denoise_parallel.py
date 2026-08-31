@@ -1331,3 +1331,91 @@ def test_role_raw_max_mult_respects_swapped_role_indices():
     params = {"nuclei_channel_index": "0", "cyto_channel_index": "1"}
     assert _role_raw_max_mult(0, params) == pytest.approx(3.13)  # nuclei now ch0
     assert _role_raw_max_mult(1, params) == pytest.approx(5.87)  # cyto now ch1
+
+
+class _ScriptedStdout:
+    """Feed a fixed list of subprocess stdout lines, then EOF."""
+
+    def __init__(self, lines: list[str]) -> None:
+        self._lines = list(lines)
+
+    def readline(self) -> str:
+        return self._lines.pop(0) if self._lines else ""
+
+    def close(self) -> None:
+        return None
+
+    @property
+    def drained(self) -> bool:
+        return not self._lines
+
+
+def _scripted_proc(monkeypatch, lines: list[str], returncode: int = 0):
+    class _FakeProc:
+        def __init__(self, **kwargs) -> None:
+            self.stdout = _ScriptedStdout(lines)
+            self.returncode = returncode
+
+        def poll(self):
+            return self.returncode if self.stdout.drained else None
+
+    monkeypatch.setattr(subprocess, "Popen", lambda **kwargs: _FakeProc(**kwargs))
+
+
+def _run_task(tmp_path, out_dir):
+    return denoise_parallel.denoise_all_channels_task(
+        raw_path=str(tmp_path / "sample.nd2"),
+        output_dir=str(out_dir),
+        channels=[0],
+        tp_start=1,
+        tp_end=1,
+        mode="dynamic",
+        norm="percentile",
+        p_low=1.0,
+        p_high=99.0,
+        channel_params={},
+        cp3_python=sys.executable,
+    )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("produce_output", [False, True])
+def test_denoise_all_channels_task_reports_through_logging_not_print(
+    tmp_path, monkeypatch, caplog, capsys, produce_output
+):
+    """Progress and subprocess-failure output must go through `logger`, not `print`.
+
+    Bare `print()` in library code bypasses the structured logger: the lines
+    never reach the JSONL run log, carry no level/context, and cannot be
+    silenced or raised to DEBUG by the console-level control. Both the success
+    and the no-output-files branches emitted such prints.
+    """
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    _scripted_proc(monkeypatch, ["[CP3 Runner] boom: CUDA error\n"])
+
+    if produce_output:
+        expected = denoise_parallel.get_expected_output_filename(str(tmp_path / "sample.nd2"), 0, 1, None)
+        (out_dir / expected).write_bytes(b"")
+
+    with caplog.at_level("INFO", logger="bfs2.preprocessing.denoise_parallel"):
+        rc, _msg, files_found = _run_task(tmp_path, out_dir)
+
+    text = "\n".join(r.getMessage() for r in caplog.records)
+    stdout = capsys.readouterr().out
+
+    # The per-task progress banner is logged, never printed.
+    assert "sharded timepoints with" in text
+    assert "sharded timepoints with" not in stdout
+
+    if produce_output:
+        assert rc == 0 and files_found == 1
+        assert "output files verified" in text
+        assert "files completed" not in stdout
+    else:
+        assert rc == 1 and files_found == 0
+        # The captured subprocess tail is the only diagnostic for this failure —
+        # it must be an ERROR record, not a bare stdout write.
+        assert "Subprocess output:" in text
+        assert any(r.levelname == "ERROR" and "Subprocess output:" in r.getMessage() for r in caplog.records)
+        assert "Subprocess output:" not in stdout

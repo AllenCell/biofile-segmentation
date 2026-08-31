@@ -5,6 +5,23 @@ Uses cuML RandomForest when available, falls back to sklearn.
 Designed to keep entire pipeline on GPU when used with GPU-accelerated
 cp_measure features. Works with any annotation template for flexible
 supervised classification tasks.
+
+Trust boundary for saved models
+-------------------------------
+``LabelClassifier.save``/``load`` use ``pickle``, which executes arbitrary code
+on load. The trust boundary is therefore the **filesystem path**: a ``.pkl``
+that reaches ``load`` is trusted to the same degree as the code in this repo.
+
+That is acceptable here because these artifacts are produced by this pipeline
+(``train_classifier`` -> ``save``) and read back from the operator's own
+project tree; nothing accepts a model over the network or from an untrusted
+upload. If that ever changes — a model registry, a download URL, a
+service-uploaded model — this call must move to a non-executing format
+(skl2onnx, or a JSON/NPZ dump of the forest) before the feature ships.
+
+``load`` still validates the bundle's shape so a *wrong* file (the common real
+failure: ``cls_model_file`` pointed at some other pickle) fails with a message
+naming the path, not an opaque ``TypeError`` from a later subscript.
 """
 
 from __future__ import annotations
@@ -491,9 +508,42 @@ class LabelClassifier:
         # Create instance
         classifier = cls(config=config, use_gpu=use_gpu, class_names=class_names)
 
-        # Load model
-        with open(model_path, "rb") as f:
-            saved = pickle.load(f)
+        # Load model. See the module docstring for the pickle trust boundary:
+        # the path is trusted, but the *contents* are validated so a wrong or
+        # damaged file reports which file and what to do about it.
+        try:
+            with open(model_path, "rb") as f:
+                saved = pickle.load(f)  # noqa: S301 - pipeline-produced artifact; see module docstring
+        except OSError as exc:
+            # Missing/unreadable file, not a bad bundle. Worth its own message
+            # because `load` derives the .pkl from `path` — an operator who
+            # passed a directory, a .joblib, or the .json half sees a path they
+            # never typed in a bare FileNotFoundError.
+            raise ValueError(
+                f"Could not open classifier model {model_path}: {type(exc).__name__}: {exc}. "
+                f"LabelClassifier.load() reads <path>.pkl (given path: {path}), alongside an "
+                f"optional <path>.json config. Check the file exists and is readable, or point "
+                f"cls_model_file at the .pkl produced by classifier training."
+            ) from exc
+        except (pickle.UnpicklingError, EOFError, AttributeError, ImportError, IndexError, ValueError) as exc:
+            raise ValueError(
+                f"Could not read classifier model {model_path}: {type(exc).__name__}: {exc}. "
+                f"The file is not a readable BFS2 classifier bundle (truncated, written by a "
+                f"different environment, or not a model at all). Re-train the classifier, or "
+                f"point cls_model_file at a .pkl written by LabelClassifier.save()."
+            ) from exc
+
+        required = {"model", "label_encoder", "feature_columns", "feature_importances", "is_fitted"}
+        if not isinstance(saved, dict) or not required.issubset(saved):
+            if isinstance(saved, dict):
+                problem = f"it is a dict missing {sorted(required - set(saved))}"
+            else:
+                problem = f"it unpickled to a {type(saved).__name__}, not a dict"
+            raise ValueError(
+                f"{model_path} is not a BFS2 classifier bundle: {problem}. "
+                f"A bundle written by LabelClassifier.save() contains {sorted(required)}. "
+                f"Point cls_model_file at the .pkl produced by classifier training."
+            )
 
         classifier._model = saved["model"]
         classifier._label_encoder = saved["label_encoder"]

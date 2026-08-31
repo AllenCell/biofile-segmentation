@@ -671,3 +671,61 @@ def test_main_forwards_unknown_flags_as_train_passthrough(tmp_path, monkeypatch,
 )
 def test_is_selfcal_method(method, expected):
     assert pat._is_selfcal_method(method) is expected
+
+
+@pytest.mark.parametrize(
+    "submit_rc,expect_rc,expect_processed",
+    [
+        (0, 0, True),  # submit succeeded -> plate counts as processed
+        (1, 1, False),  # submit failed -> plate must NOT count as processed
+    ],
+)
+def test_beaker_submit_failure_does_not_count_the_plate_as_processed(
+    tmp_path, monkeypatch, capsys, submit_rc, expect_rc, expect_processed
+):
+    """A failing `bfs beaker submit` must not be reported as an emitted spec.
+
+    `subprocess.run` for the submit was called with no return-code check, so a
+    plate whose job was never queued still landed in `processed` and the tool
+    exited 0 claiming the spec was emitted. Any wrapper gating on that exit
+    code (the .bat installers, the process-datasets watcher) then moved on to
+    training against jobs that do not exist.
+    """
+    _build_plate(tmp_path, "3500008771")
+
+    calls: list[list[str]] = []
+
+    class _Completed:
+        def __init__(self, rc: int) -> None:
+            self.returncode = rc
+
+    def fake_run(argv, *a, **kw):
+        calls.append(list(argv))
+        # `bfs beaker spec ...` succeeds; `bfs beaker submit ...` uses the param.
+        return _Completed(submit_rc if "submit" in argv else 0)
+
+    monkeypatch.setattr(pat.subprocess, "run", fake_run)
+    monkeypatch.setattr(pat, "resolve_bfs_argv", lambda argv: list(argv))
+
+    rc = pat.main(
+        [
+            "--project-root",
+            str(tmp_path),
+            "--barcodes",
+            "3500008771",
+            "--target",
+            "beaker",
+            "--beaker-submit",
+            "--beaker-workspace",
+            "ai2/ws",
+        ]
+    )
+
+    assert any("submit" in c for c in calls), "the submit subprocess should have been attempted"
+    out = capsys.readouterr()
+    assert rc == expect_rc
+    if expect_processed:
+        assert "Emitted 1 beaker spec(s)" in out.out
+    else:
+        assert "beaker submit failed for 3500008771 (exit 1)" in out.err
+        assert "Emitted" not in out.out

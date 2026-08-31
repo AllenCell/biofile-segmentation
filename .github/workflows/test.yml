@@ -79,7 +79,7 @@ jobs:
         enable-cache: true
 
     - name: Install linting tools
-      run: uv pip install --system ruff mypy
+      run: uv pip install --system ruff mypy pip-audit
 
     - name: Verify dependency files are in sync
       run: |
@@ -97,6 +97,51 @@ jobs:
     - name: Run type checking with mypy
       run: mypy bfs2/ --ignore-missing-imports --no-strict-optional
       continue-on-error: true
+
+    # Vulnerability scan. Nothing in the 20 workflows looked at dependency
+    # advisories before this, so a known-vulnerable pin could sit in
+    # install/requirements/ indefinitely.
+    #
+    # Scope note: only the fully-pinned, index-line-free files are audited.
+    # `--no-deps` makes pip-audit parse the file instead of resolving it, but a
+    # file carrying `--index-url` / `--extra-index-url` (requirements.txt,
+    # requirements-gpu.txt, requirements-cp3.txt, locked/*.txt) still sends
+    # pip-audit through a real pip dry-run, which fails building numba on
+    # Python 3.13. requirements-ci.txt is the set CI actually installs.
+    #
+    # Non-blocking on purpose: advisory databases change without any commit of
+    # ours, so a blocking gate would red unrelated PRs the day a new CVE lands
+    # in a transitive dependency. Read the job summary, then fix the pin.
+    - name: Audit dependencies for known vulnerabilities
+      continue-on-error: true
+      run: |
+        # pipefail: without it the `pip-audit | tee` pipeline reports tee's
+        # exit status, so every finding was silently reported as a pass.
+        set -o pipefail
+        status=0
+        {
+          echo "## Dependency vulnerability audit"
+          echo
+        } >> "$GITHUB_STEP_SUMMARY"
+        for req in install/requirements/requirements-ci.txt \
+                   install/requirements/requirements-dev.txt \
+                   install/requirements/requirements-docs.txt; do
+          echo "::group::pip-audit $req"
+          echo "### \`$req\`" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if pip-audit --no-deps --requirement "$req" --progress-spinner off 2>&1 \
+              | tee -a "$GITHUB_STEP_SUMMARY"; then
+            :
+          else
+            status=1
+          fi
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "::endgroup::"
+        done
+        if [ "$status" -ne 0 ]; then
+          echo "::warning::pip-audit reported known vulnerabilities — see the job summary"
+        fi
+        exit "$status"
 
   # Primary test job - Linux only for cost efficiency (1x multiplier)
   test-linux:
