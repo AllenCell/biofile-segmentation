@@ -81,7 +81,16 @@ def match_objects_3d(gt: np.ndarray, pred: np.ndarray, iou_threshold: float = 0.
         nz = np.flatnonzero(counts_flat)
         inter = counts_flat[nz]
     else:  # pragma: no cover - only for pathological label counts
-        nz, inter = np.unique(keys, return_counts=True)
+        # Indexed rather than `nz, inter = np.unique(...)`. mypy 2.1.0 crashes on that
+        # form here (INTERNAL ERROR in check_multi_assignment_from_tuple: it reinfers
+        # the overloaded np.unique rvalue and asserts the result is a TupleType, which
+        # it is not once `nz`/`inter` already have types from the if-branch above).
+        # Behaviour is identical -- np.unique(..., return_counts=True) returns a
+        # 2-tuple either way. Annotating the names does NOT avoid the crash; only
+        # splitting the unpack does.
+        uniq_keys_counts = np.unique(keys, return_counts=True)
+        nz = uniq_keys_counts[0]
+        inter = uniq_keys_counts[1]
     overlap_g = (nz // stride).astype(np.int64)
     overlap_p = (nz % stride).astype(np.int64)
 
@@ -412,7 +421,7 @@ def accuracy_by_bins(
     n_bins: int = 10,
     x_min: float | None = None,
     min_n: int = 0,
-    bin_width: float | None = None
+    bin_width: float | None = None,
 ) -> pd.DataFrame:
     """Aggregate detection accuracy and mean IoU over equal-width bins of ``column``.
 
