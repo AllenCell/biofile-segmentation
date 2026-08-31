@@ -2830,9 +2830,9 @@ remedies, and the resolution that yields green CI is the insecure one.</strong><
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>preserve both        -&gt; 3 failed, 60 passed
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>drop #605's CLI gate -&gt; 63 passed          &lt;- the tempting, green, INSECURE one
 </code></pre></div>
-<h1 id="605s-tests-call-require_api_key_for_host-as-a-bare-function-nothing">605's tests call <code>require_api_key_for_host()</code> as a bare function; **nothing<a class="headerlink" href="#605s-tests-call-require_api_key_for_host-as-a-bare-function-nothing" title="Permanent link">&para;</a></h1>
-<p>exercises it through <code>BFS2CLI().service()</code><em><em>. So deleting the enforcement breaks
-no test. This is verbatim the project's recurring failure: </em>a test that passes
+<p><code>#605</code>'s tests call <code>require_api_key_for_host()</code> as a bare function; <strong>nothing
+exercises it through <code>BFS2CLI().service()</code></strong>. So deleting the enforcement breaks
+no test. This is verbatim the project's recurring failure: <em>a test that passes
 while never executing the branch it claims to cover.</em></p>
 <p><strong>Rule: merge #618 BEFORE #605.</strong> Then #605's rebase turns three of #618's tests
 red and forces the warning-vs-enforce decision into the open. The reverse order
@@ -2868,9 +2868,9 @@ resolves silently and greenly by deleting the auth gate.</p>
 <li><strong>#606</strong> — three unresolved <strong>Major</strong> CodeRabbit inline threads.</li>
 </ul>
 <h3 id="process">Process<a class="headerlink" href="#process" title="Permanent link">&para;</a></h3>
-<p>8 PRs have no genuine CodeRabbit review: **#602, #605, #606, #607, #617, #618,</p>
-<h1 id="619-620-confirm-by-reading-the-live-body-of-the-earliest">619, #620<strong>. Confirm by reading the </strong>live body** of the earliest<a class="headerlink" href="#619-620-confirm-by-reading-the-live-body-of-the-earliest" title="Permanent link">&para;</a></h1>
-<p><code>coderabbitai[bot]</code> issue comment for "Review limit reached" — that comment is
+<p>8 PRs have no genuine CodeRabbit review: <strong>#602, #605, #606, #607, #617, #618,
+<code>#619</code>, <code>#620</code></strong>. Confirm by reading the <strong>live body</strong> of the earliest
+<code>coderabbitai[bot]</code> issue comment for "Review limit reached" — that comment is
 edited in place, so a stale sighting proves nothing.</p>
 <hr />
 <h2 id="4-testing-strategy">4. Testing strategy<a class="headerlink" href="#4-testing-strategy" title="Permanent link">&para;</a></h2>
@@ -2911,10 +2911,10 @@ the method to the risk:</p>
 <td>one full <code>bfs batch</code> on real data</td>
 </tr>
 <tr>
-<td>Large-volume/OOM</td>
+<td>~~Large-volume/OOM~~ <strong>misfiled</strong></td>
 <td>#608 (<code>z_attenuation</code>)</td>
-<td>nothing</td>
-<td>a large acquisition</td>
+<td><strong>all of it</strong></td>
+<td>nothing further — see below</td>
 </tr>
 <tr>
 <td>Pure logic/config</td>
@@ -2924,6 +2924,50 @@ the method to the risk:</p>
 </tr>
 </tbody>
 </table>
+<p><strong>GPU/real-data verification is now done</strong> — see <code>GPU_VERIFICATION_RUNBOOK_2026-08.md</code>.
+Every correctness item that can be verified on this machine has been, against
+<code>F:\Test_AdversarialVerify_GPU</code>: <code>#606</code> (N15, N16, N17, N19), <code>#609</code> (M01/M02, on GPU),
+<code>#612</code> (C23), <code>#619</code> (N03, N04, N09, N10, N32). The "you must run" column above is
+satisfied for those rows.</p>
+<p><strong>Three of <code>#619</code>'s items are REFUSALS, not corrected behaviour — counted separately.</strong>
+N01, N07 and N08 make the code raise on input it previously mishandled. The probes
+confirm the refusal is safe and legible; they do NOT show a 3D radial measurement
+being computed correctly, because it is not computed at all. Disabling a
+measurement is not fixing it, so these must not be read as verified correctness:</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What the probe actually shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>N01</td>
+<td><code>norm3D=False</code> + <code>percentile_values</code> on a 4D volume now raises instead of being silently ignored</td>
+</tr>
+<tr>
+<td>N07</td>
+<td>3D radial Zernikes refuse rather than returning axis-swapped numbers</td>
+</tr>
+<tr>
+<td>N08</td>
+<td>3D radial distribution refuses rather than raising a swallowed <code>IndexError</code></td>
+</tr>
+</tbody>
+</table>
+<p>N08's refusal is superseded by <code>#626</code>, which implements 3D radial distribution for
+real. N07 remains a refusal: Zernikes are a basis on the unit disk and the 3D
+analogue is a different feature family with no reference to validate against.</p>
+<p><strong><code>z_attenuation</code> was misfiled as an OOM item.</strong> The <code>strict=True</code> site is a <em>list-length
+invariant</em>, not a memory path: a short cached gains array left trailing files on a fallback
+gain of 1.0 — uncorrected — while the run reported success. That is reproducible with four
+8x8 TIFFs. It is now covered by a unit test verified in both directions, so <strong>no large
+acquisition is required and the hold is released</strong>. The separate, genuine z-attenuation OOM
+issue on &gt;10 GB volumes is a pre-existing item in <code>CLAUDE.md</code> and is not what #608 touches.</p>
+<p><strong>N17/N19 needed no timing.</strong> Both are I/O-reduction fixes, and read counts are exact
+integers even where wall-clock is not: main 16 reads / 109.1 MB → branch 8 / 54.5 MB.
+Prefer counting operations wherever a "performance" item is really an operation-count item.</p>
 <p><strong>Three rules earned the hard way this session:</strong></p>
 <ol>
 <li><strong>Vary every parameter the new logic keys on.</strong> Four real bugs hid behind
@@ -2981,7 +3025,7 @@ the method to the risk:</p>
 <tr>
 <td>7</td>
 <td><strong>#608</strong> <em>(split)</em></td>
-<td>Config + the 92 mechanical <code>strict=False</code> only. <strong>Hold the three <code>strict=True</code> sites</strong> (<code>z_attenuation</code>, <code>omezarr_converter</code>, <code>report_generator</code>) for real-data verification</td>
+<td>Config + the 92 mechanical <code>strict=False</code>, <strong>plus <code>z_attenuation</code></strong> — its <code>strict=True</code> site is now unit-tested in both directions (raises on unfixed code, passes fixed), and #608 also fixes M03 in the same file. <strong>Hold the remaining two <code>strict=True</code> sites</strong> (<code>omezarr_converter</code>, <code>report_generator</code>) for real-data verification</td>
 </tr>
 <tr>
 <td>8</td>
