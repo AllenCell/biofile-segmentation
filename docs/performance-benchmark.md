@@ -193,8 +193,9 @@ compartments concurrently (below).
 
 | Metric | Speedup vs Cellpose default | Use it for |
 |---|---|---|
-| Inference only | **44.3×** | the model-level claim |
-| Wall, steady-state in a batch | **39.6×** | what a timelapse actually costs — the headline |
+| Wall, dual-GPU batch | **35.5×** (780.0 → 22.0 s) | the headline on a 2-GPU box — both sides measured on 2 GPUs |
+| Wall, single-GPU batch | **39.7×** (1538.5 → 38.8 s) | the headline on one GPU |
+| Inference only, single GPU | 44.3× | isolating the model speedup |
 | Wall, single stack per process | 29.7× | worst case, one invocation per stack |
 
 Async mask writes were implemented and reverted: masks came out byte-identical
@@ -214,8 +215,53 @@ The GUI (`pages/segment.py`) and the headless CLI (`cli.py`) both build the same
 share this path — there is no GUI-only or CLI-only behaviour here.
 
 Because the single-GPU numbers above serialize the two compartments, they
-**understate** a dual-GPU install: per-timepoint inference should approach the
-slower compartment (~18 s) rather than their sum.
+understate a dual-GPU install. Measured on 2× RTX PRO 5000 (driver 610.47), same
+4 timepoints, after a *sustained* 5-minute idle window so no other job could
+contaminate the wall times:
+
+| Configuration | GPUs | Per timepoint | Speedup vs its own baseline |
+|---|---|---|---|
+| Cellpose default | 1 | 1538.5 s | 1.0× |
+| Optimal preset | 1 | 38.8 s | **39.7×** |
+| Cellpose default | 2 | 780.0 s | 1.0× |
+| **Optimal preset** | **2** | **22.0 s** | **35.5×** |
+
+**Quote 35.5× on a dual-GPU box and 39.7× on a single one** — each against a
+baseline measured on the *same* hardware. Comparing the dual-GPU optimum against
+the single-GPU baseline (1538.5 / 22.0 = 70×) is not a legitimate figure.
+
+The speedup is *lower* on two GPUs, which is expected and worth stating: the
+Cellpose default scales at 1.97× (it is almost pure GPU compute, so a second
+device nearly halves it), while the optimal preset scales at only 1.76×. Once
+inference drops to ~18 s the fixed ~4 s of per-stack work (harmonization,
+un-crop/upsample, I/O) is a much larger fraction, and that part does not
+parallelize. Optimization and parallel scaling eat each other's headroom.
+
+**Single-stack latency**, the other half of the multi-GPU story: one timepoint on
+two GPUs takes **23.1 s** with the compartment split engaged, against 38.8 s on
+one GPU — the split is what makes an interactive single-stack run fast, since
+there is no second timepoint to overlap.
+
+### The two parallelism layers must not both claim the GPUs
+
+Timepoint workers and the compartment split are independent, and before the fix
+both grabbed every device: 2 workers × a 2-device split = 4 concurrent inferences
+on 2 GPUs, degrading per-compartment inference from 17.2 s to 28.4 s and as far
+as 64.1 s. `compartment_split_policy(n_workers=...)` now gates the split, and all
+three batch dispatchers (`run_segmentation_batch`, the CLI loop, the Streamlit
+loop) stamp it — fixing only one leaves the others oversubscribing.
+
+The resulting policy needs no user configuration:
+
+| Scenario | Workers | Split | Optimizes |
+|---|---|---|---|
+| 1 timepoint, ≥2 GPUs | 1 (forced) | on | latency — 23.1 s |
+| N timepoints, ≥2 GPUs | n_gpus (auto) | off | throughput — 22.0 s each |
+| any, 1 GPU | 1 | off (no 2nd device) | unchanged |
+
+Verified in both directions: with 2 workers the log shows **zero** `Parallel
+inference enabled` lines and inference back at 17.4–18.9 s per compartment
+(uncontended); with 1 timepoint it engages exactly once.
 
 ### What actually moves peak memory
 
