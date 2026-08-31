@@ -69,43 +69,71 @@ def test_service_defaults_to_loopback(fake_uvicorn, capsys):
     assert "WARNING" not in capsys.readouterr().out
 
 
-def test_service_warns_when_binding_all_interfaces(fake_uvicorn, capsys):
-    """Test that an explicit wildcard bind still works but is called out."""
+def test_service_refuses_to_bind_all_interfaces_without_a_key(fake_uvicorn, capsys, monkeypatch):
+    """Test that a wildcard bind is REFUSED, not merely warned about.
+
+    This started as a warn-and-continue test. #605 added real authentication, so
+    the binary question is now whether an unauthenticated public bind can happen
+    at all -- and a warning cannot stop one. The bind is refused unless
+    BFS_API_KEY is set.
+    """
+    monkeypatch.delenv("BFS_API_KEY", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        BFS2CLI().service(host="0.0.0.0")
+
+    assert exc.value.code == 1
+    assert not fake_uvicorn, "uvicorn must not start on a refused bind"
+    assert "BFS_API_KEY" in capsys.readouterr().err
+
+
+def test_a_wildcard_bind_is_allowed_once_a_key_is_configured(fake_uvicorn, monkeypatch):
+    """Test that the gate is the credential, not the address.
+
+    Refusing every non-loopback bind outright would make the service unusable
+    behind a proxy; the point is that it must be authenticated first.
+    """
+    monkeypatch.setenv("BFS_API_KEY", "s3cret")
     BFS2CLI().service(host="0.0.0.0")
 
     _app, kwargs = fake_uvicorn[0]
     assert kwargs["host"] == "0.0.0.0"
-    out = capsys.readouterr().out
-    assert "WARNING" in out
-    assert "no authentication" in out
 
 
-def test_the_warning_says_a_reverse_proxy_alone_is_not_the_remedy(fake_uvicorn, capsys):
-    """Test that the guidance is network access control, not just "put a proxy on it".
+def test_the_refusal_says_a_reverse_proxy_alone_is_not_the_remedy(fake_uvicorn, capsys, monkeypatch):
+    """Test that the guidance is a credential plus network access control.
 
     A proxy that terminates auth does not stop a client on the reachable network
-    from connecting to the Uvicorn port directly and bypassing it, so the warning
-    must ask for firewall / security-group rules restricting the port.
+    from connecting to the Uvicorn port directly and bypassing it. That reasoning
+    survives from #618; only the enforcement changed, so the docstring on
+    ``BFS2CLI.service`` still carries the firewall / security-group guidance.
     """
-    BFS2CLI().service(host="0.0.0.0")
+    monkeypatch.delenv("BFS_API_KEY", raising=False)
+    with pytest.raises(SystemExit):
+        BFS2CLI().service(host="0.0.0.0")
 
-    out = capsys.readouterr().out
-    assert "does not block direct connections" in out
-    assert "firewall or security-group rules" in out
+    import inspect
+
+    doc = inspect.getdoc(BFS2CLI.service) or ""
+    assert "does not stop a client" in doc
+    assert "firewall or security-group rules" in doc
 
 
 def test_service_does_not_warn_for_an_explicit_loopback_bind(fake_uvicorn, capsys):
-    """Test that the warning keys on reachability, not on passing --host."""
+    """Test that a loopback bind needs no credential and is not obstructed."""
     BFS2CLI().service(host="localhost")
 
-    assert "WARNING" not in capsys.readouterr().out
+    out = capsys.readouterr()
+    assert "WARNING" not in out.out
+    assert fake_uvicorn, "a loopback bind must still start"
 
 
-def test_service_warns_for_a_routable_address(fake_uvicorn, capsys):
-    """Test that a LAN address warns too, not just the 0.0.0.0 wildcard."""
-    BFS2CLI().service(host="192.168.1.10")
+def test_service_refuses_a_routable_address_without_a_key(fake_uvicorn, monkeypatch):
+    """Test that a LAN address is refused too, not just the 0.0.0.0 wildcard."""
+    monkeypatch.delenv("BFS_API_KEY", raising=False)
+    with pytest.raises(SystemExit):
+        BFS2CLI().service(host="192.168.1.10")
 
-    assert "WARNING" in capsys.readouterr().out
+    assert not fake_uvicorn
 
 
 def test_service_forwards_port_reload_and_workers(fake_uvicorn):

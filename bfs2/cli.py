@@ -233,22 +233,17 @@ def _parse_base_models(base_models: str) -> list[str]:
 def _is_loopback_host(host: str) -> bool:
     """Return True when binding to ``host`` keeps the socket on this machine.
 
-    Anything else (a routable address, a hostname, or the ``0.0.0.0`` / ``::``
-    wildcards) makes the unauthenticated REST service reachable off-box, which
-    is worth a warning. Unparseable values are treated as non-loopback: the
-    warning is cheap and a silent wildcard bind is not.
+    Delegates to :func:`bfs2.service.app.is_loopback_host` so there is ONE
+    loopback predicate. This module had its own copy, which recognised fewer
+    spellings than the service's (it missed the IPv4-mapped
+    ``::ffff:127.0.0.1`` a dual-stack socket reports); two predicates
+    disagreeing about what "local" means is how a bind gets judged one way and
+    an incoming peer the other. Imported lazily: this module must stay usable
+    without the optional FastAPI extra.
     """
-    import ipaddress
+    from bfs2.service.app import is_loopback_host
 
-    candidate = host.strip().strip("[]")
-    if not candidate:
-        return False
-    if candidate.lower() == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(candidate).is_loopback
-    except ValueError:
-        return False
+    return is_loopback_host(host.strip().strip("[]"))
 
 
 def _looks_like_absolute_path(path_str: str) -> bool:
@@ -3575,19 +3570,19 @@ class BFS2CLI:
         """
         Start the BFS2 REST API server.
 
-        Binds to loopback by default. The service has no authentication,
-        authorization or rate limiting, and its endpoints run pipeline stages and
-        read/write arbitrary paths on the host — so the previous ``0.0.0.0``
-        default exposed all of that to every machine that could reach the port.
+        Binds loopback by default, where no credential is needed. Binding any
+        other interface exposes every endpoint to the network, so it requires
+        BFS_API_KEY to be set; clients then send it as the X-API-Key header.
+
         Keep the loopback bind when a reverse proxy that terminates auth runs on
         this host: a proxy does not stop a client from connecting to the Uvicorn
         port directly and bypassing it. If a non-loopback bind is genuinely
-        required, restrict the port to the trusted proxy's addresses with
+        required, also restrict the port to the trusted proxy's addresses with
         firewall or security-group rules.
 
         Args:
-            host: Host address to bind to. Defaults to loopback; anything else
-                is reachable off-box and is warned about.
+            host: Host address to bind to (default 127.0.0.1, local only).
+                Any other address requires BFS_API_KEY.
             port: Port number to listen on
             reload: Enable auto-reload for development
             workers: Number of worker processes
@@ -3599,15 +3594,17 @@ class BFS2CLI:
             print("Install with: pip install bfs2[fastapi]")
             sys.exit(1)
 
-        if not _is_loopback_host(host):
-            print(
-                f"WARNING: binding the BFS2 API to {host} exposes it beyond this machine. "
-                f"The service has no authentication and its endpoints can read and write "
-                f"arbitrary host paths. Use --host 127.0.0.1 when the reverse proxy that "
-                f"terminates authentication runs on this host — a proxy does not block direct "
-                f"connections to this port. For a non-loopback bind, restrict the port to the "
-                f"trusted proxy's addresses with firewall or security-group rules."
-            )
+        # Enforce, do not warn. #618 printed a warning and continued, with text
+        # asserting "The service has no authentication" -- true when it was
+        # written, false once this PR added it. A warning also cannot stop an
+        # unauthenticated public bind, which is the thing that matters.
+        from bfs2.service.app import require_api_key_for_host
+
+        try:
+            require_api_key_for_host(host)
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(1)
 
         print(f"Starting BFS2 API server on http://{host}:{port}")
         print("Press Ctrl+C to stop")

@@ -169,7 +169,10 @@ def _resolve_search_radius_param(value: Any) -> float | str:
 
 def params_to_preprocess_request(
     params: dict[str, str],
-    input_path: Path,
+    # A remote URL stays a str all the way to PreprocessRequest.input_path
+    # (typed ``Path | str``); wrapping it in Path() collapses "s3://" to "s3:/".
+    # Both the CLI (_coerce_input_path) and the REST worker already pass one.
+    input_path: Path | str,
     output_dir: Path,
     *,
     project_root: Path | None = None,

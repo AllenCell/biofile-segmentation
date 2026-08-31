@@ -5,7 +5,14 @@ Provides REST API endpoints for all BFS2 pipeline operations.
 Uses background tasks for long-running operations.
 
 Usage:
-    uvicorn bfs2.service.app:app --host 0.0.0.0 --port 8000
+    bfs service --host 127.0.0.1 --port 8000
+    uvicorn bfs2.service.app:app --host 127.0.0.1 --port 8000
+
+Without ``BFS_API_KEY`` set the service answers loopback clients only: a direct
+``uvicorn bfs2.service.app:app`` launch never runs ``require_api_key_for_host``,
+so the bind address cannot be trusted and the peer address is checked per
+request instead. To serve other hosts, set ``BFS_API_KEY`` and send it in the
+``X-API-Key`` header.
 
 Endpoints:
     POST /api/v1/segment - Start segmentation job
@@ -23,6 +30,9 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import ipaddress
+import os
+import secrets
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -32,7 +42,7 @@ from typing import Any
 
 # Check for FastAPI
 try:
-    from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+    from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request
     from fastapi.middleware.cors import CORSMiddleware
     from pydantic import BaseModel, Field
 
@@ -40,7 +50,18 @@ try:
 except ImportError:
     HAS_FASTAPI = False
 
-__all__ = ["app", "create_app"]
+__all__ = [
+    "API_KEY_ENV",
+    "app",
+    "confine_path",
+    "create_app",
+    "is_loopback_host",
+    "require_api_key_for_host",
+    "service_root",
+    "validate_params_paths",
+    "validate_request_paths",
+    "verify_api_key",
+]
 
 
 # Job status tracking
@@ -214,6 +235,254 @@ class ExportTrainingSetModel(BaseModel):
 # In-memory job storage (replace with Redis/DB for production)
 _jobs: dict[str, JobInfo] = {}
 
+# Jobs whose cancellation has been requested. A cancelled job must not have its
+# status overwritten when the worker eventually finishes.
+_cancelled_jobs: set[str] = set()
+
+# Per-job project root, so cancelling one job raises the stop flag only for that
+# job's project rather than the shared default that every worker polls.
+_job_roots: dict[str, Path] = {}
+
+# --------------------------------------------------------------------------
+# Authentication and path confinement
+#
+# The service is a local scientific tool by default, so binding to loopback
+# needs no credential and every existing workflow keeps working. Exposing it on
+# any other interface is opt-in and requires an API key, because until now every
+# route was reachable unauthenticated and accepted arbitrary filesystem paths.
+# --------------------------------------------------------------------------
+
+API_KEY_ENV = "BFS_API_KEY"
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def is_loopback_host(host: str) -> bool:
+    """Return True when ``host`` names this machine only.
+
+    Used for both the bind address and the peer address of an incoming request,
+    so it must recognise every loopback spelling an ASGI server can report:
+    ``127.0.0.1``, any other 127.0.0.0/8 address, ``::1``, and the IPv4-mapped
+    ``::ffff:127.0.0.1`` a dual-stack socket produces.
+    """
+    candidate = host.strip().lower()
+    if candidate in _LOOPBACK_HOSTS:
+        return True
+    try:
+        address = ipaddress.ip_address(candidate)
+    except ValueError:
+        return False
+    if address.is_loopback:
+        return True
+    mapped = getattr(address, "ipv4_mapped", None)
+    return mapped is not None and mapped.is_loopback
+
+
+def require_api_key_for_host(host: str) -> None:
+    """Refuse to start on a non-loopback interface without an API key.
+
+    Failing at startup is deliberate: silently serving an unauthenticated API on
+    0.0.0.0 is exactly the condition being fixed.
+
+    Raises
+    ------
+    ValueError
+        If ``host`` is not loopback and ``BFS_API_KEY`` is unset or blank.
+    """
+    if is_loopback_host(host):
+        return
+    if not os.environ.get(API_KEY_ENV, "").strip():
+        raise ValueError(
+            f"Refusing to bind {host} without authentication. Set {API_KEY_ENV} to a "
+            f"secret value to expose the API, or bind 127.0.0.1 for local-only use."
+        )
+
+
+# Paths that stay reachable without a credential: liveness probes and the
+# self-documentation FastAPI serves. Everything else is covered by default, so a
+# route added later is protected without anyone remembering to annotate it.
+_UNAUTHENTICATED_PATHS = frozenset({"/health", "/docs", "/redoc", "/openapi.json"})
+
+
+def _peer_host(request: Request) -> str:
+    """Address the request arrived from, or "" when the server did not report one."""
+    client = getattr(request, "client", None)
+    return (getattr(client, "host", "") or "").strip()
+
+
+async def verify_api_key(request: Request, x_api_key: str = Header(default="")) -> None:
+    """Authenticate a request: an API key when one is configured, else loopback only.
+
+    ``require_api_key_for_host`` only guards ``bfs service``. The documented
+    ``uvicorn bfs2.service.app:app`` launch imports the module-level ``app``
+    directly and never reaches it, so with no ``BFS_API_KEY`` set every route was
+    reachable from the network. The bind address is therefore not trustworthy
+    here; the peer address is checked instead, which holds for every launch path.
+
+    Raises
+    ------
+    HTTPException
+        401 when a key is configured and the header is missing or wrong, or when
+        no key is configured and the request came from another host.
+    """
+    if request.url.path in _UNAUTHENTICATED_PATHS:
+        return
+    configured = os.environ.get(API_KEY_ENV, "").strip()
+    if not configured:
+        peer = _peer_host(request)
+        if not is_loopback_host(peer):
+            raise HTTPException(
+                status_code=401,
+                detail=(
+                    f"This service runs unauthenticated and serves local clients only; "
+                    f"the request came from {peer or 'an unknown address'}. Set "
+                    f"{API_KEY_ENV} on the server and send it in the 'X-API-Key' header "
+                    f"to use the API from another host."
+                ),
+            )
+        return
+    # Compare as bytes: compare_digest raises TypeError on a non-ASCII str, which
+    # would surface as 500 instead of a clean 401.
+    if not secrets.compare_digest(x_api_key.encode("utf-8", "surrogatepass"), configured.encode("utf-8")):
+        raise HTTPException(
+            status_code=401,
+            detail=f"Missing or invalid {API_KEY_ENV} credential ('X-API-Key' header).",
+        )
+
+
+# Schemes the readers fetch directly. A URL is not a filesystem path: resolving
+# one turns "s3://bucket/x.nd2" into "/cwd/s3:/bucket/x.nd2" and the reader can
+# never see it. This repo already fixed that once for the CLI (see "preserve
+# cloud URLs in batch preprocess input"); confinement must not reintroduce it.
+_URL_SCHEMES = ("http://", "https://", "s3://", "gs://", "az://", "abfs://", "adl://")
+
+
+def is_remote_url(value: str | Path) -> bool:
+    """Return True when ``value`` names a remote object rather than a local path."""
+    return str(value).startswith(_URL_SCHEMES)
+
+
+def confine_path(candidate: str | Path, root: str | Path, field: str) -> Path:
+    """Resolve ``candidate`` and require it to sit inside ``root``.
+
+    Mirrors the guard already used by the training-set export endpoint, so all
+    client-supplied paths are confined the same way.
+
+    Raises
+    ------
+    HTTPException
+        403 when the resolved path escapes ``root``.
+    """
+    if is_remote_url(candidate):
+        raise HTTPException(
+            status_code=400,
+            detail=f"{field} is a remote URL; it cannot be confined to a local root.",
+        )
+    resolved = Path(candidate).expanduser().resolve()
+    root_resolved = Path(root).expanduser().resolve()
+    try:
+        resolved.relative_to(root_resolved)
+    except ValueError:
+        raise HTTPException(
+            status_code=403,
+            detail=f"{field} must be inside the service root: {root_resolved}",
+        ) from None
+    return resolved
+
+
+def service_root() -> Path:
+    """Directory that client-supplied paths must stay within.
+
+    Defaults to the working directory the service was started in, which is the
+    project directory in every documented launch path.
+    """
+    return Path(os.environ.get("BFS_SERVICE_ROOT", Path.cwd())).expanduser().resolve()
+
+
+# Fields on the request models that carry a client-supplied filesystem path.
+# Fields the service WRITES to. These are always local and always confined,
+# even when the corresponding input is a remote URL.
+_WRITABLE_PATH_FIELDS = ("output_dir",)
+
+_PATH_FIELDS = (
+    "input_path",
+    "output_dir",
+    "masks_dir",
+    "raw_dir",
+    "features_path",
+    "model_path",
+    "annotations_path",
+)
+
+
+def validate_request_paths(request: BaseModel) -> None:
+    """Confine every path field on ``request`` before a job is created.
+
+    Confining inside the background task is too late: the endpoint has already
+    returned 200 with a job id, so the client never sees the 403 and only finds
+    out by polling. Raising here makes the rejection synchronous.
+    """
+    for field in _PATH_FIELDS:
+        value = getattr(request, field, None)
+        if not value:
+            continue
+        # A remote input is fetched by the readers, not opened from disk, so it
+        # is out of scope for local confinement. Outputs are always written
+        # locally and are always confined.
+        if field in _WRITABLE_PATH_FIELDS or not is_remote_url(value):
+            confine_path(value, service_root(), field)
+
+
+# Keys inside ``params`` that the CSV adapters turn into filesystem paths. They
+# reach the same file readers as a top-level field, so they need the same
+# confinement; each entry rebuilds the path exactly as the adapter does, because
+# an absolute value overrides the anchor directory ("out / '/etc/passwd'" is
+# "/etc/passwd") and a "../" value walks out of it.
+_PARAM_PATH_BUILDERS: dict[str, Any] = {
+    # params_to_preprocess_request: black_reference_path=Path(br_path)
+    "br_path": lambda raw, out: Path(raw),
+    # params_to_preprocess_request: relative values anchored on the output dir
+    "label_free_model_dir": lambda raw, out: Path(raw) if Path(raw).is_absolute() else out / raw,
+    # params_to_classification_request: output_dir / "models" | "annotations"
+    "cls_model_file": lambda raw, out: out / "models" / raw,
+    "cls_annotations_file": lambda raw, out: out / "annotations" / raw,
+}
+
+
+def validate_params_paths(params: dict[str, Any], output_dir: Path) -> None:
+    """Confine the path-valued entries of a ``params`` map.
+
+    ``validate_request_paths`` only sees the declared model fields, so a path
+    smuggled through ``params`` reached the readers unconfined.
+    """
+    root = service_root()
+    for key, build in _PARAM_PATH_BUILDERS.items():
+        raw = str(params.get(key) or "").strip()
+        if not raw:
+            continue
+        confine_path(build(raw, Path(output_dir)), root, f"params['{key}']")
+
+
+def _effective_output_dir(request: BaseModel) -> Path:
+    """Directory the job handler will write to, derived the way the handler does.
+
+    Also the job's cancellation scope: a job with no ``output_dir`` used to fall
+    back to the shared default stop flag, which every worker polls, so cancelling
+    one job stopped unrelated ones and releasing it cleared their cancellation.
+    """
+    output_dir = getattr(request, "output_dir", None)
+    if output_dir:
+        return Path(output_dir).expanduser().resolve()
+    for field in ("input_path", "features_path"):
+        value = getattr(request, field, None)
+        if value and not is_remote_url(value):
+            return Path(value).expanduser().resolve().parent
+    for field in ("masks_dir", "raw_dir"):
+        value = getattr(request, field, None)
+        if value:
+            return Path(value).expanduser().resolve()
+    # A remote input with no output_dir has nothing local to anchor on.
+    return service_root() / "pipeline_output"
+
 
 def _get_job(job_id: str) -> JobInfo:
     """Get job or raise 404."""
@@ -222,9 +491,30 @@ def _get_job(job_id: str) -> JobInfo:
     return _jobs[job_id]
 
 
-def _create_job(job_type: str) -> JobInfo:
-    """Create a new job."""
+def _release_cancelled(job_id: str) -> None:
+    """Clear a cancelled job's stop flag once its worker has unwound.
+
+    Leaving the flag raised would make the next job stop immediately, and
+    leaving the id in the set would grow it for the process lifetime.
+    """
+    root = _job_roots.pop(job_id, None)
+    _cancelled_jobs.discard(job_id)
+    try:
+        from bfs2.utils.stop_flag import clear_stop
+
+        clear_stop(root)
+    except Exception:
+        pass
+
+
+def _create_job(job_type: str, project_root: str | Path) -> JobInfo:
+    """Create a new job, recording its project root for scoped cancellation.
+
+    ``project_root`` is required: a job without one cancelled through the shared
+    default stop flag, which is not scoped to any job.
+    """
     job_id = str(uuid.uuid4())
+    _job_roots[job_id] = Path(project_root).expanduser().resolve()
     job = JobInfo(
         job_id=job_id,
         job_type=job_type,
@@ -248,8 +538,8 @@ async def _run_segmentation_job(job_id: str, request: SegmentationRequestModel):
 
         # Convert to our request type
         seg_request = SegmentationRequest(
-            input_path=Path(request.input_path),
-            output_dir=Path(request.output_dir) if request.output_dir else None,
+            input_path=Path(request.input_path).expanduser().resolve(),
+            output_dir=Path(request.output_dir).expanduser().resolve() if request.output_dir else None,
             channel=request.channel,
             model_type=request.model_type,
             diameter=request.diameter,
@@ -274,12 +564,18 @@ async def _run_segmentation_job(job_id: str, request: SegmentationRequestModel):
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, lambda: run_segmentation(seg_request, progress_callback=on_progress))
 
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
         job.progress = 1.0
         job.result = result.to_dict()
 
     except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: the abort is not a failure
         job.status = JobStatus.FAILED
         job.completed_at = datetime.now()
         job.error = str(e)
@@ -296,8 +592,8 @@ async def _run_tracking_job(job_id: str, request: TrackingRequestModel):
         from bfs2.types import TrackingRequest
 
         track_request = TrackingRequest(
-            masks_dir=Path(request.masks_dir),
-            output_dir=Path(request.output_dir) if request.output_dir else None,
+            masks_dir=Path(request.masks_dir).expanduser().resolve(),
+            output_dir=Path(request.output_dir).expanduser().resolve() if request.output_dir else None,
             channel=request.channel,
             search_radius=request.search_radius,
             gap_frames=request.gap_frames,
@@ -331,12 +627,18 @@ async def _run_tracking_job(job_id: str, request: TrackingRequestModel):
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, lambda: run_tracking(track_request, progress_callback=on_progress))
 
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
         job.progress = 1.0
         job.result = result.to_dict()
 
     except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: the abort is not a failure
         job.status = JobStatus.FAILED
         job.completed_at = datetime.now()
         job.error = str(e)
@@ -353,9 +655,9 @@ async def _run_features_job(job_id: str, request: FeatureRequestModel):
         from bfs2.types import FeatureRequest
 
         feat_request = FeatureRequest(
-            masks_dir=Path(request.masks_dir),
-            raw_dir=Path(request.raw_dir),
-            output_dir=Path(request.output_dir) if request.output_dir else None,
+            masks_dir=Path(request.masks_dir).expanduser().resolve(),
+            raw_dir=Path(request.raw_dir).expanduser().resolve(),
+            output_dir=Path(request.output_dir).expanduser().resolve() if request.output_dir else None,
             channels=request.channels,
             measurements=request.measurements,
             use_gpu=request.use_gpu,
@@ -374,12 +676,18 @@ async def _run_features_job(job_id: str, request: FeatureRequestModel):
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, lambda: run_features(feat_request, progress_callback=on_progress))
 
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
         job.progress = 1.0
         job.result = result.to_dict()
 
     except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: the abort is not a failure
         job.status = JobStatus.FAILED
         job.completed_at = datetime.now()
         job.error = str(e)
@@ -393,43 +701,135 @@ async def _run_pipeline_job(job_id: str, request: PipelineRequestModel):
 
     try:
         from bfs2.api import run_pipeline
-        from bfs2.types import PipelineRequest
+        from bfs2.types import (
+            FeatureRequest,
+            PipelineRequest,
+            PreprocessRequest,
+            SegmentationRequest,
+            TrackingRequest,
+        )
 
+        # PipelineRequest takes a stage list plus nested per-stage requests; the
+        # seven flat kwargs previously passed here do not exist on it, so every
+        # call raised TypeError before reaching the pipeline.
+        #
+        # A remote input_path must stay a string: resolving it would turn
+        # s3://bucket/x.nd2 into a local pseudo-path the reader cannot fetch.
+        input_path = (
+            request.input_path if is_remote_url(request.input_path) else Path(request.input_path).expanduser().resolve()
+        )
+
+        # output_dir cannot be None: BaseRequest.__post_init__ calls
+        # .is_absolute() on it. Derive one next to the input when the caller
+        # omits it, matching what the other job handlers do — and matching the
+        # root the endpoint recorded as this job's cancellation scope.
+        output_dir = _effective_output_dir(request)
+
+        stages = [
+            name
+            for name, enabled in (
+                ("preprocess", request.run_preprocessing),
+                ("segment", request.run_segmentation),
+                ("track", request.run_tracking),
+                ("features", request.run_features),
+            )
+            if enabled
+        ]
+
+        # Every enabled stage needs its nested request. Leaving track/features as
+        # None while listing them in `stages` made run_pipeline skip them and
+        # still report success — a silently incomplete run.
+        #
+        # The stage paths must match where run_pipeline's stages actually write:
+        #   - run_preprocessing writes to output_dir / "preprocessed"
+        #   - run_segmentation globs a DIRECTORY of TIFFs, and writes its masks
+        #     straight into output_dir (masks_dir = request.output_dir)
+        # so segmentation reads the preprocessed directory, and tracking and
+        # features read output_dir. Pointing them at output_dir / "masks" failed
+        # every run with "Masks directory not found".
+        preprocessed_dir = output_dir / "preprocessed"
+        seg_input = preprocessed_dir if request.run_preprocessing else input_path
+        masks_dir = output_dir
         pipe_request = PipelineRequest(
-            input_path=Path(request.input_path),
-            output_dir=Path(request.output_dir) if request.output_dir else None,
-            channels=request.channels,
-            segmentation_channel=request.segmentation_channel,
-            run_preprocessing=request.run_preprocessing,
-            run_segmentation=request.run_segmentation,
-            run_tracking=request.run_tracking,
-            run_features=request.run_features,
-            use_gpu=request.use_gpu,
+            input_path=input_path,
+            output_dir=output_dir,
+            stages=stages,
+            preprocess=PreprocessRequest(
+                input_path=input_path,
+                output_dir=output_dir,
+                channels=request.channels,
+            )
+            if request.run_preprocessing
+            else None,
+            segmentation=SegmentationRequest(
+                input_path=seg_input,
+                output_dir=output_dir,
+                channel=request.segmentation_channel,
+                use_gpu=request.use_gpu,
+            )
+            if request.run_segmentation
+            else None,
+            tracking=TrackingRequest(
+                masks_dir=masks_dir,
+                output_dir=output_dir,
+                channel=request.segmentation_channel,
+                use_gpu=request.use_gpu,
+            )
+            if request.run_tracking
+            else None,
+            features=FeatureRequest(
+                masks_dir=masks_dir,
+                # raw_dir defaults to Path("."), which scans whatever directory
+                # the service happens to run from.
+                raw_dir=preprocessed_dir,
+                output_dir=output_dir,
+                channels=request.channels,
+                use_gpu=request.use_gpu,
+            )
+            if request.run_features
+            else None,
         )
 
         def on_progress(stage: str, current: int, total: int, message: str = ""):
             if total > 0:
-                # Scale progress across stages
+                # Scale progress across stages. The base must be the sum of the
+                # weights of stages strictly BEFORE this one, which needs an
+                # explicit order: comparing weights made tracking and features
+                # (both 0.2) share a band, and let progress jump then fall back.
+                stage_order = ("preprocessing", "segmentation", "tracking", "features")
                 stage_weights = {
                     "preprocessing": 0.1,
                     "segmentation": 0.5,
                     "tracking": 0.2,
                     "features": 0.2,
                 }
-                base = sum(w for s, w in stage_weights.items() if stage_weights.get(stage, 0) > w)
-                weight = stage_weights.get(stage, 0.1)
-                job.progress = base + (current / total) * weight
+                if stage in stage_order:
+                    preceding = stage_order[: stage_order.index(stage)]
+                    base = sum(stage_weights[s] for s in preceding)
+                    weight = stage_weights[stage]
+                else:
+                    # An unrecognised stage (run_pipeline emits "pipeline" for
+                    # its own bookkeeping) has no band of its own; treating it
+                    # as 0.0+0.1 dragged progress backwards mid-run.
+                    return
+                job.progress = max(job.progress, min(1.0, base + (current / total) * weight))
                 job.message = f"{stage}: {message}"
 
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(None, lambda: run_pipeline(pipe_request, progress_callback=on_progress))
 
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
         job.progress = 1.0
         job.result = result.to_dict()
 
     except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: the abort is not a failure
         job.status = JobStatus.FAILED
         job.completed_at = datetime.now()
         job.error = str(e)
@@ -445,10 +845,19 @@ async def _run_preprocessing_job(job_id: str, request: PreprocessRequestModel):
         from bfs2.adapters import params_to_preprocess_request
         from bfs2.api import run_preprocessing
 
-        out = Path(request.output_dir).resolve() if request.output_dir else Path(request.input_path).resolve().parent
+        # A remote input_path must stay a string, exactly as _run_pipeline_job
+        # keeps it: resolving s3://bucket/x.nd2 yields "<cwd>/s3:/bucket/x.nd2",
+        # which the readers can never fetch. The endpoint already lets a remote
+        # input through validate_request_paths, so the worker must not undo that.
+        _in = (
+            request.input_path if is_remote_url(request.input_path) else Path(request.input_path).expanduser().resolve()
+        )
+        # Same derivation the endpoint used to scope cancellation, so the stop
+        # flag is raised in the directory this worker actually polls.
+        out = _effective_output_dir(request)
         pre_request = params_to_preprocess_request(
             request.params,
-            Path(request.input_path),
+            _in,
             out,
             project_root=out,
             scenes=request.scenes,
@@ -463,12 +872,18 @@ async def _run_preprocessing_job(job_id: str, request: PreprocessRequestModel):
         loop = asyncio.get_running_loop()
         result = await loop.run_in_executor(None, lambda: run_preprocessing(pre_request, progress_callback=on_progress))
 
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
         job.progress = 1.0
         job.result = result.to_dict()
 
     except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: the abort is not a failure
         job.status = JobStatus.FAILED
         job.completed_at = datetime.now()
         job.error = str(e)
@@ -484,13 +899,18 @@ async def _run_classification_job(job_id: str, request: ClassificationRequestMod
         from bfs2.adapters import params_to_classification_request
         from bfs2.api import run_classification
 
-        out = Path(request.output_dir).resolve() if request.output_dir else Path(request.features_path).resolve().parent
+        _feat = Path(request.features_path).expanduser().resolve()
+        # Same derivation the endpoint used to scope cancellation and to confine
+        # the path-valued params entries.
+        out = _effective_output_dir(request)
         cls_request = params_to_classification_request(
             request.params,
-            Path(request.features_path),
+            _feat,
             out,
-            model_path=Path(request.model_path) if request.model_path else None,
-            annotations_path=Path(request.annotations_path) if request.annotations_path else None,
+            model_path=Path(request.model_path).expanduser().resolve() if request.model_path else None,
+            annotations_path=Path(request.annotations_path).expanduser().resolve()
+            if request.annotations_path
+            else None,
         )
 
         def on_progress(stage: str, current: int, total: int, message: str = ""):
@@ -503,12 +923,18 @@ async def _run_classification_job(job_id: str, request: ClassificationRequestMod
             None, lambda: run_classification(cls_request, progress_callback=on_progress)
         )
 
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: keep CANCELLED, do not report success
         job.status = JobStatus.COMPLETED
         job.completed_at = datetime.now()
         job.progress = 1.0
         job.result = result.to_dict()
 
     except Exception as e:
+        if job_id in _cancelled_jobs:
+            _release_cancelled(job_id)
+            return  # cancelled mid-run: the abort is not a failure
         job.status = JobStatus.FAILED
         job.completed_at = datetime.now()
         job.error = str(e)
@@ -537,16 +963,25 @@ def create_app() -> FastAPI:
         description="REST API for BFS2 3D Nuclei Analysis Pipeline",
         version="2.0.0",
         lifespan=lifespan,
+        # Applied to every route, so a route added later is authenticated without
+        # anyone remembering to annotate it. /health and the docs are exempt
+        # inside the dependency, and it is a no-op when no key is configured.
+        dependencies=[Depends(verify_api_key)],
     )
 
-    # CORS for development
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
+    # CORS. The previous "*" + allow_credentials pairing is rejected by browsers
+    # anyway and advertised an intent this service should not have. Origins are
+    # opt-in via BFS_CORS_ORIGINS (comma-separated); with none set, no
+    # cross-origin browser client is permitted.
+    cors_origins = [o.strip() for o in os.environ.get("BFS_CORS_ORIGINS", "").split(",") if o.strip()]
+    if cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cors_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Content-Type", "X-API-Key"],
+        )
 
     # Health check
     @app.get("/health")
@@ -578,9 +1013,28 @@ def create_app() -> FastAPI:
         """Cancel a job."""
         job = _get_job(job_id)
         if job.status in (JobStatus.PENDING, JobStatus.RUNNING):
+            # Record the request and raise the process-wide stop flag the
+            # pipeline stages poll, so the worker actually winds down instead of
+            # running to completion and reporting success.
+            _cancelled_jobs.add(job_id)
             job.status = JobStatus.CANCELLED
             job.completed_at = datetime.now()
-        return {"status": "cancelled", "job_id": job_id}
+            try:
+                from bfs2.utils.stop_flag import request_stop
+
+                # Scope the flag to this job's project root. Raising the shared
+                # default would stop unrelated concurrent workers that poll it.
+                request_stop(_job_roots.get(job_id))
+            except Exception:
+                # Cancellation is still recorded even if the flag is unavailable;
+                # the completion guards will not overwrite the CANCELLED status.
+                pass
+            return {"status": JobStatus.CANCELLED, "job_id": job_id}
+
+        # Already finished. Reporting "cancelled" here claimed an action that did
+        # not happen, so a caller could not distinguish stopping a running job
+        # from a no-op against one that had already completed.
+        return {"status": job.status, "job_id": job_id, "detail": "job already finished; nothing to cancel"}
 
     # Pipeline endpoints
     @app.post("/api/v1/segment", response_model=JobInfo)
@@ -589,7 +1043,8 @@ def create_app() -> FastAPI:
         background_tasks: BackgroundTasks,
     ):
         """Start a segmentation job."""
-        job = _create_job("segmentation")
+        validate_request_paths(request)
+        job = _create_job("segmentation", _effective_output_dir(request))
         background_tasks.add_task(_run_segmentation_job, job.job_id, request)
         return job
 
@@ -599,7 +1054,8 @@ def create_app() -> FastAPI:
         background_tasks: BackgroundTasks,
     ):
         """Start a tracking job."""
-        job = _create_job("tracking")
+        validate_request_paths(request)
+        job = _create_job("tracking", _effective_output_dir(request))
         background_tasks.add_task(_run_tracking_job, job.job_id, request)
         return job
 
@@ -609,7 +1065,10 @@ def create_app() -> FastAPI:
         background_tasks: BackgroundTasks,
     ):
         """Start a preprocessing job."""
-        job = _create_job("preprocess")
+        validate_request_paths(request)
+        output_dir = _effective_output_dir(request)
+        validate_params_paths(request.params, output_dir)
+        job = _create_job("preprocess", output_dir)
         background_tasks.add_task(_run_preprocessing_job, job.job_id, request)
         return job
 
@@ -619,7 +1078,8 @@ def create_app() -> FastAPI:
         background_tasks: BackgroundTasks,
     ):
         """Start a feature extraction job."""
-        job = _create_job("features")
+        validate_request_paths(request)
+        job = _create_job("features", _effective_output_dir(request))
         background_tasks.add_task(_run_features_job, job.job_id, request)
         return job
 
@@ -629,7 +1089,10 @@ def create_app() -> FastAPI:
         background_tasks: BackgroundTasks,
     ):
         """Start a classification job."""
-        job = _create_job("classification")
+        validate_request_paths(request)
+        output_dir = _effective_output_dir(request)
+        validate_params_paths(request.params, output_dir)
+        job = _create_job("classification", output_dir)
         background_tasks.add_task(_run_classification_job, job.job_id, request)
         return job
 
@@ -639,7 +1102,8 @@ def create_app() -> FastAPI:
         background_tasks: BackgroundTasks,
     ):
         """Start a full pipeline job."""
-        job = _create_job("pipeline")
+        validate_request_paths(request)
+        job = _create_job("pipeline", _effective_output_dir(request))
         background_tasks.add_task(_run_pipeline_job, job.job_id, request)
         return job
 

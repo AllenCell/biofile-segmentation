@@ -39,7 +39,9 @@ def client(monkeypatch, tmp_path):
     catalog_dir = tmp_path / "cat"
     monkeypatch.setenv("BFS2_CATALOG_DIR", str(catalog_dir))
     app = create_app()
-    return TestClient(app), catalog_dir
+    # An unauthenticated service serves loopback clients only; TestClient's
+    # default peer is the non-address "testclient".
+    return TestClient(app, client=("127.0.0.1", 50000)), catalog_dir
 
 
 @pytest.fixture
