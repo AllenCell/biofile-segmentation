@@ -1165,6 +1165,40 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../performance-benchmark/">Performance Benchmark</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#how-to-run-it-cli-only-no-interactive-session-needed">How to run it (CLI only — no interactive session needed)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#reference-results-rtx-pro-5000-blackwell-driver-61047-2026-08-26">Reference results — RTX PRO 5000 Blackwell, driver 610.47 (2026-08-26)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#segmentation-nuclei-cell-per-run">Segmentation (nuclei + cell per run)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#denoise-cp3-denoise_cyto3-2-channels">Denoise (CP3 denoise_cyto3, 2 channels)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#gpu-slots-sweep-seg_gpu_slots_per_device-optimal-preset">GPU slots sweep (seg_gpu_slots_per_device, optimal preset)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#batch-size-seg_batch_size-the-memory-dial">Batch size (seg_batch_size) — the memory dial</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#gpu-duty-cycle">GPU duty cycle</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#amortization-what-a-batch-pays-once">Amortization: what a batch pays once</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#concurrent-nucleicell-inference-multi-gpu">Concurrent nuclei/cell inference (multi-GPU)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#the-two-parallelism-layers-must-not-both-claim-the-gpus">The two parallelism layers must not both claim the GPUs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#what-actually-moves-peak-memory">What actually moves peak memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#recommended-settings">Recommended settings</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#prerequisites-for-tensorrt">Prerequisites for TensorRT</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#caveats">Caveats</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../cellpose-finetuning/">Fine-Tuning Cellpose Models</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cellpose-finetuning/#overview">Overview</a>
@@ -2883,7 +2917,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v2130-current">v2.13.0 (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v22x-v212x-highlights">v2.2.x – v2.12.x highlights</a>
     </li>
@@ -2946,7 +2982,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>723</strong> — io: 21, preprocessing: 87, denoise: 50, segment: 199, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>724</strong> — io: 21, preprocessing: 87, denoise: 50, segment: 200, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>21 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -3661,7 +3697,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>denoise_use_tensorrt</code></td>
-<td><code>False</code></td>
+<td><code>True</code></td>
 <td>Use ONNX-&gt;TensorRT engine for denoise net (cached .plan)</td>
 </tr>
 <tr>
@@ -3777,7 +3813,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>199 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>200 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4009,13 +4045,8 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 <tr>
 <td><code>seg_use_tensorrt</code></td>
-<td><code>False</code></td>
+<td><code>True</code></td>
 <td>Use TensorRT optimization for faster Cellpose inference</td>
-</tr>
-<tr>
-<td><code>seg_compile_model</code></td>
-<td><code>False</code></td>
-<td>Use torch.compile with max-autotune (ignored if TRT enabled)</td>
 </tr>
 <tr>
 <td><code>seg_use_bfloat16</code></td>
@@ -4076,6 +4107,16 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>seg_anisotropy_override_value</code></td>
 <td><code>1.0</code></td>
 <td>Explicit anisotropy ratio value when override enabled</td>
+</tr>
+<tr>
+<td><code>cellpose_model_dir</code></td>
+<td><code>models/segmentation_models</code></td>
+<td>Root folder for bundled Cellpose models (relative to repo root)</td>
+</tr>
+<tr>
+<td><code>cellpose_variant</code></td>
+<td><code>_(empty)_</code></td>
+<td>Selected Cellpose model variant folder under cellpose_model_dir (empty = flat layout)</td>
 </tr>
 <tr>
 <td><code>seg_model_nuc</code></td>

@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analytics: Cross-Run Feature Catalog and Training Sets — BFS2 workflow</title>
+<link rel="stylesheet" href="./_assets/workflow.css">
+</head>
+<body>
+
+<div class="page">
+  <main>
+    <div class="breadcrumb">
+      <a href="./home.html">Step-by-step Workflows</a>
+      <span>›</span>
+      <span>Analytics: Cross-Run Feature Catalog and Training Sets</span>
+      <span class="version">v2.31.2</span>
+    </div>
+
+    <div class="eyebrow">BFS2 · workflows</div>
+    <h1>Analytics: Cross-Run Feature Catalog and Training Sets</h1>
+
+    
+
+    <p>BFS2 ships with a DuckDB-backed analytics layer (<code>bfs2.analytics</code>) for
+querying and pooling feature tables across <strong>multiple processing runs</strong>, even
+when those runs produced different feature columns. It is exposed via:</p>
+<ul>
+<li><strong>Auto-registration</strong>: every successful <code>bfs features</code> run is registered in a
+  global catalog on completion.</li>
+<li><strong>Streamlit Classification page</strong>: a "Pool runs from feature catalog" panel
+  lets you select multiple registered runs and build a single pooled training
+  table for the existing classifier.</li>
+<li><strong>CLI</strong>: <code>bfs analytics …</code> (and the original <code>bfs query</code>).</li>
+<li><strong>REST</strong>: endpoints under <code>/api/v1/catalog/…</code>.</li>
+</ul>
+<h2 id="concept">Concept</h2>
+<p>A <strong>feature run</strong> is a directory of Parquet files (the output of feature
+extraction). Each run is identified by a <code>run_id</code>. The <strong>catalog</strong>
+(<code>_catalog.json</code>) tracks all registered runs. <strong>Tags</strong> group runs into named
+collections (e.g., <code>cohort:hela</code>, <code>experiment:2026-05-12</code>). A <strong>training set</strong>
+is just "all runs carrying tag X" plus a union mode that controls how schema
+differences are reconciled.</p>
+<h2 id="catalog-location">Catalog location</h2>
+<p>The global catalog is resolved in this order (highest first):</p>
+<ol>
+<li>Explicit <code>--catalog-dir</code> flag (CLI/REST) or <code>FeatureCatalog.from_global(catalog_dir=...)</code></li>
+<li>CSV parameter <code>analytics_catalog_dir</code></li>
+<li>Environment variable <code>BFS2_CATALOG_DIR</code></li>
+<li>Default <code>~/.bfs2/catalog</code></li>
+</ol>
+<p>The directory is created lazily on first write. In container/Beaker runs,
+point <code>BFS2_CATALOG_DIR</code> at a network-mounted location so all replicas write
+into the same catalog.</p>
+<h2 id="auto-registration">Auto-registration</h2>
+<p>When <code>bfs2.api.run_features()</code> finishes successfully, it calls
+<code>_auto_register_features</code> to register the run in the global catalog with
+metadata pulled from the run manifest (<code>config_hash</code>, <code>git_commit</code>, channels).
+The hook is a no-op if:</p>
+<ul>
+<li>The run failed (<code>result.success is False</code>),</li>
+<li>DuckDB is not installed,</li>
+<li><code>analytics_auto_register</code> is set to <code>False</code> in CSV,</li>
+<li>The output directory has no <code>*.parquet</code> files.</li>
+</ul>
+<p>To disable, set the CSV parameter:</p>
+<div class="highlight"><pre><span></span><code>analytics_auto_register,False,analytics,...
+</code></pre></div>
+<h2 id="cli">CLI</h2>
+<div class="highlight"><pre><span></span><code><span class="c1"># List everything</span>
+bfs<span class="w"> </span>analytics<span class="w"> </span>list
+bfs<span class="w"> </span>analytics<span class="w"> </span>list<span class="w"> </span>--tag<span class="w"> </span>cohort:hela<span class="w"> </span>--output<span class="w"> </span>json
+
+<span class="c1"># Manual registration (when auto-register is disabled or for legacy runs)</span>
+bfs<span class="w"> </span>analytics<span class="w"> </span>register<span class="w"> </span>run_001<span class="w"> </span>/path/to/output_dir/features<span class="w"> </span>--tags<span class="w"> </span>cohort:hela
+
+<span class="c1"># Tagging</span>
+bfs<span class="w"> </span>analytics<span class="w"> </span>tag<span class="w"> </span>run_001<span class="w"> </span>cohort:hela,batch:2026-05
+bfs<span class="w"> </span>analytics<span class="w"> </span>tags<span class="w">                     </span><span class="c1"># list all tags and members</span>
+bfs<span class="w"> </span>analytics<span class="w"> </span>untag<span class="w"> </span>run_001<span class="w"> </span>batch:2026-05
+
+<span class="c1"># Export a pooled training set for ML</span>
+bfs<span class="w"> </span>analytics<span class="w"> </span>export-training-set<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--output<span class="w"> </span>train.parquet<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--tag<span class="w"> </span>cohort:hela<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--union-mode<span class="w"> </span>by_name<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--columns<span class="w"> </span>area,intensity_mean,sphericity
+</code></pre></div>
+<p>The original <code>bfs query</code> command (per-project SQL) is unchanged.</p>
+<h2 id="streamlit-classification-page">Streamlit Classification Page</h2>
+<p>The Classification page's "Training Data" tab has a new collapsible <strong>"Pool
+runs from feature catalog (cross-run training)"</strong> panel:</p>
+<ol>
+<li>Multi-select the registered runs you want to pool. Tag-filter narrows the
+   list when the catalog has many runs.</li>
+<li>Choose a <strong>Schema mode</strong>:
+   - <strong>by_name</strong> (default): keep every column; rows from runs missing a column
+     get NaN. Most classifiers handle this with a <code>SimpleImputer</code>.
+   - <strong>intersect</strong>: keep only columns that exist in every selected run.
+   - <strong>all</strong>: assume identical schemas. Fails on column-count mismatch.</li>
+<li>Click <strong>Build pooled training set</strong>. The pooled DataFrame is written to
+   <code>{project_root}/classification/pooled_training.parquet</code> and the pipeline's
+   "Train Model" / "Predict" tabs automatically use it.</li>
+<li>(Optional) Type a tag name in <strong>Save selection as tag</strong> and apply it so the
+   same group can be reloaded later via the tag filter.</li>
+</ol>
+<p>While a pool is active, the single-file features selectbox is disabled. Click
+<strong>Disable pool</strong> to revert to the legacy single-file workflow.</p>
+<h2 id="union-modes-schema-reconciliation">Union modes (schema reconciliation)</h2>
+<table>
+<thead>
+<tr>
+<th>Mode</th>
+<th>Behavior</th>
+<th>When to use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>by_name</code></td>
+<td>DuckDB <code>UNION ALL BY NAME</code> — fills missing columns with NULL</td>
+<td>Default. Runs have overlapping but not identical schemas</td>
+</tr>
+<tr>
+<td><code>intersect</code></td>
+<td>Reduces to columns present in every run</td>
+<td>Strict schema; you'd rather lose columns than impute</td>
+</tr>
+<tr>
+<td><code>all</code></td>
+<td>Plain <code>UNION ALL</code> — positional</td>
+<td>Identical schemas only; fastest</td>
+</tr>
+</tbody>
+</table>
+<h2 id="rest-api">REST API</h2>
+<p>All endpoints accept <code>?catalog_dir=...</code> to override the catalog location:</p>
+<div class="highlight"><pre><span></span><code><span class="err">GET    /api/v1/catalog/runs                 # list (optional ?tag=...)</span>
+<span class="err">GET    /api/v1/catalog/runs/{run_id}        # info + summary stats</span>
+<span class="err">POST   /api/v1/catalog/runs                 # register (RegisterRunModel body)</span>
+<span class="err">POST   /api/v1/catalog/runs/{run_id}/tags   # apply tags</span>
+<span class="err">DELETE /api/v1/catalog/runs/{run_id}/tags   # remove tags</span>
+<span class="err">GET    /api/v1/catalog/tags                 # all tags → run_ids</span>
+<span class="err">POST   /api/v1/catalog/training-sets/export # pooled training set</span>
+</code></pre></div>
+<p>The export endpoint guards against path traversal: <code>output_path</code> must resolve
+inside the catalog directory.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># List runs</span>
+curl<span class="w"> </span>http://localhost:8000/api/v1/catalog/runs<span class="w"> </span><span class="p">|</span><span class="w"> </span>jq
+
+<span class="c1"># Export a training set</span>
+curl<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://localhost:8000/api/v1/catalog/training-sets/export<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'content-type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">        "output_path": "~/.bfs2/catalog/training_sets/hela.parquet",</span>
+<span class="s1">        "tag": "cohort:hela",</span>
+<span class="s1">        "union_mode": "by_name",</span>
+<span class="s1">        "format": "parquet"</span>
+<span class="s1">      }'</span>
+</code></pre></div>
+<h2 id="python-api">Python API</h2>
+<div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.analytics</span><span class="w"> </span><span class="kn">import</span> <span class="n">FeatureCatalog</span><span class="p">,</span> <span class="n">FeatureQuery</span>
+
+<span class="n">catalog</span> <span class="o">=</span> <span class="n">FeatureCatalog</span><span class="o">.</span><span class="n">from_global</span><span class="p">()</span>
+<span class="k">for</span> <span class="n">run</span> <span class="ow">in</span> <span class="n">catalog</span><span class="o">.</span><span class="n">list_runs</span><span class="p">(</span><span class="n">tag</span><span class="o">=</span><span class="s2">"cohort:hela"</span><span class="p">):</span>
+    <span class="nb">print</span><span class="p">(</span><span class="n">run</span><span class="o">.</span><span class="n">run_id</span><span class="p">,</span> <span class="n">run</span><span class="o">.</span><span class="n">path</span><span class="p">,</span> <span class="n">run</span><span class="o">.</span><span class="n">tags</span><span class="p">)</span>
+
+<span class="n">query</span> <span class="o">=</span> <span class="n">FeatureQuery</span><span class="p">(</span><span class="n">catalog</span><span class="p">)</span>
+<span class="n">result</span> <span class="o">=</span> <span class="n">query</span><span class="o">.</span><span class="n">export_training_set</span><span class="p">(</span>
+    <span class="n">output_path</span><span class="o">=</span><span class="s2">"/tmp/train.parquet"</span><span class="p">,</span>
+    <span class="n">tag</span><span class="o">=</span><span class="s2">"cohort:hela"</span><span class="p">,</span>
+    <span class="n">union_mode</span><span class="o">=</span><span class="s2">"by_name"</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">num_rows</span><span class="p">,</span> <span class="n">result</span><span class="o">.</span><span class="n">columns</span><span class="p">)</span>
+</code></pre></div>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<p><strong><code>501 DuckDB not installed</code></strong> — install with <code>pip install duckdb</code> (also
+exposed as the <code>analytics</code> extra).</p>
+<p><strong><code>No common columns across selected runs</code></strong> — using <code>union_mode="intersect"</code>
+on runs whose feature sets do not overlap. Switch to <code>by_name</code> (NaN-fills) or
+broaden the column set.</p>
+<p><strong><code>run_id ... is already registered with path ...</code></strong> — two runs share an ID
+across projects. Pass <code>--force</code> (CLI) or <code>force=true</code> (API) to overwrite, or
+re-run with a different <code>run_id</code>.</p>
+<p><strong>Tag rejected as invalid</strong> — tags must match <code>^[a-zA-Z0-9_\-:]+$</code>. Spaces and
+slashes are not allowed; use <code>:</code> for namespacing (<code>cohort:hela</code>).</p>
+
+    <section class="changelog">
+      <h2>Changelog for this page</h2>
+      
+      <table>
+        <thead>
+          <tr><th>SHA</th><th>When</th><th>Change</th></tr>
+        </thead>
+        <tbody>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/9bce2389fe9c25c0e5b9ebbfa2f185832d39cb70">9bce238</a></td>
+            <td class="when">2026-05-14</td>
+            <td>feat: add global feature catalog with tagging and training-set export (#244)</td>
+          </tr>
+          
+        </tbody>
+      </table>
+      
+    </section>
+
+    <section class="feedback">
+      <h2>Living document</h2>
+      <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
+      <div class="actions">
+        
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/analytics%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/analytics.html&commit=9bce2389fe9c25c0e5b9ebbfa2f185832d39cb70" target="_blank" rel="noopener">Suggest changes</a>
+        
+      </div>
+      
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/9bce2389fe9c25c0e5b9ebbfa2f185832d39cb70"><code>9bce238</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      
+    </section>
+
+    
+  </main>
+
+  
+</div>
+
+<div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-label="Image viewer" hidden>
+  <button type="button" class="close" id="lightbox-close" aria-label="Close image viewer">Close ✕</button>
+  <img id="lightbox-img" alt="">
+</div>
+<script>
+(function () {
+  const lb = document.getElementById('lightbox');
+  if (!lb) return;
+  const lbImg = document.getElementById('lightbox-img');
+  const closeBtn = document.getElementById('lightbox-close');
+  let lastActive = null;
+  let prevOverflow = '';
+  function open(src, alt) {
+    lastActive = document.activeElement;
+    prevOverflow = document.body.style.overflow;
+    lbImg.src = src;
+    lbImg.alt = alt || '';
+    lb.hidden = false;
+    lb.classList.add('on');
+    document.body.style.overflow = 'hidden';
+    closeBtn.focus();
+  }
+  function close() {
+    lb.classList.remove('on');
+    lb.hidden = true;
+    lbImg.removeAttribute('src');
+    document.body.style.overflow = prevOverflow;
+    if (lastActive && typeof lastActive.focus === 'function') lastActive.focus();
+  }
+  document.querySelectorAll('.page main img').forEach(img => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    if (!img.getAttribute('aria-label')) {
+      img.setAttribute('aria-label', img.alt ? `Open image: ${img.alt}` : 'Open image');
+    }
+    img.addEventListener('click', () => open(img.currentSrc || img.src, img.alt));
+    img.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        open(img.currentSrc || img.src, img.alt);
+      }
+    });
+  });
+  lb.addEventListener('click', e => { if (e.target === lb) close(); });
+  closeBtn.addEventListener('click', close);
+  document.addEventListener('keydown', e => {
+    if (lb.hidden) return;
+    if (e.key === 'Escape') {
+      close();
+      return;
+    }
+    if (e.key === 'Tab') {
+      // Only one focusable element inside the lightbox (the close button),
+      // so the trap collapses to "keep focus on close".
+      e.preventDefault();
+      closeBtn.focus();
+    }
+  });
+})();
+</script>
+
+
+</body>
+</html>

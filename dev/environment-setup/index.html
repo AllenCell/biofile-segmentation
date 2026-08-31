@@ -1165,6 +1165,40 @@
     </li>
     </ul>
                   </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../performance-benchmark/">Performance Benchmark</a>
+    <ul>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#how-to-run-it-cli-only-no-interactive-session-needed">How to run it (CLI only — no interactive session needed)</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#reference-results-rtx-pro-5000-blackwell-driver-61047-2026-08-26">Reference results — RTX PRO 5000 Blackwell, driver 610.47 (2026-08-26)</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#segmentation-nuclei-cell-per-run">Segmentation (nuclei + cell per run)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#denoise-cp3-denoise_cyto3-2-channels">Denoise (CP3 denoise_cyto3, 2 channels)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#gpu-slots-sweep-seg_gpu_slots_per_device-optimal-preset">GPU slots sweep (seg_gpu_slots_per_device, optimal preset)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#batch-size-seg_batch_size-the-memory-dial">Batch size (seg_batch_size) — the memory dial</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#gpu-duty-cycle">GPU duty cycle</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#amortization-what-a-batch-pays-once">Amortization: what a batch pays once</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#concurrent-nucleicell-inference-multi-gpu">Concurrent nuclei/cell inference (multi-GPU)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#the-two-parallelism-layers-must-not-both-claim-the-gpus">The two parallelism layers must not both claim the GPUs</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../performance-benchmark/#what-actually-moves-peak-memory">What actually moves peak memory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#recommended-settings">Recommended settings</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#prerequisites-for-tensorrt">Prerequisites for TensorRT</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="../performance-benchmark/#caveats">Caveats</a>
+    </li>
+    </ul>
+                  </li>
                   <li class="toctree-l1"><a class="reference internal" href="../cellpose-finetuning/">Fine-Tuning Cellpose Models</a>
     <ul>
     <li class="toctree-l2"><a class="reference internal" href="../cellpose-finetuning/#overview">Overview</a>
@@ -2883,7 +2917,9 @@
     </li>
     <li class="toctree-l2"><a class="reference internal" href="../about/#version-history">Version History</a>
         <ul>
-    <li class="toctree-l3"><a class="reference internal" href="../about/#v2130-current">v2.13.0 (Current)</a>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v231x-current">v2.31.x (Current)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="../about/#v213x-highlights">v2.13.x highlights</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="../about/#v22x-v212x-highlights">v2.2.x – v2.12.x highlights</a>
     </li>
@@ -2943,14 +2979,14 @@
 <h2 id="why-two-environments">Why Two Environments?<a class="headerlink" href="#why-two-environments" title="Permanent link">&para;</a></h2>
 <p>BFS2 requires <strong>two separate conda environments</strong> due to conflicting Cellpose versions:</p>
 <ol>
-<li><strong>BFS-cp3</strong>: Cellpose 3 environment</li>
+<li><strong>bfs2-cp3</strong>: Cellpose 3 environment</li>
 <li>Purpose: Denoising only</li>
-<li>Cellpose version: 3.0.11 (exact)</li>
+<li>Cellpose version: 3.1.x (<code>cellpose&gt;=3.1,&lt;4.0</code>)</li>
 <li>
 <p>Usage: <code>python -m cellpose --denoise</code></p>
 </li>
 <li>
-<p><strong>BFS</strong>: Main environment</p>
+<p><strong>bfs2</strong>: Main environment</p>
 </li>
 <li>Purpose: All other operations (segmentation, tracking, GUI)</li>
 <li>Cellpose version: 4.0.7+ (latest)</li>
@@ -2963,13 +2999,13 @@
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>│                                                         │
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>│  ┌──────────────┐    ┌────────────────────────────┐   │
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>│  │ Raw Data.nd2 │───&gt;│ Step 1: DENOISE            │   │
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│  └──────────────┘    │ Environment: BFS-cp3      │   │
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│                      │ Cellpose 3.0.11            │   │
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>│  └──────────────┘    │ Environment: bfs2-cp3      │   │
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│                      │ Cellpose 3.1.x             │   │
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>│                      └────────────┬───────────────┘   │
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>│                                   │                    │
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>│                      ┌────────────▼───────────────┐   │
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>│                      │ Step 2-N: EVERYTHING ELSE  │   │
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>│                      │ Environment: BFS          │   │
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>│                      │ Environment: bfs2          │   │
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>│                      │ Cellpose 4.0.7             │   │
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>│                      │ - Segmentation             │   │
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>│                      │ - Tracking                 │   │
@@ -3010,15 +3046,15 @@
 <a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="c1"># `napari[all]`, which pulls GPL-3.0 PyQt6 into an otherwise BSD-3 install.</span>
 <a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a><span class="c1"># BFS2 only uses nellie headlessly, and every dependency it needs is already</span>
 <a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="c1"># in the environment, so --no-deps installs it cleanly.</span>
-<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w">   </span><span class="c1"># or BFS-gpu</span>
+<a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w">   </span><span class="c1"># or bfs2-gpu</span>
 <a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a>pip<span class="w"> </span>install<span class="w"> </span>--no-deps<span class="w"> </span><span class="s2">"nellie&gt;=1.0.3"</span>
 <a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a>
 <a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a><span class="c1"># 4. Verify installations</span>
-<a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(f'CP3: {cellpose.__version__}')"</span>
-<a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="c1"># Expected: 3.0.11</span>
+<a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="c1"># Expected: 3.1.x</span>
 <a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a>
-<a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(f'CP4: {cellpose.__version__}')"</span>
 <a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a><span class="c1"># Expected: 4.x.x</span>
 </code></pre></div>
@@ -3054,7 +3090,7 @@
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>install/environments/environment-cp3.yml
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
 <a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1"># This takes 5-10 minutes</span>
-<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># Creates environment named: BFS-cp3</span>
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1"># Creates environment named: bfs2-cp3</span>
 </code></pre></div>
 <p><strong>What gets installed:</strong>
 - Python 3.12 (not 3.13+: Cellpose 3 caps <code>numpy&lt;2.1</code>, which has no cp313 wheel)
@@ -3064,7 +3100,7 @@
 - bioio and plugins
 - Basic I/O utilities</p>
 <p><strong>Verify installation:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
 <a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="c1"># Check Cellpose version (should be 3.x)</span>
 <a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(cellpose.__version__)"</span>
@@ -3083,7 +3119,7 @@
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>install/environments/environment-bfs2.yml
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="c1"># This takes 10-15 minutes</span>
-<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Creates environment named: BFS</span>
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1"># Creates environment named: bfs2</span>
 </code></pre></div>
 <p><strong>Option B: GPU-enabled (If you have NVIDIA GPU)</strong></p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1"># First, verify GPU and CUDA</span>
@@ -3093,10 +3129,10 @@
 <a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>install/environments/environment-bfs2-gpu.yml
 <a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>
 <a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="c1"># This takes 10-15 minutes</span>
-<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="c1"># Creates environment named: BFS-gpu</span>
+<a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="c1"># Creates environment named: bfs2-gpu</span>
 </code></pre></div>
 <p><strong>Then, for either option, add Nellie (organelle segmentation):</strong></p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w">        </span><span class="c1"># or BFS-gpu</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w">        </span><span class="c1"># or bfs2-gpu</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>pip<span class="w"> </span>install<span class="w"> </span>--no-deps<span class="w"> </span><span class="s2">"nellie&gt;=1.0.3"</span>
 </code></pre></div>
 <p>Nellie is deliberately left out of the environment files: it declares
@@ -3117,7 +3153,7 @@ step if you don't use organelle/structure segmentation.</p>
 - Tracking and feature extraction tools
 - Testing and development tools</p>
 <p><strong>Verify installation:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w">  </span><span class="c1"># or BFS-gpu</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w">  </span><span class="c1"># or bfs2-gpu</span>
 <a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>
 <a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="c1"># Check Cellpose version (should be 4.x)</span>
 <a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(cellpose.__version__)"</span>
@@ -3146,18 +3182,18 @@ step if you don't use organelle/structure segmentation.</p>
 <h2 id="environment-management">Environment Management<a class="headerlink" href="#environment-management" title="Permanent link">&para;</a></h2>
 <h3 id="activating-environments">Activating Environments<a class="headerlink" href="#activating-environments" title="Permanent link">&para;</a></h3>
 <p><strong>For denoising:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<div class="highlight"><pre><span></span><code><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 </code></pre></div></p>
 <p><strong>For everything else:</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w">  </span><span class="c1"># or BFS-gpu</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w">  </span><span class="c1"># or bfs2-gpu</span>
 </code></pre></div></p>
 <h3 id="switching-environments">Switching Environments<a class="headerlink" href="#switching-environments" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="c1"># Start in CP3 for denoising</span>
-<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.preprocessing.denoise<span class="w"> </span>--params_csv<span class="w"> </span>params.csv
 <a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>
 <a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="c1"># Switch to main for rest of pipeline</span>
-<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.segmentation.segment<span class="w"> </span>--params_csv<span class="w"> </span>params.csv
 <a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a>python<span class="w"> </span>-m<span class="w"> </span>BFS.tracking.track<span class="w"> </span>--params_csv<span class="w"> </span>params.csv
 <a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a>
@@ -3169,28 +3205,28 @@ step if you don't use organelle/structure segmentation.</p>
 <a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>conda<span class="w"> </span>env<span class="w"> </span>list
 <a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a>
 <a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="c1"># Should show:</span>
-<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="c1"># BFS-cp3         /path/to/conda/envs/BFS-cp3</span>
-<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="c1"># BFS             /path/to/conda/envs/BFS</span>
-<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="c1"># BFS-gpu         /path/to/conda/envs/BFS-gpu  # if created</span>
+<a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="c1"># bfs2-cp3        /path/to/conda/envs/bfs2-cp3</span>
+<a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="c1"># bfs2            /path/to/conda/envs/bfs2</span>
+<a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="c1"># bfs2-gpu        /path/to/conda/envs/bfs2-gpu  # if created</span>
 </code></pre></div>
 <h3 id="updating-environments">Updating Environments<a class="headerlink" href="#updating-environments" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="c1"># Update CP3 environment</span>
-<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>install/environments/environment-cp3.yml<span class="w"> </span>--prune
 <a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>
 <a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="c1"># Update main environment</span>
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a>conda<span class="w"> </span>env<span class="w"> </span>update<span class="w"> </span>-f<span class="w"> </span>install/environments/environment-bfs2.yml<span class="w"> </span>--prune
 </code></pre></div>
 <h3 id="removing-environments">Removing Environments<a class="headerlink" href="#removing-environments" title="Permanent link">&para;</a></h3>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="c1"># Remove CP3 environment</span>
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS-cp3
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>
 <a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="c1"># Remove main environment</span>
-<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS
+<a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>bfs2
 <a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>
 <a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="c1"># Remove GPU environment</span>
-<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS-gpu
+<a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>bfs2-gpu
 </code></pre></div>
 <hr />
 <h2 id="verification">Verification<a class="headerlink" href="#verification" title="Permanent link">&para;</a></h2>
@@ -3203,10 +3239,10 @@ step if you don't use organelle/structure segmentation.</p>
 <a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="nb">echo</span><span class="w"> </span><span class="s2">"=========================================="</span>
 <a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>
 <a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="c1"># Check CP3 environment</span>
-<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">"\n1. Checking BFS-cp3 environment..."</span>
-<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">"\n1. Checking bfs2-cp3 environment..."</span>
+<a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3<span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
-<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" BFS-cp3 environment exists"</span>
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" bfs2-cp3 environment exists"</span>
 <a id="__codelineno-17-12" name="__codelineno-17-12" href="#__codelineno-17-12"></a>
 <a id="__codelineno-17-13" name="__codelineno-17-13" href="#__codelineno-17-13"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; assert cellpose.__version__.startswith('3.'), 'Wrong version'; print(f' Cellpose {cellpose.__version__}')"</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <a id="__codelineno-17-14" name="__codelineno-17-14" href="#__codelineno-17-14"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
@@ -3215,14 +3251,14 @@ step if you don't use organelle/structure segmentation.</p>
 <a id="__codelineno-17-17" name="__codelineno-17-17" href="#__codelineno-17-17"></a><span class="w">        </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" Cellpose 3 installation issue"</span>
 <a id="__codelineno-17-18" name="__codelineno-17-18" href="#__codelineno-17-18"></a><span class="w">    </span><span class="k">fi</span>
 <a id="__codelineno-17-19" name="__codelineno-17-19" href="#__codelineno-17-19"></a><span class="k">else</span>
-<a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" BFS-cp3 environment not found"</span>
+<a id="__codelineno-17-20" name="__codelineno-17-20" href="#__codelineno-17-20"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" bfs2-cp3 environment not found"</span>
 <a id="__codelineno-17-21" name="__codelineno-17-21" href="#__codelineno-17-21"></a><span class="k">fi</span>
 <a id="__codelineno-17-22" name="__codelineno-17-22" href="#__codelineno-17-22"></a>
 <a id="__codelineno-17-23" name="__codelineno-17-23" href="#__codelineno-17-23"></a><span class="c1"># Check main environment</span>
-<a id="__codelineno-17-24" name="__codelineno-17-24" href="#__codelineno-17-24"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">"\n2. Checking BFS environment..."</span>
-<a id="__codelineno-17-25" name="__codelineno-17-25" href="#__codelineno-17-25"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS<span class="w"> </span><span class="m">2</span>&gt;/dev/null
+<a id="__codelineno-17-24" name="__codelineno-17-24" href="#__codelineno-17-24"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">"\n2. Checking bfs2 environment..."</span>
+<a id="__codelineno-17-25" name="__codelineno-17-25" href="#__codelineno-17-25"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2<span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <a id="__codelineno-17-26" name="__codelineno-17-26" href="#__codelineno-17-26"></a><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
-<a id="__codelineno-17-27" name="__codelineno-17-27" href="#__codelineno-17-27"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" BFS environment exists"</span>
+<a id="__codelineno-17-27" name="__codelineno-17-27" href="#__codelineno-17-27"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" bfs2 environment exists"</span>
 <a id="__codelineno-17-28" name="__codelineno-17-28" href="#__codelineno-17-28"></a>
 <a id="__codelineno-17-29" name="__codelineno-17-29" href="#__codelineno-17-29"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; assert cellpose.__version__.startswith('4.'), 'Wrong version'; print(f' Cellpose {cellpose.__version__}')"</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <a id="__codelineno-17-30" name="__codelineno-17-30" href="#__codelineno-17-30"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span><span class="nv">$?</span><span class="w"> </span>-eq<span class="w"> </span><span class="m">0</span><span class="w"> </span><span class="o">]</span><span class="p">;</span><span class="w"> </span><span class="k">then</span>
@@ -3238,7 +3274,7 @@ step if you don't use organelle/structure segmentation.</p>
 <a id="__codelineno-17-40" name="__codelineno-17-40" href="#__codelineno-17-40"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from BFS.preprocessing import crop; print(' BFS2 preprocessing imports')"</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <a id="__codelineno-17-41" name="__codelineno-17-41" href="#__codelineno-17-41"></a><span class="w">    </span>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import streamlit; print(' Streamlit installed')"</span><span class="w"> </span><span class="m">2</span>&gt;/dev/null
 <a id="__codelineno-17-42" name="__codelineno-17-42" href="#__codelineno-17-42"></a><span class="k">else</span>
-<a id="__codelineno-17-43" name="__codelineno-17-43" href="#__codelineno-17-43"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" BFS environment not found"</span>
+<a id="__codelineno-17-43" name="__codelineno-17-43" href="#__codelineno-17-43"></a><span class="w">    </span><span class="nb">echo</span><span class="w"> </span><span class="s2">" bfs2 environment not found"</span>
 <a id="__codelineno-17-44" name="__codelineno-17-44" href="#__codelineno-17-44"></a><span class="k">fi</span>
 <a id="__codelineno-17-45" name="__codelineno-17-45" href="#__codelineno-17-45"></a>
 <a id="__codelineno-17-46" name="__codelineno-17-46" href="#__codelineno-17-46"></a><span class="nb">echo</span><span class="w"> </span>-e<span class="w"> </span><span class="s2">"\n=========================================="</span>
@@ -3267,16 +3303,16 @@ step if you don't use organelle/structure segmentation.</p>
 </code></pre></div></p>
 <hr />
 <h3 id="wrong-cellpose-version">Wrong Cellpose Version<a class="headerlink" href="#wrong-cellpose-version" title="Permanent link">&para;</a></h3>
-<p><strong>Problem:</strong> CP4 installed in BFS-cp3 or vice versa</p>
+<p><strong>Problem:</strong> CP4 installed in bfs2-cp3 or vice versa</p>
 <p><strong>Solution: Remove and recreate</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="c1"># Remove problematic environment</span>
-<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>BFS-cp3
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a>conda<span class="w"> </span>env<span class="w"> </span>remove<span class="w"> </span>-n<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a>
 <a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a><span class="c1"># Recreate from file</span>
 <a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a>conda<span class="w"> </span>env<span class="w"> </span>create<span class="w"> </span>-f<span class="w"> </span>install/environments/environment-cp3.yml
 <a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a>
 <a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="c1"># Verify</span>
-<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import cellpose; print(cellpose.__version__)"</span>
 </code></pre></div></p>
 <hr />
@@ -3284,7 +3320,7 @@ step if you don't use organelle/structure segmentation.</p>
 <p><strong>Problem:</strong> <code>ModuleNotFoundError: No module named 'BFS'</code></p>
 <p><strong>Solution:</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="c1"># Ensure in correct environment</span>
-<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a>
 <a id="__codelineno-23-4" name="__codelineno-23-4" href="#__codelineno-23-4"></a><span class="c1"># Install BFS2 in editable mode</span>
 <a id="__codelineno-23-5" name="__codelineno-23-5" href="#__codelineno-23-5"></a><span class="nb">cd</span><span class="w"> </span>/path/to/BFS
@@ -3301,7 +3337,7 @@ step if you don't use organelle/structure segmentation.</p>
 <a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="c1"># Should show GPU and CUDA version</span>
 </code></pre></div></p>
 <p><strong>Solution 2: Reinstall PyTorch with CUDA</strong>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-gpu
+<div class="highlight"><pre><span></span><code><a id="__codelineno-25-1" name="__codelineno-25-1" href="#__codelineno-25-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-gpu
 <a id="__codelineno-25-2" name="__codelineno-25-2" href="#__codelineno-25-2"></a>
 <a id="__codelineno-25-3" name="__codelineno-25-3" href="#__codelineno-25-3"></a><span class="c1"># Uninstall existing</span>
 <a id="__codelineno-25-4" name="__codelineno-25-4" href="#__codelineno-25-4"></a>pip<span class="w"> </span>uninstall<span class="w"> </span>torch<span class="w"> </span>torchvision
@@ -3335,8 +3371,8 @@ step if you don't use organelle/structure segmentation.</p>
 <h3 id="minimal-installation-core-only">Minimal Installation (Core Only)<a class="headerlink" href="#minimal-installation-core-only" title="Permanent link">&para;</a></h3>
 <p>If you want minimal installation without GUI:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="c1"># Create base environment</span>
-<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>conda<span class="w"> </span>create<span class="w"> </span>-n<span class="w"> </span>BFS-minimal<span class="w"> </span><span class="nv">python</span><span class="o">=</span><span class="m">3</span>.13<span class="w"> </span>-y
-<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-minimal
+<a id="__codelineno-28-2" name="__codelineno-28-2" href="#__codelineno-28-2"></a>conda<span class="w"> </span>create<span class="w"> </span>-n<span class="w"> </span>bfs2-minimal<span class="w"> </span><span class="nv">python</span><span class="o">=</span><span class="m">3</span>.13<span class="w"> </span>-y
+<a id="__codelineno-28-3" name="__codelineno-28-3" href="#__codelineno-28-3"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-minimal
 <a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>
 <a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="c1"># Install only core dependencies</span>
 <a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a>pip<span class="w"> </span>install<span class="w"> </span>numpy<span class="w"> </span>scipy<span class="w"> </span>pandas<span class="w"> </span>scikit-image
@@ -3347,7 +3383,7 @@ step if you don't use organelle/structure segmentation.</p>
 <a id="__codelineno-28-11" name="__codelineno-28-11" href="#__codelineno-28-11"></a>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"from BFS.preprocessing import crop; print('OK')"</span>
 </code></pre></div>
 <h3 id="adding-development-tools">Adding Development Tools<a class="headerlink" href="#adding-development-tools" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS
+<div class="highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2
 <a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>
 <a id="__codelineno-29-3" name="__codelineno-29-3" href="#__codelineno-29-3"></a><span class="c1"># Install development dependencies</span>
 <a id="__codelineno-29-4" name="__codelineno-29-4" href="#__codelineno-29-4"></a>uv<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--system<span class="w"> </span>-r<span class="w"> </span>install/requirements/requirements-dev.txt
@@ -3359,68 +3395,67 @@ step if you don't use organelle/structure segmentation.</p>
 </code></pre></div>
 <hr />
 <h2 id="environment-file-reference">Environment File Reference<a class="headerlink" href="#environment-file-reference" title="Permanent link">&para;</a></h2>
-<h3 id="installenvironmentsenvironment-cp3yml">install/environments/environment-cp3.yml<a class="headerlink" href="#installenvironmentsenvironment-cp3yml" title="Permanent link">&para;</a></h3>
 <blockquote>
 <p>The blocks below are illustrative. The authoritative environment files
 live under <code>install/environments/</code> and are regenerated by
 <code>scripts/sync_deps.py</code> from <code>pyproject.toml</code> — always use those for real
 installs.</p>
 </blockquote>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS-cp3</span>
+<h3 id="installenvironmentsenvironment-cp3yml">install/environments/environment-cp3.yml<a class="headerlink" href="#installenvironmentsenvironment-cp3yml" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-30-1" name="__codelineno-30-1" href="#__codelineno-30-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bfs2-cp3</span>
 <a id="__codelineno-30-2" name="__codelineno-30-2" href="#__codelineno-30-2"></a><span class="nt">channels</span><span class="p">:</span>
 <a id="__codelineno-30-3" name="__codelineno-30-3" href="#__codelineno-30-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
-<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch</span>
-<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
-<a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a><span class="nt">dependencies</span><span class="p">:</span>
-<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a><span class="w">  </span><span class="c1"># 3.12, NOT 3.13+: Cellpose 3 caps numpy&lt;2.1, and numpy 2.0.2 (the newest release under</span>
-<a id="__codelineno-30-8" name="__codelineno-30-8" href="#__codelineno-30-8"></a><span class="w">  </span><span class="c1"># that cap) ships no cp313 wheel, so 3.13+ forces a source build that fails on Windows.</span>
-<a id="__codelineno-30-9" name="__codelineno-30-9" href="#__codelineno-30-9"></a><span class="w">  </span><span class="c1"># Matches install/environments/environment-cp3.yml.</span>
-<a id="__codelineno-30-10" name="__codelineno-30-10" href="#__codelineno-30-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.12</span>
-<a id="__codelineno-30-11" name="__codelineno-30-11" href="#__codelineno-30-11"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch&gt;=2.0.0</span>
-<a id="__codelineno-30-12" name="__codelineno-30-12" href="#__codelineno-30-12"></a><span class="w">  </span><span class="c1"># Same cap as the comment above and as environment-cp3.yml: Cellpose 3 requires &lt;2.1.</span>
-<a id="__codelineno-30-13" name="__codelineno-30-13" href="#__codelineno-30-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=2.0,&lt;2.1</span>
-<a id="__codelineno-30-14" name="__codelineno-30-14" href="#__codelineno-30-14"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
-<a id="__codelineno-30-15" name="__codelineno-30-15" href="#__codelineno-30-15"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
-<a id="__codelineno-30-16" name="__codelineno-30-16" href="#__codelineno-30-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=3,&lt;4</span><span class="w">    </span><span class="c1"># CP3 line for denoising</span>
-<a id="__codelineno-30-17" name="__codelineno-30-17" href="#__codelineno-30-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bioio&gt;=3.2</span>
+<a id="__codelineno-30-4" name="__codelineno-30-4" href="#__codelineno-30-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
+<a id="__codelineno-30-5" name="__codelineno-30-5" href="#__codelineno-30-5"></a><span class="nt">dependencies</span><span class="p">:</span>
+<a id="__codelineno-30-6" name="__codelineno-30-6" href="#__codelineno-30-6"></a><span class="w">  </span><span class="c1"># 3.12, NOT 3.13+: Cellpose 3 caps numpy&lt;2.1, and numpy 2.0.2 (the newest release under</span>
+<a id="__codelineno-30-7" name="__codelineno-30-7" href="#__codelineno-30-7"></a><span class="w">  </span><span class="c1"># that cap) ships no cp313 wheel, so 3.13+ forces a source build that fails on Windows.</span>
+<a id="__codelineno-30-8" name="__codelineno-30-8" href="#__codelineno-30-8"></a><span class="w">  </span><span class="c1"># Matches install/environments/environment-cp3.yml.</span>
+<a id="__codelineno-30-9" name="__codelineno-30-9" href="#__codelineno-30-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.12</span>
+<a id="__codelineno-30-10" name="__codelineno-30-10" href="#__codelineno-30-10"></a><span class="w">  </span><span class="c1"># Same cap as the comment above and as environment-cp3.yml: Cellpose 3 requires &lt;2.1.</span>
+<a id="__codelineno-30-11" name="__codelineno-30-11" href="#__codelineno-30-11"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=2.0,&lt;2.1</span>
+<a id="__codelineno-30-12" name="__codelineno-30-12" href="#__codelineno-30-12"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
+<a id="__codelineno-30-13" name="__codelineno-30-13" href="#__codelineno-30-13"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
+<a id="__codelineno-30-14" name="__codelineno-30-14" href="#__codelineno-30-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=3.1,&lt;4.0</span><span class="w">  </span><span class="c1"># CP3 line for denoising</span>
+<a id="__codelineno-30-15" name="__codelineno-30-15" href="#__codelineno-30-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bioio&gt;=3.2</span>
 </code></pre></div>
 <h3 id="installenvironmentsenvironment-bfs2yml">install/environments/environment-bfs2.yml<a class="headerlink" href="#installenvironmentsenvironment-bfs2yml" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-31-1" name="__codelineno-31-1" href="#__codelineno-31-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bfs2</span>
 <a id="__codelineno-31-2" name="__codelineno-31-2" href="#__codelineno-31-2"></a><span class="nt">channels</span><span class="p">:</span>
 <a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
-<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch</span>
-<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
-<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a><span class="nt">dependencies</span><span class="p">:</span>
-<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.13</span>
-<a id="__codelineno-31-8" name="__codelineno-31-8" href="#__codelineno-31-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch&gt;=2.0.0</span>
-<a id="__codelineno-31-9" name="__codelineno-31-9" href="#__codelineno-31-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cpuonly</span><span class="w">  </span><span class="c1"># CPU version</span>
-<a id="__codelineno-31-10" name="__codelineno-31-10" href="#__codelineno-31-10"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=2.4</span>
-<a id="__codelineno-31-11" name="__codelineno-31-11" href="#__codelineno-31-11"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
-<a id="__codelineno-31-12" name="__codelineno-31-12" href="#__codelineno-31-12"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
-<a id="__codelineno-31-13" name="__codelineno-31-13" href="#__codelineno-31-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.1.1</span><span class="w">   </span><span class="c1"># Latest CP4</span>
-<a id="__codelineno-31-14" name="__codelineno-31-14" href="#__codelineno-31-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
-<a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari&gt;=0.7.0</span>
+<a id="__codelineno-31-4" name="__codelineno-31-4" href="#__codelineno-31-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
+<a id="__codelineno-31-5" name="__codelineno-31-5" href="#__codelineno-31-5"></a><span class="nt">dependencies</span><span class="p">:</span>
+<a id="__codelineno-31-6" name="__codelineno-31-6" href="#__codelineno-31-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.13</span>
+<a id="__codelineno-31-7" name="__codelineno-31-7" href="#__codelineno-31-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=2.4,&lt;3</span>
+<a id="__codelineno-31-8" name="__codelineno-31-8" href="#__codelineno-31-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
+<a id="__codelineno-31-9" name="__codelineno-31-9" href="#__codelineno-31-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
+<a id="__codelineno-31-10" name="__codelineno-31-10" href="#__codelineno-31-10"></a><span class="w">      </span><span class="c1"># torch is installed from the CPU wheel index, not the pytorch channel.</span>
+<a id="__codelineno-31-11" name="__codelineno-31-11" href="#__codelineno-31-11"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--extra-index-url https://download.pytorch.org/whl/cpu</span>
+<a id="__codelineno-31-12" name="__codelineno-31-12" href="#__codelineno-31-12"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.2.1.1,&lt;5</span>
+<a id="__codelineno-31-13" name="__codelineno-31-13" href="#__codelineno-31-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
+<a id="__codelineno-31-14" name="__codelineno-31-14" href="#__codelineno-31-14"></a><span class="w">      </span><span class="c1"># The pyside6 extra selects napari's LGPL Qt binding; plain `napari`</span>
+<a id="__codelineno-31-15" name="__codelineno-31-15" href="#__codelineno-31-15"></a><span class="w">      </span><span class="c1"># ships none, and napari[all]/napari[pyqt] would pull GPL-3.0 PyQt6.</span>
+<a id="__codelineno-31-16" name="__codelineno-31-16" href="#__codelineno-31-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.9,&lt;0.10</span>
+<a id="__codelineno-31-17" name="__codelineno-31-17" href="#__codelineno-31-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1</span>
 </code></pre></div>
 <h3 id="installenvironmentsenvironment-bfs2-gpuyml">install/environments/environment-bfs2-gpu.yml<a class="headerlink" href="#installenvironmentsenvironment-bfs2-gpuyml" title="Permanent link">&para;</a></h3>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">BFS-gpu</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-32-1" name="__codelineno-32-1" href="#__codelineno-32-1"></a><span class="nt">name</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">bfs2-gpu</span>
 <a id="__codelineno-32-2" name="__codelineno-32-2" href="#__codelineno-32-2"></a><span class="nt">channels</span><span class="p">:</span>
 <a id="__codelineno-32-3" name="__codelineno-32-3" href="#__codelineno-32-3"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-forge</span>
-<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch</span>
-<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">nvidia</span>
-<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
-<a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a><span class="nt">dependencies</span><span class="p">:</span>
-<a id="__codelineno-32-8" name="__codelineno-32-8" href="#__codelineno-32-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.13</span>
-<a id="__codelineno-32-9" name="__codelineno-32-9" href="#__codelineno-32-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pytorch==2.12.1</span>
-<a id="__codelineno-32-10" name="__codelineno-32-10" href="#__codelineno-32-10"></a><span class="w">  </span><span class="c1"># PyTorch with CUDA 13.2 (default, R580+ drivers) installed via pip:</span>
-<a id="__codelineno-32-11" name="__codelineno-32-11" href="#__codelineno-32-11"></a><span class="w">  </span><span class="c1"># pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132</span>
-<a id="__codelineno-32-12" name="__codelineno-32-12" href="#__codelineno-32-12"></a><span class="w">  </span><span class="c1"># Fallback for R570-R579 drivers:</span>
-<a id="__codelineno-32-13" name="__codelineno-32-13" href="#__codelineno-32-13"></a><span class="w">  </span><span class="c1"># pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130</span>
-<a id="__codelineno-32-14" name="__codelineno-32-14" href="#__codelineno-32-14"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=2.4</span>
-<a id="__codelineno-32-15" name="__codelineno-32-15" href="#__codelineno-32-15"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
-<a id="__codelineno-32-16" name="__codelineno-32-16" href="#__codelineno-32-16"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
-<a id="__codelineno-32-17" name="__codelineno-32-17" href="#__codelineno-32-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x==14.0.1</span><span class="w">  </span><span class="c1"># GPU acceleration (CUDA 13.x)</span>
-<a id="__codelineno-32-18" name="__codelineno-32-18" href="#__codelineno-32-18"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.0.7</span>
-<a id="__codelineno-32-19" name="__codelineno-32-19" href="#__codelineno-32-19"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
+<a id="__codelineno-32-4" name="__codelineno-32-4" href="#__codelineno-32-4"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">defaults</span>
+<a id="__codelineno-32-5" name="__codelineno-32-5" href="#__codelineno-32-5"></a><span class="nt">dependencies</span><span class="p">:</span>
+<a id="__codelineno-32-6" name="__codelineno-32-6" href="#__codelineno-32-6"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">python=3.13</span>
+<a id="__codelineno-32-7" name="__codelineno-32-7" href="#__codelineno-32-7"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">numpy&gt;=2.4,&lt;3</span>
+<a id="__codelineno-32-8" name="__codelineno-32-8" href="#__codelineno-32-8"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">pip</span>
+<a id="__codelineno-32-9" name="__codelineno-32-9" href="#__codelineno-32-9"></a><span class="w">  </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="nt">pip</span><span class="p">:</span>
+<a id="__codelineno-32-10" name="__codelineno-32-10" href="#__codelineno-32-10"></a><span class="w">      </span><span class="c1"># torch/torchvision come from the CUDA 13.2 wheel index (R580+ drivers).</span>
+<a id="__codelineno-32-11" name="__codelineno-32-11" href="#__codelineno-32-11"></a><span class="w">      </span><span class="c1"># environment-bfs2-gpu-cu130.yml is the same file against cu130, for</span>
+<a id="__codelineno-32-12" name="__codelineno-32-12" href="#__codelineno-32-12"></a><span class="w">      </span><span class="c1"># R570-R579 drivers.</span>
+<a id="__codelineno-32-13" name="__codelineno-32-13" href="#__codelineno-32-13"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">--extra-index-url https://download.pytorch.org/whl/cu132</span>
+<a id="__codelineno-32-14" name="__codelineno-32-14" href="#__codelineno-32-14"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cupy-cuda13x&gt;=14.0.1,&lt;15</span><span class="w">   </span><span class="c1"># GPU acceleration (CUDA 13.x)</span>
+<a id="__codelineno-32-15" name="__codelineno-32-15" href="#__codelineno-32-15"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">cellpose&gt;=4.2.1.1,&lt;5</span>
+<a id="__codelineno-32-16" name="__codelineno-32-16" href="#__codelineno-32-16"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">streamlit&gt;=1.62</span>
+<a id="__codelineno-32-17" name="__codelineno-32-17" href="#__codelineno-32-17"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">napari[pyside6]&gt;=0.9,&lt;0.10</span>
+<a id="__codelineno-32-18" name="__codelineno-32-18" href="#__codelineno-32-18"></a><span class="w">      </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">PySide6&gt;=6.10,!=6.11.0,!=6.11.1</span>
 </code></pre></div>
 <hr />
 <h2 id="best-practices">Best Practices<a class="headerlink" href="#best-practices" title="Permanent link">&para;</a></h2>
@@ -3448,7 +3483,7 @@ installs.</p>
 </code></pre></div></p>
 <p><strong>Forget to switch environments</strong>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-38-1" name="__codelineno-38-1" href="#__codelineno-38-1"></a><span class="c1"># Wrong environment for operation</span>
-<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>BFS-cp3
+<a id="__codelineno-38-2" name="__codelineno-38-2" href="#__codelineno-38-2"></a>conda<span class="w"> </span>activate<span class="w"> </span>bfs2-cp3
 <a id="__codelineno-38-3" name="__codelineno-38-3" href="#__codelineno-38-3"></a>streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py<span class="w">  </span><span class="c1"># Won't work!</span>
 </code></pre></div></p>
 <p><strong>Modify environment files manually</strong>
@@ -3464,12 +3499,12 @@ installs.</p>
 <a id="__codelineno-40-4" name="__codelineno-40-4" href="#__codelineno-40-4"></a>│                                                          │
 <a id="__codelineno-40-5" name="__codelineno-40-5" href="#__codelineno-40-5"></a>│  DENOISING (CP3)                                        │
 <a id="__codelineno-40-6" name="__codelineno-40-6" href="#__codelineno-40-6"></a>│  ──────────────────────────────────────────────         │
-<a id="__codelineno-40-7" name="__codelineno-40-7" href="#__codelineno-40-7"></a>│  conda activate BFS-cp3                                │
+<a id="__codelineno-40-7" name="__codelineno-40-7" href="#__codelineno-40-7"></a>│  conda activate bfs2-cp3                                │
 <a id="__codelineno-40-8" name="__codelineno-40-8" href="#__codelineno-40-8"></a>│  python -m BFS.preprocessing.denoise --params params.csv│
 <a id="__codelineno-40-9" name="__codelineno-40-9" href="#__codelineno-40-9"></a>│                                                          │
 <a id="__codelineno-40-10" name="__codelineno-40-10" href="#__codelineno-40-10"></a>│  EVERYTHING ELSE (CP4)                                  │
 <a id="__codelineno-40-11" name="__codelineno-40-11" href="#__codelineno-40-11"></a>│  ──────────────────────────────────────────────         │
-<a id="__codelineno-40-12" name="__codelineno-40-12" href="#__codelineno-40-12"></a>│  conda activate BFS  # or BFS-gpu                     │
+<a id="__codelineno-40-12" name="__codelineno-40-12" href="#__codelineno-40-12"></a>│  conda activate bfs2  # or bfs2-gpu                     │
 <a id="__codelineno-40-13" name="__codelineno-40-13" href="#__codelineno-40-13"></a>│  python -m BFS.segmentation.segment --params params.csv│
 <a id="__codelineno-40-14" name="__codelineno-40-14" href="#__codelineno-40-14"></a>│  python -m BFS.tracking.track --params params.csv      │
 <a id="__codelineno-40-15" name="__codelineno-40-15" href="#__codelineno-40-15"></a>│  streamlit run BFS.py                         │
@@ -3477,11 +3512,11 @@ installs.</p>
 <a id="__codelineno-40-17" name="__codelineno-40-17" href="#__codelineno-40-17"></a>│  VERIFY SETUP                                           │
 <a id="__codelineno-40-18" name="__codelineno-40-18" href="#__codelineno-40-18"></a>│  ──────────────────────────────────────────────         │
 <a id="__codelineno-40-19" name="__codelineno-40-19" href="#__codelineno-40-19"></a>│  conda env list                                         │
-<a id="__codelineno-40-20" name="__codelineno-40-20" href="#__codelineno-40-20"></a>│  conda activate BFS-cp3                                │
+<a id="__codelineno-40-20" name="__codelineno-40-20" href="#__codelineno-40-20"></a>│  conda activate bfs2-cp3                                │
 <a id="__codelineno-40-21" name="__codelineno-40-21" href="#__codelineno-40-21"></a>│  python -c "import cellpose; print(cellpose.__version__)"│
-<a id="__codelineno-40-22" name="__codelineno-40-22" href="#__codelineno-40-22"></a>│  # Should print: 3.0.11                                 │
+<a id="__codelineno-40-22" name="__codelineno-40-22" href="#__codelineno-40-22"></a>│  # Should print: 3.1.x                                  │
 <a id="__codelineno-40-23" name="__codelineno-40-23" href="#__codelineno-40-23"></a>│                                                          │
-<a id="__codelineno-40-24" name="__codelineno-40-24" href="#__codelineno-40-24"></a>│  conda activate BFS                                    │
+<a id="__codelineno-40-24" name="__codelineno-40-24" href="#__codelineno-40-24"></a>│  conda activate bfs2                                    │
 <a id="__codelineno-40-25" name="__codelineno-40-25" href="#__codelineno-40-25"></a>│  python -c "import cellpose; print(cellpose.__version__)"│
 <a id="__codelineno-40-26" name="__codelineno-40-26" href="#__codelineno-40-26"></a>│  # Should print: 4.x.x                                  │
 <a id="__codelineno-40-27" name="__codelineno-40-27" href="#__codelineno-40-27"></a>│                                                          │
