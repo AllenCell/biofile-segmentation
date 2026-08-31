@@ -73,6 +73,26 @@ class TestDirectoryIsTiffFolder:
         (tmp_path / "data.czi").write_bytes(b"")
         assert helper(str(tmp_path)) is False
 
+    def test_folder_of_ome_tiffs_is_still_a_tiff_folder(self, tmp_path: Path):
+        """Regression: OME-TIFF suffixes must not count as non-TIFF raw inputs.
+
+        ``.ome.tif`` ends with ``.tif``, so building the "not a TIFF folder"
+        suffix list with a plain set-difference against {".tif", ".tiff"} leaves
+        ``.ome.tif``/``.ome.tiff`` in it and makes a folder of OME-TIFFs
+        short-circuit to False.
+        """
+        helper = self._import()
+        _write_tif(tmp_path / "T001_C0.ome.tif", ome=True)
+        _write_tif(tmp_path / "T002_C0.ome.tiff", ome=True)
+        assert helper(str(tmp_path)) is True
+
+    def test_folder_with_lif_returns_false(self, tmp_path: Path):
+        """A newly supported non-TIFF format also disqualifies a TIFF folder."""
+        helper = self._import()
+        _write_tif(tmp_path / "T001_C0.tif")
+        (tmp_path / "data.lif").write_bytes(b"")
+        assert helper(str(tmp_path)) is False
+
     def test_empty_folder_returns_false(self, tmp_path: Path):
         helper = self._import()
         assert helper(str(tmp_path)) is False

@@ -54,6 +54,7 @@ import numcodecs
 import numpy as np
 import zarr
 
+from bfs2.io.formats import DEFAULT_INPUT_PATTERN_STR, is_supported_image_path, missing_plugin_hint
 from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
 from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST
 from bfs2.utils.path_utils import (
@@ -3006,9 +3007,25 @@ def convert_single_file(
     # ND2 no longer needs bioio here -- bioimage_to_dask reads it with
     # RemoteND2Reader -- so don't let a missing bioio send it to tiff_to_dask.
     # Extension via get_file_extension so a presigned URL's query string does
-    # not hide it (same reason as in bioimage_to_dask).
+    # not hide it (same reason as in bioimage_to_dask). Everything else that is
+    # not a TIFF goes through BioImage too; tiff_to_dask is the faster direct
+    # path for the TIFF family, and get_file_extension collapses .ome.tiff to
+    # "tiff" so the whole family is caught by the one check.
     source_ext = get_file_extension(in_path)
-    if source_ext == "nd2" or (HAVE_BIOIO and source_ext == "czi"):
+    if source_ext == "nd2" or (
+        HAVE_BIOIO
+        and source_ext not in ("tif", "tiff")
+        # The registry matches whole suffixes, so give it the path with the
+        # query string stripped rather than the last dot-token.
+        and is_supported_image_path(in_path.split("?")[0])
+    ):
+        # Same actionable failure as extract_metadata: a plugin-backed format
+        # whose extra is not installed should name the pip target rather than
+        # fail inside BioImage with a generic "no reader found". Native formats
+        # (ND2, CZI, TIFF) short-circuit to None, so this never fires for them.
+        plugin_hint = missing_plugin_hint(in_path)
+        if plugin_hint:
+            raise ImportError(plugin_hint)
         darr, dims = bioimage_to_dask(in_path)
     else:
         darr, dims = tiff_to_dask(in_path)
@@ -3110,7 +3127,7 @@ def _convert_file_worker(
 def convert_folder(
     input_dir: str | Path,
     output_dir: str | Path,
-    patterns: str = "*.tif,*.tiff,*.nd2,*.czi",
+    patterns: str = DEFAULT_INPUT_PATTERN_STR,
     recurse: bool = True,
     channels: str | None = None,
     times: str | None = None,
@@ -4773,7 +4790,7 @@ if __name__ == "__main__":
     def run(
         inp: str,
         out: str,
-        patterns: str = "*.tif,*.tiff,*.nd2,*.czi",
+        patterns: str = DEFAULT_INPUT_PATTERN_STR,
         recurse: bool = True,
         channels: str | None = None,
         times: str | None = None,

@@ -300,7 +300,7 @@ class ParameterManager:
         return {
             "input": {
                 "input_path": "Path to raw data file or directory",
-                "input_type": "File type (nd2, czi, ome_tiff, tiff_folder, auto)",
+                "input_type": "File type (auto, tiff_folder, nd2, czi, ome_tiff, tiff, ome_zarr, zarr, lif, dv, sldy, bioformats)",
                 "nd2_reader_mode": "ND2 reader mode (nd2_direct or auto)",
                 "raw_pattern": "Filename pattern for TIFF directories",
                 "tiff_scene_layout": "TIFF-folder scene layout (auto, single_scene, flat_multi_scene, subdir_per_scene)",

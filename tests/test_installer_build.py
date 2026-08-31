@@ -4520,7 +4520,19 @@ def _strip_comments(text: str) -> str:
 # incompatible with this project's BSD-3-Clause licence, so none of these may
 # be downloaded or installed by an installer — not even from a fork release we
 # host ourselves, which would make this project a distributor of GPL binaries.
-GPL_FORBIDDEN_IN_INSTALLERS = ["aicspylibczi", "bioio-czi", "pyqt6"]
+GPL_FORBIDDEN_IN_INSTALLERS = [
+    "aicspylibczi",
+    "bioio-czi",
+    "pyqt6",
+    # bioio-bioformats pulls bffile (GPL-2.0-or-later) and the GPL-2.0
+    # Bio-Formats jars. Opt-in extra only: pip install bfs2[bioformats].
+    "bioio-bioformats",
+    "bffile",
+    # bioio-lif is MIT but requires GPLv3 readlif. Opt-in extra only:
+    # pip install bfs2[lif].
+    "bioio-lif",
+    "readlif",
+]
 
 
 @pytest.mark.unit
