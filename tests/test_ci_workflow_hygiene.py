@@ -382,3 +382,41 @@ def test_installer_staging_rejects_a_wheel_whose_hash_is_not_pinned():
     assert re.search(r'if \[ "\$UNPINNED" = "1" \]; then\s*\n\s*exit 1', run), (
         "an unpinned staged wheel must fail the build"
     )
+
+
+def test_windows_tests_keep_their_temp_files_inside_a_defender_exclusion():
+    """pytest's tmp tree must sit somewhere Defender is told to leave alone.
+
+    Left at the default, tmp_path lands in the runner service's own %TEMP%,
+    which none of the exclusion paths cover. Real-time scanning then holds a
+    brief handle on each newly written file, and zarr's LocalStore._atomic_write
+    ends every write with ``os.replace(tmp, final)`` -- which Windows fails with
+    "[WinError 5] Access is denied" whenever anything else has the destination
+    open. The OME-Zarr suites write hundreds of tiny files per store, so the
+    failure landed on a different test almost every run instead of a stable one.
+
+    Every assertion below is line-anchored against an executable statement. A
+    substring check would pass on the prose in these steps' own comments, which
+    name RUNNER_TEMP and %TEMP% while explaining why they are used.
+    """
+    steps = _tests_workflow()["jobs"]["test-windows"]["steps"]
+
+    exclusion = next(s for s in steps if "Defender" in s.get("name", ""))
+    assert re.search(r'(?m)^\s*"\$\{\{ runner\.temp \}\}",\s*$', exclusion["run"]), (
+        "RUNNER_TEMP must be excluded; it is the parent of the temp root the tests are redirected into"
+    )
+    assert not re.search(r"(?m)^\s*\$env:TEMP,\s*$", exclusion["run"]), (
+        "do not exclude the service account's whole %TEMP% -- Add-MpPreference persists and nothing "
+        "removes it, so a self-hosted runner would be left permanently unscanned there"
+    )
+
+    run_tests = next(s for s in steps if s.get("name") == "Run tests")
+    body = run_tests["run"]
+    assert re.search(r"(?m)^\s*\$tempRoot = Join-Path \$env:RUNNER_TEMP 'pytest'\s*$", body), (
+        "the temp root must be derived from RUNNER_TEMP, which is excluded"
+    )
+    assert re.search(r'--basetemp="\$tempRoot\\bt"', body), "pytest must be told where to put tmp_path"
+    for var in ("$env:TMP", "$env:TEMP"):
+        assert re.search(rf"(?m)^\s*{re.escape(var)} = \$tempRoot\s*$", body), (
+            f"{var} must be redirected too, so tempfile-using libraries follow pytest"
+        )

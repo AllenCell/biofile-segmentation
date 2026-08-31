@@ -361,6 +361,30 @@ one PR (#578), each time while "fixing" the previous one:
 - **A script that overwrites a canonical file per-variant must restore it on the default
   path too**, or "default" silently runs the last variant while reporting `default`.
 
+### Windows CI `WinError 5` — it is Defender, not your diff
+A Windows-only `PermissionError: [WinError 5] Access is denied` that lands on a **different test
+each run** is the signature of Defender real-time scanning, not a bug in the code under test.
+- **Where it surfaces:** zarr's `LocalStore._atomic_write` ends every write with
+  `os.replace(tmp, final)`, and Windows fails that call outright when anything else holds the
+  destination open. The OME-Zarr suites write hundreds of tiny files per store, so they lose this
+  race far more often than anything else — but the failing test moves (`test_sharded_pyramid_levels_round_trip`,
+  `test_overwrite_publish_failure_points_at_staging_not_at_a_rerun`,
+  `test_convert_single_file_image_compliant_omero`), which is exactly why it reads as "unrelated to my PR".
+- **Root cause:** `pytest`'s `tmp_path` defaults to the runner *service account's* `%TEMP%
+  (C:\Windows\ServiceProfiles\NetworkService\AppData\Local\Temp)`. The Defender exclusion step
+  listed `github.workspace`, `runner.temp`, the uv cache and the tool cache — **none of which is that
+  directory**. Every temp file the suite wrote was therefore scanned.
+- **Fix:** redirect `TMP`/`TEMP` and `--basetemp` into a child of `RUNNER_TEMP`, which is already
+  excluded. Do **not** "fix" it by adding the service account's `$env:TEMP` to the exclusion list:
+  `Add-MpPreference` persists across jobs and reboots and nothing here removes it, so on a
+  self-hosted runner that leaves the account's entire temp directory unscanned forever — a far
+  bigger exposure than the flake. `tests/test_ci_workflow_hygiene.py::test_windows_tests_keep_their_temp_files_inside_a_defender_exclusion`
+  guards both halves, with line-anchored matches so the steps' own explanatory comments (which name
+  `RUNNER_TEMP` and `%TEMP%`) cannot satisfy them. **File**: `.github/workflows/test.yml`.
+- **Diagnosis rule:** before blaming a PR for a Windows-only failure, check whether the same
+  `WinError 5` appears on `main` and whether the failing test *changes between attempts on the same
+  SHA*. Both were true here. Re-running does not help — the flake just moves.
+
 ### Line Endings (CRITICAL - Windows Development)
 - **ALWAYS use LF (Linux) line endings** - never CRLF (Windows)
 - This repo uses LF even though developed on Windows
