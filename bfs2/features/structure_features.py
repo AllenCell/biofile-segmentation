@@ -66,6 +66,12 @@ def discover_structure_masks(scene_dir: Path) -> dict[str, dict[tuple[int, int],
 
 
 def _find_compartment_mask(comp_dir: Path, pattern: str, tp: int) -> Path | None:
+    """Return the compartment mask for timepoint ``tp``, or ``None``.
+
+    Never falls back to another timepoint's mask: measuring structure overlap
+    against the wrong frame silently produces plausible-but-wrong numbers.
+    A single mask carrying no ``_T<n>`` token is treated as timepoint-invariant.
+    """
     candidates = (
         sorted(comp_dir.glob(pattern)) or sorted(comp_dir.glob("*_cp_masks*.tif")) or sorted(comp_dir.glob("*.tif"))
     )
@@ -73,7 +79,18 @@ def _find_compartment_mask(comp_dir: Path, pattern: str, tp: int) -> Path | None
         ftp = _tp_of(f.name)
         if ftp == tp or (ftp is None and len(candidates) == 1):
             return f
-    return candidates[0] if candidates else None
+    if candidates:
+        logger.warning(
+            "No compartment mask for timepoint %d in %s (pattern %r); skipping this timepoint. "
+            "Candidates seen: %s. Name the mask with a matching _T%d token, or provide a single "
+            "mask with no _T token if it applies to every timepoint.",
+            tp,
+            comp_dir,
+            pattern,
+            [f.name for f in candidates],
+            tp,
+        )
+    return None
 
 
 def _find_raw(raw_dir: Path, ch: int, tp: int) -> Path | None:
@@ -238,21 +255,31 @@ def measure_structure_for_scene(
                         flat_inst = struct_inst.ravel()
                         flat_comp = comp.ravel()
                         overlap = (flat_inst > 0) & (flat_comp > 0)
-                        n_inst = inst_ids.size
                         n_comp = labels.size
                         if overlap.any() and n_comp:
                             inst_pos = np.searchsorted(inst_ids, flat_inst[overlap])
                             comp_pos = np.searchsorted(labels, flat_comp[overlap])
-                            # contingency[instance, compartment] = overlap voxels
-                            contingency = np.zeros((n_inst, n_comp), dtype=np.int64)
-                            np.add.at(contingency, (inst_pos, comp_pos), 1)
-                            best_comp = contingency.argmax(axis=1)
-                            best_overlap = contingency[np.arange(n_inst), best_comp]
-                            for k in range(n_inst):
-                                if best_overlap[k] > 0:
-                                    owner = int(labels[best_comp[k]])
-                                    counts[owner] = counts.get(owner, 0) + 1
-                                    vols.setdefault(owner, []).append(int(inst_vox[inst_ids[k]]))
+                            # N13: tally the (instance, compartment) contingency
+                            # sparsely. A dense (n_inst x n_comp) int64 matrix is
+                            # 128 MB at 4000x4000 while only the co-occurring
+                            # pairs carry information, and most instances touch
+                            # one or two compartments.
+                            key = inst_pos.astype(np.int64) * n_comp + comp_pos
+                            uniq, pair_counts = np.unique(key, return_counts=True)
+                            u_inst = uniq // n_comp
+                            u_comp = uniq % n_comp
+                            # Segmented argmax: sort by (instance asc, count desc);
+                            # lexsort is stable and ``uniq`` is ascending, so ties
+                            # keep the lowest compartment index - matching what
+                            # ``contingency.argmax(axis=1)`` returned.
+                            order = np.lexsort((-pair_counts, u_inst))
+                            inst_sorted = u_inst[order]
+                            first = np.concatenate(([0], np.nonzero(np.diff(inst_sorted))[0] + 1))
+                            win_comp = u_comp[order][first]
+                            for k, cpos in zip(inst_sorted[first], win_comp, strict=True):
+                                owner = int(labels[cpos])
+                                counts[owner] = counts.get(owner, 0) + 1
+                                vols.setdefault(owner, []).append(int(inst_vox[inst_ids[k]]))
                     for lab in labels:
                         r = _row(tp, lab)
                         n = counts.get(int(lab), 0)

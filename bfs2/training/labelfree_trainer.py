@@ -14,6 +14,7 @@ Staging (collection + split, :func:`prepare_lf_staging`) is GPU-free and unit-te
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -173,6 +174,74 @@ def _load_volume(path: Path) -> np.ndarray:
             f"Multi-channel volumes must be split into single-channel files first."
         )
     return arr.astype(np.float32)
+
+
+def _volume_shape(path: Path) -> tuple[int, int, int]:
+    """``(Z, Y, X)`` of a TIFF volume, read from the header without decoding pixels.
+
+    Matches :func:`_load_volume`'s squeeze-then-require-3D contract, so callers that
+    only need the shape (steps-per-epoch estimate, per-stack report table) do not
+    decompress and cast every training volume to float32 — a full extra pass over
+    the whole training set, twice, before the first training step.
+
+    Raises:
+        ValueError: If the volume is not 3D after dropping size-1 axes.
+    """
+    with tifffile.TiffFile(str(path)) as tf:
+        raw_shape = tuple(int(n) for n in tf.series[0].shape)
+    squeezed = tuple(n for n in raw_shape if n != 1)
+    if len(squeezed) != 3:
+        raise ValueError(
+            f"Expected a 3D volume (Z, Y, X) from {path}, got shape {raw_shape}. "
+            f"Multi-channel volumes must be split into single-channel files first."
+        )
+    return squeezed  # type: ignore[return-value]
+
+
+def resolve_oversample_sources(
+    pairs: Sequence[LFSourcePair],
+    *,
+    fallback_project: Path | None,
+    explicit_predictions_csv: Path | None,
+) -> list[tuple[LFSourcePair, Path, Path]]:
+    """Resolve ``(pair, project_dir, predictions_csv)`` for each oversamplable stack.
+
+    Each pair carries its own source project in ``dataset_dir``. Resolving one
+    arbitrary project for the whole run (``next(iter({p.dataset_dir ...}))`` over a
+    *set*, so the winner also varied between launches) meant that in a pooled
+    multi-plate run every other plate's stacks looked up gold masks under the wrong
+    plate, found none, and silently trained unweighted. Mirrors the per-pair
+    resolution ``labelfree_seg_eval.run_seg_eval`` already does.
+
+    Pairs whose project or predictions CSV cannot be resolved are dropped (with a
+    warning) rather than mapped onto a neighbour's project.
+    """
+    from bfs2.training.labelfree_oversample import resolve_predictions_csv
+
+    csv_cache: dict[Path, Path | None] = {}
+    resolved: list[tuple[LFSourcePair, Path, Path]] = []
+    for pair in pairs:
+        project = pair.dataset_dir or fallback_project
+        if project is None:
+            logger.warning(
+                "Oversampling: %s has no source project (dataset_dir unset and no project_dirs); "
+                "that stack trains unweighted. Stage it from a project dir, or pass --project-dirs.",
+                pair.stem,
+            )
+            continue
+        if project not in csv_cache:
+            csv_cache[project] = resolve_predictions_csv(project, explicit_predictions_csv)
+        predictions_csv = csv_cache[project]
+        if predictions_csv is None:
+            logger.warning(
+                "Oversampling: no classifier predictions CSV under %s (for %s); that stack trains "
+                "unweighted. Run the classifier for that project, or pass --predictions-csv.",
+                project,
+                pair.stem,
+            )
+            continue
+        resolved.append((pair, project, predictions_csv))
+    return resolved
 
 
 def zscore(volume: np.ndarray) -> np.ndarray:
@@ -1413,7 +1482,7 @@ def finetune_labelfree(
             return max(1, per * max(1, len(staging.train_pairs)))
         total = 0
         for p in staging.train_pairs:
-            spatial = _load_volume(p.input_path).shape
+            spatial = _volume_shape(p.input_path)
             total += len(
                 _chunk_coords(
                     tile_starts(tuple(spatial), tuple(roi), request.tile_overlap),
@@ -1440,11 +1509,16 @@ def finetune_labelfree(
             _warmup_epochs,
         )
 
-    # ---- Phenotype (mitotic) oversampling plan: per-stem tile flags (built once) ----
+    # ---- Phenotype (mitotic) oversampling plan: per-stack tile flags (built once) ----
     # Active when oversample_fraction>0 or class_fraction_rules are set; needs the project's
     # gold masks + classifier predictions. Skips gracefully (training runs unweighted) when
     # the project / predictions / gold masks can't be resolved.
-    oversample_flags: dict[str, list[bool]] = {}
+    # Keyed by pair.input_path, NOT pair.stem: collect_lf_pairs globs several dataset_dirs
+    # and derives the stem from the file name, so two plates that both hold e.g.
+    # "scene0_bf.tif" produce two pairs with the same stem. Keying by stem let the second
+    # plate's flags overwrite the first's, and every read then applied one stack's mitotic
+    # tile map to the other stack. input_path is unique per pair.
+    oversample_flags: dict[Path, list[bool]] = {}
     oversample_rules = []
     if request.class_fraction_rules:
         from bfs2.training.sampling import parse_class_fraction_rules
@@ -1460,25 +1534,25 @@ def finetune_labelfree(
         request.oversample_fraction > 0.0 or bool(oversample_rules)
     ) and request.patch_sampling == "tile"
     if oversample_active:
-        from bfs2.training.labelfree_oversample import resolve_predictions_csv
-
-        pair_dirs = {p.dataset_dir for p in staging.train_pairs if p.dataset_dir}
-        project_dir = next(iter(pair_dirs), None) or (request.project_dirs[0] if request.project_dirs else None)
-        predictions_csv = (
-            resolve_predictions_csv(project_dir, request.predictions_csv) if project_dir is not None else None
+        sources = resolve_oversample_sources(
+            staging.train_pairs,
+            fallback_project=request.project_dirs[0] if request.project_dirs else None,
+            explicit_predictions_csv=request.predictions_csv,
         )
-        if project_dir is None or predictions_csv is None:
+        if not sources:
             logger.warning("Oversampling requested but no project/predictions CSV resolved; training unweighted.")
         else:
             logger.info(
-                "Phenotype oversampling on: predictions=%s target_fraction=%.3f",
-                predictions_csv.name,
+                "Phenotype oversampling on: %d/%d stacks resolved, predictions=%s target_fraction=%.3f",
+                len(sources),
+                len(staging.train_pairs),
+                ", ".join(sorted({csv.name for _p, _d, csv in sources})),
                 request.oversample_fraction,
             )
-            for pair in staging.train_pairs:
+            for pair, pair_project, predictions_csv in sources:
                 flags = _stack_oversample_flags(
                     pair,
-                    project_dir,
+                    pair_project,
                     predictions_csv,
                     roi,
                     request.tile_overlap,
@@ -1488,7 +1562,7 @@ def finetune_labelfree(
                     min_confidence=request.class_min_confidence,
                 )
                 if flags is not None and any(flags):
-                    oversample_flags[pair.stem] = flags
+                    oversample_flags[pair.input_path] = flags
             if not oversample_flags:
                 logger.warning("Oversampling: no oversample tiles found across stacks; training unweighted.")
 
@@ -1499,10 +1573,10 @@ def finetune_labelfree(
     stack_stats: list[StackStat] = []
     _stat_rng = np.random.default_rng(request.seed)
     for p in staging.train_pairs:
-        spatial = tuple(_load_volume(p.input_path).shape)
+        spatial = _volume_shape(p.input_path)
         coords = _tile_starts(spatial, tuple(roi), request.tile_overlap)
         n_tiles = len(coords)
-        flags = oversample_flags.get(p.stem, [])
+        flags = oversample_flags.get(p.input_path, [])
         # Tiles actually trained/epoch: derive from the SAME per-stack sampling order the training
         # loop draws -- random crops (max(1, patches_per_volume)) for patch_sampling="random", or the
         # (possibly duplicated) oversampled/permuted tile order for "tile" -- then apply the loop's
@@ -1532,7 +1606,7 @@ def finetune_labelfree(
         _rep_rng = np.random.default_rng(request.seed)
         crops_per_epoch, boosted_over = 0, 0
         for p, s in zip(staging.train_pairs, stack_stats):
-            flags = oversample_flags.get(p.stem, [])
+            flags = oversample_flags.get(p.input_path, [])
             if flags and len(flags) == s.n_tiles:
                 order = _bos(flags, eff_oversample_fraction, _rep_rng)
                 crops_per_epoch += len(order)
@@ -1579,7 +1653,7 @@ def finetune_labelfree(
             stack_w = _load_boundary_weight_cpu(pair, _tgt_spatial) if needs_weight else None
             stack_fg = _load_foreground_cpu(pair, _tgt_spatial) if needs_fg else None
             for x, y, w, fg in iter_tiles(
-                stack_in, stack_tgt, oversample_flags.get(pair.stem), stack_w, stack_fg, drop_last=drop_partial
+                stack_in, stack_tgt, oversample_flags.get(pair.input_path), stack_w, stack_fg, drop_last=drop_partial
             ):
                 if request.augment:
                     from bfs2.training.labelfree_augment import augment_batch

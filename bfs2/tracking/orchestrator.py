@@ -861,7 +861,7 @@ def process_position_group(
         try:
             num_splits = tracker.split_on_outlier_step(k_sigma=outlier_k_sigma)
             if num_splits > 0:
-                logger.info(f"Split {num_splits} tracks on outlier steps")
+                logger.info(f"Outlier splitting created {num_splits} new track segments")
         except Exception as e:
             logger.warning(f"Outlier splitting failed: {e}")
             if debug_mode:

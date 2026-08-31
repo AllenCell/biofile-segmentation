@@ -2115,6 +2115,111 @@ def _emit_separate_compartment_tables(
     return out
 
 
+def read_existing_scene_timepoints(output_file) -> set[tuple[str, int]]:
+    """Distinct ``(scene_id, timepoint)`` pairs already present in a features CSV.
+
+    Backs ``feat_skip_if_exists``. The CSV holds one row per **object**, so it is
+    millions of rows for a few hundred distinct pairs; the previous
+    ``DataFrame.iterrows()`` built a pandas Series per row and was ~300x slower
+    than deduplicating and zipping the two columns.
+
+    ``scene_id`` is read as text. Left to infer, pandas parses the scene labels
+    ``001`` and ``1`` as the same number, so the returned keys would collide and a
+    timepoint measured in one scene would be skipped in the other.
+
+    Returns an empty set (and writes a warning) when the file can't be read or
+    lacks the key columns — the caller then reprocesses everything, which is
+    correct-but-slow rather than silently skipping real work.
+    """
+    try:
+        df = pd.read_csv(
+            win_safe_path(output_file),
+            usecols=["scene_id", "timepoint"],
+            dtype={"scene_id": "string"},
+        )
+        # ``astype(int)`` truncates, so a corrupt ``1.5`` became the key T1 and the
+        # run skipped a timepoint that had never been measured. Coerce first and
+        # keep only whole numbers; anything else is not a timepoint this pipeline
+        # ever wrote, so dropping it re-measures (correct-but-slow) instead.
+        timepoints = pd.to_numeric(df["timepoint"], errors="coerce")
+        keep = df["scene_id"].notna() & timepoints.notna() & timepoints.mod(1).eq(0)
+        keys = pd.DataFrame(
+            {"scene_id": df.loc[keep, "scene_id"].astype(str), "timepoint": timepoints[keep].astype(int)}
+        ).drop_duplicates()
+        return set(zip(keys["scene_id"], keys["timepoint"], strict=True))
+    except Exception as e:  # noqa: BLE001 - a bad cache must not abort the run
+        sys.stderr.write(
+            f"[warn] Could not read existing features CSV for the feat_skip_if_exists check: "
+            f"{output_file}: {e}. Every (scene_id, timepoint) pair will be re-measured this run "
+            f"(correct, just slower). To restore skipping, make that CSV readable with "
+            f"'scene_id' and 'timepoint' columns, or set feat_skip_if_exists=False to stop "
+            f"attempting the check.\n"
+        )
+        return set()
+
+
+def merge_retained_feature_rows(output_file, new_df: pd.DataFrame) -> pd.DataFrame:
+    """Rows already in ``output_file`` plus ``new_df``, newly measured rows winning.
+
+    ``feat_skip_if_exists`` drops the already-measured ``(scene_id, timepoint)``
+    pairs from the task list, so the final assembly holds only the pairs that were
+    (re)measured this run. Writing that straight over ``output_file`` deleted every
+    row the previous run had produced — a partial rerun that added one timepoint
+    left a CSV containing *only* that timepoint.
+
+    Rows are de-duplicated on ``(scene_id, timepoint, object_id)`` with the new row
+    kept, so re-measuring a pair replaces it instead of doubling it.
+
+    ``scene_id`` is read and compared as text, never as a number: pandas parses the
+    scene labels ``001`` and ``1`` as the same value, which made the de-duplication
+    key collapse rows belonging to *different* scenes and silently discard them.
+
+    Returns ``new_df`` unchanged when the existing table cannot be read: losing the
+    older rows is bad, but writing nothing at all is worse.
+    """
+    if not safe_path_exists(output_file):
+        return new_df
+    try:
+        old_df = pd.read_csv(win_safe_path(output_file), dtype={"scene_id": "string"})
+    except Exception as e:  # noqa: BLE001 - an unreadable prior table must not abort the run
+        sys.stderr.write(
+            f"[warn] Could not read existing features CSV to preserve skipped rows: {e}. "
+            f"Writing only the rows measured this run; re-run with feat_skip_if_exists=False "
+            f"to rebuild the full table.\n"
+        )
+        return new_df
+    if old_df.empty:
+        return new_df
+
+    combined = pd.concat([old_df, new_df], ignore_index=True)
+    # Same key convention as the CP merge: scene_id only when BOTH tables carry it.
+    # A partial key would collapse distinct objects (two scenes both have object 1),
+    # so anything less than the full key means "concatenate, de-duplicate nothing".
+    old_cols, new_cols = set(old_df.columns), set(new_df.columns)
+    key_cols: list[str] = []
+    if {"timepoint", "object_id"} <= old_cols & new_cols and ("scene_id" in old_cols) == ("scene_id" in new_cols):
+        key_cols = ["timepoint", "object_id"]
+        if "scene_id" in old_cols:
+            key_cols.insert(0, "scene_id")
+    if key_cols:
+        # Compare timepoint/object_id numerically when both tables parse as numbers
+        # (int 1 vs float 1.0 must collapse) and as text otherwise. scene_id is ALWAYS
+        # text: it is a label, and comparing it numerically makes "001" and "1" the
+        # same key, dropping one scene's rows. Built as a separate frame so the written
+        # columns keep their original dtypes.
+        key_frame = {}
+        for col in key_cols:
+            if col == "scene_id":
+                key_frame[col] = combined[col].astype(str)
+                continue
+            numeric = pd.to_numeric(combined[col], errors="coerce")
+            key_frame[col] = numeric if numeric.notna().all() else combined[col].astype(str)
+        duplicated = pd.DataFrame(key_frame).duplicated(keep="last")
+        combined = combined.loc[~duplicated].reset_index(drop=True)
+    sys.stderr.write(f"[info] Preserved {len(combined) - len(new_df)} previously measured row(s) from {output_file}\n")
+    return combined
+
+
 def _parse_mem_budget_gb(params: dict | None) -> float | None:
     """``feat_memory_limit`` as a usable GPU budget in GB, or None for "unset".
 
@@ -2441,20 +2546,11 @@ def run_feature_extraction_pipeline(
     skip_if_exists = str(params.get("feat_skip_if_exists", "False")).lower() in ("true", "1", "yes")
     existing_scene_timepoints: set[tuple[str, int]] = set()
     if skip_if_exists and safe_path_exists(output_file):
-        try:
-            # Note: pd is already imported at module level, don't re-import locally
-            existing_df = pd.read_csv(win_safe_path(output_file), usecols=["scene_id", "timepoint"])
-            existing_scene_timepoints = {
-                (str(row["scene_id"]), int(row["timepoint"])) for _, row in existing_df.iterrows()
-            }
-            if existing_scene_timepoints:
-                sys.stderr.write(
-                    f"[info] Skip-if-exists: found {len(existing_scene_timepoints)} existing (scene, timepoint) combinations\n"
-                )
-            del existing_df  # Free memory
-        except Exception as e:
-            sys.stderr.write(f"[warn] Could not read existing features CSV for skip check: {e}\n")
-            existing_scene_timepoints = set()
+        existing_scene_timepoints = read_existing_scene_timepoints(output_file)
+        if existing_scene_timepoints:
+            sys.stderr.write(
+                f"[info] Skip-if-exists: found {len(existing_scene_timepoints)} existing (scene, timepoint) combinations\n"
+            )
 
     # Clean up leftover temp scene files from prior interrupted runs
     for _stale in output_dir.glob("_scene_tmp_*.csv"):
@@ -3048,6 +3144,11 @@ def run_feature_extraction_pipeline(
                     sys.stderr.write(f"[warn] Failed to read scene CSV {_csv_path}: {_e}\n")
         if _dfs:
             _final_df = pd.concat(_dfs, ignore_index=True)
+            # Skip-if-exists removed the already-measured (scene, timepoint) pairs
+            # from the task list, so _final_df holds ONLY the newly measured ones.
+            # Writing it straight out deleted every row the previous run produced.
+            if existing_scene_timepoints:
+                _final_df = merge_retained_feature_rows(output_file, _final_df)
             # Sort by scene, timepoint, object_id (numeric, not lexicographic)
             _sort_cols = [c for c in ["scene_id", "timepoint", "object_id"] if c in _final_df.columns]
             if _sort_cols:

@@ -230,6 +230,27 @@ def _parse_base_models(base_models: str) -> list[str]:
     return [m.strip() for m in raw.split(",") if m.strip()]
 
 
+def _is_loopback_host(host: str) -> bool:
+    """Return True when binding to ``host`` keeps the socket on this machine.
+
+    Anything else (a routable address, a hostname, or the ``0.0.0.0`` / ``::``
+    wildcards) makes the unauthenticated REST service reachable off-box, which
+    is worth a warning. Unparseable values are treated as non-loopback: the
+    warning is cheap and a silent wildcard bind is not.
+    """
+    import ipaddress
+
+    candidate = host.strip().strip("[]")
+    if not candidate:
+        return False
+    if candidate.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(candidate).is_loopback
+    except ValueError:
+        return False
+
+
 def _looks_like_absolute_path(path_str: str) -> bool:
     """Return True for POSIX, UNC, or Windows drive-qualified absolute paths."""
     path = Path(path_str)
@@ -3546,7 +3567,7 @@ class BFS2CLI:
 
     def service(
         self,
-        host: str = "0.0.0.0",
+        host: str = "127.0.0.1",
         port: int = 8000,
         reload: bool = False,
         workers: int = 1,
@@ -3554,8 +3575,19 @@ class BFS2CLI:
         """
         Start the BFS2 REST API server.
 
+        Binds to loopback by default. The service has no authentication,
+        authorization or rate limiting, and its endpoints run pipeline stages and
+        read/write arbitrary paths on the host — so the previous ``0.0.0.0``
+        default exposed all of that to every machine that could reach the port.
+        Keep the loopback bind when a reverse proxy that terminates auth runs on
+        this host: a proxy does not stop a client from connecting to the Uvicorn
+        port directly and bypassing it. If a non-loopback bind is genuinely
+        required, restrict the port to the trusted proxy's addresses with
+        firewall or security-group rules.
+
         Args:
-            host: Host address to bind to
+            host: Host address to bind to. Defaults to loopback; anything else
+                is reachable off-box and is warned about.
             port: Port number to listen on
             reload: Enable auto-reload for development
             workers: Number of worker processes
@@ -3566,6 +3598,16 @@ class BFS2CLI:
             print("Error: uvicorn not installed.")
             print("Install with: pip install bfs2[fastapi]")
             sys.exit(1)
+
+        if not _is_loopback_host(host):
+            print(
+                f"WARNING: binding the BFS2 API to {host} exposes it beyond this machine. "
+                f"The service has no authentication and its endpoints can read and write "
+                f"arbitrary host paths. Use --host 127.0.0.1 when the reverse proxy that "
+                f"terminates authentication runs on this host — a proxy does not block direct "
+                f"connections to this port. For a non-loopback bind, restrict the port to the "
+                f"trusted proxy's addresses with firewall or security-group rules."
+            )
 
         print(f"Starting BFS2 API server on http://{host}:{port}")
         print("Press Ctrl+C to stop")
@@ -4859,7 +4901,7 @@ class BFS2CLI:
                             executor.submit(_seg_worker, fi, nf, cf, sf): nf.name for fi, nf, cf, sf in work_items
                         }
                         for future in as_completed(futures):
-                            fi, fname, success, n_obj, err = future.result()
+                            _fi, fname, success, _n_obj, err = future.result()
                             if success:
                                 processed_count += 1
                             else:
@@ -4867,7 +4909,7 @@ class BFS2CLI:
                                 print(f"    FAILED: {fname}: {err}")
                 else:
                     for fi, nf, cf, sf in work_items:
-                        fi_out, fname, success, n_obj, err = _seg_worker(fi, nf, cf, sf)
+                        _fi_out, fname, success, _n_obj, err = _seg_worker(fi, nf, cf, sf)
                         if success:
                             processed_count += 1
                         else:

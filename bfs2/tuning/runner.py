@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import shutil
 import subprocess
 import time
 from collections.abc import Callable, Sequence
@@ -80,13 +81,27 @@ def _default_stage_runner(
         stage,
         "--output-dir",
         output_dir,
-        "--gpu" if gpu else "--no-gpu",
+        # Fire has no implicit negation for a bool keyword: "--no-gpu" is rejected
+        # ("Could not consume arg", exit 2) and every combo of a CPU sweep was
+        # reported failed without the stage ever running.
+        f"--gpu={gpu}",
     ]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return False, f"stage run timed out after {timeout}s"
-    ok = proc.returncode == 0 and "succeeded" in proc.stdout
+    # N30: success is the exit code, nothing else. The old extra condition
+    # `"succeeded" in proc.stdout` matches the FAILURE summary too — a run that
+    # processed nothing prints "Batch Complete: 0/3 succeeded, 3 failed" — so a
+    # fully-failed combo was scored and could win the sweep.
+    #
+    # The exit code is meaningful because `bfs2.cli_entry.main` exits with the
+    # console command's return value -- that propagation is N29, delivered by
+    # #602 (fix/cli-exit-codes), which merges before this PR. Before it, `bfs
+    # batch` exited 0 even when every file failed. The scratch-dir reset in `run_grid` is the second line of
+    # defence: a combo that produces no output fails at scoring rather than being
+    # scored against whatever the previous sweep left behind.
+    ok = proc.returncode == 0
     tail = "\n".join((proc.stdout + proc.stderr).splitlines()[-15:])
     return ok, tail
 
@@ -152,6 +167,22 @@ def run_grid(
         t0 = time.perf_counter()
         try:
             scratch = scratch_root / f"combo_{i:03d}"
+            # Start from an empty scratch dir. Re-running a sweep into the same
+            # root otherwise left the previous run's outputs in place, so a combo
+            # whose stage produced nothing was still scored — on stale results
+            # from a different parameter set.
+            #
+            # A symlinked combo dir (e.g. parked on a fast local disk) must be
+            # unlinked, not rmtree'd: rmtree refuses to recurse through a symlink,
+            # ignore_errors swallowed that, and the following mkdir(exist_ok=True)
+            # then followed the surviving link straight back into the stale target.
+            # Failures are NOT suppressed — a scratch dir that could not be cleared
+            # is exactly the condition this reset exists to prevent, so it must
+            # fail the combo (outer except) instead of scoring stale output.
+            if scratch.is_symlink() or (scratch.exists() and not scratch.is_dir()):
+                scratch.unlink()
+            elif scratch.exists():
+                shutil.rmtree(scratch)
             scratch.mkdir(parents=True, exist_ok=True)
             if reuse_preprocess is not None:
                 _link_preprocessed(scratch, Path(reuse_preprocess))
