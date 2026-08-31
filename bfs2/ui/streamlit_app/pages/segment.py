@@ -2664,6 +2664,15 @@ def run_segmentation_action(params: dict):
             f"Auto-scaled batch_workers to {batch_workers} (matching {len(gpu_devices_resolved)} GPUs)"
         )
 
+    # Two parallelism layers must not both claim the same GPUs: this page pins
+    # each worker to a scheduler-assigned device, so the nuclei/cyto compartment
+    # split inside run_segmentation may only take a second device when this loop
+    # is single-threaded. The rule lives in compartment_split_policy so this
+    # path, the headless CLI loop and run_segmentation_batch cannot drift apart.
+    from bfs2.segmentation.orchestrator import SPLIT_FLAG, compartment_split_policy
+
+    params[SPLIT_FLAG] = compartment_split_policy(n_workers=batch_workers)
+
     requested_slots = int(get_param(params, "seg_gpu_slots_per_device", 1))
     auto_tune = bool(get_param(params, "seg_gpu_auto_tune", True))
 

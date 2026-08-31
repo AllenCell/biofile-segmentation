@@ -501,7 +501,11 @@ class SegmentationRequest(BaseRequest):
     clear_cache: bool = True
     mixed_precision: bool = False
     use_bfloat16: bool = False  # Cellpose bf16 weights; False (fp32) faster on Blackwell GPUs
-    use_tensorrt: bool = False  # TensorRT optimization for Cellpose inference
+    # Default ON: measured 3.2x (full-res) to 44x (with ROI+downsample) faster
+    # than PyTorch with identical masks, and 31% less peak VRAM
+    # (docs/performance-benchmark.md). Degrades to PyTorch if tensorrt is
+    # absent or an engine build fails, so enabling it by default is safe.
+    use_tensorrt: bool = True  # TensorRT optimization for Cellpose inference
     generate_performance_report: bool = False  # Save timing CSV after segmentation
 
     # Input overrides (bypass auto-selection)

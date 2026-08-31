@@ -61,6 +61,7 @@ nav:
       - Pipeline Tuning (bfs tune): pipeline-tuning.md
       - Nellie Structure Tuning: nellie_structure_tuning.md
       - CLI Usage: cli.md
+      - Performance Benchmark: performance-benchmark.md
       - Fine-Tuning Cellpose Models: cellpose-finetuning.md
       - Data Viewer: data-viewer.md
       - Plugin System: PLUGINS.md

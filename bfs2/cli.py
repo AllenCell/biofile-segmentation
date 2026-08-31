@@ -5553,6 +5553,18 @@ class BFS2CLI:
 
                 print(f"  Processing {len(work_items)} timepoints with {n_workers} workers on {n_gpus} GPU(s)")
 
+                # Two parallelism layers must not both claim the same GPUs: this
+                # loop pins each worker to a scheduler-assigned device, so the
+                # nuclei/cyto compartment split inside run_segmentation may only
+                # take a second device when this loop is single-threaded. The rule
+                # itself lives in compartment_split_policy so this path, the
+                # Streamlit loop and run_segmentation_batch cannot drift apart.
+                # params is passed to the request as extra_params by reference, so
+                # stamping it here covers every worker.
+                from bfs2.segmentation.orchestrator import SPLIT_FLAG, compartment_split_policy
+
+                params[SPLIT_FLAG] = compartment_split_policy(n_workers=n_workers)
+
                 processed_count = 0
                 failed_count = 0
 

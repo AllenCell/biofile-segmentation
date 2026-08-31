@@ -767,3 +767,26 @@ def test_seg_compile_model_is_fully_deregistered():
     assert "seg_compile_model" not in SegmentationParameters.__dataclass_fields__
     assert not hasattr(BFS2Configuration, "seg_compile_model")
     assert "compile_model" not in SegmentationRequest.__dataclass_fields__
+
+
+def test_performance_defaults_are_the_benchmarked_optimum():
+    """A new project must start on the measured-optimal GPU settings.
+
+    docs/performance-benchmark.md (RTX PRO 5000, driver 610.47): TensorRT +
+    ROI crop + 2x downsample runs 44x faster than the Cellpose default with
+    identical masks and 31% less peak VRAM, and denoise TRT is 2.1x. Users
+    should not have to discover those flags. slots=1 is deliberate: each extra
+    slot costs ~3.5 GB for no gain on per-stack work.
+
+    label_free_backend stays "pytorch" on purpose — for label-free inference
+    PyTorch measured FASTER than TensorRT (4.3s vs 9.7s per timepoint).
+    """
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    d = {row["Parameter"]: str(row["Value"]).lower() for row in DEFAULT_PARAMS}
+    assert d["seg_use_tensorrt"] == "true"
+    assert d["denoise_use_tensorrt"] == "true"
+    assert d["seg_roi_enable"] == "true"
+    assert d["seg_downsample"] == "2"
+    assert d["seg_gpu_slots_per_device"] == "1"
+    assert d["label_free_backend"] == "pytorch"

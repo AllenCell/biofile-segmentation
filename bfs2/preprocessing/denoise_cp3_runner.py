@@ -620,16 +620,9 @@ def _apply_tensorrt(
         # denoise_cp3_runner.py) in the CP3 env, so sys.path[0] is the runner's own
         # directory and `import bfs2` fails. Add the repo root (three parents up:
         # <repo>/bfs2/preprocessing/runner.py) so the shared TRT module resolves.
-        # APPEND, don't insert(0): when the main env is an installed venv, this
-        # path is its site-packages, which also holds a `tensorrt` package built
-        # for the MAIN interpreter's ABI (cp314t). Prepending shadowed the CP3
-        # env's own tensorrt and every import died with "DLL load failed" —
-        # reported as "not installed", so denoise TRT silently never engaged.
-        # `bfs2` is absent from the CP3 env, so it still resolves from the
-        # appended path; same-named packages keep the CP3 env's version.
         repo_root = str(Path(__file__).resolve().parents[2])
         if repo_root not in sys.path:
-            sys.path.append(repo_root)
+            sys.path.insert(0, repo_root)
 
         from bfs2.segmentation.trt_compile import compile_model_trt
     except Exception as exc:

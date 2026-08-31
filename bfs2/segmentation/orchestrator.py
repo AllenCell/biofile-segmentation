@@ -422,7 +422,14 @@ def _trt_cache_for(
     """
     if is_custom:
         return Path(resolved_model).parent / ".trt_cache"
-    return Path(project_root) / ".trt_cache"
+    # Built-ins cache under the project. An empty/relative project_root would
+    # make this CWD-relative, so the same model re-builds its engine (~40-60s)
+    # whenever the process is launched from a different directory — and the
+    # .plan files land wherever that was. Anchor to an absolute path.
+    root = Path(project_root)
+    if not root.is_absolute():
+        root = (Path.cwd() / root).resolve()
+    return root / ".trt_cache"
 
 
 def _format_model_source(role: str, model_path_or_type: str) -> str:
@@ -445,6 +452,36 @@ def _trt_in_channels(compartment: str, backbone: str | None) -> int | None:
     if compartment == "cyto" and backbone is not None and backbone != "sam_vitl":
         return 2
     return None
+
+
+SPLIT_FLAG = "_seg_allow_compartment_split"
+
+
+def compartment_split_policy(*, n_workers: int) -> str:
+    """SPLIT_FLAG value for a dispatcher running ``n_workers`` timepoint workers.
+
+    THE RULE LIVES HERE, and every batch dispatcher must stamp its params with
+    it: run_segmentation_batch, the headless CLI loop (cli.py) and the Streamlit
+    loop (pages/segment.py) each have their OWN worker pool — fixing only one
+    leaves the others oversubscribing the GPUs (which is exactly what happened:
+    the orchestrator was fixed first and the CLI path was unaffected).
+    """
+    return "true" if int(n_workers) <= 1 else "false"
+
+
+def compartment_split_allowed(params: dict[str, Any]) -> bool:
+    """Whether nuclei/cyto may be split across two GPUs for this timepoint.
+
+    Internal plumbing set by ``run_segmentation_batch``: it is False whenever
+    more than one timepoint worker is running, because the scheduler has already
+    pinned each worker to its own device. Two layers both claiming the same GPUs
+    put 4 concurrent inferences on 2 devices and degraded per-compartment
+    inference from 17.2 s to 64.1 s (docs/performance-benchmark.md).
+
+    Defaults True so direct callers (``run_segmentation_pipeline``, tests) keep
+    the single-worker behaviour.
+    """
+    return str(params.get(SPLIT_FLAG, "true")).strip().lower() in ("true", "1", "yes")
 
 
 def _maybe_compile_model(
@@ -472,7 +509,18 @@ def _maybe_compile_model(
 
     from bfs2.segmentation.trt_compile import compile_model_trt
 
-    trt_cache = cache_dir or Path.cwd() / ".trt_cache"
+    if cache_dir is None:
+        # Every in-tree caller passes cache_dir (derived per model via
+        # _trt_cache_for). A CWD fallback silently rebuilds engines when the
+        # process starts elsewhere, so make the degrade visible.
+        cache_dir = Path.cwd() / ".trt_cache"
+        logger.warning(
+            "No TensorRT cache dir supplied for %s — using %s. Engines will rebuild "
+            "if the pipeline is next launched from a different directory.",
+            model_name,
+            cache_dir,
+        )
+    trt_cache = cache_dir
     batch_size = int(params.get("seg_batch_size", "64"))
     with performance_timer("model_compilation", model=model_name, backend="tensorrt"):
         return compile_model_trt(
@@ -508,12 +556,23 @@ def _get_postprocess_executor() -> ThreadPoolExecutor:
     return _postprocess_executor
 
 
-def submit_async_postprocess(func, *args, **kwargs):
+def submit_async_postprocess(func, *args, critical: bool = False, label: str = "", **kwargs):
     """
     Submit a post-processing task to run asynchronously.
 
-    This allows CPU-bound post-processing (like boundary mode) to run
-    in a background thread while GPU segmentation continues.
+    This allows CPU-bound post-processing (like boundary mode) or output I/O to
+    run in a background thread while GPU segmentation continues.
+
+    Parameters
+    ----------
+    critical : bool
+        When True, a failure in this task fails the run:
+        ``wait_for_pending_postprocess`` raises instead of only logging. Use it
+        for anything that produces required output (mask writes) — a swallowed
+        write error would otherwise report success with no file on disk.
+        Best-effort work (debug crops) leaves this False.
+    label : str
+        Human-readable name used in the failure message.
 
     Returns
     -------
@@ -523,7 +582,7 @@ def submit_async_postprocess(func, *args, **kwargs):
     executor = _get_postprocess_executor()
     future = executor.submit(func, *args, **kwargs)
     with _postprocess_lock:
-        _pending_postprocess_futures.append(future)
+        _pending_postprocess_futures.append((future, critical, label or getattr(func, "__name__", "task")))
     return future
 
 
@@ -542,11 +601,20 @@ def wait_for_pending_postprocess(timeout: float | None = None):
         return
 
     logger.info(f"Waiting for {len(pending)} pending post-processing tasks...")
-    for future in as_completed(pending, timeout=timeout):
+    by_future = {entry[0]: entry for entry in pending}
+    critical_failures: list[str] = []
+    for future in as_completed(by_future, timeout=timeout):
+        _, critical, label = by_future[future]
         try:
             future.result()  # Raise any exceptions
         except Exception as e:
-            logger.error(f"Post-processing task failed: {e}")
+            logger.error(f"Post-processing task '{label}' failed: {e}")
+            if critical:
+                critical_failures.append(f"{label}: {e}")
+    if critical_failures:
+        raise RuntimeError(
+            "Required segmentation output failed to write: " + "; ".join(critical_failures)
+        )
 
 
 def shutdown_postprocess_executor():
@@ -3523,7 +3591,8 @@ def run_segmentation(
         _parallel_inference_completed = False
         cyto_future = None
         _inference_executor = None
-        if run_cyto and cyto_vol is not None and model_cache is not None and gpu_device is not None:
+        _split_allowed = compartment_split_allowed(params)
+        if _split_allowed and run_cyto and cyto_vol is not None and model_cache is not None and gpu_device is not None:
             nuclei_pool_map, cyto_pool_map = model_cache
             alt_cyto_devices = sorted(k for k in cyto_pool_map if k >= 0 and k != gpu_device)
             if alt_cyto_devices:
@@ -4726,6 +4795,31 @@ def run_segmentation_batch(
     total_slots = slots_per_device * len(gpu_devices) if gpu else 1
     batch_workers = min(batch_workers, total_slots)
 
+    # Two independent parallelism layers exist and they must not both claim the
+    # same GPUs:
+    #   * timepoint level — batch_workers, one timepoint per worker, each pinned
+    #     to a scheduler-assigned device;
+    #   * compartment level — _process_single_timepoint runs nuclei and cyto
+    #     concurrently on two DIFFERENT devices.
+    # With batch_workers > 1 the scheduler has already handed each worker its own
+    # device, but the compartment split only checked "is there another device in
+    # the cyto pool" and grabbed it — so on 2 GPUs, 2 workers each split across
+    # both, giving 4 concurrent inferences on 2 devices. Measured on 4 timepoints
+    # / 2x RTX PRO 5000: per-compartment inference degraded 17.2s -> 28.4s -> 64.1s
+    # and per-timepoint latency went 38.8s -> 27.9s only because throughput
+    # partly hid it; either layer ALONE delivers ~2x, the combination 1.39x.
+    # Throughput wins by default (batch runs are the common case), so the
+    # compartment split is allowed only when it is the sole layer.
+    allow_compartment_split = compartment_split_policy(n_workers=batch_workers) == "true"
+    if gpu and len(gpu_devices) > 1:
+        logger.info(
+            "GPU parallelism: %d timepoint worker(s) over %d device(s); "
+            "nuclei/cyto compartment split %s",
+            batch_workers,
+            len(gpu_devices),
+            "ENABLED (single worker owns all devices)" if allow_compartment_split else "disabled (each worker owns one device)",
+        )
+
     model_devices: list[int | None] = scheduler.devices if scheduler.enabled else [None]
 
     def _model_key(device: int | None) -> int:
@@ -4848,6 +4942,10 @@ def run_segmentation_batch(
                     temp_params["seg_use_raw"] = "False"
                     if assigned_device is not None:
                         temp_params["seg_gpu_device"] = str(assigned_device)
+                    # Internal plumbing (not a user parameter): tells the
+                    # compartment-level split whether it may use a second device.
+                    # See allow_compartment_split above.
+                    temp_params[SPLIT_FLAG] = "true" if allow_compartment_split else "false"
 
                     # Pairing is enforced upstream: if run_cyto was requested,
                     # cyto_file is always present here. A None cyto_file only
@@ -5078,6 +5176,18 @@ def save_segmentation_results(
 
     # Save nuclei and cyto masks in parallel (independent I/O operations)
     # Use a dedicated local executor to avoid contention with _postprocess_executor
+    #
+    # These writes stay BLOCKING on purpose. Handing them to the async
+    # post-processing executor was measured on the headless CLI path (4 timepoints,
+    # harmonization + boundary reassign, RTX PRO 5000): masks came out
+    # byte-identical but every timepoint was ~0.2 s SLOWER — both writes together
+    # take only 0.43-0.48 s of a 38 s timepoint and already run on two threads, so
+    # the ceiling was ~1.2%, not the 11% a mis-attributed log window suggested.
+    # Going async would also turn "the mask file exists once this returns" from an
+    # invariant into something every caller must remember to drain
+    # (wait_for_pending_postprocess) — one such path was already missing it. Not
+    # worth it. The per-timepoint overhead that IS real lives elsewhere:
+    # harmonization ~1.7 s and ROI detection ~5 s (docs/performance-benchmark.md).
     if nuclei_masks is not None and cyto_masks is not None:
         with ThreadPoolExecutor(max_workers=2, thread_name_prefix="mask_save") as save_executor:
             nuc_future = save_executor.submit(_save_mask, nuclei_masks, nuclei_stem, "nuclei")
@@ -5699,8 +5809,20 @@ def preload_segmentation_models(
         _assert_builtin_model_available("nuclei", nuclei_model, nuclei_is_custom)
     if run_cyto:
         _assert_builtin_model_available("cell", cyto_model, cyto_is_custom)
-    nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, Path.cwd())
-    cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, Path.cwd())
+    # params carries project_root; falling back to the CWD here made built-in
+    # models cache their engines wherever the process happened to start, so a
+    # run from another directory silently rebuilt them.
+    _pool_root = str(params.get("project_root") or "").strip()
+    if not _pool_root:
+        _pool_root = str(Path.cwd())
+        logger.warning(
+            "project_root missing from params — caching built-in TensorRT engines under the "
+            "current directory (%s). Engines will rebuild if the pipeline is next launched "
+            "from elsewhere.",
+            _pool_root,
+        )
+    nuclei_trt_cache = _trt_cache_for(nuclei_resolved, nuclei_is_custom, _pool_root)
+    cyto_trt_cache = _trt_cache_for(cyto_resolved, cyto_is_custom, _pool_root)
 
     model_devices: list[int | None] = list(devices) if devices else [None]
 
@@ -5942,6 +6064,14 @@ def run_segmentation_pipeline(
         # That co-locates structure masks with the nuclei/cell masks, supports
         # multiple FL channels, and uses round-robin multi-GPU scheduling — so it
         # is intentionally NOT invoked here in the per-timepoint Cellpose path.
+
+        # Debug-crop saves and other best-effort work may still be in flight on
+        # the post-processing executor. Drain before returning: the caller — a
+        # pipeline run's features stage, for instance — reads this scene's
+        # outputs immediately, and any critical task failure must surface here
+        # rather than as a missing file later. run_segmentation_batch already
+        # drains; this path did not.
+        wait_for_pending_postprocess()
 
         return result
 

@@ -799,7 +799,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "denoise_use_tensorrt",
-        "Value": "False",
+        "Value": "True",
         "Stage": "denoise",
         "Description": "Use ONNX->TensorRT engine for denoise net (cached .plan)",
     },
@@ -1279,7 +1279,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_use_tensorrt",
-        "Value": "False",
+        "Value": "True",
         "Stage": "segment",
         "Description": "Use TensorRT optimization for faster Cellpose inference",
     },
