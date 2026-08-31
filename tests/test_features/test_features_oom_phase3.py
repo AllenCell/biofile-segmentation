@@ -123,10 +123,21 @@ def _make_fake_cp() -> types.ModuleType:
 
 
 def _install_fake_cp(monkeypatch, module):
-    """Point ``module.cp`` at a numpy shim and force its GPU path on."""
+    """Point ``module.cp`` at a numpy shim and force its GPU path on.
+
+    ``to_gpu`` must be redirected too. It is imported from ``.backend`` and is
+    NOT covered by patching ``module.cp``, so on a machine where CuPy is really
+    installed it returned a genuine device array while every ``cp.*`` call in the
+    same function returned the numpy shim. Mixing the two raises
+    "Implicit conversion to a NumPy array is not allowed" — a failure of the
+    harness, not of the code under test, and one that cannot appear on a CI box
+    with no CuPy.
+    """
     fake = _make_fake_cp()
     monkeypatch.setattr(module, "cp", fake, raising=False)
     monkeypatch.setattr(module, "GPU_AVAILABLE", True, raising=False)
+    if hasattr(module, "to_gpu"):
+        monkeypatch.setattr(module, "to_gpu", _wrap(np.asarray), raising=False)
     return fake
 
 
@@ -460,8 +471,13 @@ def test_f5_bbox_cropped_edt_matches_full_volume(monkeypatch, ndim):
     max_r, mean_r, med_r = ss._compute_radius_stats_gpu(masks.view(_Arr), unique.view(_Arr))
     ref_max, ref_mean, ref_med = _radius_stats_reference(masks, unique)
 
-    np.testing.assert_allclose(np.asarray(max_r), ref_max, rtol=1e-12)
-    np.testing.assert_allclose(np.asarray(mean_r), ref_mean, rtol=1e-12)
-    np.testing.assert_allclose(np.asarray(med_r), ref_med, rtol=1e-12)
+    # Use .get() when the result is a device array: np.asarray() on a real cupy
+    # array raises rather than transferring.
+    def _host(a):
+        return np.asarray(a.get() if hasattr(a, "get") else a)
+
+    np.testing.assert_allclose(_host(max_r), ref_max, rtol=1e-12)
+    np.testing.assert_allclose(_host(mean_r), ref_mean, rtol=1e-12)
+    np.testing.assert_allclose(_host(med_r), ref_med, rtol=1e-12)
     # Sanity: a real interior radius was measured (not a degenerate all-zero).
     assert ref_max[0] > 1.0
