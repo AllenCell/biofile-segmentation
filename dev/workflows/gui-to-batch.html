@@ -14,7 +14,7 @@
       <a href="./home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>GUI to Headless Batch</span>
-      <span class="version">v2.30.3</span>
+      <span class="version">v2.31.0</span>
     </div>
 
     <div class="eyebrow">BFS2 · workflows</div>
@@ -177,15 +177,15 @@ streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
 </li>
 <li>
 <p><strong>Mask sanity check.</strong> Open one mask in napari or inspect the object count:</p>
-<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import tifffile, numpy as np; \</span>
-<span class="s2">  m = tifffile.imread(&#39;/path/to/project/segmented/Raw_Crop_3d_flows/experiment_001_S0_masks.tif&#39;); \</span>
-<span class="s2">  print(&#39;objects:&#39;, len(np.unique(m)) - 1)&quot;</span>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import tifffile, numpy as np; \</span>
+<span class="s2">  m = tifffile.imread('/path/to/project/segmented/Raw_Crop_3d_flows/experiment_001_S0_masks.tif'); \</span>
+<span class="s2">  print('objects:', len(np.unique(m)) - 1)"</span>
 </code></pre></div>
 </li>
 <li>
 <p><strong>Feature table is non-empty.</strong></p>
-<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">&quot;import pandas as pd; \</span>
-<span class="s2">  print(pd.read_parquet(&#39;/path/to/project/features/experiment_001_S0_features.parquet&#39;).shape)&quot;</span>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-c<span class="w"> </span><span class="s2">"import pandas as pd; \</span>
+<span class="s2">  print(pd.read_parquet('/path/to/project/features/experiment_001_S0_features.parquet').shape)"</span>
 </code></pre></div>
 </li>
 <li>
@@ -220,8 +220,8 @@ streamlit<span class="w"> </span>run<span class="w"> </span>BFS.py
 <span class="c1">#   Save Parameters</span>
 </code></pre></div>
 <div class="highlight"><pre><span></span><code>mkdir<span class="w"> </span>-p<span class="w"> </span>/tmp/bfs_sample_project/paths_csv
-<span class="nb">echo</span><span class="w"> </span><span class="s2">&quot;path</span>
-<span class="s2">/data/bfs_sample/sample.nd2&quot;</span><span class="w"> </span>&gt;<span class="w"> </span>/tmp/bfs_sample_project/paths_csv/file_list.csv
+<span class="nb">echo</span><span class="w"> </span><span class="s2">"path</span>
+<span class="s2">/data/bfs_sample/sample.nd2"</span><span class="w"> </span>&gt;<span class="w"> </span>/tmp/bfs_sample_project/paths_csv/file_list.csv
 
 bfs<span class="w"> </span>batch<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>/tmp/bfs_sample_project/configs/processing_parameters.csv<span class="w"> </span><span class="se">\</span>
