@@ -321,6 +321,40 @@ CI installs no imageio/cellpose/cupy, so a function that early-returns without t
 ### Superseded-Head CI "Failures" Are Usually Cancellations
 Pushing to an open PR cancels the in-flight Tests run via the concurrency group; its "All Checks Passed" rollup then completes with conclusion **failure** on the OLD head and arrives as a CI-failure event (hit on #688, #697). Before diagnosing: compare the event's `head_sha` with the PR's current head, and check the workflow run — `conclusion: "cancelled"` = supersede, not a red build. The authoritative run is the one on the current head.
 
+### A stage run from the Pipeline page must read the SAVED params, not session_state (CRITICAL)
+Every `run_*_action` re-collects its page's widgets and saves them (`batch_update_params(..., save=True)`)
+before building its request, and `_collect_from_session` prefers `st.session_state[key]` over the params
+dict for string values — correct on the owning page, wrong everywhere else. The Pipeline page renders none
+of those widgets, so it collected a **stale mirror** left by `sync_widget_state_from_params` and wrote it
+into both the params dict and the CSV. A Cellpose weights path picked on the Segment tab therefore ran
+fine from Segment, then came back as the *previous workstation's* path on the next pipeline run — with the
+CSV row reverted underneath it, which is why "I saved it and it didn't stick" looked like a save bug.
+- **Wrap every cross-page `run_*_action` call in `widgets_offscreen()`** (`bfs2/ui/streamlit_app/widget_collectors.py`).
+  Inside it the collectors and `get_widget_param()` read the params dict; on the owning page nothing changes.
+  It logs the keys whose mirror disagreed, so the next occurrence names itself instead of running silently.
+- **Never write `st.session_state.get(key, get_param(params, key, default))` in an action** — that idiom is
+  the bug in miniature. Use `get_widget_param(params, key, default)`.
+- **A widget-mirrored param that isn't in `DEFAULT_PARAMS` is deleted on every GUI save** —
+  `save_params_csv_simple` writes only registered rows. `cellpose_model_dir`/`cellpose_variant` were read by
+  the Segment page and unregistered, so any project pointing at a models tree outside the default folder lost
+  that row the first time anything saved. Registering is not paperwork; it is what lets a project CSV carry it.
+- **One params file**: `set_param`/`batch_update_params` write `get_cached_params_csv_path()`, so
+  `reload_params_from_csv` and `save_params_csv_simple` must read/write that same path — the project-root
+  path is a *different file* once a CSV has been imported or debug-auto-loaded.
+- Nothing here shows up in CI: no test rendered two pages in one session, and the run only misbehaves after
+  you navigate. The tell in a real log is `_assert_loaded_model_matches` firing — "Requested nuclei model X
+  but Cellpose loaded cpsam_v2" — because the stale path does not exist on this machine.
+- **Anything else the pipeline must tell a stage travels the same way** — as run-scoped context in
+  `bfs2/ui/streamlit_app/stage_context.py`, never as a key in the dict passed to the action.
+  `run_full_pipeline` had been writing `stage_params["pipeline_force_rerun"] = True` since the beginning and
+  **every action throws that dict away** (`params = get_params()` / `reload_params_from_csv()`), so "Force
+  Rerun All" only ever cleared the stage markers: skip-if-exists still skipped, and a rerun after a failed
+  run silently reused the old outputs. It now sets a ContextVar the actions consult via
+  `apply_force_rerun(params)`, which returns a copy with all seven skip flags off — a copy, because writing
+  them into the params dict would persist the override to the CSV and change the user's saved checkboxes.
+  `post_overwrite` is deliberately NOT in that set: overwriting a published OME-Zarr is destructive in a way
+  that recomputing a mask is not.
+
 ### Streamlit Widget State (CRITICAL)
 - **Always validate session state against current options** before creating selectbox/multiselect widgets
 - Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change

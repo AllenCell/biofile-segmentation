@@ -112,6 +112,12 @@ _REGISTERED_READ_KEYS = (
     ("seg_cell_flow_minmax_max", "65535", "segment"),
     ("seg_cell_flow_tile_norm_blocksize", "0", "segment"),
     ("seg_cell_flow_tile_norm_smooth3d", "0", "segment"),
+    # Segment page model discovery (read sites: pages/segment.py
+    # render_input_model_settings). Unregistered, save_params_csv_simple deleted
+    # both rows on every GUI save, so a project pointing at a models tree outside
+    # the default folder lost that setting the first time anything saved.
+    ("cellpose_model_dir", "models/segmentation_models", "segment"),
+    ("cellpose_variant", "", "segment"),
 )
 
 

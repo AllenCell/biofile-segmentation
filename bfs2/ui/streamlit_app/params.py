@@ -144,8 +144,18 @@ def get_params() -> dict[str, str]:
 
 
 def reload_params_from_csv() -> dict[str, str]:
-    """Force reload parameters from CSV file, updating session state."""
-    csv_path = get_params_csv_path()
+    """Force reload parameters from CSV file, updating session state.
+
+    Reads the *cached* path — the same file ``set_param`` / ``batch_update_params``
+    write to. The stage actions call this right after saving their widgets, so
+    reading the project-root-derived path instead would re-read a different file
+    whenever the two diverge (an imported params CSV, or debug auto-reload), and
+    silently discard everything the page had just saved. A genuine project switch
+    still re-initialises, which is what re-points the cached path.
+    """
+    if project_root_changed():
+        return init_params()
+    csv_path = get_cached_params_csv_path()
     project_root = Path(st.session_state.get("project_root", "project"))
     params = load_params_csv(csv_path)
     st.session_state["params"] = params
@@ -266,7 +276,8 @@ def save_params_csv_simple(csv_path: str | Path | None = None) -> None:
     set_param already keeps the dict current.
     """
     if csv_path is None:
-        csv_path = get_params_csv_path()
+        # The cached path, like every other write — see reload_params_from_csv.
+        csv_path = get_cached_params_csv_path()
     else:
         csv_path = Path(csv_path)
 

@@ -15,9 +15,42 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+from typing import Any
 
 import streamlit as st
+
+from bfs2.config.params_io import get_param
+
+from .stage_context import widgets_are_offscreen
+
+logger = logging.getLogger(__name__)
+
+
+def _session_has(key: str) -> bool:
+    """``key in st.session_state``, but never while the widgets are offscreen."""
+    return not widgets_are_offscreen() and key in st.session_state
+
+
+def _session_value(key: str, default: Any = None) -> Any:
+    """``st.session_state.get``, but ``default`` while the widgets are offscreen."""
+    if widgets_are_offscreen():
+        return default
+    return st.session_state.get(key, default)
+
+
+def get_widget_param(params: dict[str, str], name: str, default: Any) -> Any:
+    """Read a param that a page also mirrors into a widget key.
+
+    Prefers the live widget while its page is rendering (so an edit that has not
+    been saved yet still takes effect), and the saved params dict otherwise.
+    Replaces the bare ``st.session_state.get(name, get_param(params, name, ...))``
+    idiom, which silently preferred a stale mirror on every other page.
+    """
+    if _session_has(name):
+        return st.session_state[name]
+    return get_param(params, name, default)
 
 
 def _resolve_channel_checkboxes(values: dict[str, str], param_key: str, prefix: str) -> dict[str, str]:
@@ -39,14 +72,16 @@ def _resolve_channel_checkboxes(values: dict[str, str], param_key: str, prefix: 
     if channel_count <= 0:
         return values
 
-    # Check if checkbox widgets exist in session state
+    # Check if checkbox widgets exist in session state (never offscreen: the
+    # checkboxes belong to the Preprocessing page, so on any other page they are
+    # a stale snapshot and the collected param value already wins).
     first_key = f"{prefix}_ch_{proj_hash}_0"
-    if first_key not in st.session_state:
+    if not _session_has(first_key):
         return values
 
     selected = []
     for i in range(channel_count):
-        if st.session_state.get(f"{prefix}_ch_{proj_hash}_{i}", False):
+        if _session_value(f"{prefix}_ch_{proj_hash}_{i}", False):
             selected.append(str(i))
 
     if len(selected) == channel_count:
@@ -70,6 +105,11 @@ def _collect_from_session(keys: list[str]) -> dict[str, str]:
     params dict values during batch_update_params.
     """
     values = {}
+    offscreen = widgets_are_offscreen()
+    # Keys whose session_state mirror disagrees with the value actually used.
+    # Silent divergence here is what made the reverted model path so hard to
+    # find, so name the keys once per offscreen stage instead.
+    diverged: list[str] = []
     pipe_delimited_keys = {
         "post_selected_tiff_targets",
         "post_selected_zarr_dirs",
@@ -80,8 +120,10 @@ def _collect_from_session(keys: list[str]) -> dict[str, str]:
     params = st.session_state.get("params", {})
 
     for key in keys:
-        # Start with session_state value (widget source of truth on current page)
-        value = st.session_state.get(key)
+        # Start with session_state value (widget source of truth on current page).
+        # _session_value returns None while the widgets are offscreen, which drops
+        # every key through to the params fallback below.
+        value = _session_value(key)
 
         # Check if the params dict has a more recent value.
         # set_param() always updates params, but can only update session_state
@@ -114,24 +156,40 @@ def _collect_from_session(keys: list[str]) -> dict[str, str]:
             else:
                 continue
 
-        if isinstance(value, bool):
-            values[key] = str(value).lower()
-        elif isinstance(value, list):
-            sep = "|" if key in pipe_delimited_keys else ","
-            values[key] = sep.join(str(item) for item in value)
-        elif value is None:
-            values[key] = ""
-        else:
-            values[key] = str(value)
+        sep = "|" if key in pipe_delimited_keys else ","
+        values[key] = _serialize_session_value(value, list_sep=sep)
+
+        if offscreen:
+            # Serialize the mirror the same way, or a list key would look like a
+            # divergence purely from the separator and the log would cry wolf.
+            mirror = st.session_state.get(key)
+            if mirror is not None and _serialize_session_value(mirror, list_sep=sep) != values[key]:
+                diverged.append(key)
+
+    if diverged:
+        shown = sorted(diverged)
+        logger.info(
+            "Widgets offscreen: used the saved params for %d key(s) whose session_state "
+            "mirror disagrees (%s%s). The mirror belongs to a page that did not render "
+            "in this run, so the saved value is the one the user chose.",
+            len(shown),
+            ", ".join(shown[:10]),
+            ", ..." if len(shown) > 10 else "",
+        )
     return values
 
 
-def _serialize_session_value(value) -> str:
-    """Serialize a session_state value to the canonical CSV representation."""
+def _serialize_session_value(value, *, list_sep: str = ",") -> str:
+    """Serialize a session_state value to the canonical CSV representation.
+
+    ``list_sep`` is the separator for list-valued params -- "," for almost all of
+    them, "|" for the handful whose members can contain a comma (see
+    ``pipe_delimited_keys``).
+    """
     if isinstance(value, bool):
         return str(value).lower()
     if isinstance(value, list):
-        return ",".join(str(item) for item in value)
+        return list_sep.join(str(item) for item in value)
     if value is None:
         return ""
     return str(value)
@@ -286,6 +344,7 @@ def collect_segment_widgets() -> dict[str, str]:
         "seg_save_preprocess_seg_crops",
         "seg_output_folder",
         # Models
+        "cellpose_variant",
         "seg_model_nuc",
         "seg_model_cyto",
         # Batch settings
@@ -587,16 +646,16 @@ def _resolve_phenotype_split(values: dict[str, str]) -> dict[str, str]:
     (``bfs2/tracking/orchestrator.py``).  Derive the canonical values so the
     in-pipeline phenotype split is reachable headless.
     """
-    confidence = st.session_state.get("pheno_split_confidence")
+    confidence = _session_value("pheno_split_confidence")
     if confidence is not None:
         values["phenotype_split_confidence"] = _serialize_session_value(confidence)
 
-    preset = st.session_state.get("pheno_split_preset")
+    preset = _session_value("pheno_split_preset")
     if preset in _PHENOTYPE_SPLIT_PRESETS:
         values["phenotype_split_transitions"] = _PHENOTYPE_SPLIT_PRESETS[preset]
     elif preset == "Custom":
-        from_labels = st.session_state.get("pheno_split_from_labels") or []
-        to_labels = st.session_state.get("pheno_split_to_labels") or []
+        from_labels = _session_value("pheno_split_from_labels") or []
+        to_labels = _session_value("pheno_split_to_labels") or []
         pairs = [f"{f}:{t}" for f in from_labels for t in to_labels if f != t]
         if pairs:
             values["phenotype_split_transitions"] = ",".join(pairs)
@@ -785,6 +844,13 @@ def collect_load_data_widgets() -> dict[str, str]:
         "debug_mode",
     ]
     values = _collect_from_session(keys)
+
+    if widgets_are_offscreen():
+        # Every alias below belongs to the Load Data page. Running preprocessing
+        # from the Pipeline page renders none of them, so they are stale
+        # snapshots and the canonical values collected above (from the saved
+        # params) are the ones the user last chose.
+        return values
 
     # Crop widgets use alias keys that differ from the canonical param names.
     # In CSV input mode, the csv_* prefixed keys are the rendered widgets and

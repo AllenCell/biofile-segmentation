@@ -3113,6 +3113,7 @@ def run_preprocessing_action(params: dict):
     from bfs2.api import run_preprocessing
 
     from ..params import batch_update_params, reload_params_from_csv
+    from ..stage_context import apply_force_rerun
     from ..widget_collectors import collect_preprocess_widgets
 
     # Step 1: Collect all widget values from session_state and save to CSV atomically
@@ -3121,6 +3122,9 @@ def run_preprocessing_action(params: dict):
 
     # Step 2: Reload params from CSV to get the freshly saved values
     params = reload_params_from_csv()
+    # Force Rerun All (Pipeline page) overrides the raw/blackref/zatt/denoise
+    # skip-if-exists flags for this run only — the saved ones are untouched.
+    params = apply_force_rerun(params)
 
     raw_path = get_param(params, "raw", "")
 
