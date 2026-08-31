@@ -491,7 +491,7 @@ def _random_patch(
     starts_src = []
     starts_dst = []
     sizes = []
-    for dim, r in zip(vol_in.shape, roi):
+    for dim, r in zip(vol_in.shape, roi, strict=False):
         if dim >= r:
             s = int(rng.integers(0, dim - r + 1))
             starts_src.append(s)
@@ -501,8 +501,8 @@ def _random_patch(
             starts_src.append(0)
             starts_dst.append((r - dim) // 2)
             sizes.append(dim)
-    sl_src = tuple(slice(s, s + n) for s, n in zip(starts_src, sizes))
-    sl_dst = tuple(slice(s, s + n) for s, n in zip(starts_dst, sizes))
+    sl_src = tuple(slice(s, s + n) for s, n in zip(starts_src, sizes, strict=False))
+    sl_dst = tuple(slice(s, s + n) for s, n in zip(starts_dst, sizes, strict=False))
     out_in[sl_dst] = vol_in[sl_src]
     out_tgt[sl_dst] = vol_tgt[sl_src]
     return out_in, out_tgt
@@ -565,7 +565,10 @@ def _random_tile_starts(
     grid). Pure/testable: only the COUNT is load-bearing for the report.
     """
     n_patches = max(1, patches_per_volume)
-    return [tuple(int(rng.integers(0, max(1, d - r) + 1)) for d, r in zip(spatial, roi)) for _ in range(n_patches)]
+    return [
+        tuple(int(rng.integers(0, max(1, d - r) + 1)) for d, r in zip(spatial, roi, strict=False))
+        for _ in range(n_patches)
+    ]
 
 
 def _should_early_stop(test_losses: list[float], patience: int, min_delta: float) -> bool:
@@ -1285,7 +1288,7 @@ def finetune_labelfree(
             for combo in chunk:
                 sl = (slice(None),) + tuple(
                     slice(min(st, max(0, d - r)), min(st, max(0, d - r)) + min(r, d))
-                    for st, d, r in zip(combo, spatial, roi)
+                    for st, d, r in zip(combo, spatial, roi, strict=False)
                 )
                 xs.append(stack_in[sl].clone())
                 ys.append(stack_tgt[sl].clone())
@@ -1605,7 +1608,8 @@ def finetune_labelfree(
 
         _rep_rng = np.random.default_rng(request.seed)
         crops_per_epoch, boosted_over = 0, 0
-        for p, s in zip(staging.train_pairs, stack_stats):
+        for p, s in zip(staging.train_pairs, stack_stats, strict=False):
+            # input_path, not stem (#618): stems collide across plates.
             flags = oversample_flags.get(p.input_path, [])
             if flags and len(flags) == s.n_tiles:
                 order = _bos(flags, eff_oversample_fraction, _rep_rng)

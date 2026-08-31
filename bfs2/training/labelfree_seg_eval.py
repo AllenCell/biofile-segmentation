@@ -621,7 +621,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     # AP per IoU threshold, averaged across volumes.
     ap = np.asarray(metrics.average_precision(gt_list, pred_mask_list, threshold=list(iou_thresholds))[0])
     means = ap.mean(axis=0) if ap.ndim == 2 else ap
-    ap_by_threshold = {float(t): float(m) for t, m in zip(iou_thresholds, np.atleast_1d(means))}
+    ap_by_threshold = {float(t): float(m) for t, m in zip(iou_thresholds, np.atleast_1d(means), strict=False)}
 
     obj_df = pd.concat(per_object_frames, ignore_index=True) if per_object_frames else pd.DataFrame()
 

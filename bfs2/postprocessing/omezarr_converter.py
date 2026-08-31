@@ -752,7 +752,18 @@ def _direct_store_compressed(
                 )
                 comp_list = [encode_on_gpu(b, device_id=gpu_id, level=clevel) for b in bufs]
 
-            for (idx, key, _vol), compressed in zip(batch, comp_list):
+            # strict=False deliberately, pending #606.
+            #
+            # A short comp_list DOES silently drop chunks, and an unwritten chunk
+            # reads back as zeros. But raising here deadlocks: the compressor stops
+            # draining read_q, _reader_stage blocks forever on its "blocks when
+            # full" read_q.put(), and reader_thread.join() runs BEFORE the
+            # _thread_errors check -- so the process hangs instead of reporting.
+            # A correct fix needs a shared stop event and timeout-aware queue ops,
+            # and this file belongs to #606 (fix/omezarr-converter), which already
+            # owns the sibling zero-chunk path. Keeping main's exact behaviour here
+            # means this PR introduces no new failure mode in a file it does not own.
+            for (idx, key, _vol), compressed in zip(batch, comp_list, strict=False):
                 total_comp_bytes += len(compressed)
                 write_q.put((idx, key, compressed))
 

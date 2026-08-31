@@ -2193,6 +2193,20 @@ def _process_single_stage(
                     }
                 )
 
+            # Nothing to denoise is a failure, not a no-op success: the batched
+            # runner returns [] for empty input, so the loop below records no
+            # failures and the pipeline would carry on with no denoised input.
+            if not scene_entries:
+                return {
+                    "success": False,
+                    "stage": stage,
+                    "error": (
+                        f"No scenes to denoise: no subdirectory of {input_base} starts with '{file_stem}'"
+                        + (f" and matches scenes='{scenes}'" if scenes and scenes.lower() != "all" else "")
+                        + ". Check that the upstream stage wrote its output and that the scene filter is correct."
+                    ),
+                }
+
             logger.info(f"[{stage}] Batched denoise: {len(scene_entries)} scene(s), gpu_device={gpu_device}")
             results = denoise_cp3_batched(
                 scene_entries=scene_entries,
@@ -2201,11 +2215,49 @@ def _process_single_stage(
                 cp3_env_name=cp3_env_name,
                 gpu_device=gpu_device,
             )
-            for (exit_code, denoised_dir), scene_dir in zip(results, scene_subdirs):
+            # Do NOT zip results with scene_subdirs: denoise_cp3_batched appends
+            # skipped scenes before processed ones, so the two lists are the same
+            # length but in different orders whenever a run is partially cached —
+            # every error would then name the wrong scene. Each result carries its
+            # own output directory, so use that.
+            # Keep the full path and the reason: the folder name alone does not
+            # tell the operator where to look or whether the subprocess exited
+            # non-zero versus produced no TIFFs.
+            failures: list[tuple[Path, str]] = []
+            reported: set[Path] = set()
+            for exit_code, denoised_dir in results:
+                denoised_dir = Path(denoised_dir)
+                reported.add(denoised_dir)
                 if exit_code != 0:
-                    logger.error(f"Denoising failed for {scene_dir.name}")
+                    logger.error(f"Denoising failed for {denoised_dir.name} (exit code {exit_code})")
+                    failures.append((denoised_dir, f"exit code {exit_code}"))
                 elif not any(denoised_dir.rglob("*.tif")):
-                    logger.error(f"No denoised outputs for {scene_dir.name}")
+                    logger.error(f"No denoised outputs for {denoised_dir.name}")
+                    failures.append((denoised_dir, "no .tif output written"))
+
+            # A scene the runner never reported on is not a success either: it was
+            # dropped somewhere between the request and the result, so its output
+            # does not exist and nothing above would have noticed.
+            for entry in scene_entries:
+                expected_dir = Path(entry["output_dir"])
+                if expected_dir not in reported:
+                    logger.error(f"No denoise result returned for {expected_dir.name}")
+                    failures.append((expected_dir, "no result returned by the denoise runner"))
+
+            # These were logged and then discarded: the stage returned success
+            # even when every scene failed, so the pipeline carried on with no
+            # denoised input.
+            if failures:
+                return {
+                    "success": False,
+                    "stage": stage,
+                    "error": (
+                        f"Denoising failed for {len(failures)} of {len(scene_entries)} scene(s): "
+                        + "; ".join(f"{d} ({why})" for d, why in failures[:5])
+                        + (f" (+{len(failures) - 5} more)" if len(failures) > 5 else "")
+                        + ". Inspect the denoise subprocess logs in each output directory."
+                    ),
+                }
 
             return {"success": True, "stage": stage}
 

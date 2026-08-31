@@ -368,9 +368,16 @@ def _row_centroid_voxels(
     when any of the three axes is missing or non-finite so the caller falls back to
     the object bounding box.
     """
+    # strict=True on the zip below would not cover the early `return None`
+    # paths, so the arity is checked up front.
+    if len(voxel_size) != 3:
+        raise ValueError(
+            f"voxel_size must have exactly 3 values in (z, y, x) order, got {len(voxel_size)}: "
+            f"{voxel_size!r}. Pass the per-axis spacing as (voxel_z_um, voxel_y_um, voxel_x_um)."
+        )
     mapping = row._asdict() if hasattr(row, "_asdict") else dict(row)
     center: list[float] = []
-    for axis, vsize in zip(("z", "y", "x"), voxel_size):
+    for axis, vsize in zip(("z", "y", "x"), voxel_size, strict=True):
         col = centroid_cols.get(axis)
         if col is None or col not in mapping:
             return None

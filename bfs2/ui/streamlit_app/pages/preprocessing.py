@@ -2907,7 +2907,7 @@ def render_performance_tab(params: dict):
     gpus = _cached_detect_gpus()
     if gpus:
         gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
-        gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
+        gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus, strict=False)}
 
         all_gpu_ids_str = ",".join(str(gid) for gid, _, _ in gpus)
         saved_ids_str = str(get_param(params, "gpu_devices", get_param(params, "gpu_device", all_gpu_ids_str)))

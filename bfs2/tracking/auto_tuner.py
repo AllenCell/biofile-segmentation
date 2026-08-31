@@ -577,7 +577,9 @@ class FirstPassTracker:
                 first = track_nuclei[0].centroid
                 last = track_nuclei[-1].centroid
                 axis_weights = (self.anisotropy_ratio, 1.0, 1.0)
-                total_disp = np.sqrt(sum((w * (a - b)) ** 2 for w, a, b in zip(axis_weights, first, last)))
+                total_disp = np.sqrt(
+                    sum((w * (a - b)) ** 2 for w, a, b in zip(axis_weights, first, last, strict=False))
+                )
                 self._total_displacements.append(total_disp)
 
         logger.info(

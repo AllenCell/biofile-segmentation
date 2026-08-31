@@ -197,7 +197,7 @@ def resolve_roi_size(backbone_cfg: dict, inference_args: dict, override: tuple[i
             step = (s, s, s) if isinstance(s, int) else tuple(s)
             for i in range(3):
                 factors[i] *= step[i]
-        bad = [(d, f) for d, f in zip(roi, factors) if d % f != 0]
+        bad = [(d, f) for d, f in zip(roi, factors, strict=False) if d % f != 0]
         if bad:
             raise ValueError(
                 f"roi_size {roi} not divisible by the backbone per-axis downsampling factors "

@@ -136,7 +136,12 @@ def build_overlap_cost_matrix(
         mask_keep = (
             (p_labels > 0)
             & (c_labels > 0)
-            & np.array([pl in prev_label_to_idx and cl in curr_label_to_idx for pl, cl in zip(p_labels, c_labels)])
+            & np.array(
+                [
+                    pl in prev_label_to_idx and cl in curr_label_to_idx
+                    for pl, cl in zip(p_labels, c_labels, strict=False)
+                ]
+            )
         )
         p_labels = p_labels[mask_keep]
         c_labels = c_labels[mask_keep]
@@ -276,7 +281,7 @@ def solve_assignment(
     row_to_curr: dict[int, int] = {}
     next_track_id = next_track_id_container[0]
 
-    for r, c in zip(rows, cols):
+    for r, c in zip(rows, cols, strict=False):
         if cost_matrix[r, c] >= cost_threshold:
             continue  # Ignore high-cost assignments
 

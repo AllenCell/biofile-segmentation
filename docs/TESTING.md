@@ -54,7 +54,7 @@ graph TB
 
 ### Test Categories
 
-Markers are defined in `pyproject.toml` under `[tool.pytest.ini_options]`:
+Markers are defined in `pytest.ini` (which takes precedence over `pyproject.toml`):
 
 | Marker | Purpose | Speed | GPU Required |
 |--------|---------|-------|--------------|

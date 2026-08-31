@@ -18,11 +18,11 @@ dependencies:
 
   # Core scientific computing
   - numpy>=2.0,<2.1
-  - scipy>=1.17
-  - scikit-image>=0.26
+  - scipy>=1.17,<2
+  - scikit-image>=0.26,<0.27
 
   # Image I/O (minimal set for denoising)
-  - tifffile>=2026.2
+  - tifffile>=2026.2,<2027
 
   # Utilities
   - tqdm>=4.67
@@ -45,7 +45,7 @@ dependencies:
       - bioio-nd2>=1.6
       # CZI via pylibczirw (LGPL). The bioio-czi plugin is GPL-3.0 and is
       # opt-in only: `pip install bfs2[czi]`.
-      - pylibczirw>=6.1
+      - pylibczirw>=6.1,<7
       - bioio-ome-tiff>=1.4
 
 # This environment is ONLY for denoising operations.

@@ -1732,8 +1732,8 @@ def compute_and_show_feature_curve(params, project_root, model_type, cv_folds, n
                 ax.plot(n_features, cv_mean, "b-o", label="CV Accuracy", linewidth=2, markersize=6)
                 ax.fill_between(
                     n_features,
-                    [m - s for m, s in zip(cv_mean, cv_std)],
-                    [m + s for m, s in zip(cv_mean, cv_std)],
+                    [m - s for m, s in zip(cv_mean, cv_std, strict=False)],
+                    [m + s for m, s in zip(cv_mean, cv_std, strict=False)],
                     alpha=0.2,
                     color="blue",
                 )

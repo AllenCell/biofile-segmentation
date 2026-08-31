@@ -1249,3 +1249,102 @@ def test_get_channel_names_autodetect_ignores_row_c_well_name(tmp_path):
 
     assert _get_channel_names_from_files(files, params) == ["C0", "C1"]
     assert params["channel_count"] == "2"
+
+
+@pytest.mark.unit
+def test_reused_time_fit_shorter_than_file_list_raises(tmp_path):
+    """Test that a short reused time-gain fit is rejected instead of truncating.
+
+    The reuse path derives one time gain per row of the cached series, then zips
+    those gains against the file list. With fewer rows than files, `zip` silently
+    stops at the shorter one: the trailing files never receive a time gain, fall
+    back to 1.0, and are written out UNCORRECTED while the run reports success.
+
+    Both cached CSVs are supplied deliberately. Series-only reuse crashes earlier
+    with an UnboundLocalError, which would make this test pass against a
+    truncating implementation for the wrong reason.
+    """
+    import numpy as np
+    import pandas as pd
+    import tifffile
+
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    for t in range(1, 5):  # four timepoints on one channel
+        tifffile.imwrite(in_dir / f"sample_C0_T{t:04d}.tif", np.full((4, 8, 8), 100, np.uint16))
+
+    # ...but only two rows of cached fit for that channel.
+    pd.DataFrame(
+        {
+            "channel": ["C0", "C0"],
+            "time_index": [0, 1],
+            "stats_model": [100.0, 98.0],
+            "time_model_used": ["ma", "ma"],
+            "baseline": [100.0, 100.0],
+        }
+    ).to_csv(tmp_path / "series.csv", index=False)
+    pd.DataFrame(
+        {
+            "channel": ["C0"],
+            "time_model_used": ["ma"],
+            "baseline": [100.0],
+            "exp_a": [0.0],
+            "exp_b": [0.0],
+            "n_timepoints": [2],
+        }
+    ).to_csv(tmp_path / "params.csv", index=False)
+
+    with pytest.raises(ValueError, match=r"produced 2 values for 4 files in channel C0"):
+        _run_z_normalization(
+            input_dir=str(in_dir),
+            output_dir=str(tmp_path / "out"),
+            use_gpu=False,
+            write_images=False,
+            reuse_time_params=str(tmp_path / "params.csv"),
+            reuse_time_series=str(tmp_path / "series.csv"),
+            params_dict={"channel_count": "1", "ch0_name": "C0"},
+        )
+
+
+@pytest.mark.unit
+def test_reused_time_series_without_params_does_not_raise(tmp_path):
+    """Test that series-only time-fit reuse completes (M03).
+
+    The exponential coefficients `a`/`b` are bound only inside the params-CSV
+    branch, but the per-channel diagnostics dict reads them unconditionally via
+    `"exp_a": float(a)`. Passing `reuse_time_series` without `reuse_time_params`
+    therefore raised `UnboundLocalError` before any real work happened. Row count
+    matches the file count here, so this exercises the unbound-variable path and
+    not the length guard above.
+    """
+    import numpy as np
+    import pandas as pd
+    import tifffile
+
+    from bfs2.preprocessing.z_attenuation import _run_z_normalization
+
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    for t in range(1, 5):
+        tifffile.imwrite(in_dir / f"sample_C0_T{t:04d}.tif", np.full((4, 8, 8), 100, np.uint16))
+
+    pd.DataFrame(
+        {
+            "channel": ["C0"] * 4,
+            "time_index": [0, 1, 2, 3],
+            "stats_model": [100.0, 99.0, 98.0, 97.0],
+            "time_model_used": ["ma"] * 4,
+            "baseline": [100.0] * 4,
+        }
+    ).to_csv(tmp_path / "series.csv", index=False)
+
+    _run_z_normalization(
+        input_dir=str(in_dir),
+        output_dir=str(tmp_path / "out"),
+        use_gpu=False,
+        write_images=False,
+        reuse_time_series=str(tmp_path / "series.csv"),
+        params_dict={"channel_count": "1", "ch0_name": "C0"},
+    )

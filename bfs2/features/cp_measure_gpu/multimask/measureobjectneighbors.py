@@ -140,7 +140,7 @@ def _compute_neighbors_shift(
                 pair_l2_cpu = (unique_pairs_cpu % max_label).astype(np.int64, copy=False)
                 pair_idx_cpu = label_to_idx_cpu[pair_l1_cpu]
                 valid = (pair_idx_cpu >= 0) & (pair_l2_cpu > 0)
-                for obj_idx, neighbor_label in zip(pair_idx_cpu[valid], pair_l2_cpu[valid]):
+                for obj_idx, neighbor_label in zip(pair_idx_cpu[valid], pair_l2_cpu[valid], strict=False):
                     neighbor_sets.setdefault(int(obj_idx), set()).add(int(neighbor_label))
             del pairs
             _trim_memory_pool()
@@ -453,7 +453,7 @@ def _compute_neighbor_labels_cpu(
         pair_idx = label_to_idx[pair_l1]
         # Filter: valid primary label index AND non-background neighbor
         valid = (pair_idx >= 0) & (pair_l2 > 0)
-        for obj_idx, neighbor_label in zip(pair_idx[valid], pair_l2[valid]):
+        for obj_idx, neighbor_label in zip(pair_idx[valid], pair_l2[valid], strict=False):
             if neighbor_labels[obj_idx]:
                 neighbor_labels[obj_idx] += f",{int(neighbor_label)}"
             else:

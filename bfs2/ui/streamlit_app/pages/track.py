@@ -75,7 +75,7 @@ def _gpu_multiselect_defaults(
 ) -> tuple[list[str], dict[str, int]]:
     """Build multiselect defaults for GPU selector widgets from saved CSV values."""
     gpu_labels = [f"GPU {gid}: {name} ({mem // (1024**3)} GB)" for gid, name, mem in gpus]
-    gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus)}
+    gpu_id_by_label = {label: gid for label, (gid, _, _) in zip(gpu_labels, gpus, strict=False)}
     saved_ids = set(_parse_gpu_ids(saved_value))
     default_labels = [label for label, gid in gpu_id_by_label.items() if gid in saved_ids]
     if not default_labels and gpu_labels:
@@ -733,7 +733,7 @@ def render_mask_folder_selection(params: dict, project_root: Path):
     csv_channel = current_channel_index
     current_index = 0
     if csv_selection:
-        for idx, (folder_path, channel_idx) in enumerate(zip(folder_paths, channel_indices)):
+        for idx, (folder_path, channel_idx) in enumerate(zip(folder_paths, channel_indices, strict=False)):
             if folder_path == csv_selection and channel_idx == csv_channel:
                 current_index = idx
                 break
@@ -741,7 +741,7 @@ def render_mask_folder_selection(params: dict, project_root: Path):
         # No CSV selection yet — default to nuclei channel option
         nuclei_ch = _parse_optional_int(get_param(params, "nuclei_channel_index", None))
         if nuclei_ch is not None:
-            for idx, (name, channel_idx) in enumerate(zip(display_names, channel_indices)):
+            for idx, (name, channel_idx) in enumerate(zip(display_names, channel_indices, strict=False)):
                 if channel_idx == nuclei_ch and "Nuclei" in name:
                     current_index = idx
                     break

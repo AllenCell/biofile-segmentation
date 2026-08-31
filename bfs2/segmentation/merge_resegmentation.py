@@ -419,7 +419,9 @@ def save_merged_nucleus_crops(
                     else:
                         split_mask_final[split_mask == split_id] = split_id
 
-                logger.debug(f"Relabeled split mask: {dict(zip(split_ids, final_object_ids[: len(split_ids)]))}")
+                logger.debug(
+                    f"Relabeled split mask: {dict(zip(split_ids, final_object_ids[: len(split_ids)], strict=False))}"
+                )
             else:
                 split_mask_final = np.clip(split_mask, 0, 65535).astype(np.uint16)
                 logger.debug("Using original split mask IDs (no final IDs provided)")

@@ -513,7 +513,17 @@ def test_process_single_stage_denoise_honors_input_source_override(tmp_path, mon
     def fake_denoise(**kwargs):
         captured.update(kwargs)
         scene_entries = kwargs.get("scene_entries", [])
-        return [(0, Path(e["output_dir"])) for e in scene_entries]
+        outputs = []
+        for e in scene_entries:
+            out = Path(e["output_dir"])
+            # Write an output file. Reporting exit code 0 while producing nothing
+            # is now a stage failure, which is what the real runner would mean by
+            # it; this stub is here to check the input_source override, not to
+            # exercise the empty-output path.
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "denoised_T0001.tif").write_bytes(b"")
+            outputs.append((0, out))
+        return outputs
 
     import bfs2.preprocessing.denoise as _dn_mod
 
@@ -543,3 +553,229 @@ def test_process_single_stage_denoise_honors_input_source_override(tmp_path, mon
     raw_paths = [e["raw_path"] for e in scene_entries]
     assert any("BROffsetCorrected_AttenuationCorrected" in p for p in raw_paths), raw_paths
     assert not any(p.rstrip("/\\").endswith("Raw") for p in raw_paths), raw_paths
+
+
+@pytest.mark.unit
+def test_denoise_stage_reports_failure_instead_of_success(monkeypatch, tmp_path):
+    """Test that a failed denoise scene fails the stage.
+
+    The stage logged "Denoising failed for ..." and then returned
+    ``{"success": True}``, so the pipeline continued with no denoised input.
+    """
+    import pandas as pd
+
+    from bfs2.preprocessing import orchestrator
+
+    # Two scene folders for one file stem; the denoise stage discovers them from
+    # the input tree, so they must exist on disk.
+    src = tmp_path / "preprocessed" / "Raw"
+    for scene in ("sample_S0", "sample_S1"):
+        (src / scene).mkdir(parents=True)
+        (src / scene / "sample_C0_T0001.tif").write_bytes(b"")
+
+    def fake_denoise(**kwargs):
+        # Non-zero exit for every scene, mirroring a failed CP3 subprocess.
+        return [(1, Path(e["output_dir"])) for e in kwargs.get("scene_entries", [])]
+
+    # Imported function-locally (`from .denoise import denoise_cp3_batched`), so
+    # the source module is the patch target.
+    import bfs2.preprocessing.denoise as _dn_mod
+
+    monkeypatch.setattr(_dn_mod, "denoise_cp3_batched", fake_denoise)
+
+    row = pd.Series({"path": str(tmp_path / "sample.nd2"), "scene_index": 0})
+    result = orchestrator._process_single_stage(
+        row=row,
+        path_col="path",
+        output_dir=tmp_path / "preprocessed",
+        params={"denoise_skip_if_exists": "False", "channel_count": "1"},
+        stage="denoise",
+        black_reference=False,
+        black_reference_mode="offset",
+        black_reference_offset=0,
+        black_reference_path=None,
+        z_attenuation=False,
+        z_attenuation_model="exp",
+        denoise=True,
+        denoise_model="denoise_cyto3",
+    )
+
+    # The point of the fix: a non-zero denoise exit must NOT report success.
+    assert result["success"] is False, f"nonzero denoise exit reported success: {result}"
+    assert "sample_S0" in result["error"]
+
+
+@pytest.mark.unit
+def test_denoise_failure_names_the_scene_that_failed_when_results_are_reordered(monkeypatch, tmp_path):
+    """Test that a reordered result names its own scene, not the positional one.
+
+    ``denoise_cp3_batched`` appends skipped scenes before processed ones, so
+    ``results`` and ``scene_subdirs`` are the same length but in different
+    orders whenever a run is partially cached — zipping them made every error
+    name the wrong scene.
+    """
+    import pandas as pd
+
+    from bfs2.preprocessing import orchestrator
+
+    src = tmp_path / "preprocessed" / "Raw"
+    for scene in ("sample_S0", "sample_S1"):
+        (src / scene).mkdir(parents=True)
+        (src / scene / "sample_C0_T0001.tif").write_bytes(b"")
+
+    captured: dict = {}
+
+    def fake_denoise(**kwargs):
+        entries = kwargs["scene_entries"]
+        captured["entries"] = entries
+        outputs = []
+        for i, entry in enumerate(entries):
+            out = Path(entry["output_dir"])
+            out.mkdir(parents=True, exist_ok=True)
+            # Only the LAST scene the orchestrator asked for fails.
+            if i == len(entries) - 1:
+                outputs.append((1, out))
+            else:
+                (out / "denoised_T0001.tif").write_bytes(b"")
+                outputs.append((0, out))
+        # The real batched runner returns skipped scenes before processed ones,
+        # so the result order does not match the requested order.
+        return list(reversed(outputs))
+
+    import bfs2.preprocessing.denoise as _dn_mod
+
+    monkeypatch.setattr(_dn_mod, "denoise_cp3_batched", fake_denoise)
+
+    # No scene_index/scenes column: both discovered scenes get batched.
+    row = pd.Series({"path": str(tmp_path / "sample.nd2")})
+    result = orchestrator._process_single_stage(
+        row=row,
+        path_col="path",
+        output_dir=tmp_path / "preprocessed",
+        params={"denoise_skip_if_exists": "False", "channel_count": "1"},
+        stage="denoise",
+        black_reference=False,
+        black_reference_mode="offset",
+        black_reference_offset=0,
+        black_reference_path=None,
+        z_attenuation=False,
+        z_attenuation_model="exp",
+        denoise=True,
+        denoise_model="denoise_cyto3",
+    )
+
+    entries = captured["entries"]
+    assert len(entries) == 2, f"expected both scenes to be batched, got {entries}"
+    failed_scene = Path(entries[-1]["output_dir"]).name
+    passing_scene = Path(entries[0]["output_dir"]).name
+
+    assert result["success"] is False, f"a failed scene reported success: {result}"
+    assert failed_scene in result["error"], f"error names the wrong scene: {result['error']}"
+    assert passing_scene not in result["error"], f"error names the scene that succeeded: {result['error']}"
+
+
+@pytest.mark.unit
+def test_denoise_stage_fails_when_a_requested_scene_has_no_result(monkeypatch, tmp_path):
+    """Test that a scene the runner never reports on fails the stage.
+
+    Exit-code and empty-output checks only inspect the results the runner
+    returned. A scene that is silently dropped between the request and the
+    result produced no output at all, yet the stage reported success and the
+    pipeline carried on with a missing denoised scene.
+    """
+    import pandas as pd
+
+    from bfs2.preprocessing import orchestrator
+
+    src = tmp_path / "preprocessed" / "Raw"
+    for scene in ("sample_S0", "sample_S1"):
+        (src / scene).mkdir(parents=True)
+        (src / scene / "sample_C0_T0001.tif").write_bytes(b"")
+
+    captured: dict = {}
+
+    def fake_denoise(**kwargs):
+        entries = kwargs["scene_entries"]
+        captured["entries"] = entries
+        # Report only the FIRST scene; the second is dropped without a result.
+        out = Path(entries[0]["output_dir"])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "denoised_T0001.tif").write_bytes(b"")
+        return [(0, out)]
+
+    import bfs2.preprocessing.denoise as _dn_mod
+
+    monkeypatch.setattr(_dn_mod, "denoise_cp3_batched", fake_denoise)
+
+    row = pd.Series({"path": str(tmp_path / "sample.nd2")})
+    result = orchestrator._process_single_stage(
+        row=row,
+        path_col="path",
+        output_dir=tmp_path / "preprocessed",
+        params={"denoise_skip_if_exists": "False", "channel_count": "1"},
+        stage="denoise",
+        black_reference=False,
+        black_reference_mode="offset",
+        black_reference_offset=0,
+        black_reference_path=None,
+        z_attenuation=False,
+        z_attenuation_model="exp",
+        denoise=True,
+        denoise_model="denoise_cyto3",
+    )
+
+    entries = captured["entries"]
+    assert len(entries) == 2, f"expected both scenes to be batched, got {entries}"
+    dropped_scene = Path(entries[1]["output_dir"]).name
+    reported_scene = Path(entries[0]["output_dir"]).name
+
+    assert result["success"] is False, f"a scene with no result reported success: {result}"
+    assert dropped_scene in result["error"], f"error does not name the dropped scene: {result['error']}"
+    assert reported_scene not in result["error"], f"error names the scene that succeeded: {result['error']}"
+
+
+@pytest.mark.unit
+def test_denoise_stage_fails_when_no_scene_matches(monkeypatch, tmp_path):
+    """Test that finding zero scenes to denoise fails the stage.
+
+    ``denoise_cp3_batched`` returns ``[]`` for an empty scene list, so the
+    result loop recorded no failures and the stage returned success having
+    denoised nothing at all.
+    """
+    import pandas as pd
+
+    from bfs2.preprocessing import orchestrator
+
+    # The input tree exists but holds only another file's scenes, so the
+    # file-stem filter selects nothing.
+    src = tmp_path / "preprocessed" / "Raw"
+    (src / "other_S0").mkdir(parents=True)
+    (src / "other_S0" / "other_C0_T0001.tif").write_bytes(b"")
+
+    def fake_denoise(**kwargs):
+        assert kwargs["scene_entries"] == [], "the runner should not be called with scenes"
+        return []
+
+    import bfs2.preprocessing.denoise as _dn_mod
+
+    monkeypatch.setattr(_dn_mod, "denoise_cp3_batched", fake_denoise)
+
+    row = pd.Series({"path": str(tmp_path / "sample.nd2")})
+    result = orchestrator._process_single_stage(
+        row=row,
+        path_col="path",
+        output_dir=tmp_path / "preprocessed",
+        params={"denoise_skip_if_exists": "False", "channel_count": "1"},
+        stage="denoise",
+        black_reference=False,
+        black_reference_mode="offset",
+        black_reference_offset=0,
+        black_reference_path=None,
+        z_attenuation=False,
+        z_attenuation_model="exp",
+        denoise=True,
+        denoise_model="denoise_cyto3",
+    )
+
+    assert result["success"] is False, f"denoising nothing reported success: {result}"
+    assert "No scenes to denoise" in result["error"], result["error"]

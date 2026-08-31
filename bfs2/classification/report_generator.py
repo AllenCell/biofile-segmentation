@@ -677,7 +677,12 @@ class ReportGenerator:
 
         # Build comparison table
         rows = []
-        for name, result in zip(names, results):
+        if len(names) != len(results):
+            raise ValueError(
+                f"Got {len(names)} comparison names for {len(results)} results. "
+                f"Pass one name per result, or omit names to use each model_type."
+            )
+        for name, result in zip(names, results, strict=True):
             cv_acc = (
                 f"{result.cv_scores.mean():.3f} (+/- {result.cv_scores.std():.3f})"
                 if result.cv_scores is not None

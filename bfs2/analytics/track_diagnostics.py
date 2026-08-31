@@ -505,9 +505,9 @@ def build_instance_diagnostics(
             # original loop-with-break) — differs only on a duplicate track id in
             # one frame, which real tracks never have (one instance per timepoint).
             vol_by_track: dict[int, float | None] = {}
-            for k, v in zip(tids, vols):
+            for k, v in zip(tids, vols, strict=False):
                 vol_by_track.setdefault(k, v)
-            frame_index[t] = (cKDTree(arr), arr, tids, vol_by_track, dict(zip(tids, oids)))
+            frame_index[t] = (cKDTree(arr), arr, tids, vol_by_track, dict(zip(tids, oids, strict=False)))
 
     def _candidates_at(t_prev: int, curr_xyz, exclude_tid: int):
         """Neighbors within ``radius`` at ``t_prev``, excluding ``exclude_tid``.

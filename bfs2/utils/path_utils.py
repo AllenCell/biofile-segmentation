@@ -725,7 +725,7 @@ def get_common_path_prefix(paths: Sequence[str | Path]) -> str:
 
     # Find common prefix
     common = []
-    for components in zip(*split_paths):
+    for components in zip(*split_paths, strict=False):
         if len(set(components)) == 1:
             common.append(components[0])
         else:

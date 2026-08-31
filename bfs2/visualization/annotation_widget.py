@@ -2108,7 +2108,7 @@ def create_predictions_viewer_widget(
             class_colors = get_class_colors()
 
             color_map = {}
-            for obj_id, class_label in zip(selected_object_ids, class_labels):
+            for obj_id, class_label in zip(selected_object_ids, class_labels, strict=False):
                 color = class_colors.get(class_label, (1.0, 1.0, 0.0, 1.0))  # Yellow default
                 color_map[int(obj_id)] = np.array(color, dtype=np.float32)
             color_map[None] = np.array([0.5, 0.5, 0.5, 0.3], dtype=np.float32)
@@ -3067,7 +3067,7 @@ def create_full_annotation_interface(
                 # Build a custom color mapping for selected objects
                 # Map label_id -> color based on class
                 color_map = {}
-                for obj_id, class_label in zip(selected_object_ids, class_labels):
+                for obj_id, class_label in zip(selected_object_ids, class_labels, strict=False):
                     color = class_colors.get(class_label, (1.0, 1.0, 0.0, 1.0))  # Yellow default
                     # Ensure it's a numpy array for napari
                     color_map[obj_id] = np.array(color, dtype=np.float32)

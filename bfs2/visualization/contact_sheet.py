@@ -134,8 +134,8 @@ def crop_to_object(
         maxs = [int(s.stop) for s in bbox]
 
     lo = [max(0, m - pad) for m in mins]
-    hi = [min(dim, m + pad) for m, dim in zip(maxs, mask.shape)]
-    sl = tuple(slice(a, b) for a, b in zip(lo, hi))
+    hi = [min(dim, m + pad) for m, dim in zip(maxs, mask.shape, strict=False)]
+    sl = tuple(slice(a, b) for a, b in zip(lo, hi, strict=False))
 
     if obj is None:
         mask_crop = mask[sl] == object_id

@@ -83,7 +83,7 @@ def _load_params(params_csv: str | Path) -> dict[str, str]:
     df = pd.read_csv(
         params_csv, header=None, names=["Parameter", "Value", "Stage", "Description"], dtype=str, keep_default_na=False
     )
-    return dict(zip(df["Parameter"], df["Value"]))
+    return dict(zip(df["Parameter"], df["Value"], strict=False))
 
 
 def analyze_params(

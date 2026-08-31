@@ -532,7 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     parallel, job_devices = training_device_plan(args.gpu_devices, len(jobs))
     print(f"Planned {len(jobs)} training job(s) [target={args.target}, scope={args.scope}]:")
     results: list[RunResult] = []
-    for job, devs in zip(jobs, job_devices):
+    for job, devs in zip(jobs, job_devices, strict=False):
         cmd = build_select_command(
             job,
             output_dir=args.output_dir,

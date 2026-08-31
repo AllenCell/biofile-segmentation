@@ -115,7 +115,7 @@ def compute_zslice_cnr(img, mask, *, max_bg_samples: int = _MAX_BG_SAMPLES) -> Z
 
     z_indices: list[int] = []
     z_cnr: list[float] = []
-    for z, (c, s) in enumerate(zip(cnt, sig_sum)):
+    for z, (c, s) in enumerate(zip(cnt, sig_sum, strict=False)):
         if c > 0:
             z_indices.append(z)
             z_cnr.append(float((s / c - bg_median) / denom))
@@ -152,7 +152,7 @@ def evaluate_crop_gate(
             passed=True,
             evaluated=False,
         )
-    good_z = [z for z, c in zip(prof.z_indices, prof.z_cnr) if c >= cnr_min]
+    good_z = [z for z, c in zip(prof.z_indices, prof.z_cnr, strict=False) if c >= cnr_min]
     good_fraction = len(good_z) / n
     return CropCNRGate(
         stem=stem,

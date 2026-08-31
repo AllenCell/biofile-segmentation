@@ -381,7 +381,7 @@ def gpu_overlap_hungarian(
             if p_labels.size > 0:
                 p_np = cp.asnumpy(p_labels)
                 c_np = cp.asnumpy(c_labels)
-                keep = [pl in prev_label_to_idx and cl in curr_label_to_idx for pl, cl in zip(p_np, c_np)]
+                keep = [pl in prev_label_to_idx and cl in curr_label_to_idx for pl, cl in zip(p_np, c_np, strict=False)]
 
                 if any(keep):
                     keep_idx = cp.asarray(np.nonzero(keep)[0])
@@ -479,7 +479,9 @@ def gpu_overlap_hungarian(
         matched_curr = set()
         next_track_id = next_track_id_container[0]
 
-        for r, c in zip(rows, cols):
+        for r, c in zip(rows, cols, strict=False):
+            # cost_np, hoisted above the loop by #619 (N10): indexing cost_gpu
+            # here syncs the device once per assignment.
             if float(cost_np[int(r), int(c)]) >= 1.0:
                 continue
 
@@ -509,7 +511,7 @@ def gpu_overlap_hungarian(
         next_track_id_container[0] = next_track_id
 
         # Build row_to_curr mapping and convert cost matrix for swap_if_better
-        row_to_curr = {int(r): int(c) for r, c in zip(rows, cols) if int(r) in matched_prev}
+        row_to_curr = {int(r): int(c) for r, c in zip(rows, cols, strict=False) if int(r) in matched_prev}
 
         return matched_prev, matched_curr, cost_np, row_to_curr
 

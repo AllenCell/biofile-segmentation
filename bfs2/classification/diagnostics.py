@@ -12,11 +12,14 @@ Provides visualization tools for evaluating classification performance:
 from __future__ import annotations
 
 import logging
+import ntpath
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from bfs2.types.results import DiagnosticReportResult
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +48,7 @@ class ClassifierDiagnostics:
     class_names : list
         Class names
     """
+
     confusion_matrix: np.ndarray
     accuracy: float
     precision: dict[str, float]
@@ -157,9 +161,11 @@ class ClassifierDiagnostics:
             )
 
         lines.append("-" * 50)
-        lines.append(f"{'Macro Average':<20} {np.mean(list(self.precision.values())):>10.3f} "
-                    f"{np.mean(list(self.recall.values())):>10.3f} "
-                    f"{np.mean(list(self.f1_scores.values())):>10.3f}")
+        lines.append(
+            f"{'Macro Average':<20} {np.mean(list(self.precision.values())):>10.3f} "
+            f"{np.mean(list(self.recall.values())):>10.3f} "
+            f"{np.mean(list(self.f1_scores.values())):>10.3f}"
+        )
 
         return "\n".join(lines)
 
@@ -216,7 +222,7 @@ def plot_confusion_matrix(
 
     fig, ax = plt.subplots(figsize=figsize)
 
-    im = ax.imshow(cm_display, interpolation='nearest', cmap=cmap)
+    im = ax.imshow(cm_display, interpolation="nearest", cmap=cmap)
     ax.figure.colorbar(im, ax=ax)
 
     ax.set(
@@ -225,26 +231,31 @@ def plot_confusion_matrix(
         xticklabels=class_names,
         yticklabels=class_names,
         title=title,
-        ylabel='True label',
-        xlabel='Predicted label'
+        ylabel="True label",
+        xlabel="Predicted label",
     )
 
     plt.setp(ax.get_xticklabels(), rotation=45, ha="right", rotation_mode="anchor")
 
     # Add text annotations
-    fmt = '.2f' if normalize else 'd'
-    thresh = cm_display.max() / 2.
+    fmt = ".2f" if normalize else "d"
+    thresh = cm_display.max() / 2.0
 
     for i in range(cm.shape[0]):
         for j in range(cm.shape[1]):
-            ax.text(j, i, format(cm_display[i, j], fmt),
-                   ha="center", va="center",
-                   color="white" if cm_display[i, j] > thresh else "black")
+            ax.text(
+                j,
+                i,
+                format(cm_display[i, j], fmt),
+                ha="center",
+                va="center",
+                color="white" if cm_display[i, j] > thresh else "black",
+            )
 
     fig.tight_layout()
 
     if save_path:
-        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
         logger.info(f"Saved confusion matrix to {save_path}")
 
     return fig
@@ -310,13 +321,13 @@ def plot_feature_importance(
     ax.set_yticks(y_pos)
     ax.set_yticklabels(top_names)
     ax.invert_yaxis()
-    ax.set_xlabel('Importance')
+    ax.set_xlabel("Importance")
     ax.set_title(title)
 
     fig.tight_layout()
 
     if save_path:
-        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
         logger.info(f"Saved feature importance to {save_path}")
 
     return fig
@@ -377,23 +388,26 @@ def plot_class_distribution(
         bars = ax.bar(x_pos, values, alpha=0.8)
 
     ax.set_xticks(x_pos)
-    ax.set_xticklabels(class_names, rotation=45, ha='right')
-    ax.set_ylabel('Count')
+    ax.set_xticklabels(class_names, rotation=45, ha="right")
+    ax.set_ylabel("Count")
     ax.set_title(title)
 
     # Add value labels on bars
-    for bar, val in zip(bars, values):
+    for bar, val in zip(bars, values, strict=False):
         height = bar.get_height()
-        ax.annotate(f'{val}',
-                   xy=(bar.get_x() + bar.get_width() / 2, height),
-                   xytext=(0, 3),
-                   textcoords="offset points",
-                   ha='center', va='bottom')
+        ax.annotate(
+            f"{val}",
+            xy=(bar.get_x() + bar.get_width() / 2, height),
+            xytext=(0, 3),
+            textcoords="offset points",
+            ha="center",
+            va="bottom",
+        )
 
     fig.tight_layout()
 
     if save_path:
-        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
         logger.info(f"Saved class distribution to {save_path}")
 
     return fig
@@ -444,39 +458,82 @@ def plot_roc_curves(
     # Plot ROC for each class
     colors = plt.cm.Set1(np.linspace(0, 1, len(class_names)))
 
-    for i, (name, color) in enumerate(zip(class_names, colors)):
-        if y_bin.shape[1] > 1:
-            fpr, tpr, _ = roc_curve(y_bin[:, i], y_proba[:, i])
-        else:
-            # Binary classification
-            fpr, tpr, _ = roc_curve(y_bin.ravel(), y_proba[:, 1])
-
+    if y_bin.shape[1] == 1:
+        # ``label_binarize`` collapses two classes into a single positive-class
+        # column, so there is exactly one curve to draw. Iterating over
+        # ``class_names`` would draw that same curve once per name and label a
+        # copy of the positive curve with the negative class.
+        positive = 1 if len(class_names) > 1 else 0
+        fpr, tpr, _ = roc_curve(y_bin.ravel(), y_proba[:, 1])
         roc_auc = auc(fpr, tpr)
-        ax.plot(fpr, tpr, color=color, lw=2,
-               label=f'{name} (AUC = {roc_auc:.2f})')
+        ax.plot(
+            fpr,
+            tpr,
+            color=colors[positive],
+            lw=2,
+            label=f"{class_names[positive]} (AUC = {roc_auc:.2f})",
+        )
+    else:
+        for i, (name, color) in enumerate(zip(class_names, colors, strict=False)):
+            fpr, tpr, _ = roc_curve(y_bin[:, i], y_proba[:, i])
+            roc_auc = auc(fpr, tpr)
+            ax.plot(fpr, tpr, color=color, lw=2, label=f"{name} (AUC = {roc_auc:.2f})")
 
-    ax.plot([0, 1], [0, 1], 'k--', lw=2, label='Random')
+    ax.plot([0, 1], [0, 1], "k--", lw=2, label="Random")
     ax.set_xlim([0.0, 1.0])
     ax.set_ylim([0.0, 1.05])
-    ax.set_xlabel('False Positive Rate')
-    ax.set_ylabel('True Positive Rate')
+    ax.set_xlabel("False Positive Rate")
+    ax.set_ylabel("True Positive Rate")
     ax.set_title(title)
     ax.legend(loc="lower right")
 
     fig.tight_layout()
 
     if save_path:
-        fig.savefig(save_path, dpi=150, bbox_inches='tight')
+        fig.savefig(save_path, dpi=150, bbox_inches="tight")
         logger.info(f"Saved ROC curves to {save_path}")
 
     return fig
+
+
+def validate_report_prefix(prefix: str) -> str:
+    """Check that ``prefix`` names files inside the report directory.
+
+    The prefix is interpolated straight into the report filenames, so a value
+    carrying a path separator, a drive letter or a ``..`` component would place
+    the plots and the summary text file outside ``output_dir``.
+
+    Parameters
+    ----------
+    prefix : str
+        Candidate filename prefix.
+
+    Returns
+    -------
+    str
+        The prefix, unchanged, when it is a single filename component.
+
+    Raises
+    ------
+    ValueError
+        If the prefix is empty or is not a single filename component.
+    """
+    drive, _ = ntpath.splitdrive(prefix)
+    if not prefix or drive or prefix in {".", ".."} or "/" in prefix or "\\" in prefix:
+        raise ValueError(
+            f"Invalid report prefix {prefix!r}: the prefix only names files inside the "
+            "report directory, so it must be a single filename component. Drop any path "
+            "separators, drive letters and '.'/'..' components (e.g. pass prefix='classifier' "
+            "and point output_dir at the directory you want the report written to)."
+        )
+    return prefix
 
 
 def generate_diagnostic_report(
     diagnostics: ClassifierDiagnostics,
     output_dir: str | Path,
     prefix: str = "classifier",
-) -> dict[str, Path]:
+) -> DiagnosticReportResult:
     """
     Generate a complete diagnostic report with all plots.
 
@@ -487,52 +544,58 @@ def generate_diagnostic_report(
     output_dir : str or Path
         Output directory
     prefix : str
-        Filename prefix
+        Filename prefix. Must be a single filename component.
 
     Returns
     -------
-    paths : dict
-        Dictionary mapping plot names to file paths
+    result : DiagnosticReportResult
+        Paths to the generated artifacts. Optional plots are None when the
+        diagnostics lacked the inputs for them or when rendering failed.
+
+    Raises
+    ------
+    ValueError
+        If ``prefix`` is not a single filename component.
     """
+    validate_report_prefix(prefix)
+
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    paths = {}
+    result = DiagnosticReportResult(output_dir=output_dir)
 
     # Confusion matrix
     cm_path = output_dir / f"{prefix}_confusion_matrix.png"
     plot_confusion_matrix(diagnostics, save_path=cm_path)
-    paths['confusion_matrix'] = cm_path
+    result.confusion_matrix_path = cm_path
 
     # Feature importance
     if diagnostics.feature_importances is not None:
         fi_path = output_dir / f"{prefix}_feature_importance.png"
         plot_feature_importance(diagnostics, save_path=fi_path)
-        paths['feature_importance'] = fi_path
+        result.feature_importance_path = fi_path
 
     # Class distribution
     if diagnostics.y_true is not None:
         cd_path = output_dir / f"{prefix}_class_distribution.png"
-        plot_class_distribution(diagnostics.y_true,
-                               class_names=diagnostics.class_names,
-                               save_path=cd_path)
-        paths['class_distribution'] = cd_path
+        plot_class_distribution(diagnostics.y_true, class_names=diagnostics.class_names, save_path=cd_path)
+        result.class_distribution_path = cd_path
 
     # ROC curves
     if diagnostics.y_proba is not None:
         try:
             roc_path = output_dir / f"{prefix}_roc_curves.png"
             plot_roc_curves(diagnostics, save_path=roc_path)
-            paths['roc_curves'] = roc_path
+            result.roc_curves_path = roc_path
         except Exception as e:
             logger.warning(f"Could not generate ROC curves: {e}")
 
     # Save text summary
     summary_path = output_dir / f"{prefix}_summary.txt"
-    with open(summary_path, 'w') as f:
+    with open(summary_path, "w") as f:
         f.write(diagnostics.summary())
-    paths['summary'] = summary_path
+    result.summary_path = summary_path
 
     logger.info(f"Generated diagnostic report in {output_dir}")
 
-    return paths
+    return result

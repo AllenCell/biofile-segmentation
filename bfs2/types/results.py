@@ -27,6 +27,7 @@ __all__ = [
     "TrackingResult",
     "FeatureResult",
     "ClassificationResult",
+    "DiagnosticReportResult",
     "PluginsResult",
     "NullModelResult",
     "PipelineResult",
@@ -406,6 +407,45 @@ class ClassificationResult(BaseResult):
                 "accuracy": self.accuracy,
                 "artifacts": self.artifacts.to_dict() if self.artifacts else None,
                 "summary_metrics": self.summary_metrics,
+            }
+        )
+        return result
+
+
+@dataclass
+class DiagnosticReportResult(BaseResult):
+    """
+    Result from ``bfs2.classification.diagnostics.generate_diagnostic_report``.
+
+    Optional plots stay ``None`` when the diagnostics object lacks the inputs
+    for them, or when rendering them failed.
+
+    Attributes:
+        output_dir: Directory the report was written to
+        confusion_matrix_path: Confusion matrix PNG (always written)
+        summary_path: Text summary of the diagnostics (always written)
+        feature_importance_path: Feature importance PNG, or None
+        class_distribution_path: Class distribution PNG, or None
+        roc_curves_path: ROC curve PNG, or None
+    """
+
+    output_dir: Path | None = None
+    confusion_matrix_path: Path | None = None
+    summary_path: Path | None = None
+    feature_importance_path: Path | None = None
+    class_distribution_path: Path | None = None
+    roc_curves_path: Path | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "output_dir": str(self.output_dir) if self.output_dir else None,
+                "confusion_matrix_path": str(self.confusion_matrix_path) if self.confusion_matrix_path else None,
+                "summary_path": str(self.summary_path) if self.summary_path else None,
+                "feature_importance_path": str(self.feature_importance_path) if self.feature_importance_path else None,
+                "class_distribution_path": str(self.class_distribution_path) if self.class_distribution_path else None,
+                "roc_curves_path": str(self.roc_curves_path) if self.roc_curves_path else None,
             }
         )
         return result

@@ -52,11 +52,11 @@ classifiers = [
 
 dependencies = [
     # Core scientific computing
-    "numpy>=2.4",
-    "pandas>=2.2",
-    "scipy>=1.17",
-    "scikit-image>=0.26",
-    "scikit-learn>=1.8",
+    "numpy>=2.4,<3",
+    "pandas>=2.2,<3",
+    "scipy>=1.17,<2",
+    "scikit-image>=0.26,<0.27",
+    "scikit-learn>=1.8,<2",
 
     # Image I/O
     "bioio>=3.2",
@@ -68,19 +68,19 @@ dependencies = [
     # czi_channel_metadata.py (as `_pylibCZIrw`); previously arrived only
     # transitively via bioio-czi, which is now an opt-in extra. LGPLv3 —
     # imported, never vendored.
-    "pylibczirw>=6.1",
-    "tifffile>=2026.2",
+    "pylibczirw>=6.1,<7",
+    "tifffile>=2026.2,<2027",
     "imageio>=2.37",
     "imageio-ffmpeg>=0.6",
     "ome-zarr>=0.13",
     "ome-types>=0.6",
-    "zarr>=3.1",
+    "zarr>=3.1,<4",
     # Imported directly by bfs2/io/remote_file_utils.py (remote ND2/CZI/zarr
     # reads); also pulled transitively by bioio/dask/ome-zarr.
     "fsspec>=2026.2",
 
     # Segmentation (Cellpose 4)
-    "cellpose>=4.2.1.1",
+    "cellpose>=4.2.1.1,<5",
 
     # Organelle segmentation (Nellie)
     "nellie>=1.0.3",
@@ -89,13 +89,13 @@ dependencies = [
     "cp_measure>=0.1.13",
 
     # Image processing
-    "opencv-python-headless>=4.13",
-    "imagecodecs>=2026.1",
+    "opencv-python-headless>=4.13,<5",
+    "imagecodecs>=2026.1,<2027",
 
     # Visualization. The `pyside6` extra selects napari's LGPL Qt binding (and
     # applies napari's own known-bad-version exclusions); plain `napari` ships
     # no binding, and `napari[all]`/`napari[pyqt]` would pull GPL PyQt6.
-    "napari[pyside6]>=0.8",
+    "napari[pyside6]>=0.8,<0.9",
     # Declared explicitly because it used to arrive through nellie's
     # `napari[all]`; the `pyside6` extra does not include it. Its own PyQt6
     # dependency is confined to its `dev` extra, so this adds no GPL code.
@@ -106,8 +106,8 @@ dependencies = [
     "vispy>=0.16",
 
     # Data processing
-    "dask>=2026.1",
-    "xarray>=2026.2",
+    "dask>=2026.1,<2027",
+    "xarray>=2026.2,<2027",
 
     # GUI
     "streamlit>=1.54",
@@ -409,28 +409,10 @@ Discussions = "https://github.com/AllenCell/biofile-segmentation/discussions"
 # depend on `napari` rather than `napari[all]`.
 override-dependencies = ["napari[pyside6]>=0.8"]
 
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-python_files = ["test_*.py"]
-markers = [
-    "unit: Unit tests (fast, no external dependencies)",
-    "integration: Integration tests (may require files or external processes)",
-    "gpu: Tests requiring GPU/CuPy (skipped if GPU not available)",
-    "slow: Tests taking > 5 seconds to run",
-    "gui: Tests involving GUI components",
-    "requires_cellpose: Tests requiring Cellpose models",
-    "requires_data: Tests requiring external data files",
-]
-addopts = [
-    "-ra",
-    "--strict-markers",
-    "--strict-config",
-    "--showlocals",
-]
-filterwarnings = [
-    "ignore::DeprecationWarning",
-    "ignore::PendingDeprecationWarning",
-]
+# NOTE: pytest configuration lives in pytest.ini, which takes precedence over
+# pyproject.toml. A [tool.pytest.ini_options] block here is DEAD CONFIG — pytest
+# prints "WARNING: ignoring pytest config in pyproject.toml" and uses none of it.
+# Keep pytest settings in pytest.ini only.
 
 [tool.coverage.run]
 source = ["bfs2"]
@@ -467,12 +449,12 @@ select = [
     "I",   # isort
     "B",   # flake8-bugbear
     "C4",  # flake8-comprehensions
-    "UP",  # pyupgrade
+    "UP",  # pyupgrade,
+    "BLE",   # blind except: enabled as a ratchet, existing sites grandfathered below
 ]
 ignore = [
     "E501",  # line too long (handled by formatter)
     "B008",  # do not perform function calls in argument defaults
-    "B905",  # zip() without strict= (Python 3.10+ feature, not critical)
     "C901",  # too complex (we have some complex functions)
     "W191",  # indentation contains tabs
 ]
@@ -480,7 +462,132 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]  # Allow unused imports in __init__.py
 "tests/**/*.py" = ["B011", "E402", "F401", "F811"]  # Allow assertions, late imports, and redefinitions in tests
-"bfs2/tracking/nucleus_tracker.py" = ["E402"]  # Imports after GPU detection blocks
+"bfs2/tracking/nucleus_tracker.py" = ["E402", "BLE001"]  # Imports after GPU detection blocks
+
+# BLE001 is SELECTED above, so a NEW blind `except Exception` fails lint.
+# The 965 existing ones across 120 files are grandfathered here rather than
+# swept: rewriting that many handlers at once would be unreviewable, and several are
+# legitimately broad (job boundaries, optional-dependency probes).
+# Deleting a line here is how the debt gets paid down, one file at a time.
+"bfs2/adapters/params_adapter.py" = ["BLE001"]  # 3
+"bfs2/analytics/track_diagnostics_io.py" = ["BLE001"]  # 4
+"bfs2/api.py" = ["BLE001"]  # 19
+"bfs2/classification/batch_classifier.py" = ["BLE001"]  # 1
+"bfs2/classification/classifier_trainer.py" = ["BLE001"]  # 11
+"bfs2/classification/diagnostics.py" = ["BLE001"]  # 1
+"bfs2/classification/napari_widgets.py" = ["BLE001"]  # 12
+"bfs2/classification/report_generator.py" = ["BLE001"]  # 1
+"bfs2/cli.py" = ["BLE001"]  # 14
+"bfs2/cli_parity.py" = ["BLE001"]  # 1
+"bfs2/config/parameter_manager.py" = ["BLE001"]  # 2
+"bfs2/config/params_io.py" = ["BLE001"]  # 3
+"bfs2/features/batch_features.py" = ["BLE001"]  # 1
+"bfs2/features/batch_processor.py" = ["BLE001"]  # 30
+"bfs2/features/cp_measure_gpu/backend.py" = ["BLE001"]  # 2
+"bfs2/features/cp_measure_gpu/benchmark.py" = ["BLE001"]  # 2
+"bfs2/features/cp_measure_gpu/measureobjectsizeshape.py" = ["BLE001"]  # 3
+"bfs2/features/cp_measure_wrapper.py" = ["BLE001"]  # 26
+"bfs2/features/gpu_features.py" = ["BLE001"]  # 3
+"bfs2/features/measurement_pipeline.py" = ["BLE001"]  # 3
+"bfs2/features/structure_features.py" = ["BLE001"]  # 4
+"bfs2/io/czi_channel_metadata.py" = ["BLE001"]  # 3
+"bfs2/io/czi_reader.py" = ["BLE001"]  # 2
+"bfs2/io/manifest.py" = ["BLE001"]  # 5
+"bfs2/io/metadata_extractor.py" = ["BLE001"]  # 6
+"bfs2/io/nd2_channel_metadata.py" = ["BLE001"]  # 8
+"bfs2/io/remote_file_utils.py" = ["BLE001"]  # 20
+"bfs2/plugins/_fluidization_kernels.py" = ["BLE001"]  # 1
+"bfs2/plugins/discovery.py" = ["BLE001"]  # 3
+"bfs2/plugins/plugin_cell_sorting_kinetics.py" = ["BLE001"]  # 1
+"bfs2/plugins/plugin_spheroid_fluidization.py" = ["BLE001"]  # 24
+"bfs2/plugins/plugin_spheroid_null_model.py" = ["BLE001"]  # 2
+"bfs2/plugins/plugin_spheroid_thickness.py" = ["BLE001"]  # 36
+"bfs2/postprocessing/manifest_generator.py" = ["BLE001"]  # 3
+"bfs2/postprocessing/omezarr_converter.py" = ["BLE001"]  # 34
+"bfs2/preprocessing/black_reference.py" = ["BLE001"]  # 21
+"bfs2/preprocessing/crop.py" = ["BLE001"]  # 2
+"bfs2/preprocessing/denoise.py" = ["BLE001"]  # 7
+"bfs2/preprocessing/denoise_cp3_runner.py" = ["BLE001"]  # 38
+"bfs2/preprocessing/denoise_parallel.py" = ["BLE001"]  # 7
+"bfs2/preprocessing/intensity_analysis.py" = ["BLE001"]  # 1
+"bfs2/preprocessing/label_free_prediction.py" = ["BLE001"]  # 11
+"bfs2/preprocessing/lf_trt_compile.py" = ["BLE001"]  # 11
+"bfs2/preprocessing/orchestrator.py" = ["BLE001"]  # 23
+"bfs2/preprocessing/raw_extraction.py" = ["BLE001"]  # 7
+"bfs2/preprocessing/z_attenuation.py" = ["BLE001"]  # 6
+"bfs2/scripts/launch_annotator.py" = ["BLE001"]  # 8
+"bfs2/segmentation/cellpose_wrapper.py" = ["BLE001"]  # 2
+"bfs2/segmentation/fragment_merge.py" = ["BLE001"]  # 1
+"bfs2/segmentation/megaseg_prediction.py" = ["BLE001"]  # 5
+"bfs2/segmentation/merge_detection.py" = ["BLE001"]  # 4
+"bfs2/segmentation/merge_resegmentation.py" = ["BLE001"]  # 4
+"bfs2/segmentation/nellie_wrapper.py" = ["BLE001"]  # 2
+"bfs2/segmentation/orchestrator.py" = ["BLE001"]  # 26
+"bfs2/segmentation/percentile_stretch.py" = ["BLE001"]  # 3
+"bfs2/segmentation/postprocessing.py" = ["BLE001"]  # 5
+"bfs2/segmentation/roi_detection.py" = ["BLE001"]  # 18
+"bfs2/segmentation/steps.py" = ["BLE001"]  # 2
+"bfs2/segmentation/structure_segmentation.py" = ["BLE001"]  # 5
+"bfs2/segmentation/trt_compile.py" = ["BLE001"]  # 3
+"bfs2/service/app.py" = ["BLE001"]  # 9
+"bfs2/tracking/auto_tuner.py" = ["BLE001"]  # 1
+"bfs2/tracking/batch_tracking.py" = ["BLE001"]  # 8
+"bfs2/tracking/cost_functions.py" = ["BLE001"]  # 2
+"bfs2/tracking/file_utils.py" = ["BLE001"]  # 4
+"bfs2/tracking/gap_closing.py" = ["BLE001"]  # 2
+"bfs2/tracking/interval_optimization.py" = ["BLE001"]  # 2
+"bfs2/tracking/iou_matching.py" = ["BLE001"]  # 6
+"bfs2/tracking/orchestrator.py" = ["BLE001"]  # 36
+"bfs2/tracking/plausibility_gates.py" = ["BLE001"]  # 2
+"bfs2/tracking/track_postprocessing.py" = ["BLE001"]  # 2
+"bfs2/training/labelfree_cnr_gate.py" = ["BLE001"]  # 2
+"bfs2/training/labelfree_eval.py" = ["BLE001"]  # 2
+"bfs2/training/labelfree_seg_eval.py" = ["BLE001"]  # 2
+"bfs2/training/labelfree_sweep.py" = ["BLE001"]  # 1
+"bfs2/training/labelfree_trainer.py" = ["BLE001"]  # 6
+"bfs2/training/reporting.py" = ["BLE001"]  # 1
+"bfs2/training/sweep.py" = ["BLE001"]  # 3
+"bfs2/training/trainer.py" = ["BLE001"]  # 5
+"bfs2/training/volumetric_eval.py" = ["BLE001"]  # 2
+"bfs2/ui/dashboard/app.py" = ["BLE001"]  # 1
+"bfs2/ui/dashboard/launch.py" = ["BLE001"]  # 5
+"bfs2/ui/streamlit_app/_analytics_pool.py" = ["BLE001"]  # 1
+"bfs2/ui/streamlit_app/app.py" = ["BLE001"]  # 8
+"bfs2/ui/streamlit_app/pages/classification.py" = ["BLE001"]  # 14
+"bfs2/ui/streamlit_app/pages/data_viewer_panel.py" = ["BLE001"]  # 1
+"bfs2/ui/streamlit_app/pages/features.py" = ["BLE001"]  # 6
+"bfs2/ui/streamlit_app/pages/load_data.py" = ["BLE001"]  # 39
+"bfs2/ui/streamlit_app/pages/pipeline.py" = ["BLE001"]  # 4
+"bfs2/ui/streamlit_app/pages/plugins.py" = ["BLE001"]  # 2
+"bfs2/ui/streamlit_app/pages/postprocessing.py" = ["BLE001"]  # 1
+"bfs2/ui/streamlit_app/pages/preprocessing.py" = ["BLE001"]  # 9
+"bfs2/ui/streamlit_app/pages/segment.py" = ["BLE001"]  # 6
+"bfs2/ui/streamlit_app/pages/track.py" = ["BLE001"]  # 7
+"bfs2/ui/streamlit_app/pages/visualize.py" = ["BLE001"]  # 15
+"bfs2/ui/streamlit_app/params.py" = ["BLE001"]  # 1
+"bfs2/ui/streamlit_app/perf_helpers.py" = ["BLE001"]  # 1
+"bfs2/ui/streamlit_app/state.py" = ["BLE001"]  # 6
+"bfs2/ui/streamlit_launcher.py" = ["BLE001"]  # 1
+"bfs2/utils/console_guard.py" = ["BLE001"]  # 4
+"bfs2/utils/gpu_scheduler.py" = ["BLE001"]  # 21
+"bfs2/utils/memory.py" = ["BLE001"]  # 3
+"bfs2/utils/path_utils.py" = ["BLE001"]  # 3
+"bfs2/utils/processing_log.py" = ["BLE001"]  # 2
+"bfs2/utils/qt_dock.py" = ["BLE001"]  # 10
+"bfs2/utils/run_logger.py" = ["BLE001"]  # 2
+"bfs2/utils/timer.py" = ["BLE001"]  # 2
+"bfs2/utils/xp.py" = ["BLE001"]  # 4
+"bfs2/visualization/annotation_widget.py" = ["BLE001"]  # 88
+"bfs2/visualization/contact_sheet.py" = ["BLE001"]  # 4
+"bfs2/visualization/contact_sheet_app.py" = ["BLE001"]  # 1
+"bfs2/visualization/dask_loaders.py" = ["BLE001"]  # 1
+"bfs2/visualization/lineage_tree.py" = ["BLE001"]  # 3
+"bfs2/visualization/napari_viewer.py" = ["BLE001"]  # 16
+"bfs2/visualization/resolution_scale_widget.py" = ["BLE001"]  # 6
+"bfs2/visualization/track_coloring.py" = ["BLE001"]  # 5
+"bfs2/visualization/track_movie.py" = ["BLE001"]  # 1
+"bfs2/visualization/widgets.py" = ["BLE001"]  # 38
+"bfs2/visualization/zarr_loaders.py" = ["BLE001"]  # 5
 
 [tool.ruff.lint.isort]
 known-first-party = ["bfs2"]
@@ -494,23 +601,164 @@ ignore_missing_imports = true
 no_implicit_optional = true
 show_error_codes = true
 # Disable noisy error codes that don't indicate real bugs in scientific code
+# Stage 13a of the staged re-enable (see docs/MASTER_FIX_REGISTER.md §7):
+# no-any-return, truthy-function, valid-type and list-item are now CLEAN and are
+# deliberately absent from this list. Do not re-add them without fixing the
+# errors first. The remaining codes are staged 13b-13e by error count.
 disable_error_code = [
-    "no-any-return",      # Functions returning Any (common with numpy/pandas)
     "attr-defined",       # Attribute access on dynamic types (numpy arrays)
-    "var-annotated",      # Missing type annotations on variables
     "assignment",         # Type mismatches that work at runtime
     "arg-type",           # Argument type mismatches (common with numpy)
-    "return-value",       # Return value type mismatches
     "union-attr",         # Attribute access on union types
-    "index",              # Indexing operations on dynamic types
     "misc",               # Miscellaneous errors (lambda inference, etc.)
-    "truthy-function",    # Function always true in boolean context
     "annotation-unchecked",  # Unchecked annotations
-    "no-redef",           # Redefinitions (common with try/except imports)
     "operator",           # Operator type mismatches
-    "list-item",          # List item type mismatches
-    "call-arg",           # Missing/extra call arguments
-    "call-overload",      # Overload call issues
-    "valid-type",         # Invalid type expressions
     "import-untyped",     # Importing untyped modules
 ]
+
+# Stage 13b of the staged mypy re-enable (docs/MASTER_FIX_REGISTER.md §7).
+# These six codes are ENABLED globally, so new code is checked. The 125
+# existing failures across 44 modules are grandfathered below rather than
+# fixed in one pass, which would be an unreviewable diff.
+#
+# This list IS the debt register: delete a module and fix its errors.
+# NOTE a module may appear in only ONE override block — mypy silently falls back
+# to its defaults if two blocks name the same module.
+#
+# Two entries belong to other lanes and should disappear with them:
+#   bfs2.segmentation.steps (17 call-arg) -> C15, lane 04
+#   bfs2.service.app        (7  call-arg) -> C12/C13, lane 01 (#605)
+
+[[tool.mypy.overrides]]
+# 12 occurrence(s) across 9 module(s)
+module = [
+    "bfs2.classification.classifier",
+    "bfs2.classification.classifier_trainer",
+    "bfs2.features.gpu_features",
+    "bfs2.io.feature_schema",
+    "bfs2.postprocessing.manifest_generator",
+    "bfs2.preprocessing.denoise_cp3_runner",
+    "bfs2.ui.streamlit_app.pages.features",
+    "bfs2.ui.streamlit_app.pages.segment",
+    "bfs2.utils.folder_naming",
+]
+disable_error_code = ["var-annotated"]
+
+[[tool.mypy.overrides]]
+# 17 occurrence(s) across 6 module(s)
+module = [
+    "bfs2.features.gpu_measurements",
+    "bfs2.plugins._fluidization_kernels",
+    "bfs2.preprocessing.intensity_analysis",
+    "bfs2.tracking.auto_tuner",
+    "bfs2.ui.streamlit_app.pages.preprocessing",
+    "bfs2.visualization.track_coloring",
+]
+disable_error_code = ["index"]
+
+[[tool.mypy.overrides]]
+# 7 occurrence(s) across 5 module(s)
+module = [
+    "bfs2.features.cp_measure_gpu.measureobjectsizeshape",
+    "bfs2.features.measurement_pipeline",
+    "bfs2.io.remote_file_utils",
+    "bfs2.plugins.plugin_spheroid_thickness",
+    "bfs2.utils.gpu_scheduler",
+]
+disable_error_code = ["no-redef"]
+
+[[tool.mypy.overrides]]
+# 27 occurrence(s) across 4 module(s)
+module = [
+    "bfs2.api",
+    "bfs2.segmentation.steps",
+    "bfs2.service.app",
+    "bfs2.utils.path_utils",
+]
+disable_error_code = ["call-arg"]
+
+[[tool.mypy.overrides]]
+# 4 occurrence(s) across 4 module(s)
+module = [
+    "bfs2.plugins.plugin_spheroid_fluidization",
+    "bfs2.preprocessing.denoise_parallel",
+    "bfs2.training.labelfree_trainer",
+    "bfs2.utils.performance_tracker",
+]
+disable_error_code = ["call-overload"]
+
+[[tool.mypy.overrides]]
+# 10 occurrence(s) across 4 module(s)
+module = [
+    "bfs2.io.metadata_extractor",
+    "bfs2.postprocessing.omezarr_converter",
+    "bfs2.ui.streamlit_app.pages.load_data",
+    "bfs2.visualization.lineage_tree",
+]
+disable_error_code = ["return-value"]
+
+[[tool.mypy.overrides]]
+# 8 occurrence(s) across 2 module(s)
+module = [
+    "bfs2.preprocessing.raw_extraction",
+    "bfs2.segmentation.orchestrator",
+]
+disable_error_code = ["index", "no-redef"]
+
+[[tool.mypy.overrides]]
+# 10 occurrence(s) across 2 module(s)
+module = [
+    "bfs2.preprocessing.label_free_prediction",
+    "bfs2.ui.streamlit_app.pages.visualize",
+]
+disable_error_code = ["index", "var-annotated"]
+
+[[tool.mypy.overrides]]
+# 5 occurrence(s) across 2 module(s)
+module = [
+    "bfs2.features.cp_measure_gpu.multimask.measureobjectneighbors",
+    "bfs2.preprocessing.denoise",
+]
+disable_error_code = ["no-redef", "return-value"]
+
+[[tool.mypy.overrides]]
+# 3 occurrence(s) across 1 module(s)
+module = [
+    "bfs2.visualization.annotation_widget",
+]
+disable_error_code = ["call-overload", "return-value"]
+
+[[tool.mypy.overrides]]
+# 3 occurrence(s) across 1 module(s)
+module = [
+    "bfs2.features.batch_processor",
+]
+disable_error_code = ["call-overload", "var-annotated"]
+
+[[tool.mypy.overrides]]
+# 4 occurrence(s) across 1 module(s)
+module = [
+    "bfs2.tracking.nucleus_tracker",
+]
+disable_error_code = ["index", "no-redef", "return-value"]
+
+[[tool.mypy.overrides]]
+# 9 occurrence(s) across 1 module(s)
+module = [
+    "bfs2.preprocessing.z_attenuation",
+]
+disable_error_code = ["index", "no-redef", "var-annotated"]
+
+[[tool.mypy.overrides]]
+# 3 occurrence(s) across 1 module(s)
+module = [
+    "bfs2.preprocessing.black_reference",
+]
+disable_error_code = ["no-redef", "var-annotated"]
+
+[[tool.mypy.overrides]]
+# 3 occurrence(s) across 1 module(s)
+module = [
+    "bfs2.segmentation.roi_detection",
+]
+disable_error_code = ["return-value", "var-annotated"]

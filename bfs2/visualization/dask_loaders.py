@@ -233,7 +233,12 @@ def _timepoint_slots(files: list[str], origin_timepoint: int | None = None) -> t
         )
         return None
     slots: list[str | None] = [None] * span
-    for path, tp in zip(files, tps):
+    # strict=True, deliberately: `tps` has exactly one entry per file (the
+    # `all(matches)` guard above rejects any file without a _T<n> token), so a
+    # length mismatch is an invariant violation, not an expected case. Truncating
+    # would silently drop files from the slot map and mis-register the stack --
+    # the precise failure this function exists to prevent.
+    for path, tp in zip(files, tps, strict=True):
         slots[tp - lo] = path
     return lo, slots
 

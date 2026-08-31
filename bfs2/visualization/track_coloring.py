@@ -8,14 +8,10 @@ Original source: view_tracked_nuclei_magicgui_fast_nojson_ViewSingleTrack_SetBle
 Lines: 586-867
 """
 
-
 import numpy as np
 
 
-def get_label_layer_colors(
-    labels_layer,
-    track_ids: np.ndarray
-) -> dict[int, np.ndarray] | None:
+def get_label_layer_colors(labels_layer, track_ids: np.ndarray) -> dict[int, np.ndarray] | None:
     """
     Extract color mapping from Napari labels layer colormap.
 
@@ -51,7 +47,7 @@ def get_label_layer_colors(
         colormap = labels_layer.colormap
 
         # Method 1: Use colormap.colors for CyclicLabelColormap (line 672)
-        if hasattr(colormap, 'colors') and colormap.colors is not None:
+        if hasattr(colormap, "colors") and colormap.colors is not None:
             colors = colormap.colors
 
             # Create mapping for each track ID
@@ -69,9 +65,7 @@ def get_label_layer_colors(
             track_ids_array = np.array(track_ids)
             if len(track_ids_array) > 1:
                 # Normalize to [0, 1] range
-                normalized = (track_ids_array - track_ids_array.min()) / (
-                    track_ids_array.max() - track_ids_array.min()
-                )
+                normalized = (track_ids_array - track_ids_array.min()) / (track_ids_array.max() - track_ids_array.min())
             else:
                 normalized = np.array([0.5])
 
@@ -79,7 +73,7 @@ def get_label_layer_colors(
 
             # Create mapping
             color_mapping = {}
-            for track_id, color in zip(track_ids, colors):
+            for track_id, color in zip(track_ids, colors, strict=False):
                 color_mapping[int(track_id)] = color
 
             return color_mapping
@@ -89,10 +83,10 @@ def get_label_layer_colors(
             from matplotlib.pyplot import get_cmap
 
             # Try to get colormap name
-            if hasattr(colormap, 'name') and colormap.name:
+            if hasattr(colormap, "name") and colormap.name:
                 cmap_name = colormap.name
             else:
-                cmap_name = 'tab20'  # Common default for labels
+                cmap_name = "tab20"  # Common default for labels
 
             cmap = get_cmap(cmap_name)
 
@@ -108,14 +102,12 @@ def get_label_layer_colors(
     except Exception as e:
         print(f"[ERROR] Could not get Napari label colors: {e}")
         import traceback
+
         traceback.print_exc()
         return None
 
 
-def create_direct_label_colormap(
-    labels_layer,
-    unique_track_ids: np.ndarray
-):
+def create_direct_label_colormap(labels_layer, unique_track_ids: np.ndarray):
     """
     Create DirectLabelColormap matching labels layer.
 
@@ -165,15 +157,12 @@ def create_direct_label_colormap(
     except Exception as e:
         print(f"[ERROR] Could not create synchronized colormap: {e}")
         import traceback
+
         traceback.print_exc()
         return None
 
 
-def sync_track_colors_via_colormap(
-    tracks_layer,
-    labels_layer,
-    track_data: np.ndarray
-) -> bool:
+def sync_track_colors_via_colormap(tracks_layer, labels_layer, track_data: np.ndarray) -> bool:
     """
     Synchronize track colors using colormaps_dict approach.
 
@@ -217,8 +206,8 @@ def sync_track_colors_via_colormap(
 
         if sync_colormap is not None:
             # Apply the synchronized colormap using colormaps_dict (line 788)
-            tracks_layer.colormaps_dict = {'track_id': sync_colormap}
-            tracks_layer.color_by = 'track_id'
+            tracks_layer.colormaps_dict = {"track_id": sync_colormap}
+            tracks_layer.color_by = "track_id"
             return True
         else:
             return sync_track_colors_direct(tracks_layer, labels_layer, track_data)
@@ -226,15 +215,12 @@ def sync_track_colors_via_colormap(
     except Exception as e:
         print(f"[ERROR] colormaps_dict sync failed: {e}")
         import traceback
+
         traceback.print_exc()
         return sync_track_colors_direct(tracks_layer, labels_layer, track_data)
 
 
-def sync_track_colors_direct(
-    tracks_layer,
-    labels_layer,
-    track_data: np.ndarray
-) -> bool:
+def sync_track_colors_direct(tracks_layer, labels_layer, track_data: np.ndarray) -> bool:
     """
     Synchronize colors by direct color array assignment (fallback).
 
@@ -274,7 +260,8 @@ def sync_track_colors_direct(
         if color_mapping is None:
             # Use tab20 colormap as final fallback (line 824)
             from matplotlib.pyplot import get_cmap
-            cmap = get_cmap('tab20')
+
+            cmap = get_cmap("tab20")
 
             color_mapping = {}
             for track_id in unique_track_ids:
@@ -301,15 +288,12 @@ def sync_track_colors_direct(
     except Exception as e:
         print(f"[ERROR] Direct color sync fallback failed: {e}")
         import traceback
+
         traceback.print_exc()
         return False
 
 
-def create_colormap_change_callback(
-    tracks_layer,
-    labels_layer,
-    track_data: np.ndarray
-):
+def create_colormap_change_callback(tracks_layer, labels_layer, track_data: np.ndarray):
     """
     Create callback to re-sync colors when labels colormap changes.
 
@@ -341,6 +325,7 @@ def create_colormap_change_callback(
     ... )
     >>> labels_layer.events.colormap.connect(callback)
     """
+
     def on_labels_colormap_change():
         """Re-sync colors when labels colormap changes"""
         try:

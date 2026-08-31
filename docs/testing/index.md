@@ -50,7 +50,7 @@ graph TB
 
 ### Test Categories
 
-Markers come from `pyproject.toml` `[tool.pytest.ini_options]`. CI excludes `slow`, `gpu`, `requires_cellpose`, and `gui`.
+Markers come from `pytest.ini` (which takes precedence over `pyproject.toml`). CI excludes `slow`, `gpu`, `requires_cellpose`, and `gui`.
 
 | Marker | Purpose |
 |--------|---------|

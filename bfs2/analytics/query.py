@@ -914,7 +914,7 @@ class FeatureQuery:
 
         if row:
             columns = [col[0] for col in result.description]
-            return dict(zip(columns, row))
+            return dict(zip(columns, row, strict=False))
 
         return {}
 
@@ -1093,4 +1093,4 @@ def quick_stats(
 
     con.close()
 
-    return dict(zip(columns, row)) if row else {}
+    return dict(zip(columns, row, strict=False)) if row else {}

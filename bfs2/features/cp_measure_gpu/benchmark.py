@@ -7,6 +7,7 @@ GPU-accelerated vs CPU-based measurement functions.
 
 import time
 from collections.abc import Callable
+from typing import Any
 
 import numpy as np
 
@@ -14,10 +15,7 @@ from .backend import GPU_AVAILABLE
 
 
 def generate_test_data(
-    size: int = 512,
-    n_objects: int = 50,
-    ndim: int = 2,
-    seed: int = 42
+    size: int = 512, n_objects: int = 50, ndim: int = 2, seed: int = 42
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Generate synthetic test data for benchmarking.
@@ -57,11 +55,11 @@ def generate_test_data(
 
         # Create coordinate grids
         if ndim == 2:
-            y, x = np.ogrid[:shape[0], :shape[1]]
-            dist = np.sqrt((y - center[0])**2 + (x - center[1])**2)
+            y, x = np.ogrid[: shape[0], : shape[1]]
+            dist = np.sqrt((y - center[0]) ** 2 + (x - center[1]) ** 2)
         else:
-            z, y, x = np.ogrid[:shape[0], :shape[1], :shape[2]]
-            dist = np.sqrt((z - center[0])**2 + (y - center[1])**2 + (x - center[2])**2)
+            z, y, x = np.ogrid[: shape[0], : shape[1], : shape[2]]
+            dist = np.sqrt((z - center[0]) ** 2 + (y - center[1]) ** 2 + (x - center[2]) ** 2)
 
         mask = dist <= radius
         # Only label if not overlapping
@@ -80,13 +78,7 @@ def generate_test_data(
     return masks, pixels
 
 
-def time_function(
-    func: Callable,
-    *args,
-    n_warmup: int = 2,
-    n_runs: int = 5,
-    **kwargs
-) -> tuple[float, float, any]:
+def time_function(func: Callable, *args, n_warmup: int = 2, n_runs: int = 5, **kwargs) -> tuple[float, float, Any]:
     """
     Time a function with warmup runs.
 
@@ -124,11 +116,7 @@ def time_function(
 
 
 def benchmark_measurement(
-    measurement_name: str,
-    sizes: list[int] | None = None,
-    n_objects: int = 100,
-    n_runs: int = 5,
-    verbose: bool = True
+    measurement_name: str, sizes: list[int] | None = None, n_objects: int = 100, n_runs: int = 5, verbose: bool = True
 ) -> dict:
     """
     Benchmark a specific measurement function comparing GPU vs CPU.
@@ -188,12 +176,10 @@ def benchmark_measurement(
 
         # GPU timing (if available)
         if gpu_func and GPU_AVAILABLE:
-            gpu_mean, gpu_std, _ = time_function(
-                gpu_func, masks, pixels, use_gpu=True, n_runs=n_runs
-            )
+            gpu_mean, gpu_std, _ = time_function(gpu_func, masks, pixels, use_gpu=True, n_runs=n_runs)
             results["gpu_times"].append((gpu_mean, gpu_std))
 
-            speedup = cpu_mean / gpu_mean if gpu_mean > 0 else float('inf')
+            speedup = cpu_mean / gpu_mean if gpu_mean > 0 else float("inf")
             results["speedups"].append(speedup)
 
             if verbose:
@@ -208,10 +194,7 @@ def benchmark_measurement(
 
 
 def benchmark_all_measurements(
-    sizes: list[int] | None = None,
-    n_objects: int = 50,
-    n_runs: int = 3,
-    verbose: bool = True
+    sizes: list[int] | None = None, n_objects: int = 50, n_runs: int = 3, verbose: bool = True
 ) -> dict[str, dict]:
     """
     Benchmark all measurement functions.
@@ -235,8 +218,13 @@ def benchmark_all_measurements(
     if sizes is None:
         sizes = [256, 512, 1024]
     measurements = [
-        "intensity", "texture", "sizeshape", "zernike",
-        "granularity", "radial_distribution", "radial_zernikes"
+        "intensity",
+        "texture",
+        "sizeshape",
+        "zernike",
+        "granularity",
+        "radial_distribution",
+        "radial_zernikes",
     ]
 
     results = {}
@@ -272,6 +260,7 @@ def print_benchmark_summary(results: dict[str, dict]):
 
     if GPU_AVAILABLE:
         import cupy as cp
+
         device = cp.cuda.Device()
         print(f"GPU Device: {device.id}")
         try:
@@ -304,11 +293,7 @@ def print_benchmark_summary(results: dict[str, dict]):
 
 
 def verify_gpu_cpu_consistency(
-    measurement_name: str,
-    rtol: float = 1e-4,
-    atol: float = 1e-6,
-    size: int = 256,
-    n_objects: int = 20
+    measurement_name: str, rtol: float = 1e-4, atol: float = 1e-6, size: int = 256, n_objects: int = 20
 ) -> bool:
     """
     Verify that GPU and CPU implementations produce consistent results.

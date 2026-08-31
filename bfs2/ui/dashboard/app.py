@@ -5447,7 +5447,8 @@ def build_dash_app(store, cfg: DashboardConfig | None = None):  # noqa: PLR0915 
         # F40: map each panel id to its "Color by classifier" choice so a panel can
         # override the shared Color-by with a chosen run's class column.
         clf_by_panel = {
-            str(cid.get("panel")): val for cid, val in zip(panel_classifier_ids or [], panel_classifier_vals or [])
+            str(cid.get("panel")): val
+            for cid, val in zip(panel_classifier_ids or [], panel_classifier_vals or [], strict=False)
         }
         norm_primary = _normalize_dropdown(primary_classifier)
         # F65/F66/F68: each panel carries its OWN x/y/color_by/x_bin/y_bin. Normalize

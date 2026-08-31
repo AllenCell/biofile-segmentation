@@ -566,7 +566,7 @@ def _run_sliding_window_3d(
     """Small local sliding-window runner for TRT verification."""
     steps = [max(1, int(r * (1.0 - overlap))) for r in roi_size]
     ranges = []
-    for dim_size, roi, step in zip(inputs.shape[2:], roi_size, steps):
+    for dim_size, roi, step in zip(inputs.shape[2:], roi_size, steps, strict=False):
         starts = list(range(0, max(dim_size - roi, 0) + 1, step))
         if not starts or starts[-1] + roi < dim_size:
             starts.append(max(0, dim_size - roi))
@@ -575,7 +575,7 @@ def _run_sliding_window_3d(
     coords = [torch.arange(r, device=inputs.device, dtype=torch.float32) - (r - 1) / 2.0 for r in roi_size]
     grids = torch.meshgrid(*coords, indexing="ij")
     gaussian = torch.zeros(roi_size, device=inputs.device, dtype=torch.float32)
-    for grid, sigma in zip(grids, [r / 4.0 for r in roi_size]):
+    for grid, sigma in zip(grids, [r / 4.0 for r in roi_size], strict=False):
         gaussian += (grid / max(sigma, 1e-8)) ** 2
     importance = torch.exp(-0.5 * gaussian).clamp(min=1e-3).unsqueeze(0).unsqueeze(0)
 

@@ -1841,7 +1841,7 @@ def _dump_object_count_diag(diag_tag, volumes, per_vol_thr, counts, z0, z1, min_
             "max_area": np.int32(max_area),
         }
         with_volumes = str(os.environ.get("BFS_CROP_DIAG_VOLUMES", "")).lower() in ("1", "true", "yes")
-        for i, (vol, thr) in enumerate(zip(volumes, per_vol_thr)):
+        for i, (vol, thr) in enumerate(zip(volumes, per_vol_thr, strict=False)):
             payload[f"thr{i}"] = np.asarray(thr, np.float32)
             if with_volumes:
                 v = vol.get() if hasattr(vol, "get") else np.asarray(vol)

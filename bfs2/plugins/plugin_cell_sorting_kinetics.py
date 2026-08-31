@@ -863,7 +863,7 @@ def _plot_cell_counts(
     fig, ax = plt.subplots(figsize=(8, 5))
 
     ax.fill_between(tp, 0, n_a, alpha=0.4, color=_COLOR_A, label=class_a)
-    ax.fill_between(tp, n_a, [a + b for a, b in zip(n_a, n_b)], alpha=0.4, color=_COLOR_B, label=class_b)
+    ax.fill_between(tp, n_a, [a + b for a, b in zip(n_a, n_b, strict=False)], alpha=0.4, color=_COLOR_B, label=class_b)
     ax.plot(tp, n_total, "k--", linewidth=1.5, label="Total")
 
     ax.set_xlabel("Timepoint")
@@ -940,7 +940,7 @@ def _plot_dashboard(
     n_b = [r["n_cells_B"] for r in rows]
     n_total = [r["n_cells_total"] for r in rows]
     ax.fill_between(tp, 0, n_a, alpha=0.4, color=_COLOR_A, label=class_a)
-    ax.fill_between(tp, n_a, [a + b for a, b in zip(n_a, n_b)], alpha=0.4, color=_COLOR_B, label=class_b)
+    ax.fill_between(tp, n_a, [a + b for a, b in zip(n_a, n_b, strict=False)], alpha=0.4, color=_COLOR_B, label=class_b)
     ax.plot(tp, n_total, "k--", linewidth=1.5, label="Total")
     ax.set_xlabel("Timepoint")
     ax.set_ylabel("Cell Count")

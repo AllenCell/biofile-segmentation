@@ -41,8 +41,10 @@ def match_objects_3d(gt: np.ndarray, pred: np.ndarray, iou_threshold: float = 0.
     if gt_labels.size == 0:
         return pd.DataFrame(columns=["gt_label", "best_pred_label", "best_iou", "matched"])
 
-    gt_area = {int(label): int(count) for label, count in zip(*np.unique(gt_flat, return_counts=True))}
-    pred_area = {int(label): int(count) for label, count in zip(*np.unique(pred_flat, return_counts=True))}
+    gt_area = {int(label): int(count) for label, count in zip(*np.unique(gt_flat, return_counts=True), strict=False)}
+    pred_area = {
+        int(label): int(count) for label, count in zip(*np.unique(pred_flat, return_counts=True), strict=False)
+    }
 
     # Overlap counts for foreground GT voxels, encoded as gt*(maxpred+1)+pred.
     stride = int(pred_flat.max()) + 1
@@ -53,7 +55,7 @@ def match_objects_3d(gt: np.ndarray, pred: np.ndarray, iou_threshold: float = 0.
     overlap_p = keys % stride
 
     best: dict[int, tuple[int, float]] = {int(label): (0, 0.0) for label in gt_labels}
-    for g, p, inter in zip(overlap_g, overlap_p, counts):
+    for g, p, inter in zip(overlap_g, overlap_p, counts, strict=False):
         if p == 0:
             continue  # overlap with background is not a match
         union = gt_area[int(g)] + pred_area.get(int(p), 0) - int(inter)
@@ -149,7 +151,9 @@ def compute_object_pearson(pred: np.ndarray, real: np.ndarray, gt: np.ndarray, *
     for label, sl in enumerate(ndi.find_objects(gt.astype(np.intp)), start=1):
         if sl is None:
             continue
-        exp = tuple(slice(max(0, s.start - margin), min(dim, s.stop + margin)) for s, dim in zip(sl, gt.shape))
+        exp = tuple(
+            slice(max(0, s.start - margin), min(dim, s.stop + margin)) for s, dim in zip(sl, gt.shape, strict=False)
+        )
         out[int(label)] = _corr(pred[exp].ravel(), real[exp].ravel())
     return out
 
@@ -288,7 +292,7 @@ def encode_per_object_value(gt_mask: np.ndarray, per_object_df: pd.DataFrame, co
     max_label = int(gt.max()) if gt.size else 0
     lut = np.full(max_label + 1, np.nan, dtype=np.float32)
     if not per_object_df.empty and "gt_label" in per_object_df.columns and column in per_object_df.columns:
-        for label, val in zip(per_object_df["gt_label"], per_object_df[column]):
+        for label, val in zip(per_object_df["gt_label"], per_object_df[column], strict=False):
             ilabel = int(label)
             if 0 <= ilabel <= max_label and val == val:  # skip NaN
                 lut[ilabel] = np.float32(val)
