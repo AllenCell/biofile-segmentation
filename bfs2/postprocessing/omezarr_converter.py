@@ -525,6 +525,42 @@ def _resolve_store_path(zarr_array: zarr.Array) -> Path | None:
     return Path(raw) / zarr_array.path
 
 
+# Codecs whose encoded output is a bare zstd frame, so a hand-written chunk file
+# is byte-identical to what zarr's own pipeline would have produced. Blosc is
+# deliberately absent: it wraps the zstd payload in its own 16-byte header.
+_BARE_ZSTD_CODECS = frozenset({"MultiThreadZstdCodec", "NvcompZstdCompat", "Zstd", "ZstdCodec"})
+
+
+def _writes_bare_zstd_frames(zarr_array) -> bool:
+    """True when this array's compressor encodes to a bare zstd frame.
+
+    The CPU direct-write path bypasses zarr's codec pipeline, so it may only run
+    when it can reproduce that pipeline's bytes exactly. Unknown codecs answer
+    False: encoding through zarr is merely slower, while guessing wrong writes a
+    store that reports success and fails on every later read.
+    """
+    codecs = []
+    try:
+        compressor = zarr_array.metadata.compressor
+    except AttributeError:
+        compressor = None
+    if compressor is not None:
+        codecs.append(compressor)
+    try:
+        codecs.extend(zarr_array.metadata.codecs)
+    except AttributeError:
+        pass
+
+    named = [type(codec).__name__ for codec in codecs]
+    # BytesCodec only fixes endianness and emits the buffer unchanged on a
+    # little-endian host, so it does not affect byte compatibility here.
+    compressors = [name for name in named if name not in ("BytesCodec", "TransposeCodec")]
+    if not compressors:
+        # No compressor at all: raw bytes, which the direct path does not write.
+        return False
+    return all(name in _BARE_ZSTD_CODECS for name in compressors)
+
+
 def _direct_store_compressed(
     organized: dict[tuple[int, int], str],
     zarr_array: zarr.Array,
@@ -592,6 +628,21 @@ def _direct_store_compressed(
         except Exception:
             pass
 
+    # The CPU path writes chunk files by hand, which bypasses zarr's codec
+    # pipeline entirely. That is only sound when the bytes it produces -- a bare
+    # zstd frame -- are byte-for-byte what the declared codec would have
+    # produced. When `zstandard` is missing the array is created with
+    # Blosc(zstd, BITSHUFFLE) instead, whose framing is completely different, so
+    # hand-written chunks were unreadable: the store wrote "successfully" and
+    # every read failed later with "error during blosc decompression: -1".
+    # Anything not known to be a bare zstd frame goes through zarr instead.
+    direct_chunk_writes = _writes_bare_zstd_frames(zarr_array)
+    if not direct_chunk_writes:
+        logger.info(
+            "direct_store_compressed (cpu): array codec is not a bare zstd frame; "
+            "encoding through zarr so chunks stay readable"
+        )
+
     # Writer thread count: enough to keep NVMe busy during write phase
     n_writers = max(4, threads // 2)
 
@@ -625,27 +676,37 @@ def _direct_store_compressed(
                 vol = vol.astype(dtype)
             nbytes = vol.nbytes
 
-            # Compress with CPU zstd
-            raw = np.ascontiguousarray(vol).tobytes()
-            del vol
-            if HAVE_ZSTANDARD:
-                import zstandard as _zstd_mod
-
-                compressed = _zstd_mod.ZstdCompressor(level=clevel).compress(raw)
-            else:
-                compressed = numcodecs.Zstd(level=clevel).encode(raw)
-            del raw
-
-            # Write directly to chunk file
+            # Writing a chunk file by hand bypasses zarr's codec pipeline, so
+            # these bytes must be exactly what that pipeline would have produced.
+            # `direct_chunk_writes` is only true when the array's declared codec
+            # is a bare zstd frame; otherwise fall through to the array
+            # assignment below and let zarr encode it.
             wrote = False
-            if store_path is not None:
+            if store_path is not None and direct_chunk_writes:
+                raw = np.ascontiguousarray(vol).tobytes()
+                del vol
+                if HAVE_ZSTANDARD:
+                    import zstandard as _zstd_mod
+
+                    compressed = _zstd_mod.ZstdCompressor(level=clevel).compress(raw)
+                else:
+                    compressed = numcodecs.Zstd(level=clevel).encode(raw)
+                del raw
+
                 chunk_file = _chunk_key_path(store_path, (time_idx, chan_idx, 0, 0, 0), v3_fmt)
                 chunk_file.parent.mkdir(parents=True, exist_ok=True)
                 try:
                     chunk_file.write_bytes(compressed)
                     wrote = True
                 except Exception:
-                    pass
+                    logger.warning(
+                        "direct chunk write failed for t=%d c=%d, re-encoding through zarr",
+                        time_idx,
+                        chan_idx,
+                        exc_info=True,
+                    )
+            else:
+                del vol
 
             if not wrote:
                 vol_reload = tifffile.imread(file_path)
