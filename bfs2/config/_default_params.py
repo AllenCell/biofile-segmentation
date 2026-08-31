@@ -2069,6 +2069,30 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "seg_skip_if_exists", "Value": "False", "Stage": "segment", "Description": "Skip if output exists"},
     {"Parameter": "seg_verbose_logging", "Value": "False", "Stage": "segment", "Description": "Verbose logging"},
+    {
+        "Parameter": "seg_brightfield_channel",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Brightfield channel index for structure segmentation",
+    },
+    {
+        "Parameter": "seg_use_denoised",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Segment from denoised outputs when available",
+    },
+    {
+        "Parameter": "seg_use_raw",
+        "Value": "False",
+        "Stage": "segment",
+        "Description": "Segment from raw extraction outputs instead of preprocessed",
+    },
+    {
+        "Parameter": "seg_model_type",
+        "Value": "cpsam",
+        "Stage": "segment",
+        "Description": "Cellpose model type for the direct CLI segmentation request",
+    },
     {"Parameter": "seg_debug_mode", "Value": "False", "Stage": "segment", "Description": "Debug mode"},
     {
         "Parameter": "seg_save_preprocess_crops",
@@ -2132,6 +2156,12 @@ DEFAULT_PARAMS = [
     {"Parameter": "feat_end_tp", "Value": "-1", "Stage": "features", "Description": "End timepoint (-1=all)"},
     {"Parameter": "feat_tp_step", "Value": "1", "Stage": "features", "Description": "Timepoint step interval"},
     {"Parameter": "feat_gpu_slots", "Value": "2", "Stage": "features", "Description": "Concurrent GPU slots"},
+    {
+        "Parameter": "label_free_models",
+        "Value": "",
+        "Stage": "features",
+        "Description": "LF models that produced channels in this project (e.g. nuclei,cell; empty = none)",
+    },
     {
         "Parameter": "feat_gpu_auto_tune",
         "Value": "True",
@@ -2252,6 +2282,90 @@ DEFAULT_PARAMS = [
         "Value": "False",
         "Stage": "features",
         "Description": "CP: Neighbor relationships (touching)",
+    },
+    {
+        "Parameter": "feat_shape_basic",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Basic shape metrics to compute (empty = none; non-empty auto-enables CellProfiler sizeshape)",
+    },
+    {
+        "Parameter": "feat_shape_advanced",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Advanced shape metrics to compute",
+    },
+    {
+        "Parameter": "feat_percentiles",
+        "Value": "",
+        "Stage": "features",
+        "Description": "Intensity percentiles to compute (empty = none; non-empty auto-enables CellProfiler intensity)",
+    },
+    {
+        "Parameter": "feat_cp_areashape",
+        "Value": "",
+        "Stage": "features",
+        "Description": "CellProfiler AreaShape metrics to compute",
+    },
+    {
+        "Parameter": "feat_cp_intensity",
+        "Value": "",
+        "Stage": "features",
+        "Description": "CellProfiler Intensity metrics to compute",
+    },
+    {
+        "Parameter": "feat_cp_texture",
+        "Value": "",
+        "Stage": "features",
+        "Description": "CellProfiler Texture metrics to compute (empty = none)",
+    },
+    {
+        "Parameter": "feat_cp_neighbors",
+        "Value": "",
+        "Stage": "features",
+        "Description": "CellProfiler Neighbors metrics to compute (empty = none)",
+    },
+    {
+        "Parameter": "feat_neighbors",
+        "Value": "False",
+        "Stage": "features",
+        "Description": "Compute request-level neighbor metrics",
+    },
+    {
+        "Parameter": "feat_n_neighbors",
+        "Value": "5",
+        "Stage": "features",
+        "Description": "Neighbor metrics: number of nearest neighbors",
+    },
+    {
+        "Parameter": "feat_n_rings",
+        "Value": "5",
+        "Stage": "features",
+        "Description": "Radial metrics: number of concentric rings",
+    },
+    {
+        "Parameter": "feat_radial",
+        "Value": "False",
+        "Stage": "features",
+        "Description": "Compute radial distribution metrics",
+    },
+    {
+        "Parameter": "cp_granularity_image_sample",
+        "Value": "0.25",
+        "Stage": "features",
+        "Description": "CellProfiler granularity: image subsampling fraction",
+    },
+    {
+        "Parameter": "cp_radial_max_radius",
+        "Value": "100",
+        "Stage": "features",
+        "Description": "CellProfiler radial metrics: max radius in pixels",
+    },
+    {
+        "Parameter": "cp_timing_logs",
+        "Value": "True",
+        "Stage": "features",
+        "Description": "Log per-metric CellProfiler timing",
     },
     {
         "Parameter": "cp_enable_overlap",
@@ -2932,6 +3046,24 @@ DEFAULT_PARAMS = [
     # Visualization - Napari Viewer
     {"Parameter": "viz_colormap", "Value": "gray", "Stage": "visualization", "Description": "Image colormap"},
     {
+        "Parameter": "viz_selected_annotation_file",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Annotation file selected in the data viewer (empty = latest)",
+    },
+    {
+        "Parameter": "dist_features",
+        "Value": "",
+        "Stage": "visualization",
+        "Description": "Feature-distribution figure: features to plot (empty = auto)",
+    },
+    {
+        "Parameter": "track_metrics",
+        "Value": "track_length,velocity",
+        "Stage": "visualization",
+        "Description": "Track-statistics figure: metrics to plot",
+    },
+    {
         "Parameter": "viz_auto_contrast",
         "Value": "True",
         "Stage": "visualization",
@@ -3249,6 +3381,18 @@ DEFAULT_PARAMS = [
         "Value": "False",
         "Stage": "pipeline",
         "Description": "Validate configuration without running",
+    },
+    {
+        "Parameter": "pipeline_use_gpu",
+        "Value": "True",
+        "Stage": "pipeline",
+        "Description": "Pipeline page: run stages with GPU enabled",
+    },
+    {
+        "Parameter": "pipeline_continue_on_error",
+        "Value": "False",
+        "Stage": "pipeline",
+        "Description": "Pipeline page: continue with remaining files after a failure",
     },
     {
         "Parameter": "pipeline_force_rerun",

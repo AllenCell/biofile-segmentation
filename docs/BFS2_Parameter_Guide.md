@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **699** — io: 21, preprocessing: 87, denoise: 49, segment: 192, track: 74, features: 76, analytics: 3, visualization: 66, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **723** — io: 21, preprocessing: 87, denoise: 49, segment: 196, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -202,7 +202,7 @@ _49 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_192 parameter(s) in stage `segment`._
+_196 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -390,6 +390,10 @@ _192 parameter(s) in stage `segment`._
 | `seg_use_gpu_filtering` | `True` | Use GPU for mask filtering |
 | `seg_skip_if_exists` | `False` | Skip if output exists |
 | `seg_verbose_logging` | `False` | Verbose logging |
+| `seg_brightfield_channel` | `0` | Brightfield channel index for structure segmentation |
+| `seg_use_denoised` | `True` | Segment from denoised outputs when available |
+| `seg_use_raw` | `False` | Segment from raw extraction outputs instead of preprocessed |
+| `seg_model_type` | `cpsam` | Cellpose model type for the direct CLI segmentation request |
 | `seg_debug_mode` | `False` | Debug mode |
 | `seg_save_preprocess_crops` | `False` | Save preprocessed crops |
 | `seg_save_preprocess_seg_crops` | `False` | Save segmentation masks at preprocessed crop resolution |
@@ -482,7 +486,7 @@ _74 parameter(s) in stage `track`._
 
 ## Feature Extraction
 
-_76 parameter(s) in stage `features`._
+_91 parameter(s) in stage `features`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -498,6 +502,7 @@ _76 parameter(s) in stage `features`._
 | `feat_end_tp` | `-1` | End timepoint (-1=all) |
 | `feat_tp_step` | `1` | Timepoint step interval |
 | `feat_gpu_slots` | `2` | Concurrent GPU slots |
+| `label_free_models` | `_(empty)_` | LF models that produced channels in this project (e.g. nuclei,cell; empty = none) |
 | `feat_gpu_auto_tune` | `True` | Auto-tune feature GPU slot count |
 | `feat_input_source` | `_(empty)_` | Input source directory for feature extraction |
 | `track_input_source` | `_(empty)_` | Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto) |
@@ -518,6 +523,20 @@ _76 parameter(s) in stage `features`._
 | `cp_enable_zernike` | `False` | CP: Zernike shape moments |
 | `cp_enable_ferret` | `False` | CP: Feret diameter (caliper) |
 | `cp_enable_neighbors` | `False` | CP: Neighbor relationships (touching) |
+| `feat_shape_basic` | `_(empty)_` | Basic shape metrics to compute (empty = none; non-empty auto-enables CellProfiler sizeshape) |
+| `feat_shape_advanced` | `_(empty)_` | Advanced shape metrics to compute |
+| `feat_percentiles` | `_(empty)_` | Intensity percentiles to compute (empty = none; non-empty auto-enables CellProfiler intensity) |
+| `feat_cp_areashape` | `_(empty)_` | CellProfiler AreaShape metrics to compute |
+| `feat_cp_intensity` | `_(empty)_` | CellProfiler Intensity metrics to compute |
+| `feat_cp_texture` | `_(empty)_` | CellProfiler Texture metrics to compute (empty = none) |
+| `feat_cp_neighbors` | `_(empty)_` | CellProfiler Neighbors metrics to compute (empty = none) |
+| `feat_neighbors` | `False` | Compute request-level neighbor metrics |
+| `feat_n_neighbors` | `5` | Neighbor metrics: number of nearest neighbors |
+| `feat_n_rings` | `5` | Radial metrics: number of concentric rings |
+| `feat_radial` | `False` | Compute radial distribution metrics |
+| `cp_granularity_image_sample` | `0.25` | CellProfiler granularity: image subsampling fraction |
+| `cp_radial_max_radius` | `100` | CellProfiler radial metrics: max radius in pixels |
+| `cp_timing_logs` | `True` | Log per-metric CellProfiler timing |
 | `cp_enable_overlap` | `False` | CP: Object overlap metrics |
 | `cp_enable_pearson` | `False` | CP: Pearson correlation (colocalization) |
 | `cp_enable_manders` | `False` | CP: Manders coefficients (colocalization) |
@@ -575,11 +594,14 @@ _3 parameter(s) in stage `analytics`._
 
 ## Visualization
 
-_66 parameter(s) in stage `visualization`._
+_69 parameter(s) in stage `visualization`._
 
 | Parameter | Default | Description |
 |---|---|---|
 | `viz_colormap` | `gray` | Image colormap |
+| `viz_selected_annotation_file` | `_(empty)_` | Annotation file selected in the data viewer (empty = latest) |
+| `dist_features` | `_(empty)_` | Feature-distribution figure: features to plot (empty = auto) |
+| `track_metrics` | `track_length,velocity` | Track-statistics figure: metrics to plot |
 | `viz_auto_contrast` | `True` | Auto contrast adjustment |
 | `viz_3d` | `False` | Enable 3D rendering mode |
 | `viz_label_colormap` | `default` | Labels colormap |
@@ -748,7 +770,7 @@ _4 parameter(s) in stage `metadata`._
 
 ## Pipeline
 
-_14 parameter(s) in stage `pipeline`._
+_16 parameter(s) in stage `pipeline`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -761,6 +783,8 @@ _14 parameter(s) in stage `pipeline`._
 | `pipeline_run_postprocess` | `False` | Run postprocessing |
 | `pipeline_run_visualize` | `False` | Run visualization stage |
 | `pipeline_dry_run` | `False` | Validate configuration without running |
+| `pipeline_use_gpu` | `True` | Pipeline page: run stages with GPU enabled |
+| `pipeline_continue_on_error` | `False` | Pipeline page: continue with remaining files after a failure |
 | `pipeline_force_rerun` | `False` | Force rerun ignoring existing outputs |
 | `pipeline_continue_from` | `beginning` | Resume from stage: beginning, last_completed, or stage name |
 | `pipeline_checkpoints` | `True` | Save state after each stage |

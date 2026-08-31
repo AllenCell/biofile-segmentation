@@ -2361,6 +2361,41 @@ def _read_scene_csvs(scene_csvs: list[tuple[int, Path]]) -> list[pd.DataFrame]:
     return dfs
 
 
+
+def _resolve_timepoint_range(params: dict) -> tuple[int, int | None]:
+    """Resolve (t_start, t_stop) reading the registered CSV keys first.
+
+    The CSV carries feat_all_timepoints / feat_start_tp / feat_end_tp; the
+    request path feeds the bare all_timepoints / start_timepoint /
+    end_timepoint names. This path previously looked only for the never-written
+    feat_t_start / feat_t_stop synonyms, so the CSV range was silently ignored.
+    Blank cells fall back rather than raise.
+    """
+
+    def _first(*keys, default):
+        for k in keys:
+            v = params.get(k)
+            if v is not None and str(v).strip() != "":
+                return v
+        return default
+
+    all_tp = _first("feat_all_timepoints", "all_timepoints", default=True)
+    if isinstance(all_tp, str):
+        all_tp = all_tp.strip().lower() in ("true", "1", "yes")
+    if all_tp:
+        return 0, None
+    try:
+        t_start = int(_first("feat_start_tp", "start_timepoint", default=0))
+    except (TypeError, ValueError):
+        t_start = 0
+    t_stop_raw = _first("feat_end_tp", "end_timepoint", default=-1)
+    if str(t_stop_raw).strip().lower() in ("auto", "-1", "", "none"):
+        return t_start, None
+    try:
+        return t_start, int(t_stop_raw)
+    except (TypeError, ValueError):
+        return t_start, None
+
 def run_feature_extraction_pipeline(
     masks_dir: Path,
     raw_dir: Path,
@@ -2751,15 +2786,7 @@ def run_feature_extraction_pipeline(
     _source_suffix = f"_{Path(input_source).name}" if input_source else ""
 
     # Timepoint range
-    all_tp = params.get("all_timepoints", True)
-    if isinstance(all_tp, str):
-        all_tp = all_tp.lower() in ("true", "1", "yes")
-    if all_tp:
-        _t_start, _t_stop = 0, None
-    else:
-        _t_start = int(params.get("feat_t_start", params.get("start_timepoint", 0)))
-        t_stop_raw = params.get("feat_t_stop", params.get("end_timepoint", -1))
-        _t_stop = None if str(t_stop_raw).lower() in ("auto", "-1", "", "none") else int(t_stop_raw)
+    _t_start, _t_stop = _resolve_timepoint_range(params)
 
     # Mask pattern
     _mask_pattern = params.get("mask_pattern_nuclei_seg", params.get("mask_pattern_nuclei", "*_cp_masks*.tif"))
