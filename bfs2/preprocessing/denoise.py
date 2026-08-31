@@ -1168,6 +1168,18 @@ def run_denoise_subprocess(
         return 1, [f"Subprocess error: {e}"]
 
 
+
+def _normalize_cuda_visible_devices(value):
+    """Normalize the denoise_cuda_visible_devices param to an override or None.
+
+    The registered default is "" (= unset): a blank must NOT reach
+    CUDA_VISIBLE_DEVICES, which would hide every GPU — while an explicit
+    device 0 (int or "0") must survive.
+    """
+    if value is None or str(value).strip() == "":
+        return None
+    return str(value).strip()
+
 def denoise_cp3(
     raw_path: str,
     output_dir: Path,
@@ -1379,7 +1391,7 @@ def denoise_cp3(
     use_gpu = params.get("denoise_use_gpu", True)
     if isinstance(use_gpu, str):
         use_gpu = use_gpu.lower() in ("true", "1", "yes")
-    effective_device = params.get("denoise_cuda_visible_devices", None)
+    effective_device = _normalize_cuda_visible_devices(params.get("denoise_cuda_visible_devices", None))
     if effective_device is None and gpu_device is not None and use_gpu:
         effective_device = str(int(gpu_device))
     if effective_device is not None:
