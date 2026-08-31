@@ -49,7 +49,10 @@ import torch.nn as nn
 
 # Used by preload_lf_models and re-exported for back-compat; this torch-heavy
 # module is not importable in CI, so the line is excluded from coverage.
-from .label_free_selection import select_models_to_run  # pragma: no cover
+from .label_free_selection import (  # pragma: no cover
+    _derive_dynunet_config_from_ckpt,
+    select_models_to_run,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -188,17 +191,32 @@ class LabelFreePredictor:
                 self.head_names = meta.get("head_names", [])
                 logger.info(f"Label-free model loaded from TRT cache: {plan_path}")
                 return
-            raise ValueError(
-                "No compatible cached TensorRT engine found. "
-                "Provide config.yaml + model.ckpt to build a verified engine."
+            # No cached engine — fall through to auto-derive + compile path below
+            logger.info(
+                "No cached TRT engine found for ckpt-only model; "
+                "will auto-derive architecture and compile (or fall back to PyTorch)."
             )
+            self._load_from_ckpt_only(
+                ckpt_path=ckpt_path,
+                roi_size_override=roi_size_override,
+                overlap=overlap,
+                sw_batch_size=sw_batch_size,
+                backend=backend,
+                trt_precision=trt_precision,
+            )
+            return
 
-        # ---- Parse hydra config ----
+        # ---- Parse hydra config (or auto-derive from checkpoint) ----
         if config_path is None:
-            raise ValueError(
-                "config_path is required when no cached TRT engine exists. "
-                "Provide the hydra config.yaml for first-time model loading."
+            self._load_from_ckpt_only(
+                ckpt_path=ckpt_path,
+                roi_size_override=roi_size_override,
+                overlap=overlap,
+                sw_batch_size=sw_batch_size,
+                backend=backend,
+                trt_precision=trt_precision,
             )
+            return
 
         from omegaconf import OmegaConf
 
@@ -368,6 +386,82 @@ class LabelFreePredictor:
                 logger.warning(
                     "TensorRT backend requested but no verified engine was available; using PyTorch instead."
                 )
+
+    def _load_from_ckpt_only(
+        self,
+        ckpt_path: str | Path,
+        roi_size_override: list[int] | None,
+        overlap: float,
+        sw_batch_size: int,
+        backend: Literal["pytorch", "tensorrt"],
+        trt_precision: str,
+    ) -> None:
+        """Load a DynUNet backbone from a checkpoint that has no config.yaml.
+
+        The checkpoint must contain only backbone.* weights (no task_heads.*).
+        Architecture is derived directly from the weight tensor shapes; inference
+        args come from checkpoint hyper_parameters.inference_args.
+        """
+        logger.info(f"No config.yaml — deriving architecture from checkpoint: {ckpt_path}")
+        ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
+        state_dict = ckpt["state_dict"]
+
+        task_head_keys = [k for k in state_dict if k.startswith("task_heads.")]
+        if task_head_keys:
+            raise ValueError(
+                f"config_path is required: checkpoint contains task_heads weights "
+                f"({task_head_keys[:3]!r}…) whose architecture cannot be auto-derived. "
+                f"Provide the config.yaml from the training run."
+            )
+
+        dynunet_cfg = _derive_dynunet_config_from_ckpt(state_dict)
+        from monai.networks.nets.dynunet import DynUNet
+
+        backbone = DynUNet(**dynunet_cfg)
+        task_heads: dict[str, nn.Module] = {"seg": nn.Identity()}
+        self.model = _CombinedModel(backbone, nn.ModuleDict(task_heads))
+        self.head_names = ["seg"]
+
+        ckpt_inf: dict[str, Any] = dict(ckpt.get("hyper_parameters", {}).get("inference_args", {}))
+        if roi_size_override is not None:
+            ckpt_inf["roi_size"] = roi_size_override
+        ckpt_inf["sw_batch_size"] = max(1, sw_batch_size)
+        ckpt_inf["overlap"] = overlap
+        ckpt_inf.setdefault("mode", "gaussian")
+        ckpt_inf.setdefault("progress", False)
+        self.inference_args = ckpt_inf
+        logger.info(
+            f"Label-free inference args (ckpt): roi_size={ckpt_inf.get('roi_size')}, "
+            f"sw_batch_size={ckpt_inf.get('sw_batch_size')}, "
+            f"overlap={ckpt_inf.get('overlap')}, backend={backend}"
+        )
+
+        cleaned = {k: v for k, v in state_dict.items() if k.startswith("backbone.")}
+        _, unexpected = self.model.load_state_dict(cleaned, strict=False)
+        if unexpected:
+            logger.warning(f"Unexpected keys in ckpt-only load: {unexpected[:5]!r}…")
+
+        self.model.eval().to(self.device)
+        logger.info(
+            f"Label-free model loaded (auto-derived): DynUNet{dynunet_cfg}, "
+            f"heads={self.head_names}, device={self.device}"
+        )
+
+        if backend == "tensorrt":
+            from bfs2.preprocessing.lf_trt_compile import compile_lf_model_trt
+
+            device_id = self.device.index or 0
+            self.trt_engine = compile_lf_model_trt(  # type: ignore[assignment]
+                model=self.model,
+                head_names=self.head_names,
+                inference_args=self.inference_args,
+                cache_dir=Path(ckpt_path).parent,
+                device_id=device_id,
+                precision=trt_precision,
+                model_name=Path(ckpt_path).parent.name,
+            )
+            if self.trt_engine is None:
+                logger.warning("TensorRT backend requested but no verified engine available; using PyTorch.")
 
     # ------------------------------------------------------------------
     # PyTorch inference
@@ -640,6 +734,8 @@ def _sliding_window_inference(
             weight_sum = torch.zeros(output_shape, device=inputs.device, dtype=torch.float32)
 
         # Split batch back into individual predictions and accumulate
+        # (output_sum / weight_sum are None only before first iteration)
+        assert output_sum is not None and weight_sum is not None
         for idx, sl in enumerate(batch_slices):
             full_sl = (slice(None), slice(None)) + sl
             single_pred = batch_output[idx : idx + 1] if len(batch_slices) > 1 else batch_output

@@ -200,6 +200,31 @@ def _batch_success(stages_to_run: list[str], label_free_enabled: bool, stages_ru
     return (not skipped), skipped
 
 
+def _lf_selected_scene_names(df: pd.DataFrame, path_col: str) -> set[str]:
+    """Scene-dir names (``{stem}_S{scene}``) selected by the filelist rows.
+
+    Empty set means "no scene_index column / no usable rows" — the caller
+    falls back to processing every scene dir (Issue #711: label-free in CSV
+    batch mode must only process the selected scenes, not all extracted ones).
+    """
+    from bfs2.utils.path_utils import scene_stem
+
+    selected: set[str] = set()
+    if "scene_index" in df.columns:
+        for _, row in df.iterrows():
+            if bool(pd.notna(row.get("scene_index"))):
+                stem = scene_stem(str(row[path_col]))
+                selected.add(f"{stem}_S{int(row['scene_index'])}")
+    return selected
+
+
+def _filter_scene_subdirs(raw_input_dir: Path, selected_names: set[str]) -> list[Path]:
+    """Scene subdirs to process: the selected ones, or all when none selected."""
+    if selected_names:
+        return sorted(d for d in raw_input_dir.iterdir() if d.is_dir() and d.name in selected_names)
+    return sorted(d for d in raw_input_dir.iterdir() if d.is_dir())
+
+
 def _build_preprocess_stage_list(
     *,
     save_raw: bool,
@@ -3028,8 +3053,8 @@ def _process_csv_batch(
                     )
                 bf_channel_idx = int(bf_channel_raw)
 
-                # Discover scene dirs in raw input
-                scene_subdirs = sorted(d for d in raw_input_dir.iterdir() if d.is_dir())
+                # Discover scene dirs in raw input, filtered to selected scenes from CSV
+                scene_subdirs = _filter_scene_subdirs(raw_input_dir, _lf_selected_scene_names(df, path_col))
 
                 # Parse timepoint range for filtering
                 lf_tp_range = params.get("tp_range", "")

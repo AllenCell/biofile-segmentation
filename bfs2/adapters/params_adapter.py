@@ -223,7 +223,12 @@ def params_to_preprocess_request(
     # can't find the default "models/labelfree" and hard-fails at load time.
     lf_model_dir = _get_param(params, "label_free_model_dir", "models/labelfree")
     if lf_model_dir and not Path(lf_model_dir).is_absolute():
-        lf_model_dir = str(output_dir / lf_model_dir)
+        candidate = output_dir / lf_model_dir
+        if not candidate.is_dir():
+            cwd_candidate = Path.cwd() / lf_model_dir
+            if cwd_candidate.is_dir():
+                candidate = cwd_candidate
+        lf_model_dir = str(candidate)
     return PreprocessRequest(
         input_path=input_path,
         output_dir=output_dir,
