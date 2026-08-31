@@ -2595,7 +2595,7 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
 
     # Use file-specific widget keys to avoid Streamlit session state collisions
     # when switching between files in CSV mode
-    file_key = hashlib.md5(file_path.encode()).hexdigest()[:8] if file_path else "default"
+    file_key = hashlib.md5(file_path.encode(), usedforsecurity=False).hexdigest()[:8] if file_path else "default"
 
     # Look up per-file values from CSV row when in CSV mode
     csv_tp_range = ""
@@ -5856,7 +5856,7 @@ def render_tiff_folder_setup(directory: str, params: dict) -> bool:
         "**Apply Configuration**."
     )
 
-    dir_key = hashlib.md5(directory.encode()).hexdigest()[:8]
+    dir_key = hashlib.md5(directory.encode(), usedforsecurity=False).hexdigest()[:8]
     applied_key = f"tiff_folder_applied_{dir_key}"
     if st.session_state.get(applied_key):
         col_r, col_v = st.columns([1, 1])

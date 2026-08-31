@@ -61,31 +61,88 @@ class ObjectRecord:
 # --------------------------------------------------------------------------- #
 # Pure-numpy rendering helpers
 # --------------------------------------------------------------------------- #
+# ``find_objects`` sizes its output by the mask's *largest label value*, not by
+# the number of objects present: it allocates one slot per label in 1..max, so a
+# mask holding a handful of objects with very large ids (track-relabelled masks
+# carry ids that grow with the movie) allocates proportionally to that maximum —
+# ~56 bytes per label for a 3D mask (8 in the returned list, 48 in SciPy's C
+# bookkeeping). Above this cap the per-object scan is used instead, which costs
+# time but bounded memory. Real nucleus masks hold far fewer labels than this.
+MAX_FIND_OBJECTS_LABEL = 1_000_000
+
+
+def object_bounding_boxes(mask: np.ndarray) -> dict[int, tuple[slice, ...]] | None:
+    """Bounding box of every label in ``mask``, from a single pass.
+
+    ``crop_to_object`` locates its object with a full-volume ``mask ==
+    object_id`` comparison. Rendering *n* objects out of one volume therefore
+    costs *n* full scans of it (N28) — 4.5 ms per object on a (16, 512, 512)
+    mask, and a contact-sheet export routinely renders hundreds. One
+    ``scipy.ndimage.find_objects`` call yields every label's box from one pass,
+    which the caller reuses for every object in that volume.
+
+    Returns ``{label: slices}`` (labels absent from the mask are absent from the
+    dict), or ``None`` when the boxes cannot be computed — a non-integer mask,
+    which ``find_objects`` cannot label, or a sparse mask whose largest label
+    exceeds :data:`MAX_FIND_OBJECTS_LABEL`. ``None`` means "fall back to the
+    per-object scan", which is not the same as "no objects".
+    """
+    from scipy.ndimage import find_objects
+
+    mask = np.asarray(mask)
+    if not np.issubdtype(mask.dtype, np.integer):
+        logger.debug(f"object_bounding_boxes: mask dtype {mask.dtype} is not integer; per-object scans will be used")
+        return None
+    max_label = int(mask.max(initial=0))
+    if max_label > MAX_FIND_OBJECTS_LABEL:
+        logger.debug(
+            f"object_bounding_boxes: max label {max_label} exceeds {MAX_FIND_OBJECTS_LABEL}; "
+            "per-object scans will be used"
+        )
+        return None
+    return {label: sl for label, sl in enumerate(find_objects(mask), start=1) if sl is not None}
+
+
 def crop_to_object(
     intensity: np.ndarray | None,
     mask: np.ndarray,
     object_id: int,
     pad: int = 2,
+    bbox: tuple[slice, ...] | None = None,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Crop the intensity + boolean object mask to the object's 3D bounding box.
 
     Returns ``(intensity_crop, mask_bool_crop)`` or ``None`` when the object is
     absent from the mask. ``intensity`` may be ``None`` (a zero crop is returned
     so mask-only rendering still works).
+
+    ``bbox`` is the object's un-padded bounding box (as returned by
+    :func:`object_bounding_boxes`). When given, the full-volume scan that would
+    otherwise locate the object is skipped and only the padded box is compared.
     """
     mask = np.asarray(mask)
-    obj = mask == object_id
-    if not obj.any():
-        return None
+    if bbox is None:
+        obj = mask == object_id
+        if not obj.any():
+            return None
+        coords = np.where(obj)
+        mins = [int(c.min()) for c in coords]
+        maxs = [int(c.max()) + 1 for c in coords]
+    else:
+        obj = None
+        mins = [int(s.start) for s in bbox]
+        maxs = [int(s.stop) for s in bbox]
 
-    coords = np.where(obj)
-    mins = [int(c.min()) for c in coords]
-    maxs = [int(c.max()) + 1 for c in coords]
     lo = [max(0, m - pad) for m in mins]
     hi = [min(dim, m + pad) for m, dim in zip(maxs, mask.shape)]
     sl = tuple(slice(a, b) for a, b in zip(lo, hi))
 
-    mask_crop = obj[sl]
+    if obj is None:
+        mask_crop = mask[sl] == object_id
+        if not mask_crop.any():
+            return None
+    else:
+        mask_crop = obj[sl]
     if intensity is None:
         intensity_crop = np.zeros(mask_crop.shape, dtype=np.float32)
     else:
@@ -503,10 +560,14 @@ def export_contact_sheets(
     """Render contact sheets + CSV for ``records`` into ``output_dir/version_name``.
 
     For each record the matching scene/timepoint volume is fetched via
-    ``volume_provider`` (cached per (scene, timepoint)), the object is cropped and
-    rendered to a panel, panels are grouped by class and tiled into pages, and one
-    PNG per page is written under ``<output_dir>/<version_name>/<class>/``. A
+    ``volume_provider``, the object is cropped and rendered to a panel, panels
+    are grouped by class and tiled into pages, and one PNG per page is written
+    under ``<output_dir>/<version_name>/<class>/``. A
     ``contact_sheet_index.csv`` with every record is written at the version root.
+
+    Records are *processed* grouped by (scene, timepoint) so only one volume
+    pair is held at a time, but panels are emitted in the caller's original
+    record order, so page layout and the index CSV are unaffected.
 
     Returns a summary dict: ``{"version_dir", "csv_path", "n_objects",
     "n_skipped", "pages_per_class"}``.
@@ -515,33 +576,70 @@ def export_contact_sheets(
     version_dir = Path(output_dir) / sanitize_name(version_name)
     version_dir.mkdir(parents=True, exist_ok=True)
 
-    cache: dict[tuple[str, int], tuple[np.ndarray | None, np.ndarray | None]] = {}
     tiles_by_class: dict[str, list[np.ndarray]] = {}
     rendered: list[ObjectRecord] = []
     n_skipped = 0
     total = len(records)
 
-    for idx, rec in enumerate(records):
+    # N24: the fetched volumes used to accumulate in a dict that was never
+    # evicted, so an export spanning S scenes x T timepoints held every
+    # intensity+mask pair simultaneously (~1.5 GB per key at (60, 2048, 2048)).
+    # Visiting the records grouped by key makes a single-entry cache sufficient:
+    # each volume is fetched once and released as soon as its group is done.
+    # Sorting the *iteration* only — the render order below is the original one.
+    order = sorted(range(total), key=lambda i: (records[i].scene_id, records[i].timepoint))
+    panels: list[tuple[int, np.ndarray]] = []  # (original record index, panel)
+
+    cached_key: tuple[str, int] | None = None
+    intensity: np.ndarray | None = None
+    mask: np.ndarray | None = None
+    boxes: dict[int, tuple[slice, ...]] | None = None
+
+    for done, idx in enumerate(order):
+        rec = records[idx]
         if progress is not None:
-            progress(idx, total)
+            progress(done, total)
         key = (rec.scene_id, rec.timepoint)
-        if key not in cache:
+        if key != cached_key:
+            # Drop the previous pair *before* fetching the next one, so peak
+            # memory holds one volume pair rather than two.
+            intensity = mask = None
+            boxes = None
+            cached_key = key
             try:
-                cache[key] = volume_provider(rec.scene_id, rec.timepoint)
+                intensity, mask = volume_provider(rec.scene_id, rec.timepoint)
             except Exception as exc:
                 logger.warning(f"volume_provider failed for {key}: {exc}")
-                cache[key] = (None, None)
-        intensity, mask = cache[key]
+                intensity, mask = None, None
+            if mask is not None:
+                # N28: one find_objects pass per volume instead of one
+                # full-volume `mask == object_id` scan per record.
+                boxes = object_bounding_boxes(mask)
         if mask is None:
             n_skipped += 1
             continue
-        crop = crop_to_object(intensity, mask, rec.object_id)
+        bbox = None
+        if boxes is not None:
+            bbox = boxes.get(rec.object_id)
+            if bbox is None:  # label absent from this volume
+                n_skipped += 1
+                continue
+        crop = crop_to_object(intensity, mask, rec.object_id, bbox=bbox)
         if crop is None:
             n_skipped += 1
             continue
         panel = build_object_panel(crop[0], crop[1], thumb=thumb)
+        # The intensity crop can be a *view* into the fetched volume (when the
+        # volume is already float32), which would keep it alive past the next
+        # fetch and defeat the single-entry cache. The panel is a fresh array.
+        del crop
         if draw_text:
             panel = draw_caption(panel, tile_caption(rec))
+        panels.append((idx, panel))
+
+    # Restore the caller's record order before tiling.
+    for idx, panel in sorted(panels, key=lambda t: t[0]):
+        rec = records[idx]
         tiles_by_class.setdefault(sanitize_name(rec.group_key(group_by)), []).append(panel)
         rendered.append(rec)
 

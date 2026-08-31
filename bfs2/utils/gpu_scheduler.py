@@ -130,9 +130,12 @@ def detect_gpus() -> list[tuple[int, str, int]]:
             for i in range(count):
                 try:
                     name = torch.cuda.get_device_name(i)
-                    total_mem = torch.cuda.get_device_properties(i).total_mem
                 except Exception:
                     name = f"CUDA Device {i}"
+                try:
+                    # torch exposes ``total_memory``; there is no ``total_mem`` attribute.
+                    total_mem = int(torch.cuda.get_device_properties(i).total_memory)
+                except Exception:
                     total_mem = 0
                 gpus.append((i, name, total_mem))
             return gpus

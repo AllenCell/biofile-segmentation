@@ -262,3 +262,73 @@ def test_warmup_torch_device_per_device_cache(reset_warmed_devices):
 
     assert mock_torch.matmul.call_count == 2
     assert {0, 1} <= reset_warmed_devices
+
+
+class _FakeDeviceProperties:
+    """Mimics ``torch._C._CudaDeviceProperties``: has ``total_memory``, not ``total_mem``."""
+
+    def __init__(self, total_memory: int) -> None:
+        self.total_memory = total_memory
+
+
+@pytest.mark.unit
+def test_detect_gpus_torch_fallback_reports_name_and_memory():
+    """The torch fallback must read ``total_memory`` (not the nonexistent ``total_mem``)."""
+    from unittest.mock import MagicMock, patch
+
+    from bfs2.utils.gpu_scheduler import detect_gpus
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.device_count.return_value = 2
+    mock_torch.cuda.get_device_name.side_effect = lambda i: f"RTX PRO 500{i}"
+    mock_torch.cuda.get_device_properties.side_effect = lambda i: _FakeDeviceProperties(51311607808 + i)
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_CUPY", False),
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        assert detect_gpus() == [
+            (0, "RTX PRO 5000", 51311607808),
+            (1, "RTX PRO 5001", 51311607809),
+        ]
+
+
+@pytest.mark.unit
+def test_detect_gpus_torch_fallback_keeps_memory_when_name_lookup_fails():
+    """A failing ``get_device_name`` must not discard the memory reading."""
+    from unittest.mock import MagicMock, patch
+
+    from bfs2.utils.gpu_scheduler import detect_gpus
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.device_count.return_value = 1
+    mock_torch.cuda.get_device_name.side_effect = RuntimeError("no name")
+    mock_torch.cuda.get_device_properties.side_effect = lambda i: _FakeDeviceProperties(1024)
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_CUPY", False),
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        assert detect_gpus() == [(0, "CUDA Device 0", 1024)]
+
+
+@pytest.mark.unit
+def test_detect_gpus_torch_fallback_keeps_name_when_properties_lookup_fails():
+    """A failing ``get_device_properties`` must not discard the device name."""
+    from unittest.mock import MagicMock, patch
+
+    from bfs2.utils.gpu_scheduler import detect_gpus
+
+    mock_torch = MagicMock()
+    mock_torch.cuda.device_count.return_value = 1
+    mock_torch.cuda.get_device_name.return_value = "RTX PRO 5000 Blackwell"
+    mock_torch.cuda.get_device_properties.side_effect = RuntimeError("no properties")
+
+    with (
+        patch("bfs2.utils.gpu_scheduler._HAVE_CUPY", False),
+        patch("bfs2.utils.gpu_scheduler._HAVE_TORCH", True),
+        patch("bfs2.utils.gpu_scheduler.torch", mock_torch),
+    ):
+        assert detect_gpus() == [(0, "RTX PRO 5000 Blackwell", 0)]

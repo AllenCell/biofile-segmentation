@@ -773,3 +773,135 @@ class TestCentroidPhysicalUnits:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+# --- N09: batch the centroid transfer instead of one round-trip per nucleus ---
+
+
+def _n09_tracks(seed: int = 7, n_tracks: int = 3, n_frames: int = 5):
+    """``n_tracks`` tracks, one of them carrying a nucleus with no centroid."""
+    rng = np.random.default_rng(seed)
+    tracks = {}
+    for t in range(n_tracks):
+        lst = []
+        for i in range(n_frames):
+            centroid = tuple(float(v) for v in rng.random(3) * 137.0)
+            if t == 1 and i == 0:
+                centroid = None
+            lst.append(Nucleus(label_id=i + 1, mask=None, timepoint=i, centroid=centroid, area=80 + i))
+        tracks[t] = lst
+    return tracks
+
+
+def _counting_zeros(counter, real_zeros, cp):
+    """``cp.zeros`` replacement that counts per-row device writes."""
+
+    class _Counting(cp.ndarray):
+        def __setitem__(self, key, value):
+            if isinstance(key, int | np.integer):
+                counter.append(key)
+            return cp.ndarray.__setitem__(self, key, value)
+
+    def _zeros(*args, **kwargs):
+        return real_zeros(*args, **kwargs).view(_Counting)
+
+    return _zeros
+
+
+@pytest.mark.gpu
+def test_compute_trajectories_batch_gpu_transfers_centroids_once():
+    """Centroids must be staged on the host, not written row-by-row to the device."""
+    cp = pytest.importorskip("cupy")
+
+    from bfs2.tracking import tracking_statistics as ts
+
+    if not ts.HAS_CUPY:
+        pytest.skip("CuPy unavailable")
+
+    writes: list = []
+    tracks = _n09_tracks()
+    with patch.object(cp, "zeros", _counting_zeros(writes, cp.zeros, cp)):
+        compute_trajectories_batch_gpu(tracks, use_gpu=True, spacing_zyx=(2.0, 0.325, 0.325))
+
+    # 3 tracks x 4 parented nuclei = 12 pairs; pre-fix that was 24 device writes.
+    assert writes == []
+    assert tracks[0][1].distance_traveled > 0.0
+
+
+@pytest.mark.gpu
+def test_compute_track_statistics_gpu_transfers_centroids_once():
+    """The flat centroid buffer must be filled on the host, then transferred once."""
+    cp = pytest.importorskip("cupy")
+
+    from bfs2.tracking import tracking_statistics as ts
+
+    if not ts.HAS_CUPY:
+        pytest.skip("CuPy unavailable")
+
+    writes: list = []
+    tracks = _n09_tracks()
+    with patch.object(cp, "zeros", _counting_zeros(writes, cp.zeros, cp)):
+        stats = compute_track_statistics_gpu(tracks, use_gpu=True, spacing_zyx=(2.0, 0.325, 0.325))
+
+    assert writes == []
+    assert set(stats) == {0, 1, 2}
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(
+    ("seed", "n_tracks", "n_frames"),
+    [(7, 3, 5), (54, 4, 40), (55, 8, 200)],
+    ids=["tiny", "medium", "long"],
+)
+def test_n09_gpu_and_cpu_paths_agree_including_missing_centroid(seed, n_tracks, n_frames):
+    """GPU and CPU paths must agree, missing centroids included.
+
+    Structure (which nuclei get a trajectory at all) is compared exactly: that is
+    pure control flow and the N09 host-staging change must not perturb it. The
+    numbers are compared with a tolerance because they must not be compared
+    exactly — every downstream reduction runs in float32, and ``xp.sum``,
+    ``xp.cumsum`` and the division associate differently on CuPy than on numpy.
+    Measured on this box (CuPy 14.1.1, 2 devices), the ``medium`` and ``long``
+    cases diverge in the last float32 bits (up to ~1e-2 absolute on an
+    integrated distance of ~1e4, i.e. ~1e-6 relative); an exact assertion passed
+    only because the original ``(7, 3, 5)`` case happened to agree bit-for-bit.
+    """
+    pytest.importorskip("cupy")
+
+    from bfs2.tracking import tracking_statistics as ts
+
+    if not ts.HAS_CUPY:
+        pytest.skip("CuPy unavailable")
+
+    def run(use_gpu):
+        tracks = _n09_tracks(seed=seed, n_tracks=n_tracks, n_frames=n_frames)
+        compute_trajectories_batch_gpu(tracks, use_gpu=use_gpu, spacing_zyx=(2.0, 0.325, 0.325))
+        stats = compute_track_statistics_gpu(tracks, use_gpu=use_gpu, spacing_zyx=(2.0, 0.325, 0.325))
+        traj = [
+            [n.trajectory_z, n.trajectory_y, n.trajectory_x, n.distance_traveled]
+            for k in sorted(tracks)
+            for n in tracks[k]
+        ]
+        flat = np.array(
+            [
+                [f["displacement"], f["integrated_distance"], f["linearity"]]
+                for k in sorted(stats)
+                for f in stats[k]["per_frame"]
+            ],
+            dtype=np.float64,
+        )
+        return traj, flat
+
+    gpu_traj, gpu_stats = run(True)
+    cpu_traj, cpu_stats = run(False)
+
+    # Which entries are None (no parent, or a parent with no centroid) is exact.
+    assert [[v is None for v in row] for row in gpu_traj] == [[v is None for v in row] for row in cpu_traj]
+    # At least one None must be present, or the None check above is vacuous.
+    assert any(v is None for row in gpu_traj for v in row)
+
+    def _numeric(traj):
+        return np.array([[np.nan if v is None else float(v) for v in row] for row in traj], dtype=np.float64)
+
+    np.testing.assert_allclose(_numeric(gpu_traj), _numeric(cpu_traj), rtol=1e-5, atol=1e-5)
+    np.testing.assert_allclose(gpu_stats, cpu_stats, rtol=1e-5, atol=1e-5)

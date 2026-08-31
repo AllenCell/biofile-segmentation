@@ -342,3 +342,286 @@ class TestExportContactSheets:
             progress=lambda i, n: calls.append((i, n)),
         )
         assert calls and calls[-1] == (1, 1)
+
+
+@pytest.mark.unit
+class TestObjectBoundingBoxes:
+    """N28: one find_objects pass replaces a full-volume scan per object."""
+
+    def test_returns_box_per_label(self):
+        mask = np.zeros((4, 10, 10), dtype=np.int32)
+        mask[1:3, 4:6, 4:7] = 7
+        mask[0:1, 0:2, 0:2] = 2
+        boxes = cs.object_bounding_boxes(mask)
+        assert boxes is not None
+        assert set(boxes) == {2, 7}
+        assert boxes[7] == (slice(1, 3), slice(4, 6), slice(4, 7))
+        assert boxes[2] == (slice(0, 1), slice(0, 2), slice(0, 2))
+
+    def test_absent_labels_are_not_reported(self):
+        mask = np.zeros((3, 5, 5), dtype=np.int32)
+        mask[1, 1, 1] = 5  # labels 1-4 unused
+        boxes = cs.object_bounding_boxes(mask)
+        assert boxes is not None
+        assert set(boxes) == {5}
+
+    def test_empty_mask_yields_empty_mapping(self):
+        boxes = cs.object_bounding_boxes(np.zeros((2, 3, 3), dtype=np.uint16))
+        assert boxes == {}
+
+    def test_non_integer_mask_returns_none_not_empty(self):
+        """``None`` means "fall back to the per-object scan"; ``{}`` would mean
+        "this volume has no objects" and would skip every record."""
+        mask = np.zeros((2, 3, 3), dtype=np.float32)
+        mask[0, 1, 1] = 3.0
+        assert cs.object_bounding_boxes(mask) is None
+
+    def test_sparse_high_label_is_not_passed_to_find_objects(self, monkeypatch):
+        """``find_objects`` allocates one slot per label up to the mask maximum,
+        so a single object with a huge id would allocate for every id below it."""
+        import scipy.ndimage
+
+        calls = []
+
+        def spy(arr, *args, **kwargs):
+            calls.append(int(np.asarray(arr).max()))
+            return []
+
+        monkeypatch.setattr(scipy.ndimage, "find_objects", spy)
+        mask = np.zeros((2, 4, 4), dtype=np.int64)
+        mask[0, 1, 1] = cs.MAX_FIND_OBJECTS_LABEL + 1
+        assert cs.object_bounding_boxes(mask) is None
+        assert calls == []
+
+    def test_sparse_high_label_object_is_still_rendered(self, tmp_path):
+        """Falling back must not drop the record — ``None`` != "no objects"."""
+        mask = np.zeros((3, 12, 12), dtype=np.int64)
+        object_id = cs.MAX_FIND_OBJECTS_LABEL + 1
+        mask[1, 2:5, 2:5] = object_id
+        intensity = np.zeros((3, 12, 12), dtype=np.float32)
+        summary = cs.export_contact_sheets(
+            [cs.ObjectRecord(scene_id="Pos0", object_id=object_id, timepoint=1, annotation_class="a")],
+            lambda s, t: (intensity, mask),
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        assert summary["n_objects"] == 1
+        assert summary["n_skipped"] == 0
+
+
+@pytest.mark.unit
+class TestCropToObjectWithBbox:
+    @pytest.mark.parametrize("pad", [0, 1, 2, 5])
+    def test_bbox_path_matches_scanning_path(self, pad):
+        mask = np.zeros((6, 12, 12), dtype=np.int32)
+        mask[2:4, 3:7, 5:9] = 4
+        intensity = np.arange(6 * 12 * 12, dtype=np.float32).reshape(6, 12, 12)
+        boxes = cs.object_bounding_boxes(mask)
+        scanned = cs.crop_to_object(intensity, mask, 4, pad=pad)
+        boxed = cs.crop_to_object(intensity, mask, 4, pad=pad, bbox=boxes[4])
+        assert scanned is not None and boxed is not None
+        assert np.array_equal(scanned[0], boxed[0])
+        assert np.array_equal(scanned[1], boxed[1])
+
+    def test_bbox_path_ignores_other_labels_inside_the_box(self):
+        """The padded crop can contain a neighbour; only ``object_id`` is True."""
+        mask = np.zeros((3, 8, 8), dtype=np.int32)
+        mask[1, 2:4, 2:4] = 1
+        mask[1, 4:6, 2:4] = 2  # touching neighbour, inside label 1's padded box
+        boxes = cs.object_bounding_boxes(mask)
+        result = cs.crop_to_object(None, mask, 1, pad=2, bbox=boxes[1])
+        assert result is not None
+        _, mcrop = result
+        assert mcrop.sum() == 4  # only label 1's four voxels
+
+    def test_bbox_pointing_at_a_region_without_the_label_returns_none(self):
+        mask = np.zeros((3, 8, 8), dtype=np.int32)
+        mask[1, 2:4, 2:4] = 1
+        wrong_box = (slice(0, 1), slice(6, 8), slice(6, 8))
+        assert cs.crop_to_object(None, mask, 1, pad=0, bbox=wrong_box) is None
+
+    def test_bbox_path_does_not_scan_the_volume(self, monkeypatch):
+        """``np.where`` is the full-volume scan in the fallback path."""
+        mask = np.zeros((3, 8, 8), dtype=np.int32)
+        mask[1, 2:4, 2:4] = 1
+        boxes = cs.object_bounding_boxes(mask)
+        calls = []
+        real_where = np.where
+        monkeypatch.setattr(cs.np, "where", lambda *a, **k: (calls.append(1), real_where(*a, **k))[1])
+
+        cs.crop_to_object(None, mask, 1, bbox=boxes[1])
+        assert calls == []
+        cs.crop_to_object(None, mask, 1)  # fallback path still scans
+        assert len(calls) == 1
+
+
+@pytest.mark.unit
+class TestExportVolumeCaching:
+    """N24: the (scene, timepoint) volume cache was never evicted."""
+
+    def _make_records(self):
+        # Interleaved so a naive "cache the last key" fix without grouping
+        # would refetch, and so the original order differs from key order.
+        return [
+            cs.ObjectRecord(scene_id="Pos1", object_id=1, timepoint=2, annotation_class="a"),
+            cs.ObjectRecord(scene_id="Pos0", object_id=1, timepoint=1, annotation_class="a"),
+            cs.ObjectRecord(scene_id="Pos1", object_id=1, timepoint=1, annotation_class="a"),
+            cs.ObjectRecord(scene_id="Pos0", object_id=1, timepoint=2, annotation_class="a"),
+            cs.ObjectRecord(scene_id="Pos1", object_id=1, timepoint=2, annotation_class="a"),
+        ]
+
+    def _tracking_provider(self):
+        """Provider that records how many earlier volumes are still alive."""
+        import weakref
+
+        handed_out: list = []
+        leaks: list = []
+        fetches: list = []
+
+        def provider(scene_id, timepoint):
+            still_alive = sum(1 for ref in handed_out if ref() is not None)
+            if still_alive:
+                leaks.append((scene_id, timepoint, still_alive))
+            fetches.append((scene_id, timepoint))
+            mask = np.zeros((3, 12, 12), dtype=np.int32)
+            mask[1, 2:5, 2:5] = 1
+            intensity = np.zeros((3, 12, 12), dtype=np.float32)
+            handed_out.append(weakref.ref(mask))
+            handed_out.append(weakref.ref(intensity))
+            return intensity, mask
+
+        return provider, leaks, fetches
+
+    def test_only_one_volume_pair_is_held_at_a_time(self, tmp_path):
+        provider, leaks, fetches = self._tracking_provider()
+        summary = cs.export_contact_sheets(
+            self._make_records(),
+            provider,
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        assert summary["n_objects"] == 5
+        # Before the fix every fetched volume stayed in an un-evicted dict.
+        assert leaks == []
+
+    def test_each_scene_timepoint_is_fetched_exactly_once(self, tmp_path):
+        provider, _leaks, fetches = self._tracking_provider()
+        cs.export_contact_sheets(
+            self._make_records(),
+            provider,
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        # 4 distinct keys across 5 interleaved records: grouping the iteration
+        # keeps a single-entry cache from thrashing.
+        assert len(fetches) == 4
+        assert len(set(fetches)) == 4
+
+    def test_record_order_is_preserved_despite_grouped_iteration(self, tmp_path):
+        """Regression guard: the internal sort must not reorder the output."""
+        mask = np.zeros((3, 12, 12), dtype=np.int32)
+        mask[1, 2:5, 2:5] = 1
+        intensity = np.zeros((3, 12, 12), dtype=np.float32)
+        records = self._make_records()
+        for i, rec in enumerate(records):
+            rec.object_id = 1
+            rec.track_id = i  # tag each record so the CSV order is checkable
+
+        cs.export_contact_sheets(
+            records,
+            lambda scene, tp: (intensity, mask),
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        df = pd.read_csv(tmp_path / "v" / "contact_sheet_index.csv")
+        assert list(df["track_id"]) == [0, 1, 2, 3, 4]
+
+    def test_export_locates_objects_without_a_scan_per_record(self, tmp_path, monkeypatch):
+        """N28 through the orchestrator: no full-volume ``np.where`` per record."""
+        mask = np.zeros((3, 20, 20), dtype=np.int32)
+        for label in range(1, 7):
+            mask[1, label * 3 : label * 3 + 2, 2:4] = label
+        intensity = np.zeros((3, 20, 20), dtype=np.float32)
+        records = [
+            cs.ObjectRecord(scene_id="Pos0", object_id=i, timepoint=1, annotation_class="a") for i in range(1, 7)
+        ]
+
+        calls = []
+        real_where = np.where
+        monkeypatch.setattr(cs.np, "where", lambda *a, **k: (calls.append(1), real_where(*a, **k))[1])
+
+        summary = cs.export_contact_sheets(
+            records,
+            lambda scene, tp: (intensity, mask),
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        assert summary["n_objects"] == 6
+        assert calls == []  # was 6 (one full-volume scan per record)
+
+    def test_missing_object_still_counted_as_skipped(self, tmp_path):
+        """The bbox path must skip absent labels exactly like the scan path."""
+        mask = np.zeros((3, 12, 12), dtype=np.int32)
+        mask[1, 2:5, 2:5] = 1
+        intensity = np.zeros((3, 12, 12), dtype=np.float32)
+        records = [
+            cs.ObjectRecord(scene_id="Pos0", object_id=1, timepoint=1, annotation_class="a"),
+            cs.ObjectRecord(scene_id="Pos0", object_id=42, timepoint=1, annotation_class="a"),
+        ]
+        summary = cs.export_contact_sheets(
+            records,
+            lambda scene, tp: (intensity, mask),
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        assert summary["n_objects"] == 1
+        assert summary["n_skipped"] == 1
+
+    def test_float_mask_falls_back_to_per_object_scan(self, tmp_path):
+        """find_objects cannot label a float mask; the export must still work."""
+        mask = np.zeros((3, 12, 12), dtype=np.float32)
+        mask[1, 2:5, 2:5] = 1.0
+        intensity = np.zeros((3, 12, 12), dtype=np.float32)
+        summary = cs.export_contact_sheets(
+            [cs.ObjectRecord(scene_id="Pos0", object_id=1, timepoint=1, annotation_class="a")],
+            lambda scene, tp: (intensity, mask),
+            output_dir=tmp_path,
+            version_name="v",
+            thumb=16,
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        assert summary["n_objects"] == 1
+
+    def test_provider_failure_is_skipped_not_raised(self, tmp_path):
+        def provider(scene_id, timepoint):
+            raise RuntimeError("disk gone")
+
+        summary = cs.export_contact_sheets(
+            [cs.ObjectRecord(scene_id="Pos0", object_id=1, timepoint=1, annotation_class="a")],
+            provider,
+            output_dir=tmp_path,
+            version_name="v",
+            draw_text=False,
+            png_writer=lambda p, i: True,
+        )
+        assert summary["n_objects"] == 0
+        assert summary["n_skipped"] == 1

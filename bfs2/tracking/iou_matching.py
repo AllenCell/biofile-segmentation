@@ -469,13 +469,18 @@ def gpu_overlap_hungarian(
         rows = cp.asnumpy(rows_gpu) if hasattr(rows_gpu, "get") else rows_gpu
         cols = cp.asnumpy(cols_gpu) if hasattr(cols_gpu, "get") else cols_gpu
 
-        # Apply assignments with plausibility checks
+        # Apply assignments with plausibility checks.
+        # N10: pull the cost matrix to the host ONCE up front. Indexing ``cost_gpu``
+        # inside the loop forced a device sync per assignment; ``cost_gpu`` is not
+        # mutated below, so the hoisted copy holds exactly the same float32 values.
+        cost_np = cp.asnumpy(cost_gpu)
+
         matched_prev = set()
         matched_curr = set()
         next_track_id = next_track_id_container[0]
 
         for r, c in zip(rows, cols):
-            if float(cost_gpu[int(r), int(c)]) >= 1.0:
+            if float(cost_np[int(r), int(c)]) >= 1.0:
                 continue
 
             prev_n = prev_nuclei[r]
@@ -505,7 +510,6 @@ def gpu_overlap_hungarian(
 
         # Build row_to_curr mapping and convert cost matrix for swap_if_better
         row_to_curr = {int(r): int(c) for r, c in zip(rows, cols) if int(r) in matched_prev}
-        cost_np = cp.asnumpy(cost_gpu)
 
         return matched_prev, matched_curr, cost_np, row_to_curr
 
