@@ -100,7 +100,7 @@ dependencies = [
     # Visualization. The `pyside6` extra selects napari's LGPL Qt binding (and
     # applies napari's own known-bad-version exclusions); plain `napari` ships
     # no binding, and `napari[all]`/`napari[pyqt]` would pull GPL PyQt6.
-    "napari[pyside6]>=0.8,<0.9",
+    "napari[pyside6]>=0.9,<0.10",
     # Declared explicitly because it used to arrive through nellie's
     # `napari[all]`; the `pyside6` extra does not include it. Its own PyQt6
     # dependency is confined to its `dev` extra, so this adds no GPL code.
@@ -520,7 +520,7 @@ Discussions = "https://github.com/AllenCell/biofile-segmentation/discussions"
 # Drop this once centrosome relaxes its own bound — that removes both caveats at
 # a stroke, since the conflict is entirely centrosome's cap.
 override-dependencies = [
-    "napari[pyside6]>=0.8",
+    "napari[pyside6]>=0.9,<0.10",
     "numcodecs>=0.16.4",
     "pillow>=12.3.0",
 ]

@@ -18,12 +18,12 @@ Comprehensive guide to setting up the dual environment system required for BFS2.
 
 BFS2 requires **two separate conda environments** due to conflicting Cellpose versions:
 
-1. **BFS-cp3**: Cellpose 3 environment
+1. **bfs2-cp3**: Cellpose 3 environment
    - Purpose: Denoising only
-   - Cellpose version: 3.0.11 (exact)
+   - Cellpose version: 3.1.x (`cellpose>=3.1,<4.0`)
    - Usage: `python -m cellpose --denoise`
 
-2. **BFS**: Main environment
+2. **bfs2**: Main environment
    - Purpose: All other operations (segmentation, tracking, GUI)
    - Cellpose version: 4.0.7+ (latest)
    - Nellie: 1.0.3+ (organelle segmentation, one extra install step — see below)
@@ -36,13 +36,13 @@ BFS2 requires **two separate conda environments** due to conflicting Cellpose ve
 │                                                         │
 │  ┌──────────────┐    ┌────────────────────────────┐   │
 │  │ Raw Data.nd2 │───>│ Step 1: DENOISE            │   │
-│  └──────────────┘    │ Environment: BFS-cp3      │   │
-│                      │ Cellpose 3.0.11            │   │
+│  └──────────────┘    │ Environment: bfs2-cp3      │   │
+│                      │ Cellpose 3.1.x             │   │
 │                      └────────────┬───────────────┘   │
 │                                   │                    │
 │                      ┌────────────▼───────────────┐   │
 │                      │ Step 2-N: EVERYTHING ELSE  │   │
-│                      │ Environment: BFS          │   │
+│                      │ Environment: bfs2          │   │
 │                      │ Cellpose 4.0.7             │   │
 │                      │ - Segmentation             │   │
 │                      │ - Tracking                 │   │
@@ -89,15 +89,15 @@ conda env create -f install/environments/environment-bfs2-gpu.yml
 # `napari[all]`, which pulls GPL-3.0 PyQt6 into an otherwise BSD-3 install.
 # BFS2 only uses nellie headlessly, and every dependency it needs is already
 # in the environment, so --no-deps installs it cleanly.
-conda activate BFS   # or BFS-gpu
+conda activate bfs2   # or bfs2-gpu
 pip install --no-deps "nellie>=1.0.3"
 
 # 4. Verify installations
-conda activate BFS-cp3
+conda activate bfs2-cp3
 python -c "import cellpose; print(f'CP3: {cellpose.__version__}')"
-# Expected: 3.0.11
+# Expected: 3.1.x
 
-conda activate BFS
+conda activate bfs2
 python -c "import cellpose; print(f'CP4: {cellpose.__version__}')"
 # Expected: 4.x.x
 ```
@@ -153,7 +153,7 @@ The CP3 environment is used **only for denoising**.
 conda env create -f install/environments/environment-cp3.yml
 
 # This takes 5-10 minutes
-# Creates environment named: BFS-cp3
+# Creates environment named: bfs2-cp3
 ```
 
 **What gets installed:**
@@ -166,7 +166,7 @@ conda env create -f install/environments/environment-cp3.yml
 
 **Verify installation:**
 ```bash
-conda activate BFS-cp3
+conda activate bfs2-cp3
 
 # Check Cellpose version (should be 3.x)
 python -c "import cellpose; print(cellpose.__version__)"
@@ -191,7 +191,7 @@ The main environment for all operations except denoising.
 conda env create -f install/environments/environment-bfs2.yml
 
 # This takes 10-15 minutes
-# Creates environment named: BFS
+# Creates environment named: bfs2
 ```
 
 **Option B: GPU-enabled (If you have NVIDIA GPU)**
@@ -204,13 +204,13 @@ nvidia-smi  # Should show GPU info
 conda env create -f install/environments/environment-bfs2-gpu.yml
 
 # This takes 10-15 minutes
-# Creates environment named: BFS-gpu
+# Creates environment named: bfs2-gpu
 ```
 
 **Then, for either option, add Nellie (organelle segmentation):**
 
 ```bash
-conda activate BFS        # or BFS-gpu
+conda activate bfs2        # or bfs2-gpu
 pip install --no-deps "nellie>=1.0.3"
 ```
 
@@ -235,7 +235,7 @@ step if you don't use organelle/structure segmentation.
 
 **Verify installation:**
 ```bash
-conda activate BFS  # or BFS-gpu
+conda activate bfs2  # or bfs2-gpu
 
 # Check Cellpose version (should be 4.x)
 python -c "import cellpose; print(cellpose.__version__)"
@@ -269,23 +269,23 @@ EOF
 
 **For denoising:**
 ```bash
-conda activate BFS-cp3
+conda activate bfs2-cp3
 ```
 
 **For everything else:**
 ```bash
-conda activate BFS  # or BFS-gpu
+conda activate bfs2  # or bfs2-gpu
 ```
 
 ### Switching Environments
 
 ```bash
 # Start in CP3 for denoising
-conda activate BFS-cp3
+conda activate bfs2-cp3
 python -m BFS.preprocessing.denoise --params_csv params.csv
 
 # Switch to main for rest of pipeline
-conda activate BFS
+conda activate bfs2
 python -m BFS.segmentation.segment --params_csv params.csv
 python -m BFS.tracking.track --params_csv params.csv
 
@@ -300,20 +300,20 @@ streamlit run BFS.py
 conda env list
 
 # Should show:
-# BFS-cp3         /path/to/conda/envs/BFS-cp3
-# BFS             /path/to/conda/envs/BFS
-# BFS-gpu         /path/to/conda/envs/BFS-gpu  # if created
+# bfs2-cp3        /path/to/conda/envs/bfs2-cp3
+# bfs2            /path/to/conda/envs/bfs2
+# bfs2-gpu        /path/to/conda/envs/bfs2-gpu  # if created
 ```
 
 ### Updating Environments
 
 ```bash
 # Update CP3 environment
-conda activate BFS-cp3
+conda activate bfs2-cp3
 conda env update -f install/environments/environment-cp3.yml --prune
 
 # Update main environment
-conda activate BFS
+conda activate bfs2
 conda env update -f install/environments/environment-bfs2.yml --prune
 ```
 
@@ -321,13 +321,13 @@ conda env update -f install/environments/environment-bfs2.yml --prune
 
 ```bash
 # Remove CP3 environment
-conda env remove -n BFS-cp3
+conda env remove -n bfs2-cp3
 
 # Remove main environment
-conda env remove -n BFS
+conda env remove -n bfs2
 
 # Remove GPU environment
-conda env remove -n BFS-gpu
+conda env remove -n bfs2-gpu
 ```
 
 ---
@@ -346,10 +346,10 @@ echo "BFS2 Environment Verification"
 echo "=========================================="
 
 # Check CP3 environment
-echo -e "\n1. Checking BFS-cp3 environment..."
-conda activate BFS-cp3 2>/dev/null
+echo -e "\n1. Checking bfs2-cp3 environment..."
+conda activate bfs2-cp3 2>/dev/null
 if [ $? -eq 0 ]; then
-    echo " BFS-cp3 environment exists"
+    echo " bfs2-cp3 environment exists"
 
     python -c "import cellpose; assert cellpose.__version__.startswith('3.'), 'Wrong version'; print(f' Cellpose {cellpose.__version__}')" 2>/dev/null
     if [ $? -eq 0 ]; then
@@ -358,14 +358,14 @@ if [ $? -eq 0 ]; then
         echo " Cellpose 3 installation issue"
     fi
 else
-    echo " BFS-cp3 environment not found"
+    echo " bfs2-cp3 environment not found"
 fi
 
 # Check main environment
-echo -e "\n2. Checking BFS environment..."
-conda activate BFS 2>/dev/null
+echo -e "\n2. Checking bfs2 environment..."
+conda activate bfs2 2>/dev/null
 if [ $? -eq 0 ]; then
-    echo " BFS environment exists"
+    echo " bfs2 environment exists"
 
     python -c "import cellpose; assert cellpose.__version__.startswith('4.'), 'Wrong version'; print(f' Cellpose {cellpose.__version__}')" 2>/dev/null
     if [ $? -eq 0 ]; then
@@ -381,7 +381,7 @@ if [ $? -eq 0 ]; then
     python -c "from BFS.preprocessing import crop; print(' BFS2 preprocessing imports')" 2>/dev/null
     python -c "import streamlit; print(' Streamlit installed')" 2>/dev/null
 else
-    echo " BFS environment not found"
+    echo " bfs2 environment not found"
 fi
 
 echo -e "\n=========================================="
@@ -425,18 +425,18 @@ conda search numpy -c conda-forge
 
 ### Wrong Cellpose Version
 
-**Problem:** CP4 installed in BFS-cp3 or vice versa
+**Problem:** CP4 installed in bfs2-cp3 or vice versa
 
 **Solution: Remove and recreate**
 ```bash
 # Remove problematic environment
-conda env remove -n BFS-cp3
+conda env remove -n bfs2-cp3
 
 # Recreate from file
 conda env create -f install/environments/environment-cp3.yml
 
 # Verify
-conda activate BFS-cp3
+conda activate bfs2-cp3
 python -c "import cellpose; print(cellpose.__version__)"
 ```
 
@@ -449,7 +449,7 @@ python -c "import cellpose; print(cellpose.__version__)"
 **Solution:**
 ```bash
 # Ensure in correct environment
-conda activate BFS
+conda activate bfs2
 
 # Install BFS2 in editable mode
 cd /path/to/BFS
@@ -473,7 +473,7 @@ nvidia-smi
 
 **Solution 2: Reinstall PyTorch with CUDA**
 ```bash
-conda activate BFS-gpu
+conda activate bfs2-gpu
 
 # Uninstall existing
 pip uninstall torch torchvision
@@ -518,8 +518,8 @@ If you want minimal installation without GUI:
 
 ```bash
 # Create base environment
-conda create -n BFS-minimal python=3.13 -y
-conda activate BFS-minimal
+conda create -n bfs2-minimal python=3.13 -y
+conda activate bfs2-minimal
 
 # Install only core dependencies
 pip install numpy scipy pandas scikit-image
@@ -533,7 +533,7 @@ python -c "from BFS.preprocessing import crop; print('OK')"
 ### Adding Development Tools
 
 ```bash
-conda activate BFS
+conda activate bfs2
 
 # Install development dependencies
 uv pip install --system -r install/requirements/requirements-dev.txt
@@ -548,75 +548,74 @@ ruff --version
 
 ## Environment File Reference
 
-### install/environments/environment-cp3.yml
-
 > The blocks below are illustrative. The authoritative environment files
 > live under `install/environments/` and are regenerated by
 > `scripts/sync_deps.py` from `pyproject.toml` — always use those for real
 > installs.
 
+### install/environments/environment-cp3.yml
+
 ```yaml
-name: BFS-cp3
+name: bfs2-cp3
 channels:
   - conda-forge
-  - pytorch
   - defaults
 dependencies:
   # 3.12, NOT 3.13+: Cellpose 3 caps numpy<2.1, and numpy 2.0.2 (the newest release under
   # that cap) ships no cp313 wheel, so 3.13+ forces a source build that fails on Windows.
   # Matches install/environments/environment-cp3.yml.
   - python=3.12
-  - pytorch>=2.0.0
   # Same cap as the comment above and as environment-cp3.yml: Cellpose 3 requires <2.1.
   - numpy>=2.0,<2.1
   - pip
   - pip:
-      - cellpose>=3,<4    # CP3 line for denoising
+      - cellpose>=3.1,<4.0  # CP3 line for denoising
       - bioio>=3.2
 ```
 
 ### install/environments/environment-bfs2.yml
 
 ```yaml
-name: BFS
+name: bfs2
 channels:
   - conda-forge
-  - pytorch
   - defaults
 dependencies:
   - python=3.13
-  - pytorch>=2.0.0
-  - cpuonly  # CPU version
-  - numpy>=2.4
+  - numpy>=2.4,<3
   - pip
   - pip:
-      - cellpose>=4.1.1   # Latest CP4
+      # torch is installed from the CPU wheel index, not the pytorch channel.
+      - --extra-index-url https://download.pytorch.org/whl/cpu
+      - cellpose>=4.2.1.1,<5
       - streamlit>=1.62
-      - napari>=0.7.0
+      # The pyside6 extra selects napari's LGPL Qt binding; plain `napari`
+      # ships none, and napari[all]/napari[pyqt] would pull GPL-3.0 PyQt6.
+      - napari[pyside6]>=0.9,<0.10
+      - PySide6>=6.10,!=6.11.0,!=6.11.1
 ```
 
 ### install/environments/environment-bfs2-gpu.yml
 
 ```yaml
-name: BFS-gpu
+name: bfs2-gpu
 channels:
   - conda-forge
-  - pytorch
-  - nvidia
   - defaults
 dependencies:
   - python=3.13
-  - pytorch==2.12.1
-  # PyTorch with CUDA 13.2 (default, R580+ drivers) installed via pip:
-  # pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu132
-  # Fallback for R570-R579 drivers:
-  # pip3 install torch==2.12.1 torchvision==0.27.0 --index-url https://download.pytorch.org/whl/cu130
-  - numpy>=2.4
+  - numpy>=2.4,<3
   - pip
   - pip:
-      - cupy-cuda13x==14.0.1  # GPU acceleration (CUDA 13.x)
-      - cellpose>=4.0.7
+      # torch/torchvision come from the CUDA 13.2 wheel index (R580+ drivers).
+      # environment-bfs2-gpu-cu130.yml is the same file against cu130, for
+      # R570-R579 drivers.
+      - --extra-index-url https://download.pytorch.org/whl/cu132
+      - cupy-cuda13x>=14.0.1,<15   # GPU acceleration (CUDA 13.x)
+      - cellpose>=4.2.1.1,<5
       - streamlit>=1.62
+      - napari[pyside6]>=0.9,<0.10
+      - PySide6>=6.10,!=6.11.0,!=6.11.1
 ```
 
 ---
@@ -660,7 +659,7 @@ pip install cellpose==3.0.11 cellpose==4.0.7
  **Forget to switch environments**
 ```bash
 # Wrong environment for operation
-conda activate BFS-cp3
+conda activate bfs2-cp3
 streamlit run BFS.py  # Won't work!
 ```
 
@@ -682,12 +681,12 @@ conda install new-package
 │                                                          │
 │  DENOISING (CP3)                                        │
 │  ──────────────────────────────────────────────         │
-│  conda activate BFS-cp3                                │
+│  conda activate bfs2-cp3                                │
 │  python -m BFS.preprocessing.denoise --params params.csv│
 │                                                          │
 │  EVERYTHING ELSE (CP4)                                  │
 │  ──────────────────────────────────────────────         │
-│  conda activate BFS  # or BFS-gpu                     │
+│  conda activate bfs2  # or bfs2-gpu                     │
 │  python -m BFS.segmentation.segment --params params.csv│
 │  python -m BFS.tracking.track --params params.csv      │
 │  streamlit run BFS.py                         │
@@ -695,11 +694,11 @@ conda install new-package
 │  VERIFY SETUP                                           │
 │  ──────────────────────────────────────────────         │
 │  conda env list                                         │
-│  conda activate BFS-cp3                                │
+│  conda activate bfs2-cp3                                │
 │  python -c "import cellpose; print(cellpose.__version__)"│
-│  # Should print: 3.0.11                                 │
+│  # Should print: 3.1.x                                  │
 │                                                          │
-│  conda activate BFS                                    │
+│  conda activate bfs2                                    │
 │  python -c "import cellpose; print(cellpose.__version__)"│
 │  # Should print: 4.x.x                                  │
 │                                                          │
