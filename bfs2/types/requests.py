@@ -502,7 +502,6 @@ class SegmentationRequest(BaseRequest):
     mixed_precision: bool = False
     use_bfloat16: bool = False  # Cellpose bf16 weights; False (fp32) faster on Blackwell GPUs
     use_tensorrt: bool = False  # TensorRT optimization for Cellpose inference
-    compile_model: bool = False  # torch.compile with max-autotune (ignored if TRT)
     generate_performance_report: bool = False  # Save timing CSV after segmentation
 
     # Input overrides (bypass auto-selection)

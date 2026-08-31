@@ -494,7 +494,6 @@ class SegmentationParameters:
 
     # ===== Model Compilation (Performance) =====
     seg_use_tensorrt: bool = False  # TensorRT optimization (~1.5-2x speedup, requires torch-tensorrt)
-    seg_compile_model: bool = False  # torch.compile with max-autotune (no extra deps, ~1.5x speedup)
     seg_generate_performance_report: bool = False  # Generate timing report CSV after segmentation
 
     # ===== Cytoplasm Segmentation (Optional) =====

@@ -252,7 +252,6 @@ _199 parameter(s) in stage `segment`._
 | `seg_gpu_slots_per_device` | `1` | Max concurrent segmentation tasks per GPU |
 | `seg_gpu_auto_tune` | `True` | Auto-tune segmentation GPU slots |
 | `seg_use_tensorrt` | `False` | Use TensorRT optimization for faster Cellpose inference |
-| `seg_compile_model` | `False` | Use torch.compile with max-autotune (ignored if TRT enabled) |
 | `seg_use_bfloat16` | `True` | Use bfloat16 precision for Cellpose model weights (matches the Cellpose 4 default; ~5x higher TFLOPS than fp32 on Blackwell and ~50% less VRAM) |
 | `seg_generate_performance_report` | `False` | Generate performance report CSV after segmentation |
 | `seg_obj_filtering` | `False` | Enable object filtering |

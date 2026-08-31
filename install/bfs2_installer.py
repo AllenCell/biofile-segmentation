@@ -3583,9 +3583,72 @@ class BFS2Installer:
         # check must run regardless to surface a silent GPU->CPU degrade.
         if self.gpu:
             self._verify_cp3_torch_is_cuda(cp3_dir, torch_index)
+            self._install_cp3_tensorrt_stack(cp3_dir, bfs_dir)
 
         # Update config with CP3 paths
         self._update_cp3_config(bfs_dir, cp3_dir)
+
+    def _install_cp3_tensorrt_stack(self, cp3_dir: Path, bfs_dir: Path) -> None:
+        """Install onnx + tensorrt into the CP3 env so denoise_use_tensorrt works.
+
+        The denoise TRT path runs INSIDE this env: denoise_cp3_runner.py is
+        spawned by the CP3 interpreter and calls the shared
+        ``compile_model_trt``, which needs `tensorrt` importable *there* and
+        `onnx` for the export. Without them the runner logs "TensorRT
+        unavailable" and silently denoises on plain PyTorch — measured 2.1x
+        slower (docs/performance-benchmark.md).
+
+        `torch-tensorrt` is deliberately NOT installed: the denoise path uses
+        the explicit ONNX->engine route, not the torch-TRT compiler, and it
+        would drag a second torch resolution into this env.
+
+        CP3 is Python 3.12 (CP3_PYTHON), so upstream wheels exist for both —
+        no fork wheels, unlike the main env on py3.14/3.14t. Failures are
+        non-fatal: TRT degrades to plain torch at runtime.
+        """
+        specs = [
+            s
+            for s in (self._resolve_extra_requirements(["tensorrt"]) or [])
+            if not s.strip().lower().startswith("torch-tensorrt")
+        ] or [
+            "onnx>=1.17",
+            "tensorrt>=10.16.1,<11.2",
+        ]
+        self.log("  Installing TensorRT stack (onnx, tensorrt) in CP3 environment...")
+        # Non-fatal by construction: TRT is an optimization and denoise degrades to
+        # plain PyTorch without it, so nothing here may abort the install. Checking
+        # returncode alone is not enough — _run itself can raise (missing uv binary,
+        # OSError spawning the process), and an unhandled raise here would kill an
+        # otherwise-complete install over an optional speedup.
+        try:
+            result = _run(
+            [
+                self._uv,
+                "pip",
+                "install",
+                "--python",
+                self._venv_python(cp3_dir),
+                # NVIDIA index serves tensorrt-cu13[-bindings/-libs].
+                "--extra-index-url",
+                NVIDIA_PYPI_INDEX,
+                "--index-strategy",
+                "unsafe-best-match",
+            ]
+            + specs,
+                cwd=bfs_dir,
+                log_fn=self.log,
+            )
+        except Exception as exc:  # noqa: BLE001 — optional optimization, never fatal
+            self.log(
+                "  WARNING: CP3 TensorRT stack install could not run (non-fatal) — denoise "
+                f"will use plain PyTorch: {type(exc).__name__}: {exc}"
+            )
+            return
+        if result.returncode != 0:
+            self.log(
+                "  WARNING: CP3 TensorRT stack install failed (non-fatal) — denoise will "
+                f"run on plain PyTorch: {result.stderr.strip()[:300]}"
+            )
 
     def _verify_cp3_torch_is_cuda(self, cp3_dir: Path, torch_index: str) -> None:
         """Warn loudly if the CP3 torch is a CPU build when GPU was requested.

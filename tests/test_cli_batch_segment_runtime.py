@@ -36,7 +36,6 @@ def _params(**overrides) -> dict[str, str]:
         "seg_model_nuc": "cpsam",
         "seg_model_cyto": "cpsam",
         "seg_use_bfloat16": "True",
-        "seg_compile_model": "False",
         "seg_use_tensorrt": "False",
         "seg_batch_size": "64",
     }
@@ -61,8 +60,7 @@ def test_same_settings_produce_the_same_key():
         {"seg_run_cyto": "True"},
         {"seg_use_bfloat16": "False"},
         # preload_segmentation_models hands params to _maybe_compile_model, so a
-        # TensorRT engine / compiled graph is baked into the pooled instance.
-        {"seg_compile_model": "True"},
+        # TensorRT engine is baked into the pooled instance.
         {"seg_use_tensorrt": "True"},
         {"seg_batch_size": "32"},
     ],

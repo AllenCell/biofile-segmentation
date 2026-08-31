@@ -117,3 +117,70 @@ def test_shutdown_postprocess_executor_noop_when_not_started():
     assert mod._postprocess_executor is None
     mod.shutdown_postprocess_executor()  # should not raise
     assert mod._postprocess_executor is None
+
+
+# ---------------------------------------------------------------------------
+# _maybe_compile_model: TensorRT-only after torch.compile was removed
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_maybe_compile_model_returns_model_untouched_when_trt_off():
+    """With seg_use_tensorrt off there is nothing to do — and no import of tensorrt.
+
+    This is the path every CPU/CI run takes, and after the torch.compile removal
+    it is the ONLY early exit, so a regression here would silently try to build a
+    TRT engine on machines without tensorrt.
+    """
+    import bfs2.segmentation.orchestrator as mod
+
+    sentinel = object()
+    assert mod._maybe_compile_model(sentinel, {"seg_use_tensorrt": "False"}) is sentinel
+    assert mod._maybe_compile_model(sentinel, {}) is sentinel
+
+
+@pytest.mark.unit
+def test_maybe_compile_model_passes_derived_channels_to_trt(monkeypatch):
+    """The TRT path forwards batch size, device, precision and per-compartment channels.
+
+    Covers the branch without torch or tensorrt by FAKING the trt_compile module
+    in sys.modules: `_maybe_compile_model` does a function-local
+    `from bfs2.segmentation.trt_compile import compile_model_trt`, and that module
+    imports torch at load time, which CI does not install. Importing it here
+    instead would ModuleNotFoundError (it did).
+
+    The argument asserted most deliberately is in_channels — that is what #714's
+    cpdino shape fix depends on.
+    """
+    import sys
+    import types
+
+    import bfs2.segmentation.orchestrator as mod
+
+    seen = {}
+
+    def _fake_compile(model, **kwargs):
+        seen.update(kwargs)
+        return "compiled"
+
+    fake = types.ModuleType("bfs2.segmentation.trt_compile")
+    fake.compile_model_trt = _fake_compile
+    monkeypatch.setitem(sys.modules, "bfs2.segmentation.trt_compile", fake)
+
+    class _Model:
+        backbone = "dino_vitl"
+
+    out = mod._maybe_compile_model(
+        _Model(),
+        {"seg_use_tensorrt": "True", "seg_batch_size": "16", "seg_use_bfloat16": "True"},
+        device_id=1,
+        model_name="cpdino",
+        compartment="cyto",
+    )
+    assert out == "compiled"
+    assert seen["batch_size"] == 16
+    assert seen["device_id"] == 1
+    assert seen["use_bfloat16"] is True
+    assert seen["model_name"] == "cpdino"
+    # dino cyto evals the 2-channel (nuclei, cyto) composite
+    assert seen["in_channels"] == 2

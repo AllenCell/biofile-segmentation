@@ -48,6 +48,17 @@ dependencies:
       - pylibczirw>=6.1,<7
       - bioio-ome-tiff>=1.4
 
+      # TensorRT denoise backend (denoise_use_tensorrt=True). The TRT path
+      # runs INSIDE this env — denoise_cp3_runner.py is spawned by the CP3
+      # interpreter — so tensorrt must be importable here and onnx is needed
+      # for the export. Without them the runner falls back to plain PyTorch
+      # (~2.1x slower; docs/performance-benchmark.md). torch-tensorrt is
+      # deliberately omitted: denoise uses the explicit ONNX->engine route.
+      # tensorrt-cu13[-libs] resolve from NVIDIA's index, not PyPI.
+      - --extra-index-url https://pypi.nvidia.com
+      - onnx>=1.17
+      - tensorrt>=10.16.1,<11.2
+
 # This environment is ONLY for denoising operations.
 # BFS2 calls it as a subprocess via denoise_cp3_runner.py
 # Do NOT use this environment for the main BFS2 pipeline or GUI
