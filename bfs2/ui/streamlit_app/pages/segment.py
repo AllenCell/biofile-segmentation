@@ -1292,10 +1292,10 @@ def _render_compartment_preprocessing(params: dict, compartment: str, method: st
         param_name=f"{prefix}stretch_method",
     )
 
-    # Enable preprocessing based on stretch method selection
-    # (removed redundant "Enable Percentile Stretch" checkbox)
-    enable_preprocess = sm.get(f"{widget_prefix}stretch_method") == "Percentile Stretch"
-    set_param(f"{prefix}enable_percentile_stretch", str(enable_preprocess).lower(), save=False)
+    # enable_percentile_stretch is the MASTER preprocess switch in the
+    # orchestrator: it must be on for BOTH stretch methods, or selecting
+    # Min/Max silently disables preprocessing entirely.
+    set_param(f"{prefix}enable_percentile_stretch", "true", save=False)
 
     cols = st.columns(3)
 
@@ -1376,6 +1376,7 @@ def _render_compartment_preprocessing(params: dict, compartment: str, method: st
             default=0,
             min_value=0,
             param_name=f"{prefix}tile_norm_blocksize",
+            help="Local per-tile normalization (Percentile Stretch only — Min/Max holds one constant level pair, which tile normalization would undo)",
         )
 
         sm.number_input(
@@ -1384,6 +1385,7 @@ def _render_compartment_preprocessing(params: dict, compartment: str, method: st
             default=0,
             min_value=0,
             param_name=f"{prefix}tile_norm_smooth3d",
+            help="Smoothing for tile normalization (Percentile Stretch only)",
         )
 
 

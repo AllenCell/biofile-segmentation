@@ -26,6 +26,11 @@ CELL_PREPROC_KEYS = [
     "seg_cell_stitch_noise_floor_min",
     "seg_cell_stitch_smooth_radius",
     "seg_cell_stitch_sharpen_radius",
+    "seg_cell_stitch_minmax_auto",
+    "seg_cell_stitch_minmax_min",
+    "seg_cell_stitch_minmax_max",
+    "seg_cell_stitch_tile_norm_blocksize",
+    "seg_cell_stitch_tile_norm_smooth3d",
     "seg_cell_flow_percentile_low",
     "seg_cell_flow_percentile_high",
     "seg_cell_flow_norm3d",
@@ -37,6 +42,11 @@ CELL_PREPROC_KEYS = [
     "seg_cell_flow_noise_floor_min",
     "seg_cell_flow_smooth_radius",
     "seg_cell_flow_sharpen_radius",
+    "seg_cell_flow_minmax_auto",
+    "seg_cell_flow_minmax_min",
+    "seg_cell_flow_minmax_max",
+    "seg_cell_flow_tile_norm_blocksize",
+    "seg_cell_flow_tile_norm_smooth3d",
 ]
 
 
@@ -115,6 +125,11 @@ def test_cell_preproc_defaults_mirror_nuclei_values():
         ("seg_cell_stitch_noise_floor_min", "seg_stitch_noise_floor_min"),
         ("seg_cell_stitch_smooth_radius", "seg_stitch_smooth_radius"),
         ("seg_cell_stitch_sharpen_radius", "seg_stitch_sharpen_radius"),
+        ("seg_cell_stitch_minmax_auto", "seg_stitch_minmax_auto"),
+        ("seg_cell_stitch_minmax_min", "seg_stitch_minmax_min"),
+        ("seg_cell_stitch_minmax_max", "seg_stitch_minmax_max"),
+        ("seg_cell_stitch_tile_norm_blocksize", "seg_stitch_tile_norm_blocksize"),
+        ("seg_cell_stitch_tile_norm_smooth3d", "seg_stitch_tile_norm_smooth3d"),
         ("seg_cell_flow_percentile_low", "seg_flow_percentile_low"),
         ("seg_cell_flow_percentile_high", "seg_flow_percentile_high"),
         ("seg_cell_flow_norm3d", "seg_flow_norm3d"),
@@ -126,6 +141,11 @@ def test_cell_preproc_defaults_mirror_nuclei_values():
         ("seg_cell_flow_noise_floor_min", "seg_flow_noise_floor_min"),
         ("seg_cell_flow_smooth_radius", "seg_flow_smooth_radius"),
         ("seg_cell_flow_sharpen_radius", "seg_flow_sharpen_radius"),
+        ("seg_cell_flow_minmax_auto", "seg_flow_minmax_auto"),
+        ("seg_cell_flow_minmax_min", "seg_flow_minmax_min"),
+        ("seg_cell_flow_minmax_max", "seg_flow_minmax_max"),
+        ("seg_cell_flow_tile_norm_blocksize", "seg_flow_tile_norm_blocksize"),
+        ("seg_cell_flow_tile_norm_smooth3d", "seg_flow_tile_norm_smooth3d"),
     ]
     for cell_key, nuc_key in pairs:
         assert by_name[cell_key] == by_name[nuc_key], (

@@ -14,7 +14,12 @@ import pytest
 from bfs2.config._default_params import DEFAULT_PARAMS
 from bfs2.features.batch_processor import _resolve_timepoint_range
 from bfs2.preprocessing.denoise import _normalize_cuda_visible_devices
-from bfs2.segmentation.orchestrator import select_compartment_preproc_prefix, validate_segmentation_config
+from bfs2.segmentation.orchestrator import (
+    _canonical_stretch_method,
+    _stretch_extra_kwargs,
+    select_compartment_preproc_prefix,
+    validate_segmentation_config,
+)
 from bfs2.tracking.orchestrator import _resolve_post_filter_config
 
 _BY_NAME = {p["Parameter"]: p for p in DEFAULT_PARAMS}
@@ -86,6 +91,26 @@ _REGISTERED_READ_KEYS = (
     ("seg_cell_flow_noise_floor_min", "0", "segment"),
     ("seg_cell_flow_smooth_radius", "0", "segment"),
     ("seg_cell_flow_sharpen_radius", "0", "segment"),
+    ("seg_stitch_minmax_auto", "True", "segment"),
+    ("seg_stitch_minmax_min", "0", "segment"),
+    ("seg_stitch_minmax_max", "65535", "segment"),
+    ("seg_stitch_tile_norm_blocksize", "0", "segment"),
+    ("seg_stitch_tile_norm_smooth3d", "0", "segment"),
+    ("seg_flow_minmax_auto", "True", "segment"),
+    ("seg_flow_minmax_min", "0", "segment"),
+    ("seg_flow_minmax_max", "65535", "segment"),
+    ("seg_flow_tile_norm_blocksize", "0", "segment"),
+    ("seg_flow_tile_norm_smooth3d", "0", "segment"),
+    ("seg_cell_stitch_minmax_auto", "True", "segment"),
+    ("seg_cell_stitch_minmax_min", "0", "segment"),
+    ("seg_cell_stitch_minmax_max", "65535", "segment"),
+    ("seg_cell_stitch_tile_norm_blocksize", "0", "segment"),
+    ("seg_cell_stitch_tile_norm_smooth3d", "0", "segment"),
+    ("seg_cell_flow_minmax_auto", "True", "segment"),
+    ("seg_cell_flow_minmax_min", "0", "segment"),
+    ("seg_cell_flow_minmax_max", "65535", "segment"),
+    ("seg_cell_flow_tile_norm_blocksize", "0", "segment"),
+    ("seg_cell_flow_tile_norm_smooth3d", "0", "segment"),
 )
 
 
@@ -145,15 +170,23 @@ def test_cuda_visible_devices_blank_is_unset_but_gpu_zero_survives():
 @pytest.mark.unit
 def test_timepoint_range_reads_registered_csv_keys_first():
     """batch_processor previously looked only for never-written feat_t_* synonyms."""
-    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "3", "feat_end_tp": "9"}) == (3, 9)
+    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "3", "feat_end_tp": "9"}) == (
+        3,
+        9,
+    )
     assert _resolve_timepoint_range({"all_timepoints": "False", "start_timepoint": 2, "end_timepoint": 7}) == (2, 7)
     assert _resolve_timepoint_range({}) == (0, None)
 
 
 @pytest.mark.unit
 def test_timepoint_range_blank_and_sentinel_values_fall_back():
-    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "", "feat_end_tp": "-1"}) == (0, None)
-    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "abc", "feat_end_tp": "auto"}) == (0, None)
+    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": "", "feat_end_tp": "-1"}) == (
+        0,
+        None,
+    )
+    assert _resolve_timepoint_range(
+        {"feat_all_timepoints": "False", "feat_start_tp": "abc", "feat_end_tp": "auto"}
+    ) == (0, None)
     assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_end_tp": "x"}) == (0, None)
 
 
@@ -182,14 +215,22 @@ def test_cp_metric_list_defaults_stay_empty():
     (needs_cp_sizeshape / needs_cp_intensity), so populated registry defaults
     would force CP on for every project regardless of feat_cp_enabled."""
     by_name = {p["Parameter"]: p for p in DEFAULT_PARAMS}
-    for key in ("feat_shape_basic", "feat_shape_advanced", "feat_percentiles", "feat_cp_areashape", "feat_cp_intensity"):
+    for key in (
+        "feat_shape_basic",
+        "feat_shape_advanced",
+        "feat_percentiles",
+        "feat_cp_areashape",
+        "feat_cp_intensity",
+    ):
         assert by_name[key]["Value"] == "", f"{key} default must stay empty (opt-in)"
 
 
 @pytest.mark.unit
 def test_timepoint_range_tolerates_whitespace_padding():
     assert _resolve_timepoint_range({"feat_all_timepoints": " true "}) == (0, None)
-    assert _resolve_timepoint_range({"feat_all_timepoints": "False", "feat_start_tp": " 3 ", "feat_end_tp": " -1 "}) == (3, None)
+    assert _resolve_timepoint_range(
+        {"feat_all_timepoints": "False", "feat_start_tp": " 3 ", "feat_end_tp": " -1 "}
+    ) == (3, None)
 
 
 @pytest.mark.unit
@@ -237,3 +278,64 @@ def test_migrate_heals_legacy_seg_preproc_rows(tmp_path):
     assert "seg_stitch_noise_floor_value" not in params
     # the live replacements are seeded from defaults
     assert params["seg_stitch_noise_floor_scale"] == "2.0"
+
+
+@pytest.mark.unit
+def test_canonical_stretch_method_maps_display_strings():
+    """The radio stores display strings; the dispatch compares against 'minmax'."""
+    assert _canonical_stretch_method("Min/Max Stretch") == "minmax"
+    assert _canonical_stretch_method("minmax") == "minmax"
+    assert _canonical_stretch_method("Percentile Stretch") == "percentile"
+    assert _canonical_stretch_method("percentile") == "percentile"
+    assert _canonical_stretch_method("") == "percentile"
+    assert _canonical_stretch_method(None) == "percentile"
+
+
+@pytest.mark.unit
+def test_stretch_extra_kwargs_reads_registered_keys():
+    params = {
+        "seg_stitch_minmax_auto": "False",
+        "seg_stitch_minmax_min": "100",
+        "seg_stitch_minmax_max": "5000",
+        "seg_stitch_tile_norm_blocksize": "64",
+        "seg_stitch_tile_norm_smooth3d": "2",
+    }
+    kw = _stretch_extra_kwargs(params, "seg_stitch_")
+    assert kw == {
+        "minmax_auto": False,
+        "minmax_min": 100.0,
+        "minmax_max": 5000.0,
+        "tile_norm_blocksize": 64.0,
+        "tile_norm_smooth3D": 2.0,
+    }
+
+
+@pytest.mark.unit
+def test_stretch_extra_kwargs_defaults_and_blanks():
+    """Missing/blank/garbage cells fall back; auto defaults to per-timepoint bounds."""
+    kw = _stretch_extra_kwargs({"seg_flow_minmax_min": "", "seg_flow_minmax_max": "abc"}, "seg_flow_")
+    assert kw["minmax_auto"] is True
+    assert kw["minmax_min"] == 0.0
+    assert kw["minmax_max"] == 65535.0
+    assert kw["tile_norm_blocksize"] == 0.0
+
+
+@pytest.mark.unit
+def test_stretch_extra_kwargs_rejects_non_finite_bounds():
+    """float('nan')/float('inf') parse fine but a nan bound NaNs the whole volume."""
+    kw = _stretch_extra_kwargs(
+        {"seg_stitch_minmax_min": "nan", "seg_stitch_minmax_max": "inf", "seg_stitch_tile_norm_blocksize": "-inf"},
+        "seg_stitch_",
+    )
+    assert kw["minmax_min"] == 0.0
+    assert kw["minmax_max"] == 65535.0
+    assert kw["tile_norm_blocksize"] == 0.0
+
+
+@pytest.mark.unit
+def test_stretch_extra_kwargs_cell_falls_back_to_nuclei():
+    """H4 convention: an unset cell value inherits the matching nuclei value."""
+    params = {"seg_stitch_tile_norm_blocksize": "32", "seg_cell_stitch_minmax_auto": "False"}
+    kw = _stretch_extra_kwargs(params, "seg_cell_stitch_", "seg_stitch_")
+    assert kw["tile_norm_blocksize"] == 32.0
+    assert kw["minmax_auto"] is False

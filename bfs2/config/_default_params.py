@@ -1596,6 +1596,36 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Sharpening radius (2D-stitched preprocessing)",
     },
+    {
+        "Parameter": "seg_stitch_minmax_auto",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (2D-stitched); False = fixed bounds held constant across the timelapse",
+    },
+    {
+        "Parameter": "seg_stitch_minmax_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed minimum (2D-stitched, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_stitch_minmax_max",
+        "Value": "65535",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed maximum (2D-stitched, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_stitch_tile_norm_blocksize",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization blocksize (2D-stitched; 0 = disabled)",
+    },
+    {
+        "Parameter": "seg_stitch_tile_norm_smooth3d",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization 3D smoothing (2D-stitched)",
+    },
     # Segmentation - 3D Flows Method (legacy compatibility)
     {
         "Parameter": "seg_flow_percentile_low",
@@ -1652,6 +1682,36 @@ DEFAULT_PARAMS = [
         "Value": "0",
         "Stage": "segment",
         "Description": "Sharpening radius (3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_flow_minmax_auto",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (3D-flows); False = fixed bounds held constant across the timelapse",
+    },
+    {
+        "Parameter": "seg_flow_minmax_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed minimum (3D-flows, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_flow_minmax_max",
+        "Value": "65535",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed maximum (3D-flows, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_flow_tile_norm_blocksize",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization blocksize (3D-flows; 0 = disabled)",
+    },
+    {
+        "Parameter": "seg_flow_tile_norm_smooth3d",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization 3D smoothing (3D-flows)",
     },
     # Segmentation - Cell/Cyto 2D Stitched preprocessing (H4: cyto follows seg_cell_method)
     {
@@ -1720,6 +1780,36 @@ DEFAULT_PARAMS = [
         "Stage": "segment",
         "Description": "Sharpening radius (cell 2D-stitched preprocessing)",
     },
+    {
+        "Parameter": "seg_cell_stitch_minmax_auto",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 2D-stitched); False = fixed bounds held constant across the timelapse",
+    },
+    {
+        "Parameter": "seg_cell_stitch_minmax_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed minimum (cell 2D-stitched, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_cell_stitch_minmax_max",
+        "Value": "65535",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed maximum (cell 2D-stitched, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_cell_stitch_tile_norm_blocksize",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization blocksize (cell 2D-stitched; 0 = disabled)",
+    },
+    {
+        "Parameter": "seg_cell_stitch_tile_norm_smooth3d",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization 3D smoothing (cell 2D-stitched)",
+    },
     # Segmentation - Cell/Cyto 3D Flows preprocessing (H4: cyto follows seg_cell_method)
     {
         "Parameter": "seg_cell_flow_percentile_low",
@@ -1786,6 +1876,36 @@ DEFAULT_PARAMS = [
         "Value": "0",
         "Stage": "segment",
         "Description": "Sharpening radius (cell 3D-flows preprocessing)",
+    },
+    {
+        "Parameter": "seg_cell_flow_minmax_auto",
+        "Value": "True",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 3D-flows); False = fixed bounds held constant across the timelapse",
+    },
+    {
+        "Parameter": "seg_cell_flow_minmax_min",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed minimum (cell 3D-flows, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_cell_flow_minmax_max",
+        "Value": "65535",
+        "Stage": "segment",
+        "Description": "Min/Max stretch: fixed maximum (cell 3D-flows, used when auto is False)",
+    },
+    {
+        "Parameter": "seg_cell_flow_tile_norm_blocksize",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization blocksize (cell 3D-flows; 0 = disabled)",
+    },
+    {
+        "Parameter": "seg_cell_flow_tile_norm_smooth3d",
+        "Value": "0",
+        "Stage": "segment",
+        "Description": "Tile normalization 3D smoothing (cell 3D-flows)",
     },
     {"Parameter": "seg_flow3d_smooth", "Value": "2.0", "Stage": "segment", "Description": "3D flow smoothing factor"},
     # Segmentation - Merge Detection

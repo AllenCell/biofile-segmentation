@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **711** — io: 21, preprocessing: 87, denoise: 49, segment: 184, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **731** — io: 21, preprocessing: 87, denoise: 49, segment: 204, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -202,7 +202,7 @@ _49 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_184 parameter(s) in stage `segment`._
+_204 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -308,6 +308,11 @@ _184 parameter(s) in stage `segment`._
 | `seg_stitch_noise_floor_min` | `0` | Noise floor minimum value (2D-stitched preprocessing) |
 | `seg_stitch_smooth_radius` | `0` | Smoothing radius (2D-stitched preprocessing) |
 | `seg_stitch_sharpen_radius` | `0` | Sharpening radius (2D-stitched preprocessing) |
+| `seg_stitch_minmax_auto` | `True` | Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (2D-stitched); False = fixed bounds held constant across the timelapse |
+| `seg_stitch_minmax_min` | `0` | Min/Max stretch: fixed minimum (2D-stitched, used when auto is False) |
+| `seg_stitch_minmax_max` | `65535` | Min/Max stretch: fixed maximum (2D-stitched, used when auto is False) |
+| `seg_stitch_tile_norm_blocksize` | `0` | Tile normalization blocksize (2D-stitched; 0 = disabled) |
+| `seg_stitch_tile_norm_smooth3d` | `0` | Tile normalization 3D smoothing (2D-stitched) |
 | `seg_flow_percentile_low` | `1.0` | 3D flows percentile low |
 | `seg_flow_percentile_high` | `99.0` | 3D flows percentile high |
 | `seg_flow_norm3d` | `True` | 3D flows normalize 3D |
@@ -319,6 +324,11 @@ _184 parameter(s) in stage `segment`._
 | `seg_flow_noise_floor_min` | `0` | Noise floor minimum value (3D-flows preprocessing) |
 | `seg_flow_smooth_radius` | `0` | Smoothing radius (3D-flows preprocessing) |
 | `seg_flow_sharpen_radius` | `0` | Sharpening radius (3D-flows preprocessing) |
+| `seg_flow_minmax_auto` | `True` | Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (3D-flows); False = fixed bounds held constant across the timelapse |
+| `seg_flow_minmax_min` | `0` | Min/Max stretch: fixed minimum (3D-flows, used when auto is False) |
+| `seg_flow_minmax_max` | `65535` | Min/Max stretch: fixed maximum (3D-flows, used when auto is False) |
+| `seg_flow_tile_norm_blocksize` | `0` | Tile normalization blocksize (3D-flows; 0 = disabled) |
+| `seg_flow_tile_norm_smooth3d` | `0` | Tile normalization 3D smoothing (3D-flows) |
 | `seg_cell_stitch_percentile_low` | `1.0` | Cell stitched method percentile low |
 | `seg_cell_stitch_percentile_high` | `99.0` | Cell stitched method percentile high |
 | `seg_cell_stitch_norm3d` | `True` | Cell stitched method normalize 3D |
@@ -330,6 +340,11 @@ _184 parameter(s) in stage `segment`._
 | `seg_cell_stitch_noise_floor_min` | `0` | Noise floor minimum value (cell 2D-stitched preprocessing) |
 | `seg_cell_stitch_smooth_radius` | `0` | Smoothing radius (cell 2D-stitched preprocessing) |
 | `seg_cell_stitch_sharpen_radius` | `0` | Sharpening radius (cell 2D-stitched preprocessing) |
+| `seg_cell_stitch_minmax_auto` | `True` | Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 2D-stitched); False = fixed bounds held constant across the timelapse |
+| `seg_cell_stitch_minmax_min` | `0` | Min/Max stretch: fixed minimum (cell 2D-stitched, used when auto is False) |
+| `seg_cell_stitch_minmax_max` | `65535` | Min/Max stretch: fixed maximum (cell 2D-stitched, used when auto is False) |
+| `seg_cell_stitch_tile_norm_blocksize` | `0` | Tile normalization blocksize (cell 2D-stitched; 0 = disabled) |
+| `seg_cell_stitch_tile_norm_smooth3d` | `0` | Tile normalization 3D smoothing (cell 2D-stitched) |
 | `seg_cell_flow_percentile_low` | `1.0` | Cell 3D flows percentile low |
 | `seg_cell_flow_percentile_high` | `99.0` | Cell 3D flows percentile high |
 | `seg_cell_flow_norm3d` | `True` | Cell 3D flows normalize 3D |
@@ -341,6 +356,11 @@ _184 parameter(s) in stage `segment`._
 | `seg_cell_flow_noise_floor_min` | `0` | Noise floor minimum value (cell 3D-flows preprocessing) |
 | `seg_cell_flow_smooth_radius` | `0` | Smoothing radius (cell 3D-flows preprocessing) |
 | `seg_cell_flow_sharpen_radius` | `0` | Sharpening radius (cell 3D-flows preprocessing) |
+| `seg_cell_flow_minmax_auto` | `True` | Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 3D-flows); False = fixed bounds held constant across the timelapse |
+| `seg_cell_flow_minmax_min` | `0` | Min/Max stretch: fixed minimum (cell 3D-flows, used when auto is False) |
+| `seg_cell_flow_minmax_max` | `65535` | Min/Max stretch: fixed maximum (cell 3D-flows, used when auto is False) |
+| `seg_cell_flow_tile_norm_blocksize` | `0` | Tile normalization blocksize (cell 3D-flows; 0 = disabled) |
+| `seg_cell_flow_tile_norm_smooth3d` | `0` | Tile normalization 3D smoothing (cell 3D-flows) |
 | `seg_flow3d_smooth` | `2.0` | 3D flow smoothing factor |
 | `seg_enable_merged` | `False` | Enable merged cell detection |
 | `seg_merged_volume_threshold` | `2.0` | Volume threshold ratio for merge detection |

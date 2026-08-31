@@ -55,6 +55,60 @@ from .roi_detection import detect_multi_roi_smart, detect_roi_smart
 logger = logging.getLogger(__name__)
 
 
+def _canonical_stretch_method(raw) -> str:
+    """Map the UI's display strings onto the dispatch values.
+
+    The radio stores "Percentile Stretch"/"Min/Max Stretch" while
+    normalize_then_filter dispatches on "minmax"; anything unrecognized
+    falls back to percentile (the historical behavior).
+    """
+    s = str(raw or "").strip().lower()
+    if s in ("minmax", "min/max", "min/max stretch"):
+        return "minmax"
+    return "percentile"
+
+
+def _stretch_extra_kwargs(params: dict, prefix: str, fallback_prefix: str | None = None) -> dict:
+    """Min/max + tile-norm kwargs for one preproc prefix.
+
+    Cell prefixes fall back to the matching nuclei value (H4 convention);
+    blank or unparsable CSV cells fall back rather than raise. Auto min/max
+    is computed per volume, i.e. per timepoint — the fixed bounds are the
+    held-constant-across-the-timelapse alternative.
+    """
+
+    def raw(suffix):
+        v = params.get(f"{prefix}{suffix}")
+        if v is not None and str(v).strip() != "":
+            return v
+        if fallback_prefix is not None:
+            v = params.get(f"{fallback_prefix}{suffix}")
+            if v is not None and str(v).strip() != "":
+                return v
+        return None
+
+    def fnum(suffix, default):
+        v = raw(suffix)
+        if v is None:
+            return default
+        try:
+            out = float(v)
+        except (TypeError, ValueError):
+            return default
+        # float("nan")/float("inf") parse fine but would poison the stretch
+        # (a nan bound turns the whole normalized volume into NaN).
+        return out if math.isfinite(out) else default
+
+    auto_raw = raw("minmax_auto")
+    return {
+        "minmax_auto": True if auto_raw is None else str(auto_raw).strip().lower() in ("true", "1", "yes"),
+        "minmax_min": fnum("minmax_min", 0.0),
+        "minmax_max": fnum("minmax_max", 65535.0),
+        "tile_norm_blocksize": fnum("tile_norm_blocksize", 0.0),
+        "tile_norm_smooth3D": fnum("tile_norm_smooth3d", 0.0),
+    }
+
+
 def select_compartment_preproc_prefix(params: dict[str, Any], compartment: str) -> tuple[str, str]:
     """Select the segmentation method and preprocessing key prefix for a compartment.
 
@@ -2393,6 +2447,17 @@ def run_segmentation(
     logger.info(f"seg_load_from_seg_crops param: parsed={load_from_seg_crops}")
 
     # Mask harmonization parameters
+    # Canonicalize the stretch-method display strings and gather the min/max +
+    # tile-norm kwargs per prefix (cell falls back to the matching nuclei value).
+    stitch_stretch_method = _canonical_stretch_method(stitch_stretch_method)
+    flow_stretch_method = _canonical_stretch_method(flow_stretch_method)
+    cell_stretch_method = _canonical_stretch_method(cell_stretch_method)
+    stitch_extra = _stretch_extra_kwargs(params, "seg_stitch_")
+    flow_extra = _stretch_extra_kwargs(params, "seg_flow_")
+    cell_extra = _stretch_extra_kwargs(
+        params, _cell_prefix, "seg_stitch_" if cell_method == "2d_stitched" else "seg_flow_"
+    )
+
     relabel_mode = params.get("seg_relabel_mode", "cell_by_nuclei")
     boundary_mode = params.get("seg_boundary_mode", "none")
     keep_unmatched = params.get("seg_keep_unmatched", "False").lower() == "true"
@@ -3270,6 +3335,7 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                **stitch_extra,
                                 gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
@@ -3289,6 +3355,7 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                **flow_extra,
                                 gpu_device=gpu_device,
                             )
 
@@ -3336,6 +3403,7 @@ def run_segmentation(
                                 noise_floor_scale=cell_noise_floor_scale,
                                 noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                **cell_extra,
                                 gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
@@ -3355,6 +3423,7 @@ def run_segmentation(
                                 noise_floor_scale=cell_noise_floor_scale,
                                 noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=precomputed_noise_floor,
+                                **cell_extra,
                                 gpu_device=gpu_device,
                             )
 
@@ -3401,6 +3470,7 @@ def run_segmentation(
                         noise_floor_scale=stitch_noise_floor_scale,
                         noise_floor_min=stitch_noise_floor_min,
                         precomputed_noise_floor=None,
+                        **stitch_extra,
                         gpu_device=gpu_device,
                     )
             else:  # 3d_flows or both
@@ -3419,6 +3489,7 @@ def run_segmentation(
                         noise_floor_scale=flow_noise_floor_scale,
                         noise_floor_min=flow_noise_floor_min,
                         precomputed_noise_floor=None,
+                        **flow_extra,
                         gpu_device=gpu_device,
                     )
 
@@ -3488,6 +3559,7 @@ def run_segmentation(
                                 noise_floor_scale=cell_noise_floor_scale,
                                 noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                **cell_extra,
                                 gpu_device=_cyto_device,
                             )
                     elif cell_preprocess_enable:
@@ -3504,6 +3576,7 @@ def run_segmentation(
                             noise_floor_scale=cell_noise_floor_scale,
                             noise_floor_min=cell_noise_floor_min,
                             precomputed_noise_floor=None,
+                            **cell_extra,
                             gpu_device=_cyto_device,
                         )
 
@@ -3831,6 +3904,7 @@ def run_segmentation(
                                 noise_floor_scale=cell_noise_floor_scale,
                                 noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                **cell_extra,
                                 gpu_device=gpu_device,
                             )
                     else:  # 3d_flows or both
@@ -3849,6 +3923,7 @@ def run_segmentation(
                                 noise_floor_scale=cell_noise_floor_scale,
                                 noise_floor_min=cell_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                **cell_extra,
                                 gpu_device=gpu_device,
                             )
 
@@ -3905,6 +3980,7 @@ def run_segmentation(
                                 noise_floor_scale=stitch_noise_floor_scale,
                                 noise_floor_min=stitch_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                **stitch_extra,
                                 gpu_device=gpu_device,
                             )
                     else:  # 3d_flows
@@ -3923,6 +3999,7 @@ def run_segmentation(
                                 noise_floor_scale=flow_noise_floor_scale,
                                 noise_floor_min=flow_noise_floor_min,
                                 precomputed_noise_floor=None,
+                                **flow_extra,
                                 gpu_device=gpu_device,
                             )
 
