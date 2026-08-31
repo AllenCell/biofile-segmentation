@@ -455,39 +455,35 @@ def _maybe_compile_model(
     model_name: str = "cpsam",
     compartment: str = "nuclei",
 ) -> Any:
-    """Apply TensorRT or torch.compile to a Cellpose model if enabled.
+    """Apply TensorRT to a Cellpose model if ``seg_use_tensorrt`` is set.
 
-    TensorRT takes priority over torch.compile if both are enabled.
-    Falls back gracefully if compilation fails.
+    Falls back gracefully to the unmodified model if compilation fails.
+
+    torch.compile was removed as an option: Inductor cannot lower Cellpose's
+    ViT patch-embed (a dynamic weight slice) and falls back to eager, so it
+    only ever added warmup cost — 129.4s vs 105.8s for plain PyTorch at
+    otherwise identical settings (docs/performance-benchmark.md).
     """
     use_tensorrt = str(params.get("seg_use_tensorrt", "False")).lower() == "true"
-    compile_model = str(params.get("seg_compile_model", "False")).lower() == "true"
     use_bfloat16 = str(params.get("seg_use_bfloat16", "False")).lower() == "true"
 
-    if not use_tensorrt and not compile_model:
+    if not use_tensorrt:
         return model
 
-    if use_tensorrt:
-        from bfs2.segmentation.trt_compile import compile_model_trt
+    from bfs2.segmentation.trt_compile import compile_model_trt
 
-        trt_cache = cache_dir or Path.cwd() / ".trt_cache"
-        batch_size = int(params.get("seg_batch_size", "64"))
-        with performance_timer("model_compilation", model=model_name, backend="tensorrt"):
-            return compile_model_trt(
-                model,
-                cache_dir=trt_cache,
-                device_id=device_id if device_id is not None else 0,
-                use_bfloat16=use_bfloat16,
-                batch_size=batch_size,
-                model_name=model_name,
-                in_channels=_trt_in_channels(compartment, getattr(model, "backbone", None)),
-            )
-
-    # torch.compile fallback (no extra deps)
-    from bfs2.segmentation.trt_compile import compile_model_torch
-
-    with performance_timer("model_compilation", model=model_name, backend="torch_compile"):
-        return compile_model_torch(model)
+    trt_cache = cache_dir or Path.cwd() / ".trt_cache"
+    batch_size = int(params.get("seg_batch_size", "64"))
+    with performance_timer("model_compilation", model=model_name, backend="tensorrt"):
+        return compile_model_trt(
+            model,
+            cache_dir=trt_cache,
+            device_id=device_id if device_id is not None else 0,
+            use_bfloat16=use_bfloat16,
+            batch_size=batch_size,
+            model_name=model_name,
+            in_channels=_trt_in_channels(compartment, getattr(model, "backbone", None)),
+        )
 
 
 # ============================================================================
@@ -5343,8 +5339,7 @@ def segment_batch_from_csv(
 
                 # Determine backend for performance tracking
                 _use_trt = str(params.get("seg_use_tensorrt", "False")).lower() == "true"
-                _use_compile = str(params.get("seg_compile_model", "False")).lower() == "true"
-                _backend = "tensorrt" if _use_trt else ("torch_compile" if _use_compile else "pytorch")
+                _backend = "tensorrt" if _use_trt else "pytorch"
                 _nuc_model_name = params.get("seg_model_nuc", "cpsam")
                 _cyto_model_name = params.get("seg_model_cyto", "cpsam")
 

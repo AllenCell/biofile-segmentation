@@ -477,6 +477,15 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
     torch_ver = gpu_deps.get("torch", ">=2.11")
     torchvision_ver = gpu_deps.get("torchvision", ">=0.26")
 
+    # Denoise TRT pins come from the SAME pyproject [tensorrt] extra the installer
+    # reads (_install_cp3_tensorrt_stack -> _resolve_extra_requirements), so the
+    # conda env and the installer cannot drift to different TensorRT versions.
+    # torch-tensorrt is excluded on purpose: the denoise path uses the explicit
+    # ONNX->engine route and it would pull a second torch resolve into this env.
+    trt_deps = deps_dict(opt.get("tensorrt", []))
+    onnx_ver = trt_deps.get("onnx", ">=1.17")
+    trt_ver = trt_deps.get("tensorrt", ">=10.16.1,<11.2")
+
     lines = textwrap.dedent(f"""\
     # Cellpose 3 Environment for BFS2 Denoising
     # AUTO-GENERATED from pyproject.toml by scripts/sync_deps.py
@@ -527,6 +536,17 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
           # opt-in only: `pip install bfs2[czi]`.
           - pylibczirw{core.get("pylibczirw", "")}
           - bioio-ome-tiff{core.get("bioio-ome-tiff", "")}
+
+          # TensorRT denoise backend (denoise_use_tensorrt=True). The TRT path
+          # runs INSIDE this env — denoise_cp3_runner.py is spawned by the CP3
+          # interpreter — so tensorrt must be importable here and onnx is needed
+          # for the export. Without them the runner falls back to plain PyTorch
+          # (~2.1x slower; docs/performance-benchmark.md). torch-tensorrt is
+          # deliberately omitted: denoise uses the explicit ONNX->engine route.
+          # tensorrt-cu13[-libs] resolve from NVIDIA's index, not PyPI.
+          - --extra-index-url https://pypi.nvidia.com
+          - onnx{onnx_ver}
+          - tensorrt{trt_ver}
 
     # This environment is ONLY for denoising operations.
     # BFS2 calls it as a subprocess via denoise_cp3_runner.py

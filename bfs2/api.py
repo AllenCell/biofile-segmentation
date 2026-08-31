@@ -708,7 +708,6 @@ def run_segmentation(
                         "seg_use_bfloat16": str(getattr(request, "use_bfloat16", False)).lower(),
                         # Model compilation
                         "seg_use_tensorrt": str(getattr(request, "use_tensorrt", False)).lower(),
-                        "seg_compile_model": str(getattr(request, "compile_model", False)).lower(),
                         "seg_generate_performance_report": str(
                             getattr(request, "generate_performance_report", False)
                         ).lower(),

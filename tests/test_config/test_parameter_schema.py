@@ -740,3 +740,30 @@ class TestParameterSchemaEdgeCases:
         config1.tracking.z_scale = 5.0
         # Default removed: TrackingParameters.z_scale starts as None.
         assert config2.tracking.z_scale is None  # Default unchanged
+
+
+@pytest.mark.unit
+def test_seg_compile_model_is_fully_deregistered():
+    """torch.compile was removed as a segmentation option — no layer may keep it.
+
+    Inductor cannot lower Cellpose's ViT patch-embed (a dynamic weight slice)
+    and falls back to eager, so the knob only ever added warmup cost: 129.4s vs
+    105.8s for plain PyTorch at otherwise identical settings
+    (docs/performance-benchmark.md). A stale entry in ANY layer resurrects a
+    dead code path — the registry, the schema, the request dataclass, and the
+    orchestrator's runtime read must all agree it is gone.
+    """
+    from bfs2.config._default_params import DEFAULT_PARAMS
+    from bfs2.config.parameter_schema import BFS2Configuration
+    from bfs2.types.requests import SegmentationRequest
+
+    registry_names = {row["Parameter"] for row in DEFAULT_PARAMS}
+    assert "seg_compile_model" not in registry_names
+    # Assert against SegmentationParameters, NOT BFS2Configuration: the field
+    # lived on the nested dataclass, so a hasattr check on the parent passes
+    # whether or not it was restored — the assertion would prove nothing.
+    from bfs2.config.parameter_schema import SegmentationParameters
+
+    assert "seg_compile_model" not in SegmentationParameters.__dataclass_fields__
+    assert not hasattr(BFS2Configuration, "seg_compile_model")
+    assert "compile_model" not in SegmentationRequest.__dataclass_fields__

@@ -255,3 +255,6 @@ graphify-out/
 # Models bundle staged into the build context by .github/workflows/docker.yml
 # (see scripts/sync_models_cache.sh). Never committed.
 .models-bake/
+
+# TensorRT engine cache (large .plan files; per-GPU, rebuildable)
+.trt_cache/

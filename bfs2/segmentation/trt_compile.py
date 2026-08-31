@@ -1,8 +1,7 @@
-"""TensorRT and torch.compile optimization for Cellpose models.
+"""TensorRT optimization for Cellpose models.
 
 Provides optional model compilation for faster inference:
 - ``compile_model_trt``: ONNX export → TRT engine build → cached .plan (requires tensorrt)
-- ``compile_model_torch``: Standard torch.compile with max-autotune (no extra deps)
 
 TRT approach follows Cellpose PR #1356 pattern: export model.net to ONNX,
 build a BF16 TensorRT engine via the Builder API, cache the .plan file to disk.
@@ -588,44 +587,3 @@ def compile_model_trt(
         logger.warning(f"TensorRT optimization failed, falling back to standard PyTorch: {e}")
         return model
 
-
-def compile_model_torch(model: Any) -> Any:
-    """Wrap ``model.net`` with ``torch.compile(mode='max-autotune')``.
-
-    No extra dependencies required — uses PyTorch's built-in Inductor backend.
-    Provides ~1.5× inference speedup via kernel fusion and memory optimization.
-
-    Parameters
-    ----------
-    model : CellposeModel
-        Cellpose model instance with ``.net`` attribute.
-
-    Returns
-    -------
-    model
-        Same model with ``model.net`` replaced by compiled version.
-        On failure, returns the original model unchanged.
-    """
-    if not hasattr(model, "net"):
-        logger.warning("Model has no .net attribute — cannot apply torch.compile")
-        return model
-
-    try:
-        # torch.compile is lazy: Inductor lowering happens on the first forward
-        # pass inside Cellpose's eval, NOT here — so a LoweringException would
-        # escape this try/except and hard-abort segmentation. Cellpose-SAM's ViT
-        # patch-embed (vit.py: F.conv2d(x, proj.weight.data[:, :x.shape[1]])) is a
-        # dynamic weight slice that Inductor cannot lower under max-autotune
-        # ("TypeError: object() takes no arguments" on aten.convolution.default).
-        # suppress_errors makes dynamo fall back to eager on that subgraph instead
-        # of raising, so inference still completes.
-        import torch._dynamo as _dynamo
-
-        _dynamo.config.suppress_errors = True
-        logger.info("Compiling Cellpose model with torch.compile(mode='max-autotune')")
-        model.net = torch.compile(model.net, mode="max-autotune")
-        logger.info("torch.compile configured — compilation will occur on first inference")
-        return model
-    except Exception as e:
-        logger.warning(f"torch.compile failed, falling back to standard PyTorch: {e}")
-        return model

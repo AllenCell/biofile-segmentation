@@ -1651,17 +1651,6 @@ def render_performance_settings(params: dict):
         )
 
         sm.checkbox(
-            "Compile Model (torch.compile)",
-            "seg_compile_model",
-            default=False,
-            help=(
-                "Use torch.compile with max-autotune for ~1.5x faster inference. "
-                "No extra dependencies required. Compilation occurs on first inference. "
-                "Ignored if TensorRT is enabled (TensorRT takes priority)."
-            ),
-        )
-
-        sm.checkbox(
             "Generate Performance Report",
             "seg_generate_performance_report",
             default=False,
@@ -2940,7 +2929,6 @@ def run_segmentation_action(params: dict):
                 fragment_max_pct=get_param(params, "seg_fragment_max_pct", 10.0) / 100.0,
                 # Model compilation / TRT
                 use_tensorrt=get_param(params, "seg_use_tensorrt", False),
-                compile_model=get_param(params, "seg_compile_model", False),
                 generate_performance_report=get_param(params, "seg_generate_performance_report", False),
                 extra_params=params,
             )

@@ -1284,12 +1284,6 @@ DEFAULT_PARAMS = [
         "Description": "Use TensorRT optimization for faster Cellpose inference",
     },
     {
-        "Parameter": "seg_compile_model",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Use torch.compile with max-autotune (ignored if TRT enabled)",
-    },
-    {
         "Parameter": "seg_use_bfloat16",
         "Value": "True",
         "Stage": "segment",

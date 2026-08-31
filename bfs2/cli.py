@@ -309,8 +309,8 @@ def _segmentation_runtime_key(params: dict, devices: list[int], slots: int, use_
     another's pool. That is what ``preload_segmentation_models`` reads directly
     (``seg_run_nuclei``, ``seg_run_cyto``, ``seg_model_nuc``, ``seg_model_cyto``) AND
     what it passes on to ``_maybe_compile_model`` (``seg_use_bfloat16``,
-    ``seg_compile_model``, ``seg_use_tensorrt``, ``seg_batch_size``) — a TensorRT engine
-    is built into the pooled instance, not chosen per call.
+    ``seg_use_tensorrt``, ``seg_batch_size``) — a TensorRT engine is built into the
+    pooled instance, not chosen per call.
     """
     return (
         tuple(devices),
@@ -321,7 +321,6 @@ def _segmentation_runtime_key(params: dict, devices: list[int], slots: int, use_
         str(params.get("seg_model_nuc", "")).strip(),
         str(params.get("seg_model_cyto", "")).strip(),
         str(params.get("seg_use_bfloat16", "False")).lower(),
-        str(params.get("seg_compile_model", "False")).lower(),
         str(params.get("seg_use_tensorrt", "False")).lower(),
         str(params.get("seg_batch_size", "64")).strip(),
     )
@@ -5403,7 +5402,6 @@ class BFS2CLI:
                         fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
                         use_3d=nuclei_method == "3d_flows",
                         use_tensorrt=optional_param_bool("seg_use_tensorrt", default=False),
-                        compile_model=optional_param_bool("seg_compile_model", default=False),
                         generate_performance_report=optional_param_bool(
                             "seg_generate_performance_report", default=False
                         ),
@@ -5536,7 +5534,6 @@ class BFS2CLI:
                     fragment_max_pct=(optional_param_float("seg_fragment_max_pct", default=10.0) or 10.0) / 100.0,
                     use_3d=nuclei_method == "3d_flows",
                     use_tensorrt=optional_param_bool("seg_use_tensorrt", default=False),
-                    compile_model=optional_param_bool("seg_compile_model", default=False),
                     generate_performance_report=optional_param_bool("seg_generate_performance_report", default=False),
                     skip_existing=seg_skip_existing,
                     extra_params=params,
