@@ -551,6 +551,55 @@ def test_apply_helper_concurrent_calls_align_each_scene_once(tmp_path):
 
 
 @pytest.mark.unit
+def test_apply_helper_retries_a_transiently_locked_rename(tmp_path, monkeypatch):
+    """A transient Windows sharing violation on the staged rename must be retried, not raised.
+
+    The rename runs INSIDE the commit journal, so a PermissionError there leaves the scene
+    marked indeterminate and the user has to restore it from the previous stage by hand. Windows
+    CI hit exactly that (WinError 5 on ``S1_C1_T0.tif`` while a scanner held the just-written
+    ``.aligning`` temp), so the lock is simulated here rather than left to a platform-specific run.
+    """
+    import os as _os
+
+    from bfs2.utils import path_utils
+
+    d = tmp_path / "Denoised_NoCrop"
+    ref = np.zeros((4, 8, 8), dtype=np.uint16)
+    ref[1, 4, 4] = 100
+    mov = np.zeros((4, 8, 8), dtype=np.uint16)
+    mov[1, 3, 3] = 100
+    _write_scene(d / "S0", ref, mov)
+    transforms = {"488": {"type": "translation", "shift": [0, 1, 1], "voxel_um": [1, 1, 1]}}
+
+    calls = {"n": 0}
+    real_replace = _os.replace
+    real_name = _os.name
+
+    # The retry branch is Windows-only by design, but ``os.name`` cannot simply be faked for the
+    # whole test: ``pathlib.Path()`` reads it on every construction and would hand the helper
+    # WindowsPath objects on a Linux runner. Flip it only across the raise, which is the one
+    # moment atomic_replace reads it.
+    def _flaky(a, b):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            monkeypatch.setattr(path_utils.os, "name", "nt")
+            raise PermissionError(5, "Access is denied")
+        monkeypatch.setattr(path_utils.os, "name", real_name)
+        return real_replace(a, b)
+
+    monkeypatch.setattr(path_utils.os, "replace", _flaky)
+
+    summary = ca.apply_channel_alignment_to_denoise_dir(d, transforms, {"488": 1})
+
+    assert calls["n"] > 1, "the locked rename was not retried"
+    assert summary["scenes_aligned"] == 1
+    scene = d / "S0"
+    assert (scene / ca.ALIGNED_SENTINEL).exists()
+    assert not (scene / ca.COMMIT_JOURNAL).exists()  # the commit closed cleanly
+    assert not list(scene.glob("*.aligning"))
+
+
+@pytest.mark.unit
 def test_atomic_crop_scene_leaves_no_sentinel_when_nothing_was_cropped(tmp_path):
     """Marking an empty / entirely-mismatched sibling scene as done would permanently exclude
     TIFFs written into it later, leaving them full-size while everything else is cropped."""
