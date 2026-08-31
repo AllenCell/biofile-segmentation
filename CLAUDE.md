@@ -306,6 +306,21 @@ rebuild the table, like the annotation summary table does.
   logic. `QAbstractItemView.ExtendedSelection` unscoped is **not** the culprit — it resolves fine on
   both PyQt6 and PySide6 (class-level access); scoped form is still preferred for the enum guard test.
 
+### Param Deregistration — a flat grep proves nothing dead (audit false positives)
+Two keys nearly deleted in one PR (#690 prep) that a word-boundary grep called dead:
+- **Dynamic f-string writers**: `lf_nuclei_ckpt_path`/`lf_cell_ckpt_path` are written via `set_param(f"lf_{model}_ckpt_path", ...)` — grep the *suffix* for f-string construction before removing any row. A registry description saying "for provenance" means write-only **by design**: the CSV row IS the output.
+- **sm-widget binding**: `preview_z` had no `get_param` read, but `sm.number_input("Z Slice", "preview_z", ...)` both initializes FROM and persists TO params (`initialize_key` → `get_param`; `csv_name = param_name or key`). Grep `sm.` calls for the bare key too.
+- Also verify a "read but unregistered" key isn't gated behind an sm widget on a *different page* than the one audited — the plan's evidence for `preview_z` only covered load_data.py; visualize.py had the live binding.
+
+### Opt-in-by-Emptiness Params — empty at EVERY layer, pinned together (CP force-enable)
+`batch_processor` auto-enables CellProfiler when `shape_basic`/`shape_advanced`/`percentiles` are non-empty (`needs_cp_sizeshape = bool(...)`), so `feat_cp_enabled=False` is only real if those default EMPTY everywhere. Fixing the registry (#686) was NOT enough — three more layers independently re-injected the old non-empty strings until #697: the `FeatureRequest` dataclass defaults, `params_adapter`'s CSV-read defaults (it substitutes its own default for a blank cell), and `api.py`'s `getattr(request, ..., fallback)` fallbacks. When emptiness gates behavior, align registry + dataclass + adapter + api fallbacks and pin them in one test (`test_registry_and_request_cp_optin_defaults_agree`) — a single-layer fix silently leaves every other entry point force-enabling.
+
+### Codecov Patch Gate vs CI-Absent Deps — extract the loop, don't pragma
+CI installs no imageio/cellpose/cupy, so a function that early-returns without them has an *uncovered body* — and any line you MODIFY inside it becomes an uncovered patch line even though the function was never covered (PR #693, `export_track_overlay`). Moving an import into a branch (`from cellpose import transforms`) also turns the import into a patch line. Fix pattern: extract the loop into a helper testable without the dep (`_build_track_overlay_frames`) and cover import/call lines by faking the module in `sys.modules` via monkeypatch. Check `install/requirements/requirements-ci.txt` for the dep BEFORE writing an e2e test that would skip in CI.
+
+### Superseded-Head CI "Failures" Are Usually Cancellations
+Pushing to an open PR cancels the in-flight Tests run via the concurrency group; its "All Checks Passed" rollup then completes with conclusion **failure** on the OLD head and arrives as a CI-failure event (hit on #688, #697). Before diagnosing: compare the event's `head_sha` with the PR's current head, and check the workflow run — `conclusion: "cancelled"` = supersede, not a red build. The authoritative run is the one on the current head.
+
 ### Streamlit Widget State (CRITICAL)
 - **Always validate session state against current options** before creating selectbox/multiselect widgets
 - Stale session state (e.g., channel index 4 from a 5-channel file) causes `InvalidOptionValue` crash when options change

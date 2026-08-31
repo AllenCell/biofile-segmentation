@@ -731,9 +731,22 @@ disable_error_code = [
 ]
 
 # Stage 13b of the staged mypy re-enable (docs/MASTER_FIX_REGISTER.md §7).
-# These six codes are ENABLED globally, so new code is checked. The 125
-# existing failures across 44 modules are grandfathered below rather than
-# fixed in one pass, which would be an unreviewable diff.
+# These six codes are ENABLED globally, so new code is checked. The existing
+# failures across 44 modules are grandfathered below rather than fixed in one
+# pass, which would be an unreviewable diff.
+#
+# Re-measured 2026-08-23 under the flags CI and .pre-commit-config.yaml both
+# pass (`mypy bfs2/ --ignore-missing-imports --no-strict-optional`), with every
+# suppression stripped: 79 failures, and ALL 79 fall inside the blocks below —
+# nothing outside them would fail if these six codes were un-grandfathered.
+# Per code: index 9, var-annotated 24, no-redef 24, return-value 14,
+# call-overload 7, call-arg 1.
+#
+# Do NOT compare that 79 against the older 125/128 figures: those were taken
+# with mypy's default strict_optional, which the gate turns off. Measured both
+# ways today the tree is 560 errors (gate flags) vs 1025 (strict) — the flag
+# alone accounts for a 45% difference, so a number is meaningless without it.
+# §7 carries both, and the growth analysis there is strict-vs-strict.
 #
 # This list IS the debt register: delete a module and fix its errors.
 # NOTE a module may appear in only ONE override block — mypy silently falls back

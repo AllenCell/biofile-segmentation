@@ -282,8 +282,8 @@ shared workflow file, merge them into one lane.
 |---|---|---|---|---|---|
 | C19 | High | **CONFIRMED** | `pyproject.toml:409` | 967 blind `except Exception` handlers; `BLE001` not enabled in ruff config | Same: targeted narrowing, then enable `BLE` for `bfs2/service/` and `bfs2/segmentation/` first. |
 | C20 | High | **CONFIRMED** | `pyproject.toml:416` | 96 `zip()` without `strict=`, explicitly ignored by config | Remove the `B905` ignore; fix the 96 sites (worst file is `preprocessing/channel_alignment.py`, 9). |
-| C26 | High | **CONFIRMED** | `pyproject.toml:438` | mypy configured to a near-no-op: 18 error codes disabled, `disallow_untyped_defs = false` | Staged re-enable of **all 18** codes — see §4 phase 13. `call-arg` is 27 errors in 4 files, not 29 in 6. |
-| C17 | Medium | **CONFIRMED** | `pyproject.toml:438` | **887** mypy errors suppressed by configuration (**94** files, 14 codes) — was reported as 612/78 | Same action as C26; this is the measurement, C26 is the cause. Full staged plan in §4 phase 13. |
+| C26 | High | **CONFIRMED** | `pyproject.toml:438` | mypy configured to a near-no-op: **14** error codes disabled (8 global + 6 scoped to 44 modules; 13a removed four of the original 18), `disallow_untyped_defs = false` | Staged re-enable — see **§7**. `call-arg` is now **1** error, down from 27. mypy is BLOCKING in CI as of #691. |
+| C17 | Medium | **CONFIRMED** | `pyproject.toml:438` | **560** mypy errors suppressed by configuration (**81** files, 14 codes) as of 2026-08-23, measured under the flags CI actually passes; **1025 / 120 files** under mypy's stricter defaults. Against the strict-flag baselines (887/94 at `b515f91f`, 612/78 before that) the debt is GROWING | Same action as C26; this is the measurement, C26 is the cause. Both flag sets and the per-stage split are in **§7** — a count without its flags is meaningless here. |
 | C29 | Medium | **CONFIRMED** | `pytest.ini:1` | `pytest.ini` and `pyproject.toml` both configure pytest; `pytest.ini` wins, so `[tool.pytest.ini_options]` is dead config and the two already disagree | Delete `pytest.ini`, port its `addopts`/markers into `pyproject.toml`. |
 | C30 | Medium | **CONFIRMED** | `pyproject.toml:55` | Every core dependency is an unbounded `>=` floor (zero `<` in the block) | Add upper bounds for the ones that break on major bumps (`numpy`, `zarr`, `cellpose`). |
 
@@ -574,7 +574,7 @@ shared workflow file, merge them into one lane.
 
 | ID | Sev | Evidence | Location | Defect | Fix direction |
 |---|---|---|---|---|---|
-| C28 | Medium | not probed | `.pre-commit-config.yaml:38` | Pre-commit runs neither the type checker nor tests (both hooks commented out) | Re-enable the mypy hook once phase 13a-13b is green. |
+| C28 | Low | **PARTIALLY RESOLVED** (2026-08-23) | `.pre-commit-config.yaml:55` | The mypy hook is **enabled** — a `local`/`system` hook with `pass_filenames: false`. Only `pytest-check` is still commented out (lines 65-67) | Remaining: decide whether pre-commit should run tests at all. A full-package mypy run already costs minutes, so pytest there may not be wanted. |
 
 ### Lane 29 — `fix/cp-monkeypatch-guard`
 
@@ -752,16 +752,55 @@ churn, unreviewable, or a regression.
 
 ## 7. Mypy re-enablement (lane 02, staged)
 
-The project disables **18** mypy error codes. Measured at `b515f91f`: **887 errors across 14
-codes in 94 files**. Re-enabling a code means either fixing every site or scoping the enable.
+The project disables **14** mypy error codes: **8** globally (`[tool.mypy] disable_error_code`)
+and **6** more scoped to 44 modules across 15 `[[tool.mypy.overrides]]` blocks. Stage 13a removed
+four from the original 18.
 
-| Stage | Codes | Errors | Recommendation |
-|---|---|---|---|
-| 13a | `no-any-return`, `truthy-function`, `valid-type`, `list-item` | ~4 | Fix all — free, do it today |
-| 13b | `call-overload` 9, `return-value` 18, `no-redef` 24, `var-annotated` 24, `index` 26, `call-arg` 27 | 128 | Fix all; `call-arg` proves C12/C13/C15 fixed and stops recurrence |
-| 13c | `union-attr` 65, `operator` 90, `misc` 94 | 249 | Fix all, one code per PR |
-| 13d | `attr-defined` | 102 | **Per-module override**, not global — ~76 are dynamic numpy/cupy attributes |
-| 13e | `assignment` 167, `arg-type` 237 | 404 | **Do not do as one PR.** Scope per package; heavily numpy-driven |
+**Re-measured 2026-08-23**, every suppression stripped. Two numbers, because the flags matter:
+
+| Measurement | Command | Result |
+|---|---|---|
+| **Gate** — what CI and `.pre-commit-config.yaml` actually run | `mypy bfs2/ --ignore-missing-imports --no-strict-optional` | **560 errors, 81 files** |
+| **Strict** — mypy's defaults | `mypy bfs2/` | **1025 errors, 120 files** |
+
+`--no-strict-optional` alone hides **465 errors (45%)**. Never quote a mypy count for this
+repo without the flags it was taken under. The `b515f91f` baseline of **887 / 94 files** and its
+predecessor **612 / 78** were strict-flag measurements, so the growth column below is
+strict-vs-strict and comparable; the *Gate* column is what a stage actually has to clear to be
+un-grandfathered.
+
+| Stage | Codes | Base (strict) | Now (strict) | **Now (gate)** | Recommendation |
+|---|---|---:|---:|---:|---|
+| 13a | `no-any-return`, `truthy-function`, `valid-type`, `list-item` | ~4 | **0** | **0** | DONE — clean under both flag sets, and deliberately absent from the disable list |
+| 13b | `index`, `var-annotated`, `no-redef`, `return-value`, `call-overload`, `call-arg` | 128 | 107 | **79** | **Do this next.** All 79 sit inside the existing override blocks; nothing outside them fails |
+| 13c | `union-attr`, `operator`, `misc` | 249 | 204 | **112** | One code per PR |
+| 13d | `attr-defined` | 102 | 127 | **83** | **Per-module override**, not global — most are dynamic numpy/cupy attributes |
+| 13e | `assignment`, `arg-type` | 404 | 585 | **281** | **Do not do as one PR.** Scope per package; heavily numpy-driven |
+
+Gate-flag per-code, stage 13b: `index` 9, `var-annotated` 24, `no-redef` 24, `return-value` 14,
+`call-overload` 7, `call-arg` 1. Stage totals close exactly: 79 + 112 + 83 + 281 = 555, plus 5
+`import-untyped` = 560.
+
+`call-arg` fell **27 → 1** as predicted once C12/C13/C15 landed. Under strict flags the other
+five are near-flat (`index` +2, `return-value` +3, the rest unchanged) — this stage is not
+drifting.
+
+**The growth is in the three ungated numpy-heavy codes** (strict-vs-strict): `arg-type` +124,
+`assignment` +57, `attr-defined` +25 = **+206**, against −88 across the codes that shrank. Those
+three are where a dtype or shape mismatch hides, and they grew *while nothing was checking them*
+— the same dynamic that let #683's 25 findings accumulate behind a crashed checker (#682), two of
+which were real defects. The growth is the signal here, not the total.
+
+**Reproducing the measurement.** Copy `pyproject.toml`, empty `disable_error_code`, strip every
+`[[tool.mypy.overrides]]` block, then run `mypy bfs2/ --config-file <copy>` **with the same flags
+you intend to quote** — add `--ignore-missing-imports --no-strict-optional` for the *Gate* row,
+omit them for *Strict*. **Verify the output ends in a `Found N errors` line before trusting it**:
+reading a partially-written run is how an earlier attempt reported 99/23 and concluded the debt
+had collapsed. It had not.
+
+**This procedure removes configuration suppressions only.** The 79 inline `# type: ignore`
+comments in `bfs2/` (70 of them code-qualified) are invisible to it and are not counted anywhere
+above — they are a separate, smaller debt.
 
 `annotation-unchecked` and `import-untyped` are **not** diagnostic about our code and stay off.
 
