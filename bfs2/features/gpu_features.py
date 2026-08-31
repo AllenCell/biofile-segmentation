@@ -591,8 +591,16 @@ def run_feature_extraction(args) -> str | None:
             for _ch_idx, ch in enumerate(channels):
                 # Load raw image for this channel
                 try:
-                    if raw_path.is_file():
-                        # Single file (ND2, CZI, etc.)
+                    if raw_path.suffix.lower() == ".nd2":
+                        # RemoteND2Reader, not BioImage: bioio routes ND2 through
+                        # the `nd2` package, which raises NotImplementedError on a
+                        # file whose experiment record never finalized.
+                        from bfs2.io.remote_file_utils import RemoteND2Reader
+
+                        with RemoteND2Reader(str(raw_path)) as reader:
+                            image = reader.read_zstack(t=t, c=ch)
+                    elif raw_path.is_file():
+                        # Single file (CZI, OME-TIFF, ...)
                         from bioio import BioImage
 
                         bio = BioImage(str(raw_path))

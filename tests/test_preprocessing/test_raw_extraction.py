@@ -1,5 +1,7 @@
 """Unit tests for raw_extraction threading initialization logic."""
 
+import logging
+
 import pytest
 
 from bfs2.preprocessing import raw_extraction
@@ -628,7 +630,9 @@ def test_local_nd2_falls_back_to_bioimage_when_the_local_reader_is_disabled(tmp_
     """``use_nd2_reader_local=False`` must still opt out, for metadata as for pixels.
 
     The metadata branch reuses the pixel path's predicate, so the escape hatch
-    has to keep working -- otherwise the flag silently means nothing.
+    has to keep working -- otherwise the flag silently means nothing. It is
+    honoured for every file BioImage can actually read; the sibling test below
+    covers the one case where it cannot be.
     """
     import bfs2.preprocessing.raw_extraction as rx
 
@@ -652,6 +656,48 @@ def test_local_nd2_falls_back_to_bioimage_when_the_local_reader_is_disabled(tmp_
     local_nd2 = tmp_path / "plate_optout.nd2"
     local_nd2.write_bytes(b"")
     params = {"channels_to_process": "0", "raw_skip_if_exists": "False", "use_nd2_reader_local": "False"}
+    # A file the `nd2` package opens fine, so the opt-out is honourable.
+    monkeypatch.setattr(rx, "nd2_readable_by_bioio", lambda path: True)
 
     with pytest.raises(_UsedBioImage):
         rx.extract_scenes_to_tiff(str(local_nd2), output_dir, params)
+
+
+@pytest.mark.unit
+def test_local_nd2_opt_out_is_overridden_when_bioimage_cannot_read_the_file(tmp_path, monkeypatch, caplog):
+    """The opt-out cannot be honoured for a file BioImage would fail to open.
+
+    ``use_nd2_reader_local=False`` routes local ND2s through BioImage -> bioio-nd2
+    -> ``nd2``, and ``nd2`` refuses a file whose experiment record never finalized
+    (every loop typeless, ``LoopType.Unknown``). Honouring the flag there turns a
+    file RemoteND2Reader reads perfectly well into a failed one, so the flag is
+    overridden -- loudly -- rather than obeyed into a crash.
+    """
+    import bfs2.preprocessing.raw_extraction as rx
+
+    class _UsedNd2Reader(Exception):
+        pass
+
+    def _nd2_spy(path, *a, **kw):
+        raise _UsedNd2Reader
+
+    def _bioimage_spy(path, *a, **kw):
+        raise AssertionError("BioImage must not be used for a file nd2 cannot open")
+
+    monkeypatch.setattr(rx, "RemoteND2Reader", _nd2_spy)
+    monkeypatch.setattr(rx, "BioImage", _bioimage_spy)
+    monkeypatch.setattr(rx, "nd2_readable_by_bioio", lambda path: False)
+
+    output_dir = tmp_path / "output"
+    output_dir.mkdir()
+    local_nd2 = tmp_path / "unfinalized_optout.nd2"
+    local_nd2.write_bytes(b"")
+    params = {"channels_to_process": "0", "raw_skip_if_exists": "False", "use_nd2_reader_local": "False"}
+
+    with pytest.raises(_UsedNd2Reader), caplog.at_level(logging.WARNING):
+        rx.extract_scenes_to_tiff(str(local_nd2), output_dir, params)
+
+    assert "use_nd2_reader_local=False" in caplog.text, (
+        "the override must say why the flag was ignored; a silent override is how "
+        "a user loses track of which reader actually ran"
+    )

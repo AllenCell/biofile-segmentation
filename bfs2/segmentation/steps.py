@@ -206,33 +206,51 @@ def load_volume(
     start_time = time.perf_counter()
 
     try:
-        from bioio import BioImage
+        from bfs2.io.remote_file_utils import get_file_extension
 
-        if path.suffix.lower() in (".tif", ".tiff"):
-            # Force the tifffile reader for plain TIFFs so bioio does not first
-            # probe bioio-ome-tiff, which fails to XML-parse tifffile's shaped-JSON
-            # ImageDescription and logs a noisy per-file warning before falling back.
-            import bioio_tifffile
+        if get_file_extension(str(path)) == "nd2":
+            # RemoteND2Reader, not BioImage: bioio routes ND2 through the `nd2`
+            # package, which raises NotImplementedError on a file whose
+            # experiment record never finalized. Falls through to the shared
+            # ndim check and timing below, like every other branch.
+            from bfs2.io.remote_file_utils import RemoteND2Reader
 
-            bio_image = BioImage(str(path), reader=bioio_tifffile.Reader)
+            with RemoteND2Reader(str(path)) as reader:
+                data = reader.read_zstack(t=0, c=channel_index, s=scene_index or 0)
+                metadata = {
+                    "reader": "RemoteND2Reader",
+                    "dims": f"T={reader.num_timepoints} C={reader.num_channels} Z={reader.num_z}",
+                    "physical_pixel_sizes": None,
+                    "channel_names": list(reader.channels),
+                }
         else:
-            bio_image = BioImage(str(path))
+            from bioio import BioImage
 
-        if scene_index is not None:
-            bio_image.set_scene(scene_index)
+            if path.suffix.lower() in (".tif", ".tiff"):
+                # Force the tifffile reader for plain TIFFs so bioio does not first
+                # probe bioio-ome-tiff, which fails to XML-parse tifffile's shaped-JSON
+                # ImageDescription and logs a noisy per-file warning before falling back.
+                import bioio_tifffile
 
-        # Get specific channel
-        if bio_image.dims.C > 1:
-            data = bio_image.get_image_data("ZYX", C=channel_index)
-        else:
-            data = bio_image.get_image_data("ZYX")
+                bio_image = BioImage(str(path), reader=bioio_tifffile.Reader)
+            else:
+                bio_image = BioImage(str(path))
 
-        metadata = {
-            "reader": "bioio",
-            "dims": str(bio_image.dims),
-            "physical_pixel_sizes": bio_image.physical_pixel_sizes,
-            "channel_names": bio_image.channel_names,
-        }
+            if scene_index is not None:
+                bio_image.set_scene(scene_index)
+
+            # Get specific channel
+            if bio_image.dims.C > 1:
+                data = bio_image.get_image_data("ZYX", C=channel_index)
+            else:
+                data = bio_image.get_image_data("ZYX")
+
+            metadata = {
+                "reader": "bioio",
+                "dims": str(bio_image.dims),
+                "physical_pixel_sizes": bio_image.physical_pixel_sizes,
+                "channel_names": bio_image.channel_names,
+            }
 
     except Exception:
         # Fallback to tifffile

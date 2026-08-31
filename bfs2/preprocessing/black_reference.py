@@ -58,6 +58,7 @@ import cv2
 import numpy as np
 import tifffile
 
+from bfs2.io.remote_file_utils import get_file_extension
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.path_utils import win_safe_path
 
@@ -742,17 +743,37 @@ def save_br_column_analysis(
 
     # Load full Z-stack for column profile analysis
     try:
-        bio = BioImage(str(br_file))
-        bio.set_scene(bio.scenes[scene_index] if scene_index < len(bio.scenes) else bio.scenes[0])
+        # A BR file is its own short acquisition and can be an ND2, so it is
+        # subject to the same unfinalized-record failure as the raw stacks:
+        # bioio routes ND2 through the `nd2` package, which refuses those files.
+        nd2_reader = None
+        if get_file_extension(str(br_file)) == "nd2":
+            from bfs2.io.remote_file_utils import RemoteND2Reader
 
-        # Map channel names to their actual metadata index. Enumerating
-        # br_channel_map (which can interleave named keys with "C0"/"C1"
-        # index-fallback keys) does NOT yield the correct BioImage C index,
-        # so resolve each name against the reader's channel_names.
-        try:
-            meta_channel_names = list(bio.channel_names) if bio.channel_names else []
-        except Exception:
-            meta_channel_names = []
+            nd2_reader = RemoteND2Reader(str(br_file))
+
+        if nd2_reader is not None:
+            bio = None
+            scene_for_read = scene_index if scene_index < nd2_reader.num_scenes else 0
+            meta_channel_names = list(nd2_reader.channels)
+
+            def read_channel_zyx(idx: int) -> np.ndarray:
+                return nd2_reader.read_zstack(t=0, c=idx, s=scene_for_read)
+        else:
+            bio = BioImage(str(br_file))
+            bio.set_scene(bio.scenes[scene_index] if scene_index < len(bio.scenes) else bio.scenes[0])
+
+            # Map channel names to their actual metadata index. Enumerating
+            # br_channel_map (which can interleave named keys with "C0"/"C1"
+            # index-fallback keys) does NOT yield the correct BioImage C index,
+            # so resolve each name against the reader's channel_names.
+            try:
+                meta_channel_names = list(bio.channel_names) if bio.channel_names else []
+            except Exception:
+                meta_channel_names = []
+
+            def read_channel_zyx(idx: int) -> np.ndarray:
+                return bio.get_image_data("ZYX", C=idx, T=0)
         name_to_index = {name: idx for idx, name in enumerate(meta_channel_names)}
 
         for ch_name in br_channel_map:
@@ -770,7 +791,7 @@ def save_br_column_analysis(
 
             try:
                 # Read the resolved metadata channel index
-                stack = bio.get_image_data("ZYX", C=ch_idx, T=0)
+                stack = read_channel_zyx(ch_idx)
                 profiles = compute_column_profiles(stack)
 
                 ch_results = {}
@@ -1053,24 +1074,12 @@ def read_channel_from_metadata(file_path: Path) -> str:
     # If filename doesn't contain channel info, try to read from metadata
     try:
         if suffix == ".nd2":
-            # Use bioio for ND2 files
-            try:
-                from bioio import BioImage
-
-                BioImage(str(file_path))  # Validate file can be opened
-                # BR files typically contain a single channel
-                # Default to C0 if we can't determine from filename
-                return "C0"
-            except ImportError:
-                logger.warning("bioio not available, falling back to nd2reader")
-                try:
-                    import nd2reader
-
-                    with nd2reader.ND2Reader(str(file_path)):
-                        # BR files typically contain a single channel
-                        return "C0"
-                except ImportError as e:
-                    raise ValueError("Neither bioio nor nd2reader available for ND2 files") from e
+            # BR files typically contain a single channel, and the answer here
+            # does not depend on the file at all -- this used to open it with
+            # BioImage purely to "validate", which failed the whole detection
+            # for an ND2 whose experiment record never finalized while changing
+            # nothing about the result.
+            return "C0"
 
         elif suffix == ".czi":
             # Use CZIReader (pylibczirw) for CZI files
@@ -2367,6 +2376,52 @@ def subtract_pixel_offset(raw_stack: np.ndarray, offset_value: int) -> np.ndarra
     return subtract_pixel_offset_inplace(raw_stack, offset_value, out=out)
 
 
+def resolve_target_slab(
+    filename: str, n_scenes: int, n_channels: int, n_timepoints: int, source: str | None = None
+) -> tuple[int, int, int]:
+    """Resolve the (scene, channel, timepoint) slab a per-slab filename names.
+
+    The extraction stage names outputs ``_S{n}_C{c}_T{t:04d}`` (T is 1-based),
+    so a per-(S,C,T) ND2/CZI input must load THAT slab. Without this the offset
+    stage silently loaded scene 0 / C0 / T0 for every file, mislabeling the
+    output with the wrong index.
+
+    Each index is clamped to the file's actual extent, so a stray or over-range
+    index falls back to the first valid slab rather than raising. ``source`` is
+    the input path, named in the clamp warnings so a batch run can tell which
+    file was clamped -- ``filename`` alone repeats across scene subfolders.
+    """
+    where = f"{source}: " if source else ""
+    scene_match = re.search(r"_S(\d+)_", filename)
+    tp_match = re.search(r"_T(\d+)", filename)
+    file_scene = int(scene_match.group(1)) if scene_match else None
+    file_channel = parse_channel_index(filename)
+    file_tp_1based = int(tp_match.group(1)) if tp_match else None
+
+    target_scene = file_scene if file_scene is not None else 0
+    target_channel = file_channel if file_channel is not None else 0
+    target_tp = (file_tp_1based - 1) if file_tp_1based else 0
+
+    if not (0 <= target_scene < n_scenes):
+        if file_scene is not None:
+            logger.warning(f"{where}filename scene S{file_scene} out of range (file has {n_scenes} scene(s)); using scene 0.")
+        target_scene = 0
+    if not (0 <= target_channel < n_channels):
+        if file_channel is not None:
+            logger.warning(
+                f"{where}filename channel C{file_channel} out of range (file has {n_channels} channel(s)); using C0."
+            )
+        target_channel = 0
+    if not (0 <= target_tp < n_timepoints):
+        if file_tp_1based is not None:
+            logger.warning(
+                f"{where}filename timepoint T{file_tp_1based} out of range (file has {n_timepoints} timepoint(s)); using T0."
+            )
+        target_tp = 0
+
+    return target_scene, target_channel, target_tp
+
+
 def process_single_file_offset(
     raw_file: Path,
     output_dir: Path,
@@ -2484,10 +2539,42 @@ def process_single_file_offset(
 
         # Load raw stack based on file type (ND2/CZI or TIFF)
         if suffix == ".nd2" or suffix == ".czi":
-            try:
-                from bioio import BioImage
+            if suffix == ".nd2":
+                # RemoteND2Reader, never BioImage. bioio routes ND2 through the
+                # `nd2` package, which raises NotImplementedError on a file whose
+                # experiment record never finalized (every loop typeless,
+                # LoopType.Unknown) -- so the offset stage died on files whose
+                # pixel data reads back fine, and which every other stage of the
+                # pipeline already reads through RemoteND2Reader.
+                from bfs2.io.remote_file_utils import RemoteND2Reader
 
-                log_step(f"Loading {suffix.upper()} file with BioImage: {raw_file.name}", debug_mode)
+                log_step(f"Loading ND2 file with RemoteND2Reader: {raw_file.name}", debug_mode)
+                with RemoteND2Reader(str(raw_file)) as reader:
+                    logger.info(
+                        f"Loaded .nd2 file: {reader.num_scenes} scene(s), "
+                        f"{reader.num_channels} channel(s), {reader.num_timepoints} timepoint(s)"
+                    )
+                    target_scene, target_channel, target_tp = resolve_target_slab(
+                        raw_file.name,
+                        reader.num_scenes,
+                        reader.num_channels,
+                        reader.num_timepoints,
+                        source=str(raw_file),
+                    )
+                    log_step(
+                        f"Reading Z-stack (S={target_scene}, C={target_channel}, T={target_tp})",
+                        debug_mode,
+                    )
+                    raw_stack = reader.read_zstack(t=target_tp, c=target_channel, s=target_scene)
+                logger.info(f"Loaded ND2 file with RemoteND2Reader: {raw_stack.shape}")
+            else:
+                try:
+                    from bioio import BioImage
+                except ImportError:
+                    logger.error("bioio required for CZI files")
+                    raise ValueError("bioio not available for CZI files") from None
+
+                log_step(f"Loading CZI file with BioImage: {raw_file.name}", debug_mode)
                 img = BioImage(str(raw_file))
 
                 shape_info = img.dims
@@ -2499,40 +2586,9 @@ def process_single_file_offset(
                     f"Loaded {suffix} file: {len(num_scenes)} scene(s), {num_channels} channel(s), {num_timepoints} timepoint(s)"
                 )
 
-                # Honor the scene/channel/timepoint encoded in the filename. The
-                # extraction stage names outputs ``_S{n}_C{c}_T{t:04d}`` (T is
-                # 1-based), so a per-(S,C,T) ND2/CZI input must load THAT slab.
-                # Without this the offset stage silently loaded scene 0 / C0 / T0
-                # for every file, mislabeling the output with the wrong index.
-                tp_match = re.search(r"_T(\d+)", raw_file.name)
-                file_channel = parse_channel_index(raw_file.name)
-                file_tp_1based = int(tp_match.group(1)) if tp_match else None
-                file_scene = int(scene_match.group(1)) if scene_match else None
-
-                target_scene = file_scene if file_scene is not None else 0
-                target_channel = file_channel if file_channel is not None else 0
-                target_tp = (file_tp_1based - 1) if file_tp_1based else 0
-
-                # Clamp to the file's actual extent so a stray/over-range index
-                # falls back to the first valid slab rather than raising.
-                if not (0 <= target_scene < len(num_scenes)):
-                    if file_scene is not None:
-                        logger.warning(
-                            f"Filename scene S{file_scene} out of range (file has {len(num_scenes)} scene(s)); using scene 0."
-                        )
-                    target_scene = 0
-                if not (0 <= target_channel < num_channels):
-                    if file_channel is not None:
-                        logger.warning(
-                            f"Filename channel C{file_channel} out of range (file has {num_channels} channel(s)); using C0."
-                        )
-                    target_channel = 0
-                if not (0 <= target_tp < num_timepoints):
-                    if file_tp_1based is not None:
-                        logger.warning(
-                            f"Filename timepoint T{file_tp_1based} out of range (file has {num_timepoints} timepoint(s)); using T0."
-                        )
-                    target_tp = 0
+                target_scene, target_channel, target_tp = resolve_target_slab(
+                    raw_file.name, len(num_scenes), num_channels, num_timepoints, source=str(raw_file)
+                )
 
                 if len(num_scenes) > 1:
                     try:
@@ -2546,27 +2602,14 @@ def process_single_file_offset(
                 )
                 raw_stack = img.get_image_dask_data("ZYX", C=target_channel, T=target_tp).compute()
                 logger.info(f"Loaded {suffix} file with bioio: {raw_stack.shape}")
-                log_array_operation(
-                    f"Loaded {suffix.upper()} file",
-                    raw_stack.shape,
-                    str(raw_stack.dtype),
-                    time.time() - t_start,
-                    debug_mode,
-                )
-            except ImportError:
-                if suffix == ".nd2":
-                    logger.warning("bioio not available, falling back to nd2reader")
-                    try:
-                        from nd2reader import ND2Reader
 
-                        with ND2Reader(str(raw_file)) as nd2:
-                            raw_stack = np.array([nd2.get_frame_2D(z=z) for z in range(len(nd2))])
-                        logger.info(f"Loaded ND2 file with nd2reader: {raw_stack.shape}")
-                    except ImportError as e:
-                        raise ValueError("Neither bioio nor nd2reader available for ND2 files") from e
-                else:
-                    logger.error("bioio required for CZI files")
-                    raise ValueError("bioio not available for CZI files") from None
+            log_array_operation(
+                f"Loaded {suffix.upper()} file",
+                raw_stack.shape,
+                str(raw_stack.dtype),
+                time.time() - t_start,
+                debug_mode,
+            )
         else:
             log_step(f"Loading TIFF file: {raw_file.name}", debug_mode)
             raw_stack = tifffile.imread(str(raw_file))

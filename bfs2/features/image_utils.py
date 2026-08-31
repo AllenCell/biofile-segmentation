@@ -217,7 +217,24 @@ def bio_load_zyx_from_single_file(path: str, t: int | None, channel: int | None)
     - Plain TIFF stacks
 
     Scene dimension (S) is auto-selected to 0 if present.
+
+    ND2 is read by RemoteND2Reader rather than BioImage: bioio routes ND2
+    through the ``nd2`` package, which raises NotImplementedError on a file
+    whose experiment record never finalized (every loop typeless,
+    ``LoopType.Unknown``) even though its pixel data reads back fine.
     """
+    from bfs2.io.remote_file_utils import get_file_extension
+
+    if get_file_extension(path) == "nd2":
+        from bfs2.io.remote_file_utils import RemoteND2Reader
+
+        with RemoteND2Reader(path) as reader:
+            if t is not None and (t < 0 or t >= reader.num_timepoints):
+                raise IndexError(f"T {t} out of range (T={reader.num_timepoints}) for {path}")
+            if channel is not None and (channel < 0 or channel >= reader.num_channels):
+                raise IndexError(f"C {channel} out of range (C={reader.num_channels}) for {path}")
+            return as_zyx_from_any(reader.read_zstack(t=t or 0, c=channel or 0, s=0), path)
+
     bio = BioImage(path)
     da = bio.data
 

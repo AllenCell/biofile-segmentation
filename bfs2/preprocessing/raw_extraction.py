@@ -24,6 +24,7 @@ from bfs2.io.remote_file_utils import (
     czi_url_needs_bioio_plugin,
     get_bioimage_kwargs,
     get_file_extension,
+    nd2_readable_by_bioio,
 )
 from bfs2.utils.channel_naming import parse_channel_index
 from bfs2.utils.memory import get_available_memory
@@ -1305,6 +1306,22 @@ def extract_scenes_to_tiff(
     # the opt-in bioio-czi plugin (see #591).
     use_czi_reader = is_czi and not czi_url_needs_bioio_plugin(raw_path_str)
     use_nd2_reader_local = str(params.get("use_nd2_reader_local", "True")).lower() in ("true", "1", "yes")
+    # Local files only: a remote ND2 selects RemoteND2Reader unconditionally
+    # further down (`is_remote_nd2 or ...`), so probing a URL here would download
+    # or fail for nothing and emit an override warning about a flag that never
+    # applied to it.
+    if is_nd2 and not use_nd2_reader_local and not is_url_path(raw_path_str) and not nd2_readable_by_bioio(raw_path_str):
+        # The opt-out routes local ND2s through BioImage -> bioio-nd2 -> `nd2`,
+        # and `nd2` refuses a file whose experiment record never finalized. Those
+        # files read back perfectly through RemoteND2Reader, so honour the
+        # opt-out only where it can actually be honoured -- otherwise the flag
+        # turns a readable file into a failed one.
+        logger.warning(
+            f"{Path(raw_path_str).name}: use_nd2_reader_local=False, but the nd2 package "
+            f"cannot open this file (its experiment record was likely never finalized). "
+            f"Using RemoteND2Reader for it instead."
+        )
+        use_nd2_reader_local = True
     io_workers = int(params.get("io_workers", 4))
 
     # io_workers controls OUTER parallelism (concurrent Z-stack reads) — this is what

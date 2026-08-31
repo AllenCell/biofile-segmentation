@@ -1013,10 +1013,12 @@ def _resolve_expected_scene_indices(
         except ValueError:
             return None
     try:
-        from bioio import BioImage
+        # extract_metadata, not BioImage: it reads ND2 through RemoteND2Reader,
+        # so a file whose experiment record never finalized still reports its
+        # scenes instead of falling through to on-disk enumeration.
+        from bfs2.io.metadata_extractor import extract_metadata
 
-        bio = BioImage(raw_path)
-        return list(range(len(bio.scenes)))
+        return list(range(extract_metadata(raw_path).n_scenes))
     except Exception as exc:
         log.debug(f"Could not resolve scene indices from {raw_path}: {exc}")
         return None

@@ -1031,7 +1031,18 @@ def _load_volume_3d(path: str | Path) -> np.ndarray:
     nuclei/cyto channels and for ROI sibling-channel loads.
     """
     try:
-        if Path(path).suffix.lower() in (".tif", ".tiff"):
+        from bfs2.io.remote_file_utils import get_file_extension
+
+        if get_file_extension(str(path)) == "nd2":
+            # RemoteND2Reader, not BioImage: bioio routes ND2 through the `nd2`
+            # package, which raises NotImplementedError on a file whose
+            # experiment record never finalized. The tifffile fallback below
+            # cannot read an ND2 either, so this would fail the file outright.
+            from bfs2.io.remote_file_utils import RemoteND2Reader
+
+            with RemoteND2Reader(str(path)) as reader:
+                volume = reader.read_zstack(t=0, c=0, s=0)
+        elif Path(path).suffix.lower() in (".tif", ".tiff"):
             # Force the tifffile reader for plain TIFFs so bioio does not first
             # probe bioio-ome-tiff, which fails to XML-parse tifffile's shaped-JSON
             # ImageDescription and logs a noisy per-file warning before falling back.

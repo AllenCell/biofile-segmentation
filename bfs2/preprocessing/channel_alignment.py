@@ -598,23 +598,29 @@ def load_channels(path: str, channel_names: list[str] | None = None) -> dict[str
     """Load channels as (Z,Y,X) volumes from any format (nd2/czi/tiff/zarr). ``channel_names``
     filters case-insensitively; ``None`` loads ALL channels (keys = the file's channel names).
 
-    Uses bfs2's BioImage reader for local files (all formats) and RemoteND2Reader for remote nd2.
+    Uses RemoteND2Reader for every ND2 (local or remote) and BioImage for other formats.
     Heavy readers (bioio/nd2) are imported here so the module still imports on a CI runner without
     them (matching the other function-scoped imports in this file)."""
     import numpy as np
 
     want = None if channel_names is None else {c.strip().lower(): c.strip() for c in channel_names if c.strip()}
-    is_remote = str(path).lower().startswith(("http://", "https://", "s3://"))
     out: dict[str, Any] = {}
-    if is_remote and str(path).lower().endswith(".nd2"):
+    from bfs2.io.remote_file_utils import get_file_extension
+
+    if get_file_extension(str(path)) == "nd2":
+        # EVERY ND2, local or remote -- the local half used to fall through to
+        # BioImage, which routes ND2 through the `nd2` package and raises
+        # NotImplementedError on a file whose experiment record never finalized.
+        # get_file_extension, not .endswith: it strips a presigned URL's query
+        # string, which would otherwise hide the extension.
         from bfs2.io.remote_file_utils import RemoteND2Reader
 
-        r = RemoteND2Reader(str(path))
-        names = list(r.channels)
-        for i, nm in enumerate(names):
-            key = nm.strip().lower()
-            if want is None or key in want:
-                out[nm.strip() if want is None else want[key]] = np.asarray(r.read_zstack(t=0, c=i, s=0))
+        with RemoteND2Reader(str(path)) as r:
+            names = list(r.channels)
+            for i, nm in enumerate(names):
+                key = nm.strip().lower()
+                if want is None or key in want:
+                    out[nm.strip() if want is None else want[key]] = np.asarray(r.read_zstack(t=0, c=i, s=0))
         return out
     from bioio import BioImage
 

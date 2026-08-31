@@ -214,18 +214,6 @@ def get_available_channels_from_tiff_dir(tiff_dir: Path) -> set[int]:
     return channels_found
 
 
-# Try to import bioio for metadata extraction
-try:
-    from bioio import BioImage
-
-    BIOIO_AVAILABLE = True
-except Exception as exc:
-    BIOIO_AVAILABLE = False
-    logger.warning(
-        "bioio import failed (%s). Install/repair bioio to use denoise_channels='all'.",
-        type(exc).__name__,
-    )
-
 
 def get_expected_output_filename(raw_path: str, channel: int, timepoint: int, scene_idx: int | None) -> str:
     """
@@ -886,6 +874,61 @@ def denoise_all_channels_task(
         return 1, f"[X] Error: {str(e)[:200]}", 0
 
 
+def resolve_channels_spec(
+    channels_str: str,
+    raw_path: str,
+    scene_idx: int | None = None,
+    output_callback: Any = None,
+) -> list[int]:
+    """Resolve a ``channels`` parameter into the concrete channel indices to denoise.
+
+    ``"all"`` is answered from the input itself; anything else is a literal
+    comma-separated list. A TIFF directory is enumerated from its
+    ``*_C<n>_T*.tif`` filenames, because BioImage cannot open a directory and
+    resolving from metadata there silently collapsed to ``[0]``.
+
+    A single image is answered by ``extract_metadata``, NOT by BioImage: bioio
+    routes ND2 through the ``nd2`` package, which raises on a file whose
+    experiment record never finalized, and the fallback below turns that into
+    "denoise channel 0 only" -- a partial result reported as a success.
+    """
+    if channels_str.lower() != "all":
+        channels = [int(c.strip()) for c in channels_str.split(",") if c.strip()]
+        logger.info(f"  Explicit channels: {channels}")
+        return channels
+
+    input_path = Path(raw_path)
+    if input_path.is_dir():
+        found = get_available_channels_from_tiff_dir(input_path)
+        channels = sorted(found) if found else [0]
+        logger.info(f"  'all' channels resolved from TIFF directory to: {channels}")
+        if output_callback:
+            output_callback(f"[DEBUG] 'all' resolved from TIFF directory to channels: {channels}")
+        return channels
+
+    # No BIOIO_AVAILABLE precondition: extract_metadata picks the reader per
+    # format, and several of them need no bioio at all -- ND2 through
+    # RemoteND2Reader, local and http(s) CZI through pylibczirw. Gating on bioio
+    # returned [0] for those, silently denoising one channel of a multi-channel
+    # file. A reader that genuinely cannot open the input raises, and the
+    # handler below is what falls back.
+    try:
+        from bfs2.io.metadata_extractor import extract_metadata
+
+        n_channels = extract_metadata(raw_path, scene=scene_idx).n_channels
+        channels = list(range(n_channels))
+        logger.info(f"  'all' channels resolved to {n_channels} channels from metadata: {channels}")
+        if output_callback:
+            output_callback(f"[DEBUG] Detected {n_channels} channels in file, processing all: {channels}")
+        return channels
+    except Exception as e:
+        logger.error(f"  Failed to get channel count from metadata: {e}")
+        logger.warning("  Falling back to channels [0] only")
+        if output_callback:
+            output_callback("[WARNING] Could not detect channels, defaulting to [0]")
+        return [0]
+
+
 def denoise_cp3_parallel(
     raw_path: str,
     output_dir: str,
@@ -1054,40 +1097,7 @@ def denoise_cp3_parallel(
 
     # Parse channels
     input_path = Path(raw_path)
-    if channels_str.lower() == "all":
-        if input_path.is_dir():
-            # TIFF-directory input (e.g. BlackReference/Crop output). BioImage
-            # cannot open a directory, so resolving 'all' from metadata here
-            # silently collapsed to [0] and denoised only the first channel.
-            # Enumerate channels from the *_C<n>_T*.tif filenames instead.
-            found = get_available_channels_from_tiff_dir(input_path)
-            channels = sorted(found) if found else [0]
-            logger.info(f"  'all' channels resolved from TIFF directory to: {channels}")
-            if output_callback:
-                output_callback(f"[DEBUG] 'all' resolved from TIFF directory to channels: {channels}")
-        elif BIOIO_AVAILABLE:
-            # Single multi-channel image: read the channel count from metadata.
-            try:
-                img = BioImage(raw_path, scene=scene_idx if scene_idx is not None else 0)
-                n_channels = img.dims.C
-                channels = list(range(n_channels))
-                logger.info(f"  'all' channels resolved to {n_channels} channels from metadata: {channels}")
-                if output_callback:
-                    output_callback(f"[DEBUG] Detected {n_channels} channels in file, processing all: {channels}")
-            except Exception as e:
-                logger.error(f"  Failed to get channel count from metadata: {e}")
-                logger.warning("  Falling back to channels [0] only")
-                channels = [0]  # Safe fallback to single channel
-                if output_callback:
-                    output_callback("[WARNING] Could not detect channels, defaulting to [0]")
-        else:
-            logger.error("  'all' channels specified but bioio not available")
-            channels = [0]  # Safe fallback
-            if output_callback:
-                output_callback("[ERROR] bioio not available, defaulting to channel [0]")
-    else:
-        channels = [int(c.strip()) for c in channels_str.split(",") if c.strip()]
-        logger.info(f"  Explicit channels: {channels}")
+    channels = resolve_channels_spec(channels_str, raw_path, scene_idx, output_callback)
 
     # For TIFF directory inputs, validate which channels actually exist
     if input_path.is_dir():

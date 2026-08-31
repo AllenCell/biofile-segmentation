@@ -54,7 +54,7 @@ import numcodecs
 import numpy as np
 import zarr
 
-from bfs2.io.remote_file_utils import get_bioimage_kwargs
+from bfs2.io.remote_file_utils import get_bioimage_kwargs, get_file_extension
 from bfs2.utils.channel_naming import CHANNEL_REGEX_LAST
 from bfs2.utils.path_utils import (
     ZARR_STAGING_MARKER,
@@ -1447,7 +1447,9 @@ def parse_ome_sizes(ome_xml: str) -> tuple[int | None, ...]:
 
 def bioimage_to_dask(path: str) -> tuple[da.Array, tuple[str, ...]]:
     """
-    Load ND2/CZI via BioImage and return dask array with dimension labels.
+    Load an ND2 or CZI and return a lazy dask array with dimension labels.
+
+    ND2 goes through RemoteND2Reader; everything else through BioImage.
 
     Parameters
     ----------
@@ -1459,6 +1461,22 @@ def bioimage_to_dask(path: str) -> tuple[da.Array, tuple[str, ...]]:
     tuple
         (dask_array, dimension_tuple) e.g., (darr, ('t', 'c', 'z', 'y', 'x'))
     """
+    # get_file_extension, not .endswith: it strips the query string, so a
+    # presigned URL (".../plate.nd2?signature=...") still routes as an ND2
+    # instead of falling through to BioImage or tiff_to_dask.
+    if get_file_extension(path) == "nd2":
+        # RemoteND2Reader, never BioImage. bioio routes ND2 through the `nd2`
+        # package, which raises NotImplementedError on a file whose experiment
+        # record never finalized (every loop typeless, LoopType.Unknown) -- and
+        # this is the only route by which a raw ND2 reaches OME-Zarr conversion.
+        # `to_dask()` is lazy in the same way BioImage's dask data is, so the
+        # store is still written a block at a time; each block opens its own
+        # reader, so closing this one does not invalidate the array.
+        from bfs2.io.remote_file_utils import RemoteND2Reader
+
+        with RemoteND2Reader(path) as reader:
+            return reader.to_dask(), ("t", "c", "z", "y", "x")
+
     # Route the source open through get_bioimage_kwargs so remote sources
     # (s3://, http(s)://) get the right reader/fsspec config instead of failing
     # or falling back to an eager local read. For local paths this is a no-op
@@ -2086,11 +2104,15 @@ def _load_source_acquisition_metadata(
         return None, None
 
     path_str = str(source_path)
-    path_lower = path_str.lower()
+    # get_file_extension, not .endswith: it strips the query string, so a
+    # presigned URL ("https://host/plate.nd2?signature=...") still resolves to
+    # "nd2" instead of silently returning (None, None) and losing acquisition
+    # metadata for every remote source.
+    source_ext = get_file_extension(path_str)
 
-    if path_lower.endswith(".czi"):
+    if source_ext == "czi":
         return _load_czi_acquisition_metadata(path_str)
-    elif path_lower.endswith(".nd2"):
+    elif source_ext == "nd2":
         return _load_nd2_acquisition_metadata(path_str)
     return None, None
 
@@ -2961,7 +2983,6 @@ def convert_single_file(
     Path
         Output zarr path
     """
-    lower = in_path.lower()
     _set_nvcomp_device(nvcomp_device if compression_backend == "nvcomp" else None)
 
     # Build output path
@@ -2982,7 +3003,12 @@ def convert_single_file(
         return out_path
 
     # Load file
-    if HAVE_BIOIO and lower.endswith((".nd2", ".czi")):
+    # ND2 no longer needs bioio here -- bioimage_to_dask reads it with
+    # RemoteND2Reader -- so don't let a missing bioio send it to tiff_to_dask.
+    # Extension via get_file_extension so a presigned URL's query string does
+    # not hide it (same reason as in bioimage_to_dask).
+    source_ext = get_file_extension(in_path)
+    if source_ext == "nd2" or (HAVE_BIOIO and source_ext == "czi"):
         darr, dims = bioimage_to_dask(in_path)
     else:
         darr, dims = tiff_to_dask(in_path)
