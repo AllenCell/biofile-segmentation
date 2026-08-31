@@ -339,3 +339,24 @@ def test_stretch_extra_kwargs_cell_falls_back_to_nuclei():
     kw = _stretch_extra_kwargs(params, "seg_cell_stitch_", "seg_stitch_")
     assert kw["tile_norm_blocksize"] == 32.0
     assert kw["minmax_auto"] is False
+
+
+@pytest.mark.unit
+def test_migrate_heals_dead_registered_rows(tmp_path):
+    """Audit-B1 keys (zero readers anywhere) are removed from existing CSVs on migrate."""
+    from bfs2.config.params_io import load_params_csv, migrate_params_csv, save_params_csv
+
+    dead = ["crop_mode", "pipeline_run_visualize", "pipeline_scenes", "seg_lf_nuclei", "seg_lf_cell"]
+    live = {"Parameter": "pipeline_selected_scenes", "Value": "scene-1", "Stage": "pipeline", "Description": ""}
+    csv_path = tmp_path / "old.csv"
+    save_params_csv(
+        csv_path,
+        [{"Parameter": k, "Value": "stale", "Stage": "pipeline", "Description": ""} for k in dead] + [live],
+        backup=False,
+    )
+    migrate_params_csv(csv_path)
+    params = load_params_csv(csv_path)
+    for key in dead:
+        assert key not in params, f"{key} survived migration"
+    # the live canonical sibling survives migration with its value intact
+    assert params["pipeline_selected_scenes"] == "scene-1"

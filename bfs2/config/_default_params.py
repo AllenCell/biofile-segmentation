@@ -231,7 +231,6 @@ DEFAULT_PARAMS = [
         "Description": "XY-crop detection: binary_opening iterations to drop isolated scatter specks from the membrane MIP mask before the largest-connected-component bbox. Larger = removes bigger specks (raise if peripheral scatter still inflates the XY box).",
     },
     {"Parameter": "crop_use_gpu", "Value": "True", "Stage": "load_data", "Description": "Use GPU for crop calculation"},
-    {"Parameter": "crop_mode", "Value": "auto", "Stage": "load_data", "Description": "Crop mode: auto, manual, none"},
     {
         "Parameter": "crop_apply_br",
         "Value": "True",
@@ -1232,18 +1231,6 @@ DEFAULT_PARAMS = [
     },
     {"Parameter": "seg_run_nuclei", "Value": "True", "Stage": "segment", "Description": "Run nuclei segmentation"},
     {"Parameter": "seg_run_cyto", "Value": "False", "Stage": "segment", "Description": "Run cell segmentation"},
-    {
-        "Parameter": "seg_lf_nuclei",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Segment label-free nuclei channel",
-    },
-    {
-        "Parameter": "seg_lf_cell",
-        "Value": "False",
-        "Stage": "segment",
-        "Description": "Segment label-free cell channel",
-    },
     {"Parameter": "seg_downsample", "Value": "2", "Stage": "segment", "Description": "Downsample factor"},
     {"Parameter": "seg_batch_size", "Value": "32", "Stage": "segment", "Description": "Batch size for inference"},
     {
@@ -3417,12 +3404,6 @@ DEFAULT_PARAMS = [
         "Stage": "pipeline",
         "Description": "Run postprocessing",
     },
-    {
-        "Parameter": "pipeline_run_visualize",
-        "Value": "False",
-        "Stage": "pipeline",
-        "Description": "Run visualization stage",
-    },
     # Pipeline - Execution Control
     {
         "Parameter": "pipeline_dry_run",
@@ -3465,12 +3446,6 @@ DEFAULT_PARAMS = [
         "Value": "",
         "Stage": "pipeline",
         "Description": "Comma-separated scenes to process (empty = all)",
-    },
-    {
-        "Parameter": "pipeline_scenes",
-        "Value": "",
-        "Stage": "pipeline",
-        "Description": "Comma-separated scene multiselect state (mirrors pipeline_selected_scenes)",
     },
     # State persistence
     {

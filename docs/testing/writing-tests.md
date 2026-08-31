@@ -351,7 +351,7 @@ def test_crop_reads_and_writes_file(tmp_path, synthetic_4d_volume):
         "raw_path": str(input_file),
         "project_path": str(output_dir),
         "crop_enabled": "True",
-        "crop_mode": "xy_only",
+        "crop_xy_only": "True",
     }
     run_crop(params)
 
@@ -383,7 +383,7 @@ def test_pipeline_multiple_steps(tmp_path, synthetic_4d_volume):
         "raw_path": str(input_path),
         "project_path": str(tmp_path),
         "crop_enabled": "True",
-        "crop_mode": "xy_only",
+        "crop_xy_only": "True",
         "seg_enabled": "True",
         "seg_method": "2d",
         "seg_channels": "0",

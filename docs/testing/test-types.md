@@ -207,7 +207,7 @@ def test_crop_workflow_complete(tmp_path, synthetic_4d_volume):
         "raw_path": str(input_path),
         "project_path": str(output_path),
         "crop_enabled": "True",
-        "crop_mode": "xy_only",
+        "crop_xy_only": "True",
     }
 
     # Run crop

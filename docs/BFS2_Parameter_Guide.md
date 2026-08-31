@@ -20,7 +20,7 @@ Parameters are grouped by pipeline stage in the tables below.
 
 <!-- BEGIN GENERATED PARAMS -->
 
-_Total parameters: **731** — io: 21, preprocessing: 87, denoise: 49, segment: 204, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1_
+_Total parameters: **726** — io: 21, preprocessing: 87, denoise: 49, segment: 202, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1_
 
 ## I/O & Input Selection
 
@@ -202,7 +202,7 @@ _49 parameter(s) in stage `denoise`._
 
 ## Segmentation (Cellpose 4)
 
-_204 parameter(s) in stage `segment`._
+_202 parameter(s) in stage `segment`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -241,8 +241,6 @@ _204 parameter(s) in stage `segment`._
 | `seg_nellie_network_max_radius_um` | `1.0` | Maximum radius for Nellie network analysis |
 | `seg_run_nuclei` | `True` | Run nuclei segmentation |
 | `seg_run_cyto` | `False` | Run cell segmentation |
-| `seg_lf_nuclei` | `False` | Segment label-free nuclei channel |
-| `seg_lf_cell` | `False` | Segment label-free cell channel |
 | `seg_downsample` | `2` | Downsample factor |
 | `seg_batch_size` | `32` | Batch size for inference |
 | `seg_batch_workers` | `1` | Parallel workers for batch processing |
@@ -725,7 +723,7 @@ _1 parameter(s) in stage `general`._
 
 ## Load_Data
 
-_35 parameter(s) in stage `load_data`._
+_34 parameter(s) in stage `load_data`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -752,7 +750,6 @@ _35 parameter(s) in stage `load_data`._
 | `crop_xy_mip_close_iter` | `10` | XY-crop detection: binary_closing iterations to consolidate the fragmented membrane MIP mask into a solid tissue region before taking its largest-connected-component bbox. Larger = fills bigger gaps in the membrane network. |
 | `crop_xy_mip_open_iter` | `3` | XY-crop detection: binary_opening iterations to drop isolated scatter specks from the membrane MIP mask before the largest-connected-component bbox. Larger = removes bigger specks (raise if peripheral scatter still inflates the XY box). |
 | `crop_use_gpu` | `True` | Use GPU for crop calculation |
-| `crop_mode` | `auto` | Crop mode: auto, manual, none |
 | `crop_apply_br` | `True` | Apply BR subtraction before ROI detection |
 | `crop_min_component_pct` | `30.0` | Minimum component percentage for crop ROI |
 | `crop_threshold_mode` | `percentile` | Crop threshold mode: percentile, manual |
@@ -778,7 +775,7 @@ _4 parameter(s) in stage `metadata`._
 
 ## Pipeline
 
-_16 parameter(s) in stage `pipeline`._
+_14 parameter(s) in stage `pipeline`._
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -789,7 +786,6 @@ _16 parameter(s) in stage `pipeline`._
 | `pipeline_run_track` | `True` | Run tracking |
 | `pipeline_run_plugins` | `False` | Run selected plugins (custom analyses) |
 | `pipeline_run_postprocess` | `False` | Run postprocessing |
-| `pipeline_run_visualize` | `False` | Run visualization stage |
 | `pipeline_dry_run` | `False` | Validate configuration without running |
 | `pipeline_use_gpu` | `True` | Pipeline page: run stages with GPU enabled |
 | `pipeline_continue_on_error` | `False` | Pipeline page: continue with remaining files after a failure |
@@ -797,7 +793,6 @@ _16 parameter(s) in stage `pipeline`._
 | `pipeline_continue_from` | `beginning` | Resume from stage: beginning, last_completed, or stage name |
 | `pipeline_checkpoints` | `True` | Save state after each stage |
 | `pipeline_selected_scenes` | `_(empty)_` | Comma-separated scenes to process (empty = all) |
-| `pipeline_scenes` | `_(empty)_` | Comma-separated scene multiselect state (mirrors pipeline_selected_scenes) |
 
 ## Plugins
 

@@ -234,6 +234,43 @@ def test_track_phantom_keys_absent_from_registry():
 
 
 # ---------------------------------------------------------------------------
+# Param-audit B1 — dead registered keys removed (zero readers anywhere)
+# ---------------------------------------------------------------------------
+
+_B1_REMOVED_KEYS = [
+    "crop_mode",  # was collected (preprocess + load_data) but nothing wrote or read it
+    "pipeline_run_visualize",  # steps-tab toggle removed long ago; no reader
+    "pipeline_scenes",  # pure widget-state key; pipeline_selected_scenes is the persisted one
+    "seg_lf_nuclei",  # replaced by the unified input-source approach
+    "seg_lf_cell",
+]
+
+
+@pytest.mark.unit
+def test_collectors_drop_b1_removed_keys():
+    """Stale session values for the removed keys are never collected."""
+    session = dict.fromkeys(_B1_REMOVED_KEYS, "stale")
+    for collector in (
+        widget_collectors.collect_preprocess_widgets,
+        widget_collectors.collect_load_data_widgets,
+        widget_collectors.collect_segment_widgets,
+    ):
+        values = _patched_collector(collector, session)
+        for key in _B1_REMOVED_KEYS:
+            assert key not in values, f"removed key {key} still collected by {collector.__name__}"
+
+
+@pytest.mark.unit
+def test_b1_removed_keys_absent_from_registry():
+    """Confirm the removed keys really have no DEFAULT_PARAMS row."""
+    from bfs2.config._default_params import DEFAULT_PARAMS
+
+    registered = {entry["Parameter"] for entry in DEFAULT_PARAMS}
+    for key in _B1_REMOVED_KEYS:
+        assert key not in registered, f"{key} is registered — remove it or drop it from this list"
+
+
+# ---------------------------------------------------------------------------
 # M-POST3 — add missing registered conversion/manifest keys to the collector
 # ---------------------------------------------------------------------------
 

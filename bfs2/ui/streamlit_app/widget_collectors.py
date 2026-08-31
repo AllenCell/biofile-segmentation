@@ -374,7 +374,6 @@ def collect_preprocess_widgets() -> dict[str, str]:
         "crop_timepoint",
         "crop_roi_channel",
         "crop_use_gpu",
-        "crop_mode",
         "crop_z_min",
         "crop_z_max",
         "crop_y_min",
@@ -781,7 +780,6 @@ def collect_load_data_widgets() -> dict[str, str]:
         "crop_threshold_manual",
         "crop_save_outputs",
         # Crop bounds (per-file, set by calculation)
-        "crop_mode",
         "crop_z_min",
         "crop_z_max",
         "crop_y_min",

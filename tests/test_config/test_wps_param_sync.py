@@ -71,10 +71,9 @@ PHASE1_REGISTERED_KEYS = [
     "viz_mask_sources",
     # H21
     "channel_name_map",
-    # H17
-    "pipeline_run_visualize",
+    # H17 (pipeline_run_visualize / pipeline_scenes were deregistered as dead:
+    # no reader anywhere; the canonical persisted key is pipeline_selected_scenes)
     "pipeline_selected_scenes",
-    "pipeline_scenes",
 ]
 
 

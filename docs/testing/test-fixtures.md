@@ -618,7 +618,7 @@ def crop_parameters():
     """Provide crop-specific parameters."""
     return {
         "crop_enabled": "True",
-        "crop_mode": "xy_only",
+        "crop_xy_only": "True",
         "crop_test_mode": "True",
     }
 
