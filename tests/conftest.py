@@ -12,6 +12,30 @@ import numpy as np
 import pytest
 import tifffile
 
+# --- AllenCell mirror detection -------------------------------------------
+# AllenCell/biofile-segmentation is a public mirror of this repo. The sync
+# strips every NEVER_SYNC path (.claude/, the sync workflows, the URL
+# rewriters) from the tree it pushes, but the tests under tests/ DO cross,
+# so a test that reads one of those files passes here and fails there.
+#
+# The marker is deliberately a *sibling* never-synced file, not the file any
+# individual test reads: deleting a subject on this repo must still fail its
+# test, and only a genuine mirror checkout — where all of them are gone —
+# should skip.
+_MIRROR_MARKER = Path(__file__).resolve().parents[1] / ".github/workflows/sync-pr-to-allencell.yml"
+IS_ALLENCELL_MIRROR = not _MIRROR_MARKER.exists()
+
+
+def pytest_collection_modifyitems(config, items):
+    """Skip personal_repo_only tests when running on the AllenCell mirror."""
+    if not IS_ALLENCELL_MIRROR:
+        return
+    skip = pytest.mark.skip(reason="asserts on a NEVER_SYNC path that is stripped from the AllenCell mirror")
+    for item in items:
+        if "personal_repo_only" in item.keywords:
+            item.add_marker(skip)
+
+
 # ============================================================================
 # Synthetic Data Fixtures
 # ============================================================================
