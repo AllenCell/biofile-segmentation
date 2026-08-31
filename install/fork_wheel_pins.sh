@@ -16,7 +16,7 @@ BFS_PYLIBCZIRW_CP314_RELEASE="https://github.com/derekthirstrup/pylibczirw/relea
 BFS_PYLIBCZIRW_CP314_VERSION="6.0.1+py314.fork"
 BFS_OPENCV_CP314_RELEASE="https://github.com/derekthirstrup/opencv-python/releases/download/v4.13.0.92%2Bpy314"
 BFS_OPENCV_CP314T_VERSION="4.13.0.92"
-BFS_TENSORRT_CP314_RELEASE="https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
+BFS_TENSORRT_CP314_RELEASE="https://github.com/NevermindNilas/tensorrt-py3.14/releases/download/v10.16.1.11-cp314"
 BFS_TENSORRT_CP314_VERSION="10.16.1.11"
 BFS_TORCH_TENSORRT_VERSION="2.12.0"
 BFS_TORCH_TENSORRT_LINUX_PLATFORM_TAG="manylinux_2_38_x86_64.manylinux_2_39_x86_64"
@@ -45,14 +45,14 @@ bfs_fork_sha() {
         "TORCH_TENSORRT_SHA256_cp314|win_amd64") echo "32692f14ed24ceb62968c52604f81db3065a713b0d9874841e44a1b282a00198" ;;
         "TORCH_TENSORRT_SHA256_cp314t|manylinux_2_38_x86_64.manylinux_2_39_x86_64") echo "77e4ee4004fb1e6c51363684aa253d9a77c3bf9473ce992acb244db7c4935f0f" ;;
         "TORCH_TENSORRT_SHA256_cp314t|win_amd64") echo "91ded23518f9e0e0135995fe7b65671a120f007702d1d8ba9b373f3a2935cb4a" ;;
-        "FREETHREADED_zstandard|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "cca8d68ab1cfe1edd5fb7511e12f8a4ab9856a17cbadc8a163b4f0c2f3572c4c" ;;
-        "FREETHREADED_zstandard|win_amd64") echo "af9ee366c9a7f89a6094e795cf4af64298cb19ebf79837c7d7f56e378102353f" ;;
-        "FREETHREADED_duckdb|manylinux_2_39_x86_64") echo "3a06b60231140f5f41ad0390d1195b95059d701b8b04c175db24e0b906eee6e1" ;;
-        "FREETHREADED_duckdb|win_amd64") echo "610e3bc0c14114c56c113cdffe14361e5406587ae68d3d6feb05cc4b0e4204cb" ;;
-        "FREETHREADED_numcodecs|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "226b4d1b4647d1e6543aaf886f88907bd241ce4656666aa91117f193a3a0b6b9" ;;
-        "FREETHREADED_numcodecs|win_amd64") echo "5dd9a57e79081f825f755747379084cc480ba811f409e01dd74bf4699e871ddb" ;;
-        "FREETHREADED_centrosome|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "17bc28a8d4d97c889167ba2cd5c31d79e9846259c8c4b8e2972b117488891bbc" ;;
-        "FREETHREADED_centrosome|win_amd64") echo "a773664807ae0b01780f944f9716c945c1e8d060c932c66780b59a629d32acf1" ;;
+        "FREETHREADED_zstandard|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "4885a605498ad5494d0b34680c7d60d8f6bc4cd9c7f5754298f070b31ea55caa" ;;
+        "FREETHREADED_zstandard|win_amd64") echo "cb5073df627ad07b041c72829381fa4e24298da7217ac1e11beeae09c2efd16a" ;;
+        "FREETHREADED_duckdb|manylinux_2_39_x86_64") echo "fd343fb728089f47b66bcc10d5ac7f6b3e2b8c5665bb4e0c9ac9d88fc692c23c" ;;
+        "FREETHREADED_duckdb|win_amd64") echo "2a3de392f5cc429f547a7d7ccfdbe20f0a08a986e065544d5147fa57d1b81972" ;;
+        "FREETHREADED_numcodecs|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "72e03a5b81deb9c3cd2834cf04fc8dd7efcf1d6e85a1514685f317e142df4d3f" ;;
+        "FREETHREADED_numcodecs|win_amd64") echo "9a852761e410035bd01d6f65c5f570263a7436725439b8fdc57dd3dfbb546e22" ;;
+        "FREETHREADED_centrosome|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "f486dce53a384bf5d5ad73e7bef2f07ab3d3b5ac971d0f9f6cbc2858e8b25e61" ;;
+        "FREETHREADED_centrosome|win_amd64") echo "c5cc470d00e7ba06cc350b43a51a5910c32a40d778e66446d7cbcb708eac8171" ;;
         *) echo "" ;;
     esac
 }

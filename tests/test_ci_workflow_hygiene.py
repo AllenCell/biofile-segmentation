@@ -22,6 +22,8 @@ WORKFLOW_DIR = REPO_ROOT / ".github" / "workflows"
 # Namespaces resolved by the same service that runs the job. A SHA pin buys no
 # isolation there, so they are allowed to stay on major tags.
 _USES_RE = re.compile(r"^\s*-?\s*uses:\s*(?P<ref>\S+)", re.MULTILINE)
+
+
 def _iter_uses() -> list[tuple[Path, str]]:
     found: list[tuple[Path, str]] = []
     for wf in sorted(WORKFLOW_DIR.glob("*.yml")) + sorted(WORKFLOW_DIR.glob("*.yaml")):
@@ -111,3 +113,57 @@ def test_precommit_type_check_hook_matches_ci():
         s["run"].strip() for s in ci["jobs"]["lint"]["steps"] if str(s.get("run", "")).strip().startswith("mypy ")
     )
     assert hook["entry"].strip() == ci_cmd, f"hook runs {hook['entry']!r}, CI runs {ci_cmd!r}"
+
+
+def _step_run(workflow: str, name_prefix: str) -> str:
+    """Return the `run:` body of the first step whose name starts with a prefix."""
+    wf = yaml.safe_load((WORKFLOW_DIR / workflow).read_text(encoding="utf-8"))
+    for job in wf["jobs"].values():
+        for step in job.get("steps") or []:
+            if str(step.get("name", "")).startswith(name_prefix) and "run" in step:
+                return str(step["run"])
+    raise AssertionError(f"no step named {name_prefix!r} with a run: body in {workflow}")
+
+
+def test_asset_mirror_fails_the_run_when_a_release_fails_to_mirror():
+    """A ::warning:: reaches nobody, so mirror failures must fail the job.
+
+    mirror_one used to `return 0` after a failed create/upload, and the
+    ASSET_FAILED it fed was never checked — so a run that mirrored nothing
+    reported success and a wheel release could sit unmirrored indefinitely.
+    """
+    run = _step_run("mirror-release-assets-to-allencell.yml", "Mirror newest version release")
+
+    assert "ASSET_FAILED=1" in run, "failures must be recorded, not just warned about"
+    assert re.search(r'if \[ "\$ASSET_FAILED" = "1" \]; then\s*\n\s*echo "::error::', run), (
+        "ASSET_FAILED must gate the step's exit status"
+    )
+    assert "exit 1" in run.split('"$ASSET_FAILED"')[-1], "the gate must exit non-zero"
+
+    # The three paths that used to swallow a failure.
+    for failure in ("create failed for", "asset upload failed for", "asset download failed for"):
+        idx = run.index(failure)
+        tail = run[idx : idx + 200]
+        assert "return 1" in tail, f"{failure!r} must return 1 so ASSET_FAILED is set"
+
+
+def test_asset_mirror_reads_the_source_asset_count_before_downloading():
+    """`gh release download` fails both when assets are not built yet and when
+    the download breaks; conflating them reported 'no assets' for a real error."""
+    run = _step_run("mirror-release-assets-to-allencell.yml", "Mirror newest version release")
+    assert "--json assets --jq '.assets | length'" in run
+    # The benign case must stay benign: nothing built yet is a skip, not a failure.
+    idx = run.index("No assets on personal")
+    assert "return 0" in run[idx : idx + 120]
+
+
+def test_installer_staging_rejects_a_wheel_whose_hash_is_not_pinned():
+    """The installer refuses an unpinned bundled wheel at install time, so the
+    build must refuse to ship one — otherwise the drift reaches users' machines."""
+    run = _step_run("build-installer.yml", "Stage prebuilt dependency wheels")
+    assert "sha256sum" in run
+    assert 'grep -q "$SHA" install/bfs2_installer.py' in run
+    assert "UNPINNED=1" in run
+    assert re.search(r'if \[ "\$UNPINNED" = "1" \]; then\s*\n\s*exit 1', run), (
+        "an unpinned staged wheel must fail the build"
+    )

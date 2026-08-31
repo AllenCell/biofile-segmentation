@@ -8,6 +8,7 @@ Covers:
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import io
 import os
@@ -1908,6 +1909,251 @@ class TestPreinstallTensorrtForkPy314:
 
 
 @pytest.mark.unit
+class TestForkWheelBundledCopy:
+    """A wheel bundled into the .exe must win over the download.
+
+    Every wheel-release host we use is unreadable without credentials, so the
+    runtime download 404s on end-user machines and the whole TensorRT stack went
+    uninstalled on 3.14. The bundled copy is the delivery path; the download is
+    only a fallback.
+    """
+
+    def _make(self):
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        return installer
+
+    def _bundle(self, tmp_path, name: str, payload: bytes) -> Path:
+        wheel = tmp_path / name
+        wheel.write_bytes(payload)
+        return wheel
+
+    def test_bundled_wheel_is_installed_without_downloading(self, tmp_path):
+        installer = self._make()
+        payload = b"bundled-trt-wheel"
+        wheel = self._bundle(tmp_path, "tensorrt-10.16.1.11-cp314-cp314-win_amd64.whl", payload)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
+            patch.object(inst_mod.urllib.request, "urlopen") as mock_urlopen,
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._install_fork_wheel(
+                tmp_path,
+                tmp_path,
+                label="tensorrt",
+                wheel_url=f"https://example.invalid/{wheel.name}",
+                expected_sha=hashlib.sha256(payload).hexdigest(),
+                pip_extra_args=["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX],
+            )
+
+        mock_urlopen.assert_not_called()
+        cmd = mock_run.call_args.args[0]
+        assert str(wheel) in cmd
+        assert cmd[-2:] == ["--extra-index-url", inst_mod.NVIDIA_PYPI_INDEX]
+        assert "tensorrt" in installer._preinstalled_dist_names
+
+    def test_bundled_wheel_sha_mismatch_raises(self, tmp_path):
+        """Bundling a different build than the pins describe must fail loudly."""
+        installer = self._make()
+        wheel = self._bundle(tmp_path, "torch_tensorrt-2.12.0-cp314-cp314-win_amd64.whl", b"other-build")
+
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
+            patch.object(inst_mod, "_run") as mock_run,
+            pytest.raises(RuntimeError, match="bundled wheel SHA256 mismatch"),
+        ):
+            installer._install_fork_wheel(
+                tmp_path,
+                tmp_path,
+                label="torch-tensorrt",
+                wheel_url=f"https://example.invalid/{wheel.name}",
+                expected_sha="ab" * 32,
+            )
+        mock_run.assert_not_called()
+
+    def test_bundled_sha_mismatch_stays_non_fatal_for_the_trt_stack(self, tmp_path):
+        """The caller's wrapper turns a bad bundle into 'no TensorRT', not a crash."""
+        installer = self._make()
+        wheel = self._bundle(tmp_path, "tensorrt-10.16.1.11-cp314-cp314-win_amd64.whl", b"other-build")
+
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            installer._preinstall_tensorrt_py314(tmp_path, tmp_path, "3.14")  # must not raise
+
+        mock_run.assert_not_called()
+        assert any("non-fatal" in str(c) for c in installer.log.call_args_list)
+
+    def test_prebuilt_bundled_wheel_sha_is_verified(self, tmp_path):
+        """mahotas/centrosome go through _preinstall_prebuilt_wheel, which also
+        installs from the bundle — being inside the .exe is not provenance."""
+        installer = self._make()
+        wheel = self._bundle(tmp_path, "mahotas-1.4.18-cp314-cp314-win_amd64.whl", b"swapped-build")
+
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
+            patch.object(inst_mod, "_run") as mock_run,
+            pytest.raises(RuntimeError, match="bundled wheel SHA256 mismatch"),
+        ):
+            installer._preinstall_prebuilt_wheel(
+                tmp_path,
+                tmp_path,
+                label="mahotas",
+                version="1.4.18",
+                abi_tag="cp314",
+                platform_tag="win_amd64",
+                release_url="https://example.invalid/rel",
+                expected_sha="ab" * 32,
+                sha_constant="MAHOTAS_SHA256",
+            )
+        mock_run.assert_not_called()
+
+    def test_prebuilt_bundled_wheel_installs_when_the_sha_matches(self, tmp_path):
+        installer = self._make()
+        payload = b"the-reviewed-build"
+        wheel = self._bundle(tmp_path, "centrosome-1.3.3-cp314-cp314-win_amd64.whl", payload)
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=wheel),
+            patch.object(inst_mod.urllib.request, "urlopen") as mock_urlopen,
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._preinstall_prebuilt_wheel(
+                tmp_path,
+                tmp_path,
+                label="centrosome",
+                version="1.3.3",
+                abi_tag="cp314",
+                platform_tag="win_amd64",
+                release_url="https://example.invalid/rel",
+                expected_sha=hashlib.sha256(payload).hexdigest(),
+                sha_constant="CENTROSOME_SHA256",
+            )
+        mock_urlopen.assert_not_called()
+        assert str(wheel) in mock_run.call_args.args[0]
+        assert "centrosome" in installer._preinstalled_dist_names
+
+    def test_download_still_used_when_nothing_is_bundled(self, tmp_path):
+        installer = self._make()
+        payload = b"downloaded-trt-wheel"
+        ok = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
+
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=None),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as mock_urlopen,
+            patch.object(inst_mod, "_run", return_value=ok),
+        ):
+            installer._install_fork_wheel(
+                tmp_path,
+                tmp_path,
+                label="tensorrt",
+                wheel_url="https://example.invalid/tensorrt-10.16.1.11-cp314-cp314-win_amd64.whl",
+                expected_sha=hashlib.sha256(payload).hexdigest(),
+            )
+        mock_urlopen.assert_called_once()
+
+
+@pytest.mark.unit
+class TestTensorrtWheelBundlingCoverage:
+    """Every SHA-pinned TRT wheel must be staged by build-installer.yml.
+
+    The pins describe wheels that only exist on hosts an end-user machine cannot
+    read, so a pin with no bundling entry is a wheel that will 404 in the field
+    — the exact regression this guards.
+    """
+
+    def _staging_step(self) -> str:
+        wf = (Path(__file__).resolve().parent.parent / ".github" / "workflows" / "build-installer.yml").read_text(
+            encoding="utf-8"
+        )
+        start = wf.index("Stage prebuilt dependency wheels for bundling")
+        return wf[start : wf.index("- name: Build installer", start)]
+
+    def test_tensorrt_gil_wheel_comes_from_the_public_fork(self):
+        """The GIL pins describe the NevermindNilas artifact, so stage it from there."""
+        assert "NevermindNilas/tensorrt-py3.14" in inst_mod.TENSORRT_CP314_RELEASE
+        assert "NevermindNilas/tensorrt-py3.14|v{TENSORRT_CP314_VERSION}-cp314" in self._staging_step()
+
+    def test_release_url_hosts_are_reachable_without_credentials(self):
+        """derekthirstrup/tensorrt never existed; every download from it 404'd."""
+        assert "derekthirstrup/tensorrt/" not in inst_mod.TENSORRT_CP314_RELEASE
+
+    def test_every_pinned_trt_wheel_has_a_staging_entry(self):
+        step = self._staging_step()
+        expected = {
+            ("cp314", "win_amd64"): "tensorrt-*-cp314-cp314-win_amd64.whl",
+            ("cp314", "linux_x86_64"): "tensorrt-*-cp314-cp314-linux_x86_64.whl",
+            ("cp314t", "win_amd64"): "tensorrt-*-cp314-cp314t-win_amd64.whl",
+            ("cp314t", "linux_x86_64"): "tensorrt-*-cp314-cp314t-linux_x86_64.whl",
+        }
+        for platform_tag in inst_mod.TENSORRT_CP314_SHA256:
+            assert expected[("cp314", platform_tag)] in step
+        for platform_tag in inst_mod.TENSORRT_CP314T_SHA256:
+            assert expected[("cp314t", platform_tag)] in step
+
+        for abi_tag, table in inst_mod.TORCH_TENSORRT_SHA256.items():
+            for platform_tag in table:
+                glob = (
+                    "torch_tensorrt-*win_amd64.whl" if platform_tag == "win_amd64" else "torch_tensorrt-*manylinux*.whl"
+                )
+                assert glob in step, f"no staging entry for torch-tensorrt {abi_tag}/{platform_tag}"
+
+    def test_staged_globs_match_the_filenames_the_installer_looks_up(self):
+        """_find_bundled_prebuilt_wheel matches on the exact filename.
+
+        A glob that stages an asset under a name the installer never asks for
+        bundles the wheel and still downloads it.
+        """
+        step = self._staging_step()
+        wanted = [
+            f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314-win_amd64.whl",
+            f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314-linux_x86_64.whl",
+            f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314t-win_amd64.whl",
+            f"tensorrt-{inst_mod.TENSORRT_CP314_VERSION}-cp314-cp314t-linux_x86_64.whl",
+            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314-win_amd64.whl",
+            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314t-win_amd64.whl",
+            f"torch_tensorrt-{inst_mod.TORCH_TENSORRT_VERSION}-cp314-cp314-{inst_mod.TORCH_TENSORRT_LINUX_PLATFORM_TAG}.whl",
+        ]
+        globs = re.findall(r"\|((?:tensorrt|torch_tensorrt)-\*[^|]*\.whl)\|", step)
+        for filename in wanted:
+            assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
+
+    def test_every_freethreaded_wheel_has_a_staging_entry(self):
+        """FREETHREADED_WHEELS_RELEASE is on the same unreachable host."""
+        step = self._staging_step()
+        globs = re.findall(r"\|([a-z_]+-\*-cp314-cp314t-[^|]*\.whl)\|", step)
+        for pkg, cfg in inst_mod.FREETHREADED_WHEELS.items():
+            dist = pkg.replace("-", "_")
+            for platform_tag in cfg["sha256"]:
+                filename = f"{dist}-{cfg['version']}-cp314-cp314t-{platform_tag}.whl"
+                assert any(fnmatch.fnmatch(filename, g) for g in globs), f"no staging glob matches {filename}"
+
+    def test_triton_cp314t_is_staged_at_the_pinned_version(self):
+        """The release also holds a stale 3.6.0 triton; the glob must exclude it."""
+        step = self._staging_step()
+        assert f"triton_windows-{{TRITON_WINDOWS_VERSION}}-cp314-cp314t-win_amd64.whl" in step
+        glob = f"triton_windows-{inst_mod.TRITON_WINDOWS_VERSION}-cp314-cp314t-win_amd64.whl"
+        assert not fnmatch.fnmatch("triton_windows-3.6.0+git16c8545cpost26-cp314-cp314t-win_amd64.whl", glob)
+
+    def test_freethreaded_centrosome_glob_cannot_match_the_gil_wheel(self):
+        """The GIL and free-threaded centrosome come from different releases."""
+        gil = f"centrosome-{inst_mod.CENTROSOME_VERSION}-cp314-cp314-win_amd64.whl"
+        step = self._staging_step()
+        freethreaded_globs = re.findall(r"\|(centrosome-\*-cp314-cp314t-[^|]*\.whl)\|", step)
+        assert freethreaded_globs
+        assert not any(fnmatch.fnmatch(gil, g) for g in freethreaded_globs)
+
+
+@pytest.mark.unit
 class TestBaseInstallExtras:
     """The always-installed extras must include the headless processing bundle
     and stay in sync with the locked resolve, so core paths never silently lose
@@ -2106,6 +2352,8 @@ class TestPreinstallMahotas:
             patch.object(inst_mod, "IS_X86_64", True),
             patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
             patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=bundled),
+            # The bundled copy is SHA-verified, so pin the fake wheel's own hash.
+            patch.object(inst_mod, "MAHOTAS_SHA256", {"cp313": {"win_amd64": hashlib.sha256(b"wheel").hexdigest()}}),
             patch.object(inst_mod.urllib.request, "urlopen") as mock_urlopen,
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
@@ -2168,6 +2416,11 @@ class TestPreinstallPrebuiltWheel:
         kwargs.update(overrides)
         installer._preinstall_prebuilt_wheel(tmp_path, tmp_path, **kwargs)
 
+    @staticmethod
+    def _sha(payload: bytes) -> str:
+        """The bundled path is SHA-verified, so these tests must pin real bytes."""
+        return hashlib.sha256(payload).hexdigest()
+
     def test_prefers_bundled_wheel_and_never_downloads(self, tmp_path):
         """A bundled wheel short-circuits the download entirely."""
         installer = self._make(tmp_path)
@@ -2180,7 +2433,7 @@ class TestPreinstallPrebuiltWheel:
             patch.object(inst_mod.urllib.request, "urlopen") as mock_urlopen,
             patch.object(inst_mod, "_run", return_value=ok) as mock_run,
         ):
-            self._call(installer, tmp_path)
+            self._call(installer, tmp_path, expected_sha=self._sha(b"wheel"))
 
         mock_urlopen.assert_not_called()
         assert mock_run.call_args.args[0][-1] == str(bundled)
@@ -2193,7 +2446,7 @@ class TestPreinstallPrebuiltWheel:
             mock_find.return_value = tmp_path / "x.whl"
             (tmp_path / "x.whl").write_bytes(b"w")
             with patch.object(inst_mod, "_run", return_value=MagicMock(returncode=0, stderr="")):
-                self._call(installer, tmp_path)
+                self._call(installer, tmp_path, expected_sha=self._sha(b"w"))
         assert mock_find.call_args.args[0] == "centrosome-1.3.3-cp314-cp314-win_amd64.whl"
 
     def test_freethreaded_abi_keeps_cp314_as_the_interpreter_tag(self, tmp_path):
@@ -2203,7 +2456,14 @@ class TestPreinstallPrebuiltWheel:
             mock_find.return_value = tmp_path / "x.whl"
             (tmp_path / "x.whl").write_bytes(b"w")
             with patch.object(inst_mod, "_run", return_value=MagicMock(returncode=0, stderr="")):
-                self._call(installer, tmp_path, label="mahotas", version="1.4.18", abi_tag="cp314t")
+                self._call(
+                    installer,
+                    tmp_path,
+                    label="mahotas",
+                    version="1.4.18",
+                    abi_tag="cp314t",
+                    expected_sha=self._sha(b"w"),
+                )
         assert mock_find.call_args.args[0] == "mahotas-1.4.18-cp314-cp314t-win_amd64.whl"
 
     def test_hyphenated_label_is_normalized_to_underscores(self, tmp_path):
@@ -2213,7 +2473,7 @@ class TestPreinstallPrebuiltWheel:
             mock_find.return_value = tmp_path / "x.whl"
             (tmp_path / "x.whl").write_bytes(b"w")
             with patch.object(inst_mod, "_run", return_value=MagicMock(returncode=0, stderr="")):
-                self._call(installer, tmp_path, label="foo-bar", version="1.0")
+                self._call(installer, tmp_path, label="foo-bar", version="1.0", expected_sha=self._sha(b"w"))
         assert mock_find.call_args.args[0] == "foo_bar-1.0-cp314-cp314-win_amd64.whl"
 
     def test_download_failure_is_non_fatal(self, tmp_path):
@@ -2272,7 +2532,7 @@ class TestPreinstallPrebuiltWheel:
             patch.object(inst_mod, "_run", return_value=MagicMock(returncode=1, stderr="boom")),
             pytest.raises(RuntimeError, match="centrosome cp314 bundled wheel install failed"),
         ):
-            self._call(installer, tmp_path)
+            self._call(installer, tmp_path, expected_sha=self._sha(b"wheel"))
 
 
 @pytest.mark.unit
@@ -3843,6 +4103,8 @@ def test_preinstall_mahotas_bundled_wheel_marks_preinstalled(tmp_path):
         patch.object(inst_mod, "IS_WINDOWS", True),
         patch.object(inst_mod, "IS_X86_64", True),
         patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=bundled),
+        # The bundled copy is SHA-verified, so pin the fake wheel's own hash.
+        patch.object(inst_mod, "MAHOTAS_SHA256", {"cp314t": {"win_amd64": hashlib.sha256(b"wheel").hexdigest()}}),
         patch.object(inst_mod, "_run", return_value=ok),
     ):
         installer._preinstall_mahotas(tmp_path, tmp_path)

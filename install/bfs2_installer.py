@@ -273,18 +273,27 @@ PYSIDE6_CP314T_SHA256: dict[str, str] = {}
 # can still be source-built where Build Tools exist, so the installer logs and
 # falls through to uv's normal resolve. Pin the SHA to make installs
 # compiler-free. Remove this block once PyPI ships cp313/cp314 win_amd64 wheels.
-# Public host for the prebuilt "*-wheels-v*" releases the installer downloads
-# (mahotas, the cp314t free-threaded set, tensorrt, torch-tensorrt). The wheels
-# are cut on the private personal repo and mirrored to the public AllenCell
-# repo by .github/workflows/batch-sync-prs-to-allencell.yml. The installer
-# *binary* is built once on the personal repo and the .exe is mirrored to
-# AllenCell as-is — the AllenCell URL rewriter only touches text source, never
-# the compiled binary — so the download host must already be AllenCell in the
-# source the personal CI compiles, or every distributed installer 404s against
-# the private repo. Assembled from "AllenCell" + repo so neither the forward nor
-# reverse rewriter (.github/scripts/rewrite_urls_for_*.py) matches the literal
-# and flips it during bidirectional sync (same idiom rewrite_urls_for_personal.py
-# uses for its own source strings).
+# Host for the prebuilt "*-wheels-v*" releases (mahotas, the cp314t
+# free-threaded set, tensorrt cp314t, torch-tensorrt). The wheels are cut on the
+# personal repo and mirrored here by
+# .github/workflows/mirror-release-assets-to-allencell.yml.
+#
+# THIS HOST IS NOT PUBLIC. Both it and the personal repo are private, so an
+# end-user machine — which has no GitHub credentials — gets 404 for every URL
+# built from it. That is not a misconfiguration to fix here; it is why the
+# wheels are BUNDLED into the installer by build-installer.yml and why
+# _install_fork_wheel / _preinstall_prebuilt_wheel try the bundled copy first.
+# These URLs survive only as a fallback for a credentialed machine; a wheel that
+# is not staged into the .exe is, in practice, not delivered at all. (The
+# comment that used to sit here claimed AllenCell was the public host chosen so
+# distributed installers would not 404 — that premise was wrong, and the whole
+# TensorRT stack silently failed to install on 3.14 for as long as it stood.)
+#
+# Assembled from "AllenCell" + repo so neither the forward nor reverse rewriter
+# (.github/scripts/rewrite_urls_for_*.py) matches the literal and flips it
+# during bidirectional sync (same idiom rewrite_urls_for_personal.py uses for
+# its own source strings) — the compiled .exe is mirrored as-is and never
+# rewritten.
 WHEEL_RELEASE_REPO = "AllenCell" + "/biofile-segmentation"
 
 MAHOTAS_VERSION = "1.4.18"
@@ -345,38 +354,46 @@ CENTROSOME_SHA256: dict[str, str] = {
 # same linux_tag and by "win_amd64". An empty SHA => skip-with-warning (uv
 # source-builds where a compiler exists). Drop a package (and clear its pin) as
 # soon as PyPI ships its cp314t wheel — then 3.14t resolves it directly.
+#
+# RE-PIN AFTER EVERY WORKFLOW RUN. build-freethreaded-wheels.yml re-uploads all
+# four assets, so a run dispatched to rebuild ONE package (the 2026-06-25 triton
+# 3.7.0.post26 rebuild) silently replaces the other three too. Only the triton
+# pin was updated that day and these four went stale — invisible because the
+# host below 404'd first, so the download never got far enough to check them.
+# The wheels are staged into the installer by build-installer.yml and the
+# bundled copy is SHA-verified, so a stale pin now fails loudly instead.
 FREETHREADED_WHEELS_RELEASE = f"https://github.com/{WHEEL_RELEASE_REPO}/releases/download/freethreaded-wheels-v1"
 FREETHREADED_WHEELS: dict[str, dict[str, object]] = {
     "zstandard": {
         "version": "0.25.0",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "cca8d68ab1cfe1edd5fb7511e12f8a4ab9856a17cbadc8a163b4f0c2f3572c4c",
-            "win_amd64": "af9ee366c9a7f89a6094e795cf4af64298cb19ebf79837c7d7f56e378102353f",
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "4885a605498ad5494d0b34680c7d60d8f6bc4cd9c7f5754298f070b31ea55caa",
+            "win_amd64": "cb5073df627ad07b041c72829381fa4e24298da7217ac1e11beeae09c2efd16a",
         },
     },
     "duckdb": {
         "version": "1.5.3",
         "linux_tag": "manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_39_x86_64": "3a06b60231140f5f41ad0390d1195b95059d701b8b04c175db24e0b906eee6e1",
-            "win_amd64": "610e3bc0c14114c56c113cdffe14361e5406587ae68d3d6feb05cc4b0e4204cb",
+            "manylinux_2_39_x86_64": "fd343fb728089f47b66bcc10d5ac7f6b3e2b8c5665bb4e0c9ac9d88fc692c23c",
+            "win_amd64": "2a3de392f5cc429f547a7d7ccfdbe20f0a08a986e065544d5147fa57d1b81972",
         },
     },
     "numcodecs": {
         "version": "0.16.5",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "226b4d1b4647d1e6543aaf886f88907bd241ce4656666aa91117f193a3a0b6b9",
-            "win_amd64": "5dd9a57e79081f825f755747379084cc480ba811f409e01dd74bf4699e871ddb",
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "72e03a5b81deb9c3cd2834cf04fc8dd7efcf1d6e85a1514685f317e142df4d3f",
+            "win_amd64": "9a852761e410035bd01d6f65c5f570263a7436725439b8fdc57dd3dfbb546e22",
         },
     },
     "centrosome": {
         "version": "1.3.3",
         "linux_tag": "manylinux_2_34_x86_64.manylinux_2_39_x86_64",
         "sha256": {
-            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "17bc28a8d4d97c889167ba2cd5c31d79e9846259c8c4b8e2972b117488891bbc",
-            "win_amd64": "a773664807ae0b01780f944f9716c945c1e8d060c932c66780b59a629d32acf1",
+            "manylinux_2_34_x86_64.manylinux_2_39_x86_64": "f486dce53a384bf5d5ad73e7bef2f07ab3d3b5ac971d0f9f6cbc2858e8b25e61",
+            "win_amd64": "c5cc470d00e7ba06cc350b43a51a5910c32a40d778e66446d7cbcb708eac8171",
         },
     },
 }
@@ -442,14 +459,22 @@ CUPY_CTK_HEADER_SPEC = "cuda-toolkit[cublas,cudart,cufft,curand,cusolver,cuspars
 # tensorrt cp314 (GIL): a real cp314 `tensorrt` binding wheel (TensorRT
 # 10.16.1.11, CUDA 13, bindings-only — declares Requires-Dist:
 # tensorrt-cu13-libs==10.16.1.11, which resolves from pypi.nvidia.com). Version
-# + CUDA match BFS's pins exactly. These wheels originate from the community
-# fork NevermindNilas/tensorrt-py3.14 and are MIRRORED into derekthirstrup/
-# tensorrt (identical bytes) so BFS depends only on a repo we control. The
-# wheels are SHA256-pinned below: the installer refuses any whose hash does not
-# match the one reviewed here, so a later change to either release cannot
-# silently alter what we install. Filenames use bare `linux_x86_64`/`win_amd64`
-# platform tags (re-host them under the same names to keep these SHAs valid).
-TENSORRT_CP314_RELEASE = "https://github.com/derekthirstrup/tensorrt/releases/download/v10.16.1.11-cp314"
+# + CUDA match BFS's pins exactly. These wheels come from the community fork
+# NevermindNilas/tensorrt-py3.14 — a PUBLIC host, which is the point: the .exe
+# runs on machines with no GitHub credentials, so a private BFS/AllenCell
+# release 404s there (the failure this constant used to have, pointing at a
+# derekthirstrup/tensorrt mirror that was never created). Depending on an
+# outside repo is safe because the wheels are SHA256-pinned below: the installer
+# refuses any whose hash does not match the one reviewed here, so a later change
+# upstream cannot silently alter what we install. CI bundles this exact wheel
+# into the installer (build-installer.yml), so the download is only a fallback.
+# Filenames use bare `linux_x86_64`/`win_amd64` platform tags (re-host them under
+# the same names to keep these SHAs valid).
+#
+# NOTE: build-tensorrt-wheels.yml also builds a cp314-GIL wheel, but it is NOT
+# byte-identical to the NevermindNilas one (different SHA256) — these pins
+# describe the NevermindNilas artifact, so source the GIL wheel from there.
+TENSORRT_CP314_RELEASE = "https://github.com/NevermindNilas/tensorrt-py3.14/releases/download/v10.16.1.11-cp314"
 TENSORRT_CP314_VERSION = "10.16.1.11"
 TENSORRT_CP314_SHA256: dict[str, str] = {
     "linux_x86_64": "949b7d70bc3bcf606668d14299640c0a7ae133249994575b03c55f1ceefe4615",
@@ -625,7 +650,8 @@ def _uv_install_url() -> str:
 def _uv_dir_env(bfs_dir: Path) -> dict[str, str]:
     """Env vars that pin uv's Python installs, cache, and scratch/temp into
     the install dir instead of AppData (blocked by group policy on locked-down
-    domains; os error 1260). Mirrors install.sh / install.ps1."""
+    domains; os error 1260). install.sh / install.ps1 set the uv pair the same
+    way; the TMP/TEMP/TMPDIR redirect is specific to the frozen installer."""
     return {
         "UV_PYTHON_INSTALL_DIR": str(bfs_dir / ".uv-python"),
         "UV_CACHE_DIR": str(bfs_dir / ".uv-cache"),
@@ -889,6 +915,13 @@ class BFS2Installer:
         for value in {env["UV_PYTHON_INSTALL_DIR"], env["UV_CACHE_DIR"], env["TMP"]}:
             Path(value).mkdir(parents=True, exist_ok=True)
         os.environ.update(env)
+        # CPython caches tempfile.gettempdir() in a module global on first use
+        # and never re-reads TMP/TEMP/TMPDIR, so updating os.environ alone is not
+        # enough: the GUI keeps running between installs, and a second install
+        # into a different directory kept writing wheel downloads and the uv
+        # --overrides file into the FIRST install's .uv-tmp (and died with
+        # FileNotFoundError once that directory was removed).
+        tempfile.tempdir = env["TMP"]
         self.log(f"  Redirecting uv Python/cache/temp into {bfs_dir} (avoids AppData group-policy block)")
         self.log(f"    UV_PYTHON_INSTALL_DIR = {env['UV_PYTHON_INSTALL_DIR']}")
         self.log(f"    UV_CACHE_DIR          = {env['UV_CACHE_DIR']}")
@@ -2632,6 +2665,26 @@ class BFS2Installer:
         bundled = self._find_bundled_prebuilt_wheel(wheel_filename)
         if bundled is not None:
             self.log(f"  Installing bundled {label} wheel {bundled.name}")
+            # Verify the bundled bytes, exactly as the download path does. Being
+            # inside the .exe is not provenance: the staging step fetches from a
+            # release whose assets can be replaced in place (a rebuild of one
+            # package in build-freethreaded-wheels.yml re-uploads all of them),
+            # so an unverified bundle is how a wheel nobody reviewed ships to
+            # every user under the expected filename.
+            hasher = hashlib.sha256()
+            with bundled.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"{label} {abi_tag} bundled wheel SHA256 mismatch — refusing to install.\n"
+                    f"  Wheel:    {bundled}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    f"The installer bundled a different build than {sha_constant} pins — "
+                    "check the staging step in build-installer.yml."
+                )
             result = _run(
                 [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(bundled)],
                 cwd=bfs_dir,
@@ -2962,15 +3015,50 @@ class BFS2Installer:
         expected_sha: str,
         pip_extra_args: list[str] | None = None,
     ) -> None:
-        """Download, SHA256-verify, and install a single prebuilt wheel.
+        """Install a single SHA-pinned prebuilt wheel, bundled copy first.
 
         Shared by the TensorRT py3.14 pre-install steps. ``pip_extra_args`` is
         appended to the install command (e.g. ``--extra-index-url`` so a wheel's
         runtime Requires-Dist resolves). Raises RuntimeError on download failure
         or SHA mismatch; callers decide whether that is fatal (it is not, for the
         optional TRT stack — they wrap accordingly).
+
+        A wheel bundled into the installer wins over the download: it needs no
+        network and no credentials, so it works on end-user machines, where every
+        wheel-release host we use is private and 404s (the failure that left the
+        whole TensorRT stack uninstalled on every 3.14 install). Unlike
+        _preinstall_prebuilt_wheel, the bundled copy is SHA-verified too — a
+        bundled artifact that is not the reviewed one is exactly the drift these
+        pins exist to catch, and the callers' non-fatal wrapper turns it into
+        "no TensorRT" rather than a bad binary.
         """
         wheel_filename = wheel_url.rsplit("/", 1)[-1]
+
+        bundled = self._find_bundled_prebuilt_wheel(wheel_filename)
+        if bundled is not None:
+            self.log(f"  Installing bundled {label} wheel {bundled.name}")
+            hasher = hashlib.sha256()
+            with bundled.open("rb") as fh:
+                for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                    hasher.update(chunk)
+            actual_sha = hasher.hexdigest()
+            if actual_sha != expected_sha:
+                raise RuntimeError(
+                    f"{label} bundled wheel SHA256 mismatch — refusing to install.\n"
+                    f"  Wheel:    {bundled}\n"
+                    f"  Expected: {expected_sha}\n"
+                    f"  Actual:   {actual_sha}\n"
+                    "The installer bundled a different build than the one pinned in "
+                    "bfs2_installer.py — check the staging step in build-installer.yml."
+                )
+            cmd = [self._uv, "pip", "install", "--python", self._venv_python(venv_dir), str(bundled)]
+            cmd += pip_extra_args or []
+            result = _run(cmd, cwd=bfs_dir, log_fn=self.log)
+            if result.returncode != 0:
+                raise RuntimeError(f"{label} bundled wheel install failed: {result.stderr}")
+            self._mark_preinstalled(label)
+            return
+
         with tempfile.TemporaryDirectory(prefix="trt_fork_") as tmpdir:
             local_path = Path(tmpdir) / wheel_filename
             self.log(f"  Downloading {wheel_url}")

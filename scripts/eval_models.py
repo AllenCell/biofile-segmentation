@@ -34,8 +34,84 @@ from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 from pathlib import Path
+
+
+def eval_fingerprint(
+    *, model_path: str, image_dir: str, masks_dir: str, args, n_stacks: int
+) -> dict[str, object]:
+    """Canonical description of what a stored eval result was produced FROM.
+
+    Resume keyed on filename alone would reuse a stale AP whenever anything that
+    changes the numbers changed: a retrained checkpoint at the same path, a
+    different image condition, other suffixes, a different anisotropy. These are
+    paper figures -- silently publishing a previous run's AP is far worse than
+    paying for the re-run.
+
+    The model file's size and mtime are included so a checkpoint overwritten in
+    place (exactly what a re-run of ``bfs train`` does) invalidates the result.
+    """
+    stat = None
+    try:
+        stat = Path(model_path).stat()
+    except OSError:
+        pass
+    return {
+        "model_path": str(model_path),
+        "model_size": getattr(stat, "st_size", None),
+        "model_mtime_ns": getattr(stat, "st_mtime_ns", None),
+        "image_dir": str(image_dir),
+        "masks_dir": str(masks_dir),
+        "mask_suffix": args.mask_suffix,
+        "image_suffix": args.image_suffix,
+        "nuclei_suffix": args.nuclei_suffix,
+        "cell_suffix": args.cell_suffix,
+        "channel": args.channel,
+        "compartment": args.compartment,
+        "anisotropy": args.anisotropy,
+        "eval_max_volumes": args.eval_max_volumes,
+        "n_stacks": n_stacks,
+    }
+
+
+def completed_volume_ap(
+    done_csv: Path, fingerprint: dict[str, object] | None = None, force: bool = False
+) -> dict[str, float] | None:
+    """AP of an already-finished (condition, model), or None if it must be run.
+
+    ``eval_metrics.csv`` is written only after a combination completes, so its
+    presence is the resume marker: a run killed mid-combination leaves no file
+    and is redone rather than half-trusted. Returns None for a missing, empty or
+    unparseable file, and when ``force`` is set.
+
+    Resume matters here because the job is hours long -- 25 3D stacks per
+    combination, 16 combinations -- and without it an interruption at hour nine
+    restarts from zero.
+    """
+    if force or not done_csv.exists() or done_csv.stat().st_size == 0:
+        return None
+    if fingerprint is not None:
+        # No sidecar (a result from before fingerprinting) is treated as
+        # unverifiable and re-run: a stale AP in a figure is worse than the cost.
+        sidecar = done_csv.with_name("eval_inputs.json")
+        try:
+            stored = json.loads(sidecar.read_text())
+        except (OSError, ValueError):
+            return None
+        if stored != fingerprint:
+            return None
+    try:
+        with done_csv.open(newline="") as fh:
+            ap = {
+                str(r["iou_threshold"]): float(r["average_precision"])
+                for r in csv.DictReader(fh)
+                if r.get("mode", "volume") == "volume"
+            }
+    except (KeyError, ValueError, OSError):
+        return None  # truncated or foreign CSV: redo the combination
+    return ap or None
 
 
 def _parse_pairs(spec: str) -> list[tuple[str, str]]:
@@ -62,7 +138,19 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--output-dir", required=True)
     ap.add_argument("--channel", type=int, default=1)
     ap.add_argument("--mask-suffix", default="_cp_masks.tif")
+    ap.add_argument(
+        "--force",
+        action="store_true",
+        help="re-evaluate combinations that already have eval_metrics.csv (default: resume/skip them)",
+    )
     ap.add_argument("--compartment", default="nuclei")
+    # The cell compartment pairs a nuclei image with a cell image per stack. The
+    # defaults ("_nuclei.tif"/"_cell.tif") match neither BFS's channel exports nor
+    # what `bfs train` was given, so without these the pairing silently yields 0
+    # stacks and every model "evaluates" on nothing.
+    ap.add_argument("--image-suffix", default=".tif", help="nuclei-compartment image suffix")
+    ap.add_argument("--nuclei-suffix", default="_nuclei.tif", help="cell compartment: nuclei-channel suffix")
+    ap.add_argument("--cell-suffix", default="_cell.tif", help="cell compartment: cell-channel suffix")
     ap.add_argument("--anisotropy", type=float, default=1.0)
     ap.add_argument("--eval-batch-size", type=int, default=64)
     ap.add_argument("--eval-max-volumes", type=int, default=0, help="0 = all stacks")
@@ -129,13 +217,55 @@ def main(argv: list[str]) -> int:
             masks_dir=Path(args.masks_dir),
             compartment=args.compartment,
             mask_suffix=args.mask_suffix,
+            image_suffix=args.image_suffix,
+            nuclei_suffix=args.nuclei_suffix,
+            cell_suffix=args.cell_suffix,
             channel=args.channel,
             recursive=True,
         )
         print(f"[{cond}] {len(pairs)} stacks from {image_dir}", flush=True)
+        # A pairing miss (wrong mask/channel suffix) yields zero stacks, and the run
+        # would otherwise "succeed" having evaluated nothing -- which cost a whole
+        # night of idle GPU once. Fail loudly instead.
+        if not pairs:
+            # Print the VALUES, not just the flag names: the failure is almost
+            # always a suffix that does not match this project's exports, and the
+            # fastest way to see it is next to the filenames on disk.
+            detail = (
+                f"mask_suffix={args.mask_suffix!r}, channel={args.channel!r}, "
+                f"compartment={args.compartment!r}, image_suffix={args.image_suffix!r}"
+            )
+            if args.compartment == "cell":
+                detail += f", nuclei_suffix={args.nuclei_suffix!r}, cell_suffix={args.cell_suffix!r}"
+            raise SystemExit(
+                f"condition {cond!r}: no image/mask pairs under {image_dir} against "
+                f"{args.masks_dir}.\nPairing used: {detail}.\n"
+                f"For --compartment cell the mask suffix must strip the channel token too "
+                f"(e.g. '_C0_T0001_cp_masks.tif'), so the nuclei/cell suffixes append to a "
+                f"bare stem rather than one that already ends in a channel."
+            )
         for name, model_path in models:
             model_out = out_root / cond / f"model_{name}"
             model_out.mkdir(parents=True, exist_ok=True)
+
+            # Resume: a (condition, model) whose eval_metrics.csv exists is done.
+            # This job is hours long -- 25 3D stacks per combination -- and without
+            # this an interruption at hour nine restarts from zero. eval_metrics.csv
+            # is written only after the combination completes, so a run killed
+            # mid-combination leaves no file and is redone rather than half-trusted.
+            done_csv = model_out / "eval_metrics.csv"
+            fingerprint = eval_fingerprint(
+                model_path=model_path, image_dir=image_dir,
+                masks_dir=args.masks_dir, args=args, n_stacks=len(pairs),
+            )
+            vol_ap = completed_volume_ap(done_csv, fingerprint, force=args.force)
+            if vol_ap is not None:
+                print(f"  -> SKIP {name}/{cond}: already evaluated ({done_csv})", flush=True)
+                row = {"condition": cond, "model": name, "n_stacks": len(pairs), "resumed": True}
+                row.update({f"ap_{k}": v for k, v in vol_ap.items()})
+                summary.append(row)
+                continue
+
             staging = StagingInfo(
                 train_dir=model_out,
                 test_dir=model_out,
@@ -158,6 +288,9 @@ def main(argv: list[str]) -> int:
                 output_dir=model_out,
                 compartment=args.compartment,
                 mask_suffix=args.mask_suffix,
+                image_suffix=args.image_suffix,
+                nuclei_suffix=args.nuclei_suffix,
+                cell_suffix=args.cell_suffix,
                 anisotropy=args.anisotropy,
                 eval_mode="volume",
                 eval_max_volumes=args.eval_max_volumes,
@@ -171,6 +304,9 @@ def main(argv: list[str]) -> int:
             print(f"  -> eval model {name} on {cond} ({len(pairs)} stacks, GPUs {devices})", flush=True)
             vol_ap, csv_path, _ = _volumetric_eval(None, model_path, request, staging, model_out, devices)
             write_eval_metrics_csv({"volume": vol_ap}, model_out / "eval_metrics.csv")
+            # Written AFTER the metrics, so an interrupted combination leaves no
+            # sidecar and is re-run rather than resumed against unknown inputs.
+            (model_out / "eval_inputs.json").write_text(json.dumps(fingerprint, indent=2, sort_keys=True))
             plot_eval_metrics({"volume": vol_ap}, model_out / "eval_metrics.png")
             row = {"condition": cond, "model": name, "n_stacks": len(pairs)}
             row.update({f"ap_{k}": v for k, v in vol_ap.items()})
