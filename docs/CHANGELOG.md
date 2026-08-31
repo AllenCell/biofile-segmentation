@@ -5,6 +5,52 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.30.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.5...v2.30.0) (2026-08-09)
+
+
+### Added
+
+* **features:** compute radial distribution in 3D instead of refusing it (N07/N08) ([#626](https://github.com/AllenCell/biofile-segmentation/issues/626)) ([bab11b0](https://github.com/AllenCell/biofile-segmentation/commit/bab11b02d9cd772fa43836c1bb1fa70681476a8c))
+
+
+### Fixed
+
+* **api:** authenticate, confine paths and repair the pipeline/cancel endpoints ([#605](https://github.com/AllenCell/biofile-segmentation/issues/605)) ([e7b7335](https://github.com/AllenCell/biofile-segmentation/commit/e7b73351e961871769f26e21a04455fdfb2c8d36))
+* **api:** repair the classifier training path and correct its class labels ([#607](https://github.com/AllenCell/biofile-segmentation/issues/607)) ([3930768](https://github.com/AllenCell/biofile-segmentation/commit/393076800433c22c7516af9512c3ca8da16bc068))
+* **api:** validate run_id and harden the SQL fragment guard in analytics queries ([#604](https://github.com/AllenCell/biofile-segmentation/issues/604)) ([08509fe](https://github.com/AllenCell/biofile-segmentation/commit/08509fec0eff419fadaaa2ede92d42183109b96d))
+* carry uv override-dependencies into bundled installer ([#624](https://github.com/AllenCell/biofile-segmentation/issues/624)) ([ca2d000](https://github.com/AllenCell/biofile-segmentation/commit/ca2d000f0a9e4c012e449edd585fab698840cfef))
+* **cli:** propagate non-zero exit codes so failed runs stop reporting success ([#602](https://github.com/AllenCell/biofile-segmentation/issues/602)) ([c110b80](https://github.com/AllenCell/biofile-segmentation/commit/c110b8052af1231f7a90899168dfeacdda889db2))
+* correctness batch — structure features, ND2 channel mapping, outlier splitter, tuner, CLI ([#618](https://github.com/AllenCell/biofile-segmentation/issues/618)) ([aaaa584](https://github.com/AllenCell/biofile-segmentation/commit/aaaa58438ec9067e75ca5d30a828ca202a65ac83))
+* **deps:** make pyproject.toml the single source of truth for CP3 pins ([#611](https://github.com/AllenCell/biofile-segmentation/issues/611)) ([f8326cc](https://github.com/AllenCell/biofile-segmentation/commit/f8326ccac5d7aedd1b9d42e84969a2a5abdc4e21))
+* **features:** correct the 2D radial Zernikes and implement them in 3D ([#630](https://github.com/AllenCell/biofile-segmentation/issues/630)) ([42b6da3](https://github.com/AllenCell/biofile-segmentation/commit/42b6da300a6dca17867a8a45c7cb8b1f159f131e))
+* **postprocessing:** encode CPU zarr chunks with the codec the array declares ([#631](https://github.com/AllenCell/biofile-segmentation/issues/631)) ([7998d1c](https://github.com/AllenCell/biofile-segmentation/commit/7998d1cfba9a1c0d774d2dadf81fdc3d26feecce))
+* **postprocessing:** publish OME-Zarr stores atomically and unwind failed stage threads ([#628](https://github.com/AllenCell/biofile-segmentation/issues/628)) ([aa487ff](https://github.com/AllenCell/biofile-segmentation/commit/aa487ffdd9bef0c663e6f03315109c2a38609150))
+* **postprocessing:** stop OME-Zarr conversion publishing silently incomplete arrays ([#606](https://github.com/AllenCell/biofile-segmentation/issues/606)) ([ca45969](https://github.com/AllenCell/biofile-segmentation/commit/ca4596930689d6c786a0ff5edc28b9b59a9a0a61))
+* **segmentation,features,tracking:** correct GPU/CPU divergence and 3D radial measurements ([#619](https://github.com/AllenCell/biofile-segmentation/issues/619)) ([3cf6e2c](https://github.com/AllenCell/biofile-segmentation/commit/3cf6e2c93c8084245c5a673978cd342befcd0c34))
+* **segmentation:** repair the broken steps.py API and stop fusing touching nuclei ([#616](https://github.com/AllenCell/biofile-segmentation/issues/616)) ([b0a78de](https://github.com/AllenCell/biofile-segmentation/commit/b0a78de87e4b85df3f179b3e9c8d53e4b359d1ea))
+* **test:** only defer typing's TYPE_CHECKING in the import-cycle scan ([#627](https://github.com/AllenCell/biofile-segmentation/issues/627)) ([a267e40](https://github.com/AllenCell/biofile-segmentation/commit/a267e40ba9ffbceee7a24e324c54882144620810))
+* **ui,visualization:** bound the contact-sheet cache, align overlay timepoints, stop inventing TIFF shapes ([#620](https://github.com/AllenCell/biofile-segmentation/issues/620)) ([573b403](https://github.com/AllenCell/biofile-segmentation/commit/573b403b804f7e9123c8a67400fb876dcc05b9ca))
+* **ui:** correct scene discovery, projection params and export success reporting ([#610](https://github.com/AllenCell/biofile-segmentation/issues/610)) ([03dafd3](https://github.com/AllenCell/biofile-segmentation/commit/03dafd3f3cbcd5a7df700632390cecb7b2557c57))
+* **ui:** let the output tree decide which stages are complete ([#625](https://github.com/AllenCell/biofile-segmentation/issues/625)) ([372d518](https://github.com/AllenCell/biofile-segmentation/commit/372d51815c98c1ad26d534c8dec77b739c7bd068))
+
+
+### Changed
+
+* **config:** resolve symbol collisions and guard import cycles ([#613](https://github.com/AllenCell/biofile-segmentation/issues/613)) ([60ad94c](https://github.com/AllenCell/biofile-segmentation/commit/60ad94cc4e633b9eb099f03819274ee589b20d3c))
+* **features:** remove dead code and de-loop the Manders/RWC coefficients ([#612](https://github.com/AllenCell/biofile-segmentation/issues/612)) ([0fae7a4](https://github.com/AllenCell/biofile-segmentation/commit/0fae7a491bf7964d85daa5fdc8e88934ccf7d91d))
+
+
+### Documentation
+
+* **gpu:** add an A/B verification harness and record the GPU verdicts ([#621](https://github.com/AllenCell/biofile-segmentation/issues/621)) ([3bae755](https://github.com/AllenCell/biofile-segmentation/commit/3bae755268f584d0f299f3507a6bf78e987978fb))
+* **workflows:** regenerate HTML [skip ci] ([990743a](https://github.com/AllenCell/biofile-segmentation/commit/990743a00bc96ba105bd8b6dea8fa1a7d73de4bf))
+* **workflows:** regenerate HTML [skip ci] ([e7fe9f1](https://github.com/AllenCell/biofile-segmentation/commit/e7fe9f1437bae9a2cff266901717a6d5c997598c))
+
+
+### Testing
+
+* **features:** fix the fake-CuPy shim so GPU-machine runs stop failing ([#609](https://github.com/AllenCell/biofile-segmentation/issues/609)) ([32f7b1f](https://github.com/AllenCell/biofile-segmentation/commit/32f7b1ff1c2844bc545566897b1c89d166067f5b))
+
 ## [2.29.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.4...v2.29.5) (2026-08-07)
 
 
