@@ -22,6 +22,7 @@ aiohttp==3.14.3
     # via
     #   aiobotocore
     #   fsspec
+    #   napari-ome-zarr
     #   ome-zarr
     #   s3fs
 aioitertools==0.13.0
@@ -64,11 +65,11 @@ bioio-base==3.5.0
     #   bioio-ome-tiff
     #   bioio-ome-zarr
     #   bioio-tifffile
-bioio-nd2==2.3.1
+bioio-nd2==2.4.0
     # via bfs2 (pyproject.toml)
 bioio-ome-tiff==1.4.0
     # via bfs2 (pyproject.toml)
-bioio-ome-zarr==3.6.0
+bioio-ome-zarr==3.8.0
     # via bfs2 (pyproject.toml)
 bioio-tifffile==1.3.0
     # via bfs2 (pyproject.toml)
@@ -94,7 +95,7 @@ certifi==2026.7.22
     # via
     #   napari
     #   requests
-charset-normalizer==3.4.9
+charset-normalizer==3.5.1
     # via requests
 choreographer==1.3.0
     # via kaleido
@@ -117,18 +118,18 @@ comm==0.2.3
     #   ipykernel
 contourpy==1.3.3
     # via matplotlib
-cp-measure==0.1.19
+cp-measure==0.2.0
     # via bfs2 (pyproject.toml)
 cuda-bindings==13.3.1
     # via torch
-cuda-pathfinder==1.6.0
+cuda-pathfinder==1.6.1
     # via
     #   bfs2 (pyproject.toml)
     #   cuda-bindings
     #   cupy-cuda13x
 cuda-toolkit==13.2.1
     # via torch
-cupy-cuda13x==14.1.1
+cupy-cuda13x==14.2.0
     # via bfs2 (pyproject.toml)
 cycler==0.12.1
     # via matplotlib
@@ -183,7 +184,7 @@ fastremap==1.20.0
     # via
     #   cellpose
     #   fill-voids
-filelock==3.32.2
+filelock==3.32.3
     # via torch
 fill-voids==2.1.2
     # via cellpose
@@ -233,12 +234,12 @@ httptools==0.8.0
     # via streamlit
 hydra-core==1.3.5
     # via bfs2 (pyproject.toml)
-idna==3.18
+idna==3.19
     # via
     #   anyio
     #   requests
     #   yarl
-imagecodecs==2026.6.26
+imagecodecs==2026.8.16
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -328,7 +329,7 @@ logistro==2.0.1
     # via
     #   choreographer
     #   kaleido
-lxml==6.1.1
+lxml==6.1.2
     # via ome-types
 magicgui==0.10.2
     # via
@@ -381,7 +382,7 @@ napari-console==0.1.4
     # via napari
 napari-matplotlib==3.0.2
     # via napari-arboretum
-napari-ome-zarr==0.9.0
+napari-ome-zarr==0.10.0
     # via bfs2 (pyproject.toml)
 napari-plugin-engine==0.2.1
     # via napari
@@ -414,7 +415,7 @@ networkx==3.6.1
     #   geff
     #   scikit-image
     #   torch
-npe2==0.8.3
+npe2==0.9.0
     # via
     #   napari
     #   napari-plugin-manager
@@ -536,7 +537,7 @@ opencv-python-headless==4.14.0.94
     # via
     #   bfs2 (pyproject.toml)
     #   cellpose
-orjson==3.11.9
+orjson==3.12.0
     # via kaleido
 packaging==26.3
     # via
@@ -577,8 +578,9 @@ partd==1.4.2
     # via dask
 pexpect==4.9.0
     # via ipython
-pillow==11.3.0
+pillow==12.3.0
     # via
+    #   --override (workspace)
     #   centrosome
     #   imageio
     #   matplotlib
@@ -593,7 +595,7 @@ pint==0.25.3
     #   ome-types
 pip==26.2.1
     # via napari-plugin-manager
-platformdirs==4.11.2
+platformdirs==4.11.3
     # via
     #   choreographer
     #   jupyter-core
@@ -636,7 +638,7 @@ ptyprocess==0.7.0
     # via pexpect
 pure-eval==0.2.3
     # via stack-data
-pyarrow==24.0.0
+pyarrow==25.0.1
     # via
     #   bfs2 (pyproject.toml)
     #   streamlit
@@ -674,7 +676,7 @@ pydantic-zarr==0.10.0
     # via ome-zarr-models
 pydeck==0.9.3
     # via streamlit
-pygments==2.20.0
+pygments==2.21.0
     # via
     #   ipython
     #   ipython-pygments-lexers
@@ -690,13 +692,13 @@ pyparsing==3.3.2
     # via matplotlib
 pyproject-hooks==1.2.0
     # via build
-pyside6==6.10.3
+pyside6==6.11.2
     # via
     #   bfs2 (pyproject.toml)
     #   napari
-pyside6-addons==6.10.3
+pyside6-addons==6.11.2
     # via pyside6
-pyside6-essentials==6.10.3
+pyside6-essentials==6.11.2
     # via
     #   pyside6
     #   pyside6-addons
@@ -707,7 +709,7 @@ python-dateutil==2.9.0.post0
     #   jupyter-client
     #   matplotlib
     #   pandas
-python-dotenv==1.2.2
+python-dotenv==1.2.3
     # via pydantic-settings
 python-multipart==0.0.32
     # via streamlit
@@ -750,6 +752,7 @@ referencing==0.37.0
 requests==2.34.2
     # via
     #   dash
+    #   napari-ome-zarr
     #   ome-zarr
     #   pooch
     #   pyconify
@@ -804,7 +807,7 @@ setuptools==81.0.0
     #   torch
 shellingham==1.5.4
     # via typer
-shiboken6==6.10.3
+shiboken6==6.11.2
     # via
     #   pyside6
     #   pyside6-addons
@@ -817,11 +820,11 @@ sortedcontainers==2.4.0
     # via distributed
 stack-data==0.6.3
     # via ipython
-starlette==1.3.1
+starlette==1.6.0
     # via
     #   fastapi
     #   streamlit
-streamlit==1.61.1
+streamlit==1.62.0
     # via bfs2 (pyproject.toml)
 structlog==26.1.0
     # via bfs2 (pyproject.toml)
@@ -834,13 +837,11 @@ sympy==1.14.0
     # via torch
 tblib==3.2.2
     # via distributed
-tenacity==9.1.4
-    # via streamlit
 termcolor==3.3.0
     # via fire
 threadpoolctl==3.6.0
     # via scikit-learn
-tifffile==2026.7.31
+tifffile==2026.8.16
     # via
     #   bfs2 (pyproject.toml)
     #   bioio-ome-tiff
@@ -920,7 +921,7 @@ typing-extensions==4.16.0
     #   typing-inspection
     #   xsdata
     #   zarr
-typing-inspection==0.4.3
+typing-inspection==0.4.4
     # via
     #   fastapi
     #   pydantic
@@ -933,7 +934,7 @@ urllib3==2.7.0
     # via
     #   botocore
     #   requests
-uvicorn==0.52.1
+uvicorn==0.52.4
     # via
     #   bfs2 (pyproject.toml)
     #   streamlit
@@ -949,7 +950,7 @@ watchdog==6.0.0
     # via streamlit
 wcwidth==0.8.2
     # via prompt-toolkit
-webencodings==0.5.1
+webencodings==0.6.1
     # via tinycss2
 websockets==16.1.1
     # via streamlit

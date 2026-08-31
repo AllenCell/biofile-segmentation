@@ -445,6 +445,17 @@ docs = ["mkdocs>=1.6"]
         # reports paths relative to REPO. INSTALLER_PY stays real — it is only
         # read, and it is the source of truth the fragment is rendered from.
         monkeypatch.setattr(sync_deps, "FORK_PINS_SH", tmp_path / "install" / "fork_wheel_pins.sh")
+        # requirements-ci.txt is an INPUT as well as an output: the generator
+        # preserves its curated package list and rewrites only the versions from
+        # the lockfile, so the fake repo has to contain both. Seeded out of date
+        # on purpose, so this run has drift to report.
+        ci = req_dir / "requirements-ci.txt"
+        ci.write_text("# curated\nnumpy==1.0.0\n", encoding="utf-8")
+        ci_before = ci.read_text(encoding="utf-8")
+        locked_dir = req_dir / "locked"
+        locked_dir.mkdir()
+        (locked_dir / sync_deps.DEFAULT_LOCK_FILENAME).write_text("numpy==2.5.2\n", encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", locked_dir)
         # --skip-locks avoids spinning up uv pip compile in the unit test;
         # see TestLockfileGeneration below for direct coverage of that path.
         monkeypatch.setattr(sys, "argv", ["sync_deps.py", "--check", "--skip-locks"])
@@ -456,7 +467,10 @@ docs = ["mkdocs>=1.6"]
         # Verify no files were written — including the redirected fork-pin
         # fragment, which is the whole point of the FORK_PINS_SH monkeypatch.
         assert not list(env_dir.glob("*.yml"))
-        assert not list(req_dir.glob("*.txt"))
+        # Only the seeded input survives, and --check must not have rewritten it
+        # even though its numpy pin is out of sync with the lockfile.
+        assert [f.name for f in req_dir.glob("*.txt")] == ["requirements-ci.txt"]
+        assert ci.read_text(encoding="utf-8") == ci_before
         assert not sync_deps.FORK_PINS_SH.exists()
 
 
@@ -806,3 +820,163 @@ def test_cp3_packages_still_routes_czi_through_pylibczirw():
 
     assert any(p.startswith("pylibczirw") for p in packages)
     assert not any(p.startswith(("bioio-czi", "aicspylibczi")) for p in packages)
+
+
+# ---------------------------------------------------------------------------
+# generate_requirements_ci
+# ---------------------------------------------------------------------------
+
+
+class TestGenerateRequirementsCI:
+    """requirements-ci.txt is what the test jobs install, so its pins are a
+    claim about what CI exercises. Forty of sixty-four had drifted from the
+    resolved lockfile before this generator existed."""
+
+    @pytest.mark.unit
+    def test_rewrites_pins_from_the_lockfile(self, tmp_path, monkeypatch):
+        lock = tmp_path / "locked" / sync_deps.DEFAULT_LOCK_FILENAME
+        lock.parent.mkdir(parents=True)
+        lock.write_text("numpy==2.5.2\n    # via foo\nstreamlit==1.62.0\n", encoding="utf-8")
+        ci = tmp_path / "requirements-ci.txt"
+        ci.write_text("# Core\nnumpy==2.4.3\nstreamlit==1.55.0\n", encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", lock.parent)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", tmp_path)
+
+        out = sync_deps.generate_requirements_ci()
+
+        assert "numpy==2.5.2" in out
+        assert "streamlit==1.62.0" in out
+        assert "1.55.0" not in out
+
+    @pytest.mark.unit
+    def test_preserves_comments_blank_lines_and_order(self, tmp_path, monkeypatch):
+        """The curation is the point of the file — only versions are derived."""
+        lock = tmp_path / "locked" / sync_deps.DEFAULT_LOCK_FILENAME
+        lock.parent.mkdir(parents=True)
+        lock.write_text("numpy==2.5.2\n", encoding="utf-8")
+        ci = tmp_path / "requirements-ci.txt"
+        ci.write_text("# why torch is excluded\n\nnumpy==2.4.3\n\n# trailing note\n", encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", lock.parent)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", tmp_path)
+
+        assert sync_deps.generate_requirements_ci() == ("# why torch is excluded\n\nnumpy==2.5.2\n\n# trailing note\n")
+
+    @pytest.mark.unit
+    def test_keeps_pins_absent_from_the_lockfile(self, tmp_path, monkeypatch):
+        """btrack/h5py/numba/llvmlite have no LOCK_EXTRAS path, so there is
+        nothing authoritative to copy and their hand-written pin must survive."""
+        lock = tmp_path / "locked" / sync_deps.DEFAULT_LOCK_FILENAME
+        lock.parent.mkdir(parents=True)
+        lock.write_text("numpy==2.5.2\n", encoding="utf-8")
+        ci = tmp_path / "requirements-ci.txt"
+        ci.write_text("numpy==2.4.3\nnumba==0.67.0\n", encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", lock.parent)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", tmp_path)
+
+        assert "numba==0.67.0" in sync_deps.generate_requirements_ci()
+
+    @pytest.mark.unit
+    def test_normalizes_names_across_the_two_files(self, tmp_path, monkeypatch):
+        """uv writes `cp-measure`; requirements-ci.txt writes `cp_measure`."""
+        lock = tmp_path / "locked" / sync_deps.DEFAULT_LOCK_FILENAME
+        lock.parent.mkdir(parents=True)
+        lock.write_text("cp-measure==0.2.0\n", encoding="utf-8")
+        ci = tmp_path / "requirements-ci.txt"
+        ci.write_text("cp_measure==0.1.19\n", encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", lock.parent)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", tmp_path)
+
+        assert sync_deps.generate_requirements_ci().strip() == "cp_measure==0.2.0"
+
+    @pytest.mark.unit
+    def test_refuses_to_rewrite_from_an_empty_lockfile(self, tmp_path, monkeypatch):
+        """Silently emitting an unpinned file would be far worse than failing:
+        CI would install whatever resolved that day and still report green."""
+        lock = tmp_path / "locked" / sync_deps.DEFAULT_LOCK_FILENAME
+        lock.parent.mkdir(parents=True)
+        lock.write_text("# no pins here\n", encoding="utf-8")
+        ci = tmp_path / "requirements-ci.txt"
+        ci.write_text("numpy==2.4.3\n", encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", lock.parent)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", tmp_path)
+
+        with pytest.raises(SystemExit, match="empty lockfile"):
+            sync_deps.generate_requirements_ci()
+
+    @pytest.mark.unit
+    def test_uses_the_freshly_generated_lock_not_the_committed_one(self, tmp_path, monkeypatch):
+        """A full sync writes new lockfiles in the same pass.
+
+        Reading the committed lock here would emit CI pins one generation behind
+        the lockfiles the same run is about to write, and the next
+        `--check --skip-locks` would fail on drift the script itself created.
+        Every other test in this class runs the --skip-locks path, which cannot
+        observe the ordering.
+        """
+        lock = tmp_path / "locked" / sync_deps.DEFAULT_LOCK_FILENAME
+        lock.parent.mkdir(parents=True)
+        lock.write_text("numpy==2.4.3\n", encoding="utf-8")  # the OLD committed lock
+        ci = tmp_path / "requirements-ci.txt"
+        ci.write_text("numpy==2.4.3\n", encoding="utf-8")
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", lock.parent)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", tmp_path)
+
+        out = sync_deps.generate_requirements_ci("numpy==2.5.2\n")  # this run's lock
+
+        assert "numpy==2.5.2" in out, "must follow the in-memory lock, not the committed one"
+        assert "2.4.3" not in out
+
+    @pytest.mark.unit
+    def test_full_sync_leaves_lock_and_ci_pins_matching(self, tmp_path, monkeypatch):
+        """End-to-end guard on the same ordering, through main().
+
+        Simulates one `python scripts/sync_deps.py` (no --skip-locks) against a
+        lock resolve that returns a bumped numpy, and asserts the two files it
+        writes agree. This is the exact scenario sync-deps.yml runs post-merge.
+        """
+        pyproject = tmp_path / "pyproject.toml"
+        pyproject.write_text(
+            '[project]\nname = "t"\nversion = "0.1.0"\ndependencies = ["numpy>=2.4"]\n\n'
+            '[project.optional-dependencies]\ngpu = ["torch>=2.11"]\n'
+            'dev = ["pytest>=9.0"]\ndocs = ["mkdocs>=1.6"]\n',
+            encoding="utf-8",
+        )
+        env_dir = tmp_path / "install" / "environments"
+        req_dir = tmp_path / "install" / "requirements"
+        locked_dir = req_dir / "locked"
+        env_dir.mkdir(parents=True)
+        locked_dir.mkdir(parents=True)
+        (req_dir / "requirements-ci.txt").write_text("# curated\nnumpy==2.4.3\n", encoding="utf-8")
+        (locked_dir / sync_deps.DEFAULT_LOCK_FILENAME).write_text("numpy==2.4.3\n", encoding="utf-8")
+
+        monkeypatch.setattr(sync_deps, "REPO", tmp_path)
+        monkeypatch.setattr(sync_deps, "PYPROJECT", pyproject)
+        monkeypatch.setattr(sync_deps, "ENV_DIR", env_dir)
+        monkeypatch.setattr(sync_deps, "REQ_DIR", req_dir)
+        monkeypatch.setattr(sync_deps, "LOCKED_DIR", locked_dir)
+        monkeypatch.setattr(sync_deps, "FORK_PINS_SH", tmp_path / "install" / "fork_wheel_pins.sh")
+        # The resolve returns a BUMPED numpy, which is what makes the ordering
+        # observable: the committed lock still says 2.4.3.
+        monkeypatch.setattr(
+            sync_deps,
+            "generate_locked_files",
+            lambda: {locked_dir / sync_deps.DEFAULT_LOCK_FILENAME: "numpy==2.5.2\n"},
+        )
+        monkeypatch.setattr(sync_deps, "check_cp3_packages", lambda _core: [])
+        monkeypatch.setattr(sys, "argv", ["sync_deps.py"])
+
+        sync_deps.main()
+
+        lock_after = (locked_dir / sync_deps.DEFAULT_LOCK_FILENAME).read_text(encoding="utf-8")
+        ci_after = (req_dir / "requirements-ci.txt").read_text(encoding="utf-8")
+        assert "numpy==2.5.2" in lock_after
+        assert "numpy==2.5.2" in ci_after, (
+            f"one full sync left requirements-ci.txt behind the lockfile it wrote: {ci_after!r}"
+        )
+
+    @pytest.mark.unit
+    def test_committed_file_is_in_sync_with_the_committed_lockfile(self):
+        """The invariant itself, on the real tree — this is what CI Lint's
+        `--check --skip-locks` enforces on every PR."""
+        actual = (sync_deps.REQ_DIR / "requirements-ci.txt").read_text(encoding="utf-8")
+        assert sync_deps.generate_requirements_ci() == actual

@@ -24,6 +24,12 @@ on:
       - 'setup.py'
       - '.github/workflows/test.yml'
   pull_request:
+    # `ready_for_review` is load-bearing for the draft gates below. The default
+    # types are opened/synchronize/reopened, none of which fire when a draft is
+    # marked ready — so without it a PR drafted from the first commit would
+    # reach "ready for review" having never run a test job, and nothing would
+    # trigger one until the next push.
+    types: [ opened, synchronize, reopened, ready_for_review ]
     branches: [ main, develop ]
     paths:
       - 'bfs2/**'
@@ -49,6 +55,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Least privilege, and load-bearing now that these jobs can run on a self-hosted
+# machine. With no permissions block the GITHUB_TOKEN takes the repository
+# default, which on this repo is read/write; actions/checkout then persists that
+# token into .git/config, where a non-ephemeral runner keeps it in the workspace
+# between jobs. Nothing here does an authenticated git operation — the Codecov
+# uploads use CODECOV_TOKEN, not GITHUB_TOKEN — so read is enough.
+permissions:
+  contents: read
+
 env:
   # Reduce pip verbosity and disable progress bars for faster installs
   PIP_DISABLE_PIP_VERSION_CHECK: 1
@@ -57,16 +72,49 @@ env:
   # Use CPU-only torch to save disk space in CI
   PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
 
+# Runner selection is indirected through repository variables so a self-hosted
+# machine can take over without editing this file per-environment:
+#
+#   vars.LINUX_RUNNER    e.g. "bfs-wsl"    (unset -> ubuntu-latest)
+#   vars.WINDOWS_RUNNER  e.g. "bfs-win"    (unset -> windows-latest)
+#
+# Unset is the safe default, and that matters for two reasons beyond
+# convenience. This file is mirrored verbatim to the PUBLIC
+# AllenCell/biofile-segmentation repo (it is not in NEVER_SYNC_RE), which has no
+# self-hosted runner — a hardcoded label there would leave every job queued
+# until it timed out. And clearing the variable is the one-step rollback when
+# the workstation is off or being reinstalled: the next run goes back to hosted.
+#
+# Two things follow from a self-hosted runner not being a fresh VM:
+#
+#   * Every job installs into a workspace-local `.venv` rather than with
+#     `--system`. A --system install would put the job's whole dependency set
+#     into the box's own interpreter and leave it there — mutating a developer
+#     machine, and letting one job's leftovers decide the next job's result,
+#     which is the exact failure CI exists to rule out. VIRTUAL_ENV points
+#     `uv pip` at the venv and GITHUB_PATH puts its console scripts (pytest,
+#     ruff, mkdocs, pip-audit) first, so no later step needs to know. On hosted
+#     runners this costs one extra second and changes nothing.
+#
+#   * `enable-cache` is on only while hosted. actions/cache round-trips the uv
+#     cache to GitHub storage, which is a billed SKU (Actions Cache Storage) and
+#     pure overhead on a machine where that cache already persists in the runner
+#     user's home between jobs.
+#
+# See docs/self-hosted-runners.md for registration and the security rules
+# (never register a runner on the public mirror).
 jobs:
   # Fast lint job runs first - fails fast before expensive tests
   lint:
     name: Lint
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 10
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Python 3.13
       uses: actions/setup-python@v7
@@ -76,10 +124,19 @@ jobs:
     - name: Install uv for fast package management
       uses: astral-sh/setup-uv@v7
       with:
-        enable-cache: true
+        # Hosted only — see the runner note above `jobs:`.
+        enable-cache: ${{ vars.LINUX_RUNNER == '' }}
+
+    # Keeps this job's installs off a self-hosted box's own interpreter (see
+    # the runner note above `jobs:`).
+    - name: Create isolated virtualenv
+      run: |
+        uv venv .venv --python 3.13
+        echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+        echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
 
     - name: Install linting tools
-      run: uv pip install --system ruff mypy pip-audit
+      run: uv pip install ruff mypy pip-audit
 
     - name: Verify dependency files are in sync
       run: |
@@ -102,12 +159,21 @@ jobs:
     # advisories before this, so a known-vulnerable pin could sit in
     # install/requirements/ indefinitely.
     #
-    # Scope note: only the fully-pinned, index-line-free files are audited.
-    # `--no-deps` makes pip-audit parse the file instead of resolving it, but a
+    # `--no-deps` alone does NOT stop pip-audit from resolving: it still builds a
+    # throwaway venv and runs `pip install --dry-run -r <file>`, which is why a
     # file carrying `--index-url` / `--extra-index-url` (requirements.txt,
-    # requirements-gpu.txt, locked/*.txt) still sends
-    # pip-audit through a real pip dry-run, which fails building numba on
-    # Python 3.13. requirements-ci.txt is the set CI actually installs.
+    # requirements-gpu.txt, locked/*.txt) fell over building numba on 3.13.
+    # `--disable-pip` is the flag that actually makes it parse the pinned file,
+    # and it is now required for requirements-ci.txt for a second reason: it pins
+    # pillow==12.3.0, which only resolves under pyproject's [tool.uv]
+    # override-dependencies (centrosome declares a blanket `pillow<12`). uv
+    # honours that table, pip has no override mechanism at all, so the pip
+    # dry-run would die with ResolutionImpossible instead of reporting anything.
+    #
+    # Scope note: requirements-ci.txt is the set CI actually installs.
+    # requirements-gpu.txt is auditable by neither path — it carries an
+    # `--extra-index-url` for pypi.nvidia.com (so the pip path needs the real
+    # index) and unpinned ranges (so --disable-pip rejects it).
     #
     # Non-blocking on purpose: advisory databases change without any commit of
     # ours, so a blocking gate would red unrelated PRs the day a new CVE lands
@@ -126,10 +192,18 @@ jobs:
         for req in install/requirements/requirements-ci.txt \
                    install/requirements/requirements-dev.txt \
                    install/requirements/requirements-docs.txt; do
+          # --disable-pip only accepts exact pins. requirements-ci.txt is fully
+          # pinned so it is parsed directly; requirements-{dev,docs}.txt carry
+          # ranges (`pytest>=9.0`), which --disable-pip rejects outright, so
+          # those keep going through pip's resolver to pick concrete versions.
+          audit_args=(--no-deps)
+          case "$req" in
+            *requirements-ci.txt) audit_args+=(--disable-pip) ;;
+          esac
           echo "::group::pip-audit $req"
           echo "### \`$req\`" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          if pip-audit --no-deps --requirement "$req" --progress-spinner off 2>&1 \
+          if pip-audit "${audit_args[@]}" --requirement "$req" --progress-spinner off 2>&1 \
               | tee -a "$GITHUB_STEP_SUMMARY"; then
             :
           else
@@ -146,13 +220,21 @@ jobs:
   # Primary test job - Linux only for cost efficiency (1x multiplier)
   test-linux:
     name: Test (Linux)
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 30
     needs: lint  # Only run tests if lint passes
+    # Draft PRs do not pay for the test matrix. A branch here takes ~10 pushes
+    # before it is ready, and each one was running the full matrix; Lint and
+    # Docs Build still run on every draft push (~3 billable minutes) so the
+    # fast signal is unchanged. Marking the PR ready fires `ready_for_review`,
+    # which runs this job before any human looks at it.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Python 3.13
       uses: actions/setup-python@v7
@@ -166,20 +248,29 @@ jobs:
     - name: Install uv for fast package management
       uses: astral-sh/setup-uv@v7
       with:
-        enable-cache: true
+        # Hosted only — see the runner note above `jobs:`.
+        enable-cache: ${{ vars.LINUX_RUNNER == '' }}
         cache-dependency-glob: |
           install/requirements/requirements-ci.txt
           install/requirements/requirements-dev.txt
           install/requirements/requirements-docs.txt
 
+    # Keeps this job's installs off a self-hosted box's own interpreter (see
+    # the runner note above `jobs:`).
+    - name: Create isolated virtualenv
+      run: |
+        uv venv .venv --python 3.13
+        echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+        echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
     - name: Install CI dependencies (lightweight, no GPU packages)
       run: |
         # Install lightweight CI requirements (excludes torch, cupy, napari)
-        uv pip install --system -r install/requirements/requirements-ci.txt
-        uv pip install --system -r install/requirements/requirements-dev.txt
+        uv pip install -r install/requirements/requirements-ci.txt
+        uv pip install -r install/requirements/requirements-dev.txt
 
     - name: Install package in development mode
-      run: uv pip install --system -e . --no-deps
+      run: uv pip install -e . --no-deps
 
     # -n logical, NOT -n auto. psutil is installed (requirements-ci.txt), and
     # xdist's "auto" then resolves to psutil.cpu_count(logical=False) — physical
@@ -220,12 +311,38 @@ jobs:
         fail_ci_if_error: false
         token: ${{ secrets.CODECOV_TOKEN }}
 
-  # Windows tests - runs on all PRs with caching (2x cost multiplier)
+  # Windows tests - 2x billing multiplier, ~60% of this workflow's Actions spend
+  # (10 billable min x2 against 13 Linux min for the other four jobs combined).
+  #
+  # So it does NOT run on every push. It runs when a PR first presents itself
+  # for review (`opened` non-draft, or `ready_for_review`), on any push to main,
+  # on a manual dispatch, and on demand for a PR labelled `ci:windows`. What it
+  # skips is `synchronize` — the review-fix pushes that made up most of the
+  # volume.
+  #
+  # `labeled` is deliberately NOT a trigger: adding a label would then start a
+  # full 33-minute matrix run, and release-please/Dependabot label PRs on their
+  # own. So `ci:windows` takes effect on the next push to the PR; to get a
+  # Windows run right now without pushing, use Actions -> Tests -> Run workflow
+  # on the branch (workflow_dispatch is not a pull_request event, so it runs).
+  #
+  # The safety net for that gap is the `push: main` trigger: every merge runs
+  # the Windows suite against main, so a Windows-only regression (long paths,
+  # duckdb, line endings — all recurring here) surfaces at merge rather than in
+  # a user's install. If a fix push touches anything Windows-sensitive, add the
+  # `ci:windows` label to get the full pre-merge signal back.
   test-windows:
     name: Test (Windows)
-    runs-on: windows-latest
+    runs-on: ${{ vars.WINDOWS_RUNNER || 'windows-latest' }}
     timeout-minutes: 45
     needs: lint  # Run in parallel with Linux after lint passes
+    if: >-
+      github.event_name != 'pull_request'
+      || (github.event.pull_request.draft == false
+          && (github.event.action == 'opened'
+              || github.event.action == 'reopened'
+              || github.event.action == 'ready_for_review'
+              || contains(github.event.pull_request.labels.*.name, 'ci:windows')))
 
     steps:
     # Defender real-time scanning inspects every file open. Across a 7k-test
@@ -254,6 +371,8 @@ jobs:
 
     - name: Checkout code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Python 3.13
       uses: actions/setup-python@v7
@@ -271,21 +390,31 @@ jobs:
     - name: Install uv for fast package management
       uses: astral-sh/setup-uv@v7
       with:
-        enable-cache: true
+        # Hosted only — see the runner note above `jobs:`.
+        enable-cache: ${{ vars.WINDOWS_RUNNER == '' }}
         cache-local-path: 'C:\uv-cache'
         cache-dependency-glob: |
           install/requirements/requirements-ci.txt
           install/requirements/requirements-dev.txt
           install/requirements/requirements-docs.txt
 
+    # Keeps this job's installs off a self-hosted box's own interpreter (see
+    # the runner note above `jobs:`).
+    - name: Create isolated virtualenv
+      shell: pwsh
+      run: |
+        uv venv .venv --python 3.13
+        "VIRTUAL_ENV=$env:GITHUB_WORKSPACE\.venv" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "$env:GITHUB_WORKSPACE\.venv\Scripts" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
     - name: Install CI dependencies (lightweight, no GPU packages)
       run: |
         # Install lightweight CI requirements (excludes torch, cupy, napari)
-        uv pip install --system -r install/requirements/requirements-ci.txt
-        uv pip install --system -r install/requirements/requirements-dev.txt
+        uv pip install -r install/requirements/requirements-ci.txt
+        uv pip install -r install/requirements/requirements-dev.txt
 
     - name: Install package in development mode
-      run: uv pip install --system -e . --no-deps
+      run: uv pip install -e . --no-deps
 
     # Full suite, same as Linux — Windows-only regressions (long paths, duckdb,
     # line endings) are a recurring source of bugs here.
@@ -311,13 +440,15 @@ jobs:
   # Documentation build - lightweight, runs in parallel with tests
   docs:
     name: Docs Build
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     needs: lint
 
     steps:
     - name: Checkout code
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Set up Python 3.13
       uses: actions/setup-python@v7
@@ -327,11 +458,20 @@ jobs:
     - name: Install uv for fast package management
       uses: astral-sh/setup-uv@v7
       with:
-        enable-cache: true
+        # Hosted only — see the runner note above `jobs:`.
+        enable-cache: ${{ vars.LINUX_RUNNER == '' }}
         cache-dependency-glob: install/requirements/requirements-docs.txt
 
+    # Keeps this job's installs off a self-hosted box's own interpreter (see
+    # the runner note above `jobs:`).
+    - name: Create isolated virtualenv
+      run: |
+        uv venv .venv --python 3.13
+        echo "VIRTUAL_ENV=$GITHUB_WORKSPACE/.venv" >> "$GITHUB_ENV"
+        echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+
     - name: Install documentation dependencies
-      run: uv pip install --system -r install/requirements/requirements-docs.txt
+      run: uv pip install -r install/requirements/requirements-docs.txt
 
     - name: Build documentation
       run: mkdocs build --strict
@@ -340,27 +480,41 @@ jobs:
   status-check:
     name: All Checks Passed
     needs: [lint, test-linux, test-windows, docs]
+    # Deliberately NOT indirected. This is the check branch protection requires,
+    # it runs for 3 seconds, and a single self-hosted runner serves one job at a
+    # time — putting the gate behind the same queue as the test jobs would make
+    # a busy workstation delay every PR's merge signal for a fraction of a cent.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
 
     steps:
+    # test-linux and test-windows are conditional (see their `if:`), so
+    # "skipped" is a legitimate outcome and must not fail the gate — this job
+    # is what branch protection requires, and treating skipped as a failure
+    # would block every draft PR and every review-fix push. "cancelled" and
+    # "failure" still fail. Lint is unconditional and stays strict, which also
+    # covers the case where a downstream job was skipped BECAUSE lint failed.
     - name: Check results
       run: |
+        set -u
+        failed=0
+        check() {
+          case "$2" in
+            success) echo "✅ $1: success" ;;
+            skipped) echo "⏭️  $1: skipped (gated off for this event)" ;;
+            *)       echo "❌ $1: $2"; failed=1 ;;
+          esac
+        }
         if [ "${{ needs.lint.result }}" != "success" ]; then
-          echo "❌ Lint failed"
+          echo "❌ Lint failed (${{ needs.lint.result }})"
           exit 1
         fi
-        if [ "${{ needs.test-linux.result }}" != "success" ]; then
-          echo "❌ Linux tests failed"
-          exit 1
-        fi
-        if [ "${{ needs.test-windows.result }}" != "success" ]; then
-          echo "❌ Windows tests failed"
-          exit 1
-        fi
-        if [ "${{ needs.docs.result }}" != "success" ]; then
-          echo "❌ Docs build failed"
+        echo "✅ Lint: success"
+        check "Test (Linux)"   "${{ needs.test-linux.result }}"
+        check "Test (Windows)" "${{ needs.test-windows.result }}"
+        check "Docs Build"     "${{ needs.docs.result }}"
+        if [ "$failed" -ne 0 ]; then
           exit 1
         fi
         echo "✅ All required checks passed!"

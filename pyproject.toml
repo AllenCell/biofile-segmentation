@@ -109,8 +109,10 @@ dependencies = [
     "dask>=2026.1,<2027",
     "xarray>=2026.2,<2027",
 
-    # GUI
-    "streamlit>=1.54",
+    # GUI. The floor tracks the version requirements-ci.txt pins (and therefore
+    # the version CI imports BFS.py against), so a resolve cannot land on a
+    # streamlit older than the one the suite has actually run on.
+    "streamlit>=1.62",
 
     # Compression
     "zstandard>=0.23",
@@ -421,7 +423,47 @@ Discussions = "https://github.com/AllenCell/biofile-segmentation/discussions"
 #
 # Drop this once geff ships a correct marker (upstream: the intended form is
 # `python_version > "3.10" and python_version <= "3.11"`).
-override-dependencies = ["napari[pyside6]>=0.8", "numcodecs>=0.16.4"]
+# SECURITY OVERRIDE — lets pillow move past centrosome's blanket upper bound.
+#
+# centrosome 1.3.3 (the newest release, pulled in by cp_measure) declares
+# `pillow>=7.1.0,<12`, which pinned the whole tree to pillow 11.x and left ~25
+# open advisories unfixable (PYSEC-2026-165, -2249..-2257, -2874, -3451..-3496;
+# fixed across 12.1.1/12.2.0/12.3.0).
+#
+# The cap is a blanket bound, not a real API constraint: centrosome touches PIL
+# in exactly one place, `centrosome/bg_compensate.py::bg_compensate`, behind a
+# function-local `from PIL import Image`, and the surface it uses (`Image.open`,
+# `.mode`, `.size`, `.tag`) did not change in pillow 12. BFS2 never calls that
+# function at all. Its 16-bit branch is in fact already broken on every pillow
+# the cap permits — `Image.tostring()` was removed years ago, so the call raises
+# AttributeError — which means the bound is guarding a path that does not work.
+# Nothing else in the tree caps pillow.
+#
+# REACH — this is a uv mechanism, so it covers uv-resolved paths only:
+# install.sh, install.ps1, the standalone installer (which injects this table as
+# --overrides at build time), the Docker build, the locked requirements files,
+# and the documented `uv pip install -r install/requirements/requirements.txt`.
+#
+# It does NOT reach pip or conda, and cannot: pip has no override mechanism, and
+# `pillow>=12.3.0` is unsatisfiable against centrosome 1.3.3's `pillow<12`, so
+# there is no pin that both fixes the advisory and resolves under pip. Two
+# consequences, deliberately accepted rather than papered over:
+#   * `conda env create -f install/environments/environment-bfs2*.yml` installs
+#     centrosome through its pip section and gets pillow 11.x — vulnerable. This
+#     is not a regression (that path was always 11.x); the fix simply does not
+#     reach it. Flagged in docs/installation.md.
+#   * A literal `pip install -r install/requirements/requirements.txt` now fails
+#     with ResolutionImpossible instead of silently installing pillow 11.x.
+#     Failing closed is the better of the two, and the documented command for
+#     that file uses uv.
+#
+# Drop this once centrosome relaxes its own bound — that removes both caveats at
+# a stroke, since the conflict is entirely centrosome's cap.
+override-dependencies = [
+    "napari[pyside6]>=0.8",
+    "numcodecs>=0.16.4",
+    "pillow>=12.3.0",
+]
 
 # NOTE: pytest configuration lives in pytest.ini, which takes precedence over
 # pyproject.toml. A [tool.pytest.ini_options] block here is DEAD CONFIG — pytest

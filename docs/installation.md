@@ -328,6 +328,29 @@ pip install --no-deps "nellie>=1.0.3"
 conda env create -f install/environments/environment-cp3.yml
 ```
 
+!!! warning "Conda installs get an outdated Pillow"
+    These environment files install `centrosome` through their pip section, and
+    centrosome 1.3.3 caps `pillow<12`. Conda therefore resolves Pillow 11.x,
+    which carries roughly 25 open advisories (PYSEC-2026-165, -2249..-2257,
+    -2874, -3451..-3496).
+
+    The installers and the Docker image avoid this with a uv dependency
+    override, but uv overrides do not apply to a conda environment file, and
+    there is no pin that both fixes the advisory and resolves under pip —
+    `pillow>=12.3.0` is unsatisfiable against centrosome's cap.
+
+    If that matters for your deployment, prefer the
+    [standalone installer](#standalone-installer-recommended) or
+    `install.sh` / `install.ps1`, which resolve with uv and get Pillow 12.3.0.
+    Alternatively, upgrade in place afterwards and accept the unsatisfied
+    centrosome constraint:
+
+    ```bash
+    pip install --no-deps --upgrade "pillow>=12.3.0"
+    ```
+
+    This clears once centrosome relaxes its upper bound.
+
 ### Step 4: Verify Installation
 
 ```bash
