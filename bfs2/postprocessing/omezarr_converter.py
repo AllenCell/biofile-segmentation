@@ -64,6 +64,7 @@ from bfs2.utils.path_utils import (
     safe_path_exists,
     win_safe_path,
 )
+from bfs2.utils.zarr_retry import install_zarr_windows_retry
 
 from .nvcomp_codec import (
     HAVE_NVCOMP,
@@ -78,6 +79,13 @@ if TYPE_CHECKING:
     pass
 
 logger = logging.getLogger(__name__)
+
+# zarr's local store renames <key>.<uuid>.partial over <key>; on Windows that
+# fails with WinError 5 whenever another handle (a concurrent reader, a virus
+# scanner) has the destination open. This module is the only zarr *writer* in
+# bfs2, so installing the retry here covers every store -- including the ones
+# zarr builds itself when open_group() is handed a path instead of a store.
+install_zarr_windows_retry()
 
 
 class ConvertFolderSummary(TypedDict, total=False):
