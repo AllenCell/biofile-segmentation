@@ -194,8 +194,16 @@ class BaseRequest:
     run_id: str = field(default_factory=_generate_run_id)
     config_path: Path | None = None
     config_hash: str | None = None
-    output_dir: Path | str = field(default_factory=lambda: _DEFAULT_OUTPUT_DIR)
-    project_root: Path | str | None = None
+    # Declared `Path`, not `Path | str`, because that is what these hold once
+    # __post_init__ has run -- and every consumer reads them post-construction.
+    # The isinstance coercion below stays: the CLI, the CSV loader and the
+    # Streamlit pages all build requests from dynamic (unannotated) values, so
+    # a str still arrives at runtime and is still accepted. Declaring the union
+    # instead cost 38 union-attr errors across the tree, every one of them a
+    # consumer being told `.mkdir` / `.glob` / `.suffix` might not exist on a
+    # value that is always a Path by then.
+    output_dir: Path = field(default_factory=lambda: _DEFAULT_OUTPUT_DIR)
+    project_root: Path | None = None
     dry_run: bool = False
 
     def __post_init__(self):
@@ -1558,7 +1566,9 @@ class VisualizationExportRequest(BaseRequest):
     # There is no usable default: a dataclass cannot declare a required field
     # after BaseRequest's defaulted ones, so the Path() sentinel stays and
     # __post_init__ rejects it rather than deriving output_dir from the CWD.
-    output_file: Path | str = field(default_factory=Path)
+    # `Path`, not `Path | str` -- see the note on BaseRequest.output_dir.
+    # __post_init__ coerces below; consumers only ever see the Path.
+    output_file: Path = field(default_factory=Path)
 
     def __post_init__(self):
         if self.project_root is None:

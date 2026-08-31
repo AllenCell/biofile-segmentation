@@ -3119,8 +3119,13 @@ def _run_z_normalization(
             gc.collect()
             return all_rows, (ch, t, last_info, reused_z, target_val)
         else:
+            # Read the shape BEFORE the del: reading it after raised
+            # UnboundLocalError instead of this ValueError, so the operator saw
+            # "cannot access local variable 'arr'" and never learned which file
+            # had the unsupported shape.
+            bad_shape = arr.shape
             del arr
-            raise ValueError(f"Unsupported shape {arr.shape} for {p}")
+            raise ValueError(f"Unsupported shape {bad_shape} for {p}")
 
     def _consume(r, it):
         rows.extend(r)
@@ -3660,7 +3665,7 @@ def _run_z_normalization(
 # ---------------- Public API wrapper ----------------
 def run_z_attenuation_correction(
     input_dir: str,
-    output_dir: str,
+    output_dir: str | Path,
     pattern: str = "*_T*.tif",
     use_gpu: bool = True,
     apply_gain: bool = True,

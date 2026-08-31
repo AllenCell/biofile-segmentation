@@ -723,10 +723,7 @@ disable_error_code = [
     "attr-defined",       # Attribute access on dynamic types (numpy arrays)
     "assignment",         # Type mismatches that work at runtime
     "arg-type",           # Argument type mismatches (common with numpy)
-    "union-attr",         # Attribute access on union types
-    "misc",               # Miscellaneous errors (lambda inference, etc.)
     "annotation-unchecked",  # Unchecked annotations
-    "operator",           # Operator type mismatches
     "import-untyped",     # Importing untyped modules
 ]
 

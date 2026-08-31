@@ -1137,7 +1137,8 @@ def stage_tiff_folder_to_canonical(
 
 
 def extract_scenes_to_tiff(
-    raw_path: str,
+    # str | Path: rebound to Path(raw_path) below, and callers pass both.
+    raw_path: str | Path,
     output_dir: Path,
     params: dict[str, Any],
     scenes: str | None = None,

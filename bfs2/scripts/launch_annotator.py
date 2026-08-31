@@ -49,10 +49,15 @@ faulthandler.enable()
 # redirected to a file it is block-buffered by default, which loses the last
 # several KB — exactly the lines before the fault. In-process equivalent of
 # running the interpreter with -u.
-try:
-    sys.stdout.reconfigure(line_buffering=True)
-except (AttributeError, ValueError):  # pragma: no cover - non-standard stdout
-    pass
+# getattr, not a bare call in a try: sys.stdout is typed TextIO, and
+# reconfigure exists only on TextIOWrapper -- the probe IS the check the
+# except-AttributeError was making implicitly.
+_reconfigure = getattr(sys.stdout, "reconfigure", None)
+if _reconfigure is not None:
+    try:
+        _reconfigure(line_buffering=True)
+    except ValueError:  # pragma: no cover - non-standard stdout
+        pass
 
 # Napari's async slicing is OFF by default here, matching napari's own default
 # (`experimental.async_ = False`) rather than opting into it.

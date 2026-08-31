@@ -429,16 +429,18 @@ def _compute_glcm_gpu(
     else:
         # 3D implementation using CUDA kernel (vectorized)
         depth, height, width = image.shape
-        block = (8, 8, 8)
+        # block_3d, not block: the 2-D branch above binds `block` to a PAIR, so
+        # reusing the name made block[2] an out-of-range index to the checker.
+        block_3d = (8, 8, 8)
         grid = (
-            (width + block[0] - 1) // block[0],
-            (height + block[1] - 1) // block[1],
-            (depth + block[2] - 1) // block[2],
+            (width + block_3d[0] - 1) // block_3d[0],
+            (height + block_3d[1] - 1) // block_3d[1],
+            (depth + block_3d[2] - 1) // block_3d[2],
         )
 
         _glcm_3d_kernel(
             grid,
-            block,
+            block_3d,
             (
                 image.ravel(),
                 mask.ravel().astype(cp.int32, copy=False),

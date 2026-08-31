@@ -38,6 +38,9 @@ def generate_test_data(
     """
     np.random.seed(seed)
 
+    # Declared before the branch: without it the 2-D arm fixes the type at
+    # tuple[int, int] and every shape[2] below reads as out of range.
+    shape: tuple[int, ...]
     if ndim == 2:
         shape = (size, size)
     else:
@@ -53,13 +56,12 @@ def generate_test_data(
         center = [np.random.randint(20, s - 20) for s in shape]
         radius = np.random.randint(5, min(shape) // 10)
 
-        # Create coordinate grids
-        if ndim == 2:
-            y, x = np.ogrid[: shape[0], : shape[1]]
-            dist = np.sqrt((y - center[0]) ** 2 + (x - center[1]) ** 2)
-        else:
-            z, y, x = np.ogrid[: shape[0], : shape[1], : shape[2]]
-            dist = np.sqrt((z - center[0]) ** 2 + (y - center[1]) ** 2 + (x - center[2]) ** 2)
+        # Create coordinate grids, dimension-agnostically. The 2-D/3-D branches
+        # this replaces indexed shape[2], which is unverifiable: `shape` narrows
+        # to `tuple[int, int] | tuple[int, int, int]` and nothing ties the
+        # `ndim == 2` test to its length. Numerically identical for both ranks.
+        grids = np.ogrid[tuple(slice(None, s) for s in shape)]
+        dist = np.sqrt(sum((g - c) ** 2 for g, c in zip(grids, center, strict=True)))
 
         mask = dist <= radius
         # Only label if not overlapping

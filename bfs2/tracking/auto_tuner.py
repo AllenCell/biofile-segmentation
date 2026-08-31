@@ -231,9 +231,20 @@ class TuningResult:
 # Profile Definitions
 # =============================================================================
 
-# Each profile contains a "description" str and a "settings" dict of
-# parameter overrides. Settings values are tracking parameter scalars.
-_ProfileEntry = dict[str, str | dict[str, ParameterValue]]
+
+class _ProfileEntry(TypedDict):
+    """One tracking profile: a human-readable description and its overrides.
+
+    A TypedDict, not ``dict[str, str | dict[str, ParameterValue]]``: that union
+    made ``TRACKING_PROFILES[p]["settings"]`` a ``str | dict``, so every caller
+    that iterated it was told ``.items()`` might not exist. All nine profiles
+    carry exactly these two keys.
+    """
+
+    description: str
+    settings: dict[str, ParameterValue]
+
+
 TRACKING_PROFILES: dict[str, _ProfileEntry] = {
     "auto": {
         "description": "Auto-detect from data characteristics",
@@ -1488,7 +1499,9 @@ class TrackingResultsAnalyzer:
         if track_lengths:
             short_track_frac = sum(1 for track_len in track_lengths if track_len < 5) / len(track_lengths)
             if short_track_frac > 0.3:
-                current_dist_weight = current_params.get("track_dist_weight_in_cost", 0.03) if current_params else 0.03
+                current_dist_weight = (
+                    float(current_params.get("track_dist_weight_in_cost", 0.03)) if current_params else 0.03
+                )
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_dist_weight_in_cost",
@@ -1504,7 +1517,7 @@ class TrackingResultsAnalyzer:
         # 4. Check search radius recommendation
         if displacements:
             p99_disp = np.percentile(displacements, 99)
-            current_radius = current_params.get("track_search_radius", 0) if current_params else 0
+            current_radius = float(current_params.get("track_search_radius", 0)) if current_params else 0.0
             if current_radius > 0 and current_radius > 5 * p99_disp:
                 suggested_radius = 2.5 * p99_disp
                 suggestions.append(
@@ -1577,7 +1590,7 @@ class TrackingResultsAnalyzer:
         if all_new_distances:
             close_new = sum(1 for d in all_new_distances if d < 20)
             if close_new > 0.3 * len(all_new_distances):
-                current_size_weight = current_params.get("track_size_weight", 0.5) if current_params else 0.5
+                current_size_weight = float(current_params.get("track_size_weight", 0.5)) if current_params else 0.5
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_size_weight",
@@ -1594,7 +1607,9 @@ class TrackingResultsAnalyzer:
         if all_lost_distances:
             close_lost = sum(1 for d in all_lost_distances if d < 20)
             if close_lost > 0.3 * len(all_lost_distances):
-                current_dist_weight = current_params.get("track_dist_weight_in_cost", 0.03) if current_params else 0.03
+                current_dist_weight = (
+                    float(current_params.get("track_dist_weight_in_cost", 0.03)) if current_params else 0.03
+                )
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_dist_weight_in_cost",
@@ -1618,7 +1633,9 @@ class TrackingResultsAnalyzer:
                 # LOWER minimum overlap fraction. The previous code suggested
                 # 0.10 (a higher value than the 0.05 default), which rejected
                 # more matches and contradicted its own reason string.
-                current_min_overlap = current_params.get("track_min_overlap_fraction", 0.05) if current_params else 0.05
+                current_min_overlap = (
+                    float(current_params.get("track_min_overlap_fraction", 0.05)) if current_params else 0.05
+                )
                 suggestions.append(
                     RefinementSuggestion(
                         parameter="track_min_overlap_fraction",

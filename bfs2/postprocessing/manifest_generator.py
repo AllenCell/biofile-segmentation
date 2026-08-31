@@ -220,10 +220,12 @@ def generate_manifest(
             location["artifact_group"] = item["artifact_group"]
 
         unique_name = name
-        suffix = 2
+        # dedupe_index, not `suffix`: that name already holds the file
+        # extension (a str) earlier in this function.
+        dedupe_index = 2
         while unique_name in locations:
-            unique_name = f"{name}_{suffix}"
-            suffix += 1
+            unique_name = f"{name}_{dedupe_index}"
+            dedupe_index += 1
         locations[unique_name] = location
 
     if format.lower() == "yaml":

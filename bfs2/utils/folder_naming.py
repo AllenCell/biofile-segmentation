@@ -340,7 +340,7 @@ def parse_folder_name(folder_name: str) -> dict[str, Any]:
         - seg_method: str or None
         - tracked: bool
     """
-    result = {
+    result: dict[str, Any] = {
         "blackref_mode": "none",
         "z_attenuation": False,
         "denoise": False,
@@ -499,7 +499,7 @@ def resolve_preprocessing_paths(
     preprocessed_dir = project_root / "preprocessed"
     suffix = get_crop_suffix_from_params(params)
 
-    result = {
+    result: dict[str, Any] = {
         "input_source": "auto",
         "input_folder": "",
         "output_folder": "",

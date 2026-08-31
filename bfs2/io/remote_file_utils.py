@@ -2861,7 +2861,9 @@ class RemoteND2Reader:
 
         # Get chunk offsets - frames are the same for all channels (interleaved)
         # Use c=0 for frame index since interleaved mode ignores channel
-        chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
+        # 4 fields, matching the append below: the trailing element is
+        # _chunk_total_bytes(), which returns int | None.
+        chunk_info: list[tuple[int, int, int, int | None]] = []
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, 0, file_z_idx, s)
             chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
@@ -2891,7 +2893,9 @@ class RemoteND2Reader:
                     open_handles.append(thread_local.file)
             return thread_local.file
 
-        def read_and_decode_chunk_multi(z_info: tuple[int, int, int]) -> tuple[int, dict[int, np.ndarray]]:
+        def read_and_decode_chunk_multi(
+            z_info: tuple[int, int, int, int | None],
+        ) -> tuple[int, dict[int, np.ndarray]]:
             """Read single frame and extract all requested channels."""
             output_z_idx, file_z_idx, offset, known_total = z_info
             f = get_file_handle()
@@ -3146,7 +3150,9 @@ class RemoteND2Reader:
         )
 
         # Get chunk offsets only for Z slices we need
-        chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
+        # 4 fields, matching the append below: the trailing element is
+        # _chunk_total_bytes(), which returns int | None.
+        chunk_info: list[tuple[int, int, int, int | None]] = []
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
             chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
@@ -3185,7 +3191,7 @@ class RemoteND2Reader:
                     open_handles.append(thread_local.file)
             return thread_local.file
 
-        def read_and_decode_chunk(z_info: tuple[int, int, int]) -> tuple[int, np.ndarray]:
+        def read_and_decode_chunk(z_info: tuple[int, int, int, int | None]) -> tuple[int, np.ndarray]:
             """Read single chunk from local file and decode."""
             output_z_idx, file_z_idx, offset, known_total = z_info
             f = get_file_handle()
@@ -3307,7 +3313,9 @@ class RemoteND2Reader:
         )
 
         # Get chunk offsets only for Z slices we need
-        chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
+        # 4 fields, matching the append below: the trailing element is
+        # _chunk_total_bytes(), which returns int | None.
+        chunk_info: list[tuple[int, int, int, int | None]] = []
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
             chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
@@ -3414,7 +3422,9 @@ class RemoteND2Reader:
         )
 
         # Get chunk offsets only for Z slices we need
-        chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
+        # 4 fields, matching the append below: the trailing element is
+        # _chunk_total_bytes(), which returns int | None.
+        chunk_info: list[tuple[int, int, int, int | None]] = []
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
             chunk_key = f"ImageDataSeq|{frame_idx}!".encode()
@@ -3714,7 +3724,9 @@ class RemoteND2Reader:
         )
 
         # Get chunk offsets only for Z slices we need (from cached chunkmap - no HTTP!)
-        chunk_info: list[tuple[int, int, int]] = []  # (output_z_idx, file_z_idx, file_offset)
+        # 4 fields, matching the append below: the trailing element is
+        # _chunk_total_bytes(), which returns int | None.
+        chunk_info: list[tuple[int, int, int, int | None]] = []
         for output_z_idx, file_z_idx in enumerate(z_range):
             frame_idx = self._get_frame_index(t, c, file_z_idx, s)
             chunk_key = f"ImageDataSeq|{frame_idx}!".encode()

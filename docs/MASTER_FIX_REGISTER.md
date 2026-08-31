@@ -858,7 +858,7 @@ corroboration — do not create a second entry.
 | Lane | Branch | Status | PR | Owner |
 |---|---|---|---|---|
 | 01 | `fix/service-api-hardening` | ☑ implemented | #605 | — |
-| 02 | `fix/tooling-config` | ◐ partial (C29 + mypy 13a) | #608 | — |
+| 02 | `fix/tooling-config` | ◐ partial (C29; mypy 13a/13b/13c done) | #608, #691, #695, #698 | — |
 | 03 | `fix/omezarr-converter` | ☑ implemented | #606 | — |
 | 04 | `fix/segmentation-steps-api` | ☐ not started | — | — |
 | 05 | `fix/cli-exit-codes` | ☑ implemented | #602 | — |
@@ -884,7 +884,7 @@ corroboration — do not create a second entry.
 | 25 | `fix/provenance-timestamps` | ☐ not started | — | — |
 | 26 | `fix/library-print-logging` | ☐ not started | — | — |
 | 27 | `fix/dashboard-complexity` | ☐ not started | — | — |
-| 28 | `fix/precommit-hooks` | ☐ not started | — | — |
+| 28 | `fix/precommit-hooks` | ◐ partial (mypy hook enabled; only pytest-check left) | — | — |
 | 29 | `fix/cp-monkeypatch-guard` | ☐ not started | — | — |
 | 30 | `fix/denoise-arity` | ☐ not started | — | — |
 | 31 | `fix/subprocess-check` | ☐ not started | — | — |

@@ -16,7 +16,7 @@ Original source: lines 899-1687
 
 import logging
 from collections import deque
-from typing import Any
+from typing import Any, Literal, overload
 
 import numpy as np
 
@@ -1949,6 +1949,43 @@ def detect_xy_bbox_mip_otsu(
     return _run(np, sp_nd)
 
 
+# Same return_mask contract as detect_roi_smart -- overloaded for the same
+# reason: its caller unpacks the result two ways.
+@overload
+def detect_roi_gpu(
+    volume: np.ndarray,
+    threshold: float | None = None,
+    padding: tuple[int, int, int] = (5, 8, 8),
+    min_size: int = 5000,
+    method: str = "robust",
+    roi_top_z_include_margin: int = 2,
+    roi_min_component_size: int = 5000,
+    min_component_pct: float = 0.5,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
+    roi_percentile_value: float | None = None,
+    return_mask: Literal[False] = False,
+) -> RoiBounds | None: ...
+
+
+@overload
+def detect_roi_gpu(
+    volume: np.ndarray,
+    threshold: float | None = None,
+    padding: tuple[int, int, int] = (5, 8, 8),
+    min_size: int = 5000,
+    method: str = "robust",
+    roi_top_z_include_margin: int = 2,
+    roi_min_component_size: int = 5000,
+    min_component_pct: float = 0.5,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
+    roi_percentile_value: float | None = None,
+    *,
+    return_mask: Literal[True],
+) -> tuple[RoiBounds | None, np.ndarray | None]: ...
+
+
 def detect_roi_gpu(
     volume: np.ndarray,
     threshold: float | None = None,
@@ -2913,6 +2950,46 @@ def detect_multi_roi_connected_components(
         return []
 
 
+# The return SHAPE is chosen by `return_mask`, so callers unpack it two
+# different ways: six bounds when False, `(bounds, mask)` when True. Without
+# these overloads every call site sees the whole union and both unpacks are
+# errors -- which is what steps.py, orchestrator.py and this module's own
+# caller were reporting.
+@overload
+def detect_roi_smart(
+    volume: np.ndarray,
+    threshold: float | None = None,
+    padding: tuple[int, int, int] = (5, 8, 8),
+    min_size: int = 100,
+    method: str = "robust",
+    gpu_roi_detection: bool = True,
+    roi_percentile_value: float = 95.0,
+    roi_top_z_include_margin: int = 2,
+    roi_min_component_size: int = 5000,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
+    return_mask: Literal[False] = False,
+) -> RoiBounds | None: ...
+
+
+@overload
+def detect_roi_smart(
+    volume: np.ndarray,
+    threshold: float | None = None,
+    padding: tuple[int, int, int] = (5, 8, 8),
+    min_size: int = 100,
+    method: str = "robust",
+    gpu_roi_detection: bool = True,
+    roi_percentile_value: float = 95.0,
+    roi_top_z_include_margin: int = 2,
+    roi_min_component_size: int = 5000,
+    z_extra_volumes: list[np.ndarray] | None = None,
+    br_subtracted: bool = False,
+    *,
+    return_mask: Literal[True],
+) -> tuple[RoiBounds | None, np.ndarray | None]: ...
+
+
 def detect_roi_smart(
     volume: np.ndarray,
     threshold: float | None = None,
@@ -2926,7 +3003,7 @@ def detect_roi_smart(
     z_extra_volumes: list[np.ndarray] | None = None,
     br_subtracted: bool = False,
     return_mask: bool = False,
-) -> tuple[int, int, int, int, int, int] | None | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]:
+) -> RoiSmartResult:
     """
     Smart ROI detection that automatically chooses between GPU and CPU.
 
@@ -3001,25 +3078,40 @@ def detect_roi_smart(
         try:
             import cupy  # noqa: F401
 
-            gpu_result = detect_roi_gpu(
-                volume,
-                threshold,
-                padding,
-                min_size,
-                method,
-                roi_top_z_include_margin=roi_top_z_include_margin,
-                roi_min_component_size=roi_min_component_size,
-                z_extra_volumes=z_extra_volumes,
-                br_subtracted=br_subtracted,
-                roi_percentile_value=roi_percentile_value,
-                return_mask=return_mask,
-            )
-            # detect_roi_gpu mirrors this function's return_mask contract, so the
-            # unpack is well-defined in both branches -- but only the declaration
-            # says so.
+            # detect_roi_gpu mirrors this function's return_mask contract, so
+            # branch on the flag rather than passing it through and re-splitting
+            # the result: a runtime bool cannot select an overload, and the
+            # ternary that used to do the splitting hid which shape came back.
             roi_gpu: RoiBounds | None
             mask_gpu: np.ndarray | None
-            roi_gpu, mask_gpu = gpu_result if return_mask else (gpu_result, None)
+            if return_mask:
+                roi_gpu, mask_gpu = detect_roi_gpu(
+                    volume,
+                    threshold,
+                    padding,
+                    min_size,
+                    method,
+                    roi_top_z_include_margin=roi_top_z_include_margin,
+                    roi_min_component_size=roi_min_component_size,
+                    z_extra_volumes=z_extra_volumes,
+                    br_subtracted=br_subtracted,
+                    roi_percentile_value=roi_percentile_value,
+                    return_mask=True,
+                )
+            else:
+                roi_gpu = detect_roi_gpu(
+                    volume,
+                    threshold,
+                    padding,
+                    min_size,
+                    method,
+                    roi_top_z_include_margin=roi_top_z_include_margin,
+                    roi_min_component_size=roi_min_component_size,
+                    z_extra_volumes=z_extra_volumes,
+                    br_subtracted=br_subtracted,
+                    roi_percentile_value=roi_percentile_value,
+                )
+                mask_gpu = None
             if roi_gpu is None:
                 logger.info("GPU ROI returned None; falling back to CPU ROI detection")
                 return _cpu_ret()

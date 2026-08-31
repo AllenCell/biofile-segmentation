@@ -845,7 +845,11 @@ def uncrop_and_upsample_masks(
 
 
 def find_all_input_files(
-    raw_path: str, project_root: str, use_denoised: bool, use_raw: bool, channel_index: int
+    raw_path: str,
+    project_root: str | Path,
+    use_denoised: bool,
+    use_raw: bool,
+    channel_index: int,
 ) -> list[Path]:
     """
     Find ALL input files for batch processing.
@@ -2210,7 +2214,18 @@ def run_segmentation(
     roi_method = params.get("seg_roi_threshold_method", "percentile")
     roi_percentile = float(params.get("seg_roi_percentile_value", "95.0"))
     roi_padding_str = params.get("seg_roi_padding", "5,8,8")
-    roi_padding = tuple(int(x.strip()) for x in roi_padding_str.split(","))
+    _padding_parts = tuple(int(x.strip()) for x in roi_padding_str.split(","))
+    if len(_padding_parts) != 3 or any(v < 0 for v in _padding_parts):
+        raise ValueError(
+            f"seg_roi_padding must be three non-negative comma-separated integers (z,y,x); got "
+            f"{roi_padding_str!r}, which parsed to {list(_padding_parts)}. Example: 5,8,8. "
+            f"A negative component can invert an ROI range, and the ROI block's except would then "
+            f"quietly fall back to processing the full volume."
+        )
+    # Rebuilt element-wise so the length is part of the type: a generator gives
+    # tuple[int, ...], and detect_roi_smart's padding is a 3-tuple. Before this
+    # check a malformed CSV value reached ROI detection unnoticed.
+    roi_padding: tuple[int, int, int] = (_padding_parts[0], _padding_parts[1], _padding_parts[2])
     roi_min_component_size = int(params.get("seg_roi_min_size", "5000"))
     roi_top_z_include_margin = int(params.get("seg_roi_top_z_include_margin", "2"))
     # Multi-ROI (H5): when enabled, detect all spatially-separated colonies and crop

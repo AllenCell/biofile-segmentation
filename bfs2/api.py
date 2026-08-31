@@ -32,6 +32,7 @@ Usage:
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -2565,7 +2566,10 @@ def run_pipeline(
         try:
             with performance_timer("pipeline_total"):
                 # Run each stage in order
-                stage_map = {
+                # Heterogeneous dispatch: each entry pairs a different
+                # run_* function with its own request type, so mypy joins
+                # the callables to `object` unless the shape is declared.
+                stage_map: dict[str, tuple[Callable[..., Any], Any, str]] = {
                     "preprocess": (run_preprocessing, request.preprocess, "preprocess"),
                     "segment": (run_segmentation, request.segmentation, "segmentation"),
                     "track": (run_tracking, request.tracking, "tracking"),

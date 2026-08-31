@@ -59,6 +59,14 @@ from .annotations import (
     AnnotationTemplate,
     create_custom_template,
 )
+
+# scikit-learn is a required dependency (pyproject `dependencies`), and
+# classifier_trainer guards its own sklearn imports and reports through
+# HAS_SKLEARN / check_sklearn_available(). These therefore cannot raise
+# ImportError -- the try/except that used to wrap them rebound every name
+# to None, which no caller checked, so if it had ever fired the result was
+# `NoneType object is not callable` far from the cause.
+from .batch_classifier import BatchClassifier
 from .classifier import (
     ClassifierConfig,
     LabelClassifier,
@@ -67,49 +75,27 @@ from .classifier import (
     predict_labels,
     train_classifier,
 )
-
-# Imports that require sklearn (may fail gracefully)
-try:
-    from .batch_classifier import BatchClassifier
-    from .classifier_trainer import (
-        AVAILABLE_CLASSIFIERS,
-        ClassifierTrainer,
-        GPURidgeClassifierCV,
-        check_gpu_ridge_available,
-        validate_class_distribution,
-    )
-    from .classifier_trainer import (
-        check_sklearn_available as check_sklearn_trainer_available,
-    )
-    from .diagnostics import (
-        ClassifierDiagnostics,
-        plot_class_distribution,
-        plot_confusion_matrix,
-        plot_feature_importance,
-    )
-    from .feature_loader import FeatureLoader
-    from .report_generator import (
-        ClassificationReport,
-        ReportGenerator,
-    )
-except ImportError:
-    # sklearn not available - set these to None or empty
-    AVAILABLE_CLASSIFIERS = {}
-    ClassifierTrainer = None
-    GPURidgeClassifierCV = None
-
-    def check_gpu_ridge_available() -> bool:
-        return False
-
-    validate_class_distribution = None
-    FeatureLoader = None
-    BatchClassifier = None
-    ClassifierDiagnostics = None
-    plot_class_distribution = None
-    plot_confusion_matrix = None
-    plot_feature_importance = None
-    ClassificationReport = None
-    ReportGenerator = None
+from .classifier_trainer import (
+    AVAILABLE_CLASSIFIERS,
+    ClassifierTrainer,
+    GPURidgeClassifierCV,
+    check_gpu_ridge_available,
+    validate_class_distribution,
+)
+from .classifier_trainer import (
+    check_sklearn_available as check_sklearn_trainer_available,
+)
+from .diagnostics import (
+    ClassifierDiagnostics,
+    plot_class_distribution,
+    plot_confusion_matrix,
+    plot_feature_importance,
+)
+from .feature_loader import FeatureLoader
+from .report_generator import (
+    ClassificationReport,
+    ReportGenerator,
+)
 
 __all__ = [
     # GPU-accelerated (cuML)

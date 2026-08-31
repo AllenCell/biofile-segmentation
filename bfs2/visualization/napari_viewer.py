@@ -11,6 +11,7 @@ Lines: 226-450, 883-1111, 1185-1433
 import functools
 import json
 import os
+from typing import Any
 
 import numpy as np
 from scipy import ndimage
@@ -23,6 +24,16 @@ from bfs2.utils.path_utils import (
 )
 
 from .dask_loaders import create_lazy_stack, extract_timepoint, validate_file_alignment
+
+#: One channel's loaded layers: ``(image, labels, tracks, is_tracked)``.
+#:
+#: The image and label slots are ``Any`` rather than ``object`` because they are
+#: deliberately backend-polymorphic: a numpy array, a lazy Dask array, or a LIST
+#: of either for a multiscale pyramid. ``object`` understated that and forced
+#: every consumer to re-narrow before reading ``.shape`` / ``.ndim``.
+ChannelLayers = tuple[Any, Any, "np.ndarray | None", bool]
+#: ``{channel_index: ChannelLayers}`` -- what the position loaders return.
+ChannelData = dict[int, ChannelLayers]
 
 
 def load_tracks_from_json(json_path: str) -> np.ndarray | None:
@@ -473,7 +484,7 @@ def load_position_data(
     voxel_size: tuple[float, float, float] = (0.50, 0.16, 0.16),
     image_channels: list[int] | None = None,
     mask_channels: list[int] | None = None,
-) -> dict[int, tuple[object | None, object | None, np.ndarray | None, bool]]:
+) -> ChannelData:
     """
     Load all data for a specific position using Dask for lazy loading.
 
@@ -591,7 +602,7 @@ def load_position_data(
     # Annotated to the declared return type: dict is INVARIANT in its value type, so
     # the narrower type inferred from the assignment below (dask Array rather than
     # object) is not assignable to the signature even though tuples are covariant.
-    channel_data: dict[int, tuple[object | None, object | None, np.ndarray | None, bool]] = {}
+    channel_data: ChannelData = {}
 
     # Process each channel combination
     # We'll iterate over the union of image and mask channels
@@ -1314,7 +1325,7 @@ def load_position_data_auto(
     image_channels: list[int] | None = None,
     mask_channels: list[int] | None = None,
 ) -> tuple[
-    dict[int, tuple[object | None, object | None, np.ndarray | None, bool]],
+    ChannelData,
     tuple[float, float, float],
 ]:
     """
