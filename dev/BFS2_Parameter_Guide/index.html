@@ -2902,7 +2902,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>686</strong> — io: 21, preprocessing: 84, denoise: 45, segment: 192, track: 69, features: 76, analytics: 3, visualization: 66, classification: 24, debug: 3, general: 1, load_data: 32, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>723</strong> — io: 21, preprocessing: 87, denoise: 49, segment: 196, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>21 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -3022,7 +3022,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="preprocessing">Preprocessing<a class="headerlink" href="#preprocessing" title="Permanent link">&para;</a></h2>
-<p><em>84 parameter(s) in stage <code>preprocessing</code>.</em></p>
+<p><em>87 parameter(s) in stage <code>preprocessing</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3091,6 +3091,21 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>blackref_skip_if_exists</code></td>
 <td><code>True</code></td>
 <td>Skip if output exists</td>
+</tr>
+<tr>
+<td><code>blackref_glob</code></td>
+<td><code>*.tif*</code></td>
+<td>Black reference: filename glob for input frames</td>
+</tr>
+<tr>
+<td><code>blackref_compression</code></td>
+<td><code>zlib</code></td>
+<td>Black reference: TIFF compression codec</td>
+</tr>
+<tr>
+<td><code>blackref_compresslevel</code></td>
+<td><code>6</code></td>
+<td>Black reference: TIFF compression level</td>
 </tr>
 <tr>
 <td><code>zatt_enabled</code></td>
@@ -3455,7 +3470,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="denoising-cellpose-3">Denoising (Cellpose 3)<a class="headerlink" href="#denoising-cellpose-3" title="Permanent link">&para;</a></h2>
-<p><em>45 parameter(s) in stage <code>denoise</code>.</em></p>
+<p><em>49 parameter(s) in stage <code>denoise</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3611,6 +3626,26 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Override TensorRT .plan cache location (default: Cellpose model dir, <cellpose_models>/<model>_trt; honors CELLPOSE_LOCAL_MODELS_PATH)</td>
 </tr>
 <tr>
+<td><code>denoise_max_runtime_s</code></td>
+<td><code>0</code></td>
+<td>Denoise watchdog: kill a shard after this many seconds (0 = no limit)</td>
+</tr>
+<tr>
+<td><code>denoise_stall_timeout_s</code></td>
+<td><code>1800</code></td>
+<td>Denoise watchdog: kill a shard after this many seconds without output</td>
+</tr>
+<tr>
+<td><code>denoise_vram_per_slot_gb</code></td>
+<td><code>8.0</code></td>
+<td>Denoise sharding: VRAM budget per GPU slot in GB</td>
+</tr>
+<tr>
+<td><code>denoise_cuda_visible_devices</code></td>
+<td><code>_(empty)_</code></td>
+<td>Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device)</td>
+</tr>
+<tr>
 <td><code>cp3_python</code></td>
 <td><code>_(empty)_</code></td>
 <td>Cellpose 3 Python executable path (takes priority)</td>
@@ -3693,7 +3728,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>192 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>196 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4624,6 +4659,26 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Verbose logging</td>
 </tr>
 <tr>
+<td><code>seg_brightfield_channel</code></td>
+<td><code>0</code></td>
+<td>Brightfield channel index for structure segmentation</td>
+</tr>
+<tr>
+<td><code>seg_use_denoised</code></td>
+<td><code>True</code></td>
+<td>Segment from denoised outputs when available</td>
+</tr>
+<tr>
+<td><code>seg_use_raw</code></td>
+<td><code>False</code></td>
+<td>Segment from raw extraction outputs instead of preprocessed</td>
+</tr>
+<tr>
+<td><code>seg_model_type</code></td>
+<td><code>cpsam</code></td>
+<td>Cellpose model type for the direct CLI segmentation request</td>
+</tr>
+<tr>
 <td><code>seg_debug_mode</code></td>
 <td><code>False</code></td>
 <td>Debug mode</td>
@@ -4666,7 +4721,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="tracking">Tracking<a class="headerlink" href="#tracking" title="Permanent link">&para;</a></h2>
-<p><em>69 parameter(s) in stage <code>track</code>.</em></p>
+<p><em>74 parameter(s) in stage <code>track</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4717,14 +4772,9 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Channel index filter for selected tracking mask source</td>
 </tr>
 <tr>
-<td><code>track_max_tracking_distance</code></td>
-<td><code>50.0</code></td>
-<td>Max tracking distance</td>
-</tr>
-<tr>
 <td><code>track_mitosis_detection</code></td>
 <td><code>True</code></td>
-<td>Enable mitosis detection</td>
+<td>Enable mitosis detection (read by the tune-tracking sweep harness)</td>
 </tr>
 <tr>
 <td><code>track_gap_closing</code></td>
@@ -4932,6 +4982,21 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Worker threads for tracking</td>
 </tr>
 <tr>
+<td><code>track_use_features</code></td>
+<td><code>False</code></td>
+<td>Use extracted features to refine tracking costs</td>
+</tr>
+<tr>
+<td><code>track_min_division_separation</code></td>
+<td><code>5</code></td>
+<td>Minimum frames between successive divisions of one track</td>
+</tr>
+<tr>
+<td><code>track_output_folder</code></td>
+<td><code>_(empty)_</code></td>
+<td>Explicit tracking output folder override (empty = auto)</td>
+</tr>
+<tr>
 <td><code>track_output_format</code></td>
 <td><code>csv</code></td>
 <td>Output format: parquet, csv, hdf5</td>
@@ -4977,24 +5042,9 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Continuation merge: max parent-child centroid distance (micrometers) to merge</td>
 </tr>
 <tr>
-<td><code>track_save_visualization</code></td>
-<td><code>True</code></td>
-<td>Save tracking visualizations</td>
-</tr>
-<tr>
 <td><code>track_save_tracked_masks</code></td>
 <td><code>True</code></td>
 <td>Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed)</td>
-</tr>
-<tr>
-<td><code>track_save_data</code></td>
-<td><code>True</code></td>
-<td>Save tracking data files</td>
-</tr>
-<tr>
-<td><code>track_save_csv</code></td>
-<td><code>True</code></td>
-<td>Save tracking CSV output</td>
 </tr>
 <tr>
 <td><code>track_save_merged_masks</code></td>
@@ -5012,19 +5062,49 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff)</td>
 </tr>
 <tr>
-<td><code>track_verbose_logging</code></td>
+<td><code>post_filter</code></td>
 <td><code>False</code></td>
-<td>Verbose logging</td>
+<td>Enable trajectory post-filtering after tracking</td>
 </tr>
 <tr>
-<td><code>track_debug_mode</code></td>
-<td><code>False</code></td>
-<td>Debug mode</td>
+<td><code>post_filter_batch_size</code></td>
+<td><code>1000</code></td>
+<td>Post-filter: tracks per processing batch</td>
+</tr>
+<tr>
+<td><code>post_filter_min_track_len</code></td>
+<td><code>10</code></td>
+<td>Post-filter: min length for tracks starting after the early-timepoint threshold</td>
+</tr>
+<tr>
+<td><code>post_filter_early_tp</code></td>
+<td><code>10</code></td>
+<td>Post-filter: timepoint threshold separating early from late track starts</td>
+</tr>
+<tr>
+<td><code>post_filter_max_dpf</code></td>
+<td><code>50.0</code></td>
+<td>Post-filter: max displacement per frame</td>
+</tr>
+<tr>
+<td><code>post_filter_max_total</code></td>
+<td><code>300.0</code></td>
+<td>Post-filter: max total displacement</td>
+</tr>
+<tr>
+<td><code>post_filter_max_area_cv</code></td>
+<td><code>0.5</code></td>
+<td>Post-filter: max area coefficient of variation</td>
+</tr>
+<tr>
+<td><code>post_filter_max_disp_cv</code></td>
+<td><code>1.0</code></td>
+<td>Post-filter: max displacement coefficient of variation</td>
 </tr>
 </tbody>
 </table>
 <h2 id="feature-extraction">Feature Extraction<a class="headerlink" href="#feature-extraction" title="Permanent link">&para;</a></h2>
-<p><em>76 parameter(s) in stage <code>features</code>.</em></p>
+<p><em>91 parameter(s) in stage <code>features</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5065,11 +5145,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Position metrics: centroid, bbox</td>
 </tr>
 <tr>
-<td><code>feat_gpu_metrics</code></td>
-<td><code>gpu_volume,int_mean</code></td>
-<td>GPU metrics to compute (legacy)</td>
-</tr>
-<tr>
 <td><code>feat_channels</code></td>
 <td><code>0</code></td>
 <td>Channels to measure</td>
@@ -5095,14 +5170,14 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Timepoint step interval</td>
 </tr>
 <tr>
-<td><code>feat_workers</code></td>
-<td><code>2</code></td>
-<td>CPU worker processes</td>
-</tr>
-<tr>
 <td><code>feat_gpu_slots</code></td>
 <td><code>2</code></td>
 <td>Concurrent GPU slots</td>
+</tr>
+<tr>
+<td><code>label_free_models</code></td>
+<td><code>_(empty)_</code></td>
+<td>LF models that produced channels in this project (e.g. nuclei,cell; empty = none)</td>
 </tr>
 <tr>
 <td><code>feat_gpu_auto_tune</code></td>
@@ -5113,6 +5188,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>feat_input_source</code></td>
 <td><code>_(empty)_</code></td>
 <td>Input source directory for feature extraction</td>
+</tr>
+<tr>
+<td><code>track_input_source</code></td>
+<td><code>_(empty)_</code></td>
+<td>Batch features: tracked-directory prefix to read ({name}_tracked; empty = auto)</td>
 </tr>
 <tr>
 <td><code>feat_masks_selected</code></td>
@@ -5200,6 +5280,76 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>CP: Neighbor relationships (touching)</td>
 </tr>
 <tr>
+<td><code>feat_shape_basic</code></td>
+<td><code>_(empty)_</code></td>
+<td>Basic shape metrics to compute (empty = none; non-empty auto-enables CellProfiler sizeshape)</td>
+</tr>
+<tr>
+<td><code>feat_shape_advanced</code></td>
+<td><code>_(empty)_</code></td>
+<td>Advanced shape metrics to compute</td>
+</tr>
+<tr>
+<td><code>feat_percentiles</code></td>
+<td><code>_(empty)_</code></td>
+<td>Intensity percentiles to compute (empty = none; non-empty auto-enables CellProfiler intensity)</td>
+</tr>
+<tr>
+<td><code>feat_cp_areashape</code></td>
+<td><code>_(empty)_</code></td>
+<td>CellProfiler AreaShape metrics to compute</td>
+</tr>
+<tr>
+<td><code>feat_cp_intensity</code></td>
+<td><code>_(empty)_</code></td>
+<td>CellProfiler Intensity metrics to compute</td>
+</tr>
+<tr>
+<td><code>feat_cp_texture</code></td>
+<td><code>_(empty)_</code></td>
+<td>CellProfiler Texture metrics to compute (empty = none)</td>
+</tr>
+<tr>
+<td><code>feat_cp_neighbors</code></td>
+<td><code>_(empty)_</code></td>
+<td>CellProfiler Neighbors metrics to compute (empty = none)</td>
+</tr>
+<tr>
+<td><code>feat_neighbors</code></td>
+<td><code>False</code></td>
+<td>Compute request-level neighbor metrics</td>
+</tr>
+<tr>
+<td><code>feat_n_neighbors</code></td>
+<td><code>5</code></td>
+<td>Neighbor metrics: number of nearest neighbors</td>
+</tr>
+<tr>
+<td><code>feat_n_rings</code></td>
+<td><code>5</code></td>
+<td>Radial metrics: number of concentric rings</td>
+</tr>
+<tr>
+<td><code>feat_radial</code></td>
+<td><code>False</code></td>
+<td>Compute radial distribution metrics</td>
+</tr>
+<tr>
+<td><code>cp_granularity_image_sample</code></td>
+<td><code>0.25</code></td>
+<td>CellProfiler granularity: image subsampling fraction</td>
+</tr>
+<tr>
+<td><code>cp_radial_max_radius</code></td>
+<td><code>100</code></td>
+<td>CellProfiler radial metrics: max radius in pixels</td>
+</tr>
+<tr>
+<td><code>cp_timing_logs</code></td>
+<td><code>True</code></td>
+<td>Log per-metric CellProfiler timing</td>
+</tr>
+<tr>
 <td><code>cp_enable_overlap</code></td>
 <td><code>False</code></td>
 <td>CP: Object overlap metrics</td>
@@ -5278,6 +5428,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>cp_sizeshape_new_features</code></td>
 <td><code>True</code></td>
 <td>CP: Include features not in CellProfiler 4</td>
+</tr>
+<tr>
+<td><code>cp_enable_sizeshape_moments</code></td>
+<td><code>False</code></td>
+<td>CP: Emit 3D moment/inertia features (matches CPU schema; ~3x sizeshape cost)</td>
 </tr>
 <tr>
 <td><code>cp_coloc_threshold</code></td>
@@ -5445,7 +5600,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="visualization">Visualization<a class="headerlink" href="#visualization" title="Permanent link">&para;</a></h2>
-<p><em>66 parameter(s) in stage <code>visualization</code>.</em></p>
+<p><em>69 parameter(s) in stage <code>visualization</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5459,6 +5614,21 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>viz_colormap</code></td>
 <td><code>gray</code></td>
 <td>Image colormap</td>
+</tr>
+<tr>
+<td><code>viz_selected_annotation_file</code></td>
+<td><code>_(empty)_</code></td>
+<td>Annotation file selected in the data viewer (empty = latest)</td>
+</tr>
+<tr>
+<td><code>dist_features</code></td>
+<td><code>_(empty)_</code></td>
+<td>Feature-distribution figure: features to plot (empty = auto)</td>
+</tr>
+<tr>
+<td><code>track_metrics</code></td>
+<td><code>track_length,velocity</code></td>
+<td>Track-statistics figure: metrics to plot</td>
 </tr>
 <tr>
 <td><code>viz_auto_contrast</code></td>
@@ -5788,7 +5958,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="classification">Classification<a class="headerlink" href="#classification" title="Permanent link">&para;</a></h2>
-<p><em>24 parameter(s) in stage <code>classification</code>.</em></p>
+<p><em>22 parameter(s) in stage <code>classification</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5798,11 +5968,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tr>
 </thead>
 <tbody>
-<tr>
-<td><code>classify_n_estimators</code></td>
-<td><code>100</code></td>
-<td>Number of estimators</td>
-</tr>
 <tr>
 <td><code>cls_model_type</code></td>
 <td><code>random_forest</code></td>
@@ -5822,11 +5987,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>cls_normalize</code></td>
 <td><code>standard</code></td>
 <td>Feature normalization: standard, minmax, none</td>
-</tr>
-<tr>
-<td><code>cls_template_type</code></td>
-<td><code>default</code></td>
-<td>Classification template type</td>
 </tr>
 <tr>
 <td><code>cls_custom_classes</code></td>
@@ -5967,7 +6127,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="load_data">Load_Data<a class="headerlink" href="#load_data" title="Permanent link">&para;</a></h2>
-<p><em>32 parameter(s) in stage <code>load_data</code>.</em></p>
+<p><em>35 parameter(s) in stage <code>load_data</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6021,6 +6181,21 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>crop_roi_channel</code></td>
 <td><code>0</code></td>
 <td>Channel for ROI detection</td>
+</tr>
+<tr>
+<td><code>crop_min_roi_x</code></td>
+<td><code>256</code></td>
+<td>3D crop: minimum ROI width in X voxels</td>
+</tr>
+<tr>
+<td><code>crop_min_roi_y</code></td>
+<td><code>256</code></td>
+<td>3D crop: minimum ROI height in Y voxels</td>
+</tr>
+<tr>
+<td><code>crop_min_roi_z</code></td>
+<td><code>10</code></td>
+<td>3D crop: minimum ROI depth in Z voxels</td>
 </tr>
 <tr>
 <td><code>crop_z_detect_channels</code></td>
@@ -6173,7 +6348,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="pipeline">Pipeline<a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h2>
-<p><em>14 parameter(s) in stage <code>pipeline</code>.</em></p>
+<p><em>16 parameter(s) in stage <code>pipeline</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6227,6 +6402,16 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>pipeline_dry_run</code></td>
 <td><code>False</code></td>
 <td>Validate configuration without running</td>
+</tr>
+<tr>
+<td><code>pipeline_use_gpu</code></td>
+<td><code>True</code></td>
+<td>Pipeline page: run stages with GPU enabled</td>
+</tr>
+<tr>
+<td><code>pipeline_continue_on_error</code></td>
+<td><code>False</code></td>
+<td>Pipeline page: continue with remaining files after a failure</td>
 </tr>
 <tr>
 <td><code>pipeline_force_rerun</code></td>
