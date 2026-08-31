@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 #                     Y (2D/3D), Z (pan/zoom)
 # Safe keys: C, G, H, J, K, N, Q, U, W
 # Keys chosen: q=interphase, w=prophase, g=prometaphase, h=metaphase,
-#              j=anaphase, k=telophase, c=cytokinesis, n=apoptosis, u=artifact
+#              j=anaphase, k=telophase, n=apoptosis
 DEFAULT_MITOTIC_STAGES = [
     {"name": "interphase", "shortcut": "q", "color": "#808080", "description": "Normal non-dividing cell"},
     {
@@ -44,9 +44,7 @@ DEFAULT_MITOTIC_STAGES = [
     {"name": "metaphase", "shortcut": "h", "color": "#FF4500", "description": "Chromosomes aligned at metaphase plate"},
     {"name": "anaphase", "shortcut": "j", "color": "#FF0000", "description": "Sister chromatids separating"},
     {"name": "telophase", "shortcut": "k", "color": "#DC143C", "description": "Nuclear envelope reforming"},
-    {"name": "cytokinesis", "shortcut": "c", "color": "#8B0000", "description": "Cell division completing"},
     {"name": "apoptosis", "shortcut": "n", "color": "#4B0082", "description": "Cell death"},
-    {"name": "artifact", "shortcut": "u", "color": "#000000", "description": "Segmentation error or debris"},
 ]
 
 

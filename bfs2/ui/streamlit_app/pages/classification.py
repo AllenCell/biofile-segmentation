@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from bfs2.classification.annotations import DEFAULT_MITOTIC_STAGES
 from bfs2.classification.class_palette import assign_distinct_colors, find_duplicate_colors
 
 # ==================== AVAILABILITY CHECKS ====================
@@ -484,17 +485,7 @@ def _read_model_bytes(path_str: str, mtime_ns: int) -> bytes:
 
 def get_default_mitotic_classes():
     """Return default mitotic stage class names."""
-    return [
-        "interphase",
-        "prophase",
-        "prometaphase",
-        "metaphase",
-        "anaphase",
-        "telophase",
-        "cytokinesis",
-        "apoptosis",
-        "artifact",
-    ]
+    return [c["name"] for c in DEFAULT_MITOTIC_STAGES]
 
 
 # ==================== MAIN RENDER FUNCTION ====================
