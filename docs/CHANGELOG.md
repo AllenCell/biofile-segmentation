@@ -5,6 +5,47 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.29.5](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.4...v2.29.5) (2026-08-07)
+
+
+### Fixed
+
+* **ci:** bring the AllenCell batch-sync run block under GitHub's 21k limit ([#599](https://github.com/AllenCell/biofile-segmentation/issues/599)) ([2ccc186](https://github.com/AllenCell/biofile-segmentation/commit/2ccc186ee5c4b213a6d8ec7a2f3ca7036d56ca85))
+* **ci:** make AllenCell release-mirror failures fail the run ([#601](https://github.com/AllenCell/biofile-segmentation/issues/601)) ([01964c1](https://github.com/AllenCell/biofile-segmentation/commit/01964c1e568d15657e271afcd7431239b1d151f3))
+* **ci:** pin mirrored AllenCell release tags and mirror container images ([#593](https://github.com/AllenCell/biofile-segmentation/issues/593)) ([482a846](https://github.com/AllenCell/biofile-segmentation/commit/482a8469fbec7dda243dc051e35a0355d9fae481))
+* **ci:** read bfs2-models with a credential that can actually see it ([#600](https://github.com/AllenCell/biofile-segmentation/issues/600)) ([f8bf007](https://github.com/AllenCell/biofile-segmentation/commit/f8bf007128c3324e9f4aa2fcd14fc83ecc6f05ac))
+* **deps:** replace PyQt6 with PySide6 and make bioio-czi opt-in for GPL compatibility ([#586](https://github.com/AllenCell/biofile-segmentation/issues/586)) ([cd6a4fc](https://github.com/AllenCell/biofile-segmentation/commit/cd6a4fc40cf2e6a66762e0b51ef1854475fc7123))
+* Ensure Cellpose 4 loads requested models via pretrained_model= ([#597](https://github.com/AllenCell/biofile-segmentation/issues/597)) ([00cfb91](https://github.com/AllenCell/biofile-segmentation/commit/00cfb91e4db8b9312b9e4a0de13bcb84a554ddb7))
+* **preprocessing:** make dual nuclei merge actually run and segment the merged channel ([#598](https://github.com/AllenCell/biofile-segmentation/issues/598)) ([1076662](https://github.com/AllenCell/biofile-segmentation/commit/1076662a9167c25ea6a459a92534e968ca7c4dee))
+* **ui:** let the Trained Model selector accept a typed model path ([#596](https://github.com/AllenCell/biofile-segmentation/issues/596)) ([680a796](https://github.com/AllenCell/biofile-segmentation/commit/680a79655bcb016c8fea6a99239156567b81249d))
+
+
+### Changed
+
+* **ci:** move the per-PR sync loop out of the run: block, and stop it losing PR comments ([#603](https://github.com/AllenCell/biofile-segmentation/issues/603)) ([907e917](https://github.com/AllenCell/biofile-segmentation/commit/907e917e86652852b9b647f7ea4a7cd04bfbdde6))
+
+
+### Documentation
+
+* add empirically-verified codebase remediation plan ([f400ab9](https://github.com/AllenCell/biofile-segmentation/commit/f400ab9242dee5a724d4ff1c385fef1e1d5308ed))
+* add master fix register for parallel worktree implementation ([e27d77d](https://github.com/AllenCell/biofile-segmentation/commit/e27d77dd5f0a1ac31d30e49758c426e8d118c62f))
+* correct C3 severity in the register — Critical, not Medium ([dbc494f](https://github.com/AllenCell/biofile-segmentation/commit/dbc494ffbaf73e873aa12b5d81d405042a502b3a))
+* correct C4 to Critical and record lane progress ([cc7e3ea](https://github.com/AllenCell/biofile-segmentation/commit/cc7e3ea2def559b2124234828b87fc0a46e45b02))
+* correct CodeRabbit CLI flags in the commit-push-pr command ([#615](https://github.com/AllenCell/biofile-segmentation/issues/615)) ([f278e89](https://github.com/AllenCell/biofile-segmentation/commit/f278e898af1ee187593f1956ab231dfe61573a59))
+* correct CodeRabbit CLI flags in the pre-push review step ([#614](https://github.com/AllenCell/biofile-segmentation/issues/614)) ([3e95d93](https://github.com/AllenCell/biofile-segmentation/commit/3e95d938c9d93fc0304f8b84b7035c8c1f864efd))
+* correct stale main-env torch refs and the CP3 Python version ([#592](https://github.com/AllenCell/biofile-segmentation/issues/592)) ([10800a4](https://github.com/AllenCell/biofile-segmentation/commit/10800a4ed508ea4e6a1e201b02c3d8c6c6b83630))
+* intake M01 — chunked GLCM crashes on GPU ([68d8cc6](https://github.com/AllenCell/biofile-segmentation/commit/68d8cc6001b4570aa71cacbfb7a4cc61e935d379))
+* intake M02 — EDT test converts CuPy arrays with np.asarray ([9e6b28c](https://github.com/AllenCell/biofile-segmentation/commit/9e6b28ca5e4efff36ca91b2cd3720ed5d61a3579))
+* merge safety assessment and merge-order plan for the 14 open PRs ([f5b8d9c](https://github.com/AllenCell/biofile-segmentation/commit/f5b8d9c66c8d8dae6f67770654624538daf3cdae))
+* re-classify M01 as a test bug, not a production bug ([66bb59a](https://github.com/AllenCell/biofile-segmentation/commit/66bb59a31edf4904ad579d504e12cc2ace4bcdb2))
+* re-scope C23 — the cited hot site is dead code ([6fb447d](https://github.com/AllenCell/biofile-segmentation/commit/6fb447dbe1dea5e067ea7460cde89ef7bfa09f59))
+* record lane 01 results and cross-cutting implementation traps ([cce19d2](https://github.com/AllenCell/biofile-segmentation/commit/cce19d2e34af4fce3e4369ece907fbf11c071292))
+* record lane 02 as partial and promote its six items to CONFIRMED ([9029475](https://github.com/AllenCell/biofile-segmentation/commit/90294752e94fef77371038af3c65f99e940740ac))
+* record lanes 03/06 and the fix-exposes-downstream-bug trap ([aa3d771](https://github.com/AllenCell/biofile-segmentation/commit/aa3d7718450cf7a36ad8ea7ee7ae9a2be56fe1ea))
+* record lanes 07 and 09, and that GPU timing on this box is unreliable ([4e4d547](https://github.com/AllenCell/biofile-segmentation/commit/4e4d547ea4e3497c4a06aca3e0730e7ccb1f75b5))
+* update CLAUDE.md - CodeRabbit in-place comment edits and force-push re-review cost ([47d7c45](https://github.com/AllenCell/biofile-segmentation/commit/47d7c45968fdcbc585e0d0b2f6f91d92b217f353))
+* **workflows:** regenerate HTML [skip ci] ([d921fcb](https://github.com/AllenCell/biofile-segmentation/commit/d921fcb8e6eec31e1351f7f34bcfb3e20503e1e6))
+
 ## [2.29.4](https://github.com/AllenCell/biofile-segmentation/compare/v2.29.3...v2.29.4) (2026-08-04)
 
 
