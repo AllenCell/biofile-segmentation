@@ -749,11 +749,9 @@ class ClassificationParameters:
     """Classification parameters for cell state / mitotic stage prediction."""
 
     # Core classifier settings
-    classify_n_estimators: int = 100
     cls_model_type: str = "random_forest"
     cls_cv_folds: int = 5
     cls_normalize: str = "standard"  # standard, minmax, none
-    cls_template_type: str = "default"
     cls_custom_classes: str = ""
     cls_use_top_features: bool = False
     cls_n_top_features: int = 50

@@ -2066,18 +2066,11 @@ DEFAULT_PARAMS = [
         "Stage": "features",
         "Description": "Position metrics: centroid, bbox",
     },
-    {
-        "Parameter": "feat_gpu_metrics",
-        "Value": "gpu_volume,int_mean",
-        "Stage": "features",
-        "Description": "GPU metrics to compute (legacy)",
-    },
     {"Parameter": "feat_channels", "Value": "0", "Stage": "features", "Description": "Channels to measure"},
     {"Parameter": "feat_all_timepoints", "Value": "true", "Stage": "features", "Description": "Process all timepoints"},
     {"Parameter": "feat_start_tp", "Value": "0", "Stage": "features", "Description": "Start timepoint"},
     {"Parameter": "feat_end_tp", "Value": "-1", "Stage": "features", "Description": "End timepoint (-1=all)"},
     {"Parameter": "feat_tp_step", "Value": "1", "Stage": "features", "Description": "Timepoint step interval"},
-    {"Parameter": "feat_workers", "Value": "2", "Stage": "features", "Description": "CPU worker processes"},
     {"Parameter": "feat_gpu_slots", "Value": "2", "Stage": "features", "Description": "Concurrent GPU slots"},
     {
         "Parameter": "feat_gpu_auto_tune",
@@ -2458,16 +2451,10 @@ DEFAULT_PARAMS = [
         "Description": "Channel index filter for selected tracking mask source",
     },
     {
-        "Parameter": "track_max_tracking_distance",
-        "Value": "50.0",
-        "Stage": "track",
-        "Description": "Max tracking distance",
-    },
-    {
         "Parameter": "track_mitosis_detection",
         "Value": "True",
         "Stage": "track",
-        "Description": "Enable mitosis detection",
+        "Description": "Enable mitosis detection (read by the tune-tracking sweep harness)",
     },
     {"Parameter": "track_gap_closing", "Value": "True", "Stage": "track", "Description": "Enable gap closing"},
     {"Parameter": "track_max_gap", "Value": "3", "Stage": "track", "Description": "Maximum gap length"},
@@ -2731,19 +2718,11 @@ DEFAULT_PARAMS = [
     },
     # Tracking - I/O and Output
     {
-        "Parameter": "track_save_visualization",
-        "Value": "True",
-        "Stage": "track",
-        "Description": "Save tracking visualizations",
-    },
-    {
         "Parameter": "track_save_tracked_masks",
         "Value": "True",
         "Stage": "track",
         "Description": "Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed)",
     },
-    {"Parameter": "track_save_data", "Value": "True", "Stage": "track", "Description": "Save tracking data files"},
-    {"Parameter": "track_save_csv", "Value": "True", "Stage": "track", "Description": "Save tracking CSV output"},
     {
         "Parameter": "track_save_merged_masks",
         "Value": "False",
@@ -2762,15 +2741,7 @@ DEFAULT_PARAMS = [
         "Stage": "track",
         "Description": "Export the tracking lineage graph as a geff (Graph Exchange File Format) Zarr store (tracking_graph.geff)",
     },
-    {"Parameter": "track_verbose_logging", "Value": "False", "Stage": "track", "Description": "Verbose logging"},
-    {"Parameter": "track_debug_mode", "Value": "False", "Stage": "track", "Description": "Debug mode"},
     # Classification - Core Settings
-    {
-        "Parameter": "classify_n_estimators",
-        "Value": "100",
-        "Stage": "classification",
-        "Description": "Number of estimators",
-    },
     {
         "Parameter": "cls_model_type",
         "Value": "random_forest",
@@ -2789,12 +2760,6 @@ DEFAULT_PARAMS = [
         "Value": "standard",
         "Stage": "classification",
         "Description": "Feature normalization: standard, minmax, none",
-    },
-    {
-        "Parameter": "cls_template_type",
-        "Value": "default",
-        "Stage": "classification",
-        "Description": "Classification template type",
     },
     {
         "Parameter": "cls_custom_classes",

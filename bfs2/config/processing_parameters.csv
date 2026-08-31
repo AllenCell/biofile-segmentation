@@ -125,8 +125,7 @@ track_max_gap_dist_um,50.0,track,Max gap closing distance in micrometers (physic
 track_physical_units,False,track,Use physical units (µm) instead of pixels
 track_masks_folder,,track,Input mask folder for tracking
 track_mask_channel_index,,track,Channel index filter for selected tracking mask source
-track_max_tracking_distance,50.0,track,Max tracking distance
-track_mitosis_detection,True,track,Enable mitosis detection
+track_mitosis_detection,True,track,Enable mitosis detection (read by the tune-tracking sweep harness)
 track_gap_closing,True,track,Enable gap closing
 track_max_gap,3,track,Maximum gap length
 track_gap_frames,2,track,Max frames to skip when linking
@@ -173,15 +172,10 @@ track_continuation_max_gap,2,track,Continuation merge: max frame gap between par
 track_continuation_ratio_lo,0.7,track,Continuation merge: min child/parent volume ratio to treat a single-child link as a relabel
 track_continuation_ratio_hi,1.4,track,Continuation merge: max child/parent volume ratio to treat a single-child link as a relabel
 track_continuation_max_dist_um,15.0,track,Continuation merge: max parent-child centroid distance (micrometers) to merge
-track_save_visualization,True,track,Save tracking visualizations
-track_save_data,True,track,Save tracking data files
 track_save_tracked_masks,True,track,Write per-timepoint *_tracked.tif label masks (default True; set False for fast param-tuning when only the lineage/geff is needed)
-track_save_csv,True,track,Save tracking CSV output
 track_save_merged_masks,False,track,Save merged-nuclei masks for inspection
 track_save_mitosis_masks,False,track,Save mitotic-nuclei masks for inspection
 track_export_geff,True,track,Export tracking lineage graph as geff (Graph Exchange File Format) Zarr store
-track_verbose_logging,False,track,Verbose logging
-track_debug_mode,False,track,Debug mode
 feat_channels,0,features,Channels to measure
 voxel_xy_um,0.16,features,XY voxel size (um)
 voxel_z_um,0.5,features,Z voxel size (um)

@@ -62,6 +62,26 @@ class TestClassifyTypeCollapse:
         assert "classify_type" not in emitted
         assert emitted["cls_model_type"] == "random_forest"
 
+
+    def test_migrate_removes_deregistered_widget_params(self, tmp_path: Path) -> None:
+        """Deregistered keys are healed out of existing CSVs; kept keys survive."""
+        csv_path = tmp_path / "old.csv"
+        save_params_csv(
+            csv_path,
+            [
+                {"Parameter": "track_save_csv", "Value": "True", "Stage": "track", "Description": ""},
+                {"Parameter": "feat_workers", "Value": "2", "Stage": "features", "Description": ""},
+                {"Parameter": "track_mitosis_detection", "Value": "False", "Stage": "track", "Description": ""},
+            ],
+            backup=False,
+        )
+        migrate_params_csv(csv_path)
+        params = load_params_csv(csv_path)
+        assert "track_save_csv" not in params
+        assert "feat_workers" not in params
+        # still registered (read by the tune-tracking sweep harness) — value preserved
+        assert params["track_mitosis_detection"] == "False"
+
     def test_migrate_collapses_legacy_xgboost_into_cls_model_type(self, tmp_path: Path) -> None:
         # Legacy CSV carries classify_type=xgboost and no explicit cls_model_type.
         csv_path = tmp_path / "old.csv"
