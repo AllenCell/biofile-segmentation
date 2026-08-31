@@ -26,7 +26,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-__version__ = "2.31.2"  # x-release-please-version
+__version__ = "2.32.0"  # x-release-please-version
 
 
 def _ensure_cupy_cache_dir() -> None:

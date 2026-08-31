@@ -5,6 +5,48 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.32.0](https://github.com/AllenCell/biofile-segmentation/compare/v2.31.2...v2.32.0) (2026-08-31)
+
+
+### ⚠ BREAKING CHANGES
+
+* **installer:** CP3 TensorRT deps + remove dead seg_compile_model knob ([#718](https://github.com/AllenCell/biofile-segmentation/issues/718))
+
+### Added
+
+* **installer:** CP3 TensorRT deps + remove dead seg_compile_model knob ([#718](https://github.com/AllenCell/biofile-segmentation/issues/718)) ([9c82644](https://github.com/AllenCell/biofile-segmentation/commit/9c826444bf7ccdb08f1a87a55e38ea11f94e744b))
+* **installer:** upgrade napari to 0.9 ([#723](https://github.com/AllenCell/biofile-segmentation/issues/723)) ([eb8639c](https://github.com/AllenCell/biofile-segmentation/commit/eb8639c696fa5fafc888c2723ee7a608a0f5d97e))
+* **scripts:** standalone GPU performance benchmark harness + docs ([#717](https://github.com/AllenCell/biofile-segmentation/issues/717)) ([c7a9e5d](https://github.com/AllenCell/biofile-segmentation/commit/c7a9e5de95ad4ac0e50282d7270529404b316289))
+
+
+### Fixed
+
+* **cli:** route bfs analytics, regenerate the param guide, render analytics.md, refresh the README ([#722](https://github.com/AllenCell/biofile-segmentation/issues/722)) ([fc7f5ce](https://github.com/AllenCell/biofile-segmentation/commit/fc7f5ceee558bbf4f835d9a286fb8dfdc37c8b10))
+* **installer:** pin kaleido&lt;1 on cp314t to avoid orjson source-build failure ([#708](https://github.com/AllenCell/biofile-segmentation/issues/708)) ([4b409a4](https://github.com/AllenCell/biofile-segmentation/commit/4b409a4eed8a51ffe7d672fc6085e73a1aa2c93b))
+* **installer:** repin tensorrt cp314t win_amd64 wheel to a real free-threaded build ([#713](https://github.com/AllenCell/biofile-segmentation/issues/713)) ([b8d4bc4](https://github.com/AllenCell/biofile-segmentation/commit/b8d4bc4ebfdc69914e48e924a8899b39973f0f1c))
+* **preprocessing:** discover labelfree models without config.yaml, auto-detect variant layout ([65d0c11](https://github.com/AllenCell/biofile-segmentation/commit/65d0c1100ab5b1bfa938e1a74da1ce9216500854))
+* **preprocessing:** label-free CSV batch mode respects scene selection ([#711](https://github.com/AllenCell/biofile-segmentation/issues/711)) ([6b0a020](https://github.com/AllenCell/biofile-segmentation/commit/6b0a020bfe26a23508a9bf53a1d3dc27e194934c))
+* **preprocessing:** prefer the checkpoint's embedded architecture over deriving it from weights ([#715](https://github.com/AllenCell/biofile-segmentation/issues/715)) ([5b0fddc](https://github.com/AllenCell/biofile-segmentation/commit/5b0fddc09635d1803838d0258af1f366b76398f5))
+* **preprocessing:** retry the alignment commit's rename on a Windows sharing violation ([#724](https://github.com/AllenCell/biofile-segmentation/issues/724)) ([fee06b0](https://github.com/AllenCell/biofile-segmentation/commit/fee06b0b0941397f53516fb1b2f18d505dc53499))
+* **scripts:** guard .bat prompts against parse errors on the default path ([#725](https://github.com/AllenCell/biofile-segmentation/issues/725)) ([0a72843](https://github.com/AllenCell/biofile-segmentation/commit/0a72843a0df5dbb84f86aa920a83a1175a32076f))
+* **scripts:** record the CUDA version on drivers that label it "CUDA UMD Version" ([#721](https://github.com/AllenCell/biofile-segmentation/issues/721)) ([895edfa](https://github.com/AllenCell/biofile-segmentation/commit/895edfa9a539a50a12e08967c00c119f5d6c5386))
+* **segmentation:** TRT engine dims per Cellpose backbone — cpdino support ([#714](https://github.com/AllenCell/biofile-segmentation/issues/714)) ([d2ac686](https://github.com/AllenCell/biofile-segmentation/commit/d2ac68632bc1850ced85504f8d84d42c0523de92))
+* **ui:** pipeline stages read the saved params, not stale widget mirrors ([#712](https://github.com/AllenCell/biofile-segmentation/issues/712)) ([1cd1666](https://github.com/AllenCell/biofile-segmentation/commit/1cd1666e2d2b293bf0d3cd339064b62a940e19e5))
+
+
+### Documentation
+
+* **performance:** dual-GPU results and the parallelism-layer policy ([#720](https://github.com/AllenCell/biofile-segmentation/issues/720)) ([25eaf9d](https://github.com/AllenCell/biofile-segmentation/commit/25eaf9de62e106fdc30a247bb5a3ade5e737ec0b))
+* **training:** 2026-08 label-free sweep results, plus the checkpoint, contrast and gate fixes it surfaced ([#648](https://github.com/AllenCell/biofile-segmentation/issues/648)) ([960c337](https://github.com/AllenCell/biofile-segmentation/commit/960c3376f1f58fb690b3a8f76812350efb8c15a9))
+* **workflows:** regenerate HTML [skip ci] ([2b0de8e](https://github.com/AllenCell/biofile-segmentation/commit/2b0de8e01dc4f08dbcbce97d4bca553518e36f66))
+* **workflows:** regenerate HTML [skip ci] ([f608514](https://github.com/AllenCell/biofile-segmentation/commit/f608514627bf9ae808a7687d4d6174b8b4114e52))
+* **workflows:** regenerate HTML [skip ci] ([050b868](https://github.com/AllenCell/biofile-segmentation/commit/050b8685356e70e69480372d6720896082ded751))
+
+
+### CI/CD
+
+* keep release-please on major 2 and reset the pending release to 2.32.0 ([7a2ac75](https://github.com/AllenCell/biofile-segmentation/commit/7a2ac7582c857da2163f6acf59c37e5839ec4bcf))
+
 ## [2.31.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.31.1...v2.31.2) (2026-08-23)
 
 
