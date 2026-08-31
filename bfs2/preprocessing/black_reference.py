@@ -38,11 +38,16 @@ Example
 ... )
 """
 
+import contextlib
 import csv
+import hashlib
 import json
 import logging
+import os
 import re
 import shutil
+import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -141,9 +146,73 @@ def cache_br_images(br_file_path: str, br_channel_map: dict[str, np.ndarray]) ->
 
 
 def clear_br_cache() -> None:
-    """Clear the BR image cache."""
-    _BR_IMAGE_CACHE.clear()
+    """Clear the BR image caches.
+
+    The lock registry is deliberately NOT cleared. Dropping it races the
+    ``setdefault`` in ``_br_load_lock``, and worse: a thread already holding the
+    lock for a key keeps the old object while the next caller for that key gets
+    a brand-new one, so both proceed at once — exactly what the registry exists
+    to prevent. The locks are small and keyed by source identity, so keeping
+    them costs nothing. The memo clears go under the same guard.
+    """
+    with _BR_LOCKS_GUARD:
+        _BR_IMAGE_CACHE.clear()
+        _BR_RAW_CACHE.clear()
     logger.info("Cleared BR image cache")
+
+
+# The *uncropped* channel map straight from load_br_all_channels, plus a
+# per-path lock. _BR_IMAGE_CACHE above holds the per-scene CROPPED map, so it
+# cannot serve a different scene's crop; this memo holds the shared source.
+#
+# Without the lock, a cold cache is a thundering herd: every worker started by
+# the parallel-scenes fan-out misses simultaneously and decodes the BR itself.
+# Measured on a 25-scene run: 14 full nd2 loads instead of 1, ~2.4 GB each.
+# Double-checked under the lock so exactly one worker pays, and the rest reuse.
+_BR_RAW_CACHE: dict[str, dict[str, np.ndarray]] = {}
+_BR_LOAD_LOCKS: dict[str, threading.Lock] = {}
+_BR_LOCKS_GUARD = threading.Lock()
+
+
+def _br_load_lock(key: str) -> threading.Lock:
+    """Return the process-wide lock for one BR key (load, or QC reservation)."""
+    with _BR_LOCKS_GUARD:
+        return _BR_LOAD_LOCKS.setdefault(key, threading.Lock())
+
+
+def _br_source_key(br_file) -> str:
+    """Identity of a BR source: its path, plus size + mtime when stattable.
+
+    Shared by the in-memory and on-disk caches so both invalidate together. A BR
+    re-acquired or re-exported over an existing filename is a different image;
+    keying on the path alone serves the previous acquisition's medians. A source
+    that cannot be statted (remote URL, transient error) keys on the path, which
+    is the long-standing behaviour.
+    """
+    key = str(br_file)
+    try:
+        stat = Path(br_file).stat()
+    except (OSError, TypeError, ValueError):
+        return key
+    return f"{key}|{stat.st_size}|{stat.st_mtime_ns}"
+
+
+def _load_br_all_channels_once(br_file, **kwargs) -> dict[str, np.ndarray]:
+    """``load_br_all_channels``, computed once per BR source per process.
+
+    Returns a private copy so callers can crop in place without disturbing the
+    shared source.
+    """
+    key = _br_source_key(br_file)
+    cached = _BR_RAW_CACHE.get(key)
+    if cached is None:
+        with _br_load_lock(key):
+            # Re-check: another worker may have loaded it while we waited.
+            cached = _BR_RAW_CACHE.get(key)
+            if cached is None:
+                cached = load_br_all_channels(br_file, **kwargs)
+                _BR_RAW_CACHE[key] = cached
+    return {name: img.copy() for name, img in cached.items()}
 
 
 # Track which BR files have had SensorQC outputs saved to avoid duplicates
@@ -1228,9 +1297,54 @@ def median_project_stack(file_path: Path, scene_index: int = 0) -> np.ndarray:
         raise ValueError(f"Failed to median-project {file_path.name}: {e}") from e
 
 
+def _bool_param(params: dict | None, name: str, default: bool) -> bool:
+    """Read a boolean param, coercing the CSV's string values.
+
+    ``params.get(name, False)`` returns the string ``"False"`` for a disabled
+    flag, which is truthy -- so these switches could not be turned off.
+    """
+    from bfs2.config.params_io import get_param
+
+    if not params:
+        return default
+    return bool(get_param(params, name, default))
+
+
+def _br_cache_dir(params_dict: dict[str, Any] | None) -> Path | None:
+    """Project-level ``cache/`` dir for BR medians, or None when unknown.
+
+    ``load_br_all_channels`` only consults its disk cache when handed a
+    directory; the BR-subtraction path never passed one, so the cache was
+    written by one code path and read by none.
+    """
+    root = (params_dict or {}).get("project_root")
+    if not root:
+        return None
+    try:
+        return Path(str(root)) / "cache"
+    except (TypeError, ValueError):  # pragma: no cover - defensive
+        return None
+
+
 def _br_cache_path(file_path: Path, cache_dir: Path) -> Path:
-    """Return the .npz cache path for a BR file's median projections."""
-    return cache_dir / f"br_median_{file_path.stem}.npz"
+    """Disk-cache path for one BR file's median map.
+
+    The readable stem is kept for greppability, but a short digest is appended.
+    It covers the canonical path AND the source's size + mtime:
+
+    - two different BR files can share a stem (the same ``br_<date>.nd2`` under
+      different plate folders, a local copy vs the UNC original), and without
+      the path they would silently share one cache entry;
+    - a BR re-acquired or re-exported to the SAME path is a different image, and
+      a path-only key would serve the previous acquisition's medians forever —
+      a silently wrong background subtracted from every file in the run.
+
+    A source whose stat is unreadable (remote URL, transient error) keys on the
+    path alone, as before: no staleness signal is available, and refusing to
+    cache would be worse than the pre-existing behaviour.
+    """
+    digest = hashlib.sha1(_br_source_key(file_path).encode("utf-8", "replace")).hexdigest()[:8]
+    return cache_dir / f"br_median_{file_path.stem}_{digest}.npz"
 
 
 def _load_br_from_disk_cache(cache_file: Path) -> dict[str, np.ndarray] | None:
@@ -1248,13 +1362,36 @@ def _load_br_from_disk_cache(cache_file: Path) -> dict[str, np.ndarray] | None:
 
 
 def _save_br_to_disk_cache(cache_file: Path, br_map: dict[str, np.ndarray]) -> None:
-    """Save BR median images to an .npz file."""
+    """Save BR median images to an .npz file, atomically.
+
+    Every row of a batch shares one cache file (keyed on the BR file's stem), so
+    once files are processed concurrently there are N writers on one path. A
+    plain ``np.savez`` truncates and refills, which leaves a window where a
+    reader sees a half-written archive — and, worse, leaves a truncated file on
+    disk if the process dies mid-write, poisoning every later run until it is
+    overwritten. Writing to a temp file in the same directory and moving it into
+    place with :func:`os.replace` makes the swap atomic, so a reader sees either
+    the whole old archive or the whole new one.
+    """
+    tmp_name: str | None = None
     try:
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        np.savez(win_safe_path(cache_file), **br_map)
+        # np.savez appends .npz unless the target already ends with it, so the
+        # temp file carries the suffix explicitly to keep the name predictable.
+        tmp_fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{cache_file.stem}.", suffix=".npz", dir=win_safe_path(cache_file.parent)
+        )
+        os.close(tmp_fd)
+        np.savez(win_safe_path(tmp_name), **br_map)
+        os.replace(win_safe_path(tmp_name), win_safe_path(cache_file))
+        tmp_name = None
         logger.info(f"Saved BR medians to disk cache: {cache_file.name} ({len(br_map)} channels)")
     except Exception as e:
         logger.warning(f"Failed to save BR cache {cache_file}: {e}")
+    finally:
+        if tmp_name:
+            with contextlib.suppress(OSError):
+                os.unlink(tmp_name)
 
 
 def _br_basename(p: str | Path) -> str:
@@ -1629,7 +1766,8 @@ def run_black_reference_subtraction(
     br_pattern: str = "*_BR*",
     glob: str = "**/*.tif*",
     workers: int = 8,
-    save_br_projections: bool = True,
+    save_br_projections: bool = False,
+    qc_per_position: bool = False,
     skip_if_exists: bool = False,
     bigtiff: bool = True,
     compression: str = "zstd",
@@ -1664,7 +1802,15 @@ def run_black_reference_subtraction(
     workers : int, optional
         Number of parallel workers, by default 8. Memory usage ≈ workers × stack_size.
     save_br_projections : bool, optional
-        Save median-projected BR images for QC, by default True
+        Master switch for the BR QC set -- median projection, column-profile
+        TIFF/MP4 and sensor metrics. Default False: QC is diagnostic, so it is
+        opt-in rather than a cost every run pays.
+    qc_per_position : bool, optional
+        QC scope, default False. False emits one set per BR FILE (the whole
+        sensor frame). True restores the per-position set (#510): each position
+        crops the BR to its own sensor region, so position-dependent
+        fixed-pattern noise is only visible per position -- at the cost of a
+        full QC set per processed image.
     skip_if_exists : bool, optional
         Skip if output file already exists, by default False
     bigtiff : bool, optional
@@ -1681,7 +1827,8 @@ def run_black_reference_subtraction(
     sensor_qc_dir : str, optional
         Directory for SensorQC outputs (projections, metrics, column profiles).
         If None, defaults to out_path.parent / "SensorQC".
-        QC outputs are saved per-scene with scene suffix.
+        Filenames carry a per-position suffix only when ``qc_per_position`` is
+        set; otherwise they are named for the BR file alone.
     scene_index : int, optional
         Scene index for per-scene QC outputs (e.g., 0 for S0, 1 for S1).
         If None, extracted from in_path folder name (e.g., "filename_S0" -> 0).
@@ -1796,7 +1943,16 @@ def run_black_reference_subtraction(
             br_filename = _br_stem(br_file)
             logger.info(f"Attempting multi-channel BR extraction from: {_br_basename(br_file)}")
             try:
-                multi_channel_br = load_br_all_channels(br_file, scene_index=0)
+                # cache_dir turns the one-off BR read from a full nd2 decode
+                # (4.9 GB for a 2-channel 305-plane BR) into a ~16 MB npz load.
+                # The load is per PROCESS, so this matters more the more workers
+                # the parallel-scenes fan-out starts.
+                # _load_br_all_channels_once, not load_br_all_channels: with the
+                # fan-out running N workers, a cold cache otherwise has every one
+                # of them decode the same BR concurrently.
+                multi_channel_br = _load_br_all_channels_once(
+                    br_file, scene_index=0, cache_dir=_br_cache_dir(params_dict)
+                )
                 # Check if we got meaningful channel names (not just "C0")
                 if len(multi_channel_br) > 1 or (
                     len(multi_channel_br) == 1 and list(multi_channel_br.keys())[0] != "C0"
@@ -1947,18 +2103,44 @@ def run_black_reference_subtraction(
     # projection + sensor metrics were ever saved, even though each position is cropped to
     # its own sensor region (position-dependent FPN). Derive a unique per-position tag from
     # the source folder (well name + scene) so every position writes its own QC.
-    br_files_for_qc = list(br_file_map.values())
-    if br_files_for_qc and save_br_projections:
-        br_file = br_files_for_qc[0]
+    # One QC pass per DISTINCT BR file. A multi-BR run (each channel corrected by
+    # its own BR file) previously QC'd only br_file_map's first entry, silently
+    # dropping every other BR file's projection/metrics/column profile.
+    # dict.fromkeys keeps insertion order so the output ordering stays stable.
+    br_files_for_qc = list(dict.fromkeys(br_file_map.values()))
+    for br_file in br_files_for_qc if save_br_projections else []:
+        # Only this BR file's own channels belong in its QC.
+        br_file_channels = [ch for ch, f in br_file_map.items() if f == br_file]
         # Per-position QC keying (main #510): unique tag from the source folder so
         # every well/position writes its own BR QC (position-dependent FPN), not just
         # the first. _br_stem keeps the BR filename URL-safe for remote (https/s3) BR.
         br_filename = _br_stem(br_file)
-        position_id = re.sub(r"_S\d+$", "", in_path.name)
-        qc_tag = f"_{position_id}{scene_suffix}" if position_id else scene_suffix
-        scene_qc_key = f"{br_file}{qc_tag}"
+        # BR QC describes the BR FILE, not each image it corrects. Keyed per
+        # position it produced a projection TIFF, a column-profile TIFF, an mp4
+        # and a metrics row *per processed file, per channel* — hundreds of
+        # near-identical artefacts across a plate, differing only by the
+        # per-position crop. Default is therefore one QC set per BR file.
+        #
+        # `qc_per_position` restores the #510 behaviour for the case that
+        # motivated it: each position crops the BR to its own sensor region, so
+        # position-dependent fixed-pattern noise is only visible per position.
+        # Opt-in, because it costs one full QC set per processed image.
+        if qc_per_position:
+            position_id = re.sub(r"_S\d+$", "", in_path.name)
+            qc_tag = f"_{position_id}{scene_suffix}" if position_id else scene_suffix
+            scene_qc_key = f"{br_file}{qc_tag}"
+        else:
+            qc_tag = ""
+            scene_qc_key = str(br_file)
 
-        if not is_br_qc_saved(scene_qc_key):
+        # Reserve the key for the whole check -> write -> mark sequence. Rows run
+        # concurrently under the multi-file fan-out, so an unguarded check let two
+        # of them both miss and write the same projection/metrics row.
+        with _br_load_lock(f"qc:{scene_qc_key}"):
+            if is_br_qc_saved(scene_qc_key):
+                logger.info(f"QC outputs already saved for {br_filename} {qc_tag}, skipping")
+                continue
+
             from bfs2.io.remote_file_utils import is_remote_url
 
             microscope_name = extract_microscope_name(str(br_file))
@@ -1967,15 +2149,52 @@ def run_black_reference_subtraction(
             acquisition_date = None if is_remote_url(br_file) else extract_acquisition_date(br_file)
 
             # Determine which channels to save QC for (exclude index fallback keys)
-            qc_channels = [ch for ch in br_channel_map.keys() if not (ch.startswith("C") and ch[1:].isdigit())]
-            # If no named channels, use all
+            # Source images for the QC. Per-position QC shows the crop that
+            # position actually applied — that is the point of it. BR-file-scoped
+            # QC must instead show the whole sensor frame: `br_channel_map` has
+            # been cropped to whichever position happened to run first, so using
+            # it would label one position's crop as describing the entire BR file.
+            qc_source = br_channel_map
+            if not qc_per_position:
+                uncropped = _BR_RAW_CACHE.get(_br_source_key(br_file))
+                if uncropped:
+                    qc_source = uncropped
+                else:
+                    logger.warning(
+                        "BR QC for %s falls back to the position-cropped image: the uncropped "
+                        "map is not cached (the BR was loaded by another path). The projection "
+                        "shows this position's crop, not the full sensor.",
+                        _br_basename(br_file),
+                    )
+
+            # Restrict to this BR file's channels only when there is more than
+            # one BR file to separate. qc_source can be the BR's OWN uncropped
+            # map, whose keys come from the BR file's metadata ("488", "640")
+            # and need not match br_file_map's keys — so filtering a single-BR
+            # run could intersect to nothing and write no QC at all, which is
+            # worse than the over-broad selection this filter exists to fix.
+            own_channels = list(qc_source)
+            if len(br_files_for_qc) > 1:
+                scoped = [ch for ch in qc_source if ch in br_file_channels]
+                if scoped:
+                    own_channels = scoped
+                else:
+                    logger.warning(
+                        "BR QC for %s could not match its channels %s against the QC source "
+                        "keys %s; falling back to every channel in the source.",
+                        _br_basename(br_file),
+                        br_file_channels,
+                        list(qc_source),
+                    )
+            qc_channels = [ch for ch in own_channels if not (ch.startswith("C") and ch[1:].isdigit())]
+            # If no named channels, use all of this BR file's channels
             if not qc_channels:
-                qc_channels = list(br_channel_map.keys())
+                qc_channels = own_channels
 
             logger.info(f"Saving per-scene QC outputs for {scene_suffix}: {qc_channels}")
 
             for ch_name in qc_channels:
-                cropped_br = br_channel_map[ch_name]
+                cropped_br = qc_source[ch_name]
 
                 # Save projection with scene suffix
                 proj_path = qc_dir / f"{br_filename}_BR_projection_{ch_name}{qc_tag}.tif"
@@ -2003,7 +2222,7 @@ def run_black_reference_subtraction(
             try:
                 col_results = save_br_column_analysis(
                     br_file,
-                    br_channel_map,
+                    qc_source,
                     qc_dir,
                     scene_index=scene_index,
                     scene_suffix=qc_tag,
@@ -2014,8 +2233,6 @@ def run_black_reference_subtraction(
                 logger.warning(f"  Column profile analysis failed: {e}")
 
             mark_br_qc_saved(scene_qc_key)
-        else:
-            logger.info(f"QC outputs already saved for {br_filename} {qc_tag}, skipping")
 
     # Step 4: Process files in parallel
     success_count = 0
@@ -2792,9 +3009,10 @@ def black_ref_batch_from_csv(
                         br_pattern=br_pattern,
                         glob=params.get("blackref_glob", "*.tif*"),
                         workers=inner_workers,
-                        save_br_projections=params.get("blackref_save_projections", True),
-                        skip_if_exists=params.get("blackref_skip_if_exists", False),
-                        bigtiff=params.get("blackref_bigtiff", True),
+                        save_br_projections=_bool_param(params, "blackref_save_projections", False),
+                        qc_per_position=_bool_param(params, "blackref_qc_per_position", False),
+                        skip_if_exists=_bool_param(params, "blackref_skip_if_exists", False),
+                        bigtiff=_bool_param(params, "blackref_bigtiff", True),
                         compression=params.get("blackref_compression", "zlib"),
                         compress_level=int(params.get("blackref_compresslevel", 6)),
                         channel_name_map=channel_name_map,
@@ -2827,9 +3045,10 @@ def black_ref_batch_from_csv(
                     br_pattern=br_pattern,
                     glob=params.get("blackref_glob", "*.tif*"),
                     workers=inner_workers,
-                    save_br_projections=params.get("blackref_save_projections", True),
-                    skip_if_exists=params.get("blackref_skip_if_exists", False),
-                    bigtiff=params.get("blackref_bigtiff", True),
+                    save_br_projections=_bool_param(params, "blackref_save_projections", False),
+                    qc_per_position=_bool_param(params, "blackref_qc_per_position", False),
+                    skip_if_exists=_bool_param(params, "blackref_skip_if_exists", False),
+                    bigtiff=_bool_param(params, "blackref_bigtiff", True),
                     compression=params.get("blackref_compression", "zlib"),
                     compress_level=int(params.get("blackref_compresslevel", 6)),
                     channel_name_map=channel_name_map,

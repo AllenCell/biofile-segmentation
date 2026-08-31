@@ -158,15 +158,19 @@ def test_build_command_raises_the_disconnected_session_ttl():
 @pytest.mark.unit
 def test_launcher_ttl_matches_the_shipped_config_toml():
     """The two mechanisms must agree, or the launch path silently changes behaviour."""
-    import re
+    import tomllib
     from pathlib import Path
 
     config_toml = Path(__file__).resolve().parents[1] / ".streamlit" / "config.toml"
     assert config_toml.exists(), f"missing {config_toml}; CWD-based launchers lose the TTL override"
 
-    match = re.search(r"^disconnectedSessionTTL\s*=\s*(\d+)", config_toml.read_text(), re.MULTILINE)
-    assert match, "disconnectedSessionTTL is not set in .streamlit/config.toml"
-    assert int(match.group(1)) == launcher._DISCONNECTED_SESSION_TTL_SECONDS, (
+    # Parsed, not grepped: Streamlit reads the key from the [server] table, so the
+    # same line under any other table would satisfy a regex and change nothing.
+    config = tomllib.loads(config_toml.read_text())
+    assert "disconnectedSessionTTL" in config.get("server", {}), (
+        "disconnectedSessionTTL is not set under [server] in .streamlit/config.toml"
+    )
+    assert config["server"]["disconnectedSessionTTL"] == launcher._DISCONNECTED_SESSION_TTL_SECONDS, (
         "config.toml and streamlit_launcher disagree on the session TTL, so the two launch "
         "paths would behave differently for the same run."
     )

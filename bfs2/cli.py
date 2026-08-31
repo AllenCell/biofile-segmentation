@@ -22,7 +22,9 @@ from __future__ import annotations
 import re
 import signal
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -346,11 +348,47 @@ def _release_segmentation_runtime() -> None:
         pass
 
 
+# Stages whose per-file work is I/O- and subprocess-bound, so running several
+# files at once is cheap. Everything else keeps its own concurrency control.
+#
+# `parallel_scenes` is a PREPROCESSING knob. Applying it to every stage sized
+# GPU-model-bound work from an I/O knob: segmentation holds a ~1.2 GB Cellpose
+# model plus multi-GB 3D flow tensors per worker, so eight concurrent files
+# pinned two 48 GB GPUs at 47 GiB and lost 13 of 25 files to CUDA OOM.
+# Segmentation has its own performance controls (seg_batch_workers,
+# seg_gpu_slots_per_device); they, not this slider, size it.
+_FILE_PARALLEL_STAGES = frozenset({"preprocess"})
+
+
+def _batch_parallel_scenes(params: dict | None, stage: str) -> int:
+    """Worker width for the headless batch loop, for one stage.
+
+    Returns 1 for any stage outside :data:`_FILE_PARALLEL_STAGES`, preserving
+    that stage's existing serial-per-file behaviour and its own tuning knobs.
+
+    CSV params are strings, so ``get_param`` performs the documented coercion
+    rather than ``int(params.get(...))`` tripping over an empty value.
+    """
+    from .config.params_io import get_param
+
+    if not params or stage not in _FILE_PARALLEL_STAGES:
+        return 1
+    try:
+        return max(1, int(get_param(params, "parallel_scenes", 1) or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
 def _segmentation_batch_workers(seg_batch_workers: int, n_gpus: int, use_gpu: bool) -> int:
     """Worker count for segmentation, auto-scaled to the GPU count at the default.
 
     Mirrors the GUI (``pages/segment.py``): left at the default 1 on a multi-GPU box, a
     single worker leaves every other GPU idle.
+
+    Deliberately NOT driven by the preprocessing ``parallel_scenes`` slider. Segmentation
+    has its own performance controls, and its workers are GPU-model-bound (~11 GB each for
+    a 3D Cellpose volume) rather than I/O-bound, so sizing them from a preprocessing knob
+    saturated two 48 GB GPUs and lost 13 of 25 files to OOM.
     """
     if seg_batch_workers == 1 and use_gpu and n_gpus > 1:
         return n_gpus
@@ -3865,6 +3903,11 @@ class BFS2CLI:
         project_stage_failures: list[str] = []
         stopped = False
         last_processed_idx = -1
+        # Files a worker declined to start because a stop was requested. With the
+        # per-stage fan-out, "everything after the highest completed index" is no
+        # longer a sound proxy: workers finish out of order, so a low-numbered
+        # file can be skipped while a higher one has already completed.
+        stopped_indices: set[int] = set()
 
         # Scenes this invocation covers, after the `selected` filter and sharding. The
         # project-scoped stages see the whole project on disk, so without this filter
@@ -3928,12 +3971,20 @@ class BFS2CLI:
                 print(f"Stage: {stage} ({total_files} files)")
             print(f"{'=' * 60}")
 
+            # Files within a stage are independent, so they fan out across
+            # `parallel_scenes` workers -- the same Performance-tab slider the GUI
+            # uses, so headless and GUI parallelise identically. The per-stage loop
+            # stays a barrier: every file finishes `preprocess` before `segment`
+            # starts, which the downstream stages rely on.
+            #
+            # This loop, not the orchestrator, is where headless runs serialised:
+            # `bfs batch` explodes the file list into one entry per (file, scene)
+            # and called the whole pipeline once per entry, so the orchestrator only
+            # ever saw a single row and every autotuner below it sized itself to 1.
+            # write_checkpoint is already atomic (temp + os.replace) and per-file, so
+            # concurrent completion is safe.
+            pending: list[tuple[int, dict]] = []
             for file_idx, info in enumerate(file_infos):
-                if is_stop_requested():
-                    print(f"\n  [STOP] Stop requested — finishing after {file_idx}/{total_files} files")
-                    stopped = True
-                    break
-
                 if file_idx in failed_files:
                     print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (prior failure): {info['checkpoint_stem']}")
                     continue
@@ -3945,6 +3996,29 @@ class BFS2CLI:
                     if verbose:
                         print(f"\n  [{file_idx + 1}/{total_files}] SKIPPED (checkpointed): {info['checkpoint_stem']}")
                     continue
+
+                pending.append((file_idx, info))
+
+            state_lock = threading.Lock()
+
+            def _run_one_file(
+                file_idx: int,
+                info: dict,
+                # Bound at definition: this closure is created inside the
+                # `for stage in stage_list` loop, so a late-bound reference would
+                # read whatever stage the loop had advanced to (ruff B023).
+                stage: str = stage,
+                state_lock: threading.Lock = state_lock,
+            ) -> None:
+                """Run one file through this stage, recording its outcome."""
+                nonlocal stopped, last_processed_idx
+                if is_stop_requested():
+                    with state_lock:
+                        if not stopped:
+                            print(f"\n  [STOP] Stop requested — not starting {info['checkpoint_stem']}")
+                        stopped = True
+                        stopped_indices.add(file_idx)
+                    return
 
                 print(f"\n  [{file_idx + 1}/{total_files}] {stage}: {info['checkpoint_stem']}")
                 _file_start = time.time()
@@ -3961,13 +4035,15 @@ class BFS2CLI:
                         predictions_path_hint=info.get("predictions_path"),
                     )
                     if isinstance(result, dict):
+                        # `info` belongs to this file alone, so no lock is needed.
                         if result.get("masks_path"):
                             info["masks_path"] = result["masks_path"]
                         if result.get("features_path"):
                             info["features_path"] = result["features_path"]
                         if result.get("predictions_path"):
                             info["predictions_path"] = result["predictions_path"]
-                        last_processed_idx = file_idx
+                        with state_lock:
+                            last_processed_idx = max(last_processed_idx, file_idx)
                         # Write atomic checkpoint after successful completion
                         write_checkpoint(
                             output_dir,
@@ -3977,9 +4053,11 @@ class BFS2CLI:
                             duration_seconds=time.time() - _file_start,
                         )
                     elif not result:
-                        failed_files.add(file_idx)
+                        with state_lock:
+                            failed_files.add(file_idx)
                     else:
-                        last_processed_idx = file_idx
+                        with state_lock:
+                            last_processed_idx = max(last_processed_idx, file_idx)
                         write_checkpoint(
                             output_dir,
                             stage,
@@ -3989,15 +4067,39 @@ class BFS2CLI:
                         )
                 except StopProcessing:
                     print("    [STOP] Processing stopped by user")
-                    stopped = True
-                    break
+                    with state_lock:
+                        stopped = True
+                        stopped_indices.add(file_idx)
                 except Exception as e:
-                    print(f"    Error: {e}")
-                    failed_files.add(file_idx)
+                    # Name the file: with several running at once, a bare "Error:"
+                    # cannot be attributed to one of them from the interleaved log.
+                    print(f"    Error [{stage}] {info['checkpoint_stem']} ({info['input_path']}): {e}")
+                    with state_lock:
+                        failed_files.add(file_idx)
+
+            stage_workers = max(1, int(_batch_parallel_scenes(params, stage)))
+            if stage_workers > 1 and len(pending) > 1:
+                workers = min(stage_workers, len(pending))
+                print(f"  Running {len(pending)} file(s) with {workers} parallel worker(s) (parallel_scenes)")
+                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"batch_{stage}") as pool:
+                    list(pool.map(lambda item: _run_one_file(*item), pending))
+            else:
+                for pos, (file_idx, info) in enumerate(pending):
+                    if stopped:
+                        # Record every file this break skips. The stopped_count
+                        # fallback below infers them from last_processed_idx, which
+                        # is only equivalent while nothing has failed out of order.
+                        stopped_indices.update(idx for idx, _ in pending[pos:])
+                        break
+                    _run_one_file(file_idx, info)
 
         # Count files that were actually processed vs stopped
         if stopped:
-            stopped_count = sum(1 for idx in range(total_files) if idx not in failed_files and idx > last_processed_idx)
+            stopped_count = sum(
+                1
+                for idx in range(total_files)
+                if idx not in failed_files and (idx in stopped_indices or idx > last_processed_idx)
+            )
         else:
             stopped_count = 0
         # A stop during a project-scoped stage never advances last_processed_idx. In a

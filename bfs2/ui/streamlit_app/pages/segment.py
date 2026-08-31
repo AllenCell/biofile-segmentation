@@ -2673,7 +2673,9 @@ def run_segmentation_action(params: dict):
         use_gpu=use_gpu,
     )
 
-    # Auto-scale workers to GPU count when left at default (1)
+    # Auto-scale workers to GPU count when left at default (1). NOT driven by the
+    # preprocessing `parallel_scenes` slider -- segmentation has its own performance
+    # controls and its workers are GPU-model-bound.
     if batch_workers == 1 and use_gpu and len(gpu_devices_resolved) > 1:
         batch_workers = len(gpu_devices_resolved)
         import logging as _logging
@@ -2681,6 +2683,7 @@ def run_segmentation_action(params: dict):
         _logging.getLogger(__name__).info(
             f"Auto-scaled batch_workers to {batch_workers} (matching {len(gpu_devices_resolved)} GPUs)"
         )
+
     requested_slots = int(get_param(params, "seg_gpu_slots_per_device", 1))
     auto_tune = bool(get_param(params, "seg_gpu_auto_tune", True))
 

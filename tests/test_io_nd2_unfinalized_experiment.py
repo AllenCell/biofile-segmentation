@@ -153,36 +153,84 @@ def test_an_unmapped_loop_type_is_not_a_stub():
     )
 
 
-@pytest.mark.unit
-def test_unmapped_loop_types_are_tracked_by_the_parser():
-    """Test that the parser actually records having seen an unmapped loop type.
+def _parse_loops_with(monkeypatch, experiment_record, *, frames=305):
+    """Drive the real parser over a crafted SLxExperiment record.
 
-    The helper above can only be correct if its caller distinguishes the cases.
-    The parser has a branch for a non-empty, non-zero loop type it does not map;
-    that branch must flag the file so the stub test downstream is not satisfied
-    purely by the parser's own coverage gap.
+    Builds a reader without opening a file: only ``_chunkmap`` and the decode
+    helpers are consulted on this path, so stubbing them exercises the branch
+    that classifies each loop rather than a copy of it.
     """
-    import inspect
+    pytest.importorskip("nd2")
+    from nd2._parse import _chunk_decode, _clx_lite
 
-    from bfs2.io import remote_file_utils
+    from bfs2.io.remote_file_utils import RemoteND2Reader
 
-    source = inspect.getsource(remote_file_utils.RemoteND2Reader._parse_experiment_loops)
-    assert "unparsed_loop_type_seen = True" in source, (
-        "the parser no longer flags loop types it cannot map; a PolarLoop/CustomLoop file "
-        "would be indistinguishable from an unfinalized stub and have its frames claimed as Z."
-    )
-    assert "not unparsed_loop_type_seen" in source, "the stub test no longer consults the unmapped-loop flag"
+    monkeypatch.setattr(_chunk_decode, "read_nd2_chunk", lambda *_a, **_k: b"\x00")
+    monkeypatch.setattr(_clx_lite, "json_from_clx_lite_variant", lambda *_a, **_k: experiment_record)
 
-    # The stub must be recognised POSITIVELY, not inferred from "nothing else
-    # matched": an ImageMetadataLV! that fails to decode, or carries no loop at
-    # all, also leaves _loop_counts empty and is not an unfinalized stub.
-    assert "typeless_loop_seen = True" in source, (
-        "the parser no longer records having actually seen an eType=0 loop; a file whose "
-        "experiment chunk failed to decode would be misread as a stub."
-    )
-    assert "stub_experiment_record=(typeless_loop_seen" in source, (
-        "the stub test must require a typeless loop to have been observed, not merely the absence of a recognised one."
-    )
+    reader = RemoteND2Reader.__new__(RemoteND2Reader)
+    reader._chunkmap = {b"ImageMetadataLV!": (0, 0)}
+    reader._file = None
+    reader.scene_positions = []
+    reader.num_timepoints = 1
+    reader.num_z = 1
+    reader.num_scenes = 1
+    reader.voxel_size_z_um = None
+    reader.sequence_count = frames
+    reader.frames_per_tz = 1
+    reader.component_count = 1
+    reader.num_channels = 1
+    reader.time_interval_ms = None
+    reader.voxel_size_x_um = None
+    reader.voxel_size_y_um = None
+    monkeypatch.setattr(reader, "_parse_loop_info_json", lambda: None)
+    monkeypatch.setattr(reader, "_parse_position_arrays", lambda: (None, None))
+    monkeypatch.setattr(reader, "_estimate_well_ids", lambda: None)
+
+    reader._parse_experiment_loops()
+    return reader
+
+
+@pytest.mark.unit
+def test_a_typeless_loop_with_a_real_count_makes_the_frames_z(monkeypatch):
+    """Test the parser end-to-end on the file that motivated the fix.
+
+    An eType=0 loop carrying a bare uiCount is the stub NIS leaves behind. Its
+    frames belong to Z; charging them to T turned a 305-plane stack into a
+    305-timepoint movie and collapsed the detected crop box to Z[0:1].
+    """
+    reader = _parse_loops_with(monkeypatch, {"SLxExperiment": {"eType": 0, "uLoopPars": {"uiCount": 305}}})
+
+    assert reader.num_z == 305, f"the stub's frames were not read as Z (num_z={reader.num_z})"
+    assert reader.num_timepoints == 1, "the stub's frames were charged to T"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("name", "record"),
+    [
+        # No eType at all: a nested container, or a record the decoder only
+        # partially resolved. `loop_type` defaults to "" and `count` to 1, so a
+        # laxer test would read this as a stub and claim its frames.
+        ("no eType", {"SLxExperiment": {"uLoopPars": {"uiCount": 305}}}),
+        # eType=0 but no uiCount: nothing was actually counted.
+        ("typeless, no count", {"SLxExperiment": {"eType": 0, "uLoopPars": {}}}),
+        ("typeless, zero count", {"SLxExperiment": {"eType": 0, "uLoopPars": {"uiCount": 0}}}),
+        # A real loop of a type we do not map to an axis (PolarLoop). The file is
+        # intact; a parser gap must not be read as corruption.
+        ("unmapped real loop", {"SLxExperiment": {"eType": 5, "uLoopPars": {"uiCount": 305}}}),
+    ],
+)
+def test_only_an_explicit_typeless_loop_licenses_the_z_fallback(monkeypatch, name, record):
+    """Test that near-miss records leave the axes alone.
+
+    The fallback reassigns every unexplained frame to Z, so it must fire only on
+    a positively identified stub. Each record here leaves ``_loop_counts`` empty
+    exactly like the stub does, and each must still read as 1 Z.
+    """
+    reader = _parse_loops_with(monkeypatch, record)
+
+    assert reader.num_z == 1, f"{name}: frames were claimed as Z on a record that is not a stub"
 
 
 @pytest.mark.unit

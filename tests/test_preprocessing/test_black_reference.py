@@ -453,20 +453,22 @@ def test_run_black_reference_subtraction_auto_detect(temp_output_dir):
     qc_dir = temp_output_dir / "SensorQC"
     assert qc_dir.exists(), f"SensorQC directory not created: {qc_dir}"
     # Projection file has format: {br_filename}_BR_projection_{channel}_{scene}.tif
-    br_projections = list(qc_dir.glob("*_BR_projection_*_S*.tif"))
+    # Default QC scope is per BR file, so the name carries no position/scene tag.
+    br_projections = list(qc_dir.glob("*_BR_projection_*.tif"))
     assert len(br_projections) > 0, f"No BR projection files found in {qc_dir}"
     # Check info file saved (still in output dir)
     assert (output_dir / "BR_info.txt").exists()
 
 
 @pytest.mark.unit
-def test_br_qc_saved_per_position_not_deduped_by_scene(temp_output_dir):
-    """Two positions sharing a scene index (both _S0) must EACH get a BR projection.
+def test_br_qc_is_written_once_per_br_file(temp_output_dir):
+    """Two positions sharing one BR file must produce ONE QC set between them.
 
-    Regression: the QC dedup key and projection filename used only the scene suffix, so
-    multiple wells all labeled S0 (one shared sensor BR) collided and only the first
-    position's BR projection + metrics were saved. Each position is cropped to its own
-    sensor region, so each must write its own QC output.
+    BR QC describes the black-reference file, not each image it corrects. Keyed
+    per position (the earlier behaviour, #510) a plate wrote a projection TIFF, a
+    column-profile TIFF, an mp4 and a metrics row per processed file per channel
+    — hundreds of near-identical artefacts differing only by the per-position
+    crop. The trade is deliberate: the crop-specific view is no longer emitted.
     """
     from bfs2.preprocessing.black_reference import (
         clear_br_cache,
@@ -502,7 +504,59 @@ def test_br_qc_saved_per_position_not_deduped_by_scene(temp_output_dir):
         )
 
     projections = sorted(p.name for p in qc_dir.glob("*_BR_projection_*.tif"))
-    # One projection PER position, not a single deduped/overwritten file
+    # One projection for the shared BR file, regardless of how many positions use it.
+    assert len(projections) == 1, (
+        f"Expected exactly one BR projection for the shared BR file, got: {projections}. "
+        f"Per-position QC re-emits the same projection for every processed image."
+    )
+    # ...and named for the BR file, with no position/scene tag baked in.
+    assert projections[0].startswith("shared_BR_C0_BR_projection_"), projections
+    for tag in ("wellA", "wellB", "_S0"):
+        assert tag not in projections[0], f"QC filename still carries the per-position tag {tag!r}: {projections[0]}"
+
+
+@pytest.mark.unit
+def test_br_qc_per_position_opt_in_writes_one_set_per_position(temp_output_dir):
+    """Test that ``qc_per_position`` restores the #510 per-position QC.
+
+    Each position crops the BR to its own sensor region, so position-dependent
+    fixed-pattern noise is only visible per position. That view is still
+    available on request; it is merely no longer the default, because it costs a
+    full QC set per processed image.
+    """
+    from bfs2.preprocessing.black_reference import (
+        clear_br_cache,
+        clear_br_qc_tracking,
+        run_black_reference_subtraction,
+    )
+
+    clear_br_cache()
+    clear_br_qc_tracking()
+
+    br_dir = temp_output_dir / "br"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_file = br_dir / "shared_BR_C0.tif"
+    tifffile.imwrite(str(br_file), np.full((10, 100, 100), 100, dtype=np.uint16))
+
+    qc_dir = temp_output_dir / "SensorQC"
+
+    for well in ("wellA_S0", "wellB_S0"):
+        in_dir = temp_output_dir / well
+        in_dir.mkdir(parents=True, exist_ok=True)
+        tifffile.imwrite(str(in_dir / "img_C0_T0001.tif"), np.full((10, 100, 100), 1000, dtype=np.uint16))
+        run_black_reference_subtraction(
+            in_path=str(in_dir),
+            out_path=str(temp_output_dir / f"out_{well}"),
+            br_auto_detect=False,
+            br_manual_paths={"C0": str(br_file)},
+            glob="*_T*.tif",
+            workers=1,
+            save_br_projections=True,
+            qc_per_position=True,
+            sensor_qc_dir=str(qc_dir),
+        )
+
+    projections = sorted(p.name for p in qc_dir.glob("*_BR_projection_*.tif"))
     assert len(projections) == 2, f"Expected one BR projection per position, got: {projections}"
     assert any("wellA" in n for n in projections), projections
     assert any("wellB" in n for n in projections), projections
@@ -1100,3 +1154,255 @@ def test_median_project_stack_czi_propagates_memory_error(tmp_path, monkeypatch)
         median_project_stack(czi_path, scene_index=0)
     assert isinstance(excinfo.value.__cause__, MemoryError)
     assert not full_reads, "the full-stack fallback must not run after a MemoryError"
+
+
+@pytest.mark.unit
+def test_br_file_scoped_qc_uses_the_uncropped_image(temp_output_dir, monkeypatch):
+    """Test that per-BR-file QC shows the whole sensor, not one position's crop.
+
+    ``br_channel_map`` is cropped to the position currently being corrected. With
+    QC keyed per BR file, using it would publish whichever position ran first and
+    label it as describing the entire BR file — a misleading artefact rather than
+    a missing one. The uncropped source is taken from the raw memo instead.
+    """
+    import numpy as np
+
+    from bfs2.preprocessing import black_reference as br
+
+    br.clear_br_cache()
+    br.clear_br_qc_tracking()
+
+    br_dir = temp_output_dir / "br"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_file = br_dir / "shared_BR_C0.tif"
+    # Full sensor frame is 100x100; each position will crop it smaller.
+    tifffile.imwrite(str(br_file), np.full((10, 100, 100), 100, dtype=np.uint16))
+
+    qc_dir = temp_output_dir / "SensorQC"
+    in_dir = temp_output_dir / "wellA_S0"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    # Raw is smaller than the BR, forcing a centre-crop of the BR for this scene.
+    tifffile.imwrite(str(in_dir / "img_C0_T0001.tif"), np.full((10, 60, 60), 1000, dtype=np.uint16))
+
+    br.run_black_reference_subtraction(
+        in_path=str(in_dir),
+        out_path=str(temp_output_dir / "out"),
+        br_auto_detect=False,
+        br_manual_paths={"C0": str(br_file)},
+        glob="*_T*.tif",
+        workers=1,
+        save_br_projections=True,
+        sensor_qc_dir=str(qc_dir),
+    )
+
+    projections = list(qc_dir.glob("*_BR_projection_*.tif"))
+    assert len(projections) == 1, f"expected one BR-file-scoped projection, got {projections}"
+    proj = tifffile.imread(str(projections[0]))
+    assert proj.shape == (100, 100), (
+        f"BR-file QC published a {proj.shape} image — that is this position's crop, not the full "
+        f"100x100 sensor frame. Per-BR-file QC must not present one position's view as the file's."
+    )
+
+
+@pytest.mark.unit
+def test_br_cache_path_distinguishes_identical_stems(tmp_path):
+    """Test that two BR files sharing a stem get separate cache entries.
+
+    ``br_<date>.nd2`` under two plate folders, or a local copy beside the UNC
+    original, would otherwise collide on ``br_median_<stem>.npz`` and the second
+    run would silently read the first file's medians.
+    """
+    from pathlib import Path
+
+    from bfs2.preprocessing.black_reference import _br_cache_path
+
+    a = _br_cache_path(Path("/plate_a/br_20260622.nd2"), tmp_path)
+    b = _br_cache_path(Path("/plate_b/br_20260622.nd2"), tmp_path)
+
+    assert a != b, f"distinct BR files collided on one cache entry: {a}"
+    assert a.name.startswith("br_median_br_20260622_"), a.name
+    # Stable across calls, so a warm cache is still a hit.
+    assert a == _br_cache_path(Path("/plate_a/br_20260622.nd2"), tmp_path)
+
+
+@pytest.mark.unit
+def test_br_cache_path_changes_when_the_source_file_is_replaced(tmp_path):
+    """Test that re-acquiring a BR to the same path invalidates its cache.
+
+    The key covered only the path, so a BR re-exported or re-acquired over an
+    existing filename kept serving the previous acquisition's medians — a
+    silently wrong background subtracted from every file in the run, with no
+    error and nothing in the log to notice.
+    """
+    import time
+
+    from bfs2.preprocessing.black_reference import _br_cache_path
+
+    br = tmp_path / "br_20260622.nd2"
+    br.write_bytes(b"first acquisition")
+    before = _br_cache_path(br, tmp_path)
+    assert before == _br_cache_path(br, tmp_path), "an unchanged file must stay a cache hit"
+
+    time.sleep(0.01)  # coarse-grained mtime on some filesystems
+    br.write_bytes(b"second acquisition, different length")
+    assert _br_cache_path(br, tmp_path) != before, (
+        "the cache key did not change when the BR file was replaced at the same path"
+    )
+
+
+@pytest.mark.unit
+def test_br_cache_path_falls_back_to_the_path_when_stat_fails(tmp_path):
+    """Test that an unstattable source still gets a stable key.
+
+    Remote BR URLs and transient stat errors carry no staleness signal. Refusing
+    to cache there would be a regression against the path-only behaviour, so the
+    key degrades to the path rather than to something unstable.
+    """
+    from bfs2.preprocessing.black_reference import _br_cache_path
+
+    missing = tmp_path / "never_created.nd2"
+    assert _br_cache_path(missing, tmp_path) == _br_cache_path(missing, tmp_path)
+
+
+@pytest.mark.unit
+def test_br_qc_is_reserved_once_across_concurrent_workers(tmp_path):
+    """Test that two workers cannot both write one BR file's QC.
+
+    Rows run concurrently under the multi-file fan-out, so an unguarded
+    ``is_br_qc_saved`` check let two of them both miss and write the same
+    projection, column profile and metrics row. The reservation must cover the
+    whole check -> write -> mark sequence, while still admitting distinct keys.
+    """
+    import threading
+    import time
+
+    from bfs2.preprocessing import black_reference as br
+
+    br.clear_br_qc_tracking()
+    writers = 0
+    peak = 0
+    lock = threading.Lock()
+    ready = threading.Barrier(4, timeout=10)
+
+    def _worker(key: str) -> None:
+        nonlocal writers, peak
+        ready.wait()
+        with br._br_load_lock(f"qc:{key}"):
+            if br.is_br_qc_saved(key):
+                return
+            with lock:
+                writers += 1
+                peak = max(peak, writers)
+            time.sleep(0.02)  # hold the reservation so a racing worker would overlap
+            with lock:
+                writers -= 1
+            br.mark_br_qc_saved(key)
+
+    threads = [threading.Thread(target=_worker, args=("br_a",)) for _ in range(3)]
+    threads.append(threading.Thread(target=_worker, args=("br_b",)))
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert br.is_br_qc_saved("br_a") and br.is_br_qc_saved("br_b")
+    assert peak == 2, (
+        f"{peak} worker(s) held a QC reservation at once; same-key writers must serialise "
+        f"while distinct BR files stay independent."
+    )
+    br.clear_br_qc_tracking()
+
+
+@pytest.mark.unit
+def test_qc_is_written_for_every_distinct_br_file(temp_output_dir):
+    """Test that a multi-BR run QCs each BR file, not just the first.
+
+    When each channel is corrected by its own black reference, the QC loop
+    iterated ``br_file_map``'s first entry alone — every other BR file's
+    projection, column profile and metrics row was silently dropped, with the
+    run reporting success.
+    """
+    from bfs2.preprocessing.black_reference import (
+        clear_br_cache,
+        clear_br_qc_tracking,
+        run_black_reference_subtraction,
+    )
+
+    clear_br_cache()
+    clear_br_qc_tracking()
+
+    br_dir = temp_output_dir / "br_multi"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_files = {}
+    for ch in ("C0", "C1"):
+        br_file = br_dir / f"dark_{ch}.tif"
+        tifffile.imwrite(str(br_file), np.full((10, 100, 100), 100, dtype=np.uint16))
+        br_files[ch] = str(br_file)
+
+    qc_dir = temp_output_dir / "SensorQC_multi"
+    in_dir = temp_output_dir / "multi_S0"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    for ch in ("C0", "C1"):
+        tifffile.imwrite(str(in_dir / f"img_{ch}_T0001.tif"), np.full((10, 100, 100), 1000, dtype=np.uint16))
+
+    run_black_reference_subtraction(
+        in_path=str(in_dir),
+        out_path=str(temp_output_dir / "out_multi"),
+        br_auto_detect=False,
+        br_manual_paths=br_files,
+        glob="*_T*.tif",
+        workers=1,
+        save_br_projections=True,
+        sensor_qc_dir=str(qc_dir),
+    )
+
+    projections = sorted(p.name for p in qc_dir.glob("*_BR_projection_*.tif"))
+    assert any(p.startswith("dark_C0_") for p in projections), f"no QC for the first BR file: {projections}"
+    assert any(p.startswith("dark_C1_") for p in projections), (
+        f"the second BR file's QC was dropped — the loop only covered br_file_map's first entry: {projections}"
+    )
+
+
+@pytest.mark.unit
+def test_single_multichannel_br_still_qcs_every_channel(temp_output_dir):
+    """Test that the multi-BR channel filter cannot empty a single-BR run.
+
+    The BR-file-scoped QC source is the BR's own uncropped map, keyed by the BR
+    file's metadata names, which need not match ``br_file_map``'s keys. With one
+    BR file there is nothing to separate, so intersecting the two could select
+    no channels and write no QC at all — worse than the over-broad selection the
+    filter exists to fix.
+    """
+    from bfs2.preprocessing.black_reference import (
+        clear_br_cache,
+        clear_br_qc_tracking,
+        run_black_reference_subtraction,
+    )
+
+    clear_br_cache()
+    clear_br_qc_tracking()
+
+    br_dir = temp_output_dir / "br_one"
+    br_dir.mkdir(parents=True, exist_ok=True)
+    br_file = br_dir / "one_BR.tif"
+    tifffile.imwrite(str(br_file), np.full((10, 100, 100), 100, dtype=np.uint16))
+
+    qc_dir = temp_output_dir / "SensorQC_one"
+    in_dir = temp_output_dir / "one_S0"
+    in_dir.mkdir(parents=True, exist_ok=True)
+    for ch in ("C0", "C1"):
+        tifffile.imwrite(str(in_dir / f"img_{ch}_T0001.tif"), np.full((10, 100, 100), 1000, dtype=np.uint16))
+
+    run_black_reference_subtraction(
+        in_path=str(in_dir),
+        out_path=str(temp_output_dir / "out_one"),
+        br_auto_detect=False,
+        br_manual_paths={"C0": str(br_file), "C1": str(br_file)},
+        glob="*_T*.tif",
+        workers=1,
+        save_br_projections=True,
+        sensor_qc_dir=str(qc_dir),
+    )
+
+    projections = sorted(p.name for p in qc_dir.glob("*_BR_projection_*.tif"))
+    assert projections, "a single multi-channel BR wrote no QC at all"
