@@ -2902,7 +2902,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>723</strong> — io: 21, preprocessing: 87, denoise: 49, segment: 196, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 35, metadata: 4, pipeline: 16, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>726</strong> — io: 21, preprocessing: 87, denoise: 49, segment: 202, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>21 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -3728,7 +3728,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>196 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>202 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3912,16 +3912,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>seg_run_cyto</code></td>
 <td><code>False</code></td>
 <td>Run cell segmentation</td>
-</tr>
-<tr>
-<td><code>seg_lf_nuclei</code></td>
-<td><code>False</code></td>
-<td>Segment label-free nuclei channel</td>
-</tr>
-<tr>
-<td><code>seg_lf_cell</code></td>
-<td><code>False</code></td>
-<td>Segment label-free cell channel</td>
 </tr>
 <tr>
 <td><code>seg_downsample</code></td>
@@ -4119,126 +4109,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Cell stitch threshold for 2D stitching</td>
 </tr>
 <tr>
-<td><code>seg_nuclei_2d_stretch_method</code></td>
-<td><code>Percentile Stretch</code></td>
-<td>Nuclei 2D contrast stretch method</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_2d_enable_percentile_stretch</code></td>
-<td><code>True</code></td>
-<td>Nuclei 2D enable percentile stretch</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_2d_percentile_low</code></td>
-<td><code>1.0</code></td>
-<td>Nuclei 2D percentile low</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_2d_percentile_high</code></td>
-<td><code>99.0</code></td>
-<td>Nuclei 2D percentile high</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_2d_norm3d</code></td>
-<td><code>True</code></td>
-<td>Nuclei 2D normalize across 3D volume</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_2d_invert</code></td>
-<td><code>False</code></td>
-<td>Nuclei 2D invert intensity</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_3d_stretch_method</code></td>
-<td><code>Percentile Stretch</code></td>
-<td>Nuclei 3D contrast stretch method</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_3d_enable_percentile_stretch</code></td>
-<td><code>True</code></td>
-<td>Nuclei 3D enable percentile stretch</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_3d_percentile_low</code></td>
-<td><code>1.0</code></td>
-<td>Nuclei 3D percentile low</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_3d_percentile_high</code></td>
-<td><code>99.0</code></td>
-<td>Nuclei 3D percentile high</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_3d_norm3d</code></td>
-<td><code>True</code></td>
-<td>Nuclei 3D normalize across volume</td>
-</tr>
-<tr>
-<td><code>seg_nuclei_3d_invert</code></td>
-<td><code>False</code></td>
-<td>Nuclei 3D invert intensity</td>
-</tr>
-<tr>
-<td><code>seg_cell_2d_stretch_method</code></td>
-<td><code>Percentile Stretch</code></td>
-<td>Cell 2D contrast stretch method</td>
-</tr>
-<tr>
-<td><code>seg_cell_2d_enable_percentile_stretch</code></td>
-<td><code>True</code></td>
-<td>Cell 2D enable percentile stretch</td>
-</tr>
-<tr>
-<td><code>seg_cell_2d_percentile_low</code></td>
-<td><code>1.0</code></td>
-<td>Cell 2D percentile low</td>
-</tr>
-<tr>
-<td><code>seg_cell_2d_percentile_high</code></td>
-<td><code>99.0</code></td>
-<td>Cell 2D percentile high</td>
-</tr>
-<tr>
-<td><code>seg_cell_2d_norm3d</code></td>
-<td><code>True</code></td>
-<td>Cell 2D normalize across 3D volume</td>
-</tr>
-<tr>
-<td><code>seg_cell_2d_invert</code></td>
-<td><code>False</code></td>
-<td>Cell 2D invert intensity</td>
-</tr>
-<tr>
-<td><code>seg_cell_3d_stretch_method</code></td>
-<td><code>Percentile Stretch</code></td>
-<td>Cell 3D contrast stretch method</td>
-</tr>
-<tr>
-<td><code>seg_cell_3d_enable_percentile_stretch</code></td>
-<td><code>True</code></td>
-<td>Cell 3D enable percentile stretch</td>
-</tr>
-<tr>
-<td><code>seg_cell_3d_percentile_low</code></td>
-<td><code>1.0</code></td>
-<td>Cell 3D percentile low</td>
-</tr>
-<tr>
-<td><code>seg_cell_3d_percentile_high</code></td>
-<td><code>99.0</code></td>
-<td>Cell 3D percentile high</td>
-</tr>
-<tr>
-<td><code>seg_cell_3d_norm3d</code></td>
-<td><code>True</code></td>
-<td>Cell 3D normalize across volume</td>
-</tr>
-<tr>
-<td><code>seg_cell_3d_invert</code></td>
-<td><code>False</code></td>
-<td>Cell 3D invert intensity</td>
-</tr>
-<tr>
 <td><code>seg_roi_source</code></td>
 <td><code>auto</code></td>
 <td>ROI source: auto, nuclei, cyto, channel</td>
@@ -4349,9 +4219,49 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Stitched method noise floor</td>
 </tr>
 <tr>
-<td><code>seg_stitch_noise_floor_value</code></td>
-<td><code>0.0</code></td>
-<td>Stitched method noise floor value</td>
+<td><code>seg_stitch_noise_floor_scale</code></td>
+<td><code>2.0</code></td>
+<td>Noise floor scale factor (2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_stitch_noise_floor_min</code></td>
+<td><code>0</code></td>
+<td>Noise floor minimum value (2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_stitch_smooth_radius</code></td>
+<td><code>0</code></td>
+<td>Smoothing radius (2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_stitch_sharpen_radius</code></td>
+<td><code>0</code></td>
+<td>Sharpening radius (2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_stitch_minmax_auto</code></td>
+<td><code>True</code></td>
+<td>Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (2D-stitched); False = fixed bounds held constant across the timelapse</td>
+</tr>
+<tr>
+<td><code>seg_stitch_minmax_min</code></td>
+<td><code>0</code></td>
+<td>Min/Max stretch: fixed minimum (2D-stitched, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_stitch_minmax_max</code></td>
+<td><code>65535</code></td>
+<td>Min/Max stretch: fixed maximum (2D-stitched, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_stitch_tile_norm_blocksize</code></td>
+<td><code>0</code></td>
+<td>Tile normalization blocksize (2D-stitched; 0 = disabled)</td>
+</tr>
+<tr>
+<td><code>seg_stitch_tile_norm_smooth3d</code></td>
+<td><code>0</code></td>
+<td>Tile normalization 3D smoothing (2D-stitched)</td>
 </tr>
 <tr>
 <td><code>seg_flow_percentile_low</code></td>
@@ -4389,9 +4299,49 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>3D flows noise floor</td>
 </tr>
 <tr>
-<td><code>seg_flow_noise_floor_value</code></td>
-<td><code>0.0</code></td>
-<td>3D flows noise floor value</td>
+<td><code>seg_flow_noise_floor_scale</code></td>
+<td><code>2.0</code></td>
+<td>Noise floor scale factor (3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_flow_noise_floor_min</code></td>
+<td><code>0</code></td>
+<td>Noise floor minimum value (3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_flow_smooth_radius</code></td>
+<td><code>0</code></td>
+<td>Smoothing radius (3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_flow_sharpen_radius</code></td>
+<td><code>0</code></td>
+<td>Sharpening radius (3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_flow_minmax_auto</code></td>
+<td><code>True</code></td>
+<td>Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (3D-flows); False = fixed bounds held constant across the timelapse</td>
+</tr>
+<tr>
+<td><code>seg_flow_minmax_min</code></td>
+<td><code>0</code></td>
+<td>Min/Max stretch: fixed minimum (3D-flows, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_flow_minmax_max</code></td>
+<td><code>65535</code></td>
+<td>Min/Max stretch: fixed maximum (3D-flows, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_flow_tile_norm_blocksize</code></td>
+<td><code>0</code></td>
+<td>Tile normalization blocksize (3D-flows; 0 = disabled)</td>
+</tr>
+<tr>
+<td><code>seg_flow_tile_norm_smooth3d</code></td>
+<td><code>0</code></td>
+<td>Tile normalization 3D smoothing (3D-flows)</td>
 </tr>
 <tr>
 <td><code>seg_cell_stitch_percentile_low</code></td>
@@ -4429,9 +4379,49 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Cell stitched method noise floor</td>
 </tr>
 <tr>
-<td><code>seg_cell_stitch_noise_floor_value</code></td>
-<td><code>0.0</code></td>
-<td>Cell stitched method noise floor value</td>
+<td><code>seg_cell_stitch_noise_floor_scale</code></td>
+<td><code>2.0</code></td>
+<td>Noise floor scale factor (cell 2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_noise_floor_min</code></td>
+<td><code>0</code></td>
+<td>Noise floor minimum value (cell 2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_smooth_radius</code></td>
+<td><code>0</code></td>
+<td>Smoothing radius (cell 2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_sharpen_radius</code></td>
+<td><code>0</code></td>
+<td>Sharpening radius (cell 2D-stitched preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_minmax_auto</code></td>
+<td><code>True</code></td>
+<td>Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 2D-stitched); False = fixed bounds held constant across the timelapse</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_minmax_min</code></td>
+<td><code>0</code></td>
+<td>Min/Max stretch: fixed minimum (cell 2D-stitched, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_minmax_max</code></td>
+<td><code>65535</code></td>
+<td>Min/Max stretch: fixed maximum (cell 2D-stitched, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_tile_norm_blocksize</code></td>
+<td><code>0</code></td>
+<td>Tile normalization blocksize (cell 2D-stitched; 0 = disabled)</td>
+</tr>
+<tr>
+<td><code>seg_cell_stitch_tile_norm_smooth3d</code></td>
+<td><code>0</code></td>
+<td>Tile normalization 3D smoothing (cell 2D-stitched)</td>
 </tr>
 <tr>
 <td><code>seg_cell_flow_percentile_low</code></td>
@@ -4469,9 +4459,49 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Cell 3D flows noise floor</td>
 </tr>
 <tr>
-<td><code>seg_cell_flow_noise_floor_value</code></td>
-<td><code>0.0</code></td>
-<td>Cell 3D flows noise floor value</td>
+<td><code>seg_cell_flow_noise_floor_scale</code></td>
+<td><code>2.0</code></td>
+<td>Noise floor scale factor (cell 3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_noise_floor_min</code></td>
+<td><code>0</code></td>
+<td>Noise floor minimum value (cell 3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_smooth_radius</code></td>
+<td><code>0</code></td>
+<td>Smoothing radius (cell 3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_sharpen_radius</code></td>
+<td><code>0</code></td>
+<td>Sharpening radius (cell 3D-flows preprocessing)</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_minmax_auto</code></td>
+<td><code>True</code></td>
+<td>Min/Max stretch: auto per-timepoint tile-norm bounds (robust floor/ceiling, not literal min/max) (cell 3D-flows); False = fixed bounds held constant across the timelapse</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_minmax_min</code></td>
+<td><code>0</code></td>
+<td>Min/Max stretch: fixed minimum (cell 3D-flows, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_minmax_max</code></td>
+<td><code>65535</code></td>
+<td>Min/Max stretch: fixed maximum (cell 3D-flows, used when auto is False)</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_tile_norm_blocksize</code></td>
+<td><code>0</code></td>
+<td>Tile normalization blocksize (cell 3D-flows; 0 = disabled)</td>
+</tr>
+<tr>
+<td><code>seg_cell_flow_tile_norm_smooth3d</code></td>
+<td><code>0</code></td>
+<td>Tile normalization 3D smoothing (cell 3D-flows)</td>
 </tr>
 <tr>
 <td><code>seg_flow3d_smooth</code></td>
@@ -6127,7 +6157,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="load_data">Load_Data<a class="headerlink" href="#load_data" title="Permanent link">&para;</a></h2>
-<p><em>35 parameter(s) in stage <code>load_data</code>.</em></p>
+<p><em>34 parameter(s) in stage <code>load_data</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6253,11 +6283,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Use GPU for crop calculation</td>
 </tr>
 <tr>
-<td><code>crop_mode</code></td>
-<td><code>auto</code></td>
-<td>Crop mode: auto, manual, none</td>
-</tr>
-<tr>
 <td><code>crop_apply_br</code></td>
 <td><code>True</code></td>
 <td>Apply BR subtraction before ROI detection</td>
@@ -6348,7 +6373,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="pipeline">Pipeline<a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h2>
-<p><em>16 parameter(s) in stage <code>pipeline</code>.</em></p>
+<p><em>14 parameter(s) in stage <code>pipeline</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6394,11 +6419,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Run postprocessing</td>
 </tr>
 <tr>
-<td><code>pipeline_run_visualize</code></td>
-<td><code>False</code></td>
-<td>Run visualization stage</td>
-</tr>
-<tr>
 <td><code>pipeline_dry_run</code></td>
 <td><code>False</code></td>
 <td>Validate configuration without running</td>
@@ -6432,11 +6452,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>pipeline_selected_scenes</code></td>
 <td><code>_(empty)_</code></td>
 <td>Comma-separated scenes to process (empty = all)</td>
-</tr>
-<tr>
-<td><code>pipeline_scenes</code></td>
-<td><code>_(empty)_</code></td>
-<td>Comma-separated scene multiselect state (mirrors pipeline_selected_scenes)</td>
 </tr>
 </tbody>
 </table>
