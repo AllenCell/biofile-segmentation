@@ -23,7 +23,11 @@ packages after 2.5.1; pip-inside-conda is the supported path for torch>=2.6.
 
 NOT regenerated (manually curated):
   - requirements-ci.txt   — curated subset with exact pins
-  - requirements-cp3.txt  — separate cellpose 3 pins (different dep tree)
+
+Verified but not generated:
+  - install/bfs2_installer.py CP3_PACKAGES — the installer ships as a PyInstaller
+    bundle and cannot read a generated file, so its CP3 pins are diffed against
+    pyproject.toml instead (see check_cp3_packages).
 
 Usage:
   python scripts/sync_deps.py                    # regenerate all (incl. locks)
@@ -487,7 +491,7 @@ def generate_env_cp3(core: dict[str, str], opt: dict) -> str:
     dependencies:
       # Python 3.12 (NOT 3.13): Cellpose 3 caps numpy<2.1, which has no cp313
       # wheel (numpy 2.0.2 stops at cp312), so 3.13 forces a from-source numpy
-      # build that fails on Windows. Matches requirements-cp3.txt / the installer.
+      # build that fails on Windows. Matches CP3_PYTHON in the installer.
       - python=3.12
 
       # Core scientific computing
@@ -761,6 +765,43 @@ def would_change(path: Path, content: str) -> bool:
     return path.read_bytes() != _normalize_lf(content)
 
 
+# CP3 pins that intentionally differ from pyproject.toml, with the reason. Everything
+# else in the installer's CP3_PACKAGES must match the core pin exactly.
+CP3_PIN_EXEMPTIONS = {
+    "cellpose": "the CP3 env exists to run Cellpose 3; the main tree is on 4.x",
+    "numpy": "cellpose 3 caps numpy<2.1 (see CP3_PYTHON)",
+}
+
+
+def check_cp3_packages(core: dict[str, str]) -> list[str]:
+    """Report CP3 installer pins that have drifted from pyproject.toml.
+
+    The CP3 dependency list exists in two places that must agree: the generated
+    ``environment-cp3.yml`` (conda users) and ``CP3_PACKAGES`` in the installer
+    (installer users). Only the first is generated, so only the first cannot drift —
+    and the GPL dependency sweep had to edit the other two CP3 copies by hand, one of
+    which was missed. Diffing the installer's pins against the same ``core`` table the
+    YAML is rendered from closes that gap without restructuring the installer, which
+    cannot read a generated file (it ships as a PyInstaller bundle).
+    """
+    packages = parse_installer_constants().get("CP3_PACKAGES")
+    if not isinstance(packages, list):
+        return ["CP3_PACKAGES missing or unreadable in install/bfs2_installer.py"]
+
+    problems = []
+    for spec in packages:
+        name = re.split(r"[<>=!~\[]", str(spec), maxsplit=1)[0].strip()
+        pin = str(spec)[len(name) :]
+        if name in CP3_PIN_EXEMPTIONS:
+            continue
+        expected = core.get(name)
+        if expected is None:
+            problems.append(f"{name}: in CP3_PACKAGES but not a pyproject core dependency")
+        elif pin != expected:
+            problems.append(f"{name}: installer pins {pin!r}, pyproject.toml has {expected!r}")
+    return problems
+
+
 def write_if_changed(path: Path, content: str) -> bool:
     """Write file only if content changed. Returns True if changed.
 
@@ -820,9 +861,9 @@ def _eval_installer_node(node: ast.AST, namespace: dict[str, object]) -> object:
     """Evaluate the small expression subset the installer's pin constants use.
 
     Strings, name references, ``a + b`` concatenation, f-strings interpolating
-    already-defined constants, and dict literals of those. Anything else raises,
-    so a constant that grows a real expression fails loudly here instead of
-    silently emitting a wrong hash.
+    already-defined constants, and list/dict literals of those. Anything else
+    raises, so a constant that grows a real expression fails loudly here instead
+    of silently emitting a wrong hash.
     """
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
@@ -843,6 +884,8 @@ def _eval_installer_node(node: ast.AST, namespace: dict[str, object]) -> object:
         if node.conversion not in (-1, None) or node.format_spec is not None:
             raise ValueError("unsupported f-string conversion/format_spec in installer constant")
         return _eval_installer_node(node.value, namespace)
+    if isinstance(node, ast.List):
+        return [_eval_installer_node(elt, namespace) for elt in node.elts]
     if isinstance(node, ast.Dict):
         # ast.Dict stores key=None for a `**other` merge. Silently skipping those would emit an
         # incomplete pin table that still passes `--check`, so the mismatch would surface only as
@@ -1032,11 +1075,26 @@ def main():
         else:
             print(f"  ok:      {rel}")
 
-    if changed_files:
-        print(f"\n{len(changed_files)} file(s) {'out of sync' if check_mode else 'updated'}.")
-        if check_mode:
+    # The installer's CP3 list cannot be generated (it ships as a PyInstaller bundle and
+    # has no generated file to read), so it is verified instead — same guarantee, and it
+    # fails here rather than in a user's CP3 env weeks later.
+    cp3_problems = check_cp3_packages(core)
+    for problem in cp3_problems:
+        print(f"  DRIFT:   install/bfs2_installer.py CP3_PACKAGES — {problem}")
+
+    if changed_files or cp3_problems:
+        if changed_files:
+            print(f"\n{len(changed_files)} file(s) {'out of sync' if check_mode else 'updated'}.")
+        if cp3_problems:
+            print(f"\n{len(cp3_problems)} CP3 pin(s) drifted from pyproject.toml.")
+            print("Edit CP3_PACKAGES in install/bfs2_installer.py to match, or add a")
+            print("documented entry to CP3_PIN_EXEMPTIONS in scripts/sync_deps.py.")
+        if check_mode or cp3_problems:
+            # cp3 drift always fails: unlike the generated files, running the script
+            # cannot fix it, so a silent pass in write mode would just hide it.
             print("ERROR: Dependency files are out of sync with pyproject.toml.")
-            print("Run: python scripts/sync_deps.py")
+            if changed_files and check_mode:
+                print("Run: python scripts/sync_deps.py")
             sys.exit(1)
     else:
         print("\nAll dependency files are in sync.")

@@ -13,7 +13,7 @@ channels:
 dependencies:
   # Python 3.12 (NOT 3.13): Cellpose 3 caps numpy<2.1, which has no cp313
   # wheel (numpy 2.0.2 stops at cp312), so 3.13 forces a from-source numpy
-  # build that fails on Windows. Matches requirements-cp3.txt / the installer.
+  # build that fails on Windows. Matches CP3_PYTHON in the installer.
   - python=3.12
 
   # Core scientific computing

@@ -735,3 +735,74 @@ def test_eval_installer_node_still_evaluates_a_plain_dict():
     node = ast.parse("{'a': '1', 'b': VER}", mode="eval").body
 
     assert sync_deps._eval_installer_node(node, {"VER": "2"}) == {"a": "1", "b": "2"}
+
+
+# ---------------------------------------------------------------------------
+# CP3 pin drift — the installer's list is verified, not generated
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+def test_eval_installer_node_evaluates_a_list_literal():
+    """CP3_PACKAGES is a list, so the evaluator must read one.
+
+    Without list support parse_installer_constants silently skipped the constant and
+    check_cp3_packages could not see it — a drift check that never fires.
+    """
+    import ast
+
+    node = ast.parse("['a>=1', PKG]", mode="eval").body
+
+    assert sync_deps._eval_installer_node(node, {"PKG": "b>=2"}) == ["a>=1", "b>=2"]
+
+
+@pytest.mark.unit
+def test_cp3_packages_match_pyproject_on_the_current_tree():
+    """The shipped installer must already agree with pyproject.toml."""
+    data = sync_deps.parse_pyproject()
+    core = sync_deps.deps_dict(data["project"]["dependencies"])
+
+    assert sync_deps.check_cp3_packages(core) == []
+
+
+@pytest.mark.unit
+def test_cp3_packages_reports_a_drifted_pin():
+    """A pin that no longer matches pyproject.toml must be named, with both versions.
+
+    This is the failure the GPL sweep hit: the CP3 dependency list exists in three
+    places, only one of which is generated, and the two hand-maintained copies were
+    edited separately — one of them wrongly.
+    """
+    core = sync_deps.deps_dict(sync_deps.parse_pyproject()["project"]["dependencies"])
+    assert sync_deps.check_cp3_packages(core) == []  # clean before the change
+
+    core["bioio"] = ">=9.9"  # pyproject moves, installer does not
+
+    problems = sync_deps.check_cp3_packages(core)
+
+    assert len(problems) == 1
+    assert "bioio" in problems[0]
+    assert ">=9.9" in problems[0] and ">=3.2" in problems[0]  # names both sides
+
+
+@pytest.mark.unit
+def test_cp3_exemptions_cover_the_deliberately_different_pins():
+    """cellpose and numpy differ from pyproject ON PURPOSE — this env runs Cellpose 3,
+    which caps numpy<2.1. They must be exempt by name so the check stays actionable
+    rather than permanently red."""
+    assert set(sync_deps.CP3_PIN_EXEMPTIONS) == {"cellpose", "numpy"}
+    for reason in sync_deps.CP3_PIN_EXEMPTIONS.values():
+        assert reason.strip(), "each exemption needs a documented reason"
+
+
+@pytest.mark.unit
+def test_cp3_packages_still_routes_czi_through_pylibczirw():
+    """The CP3 env must not reacquire the GPL-3.0 bioio-czi plugin.
+
+    Removing it from the generated conda env left the installer's own list as the
+    other place it could come back.
+    """
+    packages = sync_deps.parse_installer_constants()["CP3_PACKAGES"]
+
+    assert any(p.startswith("pylibczirw") for p in packages)
+    assert not any(p.startswith(("bioio-czi", "aicspylibczi")) for p in packages)

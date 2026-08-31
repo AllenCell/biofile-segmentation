@@ -3785,3 +3785,90 @@ class TestInstallShQtExclusionOnFreeThreaded:
         script = self._script()
         assert 'mktemp "${TMPDIR:-/tmp}/bfs2-no-qt-cp314t-overrides.XXXXXX"' in script
         assert "mktemp -t bfs2-no-qt" not in script
+
+
+# ---------------------------------------------------------------------------
+# CP3 pins live in exactly one place
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.unit
+class TestCp3PackageSpecs:
+    """CP3_PACKAGES is the only place a CP3 version is written.
+
+    scripts/sync_deps.py --check diffs CP3_PACKAGES against pyproject.toml, so any
+    second hard-coded copy is invisible to that check and can reinstall the very pin
+    the check just rejected. The repair path and the manual-fix hint both had one.
+    """
+
+    def test_specs_resolve_in_requested_order(self):
+        assert inst_mod.cp3_package_specs(("numpy", "cellpose")) == [
+            next(s for s in inst_mod.CP3_PACKAGES if s.startswith("numpy")),
+            next(s for s in inst_mod.CP3_PACKAGES if s.startswith("cellpose")),
+        ]
+
+    def test_unknown_name_raises_instead_of_silently_dropping_a_package(self):
+        """A typo must not quietly shrink the repair set — that is the bug being fixed."""
+        with pytest.raises(KeyError, match="not in CP3_PACKAGES: scikit-imagee"):
+            inst_mod.cp3_package_specs(("numpy", "scikit-imagee"))
+
+    def test_unknown_name_error_names_the_request_and_both_remedies(self):
+        """The raise lands on a maintainer editing pins, so it must say how to fix it."""
+        with pytest.raises(KeyError) as exc:
+            inst_mod.cp3_package_specs(("numpy", "scikit-imagee"))
+        message = str(exc.value)
+        # The full request, not just the missing entry: a caller passes a tuple
+        # constant, and which one is what tells you where to make the edit.
+        assert "numpy" in message and "scikit-imagee" in message
+        assert "CP3_REPAIR_PACKAGES" in message
+        # Both remedies, and the drift gate that proves the second one is complete.
+        assert "install/bfs2_installer.py" in message
+        assert "scripts/sync_deps.py --check --skip-locks" in message
+
+    def test_repair_subset_is_a_subset_of_cp3_packages(self):
+        names = {inst_mod._dist_name(spec) for spec in inst_mod.CP3_PACKAGES}
+        assert {inst_mod._dist_name(n) for n in inst_mod.CP3_REPAIR_PACKAGES} <= names
+        # Torch has a dedicated, index-aware step; a bare PyPI torch is a CPU build.
+        assert "torch" not in {inst_mod._dist_name(n) for n in inst_mod.CP3_REPAIR_PACKAGES}
+
+    def test_repair_command_tracks_a_changed_cp3_pin(self):
+        """Bump a pin in CP3_PACKAGES and the repair install must use the new one."""
+        bumped = ["scipy>=9.9,<10" if s.startswith("scipy") else s for s in inst_mod.CP3_PACKAGES]
+        installer = _make_installer()
+        installer._uv = "uv"
+        installer.log = MagicMock()
+        installer._venv_python = MagicMock(return_value="python")
+        ok = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+
+        with (
+            patch.object(inst_mod, "CP3_PACKAGES", bumped),
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            installer._reinstall_cp3_core_packages(Path("/tmp/cp3"))
+
+        specs = [call.args[0][-1] for call in mock_run.call_args_list]
+        assert "scipy>=9.9,<10" in specs
+        assert not any(s.startswith("scipy>=1.17") for s in specs)
+        # Every repaired package is installed alone: uv resolves a batch atomically.
+        assert len(specs) == len(inst_mod.CP3_REPAIR_PACKAGES)
+        for call in mock_run.call_args_list:
+            assert inst_mod.CP3_ONLY_BINARY_ARGS[0] in call.args[0]
+
+    def test_incomplete_env_error_quotes_the_current_pins(self):
+        """The 'fix it by reinstalling' hint must not name a version we no longer ship."""
+        bumped = ["tifffile>=9999.1,<10000" if s.startswith("tifffile") else s for s in inst_mod.CP3_PACKAGES]
+        installer = _make_installer()
+        installer._uv = "uv"
+        installer.log = MagicMock()
+        installer._venv_python = MagicMock(return_value="python")
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="ModuleNotFoundError: tifffile")
+
+        with (
+            patch.object(inst_mod, "CP3_PACKAGES", bumped),
+            patch.object(inst_mod, "_run", return_value=failed),
+            pytest.raises(RuntimeError) as exc,
+        ):
+            installer._verify_cp3_env(Path("/tmp/cp3"), repair=False)
+
+        assert '"tifffile>=9999.1,<10000"' in str(exc.value)
+        assert "tifffile>=2026.2," not in str(exc.value)
