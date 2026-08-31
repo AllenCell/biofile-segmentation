@@ -5,6 +5,27 @@ All notable changes to the BFS2 project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.30.2](https://github.com/AllenCell/biofile-segmentation/compare/v2.30.1...v2.30.2) (2026-08-10)
+
+
+### Fixed
+
+* **features:** order GPU→CPU result transfers after the compute that produced them ([#642](https://github.com/AllenCell/biofile-segmentation/issues/642)) ([9a15749](https://github.com/AllenCell/biofile-segmentation/commit/9a157498ee59720426b3ac5b25d7709d1940c6b6))
+* **installer:** pin centrosome cp314 wheel SHA256s ([#643](https://github.com/AllenCell/biofile-segmentation/issues/643)) ([ba29e05](https://github.com/AllenCell/biofile-segmentation/commit/ba29e056cf218b9e2914208556874d5a461f83e5))
+* **installer:** prebuilt centrosome cp314 wheels + numcodecs override ([#641](https://github.com/AllenCell/biofile-segmentation/issues/641)) ([af31db3](https://github.com/AllenCell/biofile-segmentation/commit/af31db3911d10821b060f3531a48296781d4b7d8))
+* **io:** read unfinalized ND2s as Z stacks, and stop losing pipeline runs to browser disconnects ([#635](https://github.com/AllenCell/biofile-segmentation/issues/635)) ([47a46b5](https://github.com/AllenCell/biofile-segmentation/commit/47a46b51c5568ecada5f1083913b8af87837adac))
+* **training:** lease a free GPU per run instead of a static index map ([#644](https://github.com/AllenCell/biofile-segmentation/issues/644)) ([5b0b5c3](https://github.com/AllenCell/biofile-segmentation/commit/5b0b5c3733771e8bba5f8d048f1916a08d4f220c))
+
+
+### Performance
+
+* **preprocessing,cli:** make the parallel-scenes slider actually fan out across files ([#640](https://github.com/AllenCell/biofile-segmentation/issues/640)) ([c6e8bbb](https://github.com/AllenCell/biofile-segmentation/commit/c6e8bbbe16b151f1155c433e66654e77956b0585))
+
+
+### Documentation
+
+* **workflows:** regenerate HTML [skip ci] ([951c258](https://github.com/AllenCell/biofile-segmentation/commit/951c258e9d6bf8a7713b14a549f95d57f69d2c71))
+
 ## [2.30.1](https://github.com/AllenCell/biofile-segmentation/compare/v2.30.0...v2.30.1) (2026-08-09)
 
 
