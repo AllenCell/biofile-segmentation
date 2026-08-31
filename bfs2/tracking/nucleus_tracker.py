@@ -11,6 +11,7 @@ Lines: 690-2090
 import importlib.util
 import json
 import logging
+import math
 import pickle
 from collections import deque
 from pathlib import Path
@@ -214,7 +215,7 @@ class NucleusTracker:
     max_z_step : Optional[float]
         Maximum absolute z-index change per frame.
     z_scale : float
-        Weight for z-distance (anisotropy correction).
+        Weight for z-distance (anisotropy correction). Must be finite and > 0.
     dist_weight_in_cost : float
         Weight for distance term in cost = (1-IoU) + w*(d/R).
     """
@@ -274,7 +275,8 @@ class NucleusTracker:
         max_z_step : Optional[float], optional
             Maximum z-index change per frame, by default None (disabled).
         z_scale : Optional[float], optional
-            Z-distance weight for anisotropy, by default 3.125.
+            Z-distance weight for anisotropy, by default 3.125. Must be finite
+            and greater than 0; 0 would erase the z component of every distance.
         dist_weight_in_cost : Optional[float], optional
             Distance weight in cost function, by default 0.03.
         """
@@ -314,7 +316,28 @@ class NucleusTracker:
         # Plausibility / distance gating
         self.max_jump_factor = float(max_jump_factor if max_jump_factor is not None else 1.8)
         self.max_z_step = float(max_z_step) if (max_z_step is not None) else None
-        self.z_scale = float(z_scale if z_scale is not None else 3.125)
+        # z_scale multiplies every z displacement (cost functions, plausibility
+        # gates, mitosis detection, outlier splitting). 0 erases the z component
+        # entirely, so an axial teleport measures as no movement at all and is
+        # never gated or split; a negative or non-finite value poisons every
+        # distance. orchestrator accepts an explicit `z_scale` param verbatim, so
+        # these values arrive straight from processing_parameters.csv -- including
+        # unparsed text, which must report the same actionable error rather than a
+        # bare "could not convert string to float".
+        try:
+            self.z_scale = float(z_scale if z_scale is not None else 3.125)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"Invalid z_scale={z_scale!r}. Set z_scale to a finite value greater than 0 "
+                f"(= voxel_z_um / voxel_xy_um, e.g. 3.125; use 1.0 for isotropic voxels) "
+                f"in processing_parameters.csv."
+            ) from exc
+        if not math.isfinite(self.z_scale) or self.z_scale <= 0:
+            raise ValueError(
+                f"Invalid z_scale={z_scale!r}. Set z_scale to a finite value greater than 0 "
+                f"(= voxel_z_um / voxel_xy_um, e.g. 3.125; use 1.0 for isotropic voxels) "
+                f"in processing_parameters.csv."
+            )
         self.dist_weight_in_cost = float(dist_weight_in_cost if dist_weight_in_cost is not None else 0.03)
         self.min_overlap_fraction = float(min_overlap_fraction)
         self.size_weight = float(size_weight)
@@ -1317,19 +1340,24 @@ class NucleusTracker:
         Parameters
         ----------
         k_sigma : float, optional
-            Outlier threshold in standard deviations, by default 4.0.
+            Outlier threshold in robust standard deviations, by default 4.0.
             Higher values are more conservative (fewer splits).
-            Threshold = max(1.5 × avg_diameter, median + k_sigma × std)
+            Threshold = max(1.5 × avg_diameter, median + k_sigma × robust_sigma),
+            where robust_sigma = max(1.4826 × MAD, 0.1 × median) — the floor keeps
+            the threshold off the median when MAD collapses to 0 on a steady track.
 
         Returns
         -------
         int
-            Number of tracks that were split.
+            Number of new track segments created (a track split at two outlier
+            steps becomes three segments and contributes 2).
 
         Notes
         -----
         Only tracks with length >= 3 are considered for splitting.
-        Split segments are assigned new track IDs.
+        Split segments are assigned new track IDs. Displacements are z-scaled by
+        ``self.z_scale`` so deep jumps on anisotropic stacks are comparable with
+        the lateral-pixel threshold.
 
         Examples
         --------
@@ -1348,6 +1376,7 @@ class NucleusTracker:
             k_sigma=k_sigma,
             avg_diameter=getattr(self, "avg_diameter", None),
             search_radius=self.search_radius,
+            z_scale=self.z_scale,
         )
 
         tracks_after = len(self.tracks)

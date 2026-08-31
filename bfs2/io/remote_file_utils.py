@@ -2274,11 +2274,29 @@ class RemoteND2Reader:
                 f = fsspec.open(self.url, mode="rb", block_size=self._block_size).open()
             self._file = _NamedFileWrapper(f, self.url)
 
+    def _component_for_channel(self, c: int) -> int:
+        """Map a metadata channel index to its component index within a frame.
+
+        Interleaved ND2 frames are ``(Y, X, component)``. The component order is
+        the numeric suffix of the ``sPicturePlanes`` keys, while the channel order
+        is those keys sorted as *strings*, so the two diverge as soon as a file has
+        10+ planes or non-sequential keys (``a0, a1, a10, a2`` -> C2 is component
+        10). ``_verify_channel_mapping`` can also rewrite the mapping from pixel
+        statistics. Every reader entry point must resolve the component through
+        this one place, or the same ``c`` returns different pixels depending on
+        which method the caller used. Falls back to ``c`` when no mapping was
+        parsed.
+        """
+        if self._channel_to_component and c < len(self._channel_to_component):
+            return self._channel_to_component[c]
+        return c
+
     def read_frame(self, t: int = 0, c: int = 0, z: int = 0, s: int = 0) -> np.ndarray:
         """Read a single 2D frame from the remote file.
 
-        Uses nd2 library's read_nd2_chunk which handles component reordering
-        internally to match metadata channel order. No additional mapping needed.
+        Interleaved frames are demultiplexed through
+        :meth:`_component_for_channel`, so ``c`` selects the same pixels here as
+        in :meth:`read_zstack` / :meth:`read_zstack_multichannel`.
 
         Args:
             t: Timepoint index (0-based)
@@ -2307,10 +2325,12 @@ class RemoteND2Reader:
         raw_bytes = read_nd2_chunk(self._file, offset)
         frame = self._decode_frame(raw_bytes)
 
-        # Extract single channel if channels are interleaved in frame
-        # nd2 library already reorders components to match metadata, so use channel index directly
+        # Extract single channel if channels are interleaved in the frame.
+        # N14: this used the raw channel index, so the Streamlit preview
+        # (load_data.py) showed a different component than read_zstack fed the
+        # pipeline whenever the mapping is not the identity.
         if self._channels_interleaved and frame.ndim == 3:
-            frame = frame[:, :, c]
+            frame = frame[:, :, self._component_for_channel(c)]
 
         return frame
 
@@ -2501,10 +2521,7 @@ class RemoteND2Reader:
         comp_indices = {}
         ch_names = []
         for c in channels:
-            if self._channel_to_component and c < len(self._channel_to_component):
-                comp_indices[c] = self._channel_to_component[c]
-            else:
-                comp_indices[c] = c
+            comp_indices[c] = self._component_for_channel(c)
             ch_name = self.channels[c] if c < len(self.channels) else f"Ch{c}"
             ch_names.append(f"C{c}({ch_name})")
 
@@ -2664,10 +2681,7 @@ class RemoteND2Reader:
         comp_indices = {}
         ch_names = []
         for c in channels:
-            if self._channel_to_component and c < len(self._channel_to_component):
-                comp_indices[c] = self._channel_to_component[c]
-            else:
-                comp_indices[c] = c
+            comp_indices[c] = self._component_for_channel(c)
             ch_name = self.channels[c] if c < len(self.channels) else f"Ch{c}"
             ch_names.append(f"C{c}({ch_name})")
 
@@ -2869,10 +2883,7 @@ class RemoteND2Reader:
 
             # Extract single channel if interleaved
             if self._channels_interleaved and frame.ndim == 3:
-                if self._channel_to_component and c < len(self._channel_to_component):
-                    comp_idx = self._channel_to_component[c]
-                else:
-                    comp_idx = c
+                comp_idx = self._component_for_channel(c)
 
                 # Extract the correct component (channel mapping is verified during initialization)
                 frame = frame[:, :, comp_idx].copy()  # Copy to release reference to full frame
@@ -3437,10 +3448,7 @@ class RemoteND2Reader:
             # Extract single channel if channels are interleaved in frame
             if self._channels_interleaved and frame.ndim == 3:
                 # Map channel index to component index (they may differ)
-                if self._channel_to_component and c < len(self._channel_to_component):
-                    comp_idx = self._channel_to_component[c]
-                else:
-                    comp_idx = c
+                comp_idx = self._component_for_channel(c)
 
                 # Extract the correct component (channel mapping is verified during initialization)
                 frame = frame[:, :, comp_idx].copy()  # Copy to release reference to full frame

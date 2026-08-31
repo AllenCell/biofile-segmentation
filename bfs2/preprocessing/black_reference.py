@@ -59,6 +59,26 @@ from bfs2.utils.path_utils import win_safe_path
 logger = logging.getLogger(__name__)
 
 
+def _raw_yx_shape(path: str | Path) -> tuple[int, int]:
+    """``(Y, X)`` of a raw TIFF, read from the header without decoding pixels.
+
+    Equivalent to ``tifffile.imread(path).shape[-2:]`` (and to ``.shape`` for a
+    2D image), but reads only the IFDs. Used once per scene, where decoding a
+    full 3D stack to obtain two integers dominates the step.
+
+    Raises:
+        ValueError: If the file's series is not at least 2D.
+    """
+    with tifffile.TiffFile(str(path)) as tf:
+        shape = tuple(int(n) for n in tf.series[0].shape)
+    if len(shape) < 2:
+        raise ValueError(
+            f"Raw file {path} has shape {shape}; a 2D image or a (…, Y, X) stack is required "
+            f"to size the black-reference crop. Re-export this scene as a 2D/3D TIFF."
+        )
+    return shape[-2], shape[-1]
+
+
 def plan_inner_workers(batch_workers: int, cpu_workers: int) -> int:
     """Split ``cpu_workers`` across an outer pool of ``batch_workers`` threads.
 
@@ -1882,13 +1902,10 @@ def run_black_reference_subtraction(
             return str(out_path)
 
     # Step 3.5: Pre-crop BR images to match raw file dimensions (do this ONCE, not per-file)
-    # Read the first raw file to get target dimensions
-    first_raw = tifffile.imread(str(raw_files[0]))
-    if first_raw.ndim == 2:
-        target_y, target_x = first_raw.shape
-    else:
-        target_y, target_x = first_raw.shape[-2], first_raw.shape[-1]
-    del first_raw  # Free memory
+    # Read the first raw file's Y/X from the TIFF header. Decoding the whole stack
+    # (a full 3D volume, once per scene) just to read its last two shape integers
+    # is ~90x slower and pointlessly allocates the volume.
+    target_y, target_x = _raw_yx_shape(raw_files[0])
 
     # Pre-crop all BR images to match scene's sensor region
     # When crop_region is provided, both BR and raw data must be cropped to the same
