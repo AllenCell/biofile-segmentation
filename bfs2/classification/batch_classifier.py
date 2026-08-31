@@ -28,6 +28,36 @@ from .model_paths import resolve_classification_model
 logger = logging.getLogger(__name__)
 
 
+def _build_class_id_to_name(trainer) -> dict[int, str]:
+    """Map each class id the model was fitted on to its display name.
+
+    Positional naming is used only when the model cannot report ``classes_``
+    at all, which preserves the old behaviour for an already-saved model that
+    has no fitted estimator. When the model does report ids but their count
+    disagrees with ``class_names``, the two cannot be aligned: pairing them by
+    position is exactly the silent mislabelling this helper exists to prevent
+    (fitted ids ``[1, 3]`` against names ``["A", "B", "C"]`` would label id 1
+    as "B"), so it raises instead.
+    """
+    class_names = list(getattr(trainer, "class_names", []) or [])
+    model = getattr(trainer, "model", None)
+    class_ids = getattr(model, "classes_", None)
+
+    if class_ids is None:
+        return dict(enumerate(class_names))
+
+    if len(class_ids) != len(class_names):
+        raise ValueError(
+            f"Model was fitted on {len(class_ids)} class ids {list(class_ids)} but the "
+            f"trainer carries {len(class_names)} class names {class_names}; predictions "
+            f"cannot be labelled without guessing. Retrain the classifier so every named "
+            f"class has training samples, or load a model whose class names match the ids "
+            f"it was fitted on."
+        )
+
+    return {int(cid): class_names[i] for i, cid in enumerate(class_ids)}
+
+
 class BatchClassifier:
     """
     Batch classifier for applying trained models to full datasets.
@@ -189,10 +219,21 @@ class BatchClassifier:
             result_df["timepoint"] = features_df[timepoint_col].values
 
         # Map predictions to class names
+        # Map class ids to names through the ids the model was actually fitted on.
+        #
+        # This used to index class_names positionally by the predicted id
+        # (`class_names[p]`). CellAnnotationManager numbers classes from 1
+        # (0 means unlabeled) while class_names is compact, so every name shifted
+        # by one: id 1 reported as class_names[1], and the highest id ran off the
+        # end as "class_N". Model quality was unaffected — metrics are computed on
+        # ids — but the human-readable label on every prediction was wrong.
+        #
+        # ``model.classes_`` is the sorted set of ids seen during fit and is part
+        # of the fitted estimator, so it survives save/load.
+        _id_to_name = _build_class_id_to_name(self.trainer)
+
         result_df["predicted_class_id"] = predictions
-        result_df["predicted_class"] = [
-            self.trainer.class_names[p] if p < len(self.trainer.class_names) else f"class_{p}" for p in predictions
-        ]
+        result_df["predicted_class"] = [_id_to_name.get(int(p), f"class_{p}") for p in predictions]
         result_df["confidence"] = confidences
 
         # Add probability columns (only for classes that exist in the model)

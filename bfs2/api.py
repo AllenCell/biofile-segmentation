@@ -2065,6 +2065,43 @@ def run_features(
     return result
 
 
+# ClassificationRequest.classifier_type is a Literal whose values do not all
+# match ClassifierTrainer.AVAILABLE_CLASSIFIERS: "gradient_boost" is registered
+# as "gradient_boosting", "logistic" as "logistic_regression", and "ridge" is
+# registered as "ridge_gpu" when CuPy is present. Until now the classify stage
+# crashed before reaching the trainer, so the mismatch was invisible.
+_CLASSIFIER_TYPE_ALIASES: dict[str, tuple[str, ...]] = {
+    "gradient_boost": ("gradient_boosting",),
+    "logistic": ("logistic_regression",),
+    "ridge": ("ridge_gpu", "ridge"),
+    "random_forest": ("random_forest",),
+    "svm": ("svm",),
+}
+
+
+def _resolve_classifier_type(requested: str) -> str:
+    """Map a request's classifier_type onto a registered trainer key.
+
+    Raises
+    ------
+    ValueError
+        If neither the requested name nor any of its aliases is registered.
+    """
+    from .classification.classifier_trainer import ClassifierTrainer
+
+    available = ClassifierTrainer.list_available_classifiers()
+    if requested in available:
+        return requested
+    for candidate in _CLASSIFIER_TYPE_ALIASES.get(requested, ()):
+        if candidate in available:
+            return candidate
+    raise ValueError(
+        f"classifier_type={requested!r} is not available. "
+        f"Registered classifiers: {', '.join(sorted(available))}. "
+        f"Note that GPU variants are registered under their own names (e.g. 'ridge_gpu')."
+    )
+
+
 def run_classification(
     request: ClassificationRequest,
     progress_callback: ProgressCallbackType = None,
@@ -2115,6 +2152,7 @@ def run_classification(
                 class_distribution: dict[str, int] = {}
 
                 # Import and run classification
+                import numpy as np
                 import pandas as pd
 
                 from .classification.batch_classifier import BatchClassifier
@@ -2142,16 +2180,82 @@ def run_classification(
                     if not request.annotations_path or not request.annotations_path.exists():
                         raise ValueError("Annotations required for training")
 
-                    classifier = BatchClassifier(
-                        classifier_type=request.classifier_type,
-                        use_gpu=request.use_gpu,
+                    # BatchClassifier wraps a trained ClassifierTrainer; it takes
+                    # (trainer, feature_loader) and has no train()/save() of its
+                    # own, so the previous construction raised TypeError on every
+                    # training run. Route training through ClassifierTrainer, the
+                    # same path the Streamlit page uses (classification.py:1691).
+                    from .classification.annotation_manager import CellAnnotationManager
+                    from .classification.classifier_trainer import ClassifierTrainer
+                    from .classification.feature_loader import FeatureLoader
+
+                    if str(request.annotations_path).lower().endswith(".csv"):
+                        ann_manager = CellAnnotationManager.load_csv(request.annotations_path)
+                    else:
+                        ann_manager = CellAnnotationManager.load(request.annotations_path)
+
+                    loader = FeatureLoader(features_df)
+                    X, y, _sample_ids = loader.get_training_data(ann_manager)
+                    if len(X) == 0:
+                        raise ValueError(
+                            f"No samples matched between features ({request.features_path}) and "
+                            f"annotations ({request.annotations_path}). Check that the object id, "
+                            f"timepoint and scene columns line up between the two files."
+                        )
+
+                    # ClassifierTrainer has no use_gpu switch: GPU selection is
+                    # expressed through the model type (e.g. "ridge_gpu"). Say so
+                    # rather than silently ignoring a request for GPU training,
+                    # since use_gpu defaults to True.
+                    # Resolve FIRST: aliases can map a plain name onto a GPU
+                    # trainer (classifier_type="ridge" -> "ridge_gpu" when CuPy is
+                    # present), so testing the requested name announced CPU
+                    # training while the run actually used the GPU.
+                    resolved_classifier_type = _resolve_classifier_type(request.classifier_type)
+                    if request.use_gpu and "gpu" not in resolved_classifier_type.lower():
+                        log.info(
+                            "use_gpu=True has no effect for classifier_type=%r (resolved to %r); GPU "
+                            "classifiers are selected by name (e.g. 'ridge_gpu'). Training on CPU.",
+                            request.classifier_type,
+                            resolved_classifier_type,
+                        )
+
+                    # Fit on the RAW CellAnnotationManager ids (1-based; 0 means
+                    # unlabeled), which is what the Streamlit path does.
+                    #
+                    # This used to remap to contiguous zero-based ids because
+                    # BatchClassifier.predict() indexed class_names positionally
+                    # with the model output. That is fixed: _build_class_id_to_name
+                    # now keys off model.classes_, so raw ids resolve to the right
+                    # names. Keeping the remap only split the id space -- the API
+                    # emitted predicted_class_id 0,1 while Streamlit emitted 1,2,
+                    # and update_tracking_data() persists that field as
+                    # phenotype_id, so the two disagreed about what a phenotype is.
+                    class_names = loader.get_training_class_names()
+                    present_ids = sorted({int(v) for v in y})
+                    if len(present_ids) != len(class_names):
+                        raise ValueError(
+                            f"Training data has {len(present_ids)} class ids {present_ids} but "
+                            f"{len(class_names)} class names {class_names}; cannot align labels. "
+                            f"Check the annotation file for classes with no matching features."
+                        )
+                    y_fit = np.asarray([int(v) for v in y], dtype=int)
+
+                    trainer = ClassifierTrainer(model_type=resolved_classifier_type)
+                    trainer.fit(
+                        X,
+                        y_fit,
+                        class_names=class_names,
+                        feature_names=loader.feature_columns,
+                        cv_folds=request.cross_validation_folds,
                     )
-                    classifier.train(features_df, request.annotations_path)
+
+                    classifier = BatchClassifier(trainer=trainer, feature_loader=loader)
                     predictions = classifier.predict(features_df)
 
                     # Save model
                     trained_model_path = classification_dir / "model.pkl"
-                    classifier.save(trained_model_path)
+                    trainer.save(trained_model_path)
                     artifacts.add_artifact("model", trained_model_path)
 
                 # Save predictions
@@ -2160,8 +2264,16 @@ def run_classification(
                 artifacts.add_artifact("predictions", predictions_path)
 
                 num_classified = len(predictions)
-                if "class" in predictions.columns:
-                    class_distribution = predictions["class"].value_counts().to_dict()
+                # predict() emits "predicted_class"; keying on "class" left
+                # class_distribution empty on every successful run.
+                class_col = "predicted_class" if "predicted_class" in predictions.columns else "class"
+                if class_col in predictions.columns:
+                    # value_counts() yields numpy scalars; ClassificationResult
+                    # declares dict[str, int] and to_dict() feeds the manifest,
+                    # so cast to built-ins before storing.
+                    class_distribution = {
+                        str(name): int(count) for name, count in predictions[class_col].value_counts().items()
+                    }
 
                 if progress_callback:
                     progress_callback("classification", 1, 1, "Classification complete")
