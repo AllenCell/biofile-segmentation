@@ -14,7 +14,7 @@
       <a href="./home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Python API and FastAPI Service</span>
-      <span class="version">v2.30.1</span>
+      <span class="version">v2.30.2</span>
     </div>
 
     <div class="eyebrow">BFS2 · workflows</div>
@@ -90,10 +90,10 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.types.requests</span><span class="w"> </span><span class="kn">import</span> <span class="n">SegmentationRequest</span>
 
 <span class="n">request</span> <span class="o">=</span> <span class="n">SegmentationRequest</span><span class="p">(</span>
-    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/path/to/project/preprocessed/Raw_Crop/experiment_001_S0&quot;</span><span class="p">),</span>
-    <span class="n">channel</span><span class="o">=</span><span class="s2">&quot;H2B&quot;</span><span class="p">,</span>
-    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/path/to/project&quot;</span><span class="p">),</span>
-    <span class="n">model_type</span><span class="o">=</span><span class="s2">&quot;cpsam&quot;</span><span class="p">,</span>
+    <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/project/preprocessed/Raw_Crop/experiment_001_S0"</span><span class="p">),</span>
+    <span class="n">channel</span><span class="o">=</span><span class="s2">"H2B"</span><span class="p">,</span>
+    <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/project"</span><span class="p">),</span>
+    <span class="n">model_type</span><span class="o">=</span><span class="s2">"cpsam"</span><span class="p">,</span>
     <span class="n">diameter</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="n">flow_threshold</span><span class="o">=</span><span class="mf">0.4</span><span class="p">,</span>
     <span class="n">cellprob_threshold</span><span class="o">=</span><span class="mf">0.0</span><span class="p">,</span>
@@ -106,8 +106,8 @@
 <span class="k">if</span> <span class="ow">not</span> <span class="n">result</span><span class="o">.</span><span class="n">success</span><span class="p">:</span>
     <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="n">result</span><span class="o">.</span><span class="n">error_message</span><span class="p">)</span>
 
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Segmented </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">num_objects</span><span class="si">}</span><span class="s2"> objects in </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">duration_seconds</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">s&quot;</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Manifest: </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">manifest_path</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Segmented </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">num_objects</span><span class="si">}</span><span class="s2"> objects in </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">duration_seconds</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">s"</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Manifest: </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">manifest_path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
 </code></pre></div>
 <h3 id="full-pipeline-example">Full-pipeline example</h3>
 <p><code>PipelineRequest</code> composes nested per-stage requests. Set a stage's request to <code>None</code> (or omit it from <code>stages</code>) to skip it.</p>
@@ -122,45 +122,45 @@
     <span class="n">TrackingRequest</span><span class="p">,</span>
 <span class="p">)</span>
 
-<span class="n">output_dir</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/path/to/project&quot;</span><span class="p">)</span>
-<span class="n">input_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/data/experiment_001.nd2&quot;</span><span class="p">)</span>
+<span class="n">output_dir</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"/path/to/project"</span><span class="p">)</span>
+<span class="n">input_path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="s2">"/data/experiment_001.nd2"</span><span class="p">)</span>
 
 <span class="n">request</span> <span class="o">=</span> <span class="n">PipelineRequest</span><span class="p">(</span>
     <span class="n">input_path</span><span class="o">=</span><span class="n">input_path</span><span class="p">,</span>
     <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
-    <span class="n">stages</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;preprocess&quot;</span><span class="p">,</span> <span class="s2">&quot;segment&quot;</span><span class="p">,</span> <span class="s2">&quot;features&quot;</span><span class="p">,</span> <span class="s2">&quot;track&quot;</span><span class="p">],</span>
+    <span class="n">stages</span><span class="o">=</span><span class="p">[</span><span class="s2">"preprocess"</span><span class="p">,</span> <span class="s2">"segment"</span><span class="p">,</span> <span class="s2">"features"</span><span class="p">,</span> <span class="s2">"track"</span><span class="p">],</span>
     <span class="n">preprocess</span><span class="o">=</span><span class="n">PreprocessRequest</span><span class="p">(</span>
         <span class="n">input_path</span><span class="o">=</span><span class="n">input_path</span><span class="p">,</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
-        <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;H2B&quot;</span><span class="p">,</span> <span class="s2">&quot;Membrane&quot;</span><span class="p">,</span> <span class="s2">&quot;BF&quot;</span><span class="p">],</span>
+        <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">"H2B"</span><span class="p">,</span> <span class="s2">"Membrane"</span><span class="p">,</span> <span class="s2">"BF"</span><span class="p">],</span>
     <span class="p">),</span>
     <span class="n">segmentation</span><span class="o">=</span><span class="n">SegmentationRequest</span><span class="p">(</span>
-        <span class="n">input_path</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">&quot;preprocessed/Raw_Crop&quot;</span><span class="p">,</span>
+        <span class="n">input_path</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"preprocessed/Raw_Crop"</span><span class="p">,</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
-        <span class="n">channel</span><span class="o">=</span><span class="s2">&quot;H2B&quot;</span><span class="p">,</span>
-        <span class="n">model_type</span><span class="o">=</span><span class="s2">&quot;cpsam&quot;</span><span class="p">,</span>
+        <span class="n">channel</span><span class="o">=</span><span class="s2">"H2B"</span><span class="p">,</span>
+        <span class="n">model_type</span><span class="o">=</span><span class="s2">"cpsam"</span><span class="p">,</span>
         <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
     <span class="p">),</span>
     <span class="n">features</span><span class="o">=</span><span class="n">FeatureRequest</span><span class="p">(</span>
-        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">&quot;segmented/Raw_Crop_3d_flows&quot;</span><span class="p">,</span>
-        <span class="n">raw_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">&quot;preprocessed/Raw_Crop&quot;</span><span class="p">,</span>
+        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"segmented/Raw_Crop_3d_flows"</span><span class="p">,</span>
+        <span class="n">raw_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"preprocessed/Raw_Crop"</span><span class="p">,</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
-        <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">&quot;H2B&quot;</span><span class="p">,</span> <span class="s2">&quot;Membrane&quot;</span><span class="p">],</span>
+        <span class="n">channels</span><span class="o">=</span><span class="p">[</span><span class="s2">"H2B"</span><span class="p">,</span> <span class="s2">"Membrane"</span><span class="p">],</span>
     <span class="p">),</span>
     <span class="n">tracking</span><span class="o">=</span><span class="n">TrackingRequest</span><span class="p">(</span>
-        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">&quot;segmented/Raw_Crop_3d_flows&quot;</span><span class="p">,</span>
+        <span class="n">masks_dir</span><span class="o">=</span><span class="n">output_dir</span> <span class="o">/</span> <span class="s2">"segmented/Raw_Crop_3d_flows"</span><span class="p">,</span>
         <span class="n">output_dir</span><span class="o">=</span><span class="n">output_dir</span><span class="p">,</span>
     <span class="p">),</span>
 <span class="p">)</span>
 
 <span class="n">result</span> <span class="o">=</span> <span class="n">run_pipeline</span><span class="p">(</span><span class="n">request</span><span class="p">)</span>
-<span class="nb">print</span><span class="p">(</span><span class="s2">&quot;ok&quot;</span> <span class="k">if</span> <span class="n">result</span><span class="o">.</span><span class="n">success</span> <span class="k">else</span> <span class="n">result</span><span class="o">.</span><span class="n">error_message</span><span class="p">)</span>
+<span class="nb">print</span><span class="p">(</span><span class="s2">"ok"</span> <span class="k">if</span> <span class="n">result</span><span class="o">.</span><span class="n">success</span> <span class="k">else</span> <span class="n">result</span><span class="o">.</span><span class="n">error_message</span><span class="p">)</span>
 </code></pre></div>
 <h3 id="loading-parameters-from-a-saved-csv">Loading parameters from a saved CSV</h3>
 <p>For GUI parity, load the saved <code>processing_parameters.csv</code> into a <code>BFS2Configuration</code> rather than constructing every request field by hand:</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">bfs2.config.parameter_manager</span><span class="w"> </span><span class="kn">import</span> <span class="n">ParameterManager</span>
 
-<span class="n">config</span> <span class="o">=</span> <span class="n">ParameterManager</span><span class="o">.</span><span class="n">load_csv</span><span class="p">(</span><span class="s2">&quot;/path/to/project/configs/processing_parameters.csv&quot;</span><span class="p">)</span>
+<span class="n">config</span> <span class="o">=</span> <span class="n">ParameterManager</span><span class="o">.</span><span class="n">load_csv</span><span class="p">(</span><span class="s2">"/path/to/project/configs/processing_parameters.csv"</span><span class="p">)</span>
 <span class="c1"># `config` is a BFS2Configuration with one nested dataclass per stage.</span>
 <span class="c1"># Inspect or override fields, then construct the per-stage requests</span>
 <span class="c1"># (PreprocessRequest, SegmentationRequest, ...) from the matching</span>
@@ -247,43 +247,43 @@ uvicorn<span class="w"> </span>bfs2.service.app:app<span class="w"> </span>--hos
 uvicorn<span class="w"> </span>bfs2.service.app:app<span class="w"> </span>--reload<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
 
 <span class="c1"># Reachable from other hosts — requires an API key</span>
-<span class="nb">export</span><span class="w"> </span><span class="nv">BFS_API_KEY</span><span class="o">=</span><span class="s1">&#39;...&#39;</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">BFS_API_KEY</span><span class="o">=</span><span class="s1">'...'</span>
 bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w"> </span><span class="m">0</span>.0.0.0<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
 </code></pre></div>
 <p><strong>Authentication.</strong> With <code>BFS_API_KEY</code> unset, the service answers requests from this machine only; a request from any other address is rejected with 401 (<code>/health</code> and the docs stay open). Set <code>BFS_API_KEY</code> to serve other hosts, and send it in the <code>X-API-Key</code> header:</p>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>-H<span class="w"> </span><span class="s2">&quot;X-API-Key: </span><span class="nv">$BFS_API_KEY</span><span class="s2">&quot;</span><span class="w"> </span>http://server:8000/api/v1/jobs
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>-H<span class="w"> </span><span class="s2">"X-API-Key: </span><span class="nv">$BFS_API_KEY</span><span class="s2">"</span><span class="w"> </span>http://server:8000/api/v1/jobs
 </code></pre></div>
 <p><code>bfs service</code> additionally refuses to start on a non-loopback <code>--host</code> when no key is set, rather than coming up unauthenticated.</p>
 <p><strong>Path confinement.</strong> Every client-supplied path (including path-valued entries of a <code>params</code> map) must resolve inside the service root — the working directory the service started in, or <code>BFS_SERVICE_ROOT</code>. Paths outside it are rejected with 403 by the endpoint, before a job is created. A remote input URL (<code>s3://</code>, <code>gs://</code>, <code>az://</code>, <code>http(s)://</code>) is exempt — it is fetched by the readers rather than opened from disk — but the local <code>output_dir</code> it writes to is still confined.</p>
 <p><strong>Browser clients (CORS).</strong> No cross-origin access is granted by default. To let a browser app on another origin call the API, list the allowed origins in <code>BFS_CORS_ORIGINS</code> as a comma-separated string; with the variable unset or empty, the CORS middleware is not installed at all. There is no wildcard — each origin must be named exactly, scheme and port included:</p>
-<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_CORS_ORIGINS</span><span class="o">=</span><span class="s1">&#39;https://lab.example.org,http://localhost:5173&#39;</span>
+<div class="highlight"><pre><span></span><code><span class="nb">export</span><span class="w"> </span><span class="nv">BFS_CORS_ORIGINS</span><span class="o">=</span><span class="s1">'https://lab.example.org,http://localhost:5173'</span>
 bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span>
 </code></pre></div>
 <p>Configured origins are permitted for <code>GET</code>, <code>POST</code> and <code>DELETE</code> with the <code>Content-Type</code> and <code>X-API-Key</code> headers, and credentials are allowed — so pair this with <code>BFS_API_KEY</code> rather than relying on the origin list alone.</p>
 <p>For production, run behind nginx or a similar reverse proxy and replace the in-memory job store. The default in-process job map is fine for single-process or single-host deployments only.</p>
 <h3 id="health-check">Health check</h3>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>http://localhost:8000/health
-<span class="c1"># {&quot;status&quot;: &quot;healthy&quot;, &quot;version&quot;: &quot;2.13.0&quot;}</span>
+<span class="c1"># {"status": "healthy", "version": "2.13.0"}</span>
 </code></pre></div>
 <h3 id="submit-a-segmentation-job">Submit a segmentation job</h3>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://localhost:8000/api/v1/segment<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-H<span class="w"> </span><span class="s1">&#39;Content-Type: application/json&#39;</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{</span>
-<span class="s1">    &quot;input_path&quot;: &quot;/path/to/project/preprocessed/Raw_Crop/experiment_001_S0&quot;,</span>
-<span class="s1">    &quot;channel&quot;: &quot;H2B&quot;,</span>
-<span class="s1">    &quot;output_dir&quot;: &quot;/path/to/project&quot;,</span>
-<span class="s1">    &quot;model_type&quot;: &quot;cpsam&quot;,</span>
-<span class="s1">    &quot;use_gpu&quot;: true,</span>
-<span class="s1">    &quot;use_3d&quot;: true</span>
-<span class="s1">  }&#39;</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">    "input_path": "/path/to/project/preprocessed/Raw_Crop/experiment_001_S0",</span>
+<span class="s1">    "channel": "H2B",</span>
+<span class="s1">    "output_dir": "/path/to/project",</span>
+<span class="s1">    "model_type": "cpsam",</span>
+<span class="s1">    "use_gpu": true,</span>
+<span class="s1">    "use_3d": true</span>
+<span class="s1">  }'</span>
 </code></pre></div>
 <p>Response (truncated):</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
-<span class="w">  </span><span class="nt">&quot;job_id&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;5b9d...&quot;</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">&quot;job_type&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;segmentation&quot;</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">&quot;status&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;pending&quot;</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">&quot;progress&quot;</span><span class="p">:</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span>
-<span class="w">  </span><span class="nt">&quot;created_at&quot;</span><span class="p">:</span><span class="w"> </span><span class="s2">&quot;2026-05-09T12:34:56&quot;</span>
+<span class="w">  </span><span class="nt">"job_id"</span><span class="p">:</span><span class="w"> </span><span class="s2">"5b9d..."</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"job_type"</span><span class="p">:</span><span class="w"> </span><span class="s2">"segmentation"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"status"</span><span class="p">:</span><span class="w"> </span><span class="s2">"pending"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"progress"</span><span class="p">:</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"created_at"</span><span class="p">:</span><span class="w"> </span><span class="s2">"2026-05-09T12:34:56"</span>
 <span class="p">}</span>
 </code></pre></div>
 <h3 id="poll-job-status">Poll job status</h3>
@@ -292,21 +292,21 @@ bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w">
 <p>Returns the <code>JobInfo</code> with <code>status</code> transitioning <code>pending</code> → <code>running</code> → <code>completed</code> (or <code>failed</code>). Once complete, <code>result</code> contains the operation's output paths and stats.</p>
 <h3 id="submit-a-full-pipeline-job">Submit a full pipeline job</h3>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://localhost:8000/api/v1/pipeline<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-H<span class="w"> </span><span class="s1">&#39;Content-Type: application/json&#39;</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{</span>
-<span class="s1">    &quot;input_path&quot;: &quot;/data/experiment_001.nd2&quot;,</span>
-<span class="s1">    &quot;output_dir&quot;: &quot;/path/to/project&quot;,</span>
-<span class="s1">    &quot;channels&quot;: [&quot;H2B&quot;, &quot;Membrane&quot;, &quot;BF&quot;],</span>
-<span class="s1">    &quot;segmentation_channel&quot;: &quot;H2B&quot;,</span>
-<span class="s1">    &quot;run_preprocessing&quot;: true,</span>
-<span class="s1">    &quot;run_segmentation&quot;: true,</span>
-<span class="s1">    &quot;run_features&quot;: true,</span>
-<span class="s1">    &quot;run_tracking&quot;: true,</span>
-<span class="s1">    &quot;use_gpu&quot;: true</span>
-<span class="s1">  }&#39;</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{</span>
+<span class="s1">    "input_path": "/data/experiment_001.nd2",</span>
+<span class="s1">    "output_dir": "/path/to/project",</span>
+<span class="s1">    "channels": ["H2B", "Membrane", "BF"],</span>
+<span class="s1">    "segmentation_channel": "H2B",</span>
+<span class="s1">    "run_preprocessing": true,</span>
+<span class="s1">    "run_segmentation": true,</span>
+<span class="s1">    "run_features": true,</span>
+<span class="s1">    "run_tracking": true,</span>
+<span class="s1">    "use_gpu": true</span>
+<span class="s1">  }'</span>
 </code></pre></div>
 <h3 id="query-features-for-a-run">Query features for a run</h3>
-<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span><span class="s2">&quot;http://localhost:8000/api/v1/runs/run_2026_05_09_001/features?project_dir=/path/to/project&amp;limit=100&quot;</span>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-s<span class="w"> </span><span class="s2">"http://localhost:8000/api/v1/runs/run_2026_05_09_001/features?project_dir=/path/to/project&amp;limit=100"</span>
 </code></pre></div>
 <p>Requires DuckDB (<code>pip install duckdb</code>). Returns a JSON object with <code>columns</code>, <code>data</code>, and <code>row_count</code>.</p>
 <h3 id="cancel-a-job">Cancel a job</h3>
@@ -348,9 +348,9 @@ bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w">
 
 <span class="n">result</span> <span class="o">=</span> <span class="n">run_segmentation</span><span class="p">(</span>
     <span class="n">SegmentationRequest</span><span class="p">(</span>
-        <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/data/bfs_sample/sample.nd2&quot;</span><span class="p">),</span>
-        <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;/tmp/bfs_sample_api&quot;</span><span class="p">),</span>
-        <span class="n">channel</span><span class="o">=</span><span class="s2">&quot;nuclei&quot;</span><span class="p">,</span>
+        <span class="n">input_path</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/data/bfs_sample/sample.nd2"</span><span class="p">),</span>
+        <span class="n">output_dir</span><span class="o">=</span><span class="n">Path</span><span class="p">(</span><span class="s2">"/tmp/bfs_sample_api"</span><span class="p">),</span>
+        <span class="n">channel</span><span class="o">=</span><span class="s2">"nuclei"</span><span class="p">,</span>
         <span class="n">use_gpu</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
     <span class="p">)</span>
 <span class="p">)</span>
@@ -359,12 +359,12 @@ bfs<span class="w"> </span>service<span class="w"> </span>--host<span class="w">
 <p>Service:</p>
 <div class="highlight"><pre><span></span><code>uvicorn<span class="w"> </span>bfs2.service.app:app<span class="w"> </span>--port<span class="w"> </span><span class="m">8000</span><span class="w"> </span><span class="p">&amp;</span>
 curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>POST<span class="w"> </span>http://localhost:8000/api/v1/pipeline<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-H<span class="w"> </span><span class="s1">&#39;Content-Type: application/json&#39;</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>-d<span class="w"> </span><span class="s1">&#39;{&quot;input_path&quot;: &quot;/data/bfs_sample/sample.nd2&quot;,</span>
-<span class="s1">       &quot;output_dir&quot;: &quot;/tmp/bfs_sample_service&quot;,</span>
-<span class="s1">       &quot;channels&quot;: [&quot;nuclei&quot;],</span>
-<span class="s1">       &quot;run_tracking&quot;: false,</span>
-<span class="s1">       &quot;use_gpu&quot;: true}&#39;</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-d<span class="w"> </span><span class="s1">'{"input_path": "/data/bfs_sample/sample.nd2",</span>
+<span class="s1">       "output_dir": "/tmp/bfs_sample_service",</span>
+<span class="s1">       "channels": ["nuclei"],</span>
+<span class="s1">       "run_tracking": false,</span>
+<span class="s1">       "use_gpu": true}'</span>
 </code></pre></div>
 <hr />
 <h2 id="next-steps">Next steps</h2>
@@ -384,33 +384,57 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
         <tbody>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/e7b73351e961871769f26e21a04455fdfb2c8d36">e7b7335</a></td>
-            <td class="when">2026-08-08</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1082087fa0fc1b32f57055caa728a5ee81a29ed5">1082087</a></td>
+            <td class="when">2026-08-31</td>
             <td>fix(api): authenticate, confine paths and repair the pipeline/cancel endpoints (#605)</td>
           </tr>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/136b9fcce97e5ed38b81b5f9271331a0ee2f65f4">136b9fc</a></td>
-            <td class="when">2026-05-18</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/98c8490c08adc2cf138bb1554f80a7df14581ae6">98c8490</a></td>
+            <td class="when">2026-06-02</td>
             <td>chore(deps): drop CUDA 12 and Python 3.12 from supported matrix (#275)</td>
           </tr>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ce4018788a5b0c96bc7cbe9ac1593bb3cae62640">ce40187</a></td>
-            <td class="when">2026-05-10</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/edefc65b500b9269c453594c5ffd0b50ed5428cf">edefc65</a></td>
+            <td class="when">2026-05-15</td>
             <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
           </tr>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/1d51be67036f658e1cb116820d2322614d880436">1d51be6</a></td>
-            <td class="when">2026-05-10</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0a8d125b248b26007c9dc072f0ffbdb7fbb5eaa5">0a8d125</a></td>
+            <td class="when">2026-05-15</td>
             <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
           </tr>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/ad42f0a1a5cab414728de6a09b3abef7319090d8">ad42f0a</a></td>
-            <td class="when">2026-05-10</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/600eb35dfe247830cdd2baba9a8e3c6334c62590">600eb35</a></td>
+            <td class="when">2026-05-15</td>
             <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8a6ec995ed9fa2d5af39c217375703ed8bfef256">8a6ec99</a></td>
+            <td class="when">2026-05-15</td>
+            <td>fix(docs): switch rendered HTML links to GitHub Pages + fix mike alias-type (#234)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/b3ec7f284323e6fb14d019600e5a954edb966e92">b3ec7f2</a></td>
+            <td class="when">2026-05-15</td>
+            <td>fix(docs): use htmlpreview.github.io for HTML links + harden Pages deploy (#231)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/0eab3b36eb14bc83cd7530ea28fcd60376ce6ee5">0eab3b3</a></td>
+            <td class="when">2026-05-15</td>
+            <td>docs(workflows): add step-by-step example workflow guides (#230)</td>
+          </tr>
+          
+          <tr>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/89261bfc023b1f34010e8cc89c119f82d6d82e28">89261bf</a></td>
+            <td class="when">2026-05-15</td>
+            <td>chore(main): release 2.11.0 (#227)</td>
           </tr>
           
         </tbody>
@@ -423,11 +447,11 @@ curl<span class="w"> </span>-s<span class="w"> </span>-X<span class="w"> </span>
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=e7b73351e961871769f26e21a04455fdfb2c8d36" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/python-api-and-service%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/python-api-and-service.html&commit=1082087fa0fc1b32f57055caa728a5ee81a29ed5" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/e7b73351e961871769f26e21a04455fdfb2c8d36"><code>e7b7335</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/1082087fa0fc1b32f57055caa728a5ee81a29ed5"><code>1082087</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 

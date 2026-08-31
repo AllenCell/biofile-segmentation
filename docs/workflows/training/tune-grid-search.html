@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Pipeline tuning — grid-search any parameter with `bfs tune grid`</span>
-      <span class="version">v2.30.1</span>
+      <span class="version">v2.30.2</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · tuning · any stage</div>
@@ -77,7 +77,7 @@
 <span class="w">  </span>docs/workflows/training/configs/tune-grid-search.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>/path/to/project/paths_csv/dataset.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--stage<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--grid<span class="w"> </span><span class="s2">&quot;seg_nuclei_min_size=50,150,400&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--grid<span class="w"> </span><span class="s2">"seg_nuclei_min_size=50,150,400"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--metric<span class="w"> </span>num_objects<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--reuse-preprocess<span class="w"> </span>/path/to/project/preprocessed<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--out<span class="w"> </span>/path/to/project/tune_segment.csv<span class="w"> </span><span class="se">\</span>
@@ -88,7 +88,7 @@
 <span class="w">  </span>docs/workflows/training/configs/tune-grid-search.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>/path/to/project/paths_csv/dataset.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--stage<span class="w"> </span>segment<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--grid<span class="w"> </span><span class="s2">&quot;seg_nuclei_flow_threshold=0,0.4; seg_nuclei_min_size=50,150&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--grid<span class="w"> </span><span class="s2">"seg_nuclei_flow_threshold=0,0.4; seg_nuclei_min_size=50,150"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--metric<span class="w"> </span>num_objects<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--reuse-preprocess<span class="w"> </span>/path/to/project/preprocessed<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--out<span class="w"> </span>/path/to/project/tune_flow_minsize.parquet<span class="w"> </span><span class="se">\</span>
@@ -171,8 +171,8 @@
         <tbody>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/668df7e567e0bb879edf4dc16d72ff15f6ea4e58">668df7e</a></td>
-            <td class="when">2026-06-29</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/6627d985c41f097591d5c9b27fb839d153622f0f">6627d98</a></td>
+            <td class="when">2026-07-20</td>
             <td>docs(tune): add grid-search training recipe + surface pipeline-tuning in nav (#488)</td>
           </tr>
           
@@ -186,11 +186,11 @@
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/tune-grid-search%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html&commit=668df7e567e0bb879edf4dc16d72ff15f6ea4e58" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/tune-grid-search%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/tune-grid-search.html&commit=6627d985c41f097591d5c9b27fb839d153622f0f" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/668df7e567e0bb879edf4dc16d72ff15f6ea4e58"><code>668df7e</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/6627d985c41f097591d5c9b27fb839d153622f0f"><code>6627d98</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 

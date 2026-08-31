@@ -14,7 +14,7 @@
       <a href="../home.html">Step-by-step Workflows</a>
       <span>›</span>
       <span>Label-free fine-tune — nuclei (ANM)</span>
-      <span class="version">v2.30.1</span>
+      <span class="version">v2.30.2</span>
     </div>
 
     <div class="eyebrow">BFS2 · training · label-free · train</div>
@@ -97,7 +97,7 @@
 <h2 id="quick-start-the-recommended-recipe">Quick start — the recommended recipe</h2>
 <p>This is the configuration we converged on (stable, reproduces baseline quality). It writes train + an instance-level seg-eval in one run:</p>
 <div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--model-name<span class="w"> </span>lf_nuclei_prep<span class="w"> </span><span class="se">\</span>
@@ -105,7 +105,7 @@
 <span class="w">  </span>--n-epochs<span class="w"> </span><span class="m">15</span><span class="w"> </span>--batch-size<span class="w"> </span><span class="m">16</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--learning-rate<span class="w"> </span><span class="m">0</span>.0001<span class="w"> </span>--lr-schedule<span class="w"> </span>cosine<span class="w"> </span>--warmup-frac<span class="w"> </span><span class="m">0</span>.04<span class="w"> </span>--lr-peak<span class="w"> </span><span class="m">0</span>.0002<span class="w"> </span>--min-lr-ratio<span class="w"> </span><span class="m">0</span>.005<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--patch-sampling<span class="w"> </span>tile<span class="w"> </span>--tile-overlap<span class="w"> </span><span class="m">0</span><span class="w"> </span>--overlap<span class="w"> </span><span class="m">0</span>.25<span class="w"> </span>--sw-batch-size<span class="w"> </span><span class="m">4</span><span class="w"> </span><span class="se">\</span>
-<span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="s2">&quot;&#39;0.9,1.5&#39;&quot;</span><span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--augment<span class="w"> </span>True<span class="w"> </span>--aug-gamma<span class="w"> </span><span class="s2">"'0.9,1.5'"</span><span class="w"> </span>--aug-flip<span class="w"> </span>True<span class="w"> </span>--aug-rot90<span class="w"> </span>True<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--oversample-fraction<span class="w"> </span><span class="m">0</span>.3<span class="w"> </span>--predictions-csv<span class="w"> </span>/path/to/classifier_predictions/.../predictions.csv<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--seg-eval<span class="w"> </span>True<span class="w"> </span>--seg-eval-out-max-percentile<span class="w"> </span><span class="m">99</span>.0<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--snapshot-every-n-epochs<span class="w"> </span><span class="m">5</span><span class="w"> </span><span class="se">\</span>
@@ -235,16 +235,16 @@
 <h2 id="train-it-raw-vs-preprocessed">Train it — raw vs preprocessed</h2>
 <p>Run two fine-tunes from the same ANM checkpoint, one per fluorescence source, on separate GPUs:</p>
 <div class="highlight"><pre><span></span><code><span class="c1"># (A) Target = raw fluorescence — the model must learn z-attenuation itself</span>
-bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_raw<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
 
 <span class="c1"># (B) Target = preprocessed fluorescence — z-attenuation already corrected upstream</span>
-bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--fl-source<span class="w"> </span>preprocessed<span class="w"> </span>--init<span class="w"> </span>/path/to/anm.ckpt<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_prep<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">1</span>
 </code></pre></div>
 <p><strong>Why two runs?</strong> Fluorescent nuclei dim with depth (z-attenuation). Run (A) asks the predictor to reproduce that falloff directly from brightfield — an end-to-end model. Run (B) trains against fluorescence whose attenuation was already corrected by preprocessing, so the predictor learns a flat-in-z target and the correction stays a preprocessing concern. Comparing the two <code>eval_metrics.csv</code> tables tells you <strong>whether z-attenuation is a training-data property or a preprocessing-pipeline property</strong> for your microscope.</p>
 <p><strong>From scratch</strong> (ignore ANM, random init) — only with a large dataset; a ~20-volume fine-tune from <code>--init scratch</code> underfits badly:</p>
-<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">&quot;/path/to/project&quot;</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
+<div class="highlight"><pre><span></span><code>bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs<span class="w"> </span><span class="s2">"/path/to/project"</span><span class="w"> </span>--compartment<span class="w"> </span>nuclei<span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--fl-source<span class="w"> </span>raw<span class="w"> </span>--init<span class="w"> </span>scratch<span class="w"> </span>--model-name<span class="w"> </span>lf_nuclei_scratch<span class="w"> </span>--gpu-device<span class="w"> </span><span class="m">0</span>
 </code></pre></div>
 <h2 id="training-stability-avoiding-divergence">Training stability &amp; avoiding divergence</h2>
@@ -372,27 +372,9 @@ bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs
         <tbody>
           
           <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/8ee8917120e3f9f91317273cdc27d4c39c57e3ab">8ee8917</a></td>
-            <td class="when">2026-06-30</td>
-            <td>docs(training): record measured edge-loss results in nuclei recipe</td>
-          </tr>
-          
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/11fbe3523a6136820ca2237e1322522ccdb1d8c3">11fbe35</a></td>
-            <td class="when">2026-06-29</td>
-            <td>docs(training): exhaustive label-free nuclei fine-tune recipe + lessons learned</td>
-          </tr>
-          
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/118d1270abf9291f47c31481062b85ceda313a66">118d127</a></td>
-            <td class="when">2026-06-25</td>
-            <td>feat(cli): expose label-free training commands; recipe record + seg-eval wiring</td>
-          </tr>
-          
-          <tr>
-            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/697fa6f7be6bec243003be1bae0a49d6559e9d44">697fa6f</a></td>
-            <td class="when">2026-06-25</td>
-            <td>feat(preprocessing): label-free eval metrics, model selection, recipe export, docs</td>
+            <td class="sha"><a href="https://github.com/AllenCell/biofile-segmentation/commit/22cc976753be0cf07fc6e56558313498c6e2c783">22cc976</a></td>
+            <td class="when">2026-07-20</td>
+            <td>Merge pull request #477 from derekthirstrup/feat/labelfree-training-cli</td>
           </tr>
           
         </tbody>
@@ -405,11 +387,11 @@ bfs<span class="w"> </span>train_labelfree<span class="w"> </span>--project-dirs
       <p>This page evolves with user feedback. The button below opens a structured GitHub Issue with the page URL and source-version hash pre-filled — readers don't edit the workflow Markdown directly; maintainers triage the issue and update the source.</p>
       <div class="actions">
         
-        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=8ee8917120e3f9f91317273cdc27d4c39c57e3ab" target="_blank" rel="noopener">Suggest changes</a>
+        <a class="btn primary" href="https://github.com/AllenCell/biofile-segmentation/issues/new?template=workflow-feedback.yml&title=%5Bworkflow/labelfree-finetune-nuclei%5D%20&page-url=https%3A//allencell.github.io/biofile-segmentation/latest/workflows/training/labelfree-finetune-nuclei.html&commit=22cc976753be0cf07fc6e56558313498c6e2c783" target="_blank" rel="noopener">Suggest changes</a>
         
       </div>
       
-      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/8ee8917120e3f9f91317273cdc27d4c39c57e3ab"><code>8ee8917</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
+      <p class="hint">You're reading the version built from <a href="https://github.com/AllenCell/biofile-segmentation/commit/22cc976753be0cf07fc6e56558313498c6e2c783"><code>22cc976</code></a>. The Suggest-changes form embeds this hash so reviewers can trace your feedback back to the exact source revision.</p>
       
     </section>
 
