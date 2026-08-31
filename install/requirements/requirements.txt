@@ -594,7 +594,7 @@ pint==0.25.3
     #   ome-types
 pip==26.2.1
     # via napari-plugin-manager
-platformdirs==4.11.0
+platformdirs==4.11.1
     # via
     #   choreographer
     #   jupyter-core

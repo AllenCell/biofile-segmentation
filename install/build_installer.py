@@ -133,15 +133,18 @@ def build_spec(
             for whl in sorted(prebuilt_dir.glob("*.whl")):
                 datas.append((str(whl), "bundled_wheels"))
 
-        # Bundle key source files for offline install
+        # Bundle key source files for offline install. Paths are REPO_ROOT-relative and
+        # the `exists()` guard below skips anything missing, so a stale entry is silently
+        # inert rather than a build error — "requirements.txt" and "requirements-cp3.txt"
+        # sat here long after both moved under install/requirements/ and were never
+        # bundled. The installer resolves dependencies from pyproject.toml and its own
+        # CP3_PACKAGES constant, so neither was needed.
         bundle_items = [
             "pyproject.toml",
             "README.md",
             "LICENSE",
             "bfs2/",
             "BFS.py",
-            "requirements.txt",
-            "requirements-cp3.txt",
         ]
         for item in bundle_items:
             src = REPO_ROOT / item

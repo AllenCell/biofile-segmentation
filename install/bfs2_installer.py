@@ -75,6 +75,32 @@ CP3_PYTHON = "3.12"
 # back into source compilation.
 CP3_ONLY_BINARY_PACKAGES = "numpy,scipy,scikit-image,numba"
 CP3_ONLY_BINARY_ARGS = ["--only-binary", CP3_ONLY_BINARY_PACKAGES]
+# Base packages for the CP3 denoising venv. Module-level rather than inline in
+# _step_create_cp3_env so scripts/sync_deps.py can read it via ast and fail
+# `--check` when a pin drifts away from pyproject.toml. Two entries deliberately
+# differ from pyproject and are exempted there by name:
+#   cellpose — this env exists to run Cellpose 3; the main tree is on 4.x.
+#   numpy    — cellpose 3 caps numpy<2.1 (see CP3_PYTHON above).
+# CZI goes through pylibczirw (LGPL); the GPL-3.0 bioio-czi plugin is opt-in
+# only (the `czi` extra), matching environment-cp3.yml.
+CP3_PACKAGES = [
+    "cellpose>=3.1,<4.0",
+    "bioio>=3.2",
+    "bioio-nd2>=1.6",
+    "pylibczirw>=6.1,<7",
+    "bioio-ome-tiff>=1.4",
+    "tifffile>=2026.2,<2027",
+    "numpy>=2.0",
+    "scipy>=1.17,<2",
+    "scikit-image>=0.26,<0.27",
+    "psutil>=7.2",
+]
+# The import-critical subset _reinstall_cp3_core_packages repairs one command at a
+# time. Names only: the specs come from CP3_PACKAGES via cp3_package_specs(), so a
+# pin is written in exactly one place and sync_deps.py's drift check covers the
+# repair path too. Torch is deliberately absent — it has a dedicated, index-aware
+# install step (a bare PyPI `torch` would land a CPU build).
+CP3_REPAIR_PACKAGES = ("tifffile", "numpy", "scipy", "scikit-image", "psutil", "cellpose")
 # Default torch wheel index (CUDA 13.2 — needs NVIDIA driver R580+).
 # Installer detects driver at install time and substitutes cu130 if R570.
 PYTORCH_CU132_INDEX = "https://download.pytorch.org/whl/cu132"
@@ -458,6 +484,32 @@ def _dist_name(spec: str) -> str:
     m = re.match(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)", spec)
     name = m.group(1) if m else spec
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def cp3_package_specs(names: tuple[str, ...]) -> list[str]:
+    """Return the CP3_PACKAGES entries for ``names``, in ``names`` order.
+
+    The repair path and the manual-fix command in the "CP3 env is incomplete"
+    error both need a subset of the CP3 pins. Looking them up here keeps
+    CP3_PACKAGES the only place a CP3 version is written, so the drift check
+    scripts/sync_deps.py runs against pyproject.toml covers those call sites
+    too — otherwise a repair could reinstall the pin the check just rejected.
+
+    Raises KeyError if a name is absent, because a silently dropped package is
+    exactly the failure the repair path exists to fix.
+    """
+    by_name = {_dist_name(spec): spec for spec in CP3_PACKAGES}
+    missing = [name for name in names if _dist_name(name) not in by_name]
+    if missing:
+        raise KeyError(
+            f"not in CP3_PACKAGES: {', '.join(missing)} (requested names={names!r}). "
+            "Either correct the name at the call site (CP3_REPAIR_PACKAGES, or the "
+            "cp3_package_specs(...) argument) to match a CP3_PACKAGES entry, or add a "
+            "pinned requirement for it to CP3_PACKAGES in install/bfs2_installer.py and "
+            "re-run 'python scripts/sync_deps.py --check --skip-locks' to confirm the "
+            "pin matches the pyproject.toml core dependency."
+        )
+    return [by_name[_dist_name(name)] for name in names]
 
 
 def _run(
@@ -3154,22 +3206,8 @@ class BFS2Installer:
         # --only-binary guard keeps the compiled libs wheel-only so any future
         # drift can't silently fall back to a from-source numpy build.
         self.log("  Installing Cellpose 3 in CP3 environment...")
-        cp3_packages = [
-            "cellpose>=3.1,<4.0",
-            "bioio>=3.2",
-            "bioio-nd2>=1.6",
-            # CZI via pylibczirw (LGPL); the GPL-3.0 bioio-czi plugin is opt-in
-            # only (the `czi` extra), matching environment-cp3.yml.
-            "pylibczirw>=6.1",
-            "bioio-ome-tiff>=1.4",
-            "tifffile>=2026.2",
-            "numpy>=2.0",
-            "scipy>=1.17",
-            "scikit-image>=0.26",
-            "psutil>=7.2",
-        ]
         result = _run(
-            [self._uv, "pip", "install", "--python", self._venv_python(cp3_dir)] + CP3_ONLY_BINARY_ARGS + cp3_packages,
+            [self._uv, "pip", "install", "--python", self._venv_python(cp3_dir)] + CP3_ONLY_BINARY_ARGS + CP3_PACKAGES,
             cwd=bfs_dir,
             log_fn=self.log,
         )
@@ -3278,7 +3316,9 @@ class BFS2Installer:
             return
 
         captured = ((result.stderr or "") + (result.stdout or "")).strip() or "(no output)"
-        specs = '"tifffile>=2026.2" "numpy>=2.0" "cellpose>=3.1,<4.0"'
+        # Same pins the install used — read from CP3_PACKAGES so the hint can't
+        # tell the user to reinstall a version the installer no longer ships.
+        specs = " ".join(f'"{s}"' for s in cp3_package_specs(("tifffile", "numpy", "cellpose")))
         # The probe also imports torch; if that's the failing module, point at
         # the CUDA-indexed reinstall (a bare PyPI `torch` would land a CPU
         # build) rather than omitting it from the fix command entirely.
@@ -3309,15 +3349,7 @@ class BFS2Installer:
         to its dedicated, index-aware install step.
         """
         python = self._venv_python(cp3_dir)
-        core_packages = [
-            "tifffile>=2026.2",
-            "numpy>=2.0",
-            "scipy>=1.17",
-            "scikit-image>=0.26",
-            "psutil>=7.2",
-            "cellpose>=3.1,<4.0",
-        ]
-        for spec in core_packages:
+        for spec in cp3_package_specs(CP3_REPAIR_PACKAGES):
             result = _run(
                 [self._uv, "pip", "install", "--python", python] + CP3_ONLY_BINARY_ARGS + [spec],
                 log_fn=self.log,
