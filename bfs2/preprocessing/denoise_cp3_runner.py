@@ -305,7 +305,12 @@ def _accumulate_for_stats(
 
 
 def _compute_float_stats_from_flats(
-    flats: list[np.ndarray], ch: int, mins: list[float], maxs: list[float]
+    flats: list[np.ndarray],
+    ch: int,
+    mins: list[float],
+    maxs: list[float],
+    tile_lows: list[float] | None = None,
+    tile_highs: list[float] | None = None,
 ) -> dict[str, Any] | None:
     """Compute final per-channel float statistics from accumulated flat arrays.
 
@@ -347,6 +352,8 @@ def _compute_float_stats_from_flats(
         "p99.9": float(np.percentile(trimmed, 99.9)),
         "p99.99": float(np.percentile(full, 99.99)),
         "mode": float(mode),
+        "tile_low": float(np.median(tile_lows)) if tile_lows else None,
+        "tile_high": float(np.max(tile_highs)) if tile_highs else None,
         "samples_used": int(full.size),
         "samples_trimmed": int(full.size - trimmed.size),
         "trim_hi": trim_hi,
@@ -357,6 +364,46 @@ def _compute_float_stats_from_flats(
             "bin_centers": [float(c) for c in bin_centers],
         },
     }
+
+
+def _tile_norm_levels(volume, grid: int = 8) -> tuple[float, float]:
+    """(tile_low, tile_high) from the tile-normalization statistic.
+
+    Median of per-tile P1 (typical local background floor) and max of
+    per-tile P99 (brightest tile's ceiling) over a grid x grid YX lattice.
+    Self-contained copy of bfs2.preprocessing.intensity_analysis.tile_norm_levels
+    (this runner executes in the CP3 environment and imports no bfs2 modules) —
+    keep the two in sync.
+    """
+    v = np.asarray(volume)
+    if v.size == 0:
+        return 0.0, 0.0
+    if v.ndim < 2:
+        finite = v[np.isfinite(v)]
+        if finite.size == 0:
+            return 0.0, 0.0
+        return float(finite.min()), float(finite.max())
+    v = v.reshape(-1, v.shape[-2], v.shape[-1])
+    # every dim >= 1 here, so ny/nx >= 1 and no tile is ever empty
+    ny = max(1, min(grid, v.shape[-2] // 16))
+    nx = max(1, min(grid, v.shape[-1] // 16))
+    ys = np.linspace(0, v.shape[-2], ny + 1, dtype=int)
+    xs = np.linspace(0, v.shape[-1], nx + 1, dtype=int)
+    lows: list[float] = []
+    highs: list[float] = []
+    for i in range(ny):
+        for j in range(nx):
+            tile = v[:, ys[i] : ys[i + 1], xs[j] : xs[j + 1]]
+            # NaN/inf voxels (denoise artifacts) must not poison the levels:
+            # nanpercentile ignores them, and an entirely non-finite tile is
+            # skipped rather than emitting a NaN bound.
+            if not np.isfinite(tile).any():
+                continue
+            lows.append(float(np.nanpercentile(np.where(np.isfinite(tile), tile, np.nan), 1)))
+            highs.append(float(np.nanpercentile(np.where(np.isfinite(tile), tile, np.nan), 99)))
+    if not lows:
+        return 0.0, 0.0
+    return float(np.median(lows)), float(np.max(highs))
 
 
 def _fine_mode_below_p90(values: np.ndarray, bins: int = 1500) -> float:
@@ -1110,10 +1157,15 @@ class ThreadedDenoiser:
                     "seen": 0,
                     "mins": [],
                     "maxs": [],
+                    "tile_lows": [],
+                    "tile_highs": [],
                 }
             entry = self.channel_float_stats[ch]
             entry["mins"].append(float(out.min()))
             entry["maxs"].append(float(out.max()))
+            t_low, t_high = _tile_norm_levels(out)
+            entry["tile_lows"].append(t_low)
+            entry["tile_highs"].append(t_high)
             entry["bytes"], entry["seen"] = _accumulate_for_stats(entry["flats"], entry["bytes"], out, entry["seen"])
 
     def _update_input_stats(self, ch: int, vol: np.ndarray) -> None:
@@ -1128,11 +1180,16 @@ class ThreadedDenoiser:
                     "seen": 0,
                     "mins": [],
                     "maxs": [],
+                    "tile_lows": [],
+                    "tile_highs": [],
                     "slice_p99": [],
                 }
             entry = self.channel_input_stats[ch]
             entry["mins"].append(float(vol.min()))
             entry["maxs"].append(float(vol.max()))
+            t_low, t_high = _tile_norm_levels(vol)
+            entry["tile_lows"].append(t_low)
+            entry["tile_highs"].append(t_high)
             # Per-slice p99 accumulated at capture time (cannot be recovered from the
             # reservoir-subsampled flats); median across all z feeds the robust raw_max base.
             if vol.ndim == 3:
@@ -1441,13 +1498,23 @@ class ThreadedDenoiser:
         with self._stats_lock:
             for ch, data in self.channel_float_stats.items():
                 stats = _compute_float_stats_from_flats(
-                    data.get("flats", []), ch, data.get("mins", []), data.get("maxs", [])
+                    data.get("flats", []),
+                    ch,
+                    data.get("mins", []),
+                    data.get("maxs", []),
+                    data.get("tile_lows", []),
+                    data.get("tile_highs", []),
                 )
                 if stats is not None:
                     in_data = self.channel_input_stats.get(ch)
                     if in_data:
                         in_stats = _compute_float_stats_from_flats(
-                            in_data.get("flats", []), ch, in_data.get("mins", []), in_data.get("maxs", [])
+                            in_data.get("flats", []),
+                            ch,
+                            in_data.get("mins", []),
+                            in_data.get("maxs", []),
+                            in_data.get("tile_lows", []),
+                            in_data.get("tile_highs", []),
                         )
                         if in_stats is not None:
                             in_stats.pop("histogram", None)  # keep the input block compact
@@ -2811,12 +2878,16 @@ def main():
                 ch_float_seen = 0
                 ch_float_mins: list[float] = []
                 ch_float_maxs: list[float] = []
+                ch_float_tile_lows: list[float] = []  # pragma: no cover
+                ch_float_tile_highs: list[float] = []  # pragma: no cover
                 # Pre-denoise INPUT distribution (attenuation-corrected raw), for raw_max guidance.
                 ch_input_flats: list[np.ndarray] = []
                 ch_input_bytes = 0
                 ch_input_seen = 0
                 ch_input_mins: list[float] = []
                 ch_input_maxs: list[float] = []
+                ch_input_tile_lows: list[float] = []  # pragma: no cover
+                ch_input_tile_highs: list[float] = []  # pragma: no cover
                 # Per-slice p99 accumulated at capture time (cannot be recovered from the
                 # subsampled flats); median across all z is the debris-robust raw_max base.
                 ch_input_slice_p99: list[float] = []
@@ -2838,6 +2909,9 @@ def main():
                     # Capture the INPUT distribution (pre-rescale) for raw_max guidance.
                     ch_input_mins.append(float(vol.min()))
                     ch_input_maxs.append(float(vol.max()))
+                    _t_low, _t_high = _tile_norm_levels(vol)  # pragma: no cover
+                    ch_input_tile_lows.append(_t_low)  # pragma: no cover
+                    ch_input_tile_highs.append(_t_high)  # pragma: no cover
                     if vol.ndim == 3:
                         ch_input_slice_p99.extend(np.percentile(vol, 99, axis=(1, 2)).tolist())
                     ch_input_bytes, ch_input_seen = _accumulate_for_stats(
@@ -2963,6 +3037,9 @@ def main():
                     # miss sparse high-intensity tails like mitotic nuclei.
                     ch_float_mins.append(float(out.min()))
                     ch_float_maxs.append(float(out.max()))
+                    _t_low, _t_high = _tile_norm_levels(out)  # pragma: no cover
+                    ch_float_tile_lows.append(_t_low)  # pragma: no cover
+                    ch_float_tile_highs.append(_t_high)  # pragma: no cover
                     ch_float_bytes, ch_float_seen = _accumulate_for_stats(
                         ch_float_flats, ch_float_bytes, out, ch_float_seen
                     )
@@ -3026,9 +3103,13 @@ def main():
 
                 # After processing all timepoints for this channel, compute
                 # and save float stats from the accumulated full arrays.
-                float_stats = _compute_float_stats_from_flats(ch_float_flats, ch, ch_float_mins, ch_float_maxs)
+                float_stats = _compute_float_stats_from_flats(  # pragma: no cover
+                    ch_float_flats, ch, ch_float_mins, ch_float_maxs, ch_float_tile_lows, ch_float_tile_highs
+                )
                 if float_stats is not None:
-                    in_stats = _compute_float_stats_from_flats(ch_input_flats, ch, ch_input_mins, ch_input_maxs)
+                    in_stats = _compute_float_stats_from_flats(  # pragma: no cover
+                        ch_input_flats, ch, ch_input_mins, ch_input_maxs, ch_input_tile_lows, ch_input_tile_highs
+                    )
                     if in_stats is not None:
                         in_stats.pop("histogram", None)  # keep the input block compact
                         if ch_input_slice_p99:

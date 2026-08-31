@@ -609,6 +609,8 @@ def render_float_output_rescaling(
         mode_val = get_float_histogram_mode(output_stats)
         p99_val = output_stats.get("p99")
         max_val = output_stats.get("max")
+        tile_low_val = output_stats.get("tile_low")
+        tile_high_val = output_stats.get("tile_high")
 
         st.markdown("**Apply to Output Range (float):**")
 
@@ -619,6 +621,14 @@ def render_float_output_rescaling(
                 if st.button(f"Mode: {mode_val:.4f}", key=f"apply_{state_prefix}_outmin_mode_ch{ch}"):
                     _apply_param_and_sync(f"{param_prefix}{ch}_out_min", mode_val)
                     st.rerun()
+            if tile_low_val is not None:
+                if st.button(
+                    f"Tile floor: {tile_low_val:.4f}",
+                    key=f"apply_{state_prefix}_outmin_tile_ch{ch}",
+                    help="Median per-tile P1 - the typical local background floor (tile-norm calc)",
+                ):
+                    _apply_param_and_sync(f"{param_prefix}{ch}_out_min", tile_low_val)
+                    st.rerun()
         with out_btn2:
             st.caption("Out Max (float)")
             if p99_val is not None:
@@ -628,6 +638,14 @@ def render_float_output_rescaling(
             if max_val is not None:
                 if st.button(f"Max: {max_val:.4f}", key=f"apply_{state_prefix}_outmax_max_ch{ch}"):
                     _apply_param_and_sync(f"{param_prefix}{ch}_out_max", max_val)
+                    st.rerun()
+            if tile_high_val is not None:
+                if st.button(
+                    f"Tile P99: {tile_high_val:.4f}",
+                    key=f"apply_{state_prefix}_outmax_tile_ch{ch}",
+                    help="Max per-tile P99 - the brightest tile's ceiling (tile-norm calc)",
+                ):
+                    _apply_param_and_sync(f"{param_prefix}{ch}_out_max", tile_high_val)
                     st.rerun()
 
     # Number inputs for manual control
@@ -1029,7 +1047,7 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                 if input_stats.get("recommendations"):
                     recs = input_stats["recommendations"]
                     st.markdown("**Apply to Raw Max:**")
-                    btn_r1, btn_r2, btn_r3 = st.columns(3)
+                    btn_r1, btn_r2, btn_r3, btn_r4 = st.columns(4)
                     with btn_r1:
                         if st.button(f"P99×2\n{recs['raw_max_p99_2x']:,}", key=f"apply_input_p99_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_raw_max", recs["raw_max_p99_2x"])
@@ -1041,6 +1059,14 @@ def render_constant_rescaling_ui(params: dict, paths: dict, channels_to_denoise:
                     with btn_r3:
                         if st.button(f"Max\n{recs['raw_max_max']:,}", key=f"apply_input_max_ch{ch}"):
                             _apply_param_and_sync(f"const_ch{ch}_raw_max", recs["raw_max_max"])
+                            st.rerun()
+                    with btn_r4:
+                        if recs.get("raw_max_tile_2x") is not None and st.button(
+                            f"Tile P99\u00d72\n{recs['raw_max_tile_2x']:,}",
+                            key=f"apply_input_tile_ch{ch}",
+                            help="Brightest tile's P99 with 2x headroom (tile-norm calc)",
+                        ):
+                            _apply_param_and_sync(f"const_ch{ch}_raw_max", recs["raw_max_tile_2x"])
                             st.rerun()
             elif input_stats and "error" in input_stats:
                 st.warning(f"Error: {input_stats['error']}")

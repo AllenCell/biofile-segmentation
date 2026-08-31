@@ -156,6 +156,49 @@ def _trim_high_outliers(arr: np.ndarray, p_hi: float = OUTLIER_TRIM_HI_PERCENTIL
     return arr[arr <= trim_hi], trim_hi
 
 
+def tile_norm_levels(volume, grid: int = 8) -> tuple[float, float]:
+    """(tile_low, tile_high) levels from the tile-normalization statistic.
+
+    Splits YX into a ``grid x grid`` lattice (tiles span all leading dims) and
+    returns the median of per-tile P1 (the typical local background floor) and
+    the max of per-tile P99 (the brightest tile's signal ceiling) — the
+    constant-rescale analogues of what per-tile normalization computes
+    locally, robust to spatial background gradients that skew one global
+    histogram percentile. Mirrored (self-contained) in
+    denoise_cp3_runner._tile_norm_levels for the CP3 environment — keep the
+    two in sync.
+    """
+    v = np.asarray(volume)
+    if v.size == 0:
+        return 0.0, 0.0
+    if v.ndim < 2:
+        finite = v[np.isfinite(v)]
+        if finite.size == 0:
+            return 0.0, 0.0
+        return float(finite.min()), float(finite.max())
+    v = v.reshape(-1, v.shape[-2], v.shape[-1])
+    # every dim >= 1 here, so ny/nx >= 1 and no tile is ever empty
+    ny = max(1, min(grid, v.shape[-2] // 16))
+    nx = max(1, min(grid, v.shape[-1] // 16))
+    ys = np.linspace(0, v.shape[-2], ny + 1, dtype=int)
+    xs = np.linspace(0, v.shape[-1], nx + 1, dtype=int)
+    lows: list[float] = []
+    highs: list[float] = []
+    for i in range(ny):
+        for j in range(nx):
+            tile = v[:, ys[i] : ys[i + 1], xs[j] : xs[j + 1]]
+            # NaN/inf voxels (denoise artifacts) must not poison the levels:
+            # nanpercentile ignores them, and an entirely non-finite tile is
+            # skipped rather than emitting a NaN bound.
+            if not np.isfinite(tile).any():
+                continue
+            lows.append(float(np.nanpercentile(np.where(np.isfinite(tile), tile, np.nan), 1)))
+            highs.append(float(np.nanpercentile(np.where(np.isfinite(tile), tile, np.nan), 99)))
+    if not lows:
+        return 0.0, 0.0
+    return float(np.median(lows)), float(np.max(highs))
+
+
 def analyze_channel_intensities(
     input_dir: Path,
     channel: int,
@@ -226,6 +269,8 @@ def analyze_channel_intensities(
     # multi-GB allocations. Above the cap, each volume is uniformly
     # random-downsampled to an equal per-volume budget (reservoir-style).
     flats: list[np.ndarray] = []
+    all_tile_low: list[float] = []
+    all_tile_high: list[float] = []
     flats_bytes = 0
     # ~2 GB float32 = ~500M values — large enough that typical single-tp
     # volumes fit whole; only multi-tp aggregates trigger the rebalance.
@@ -251,6 +296,9 @@ def analyze_channel_intensities(
             all_max.append(stats["max"])
             all_p99.append(stats["p99"])
             all_p999.append(stats["p99.9"])
+            t_low, t_high = tile_norm_levels(img)
+            all_tile_low.append(t_low)
+            all_tile_high.append(t_high)
 
             # Reservoir-style bounded accumulation: every sampled volume
             # contributes equally to the histogram. When the cap is exceeded,
@@ -288,6 +336,8 @@ def analyze_channel_intensities(
         "p99_max": max(all_p99),
         "p99.9_min": min(all_p999),
         "p99.9_max": max(all_p999),
+        "tile_low": float(np.median(all_tile_low)) if all_tile_low else None,
+        "tile_high": float(max(all_tile_high)) if all_tile_high else None,
     }
 
     if flats:
@@ -313,6 +363,11 @@ def analyze_channel_intensities(
         "raw_max_p99_2x": int(p99_max * 2),
         "raw_max_p999_2x": int(p999_max * 2),
         "raw_max_max": actual_max,
+        # Tile-norm-derived level: brightest tile's P99 with the same 2x
+        # mitotic headroom — robust to spatial background gradients.
+        "raw_max_tile_2x": int(results["overall"]["tile_high"] * 2)
+        if results["overall"]["tile_high"] is not None
+        else None,
         "recommended": int(p99_max * 2),
         "basis": "P99 × 2 provides headroom for mitotic 2x brightening",
     }
@@ -764,6 +819,7 @@ def compute_float_stats(volume: np.ndarray) -> dict[str, Any]:
     mode_idx = int(np.argmax(hist_counts))
     mode_val = float(bin_centers[mode_idx])
 
+    tile_low, tile_high = tile_norm_levels(volume)
     return {
         "min": min_val,
         "max": max_val,
@@ -771,6 +827,8 @@ def compute_float_stats(volume: np.ndarray) -> dict[str, Any]:
         "p99": p99,
         "p99.9": p999,
         "mode": mode_val,
+        "tile_low": tile_low,
+        "tile_high": tile_high,
         "trim_hi": float(trim_hi),
         "trim_hi_percentile": float(OUTLIER_TRIM_HI_PERCENTILE),
         "histogram": {
