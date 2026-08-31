@@ -5348,7 +5348,7 @@ def calculate_crop_for_all_files(params: dict, max_workers: int = 4) -> bool:
         paths_csv_dir = project_root / "paths_csv"
         paths_csv_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        csv_path = str(paths_csv_dir / f"file_paths_{timestamp}.csv")
+        csv_path = str(paths_csv_dir / f"file_list_{timestamp}.csv")
         set_state("csv_filepath", csv_path)
 
     # Pre-load unique BR channel maps before spawning threads (session_state safe here).
@@ -6090,7 +6090,7 @@ def render_directory_scan_mode(directory: str, params: dict):
                 paths_csv_dir = project_root / "paths_csv"
                 paths_csv_dir.mkdir(parents=True, exist_ok=True)
                 timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                csv_path = paths_csv_dir / f"file_paths_{timestamp}.csv"
+                csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
                 dataset_df.to_csv(csv_path, index=False)
                 set_state("csv_filepath", str(csv_path))
                 st.success(f"Found {len(dataset_df)} files. Saved to {csv_path.name}")
@@ -6264,7 +6264,7 @@ def render_file_table(df: pd.DataFrame, params: dict):
             paths_csv_dir = project_root / "paths_csv"
             paths_csv_dir.mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-            csv_path = paths_csv_dir / f"file_paths_{timestamp}.csv"
+            csv_path = paths_csv_dir / f"file_list_{timestamp}.csv"
             df.to_csv(csv_path, index=False)
             set_state("csv_filepath", str(csv_path))
             # Keep processing_parameters.csv consistent with the current
