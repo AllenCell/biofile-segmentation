@@ -47,13 +47,238 @@ _SQL_INJECTION_PATTERNS = re.compile(
     (\bUNION\s+(ALL\s+)?SELECT\b)|  # UNION injection
     (\bEXEC(UTE)?\b)|               # Execute
     (\bxp_)|                        # Extended stored procedures
-    (\/\*.*\*\/)                    # Block comments
+    (\/\*)                          # Block comment OPENER -- see note below
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+# The block-comment rule matches the OPENER, not a balanced `/* ... */`.
+# Requiring a closer meant `.` had to span the body, and `.` does not match a
+# newline without re.DOTALL -- so `read_csv/*x\n y*/('/etc/passwd')` sailed
+# through the guard while DuckDB happily executed it as `read_csv(...)`, i.e.
+# arbitrary file read. There is no legitimate reason for a comment in a WHERE
+# or ORDER BY fragment, so the opener alone is disqualifying.
+
+# Statement/clause keywords that have no business in a WHERE or ORDER BY
+# fragment. The pattern above only caught DDL/DML and `UNION SELECT`, which let
+# `read_csv('/etc/passwd')`, `COPY ... TO`, `ATTACH`, and a bare `INTERSECT`
+# through — all reachable from the REST service, which has no auth of its own.
+_FORBIDDEN_KEYWORDS = frozenset(
+    {
+        "select",
+        "from",
+        "join",
+        "union",
+        "intersect",
+        "except",
+        "with",
+        "attach",
+        "detach",
+        "copy",
+        "export",
+        "import",
+        "install",
+        "load",
+        "pragma",
+        "call",
+        "values",
+        "returning",
+        "set",
+        "grant",
+        "revoke",
+        "vacuum",
+        "checkpoint",
+        "prepare",
+        "deallocate",
+        "describe",
+        "summarize",
+    }
+)
+
+# Functions permitted inside a WHERE/ORDER BY fragment. This is an allowlist:
+# anything not named here is rejected, so table-functions that read the
+# filesystem or network (read_csv, read_parquet, read_json, glob, parquet_scan,
+# ...) cannot be reached even if a new one is added upstream.
+#
+# Scope: scalar and aggregate functions only. If a legitimate analysis needs a
+# function that is not here, add it explicitly — do not widen the rule. Anything
+# that can name a file, a URL, or another database does not belong in this set.
+_ALLOWED_FUNCTIONS = frozenset(
+    {
+        # numeric
+        "abs",
+        "round",
+        "floor",
+        "ceil",
+        "ceiling",
+        "sqrt",
+        "exp",
+        "ln",
+        "log",
+        "log2",
+        "log10",
+        "power",
+        "pow",
+        "mod",
+        "sign",
+        "trunc",
+        "greatest",
+        "least",
+        "acos",
+        "asin",
+        "atan",
+        "atan2",
+        "cos",
+        "sin",
+        "tan",
+        "degrees",
+        "radians",
+        "pi",
+        "random",
+        # null handling / conditionals
+        "coalesce",
+        "nullif",
+        "ifnull",
+        "if",
+        # string
+        "lower",
+        "upper",
+        "trim",
+        "ltrim",
+        "rtrim",
+        "length",
+        "substr",
+        "substring",
+        "concat",
+        "concat_ws",
+        "replace",
+        "reverse",
+        "lpad",
+        "rpad",
+        "left",
+        "right",
+        "starts_with",
+        "ends_with",
+        "contains",
+        "split_part",
+        "regexp_matches",
+        "regexp_replace",
+        "regexp_extract",
+        "strlen",
+        # type conversion
+        "cast",
+        "try_cast",
+        "to_char",
+        # date / time
+        "date_trunc",
+        "date_part",
+        "date_diff",
+        "datepart",
+        "datediff",
+        "strftime",
+        "strptime",
+        "epoch",
+        "year",
+        "month",
+        "day",
+        "hour",
+        "minute",
+        "second",
+        # aggregates
+        "min",
+        "max",
+        "avg",
+        "sum",
+        "count",
+        "mean",
+        "median",
+        "mode",
+        "stddev",
+        "stddev_samp",
+        "stddev_pop",
+        "variance",
+        "var_samp",
+        "var_pop",
+        "corr",
+        "covar_samp",
+        "covar_pop",
+        "quantile",
+        "quantile_cont",
+        "quantile_disc",
+        "first",
+        "last",
+        "any_value",
+        "product",
+    }
+)
+
+# Operators and literals that may legitimately be followed by a paren
+# (`x IN (1,2)`, `NOT (a OR b)`), so they must not be mistaken for a call.
+_OPERATOR_KEYWORDS = frozenset(
+    {
+        "and",
+        "or",
+        "not",
+        "in",
+        "is",
+        "between",
+        "like",
+        "ilike",
+        "similar",
+        "null",
+        "true",
+        "false",
+        "asc",
+        "desc",
+        "nulls",
+        "first",
+        "last",
+        "case",
+        "when",
+        "then",
+        "else",
+        "end",
+        "distinct",
+        "collate",
+    }
+)
+
+# A word, optionally followed by an opening paren (i.e. a function call).
+_WORD_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\b\s*(\()?")
+
+# String literals, so keywords inside them are not mistaken for SQL syntax.
+_STRING_LITERAL_RE = re.compile(r"'(?:[^']|'')*'")
 
 # Valid SQL identifier pattern (column/table names)
 _VALID_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+
+# Valid run_id pattern. run_id is interpolated into the FROM clause as a quoted
+# table name, so it must not be able to carry a quote, semicolon or comment.
+# This deliberately mirrors ``catalog._RUN_ID_RE`` — a run_id that registers must
+# stay queryable, so the two patterns have to agree. Note it is NOT
+# ``_VALID_IDENTIFIER``: registration allows hyphens, which that pattern rejects.
+# ``test_run_id_pattern_matches_catalog`` locks the two together.
+_RUN_ID_RE = re.compile(r"^[a-zA-Z0-9_\-]+$")
+
+
+def _validate_run_id(run_id: str) -> None:
+    """
+    Validate a run_id before it is interpolated into a SQL FROM clause.
+
+    Parameters
+    ----------
+    run_id : str
+        The run identifier to validate
+
+    Raises
+    ------
+    ValueError
+        If run_id is not a bare alphanumeric/underscore/hyphen identifier
+    """
+    if not isinstance(run_id, str) or not _RUN_ID_RE.fullmatch(run_id):
+        raise ValueError(
+            f"Invalid run_id: {run_id!r}. Must contain only alphanumeric characters, "
+            f"underscores, or hyphens (pattern: {_RUN_ID_RE.pattern})."
+        )
 
 
 def _validate_sql_fragment(fragment: str, context: str) -> None:
@@ -71,11 +296,60 @@ def _validate_sql_fragment(fragment: str, context: str) -> None:
     ------
     ValueError
         If potential SQL injection is detected
+
+    Notes
+    -----
+    These fragments are forwarded from ``/api/v1`` (see ``service/app.py`` ->
+    :meth:`FeatureQuery.filter_features`), so the accepted grammar is
+    deliberately narrow — a filter expression, not a sub-statement:
+
+    - **Functions** must appear in :data:`_ALLOWED_FUNCTIONS` (scalar and
+      aggregate only). Anything able to name a file, URL, or database —
+      ``read_csv``, ``read_parquet``, ``read_json``, ``glob`` — is rejected.
+    - **Statement keywords** in :data:`_FORBIDDEN_KEYWORDS` (``SELECT``,
+      ``FROM``, ``ATTACH``, ``COPY``, ``INTERSECT``, ``PRAGMA``, ...) are
+      rejected, so a fragment cannot open a subquery or a second statement.
+    - **Operators** in :data:`_OPERATOR_KEYWORDS` are allowed even when followed
+      by a paren, so ``track_id IN (1,2)`` and ``NOT (...)`` work.
+    - String literals are blanked before scanning, so ``LIKE '%select from%'``
+      is not misread as SQL.
+
+    If a legitimate analysis needs a function that is not permitted, add it to
+    :data:`_ALLOWED_FUNCTIONS` explicitly rather than widening the rule.
+
+    This is defence in depth, not a substitute for authentication: the keyword
+    half is still a denylist, and a complete allowlist would require a real SQL
+    parser.
     """
-    if _SQL_INJECTION_PATTERNS.search(fragment):
+    # Blank out string literals FIRST, so anything inside a quoted value is not
+    # read as SQL syntax. This has to precede the injection-pattern search as
+    # well as the word scan: `/*` is a comment opener in code but ordinary text
+    # in `read_parquet('/secret/*.parquet')` or `path LIKE '/data/*.parquet'`,
+    # and scanning the raw fragment rejected those as comments.
+    scrubbed = _STRING_LITERAL_RE.sub("''", fragment)
+
+    if _SQL_INJECTION_PATTERNS.search(scrubbed):
         raise ValueError(
             f"Potential SQL injection detected in {context}: '{fragment}'. Only safe SQL expressions are allowed."
         )
+
+    for match in _WORD_CALL_RE.finditer(scrubbed):
+        word = match.group(1).lower()
+        is_call = match.group(2) is not None
+
+        if word in _OPERATOR_KEYWORDS:
+            continue  # an operator, even when followed by "(" as in `IN (1,2)`
+
+        if is_call and word not in _ALLOWED_FUNCTIONS:
+            raise ValueError(
+                f"Disallowed function '{match.group(1)}' in {context}: '{fragment}'. "
+                f"Permitted functions: {', '.join(sorted(_ALLOWED_FUNCTIONS))}."
+            )
+        if not is_call and word in _FORBIDDEN_KEYWORDS:
+            raise ValueError(
+                f"Disallowed SQL keyword '{match.group(1)}' in {context}: '{fragment}'. "
+                f"Only filter expressions are allowed here, not sub-statements."
+            )
 
 
 def _validate_column_names(columns: list[str]) -> None:
@@ -260,6 +534,7 @@ class FeatureQuery:
             Column names must be valid SQL identifiers.
         """
         # Validate inputs for SQL injection
+        _validate_run_id(run_id)
         if columns:
             _validate_column_names(columns)
         if where:
@@ -294,6 +569,7 @@ class FeatureQuery:
         Returns:
             DataFrame with track-level statistics
         """
+        _validate_run_id(run_id)
         if features is None:
             features = [
                 "area",
@@ -353,6 +629,7 @@ class FeatureQuery:
         Returns:
             DataFrame with timepoint-level statistics
         """
+        _validate_run_id(run_id)
         if features is None:
             features = ["area", "intensity_mean"]
         _validate_column_names(features)
@@ -400,6 +677,7 @@ class FeatureQuery:
         Returns:
             DataFrame with histogram data
         """
+        _validate_run_id(run_id)
         if channel:
             import re
 
@@ -463,6 +741,7 @@ class FeatureQuery:
         Returns:
             DataFrame with potential division events
         """
+        _validate_run_id(run_id)
         sql = f"""
             WITH lagged AS (
                 SELECT
@@ -506,6 +785,7 @@ class FeatureQuery:
         Returns:
             DataFrame with displacement data
         """
+        _validate_run_id(run_id)
         sql = f"""
             WITH lagged AS (
                 SELECT
@@ -562,6 +842,7 @@ class FeatureQuery:
         Returns:
             Correlation matrix as DataFrame
         """
+        _validate_run_id(run_id)
         _validate_column_names(features)
 
         # Build correlation query
@@ -611,6 +892,7 @@ class FeatureQuery:
         Returns:
             Dictionary with summary statistics
         """
+        _validate_run_id(run_id)
         sql = f"""
             SELECT
                 COUNT(*) as total_objects,
@@ -651,6 +933,8 @@ class FeatureQuery:
         Returns:
             DataFrame with comparison statistics
         """
+        for _rid in run_ids:
+            _validate_run_id(_rid)
         if features is None:
             features = ["area", "intensity_mean"]
         _validate_column_names(features)
