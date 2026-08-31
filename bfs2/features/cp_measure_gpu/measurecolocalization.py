@@ -12,7 +12,7 @@ import numpy as np
 
 from .backend import (
     GPU_AVAILABLE,
-    get_array_module,
+    get_array_module_from_array,
     to_cpu,
     to_gpu,
 )
@@ -46,7 +46,7 @@ def _label_index(masks_gpu, unique_labels, *value_arrays):
     ``idx`` maps every labelled voxel to a dense 0..n-1 slot, so the whole
     object set can be reduced with ``bincount`` in one pass instead of looping.
     """
-    xp = get_array_module(masks_gpu)
+    xp = get_array_module_from_array(masks_gpu)
     flat = masks_gpu.ravel()
     keep = flat > 0
     lab = flat[keep]
@@ -57,7 +57,7 @@ def _label_index(masks_gpu, unique_labels, *value_arrays):
 
 def _segment_max(idx, values, n_labels):
     """Per-label maximum, as one scatter-max rather than a reduction per label."""
-    xp = get_array_module(values)
+    xp = get_array_module_from_array(values)
     # NaN-safe initializer. ``values.min()`` is NaN as soon as ANY voxel is NaN,
     # and ``maximum.at`` propagates that NaN into EVERY label — so one bad voxel
     # would invalidate the maximum, and hence Manders/RWC, for the whole image.
@@ -75,7 +75,7 @@ def _segment_rank(idx, values, counts, starts):
     Equivalent to ``argsort(argsort(x))`` applied per label. Ties are broken by
     sort position in both forms; the values themselves are what matter downstream.
     """
-    xp = get_array_module(values)
+    xp = get_array_module_from_array(values)
     order = xp.lexsort(xp.stack([values, idx]))
     within = xp.arange(values.size, dtype=xp.int64) - starts[idx[order]]
     rank = xp.empty(values.size, dtype=xp.int64)
@@ -193,7 +193,7 @@ def get_correlation_manders_fold_gpu(
     pixels_1_gpu = to_gpu(pixels_1)
     pixels_2_gpu = to_gpu(pixels_2)
     masks_gpu = to_gpu(masks)
-    xp = get_array_module(masks_gpu)
+    xp = get_array_module_from_array(masks_gpu)
 
     unique_labels = xp.unique(masks_gpu)
     unique_labels = unique_labels[unique_labels > 0]
@@ -270,7 +270,7 @@ def get_correlation_rwc_gpu(
     pixels_1_gpu = to_gpu(pixels_1)
     pixels_2_gpu = to_gpu(pixels_2)
     masks_gpu = to_gpu(masks)
-    xp = get_array_module(masks_gpu)
+    xp = get_array_module_from_array(masks_gpu)
 
     unique_labels = xp.unique(masks_gpu)
     unique_labels = unique_labels[unique_labels > 0]

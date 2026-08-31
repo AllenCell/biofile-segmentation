@@ -21,7 +21,7 @@ from .backend import (
     GPU_AVAILABLE,
     GPUMemoryManager,
     ensure_numpy,
-    get_array_module,
+    get_array_module_from_array,
     to_cpu,
     to_gpu,
 )
@@ -55,7 +55,7 @@ from .multimask import (
 __all__ = [
     # Backend utilities
     "GPU_AVAILABLE",
-    "get_array_module",
+    "get_array_module_from_array",
     "to_gpu",
     "to_cpu",
     "ensure_numpy",

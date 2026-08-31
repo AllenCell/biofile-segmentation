@@ -10,10 +10,10 @@ import pytest
 
 
 def _make_minimal_training_result():
-    """Build a TrainingResult with the minimum fields populated for serialization."""
-    from bfs2.classification.classifier_trainer import TrainingResult
+    """Build a ClassifierTrainingResult with the minimum fields populated for serialization."""
+    from bfs2.classification.classifier_trainer import ClassifierTrainingResult
 
-    return TrainingResult(
+    return ClassifierTrainingResult(
         accuracy=0.85,
         balanced_accuracy=0.84,
         precision=np.array([0.9, 0.8]),
