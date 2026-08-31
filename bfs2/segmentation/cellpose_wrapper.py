@@ -204,7 +204,7 @@ def eval_3d_flows(
     Examples
     --------
     >>> from cellpose import models
-    >>> model = models.CellposeModel(model_type='nuclei', gpu=True)
+    >>> model = models.CellposeModel(pretrained_model='cpsam', gpu=True)
     >>> vol = np.random.randint(0, 10000, (50, 512, 512), dtype=np.uint16)
     >>> # Isotropic smoothing
     >>> masks, flows, styles = eval_3d_flows(model, vol, flow3D_smooth=2.0)
@@ -350,7 +350,7 @@ def eval_2d_stitched(
     Examples
     --------
     >>> from cellpose import models
-    >>> model = models.CellposeModel(model_type='nuclei', gpu=True)
+    >>> model = models.CellposeModel(pretrained_model='cpsam', gpu=True)
     >>> vol = np.random.randint(0, 10000, (50, 512, 512), dtype=np.uint16)
     >>> masks, flows, styles = eval_2d_stitched(model, vol)
     >>> masks.shape
@@ -475,7 +475,7 @@ def eval_3d_flows_for_resegmentation(
     Examples
     --------
     >>> from cellpose import models
-    >>> model = models.CellposeModel(model_type='nuclei', gpu=True)
+    >>> model = models.CellposeModel(pretrained_model='cpsam', gpu=True)
     >>> crop = np.random.randint(0, 10000, (20, 100, 100), dtype=np.uint16)
     >>> masks, flows, styles = eval_3d_flows_for_resegmentation(model, crop)
     >>> masks.shape

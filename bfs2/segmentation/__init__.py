@@ -84,7 +84,7 @@ Basic usage (3D flows segmentation):
 >>>
 >>> # Load volume and model
 >>> volume = tifffile.imread('input.tif')
->>> model = models.CellposeModel(model_type='nuclei', gpu=True)
+>>> model = models.CellposeModel(pretrained_model='cpsam', gpu=True)
 >>>
 >>> # Detect ROI
 >>> roi = detect_roi_smart(volume, method="percentile", roi_percentile_value=95)

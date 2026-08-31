@@ -371,7 +371,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "zatt_target_percentile",
-        "Value": "60.0",
+        "Value": "99.0",
         "Stage": "preprocessing",
         "Description": "Target percentile for normalization",
     },
@@ -1281,13 +1281,13 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_nuclei_method",
-        "Value": "2d_stitched",
+        "Value": "3d_flows",
         "Stage": "segment",
         "Description": "Nuclei segmentation method: 2d_stitched, 3d_flows",
     },
     {
         "Parameter": "seg_nuclei_flow_threshold",
-        "Value": "0.4",
+        "Value": "0.0",
         "Stage": "segment",
         "Description": "Nuclei flow threshold",
     },
@@ -1299,7 +1299,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_nuclei_flow3d_smooth_z",
-        "Value": "3.0",
+        "Value": "0.0",
         "Stage": "segment",
         "Description": "Nuclei 3D flow smoothing Z-axis",
     },
@@ -1311,7 +1311,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_nuclei_min_size",
-        "Value": "1000",
+        "Value": "100",
         "Stage": "segment",
         "Description": "Nuclei minimum size (voxels)",
     },
@@ -1330,11 +1330,11 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_cell_method",
-        "Value": "2d_stitched",
+        "Value": "3d_flows",
         "Stage": "segment",
         "Description": "Cell segmentation method: 2d_stitched, 3d_flows",
     },
-    {"Parameter": "seg_cell_flow_threshold", "Value": "0.4", "Stage": "segment", "Description": "Cell flow threshold"},
+    {"Parameter": "seg_cell_flow_threshold", "Value": "0.0", "Stage": "segment", "Description": "Cell flow threshold"},
     {
         "Parameter": "seg_cell_cellprob_threshold",
         "Value": "0.0",
@@ -1343,7 +1343,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_cell_flow3d_smooth_z",
-        "Value": "3.0",
+        "Value": "0.0",
         "Stage": "segment",
         "Description": "Cell 3D flow smoothing Z-axis",
     },
@@ -1355,7 +1355,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_cell_min_size",
-        "Value": "2000",
+        "Value": "200",
         "Stage": "segment",
         "Description": "Cell minimum size (voxels)",
     },
@@ -1386,7 +1386,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_nuclei_2d_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "Nuclei 2D percentile high",
     },
@@ -1423,7 +1423,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_nuclei_3d_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "Nuclei 3D percentile high",
     },
@@ -1460,7 +1460,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_cell_2d_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "Cell 2D percentile high",
     },
@@ -1497,7 +1497,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_cell_3d_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "Cell 3D percentile high",
     },
@@ -1604,7 +1604,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_stitch_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "Stitched method percentile high",
     },
@@ -1653,7 +1653,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_flow_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "3D flows percentile high",
     },
@@ -1692,7 +1692,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_cell_stitch_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "Cell stitched method percentile high",
     },
@@ -1741,7 +1741,7 @@ DEFAULT_PARAMS = [
     },
     {
         "Parameter": "seg_cell_flow_percentile_high",
-        "Value": "90.0",
+        "Value": "99.0",
         "Stage": "segment",
         "Description": "Cell 3D flows percentile high",
     },

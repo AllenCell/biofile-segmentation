@@ -12,6 +12,7 @@ import pytest
 from bfs2.segmentation.orchestrator import (
     ModelDependencyError,
     _assert_builtin_model_available,
+    _assert_loaded_model_matches,
     _model_or_builtin,
     _resolve_model_path,
     _resolve_optional_positive_float,
@@ -887,6 +888,96 @@ class TestModelDependencyGuard:
 
 
 @pytest.mark.unit
+class TestBuiltinModelIsPassedAsPretrainedModel:
+    """Built-in model names must reach Cellpose as ``pretrained_model=``.
+
+    ``CellposeModel`` ignores ``model_type=`` since v4.0.1 (logs "model_type
+    argument is not used in v4.0.1+") and falls back to its ``pretrained_model``
+    default, so passing the selected name as ``model_type`` silently ran
+    cpsam_v2 for every built-in selection.
+    """
+
+    @staticmethod
+    def _params(nuc_model):
+        """Build a nuclei-only preload param dict for ``nuc_model``."""
+        return {
+            "seg_run_nuclei": "True",
+            "seg_run_cyto": "False",
+            "seg_model_nuc": nuc_model,
+            "seg_model_cyto": "cpsam",
+            "seg_use_bfloat16": "False",
+        }
+
+    def test_preload_builtin_cpdino_passes_pretrained_model(self, fake_cellpose_modules):
+        """Test that a built-in name is passed as pretrained_model, never model_type."""
+        from unittest.mock import MagicMock, patch
+
+        with patch("importlib.util.find_spec", return_value=MagicMock()):
+            _run_preload(self._params("cpdino"), devices=[], mock_warmup=MagicMock())
+
+        kwargs = fake_cellpose_modules.CellposeModel.call_args.kwargs
+        assert kwargs["pretrained_model"] == "cpdino"
+        assert "model_type" not in kwargs
+
+    def test_preload_custom_path_passes_pretrained_model(self, fake_cellpose_modules, tmp_path):
+        """Test that a custom weights path keeps using pretrained_model."""
+        from unittest.mock import MagicMock
+
+        weights = tmp_path / "my_model.pt"
+        weights.write_bytes(b"stub")
+        _run_preload(self._params(str(weights)), devices=[], mock_warmup=MagicMock())
+
+        kwargs = fake_cellpose_modules.CellposeModel.call_args.kwargs
+        assert kwargs["pretrained_model"] == str(weights.resolve())
+        assert "model_type" not in kwargs
+
+
+@pytest.mark.unit
+class TestAssertLoadedModelMatches:
+    """``_assert_loaded_model_matches`` catches Cellpose's silent substitution."""
+
+    class _FakeModel:
+        """Stands in for a constructed CellposeModel, which records the loaded path."""
+
+        def __init__(self, pretrained_model):
+            self.pretrained_model = pretrained_model
+
+    def test_builtin_resolved_to_cache_path_matches(self):
+        """Test that a built-in name matches the MODEL_DIR path Cellpose resolves it to."""
+        _assert_loaded_model_matches("nuclei", "cpdino", self._FakeModel("/home/u/.cellpose/models/cpdino"))
+
+    def test_substituted_default_raises(self):
+        """Test that a substituted default raises naming both models and the CSV param."""
+        with pytest.raises(ModelDependencyError) as exc:
+            _assert_loaded_model_matches("nuclei", "cpdino", self._FakeModel("/home/u/.cellpose/models/cpsam_v2"))
+        msg = str(exc.value)
+        assert "cpdino" in msg
+        assert "cpsam_v2" in msg
+        assert "seg_model_nuc" in msg
+
+    def test_substituted_default_for_cell_names_cyto_param(self):
+        """Test that the cell role points at seg_model_cyto, not seg_model_nuc."""
+        with pytest.raises(ModelDependencyError) as exc:
+            _assert_loaded_model_matches("cell", "cpdino", self._FakeModel("/home/u/.cellpose/models/cpsam_v2"))
+        assert "seg_model_cyto" in str(exc.value)
+
+    def test_custom_path_kept_verbatim_matches(self, tmp_path):
+        """Test that a custom path Cellpose keeps verbatim passes validation."""
+        weights = tmp_path / "my_model.pt"
+        _assert_loaded_model_matches("nuclei", str(weights), self._FakeModel(str(weights)))
+
+    def test_non_string_pretrained_model_is_skipped(self):
+        """Test that validation is skipped when pretrained_model is a test double."""
+        from unittest.mock import MagicMock
+
+        _assert_loaded_model_matches("nuclei", "cpdino", MagicMock())
+
+    def test_empty_request_is_skipped(self):
+        """Test that an empty request is skipped rather than compared against cwd."""
+        _assert_loaded_model_matches("nuclei", "", self._FakeModel("/home/u/.cellpose/models/cpsam_v2"))
+
+
+@pytest.mark.unit
 class TestResolveModelPath:
     """Tests for ``_resolve_model_path`` — back-compat path normalization."""
 
@@ -1112,9 +1203,10 @@ class TestPreloadSegmentationModelsDefaults:
 
             preload_segmentation_models(params, devices=[], use_gpu=False)
 
-        # CellposeModel must be called with model_type="cpsam" (the default fallback)
+        # CellposeModel must be called with pretrained_model="cpsam" (the default fallback);
+        # model_type= is ignored by Cellpose 4 and would load cpsam_v2 instead.
         call_kwargs = fake_cellpose_modules.CellposeModel.call_args_list[0][1]
-        assert call_kwargs.get("model_type") == "cpsam"
+        assert call_kwargs.get("pretrained_model") == "cpsam"
 
     def test_preload_segmentation_models_empty_seg_model_nuc_defaults_to_cpsam(self, fake_cellpose_modules):
         """Empty seg_model_nuc string also falls back to 'cpsam'."""
@@ -1143,7 +1235,7 @@ class TestPreloadSegmentationModelsDefaults:
             preload_segmentation_models(params, devices=[], use_gpu=False)
 
         call_kwargs = fake_cellpose_modules.CellposeModel.call_args_list[0][1]
-        assert call_kwargs.get("model_type") == "cpsam"
+        assert call_kwargs.get("pretrained_model") == "cpsam"
 
 
 # ---------------------------------------------------------------------------
