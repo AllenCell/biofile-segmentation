@@ -47,8 +47,8 @@ ome-zarr==0.18.0
 # Dask for parallel processing. distributed must match dask; both now come from
 # the lockfile, so the old hand-maintained note about ome-zarr 0.14.0 capping
 # dask<=2026.1.1 is gone with it — ome-zarr is 0.18.0 there and the cap lifted.
-dask==2026.7.1
-distributed==2026.7.1
+dask==2026.8.0
+distributed==2026.8.0
 
 # Data handling
 h5py==3.15.1
@@ -63,15 +63,15 @@ btrack==0.7.0
 matplotlib==3.11.1
 
 # CLI and utilities
-click==8.4.2
+click==8.5.0
 tqdm==4.70.0
 psutil==7.2.2
 pyyaml==6.0.3
 requests==2.34.2
 
 # Pydantic for data validation
-pydantic==2.13.4
-pydantic_core==2.46.4
+pydantic==2.13.5
+pydantic_core==2.46.5
 
 # CLI
 fire==0.7.1
@@ -83,7 +83,7 @@ duckdb==1.5.5
 
 # Interactive Data Viewer (Dash dashboard) - pywebview omitted (GUI-only, not
 # importable headless; gated behind lazy import in dashboard/launch.py).
-plotly==6.9.0
+plotly==7.0.0
 dash==4.4.1
 # Polished Data Viewer UI deps (DMC 2.x / Mantine 8, icons, ag-grid table,
 # draggable/resizable panel grid). Pure-Python, importable headless so CI can
@@ -115,7 +115,7 @@ natsort==8.4.0
 pillow==12.3.0
 packaging==26.3
 rich==15.0.0
-typer==0.27.1
+typer==0.27.2
 joblib==1.5.3
 
 # Feature extraction

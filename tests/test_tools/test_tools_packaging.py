@@ -402,3 +402,46 @@ def test_console_flags_hyphenates_the_fire_signature():
     flags = _console_flags("align")
     assert {"--project-root", "--ref-camera-channels", "--no-qc"} <= flags
     assert "--self" not in flags
+
+
+#: `set "VAR="` DELETES the variable, and `set /p` leaves it untouched when the user just
+#: presses Enter — so it is still UNDEFINED at the dequote. `%VAR:"=%` does not expand for an
+#: undefined variable: it yields the literal `"=`, which turns the next `if not "%VAR%"==""`
+#: into `if not ""="=="" ...` and aborts the script with "was unexpected at this time" — on the
+#: DOCUMENTED blank/default path, before any `pause`, so a double-clicked wrapper just vanishes.
+#: Guarding with `if defined VAR` keeps blank blank. Nothing else catches this: no CI job runs a
+#: .bat and there is no cmd.exe in the dev container, so a broken guard ships green.
+#:
+#: Only variables that are *emptied* somewhere (`set "VAR="`) can reach the dequote undefined;
+#: one holding a real default (0_configure's BFS) is always defined, so it needs no guard.
+_DEQUOTE = re.compile(r'^\s*set\s+"(?P<var>\w+)=%(?P=var):"=%"', re.IGNORECASE)
+_GUARDED_DEQUOTE = re.compile(r'^\s*if\s+defined\s+(?P<var>\w+)\s+set\s+"(?P=var)=%(?P=var):"=%"', re.IGNORECASE)
+_EMPTIED = re.compile(r'^\s*set\s+"(?P<var>\w+)="\s*$', re.IGNORECASE)
+
+
+def _bat_code_lines(text: str):
+    """(lineno, line) for lines cmd actually executes — REM/:: comments dropped."""
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.strip()
+        if stripped.lower().startswith(("rem ", "::")) or stripped.lower() == "rem":
+            continue
+        yield lineno, line
+
+
+@pytest.mark.parametrize("name", _bat_ids(".bat"), ids=_bat_ids(".bat"))
+def test_bat_wrapper_dequotes_are_guarded_against_undefined_variables(name):
+    """A `set "V=%V:"=%"` on a variable that `set "V="` empties must be `if defined`-guarded."""
+    path = tools.wrappers_dir("windows") / f"{name}.bat"
+    text = path.read_text(errors="replace")
+    emptied = {m.group("var").upper() for _, line in _bat_code_lines(text) if (m := _EMPTIED.match(line))}
+    offenders = [
+        f"{name}.bat:{lineno}: {line.strip()}"
+        for lineno, line in _bat_code_lines(text)
+        if not _GUARDED_DEQUOTE.match(line) and (m := _DEQUOTE.match(line)) and m.group("var").upper() in emptied
+    ]
+    assert not offenders, (
+        'unguarded quote-strip — cmd expands `%VAR:"=%` to the literal `"=` when VAR is '
+        "undefined, so pressing Enter at the prompt aborts the script:\n  "
+        + "\n  ".join(offenders)
+        + "\nPrefix each with `if defined VAR` (see 2_build_filelists_from_issues.bat)."
+    )
