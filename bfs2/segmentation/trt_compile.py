@@ -441,15 +441,31 @@ def _build_trt_engine(
     logger.info(f"Saved TRT engine: {plan_path} ({plan_path.stat().st_size / 1e6:.1f} MB)")
 
 
+def _trt_shapes_for_backbone(backbone: str | None) -> tuple[int, int]:
+    """(bsize, in_channels) an engine must match for a Cellpose 4 backbone.
+
+    Mirrors cellpose 4.2's own tiling rule (models.py: ``bsize = 256 if
+    self.backbone == "sam_vitl" else 384``). cpsam tiles are 3-channel
+    256x256; the dino backbones tile at 384x384 and receive the image's own
+    channel count — grayscale (1) for every BFS segmentation input. An engine
+    built with the wrong static dims fails at runtime with a TRT
+    "Static dimension mismatch" error, e.g. cpdino fed [N,1,384,384] into an
+    engine expecting [-1,3,256,256].
+    """
+    if backbone is None or backbone == "sam_vitl":
+        return 256, 3
+    return 384, 1
+
+
 def compile_model_trt(
     model: Any,
     cache_dir: Path,
     device_id: int = 0,
     use_bfloat16: bool = True,
     batch_size: int = 64,
-    bsize: int = 256,
+    bsize: int | None = None,
     model_name: str = "cpsam",
-    in_channels: int = 3,
+    in_channels: int | None = None,
 ) -> Any:
     """Build or load a TRT engine and replace ``model.net``.
 
@@ -469,12 +485,20 @@ def compile_model_trt(
         If True, build BF16 engine; else FP16.
     batch_size : int
         Maximum batch size for the TRT engine (dynamic range [1, batch_size]).
-    bsize : int
+    bsize : int | None
         Tile size (spatial dimensions are fixed at bsize × bsize).
-    in_channels : int
-        Input channels for the ONNX dummy input (3 for cpsam, 1 for
-        Cellpose 3 denoise). The cache key is disambiguated by ``model_name``.
+        None (default) derives it from ``model.backbone`` — 256 for cpsam,
+        384 for the dino backbones — matching cellpose 4.2's tiling.
+    in_channels : int | None
+        Input channels for the ONNX dummy input. None (default) derives it
+        from ``model.backbone`` (3 for cpsam, 1 for dino). Pass explicitly
+        for non-Cellpose-4 nets (Cellpose 3 denoise passes 1). The cache key
+        is disambiguated by ``model_name``.
     """
+    if bsize is None or in_channels is None:
+        auto_bsize, auto_channels = _trt_shapes_for_backbone(getattr(model, "backbone", None))
+        bsize = auto_bsize if bsize is None else bsize
+        in_channels = auto_channels if in_channels is None else in_channels
     try:
         import tensorrt as trt  # noqa: F401
     except ImportError:

@@ -875,6 +875,26 @@ class LabelFreeTrainingRequest(BaseRequest):
     # cannot be resolved is skipped (the crop is kept, recorded as evaluated=0 in crop_cnr_gate.csv).
     cnr_gate_require_both: bool = False
 
+    # --- Per-TILE local-CNR gate (independent of the stack gate above; both may be on). ---
+    # The stack gate keeps or drops a whole volume against a WHOLE-VOLUME background. That
+    # discards good data -- the bottom tens of microns of a thick CAAX stack can be excellent
+    # while its top is unusable -- and the global background is depth-biased: background SD
+    # falls from ~17 near the coverslip to ~5 at 95 um, so global CNR varies ~5x across depth
+    # where the local measure varies by a quarter. This gate scores each training TILE against
+    # the background of its OWN z-planes (the local_object_cnr / local_cnr definition) and drops
+    # only the tiles whose z-range is attenuated. A tile straddling the transition needs no
+    # special rule: its signal falls while its local background SD is set by the brighter
+    # planes, so it lands between the two regimes.
+    # The two normalisations are on DIFFERENT scales, so tile_cnr_min is NOT comparable to
+    # cnr_gate_min and needs its own threshold. tile_cnr_min <= 0 rejects nothing and still
+    # writes tile_cnr_gate.csv -- the report-only pass for finding that threshold.
+    tile_cnr_gate: bool = False
+    tile_cnr_min: float = 0.0  # local-CNR floor a tile must clear; <= 0 = report-only
+    # Fluorescence the tile gate MEASURES on (the gold mask still comes from the corrected
+    # source). "raw" matches the stack gate: intrinsic, so an upstream correction cannot hide
+    # a faded tile. "" = the training fl_source, or a folder name.
+    tile_cnr_fl_source: str = "raw"
+
     # --- Deep supervision (DynUNet backbones): multi-scale training heads for sharper edges. ---
     deep_supervision: bool = False  # add DynUNet deep-supervision heads during training only
     deep_supr_num: int = 2  # number of extra heads (clamped to len(strides)-2 at train time)
@@ -986,6 +1006,7 @@ class LabelFreeTrainingRequest(BaseRequest):
         if self.compartment not in ("nuclei", "cell"):
             raise ValueError(f"compartment must be 'nuclei' or 'cell', got {self.compartment!r}.")
         self.cnr_gate_fl_source = (self.cnr_gate_fl_source or "").strip()
+        self.tile_cnr_fl_source = (self.tile_cnr_fl_source or "").strip()
         if self.cnr_gate:
             if self.cnr_gate_min < 0:
                 raise ValueError(f"cnr_gate_min must be >= 0, got {self.cnr_gate_min}.")
@@ -1005,6 +1026,12 @@ class LabelFreeTrainingRequest(BaseRequest):
             raise ValueError(
                 f"loss={self.loss!r} requires patch_sampling='tile'; the legacy random sampler does "
                 f"not produce the per-voxel rim-weight tiles these boundary losses need."
+            )
+        if self.tile_cnr_gate and self.patch_sampling == "random":
+            raise ValueError(
+                "tile_cnr_gate=True requires patch_sampling='tile'. The per-tile keep flags are "
+                "indexed by tile_starts position, and the legacy random sampler draws fresh random "
+                "crops each epoch, so there is no stable tile index to gate."
             )
         if not (0.0 <= self.tile_overlap < 1.0):
             raise ValueError(f"tile_overlap must be in [0, 1), got {self.tile_overlap}.")

@@ -143,3 +143,62 @@ def test_emit_inference_config_is_loadable_and_uses_identity_head(tmp_path):
     assert cfg.model.backbone._target_ == "monai.networks.nets.DynUNet"
     assert cfg.model.task_heads[HEAD_NAME]._target_ == "torch.nn.Identity"
     assert list(cfg.model.inference_args.roi_size) == [8, 16, 16]
+
+
+@pytest.mark.unit
+def test_trainer_checkpoint_payload_round_trips_through_read_checkpoint_arch(tmp_path):
+    """Test that a checkpoint the trainer writes can be read back as a self-describing model.
+
+    Regression: the trainer wrote only ``hyper_parameters.inference_args`` and left the
+    architecture in a sibling config.yaml, so ``read_checkpoint_arch`` rejected its own output
+    and ``--init <our fine-tuned ckpt>`` failed -- no further fine-tuning, no CLI re-score, and
+    a checkpoint copied out on its own was unusable. Nothing caught it: training succeeded and
+    the checkpoint loaded fine through LabelFreePredictor, which is handed config.yaml too.
+    """
+    torch = pytest.importorskip("torch")
+    from bfs2.training.labelfree_arch import read_checkpoint_arch
+    from bfs2.training.labelfree_trainer import build_checkpoint_payload
+
+    backbone_cfg = {
+        "_target_": "monai.networks.nets.DynUNet",
+        "spatial_dims": 3,
+        "in_channels": 1,
+        "out_channels": 1,
+        "strides": [1, 2, 2],
+        "kernel_size": [3, 3, 3],
+        "upsample_kernel_size": [2, 2],
+    }
+    payload = build_checkpoint_payload(
+        {"backbone.weight": torch.zeros(2, 2)},
+        backbone_cfg,
+        roi=(64, 160, 160),
+        overlap=0.25,
+        sw_batch_size=4,
+        mode="gaussian",
+    )
+    ckpt = tmp_path / "run_epoch090.ckpt"
+    torch.save(payload, ckpt)
+
+    # read_checkpoint_arch loads with weights_only=True, so this also proves the payload holds
+    # only primitives -- an OmegaConf node here would be refused at load time.
+    arch = read_checkpoint_arch(ckpt)
+    assert arch.backbone_cfg == backbone_cfg
+    assert arch.inference_args["roi_size"] == [64, 160, 160]
+    assert arch.inference_args["mode"] == "gaussian"
+
+
+@pytest.mark.unit
+def test_trainer_checkpoint_payload_keeps_the_weights_it_was_given(tmp_path):
+    """Test that adding architecture metadata does not disturb the saved weights."""
+    torch = pytest.importorskip("torch")
+    from bfs2.training.labelfree_trainer import build_checkpoint_payload
+
+    state = {"backbone.conv.weight": torch.arange(6, dtype=torch.float32).reshape(2, 3)}
+    payload = build_checkpoint_payload(
+        state, {"_target_": "x"}, roi=(8, 8, 8), overlap=0.1, sw_batch_size=1, mode="constant"
+    )
+    assert payload["state_dict"] is state
+    ckpt = tmp_path / "m.ckpt"
+    torch.save(payload, ckpt)
+    back = torch.load(ckpt, map_location="cpu", weights_only=True)
+    assert torch.equal(back["state_dict"]["backbone.conv.weight"], state["backbone.conv.weight"])

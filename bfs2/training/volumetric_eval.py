@@ -15,12 +15,17 @@ running the model (``model.eval(..., do_3D=True)``) lives in ``trainer.finetune`
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 
 from bfs2.utils.logging_setup import get_logger
+
+if TYPE_CHECKING:
+    from bfs2.training.class_filter import ObjectClassLut
 
 logger = get_logger(__name__)
 
@@ -335,7 +340,7 @@ def per_object_eval(
     cnr: dict[int, float] | None = None,
     reference_intensity: np.ndarray | None = None,
     pred_intensity: np.ndarray | None = None,
-    class_lut: dict[tuple[str, int], str] | None = None,
+    class_lut: ObjectClassLut | Mapping[tuple[str, int], str] | None = None,
     skip_classes: set[str] | None = None,
     volume: str = "",
     voxel_z_um: float = 0.0,

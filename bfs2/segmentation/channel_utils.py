@@ -599,9 +599,14 @@ def create_composite_image(nuclei_channel: np.ndarray, cyto_channel: np.ndarray)
 
     Notes
     -----
-    Cellpose expects 2-channel input in format (Z, C, Y, X) where:
-    - Channel 0: Nuclei (for morphological context)
-    - Channel 1: Cytoplasm (for primary segmentation)
+    Cellpose expects 2-channel input in format (Z, C, Y, X). This function stacks
+    ``[cyto_channel, nuclei_channel]``, so:
+    - Channel 0: Cytoplasm (the primary segmentation target)
+    - Channel 1: Nuclei (morphological context)
+
+    Note the argument order is ``(nuclei, cyto)`` but the stacking order is the reverse; the
+    parameters are named, so pass them by keyword if there is any doubt. Getting this backwards
+    segments the nuclei channel as though it were cytoplasm.
 
     Examples
     --------

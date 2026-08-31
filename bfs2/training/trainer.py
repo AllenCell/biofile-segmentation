@@ -17,7 +17,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -38,6 +38,9 @@ from bfs2.training.sampling import (
 )
 from bfs2.training.slicing import write_volume_test_slices
 from bfs2.utils.logging_setup import get_logger
+
+if TYPE_CHECKING:
+    from bfs2.training.class_filter import ObjectClassLut
 
 logger = get_logger(__name__)
 
@@ -895,7 +898,7 @@ def _volumetric_eval(
     # Optional per-object class exclusion (e.g. drop apoptotic GT from accuracy/IoU/CNR).
     skip_classes = {c.lower() for c in getattr(request, "eval_skip_classes", []) or []}
     classification_csv = getattr(request, "classification_csv", "") if skip_classes else ""
-    class_lut: dict = {}
+    class_lut: ObjectClassLut | None = None
     if skip_classes:
         if classification_csv:
             from bfs2.training.class_filter import load_object_class_lut

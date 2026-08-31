@@ -597,28 +597,74 @@ class LabelFreePredictor:
             pass
 
     @staticmethod
-    def rescale_float_to_uint16(volume: np.ndarray, out_min: float, out_max: float) -> np.ndarray:
-        """Rescale float32 volume to uint16 using constant out_min/out_max thresholds.
+    def rescale_float_to_uint16(
+        volume: np.ndarray,
+        out_min: float,
+        out_max: float,
+        *,
+        transfer: str = "linear",
+        gamma: float = 1.0,
+        log_k: float = 10.0,
+    ) -> np.ndarray:
+        """Rescale a float32 volume to uint16 between constant ``out_min``/``out_max``.
+
+        The default ``transfer="linear"`` is the historical behaviour and is what the
+        preprocessing path uses.
+
+        A linear stretch is a poor fit when the model output has a long, thin high tail, which
+        the label-free cell predictions do: measured on a held-out CAAX stack the in-mask median
+        is 0.583 while the maximum is 7.99 (a 13.7x spread), so a white point high enough to stop
+        clipping cell interiors pushes the bulk of the structure into the bottom eighth of the
+        uint16 range -- and Cellpose's flow field is driven by gradient ACROSS the interior, not
+        by unclipped peaks. The non-linear transfers let you raise the white point without paying
+        that: they expand the low/mid range where the structure actually lives.
 
         Parameters
         ----------
         volume : np.ndarray
             Float32 model output.
         out_min : float
-            Values below this become 0.
+            Values at or below this become 0.
         out_max : float
             Values at or above this become 65535.
+        transfer : str
+            ``"linear"`` (default), ``"gamma"`` or ``"log"``. Applied to the normalized
+            ``[0, 1]`` value, so ``out_min``/``out_max`` keep their meaning in every mode.
+        gamma : float
+            Exponent for ``transfer="gamma"``. **Below 1 brightens** (expands the dark end):
+            0.5 is a square root, mapping a normalized 0.12 to 0.35. Ignored otherwise.
+        log_k : float
+            Curvature for ``transfer="log"``: ``log1p(log_k * t) / log1p(log_k)``. Larger is a
+            stronger low-end expansion. Ignored otherwise.
 
         Returns
         -------
         np.ndarray
             uint16 volume.
+
+        Raises
+        ------
+        ValueError
+            On an unknown ``transfer``, a non-positive ``gamma``, or a non-positive ``log_k`` --
+            silently falling back to linear would report a curve that never ran.
         """
         if out_max - out_min < 1e-8:
             return np.zeros_like(volume, dtype=np.uint16)
         clipped = np.clip(volume, out_min, out_max)
-        scaled = (clipped - out_min) / (out_max - out_min) * 65535.0
-        return scaled.astype(np.uint16)
+        t = (clipped - out_min) / (out_max - out_min)
+        if transfer == "linear":
+            curved = t
+        elif transfer == "gamma":
+            if gamma <= 0:
+                raise ValueError(f"gamma must be > 0 for transfer='gamma', got {gamma}.")
+            curved = np.power(t, gamma)
+        elif transfer == "log":
+            if log_k <= 0:
+                raise ValueError(f"log_k must be > 0 for transfer='log', got {log_k}.")
+            curved = np.log1p(log_k * t) / np.log1p(log_k)
+        else:
+            raise ValueError(f"Unknown transfer {transfer!r}; expected 'linear', 'gamma' or 'log'.")
+        return (curved * 65535.0).astype(np.uint16)
 
 
 # ---------------------------------------------------------------------------

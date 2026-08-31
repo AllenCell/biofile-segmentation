@@ -256,3 +256,62 @@ def test_loss_table_shows_dash_for_skipped_eval_epochs():
     assert "nan" not in body.lower()
     assert "—" in body  # the skipped epoch's test cell
     assert "0.6000" in body and "0.5000" in body  # evaluated epochs keep their values
+
+
+@pytest.mark.unit
+def test_render_run_report_md_names_the_checkpoint_and_its_epoch():
+    """The report must name the checkpoint file and say which epoch's weights it holds.
+
+    The trainer restores the BEST test-loss epoch before saving, which is rarely the final
+    epoch and is not any snapshots/ file, so neither is guessable from the filename alone.
+    """
+    md = render_run_report_md(
+        LFRunReport(
+            n_stacks=1,
+            stacks=[StackStat(stem="s", n_z_slices=10, n_tiles=8, n_oversample_tiles=0)],
+            roi=(16, 256, 256),
+            tile_overlap=0.0,
+            crops_per_epoch=8,
+            oversample_fraction_target=0.0,
+            oversample_fraction_achieved=0.0,
+            n_epochs_run=100,
+            early_stopped=False,
+            plateau_epoch=90,
+            crops_seen_total=800,
+            crops_seen_at_plateau=720,
+            stacks_seen_per_epoch=1,
+            checkpoint_name="n_l1gb_nogate_epoch090.ckpt",
+            checkpoint_is_best=True,
+        )
+    )
+    assert "n_l1gb_nogate_epoch090.ckpt" in md
+    assert "best test loss, epoch 90" in md
+
+
+@pytest.mark.unit
+def test_render_run_report_md_marks_final_epoch_weights_when_no_holdout():
+    """With no held-out set there is nothing to select on, so the report must not claim 'best'."""
+    md = render_run_report_md(
+        LFRunReport(
+            n_stacks=1,
+            stacks=[],
+            roi=(16, 256, 256),
+            tile_overlap=0.0,
+            crops_per_epoch=8,
+            oversample_fraction_target=0.0,
+            oversample_fraction_achieved=0.0,
+            n_epochs_run=42,
+            early_stopped=False,
+            plateau_epoch=None,
+            crops_seen_total=0,
+            crops_seen_at_plateau=0,
+            stacks_seen_per_epoch=1,
+            checkpoint_name="n_run_epoch042.ckpt",
+            checkpoint_is_best=False,
+        )
+    )
+    weights = next(ln for ln in md.splitlines() if ln.startswith("- Weights:"))
+    assert "final epoch 42" in weights
+    # The Convergence section says "Plateau epoch (best test loss): n/a" regardless, so the
+    # claim has to be checked on the Weights line rather than anywhere in the document.
+    assert "best test loss" not in weights

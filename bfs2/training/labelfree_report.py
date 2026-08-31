@@ -63,6 +63,8 @@ class LFRunReport:
     cnr_gate_csv: str | None = None  # per-crop CNR report path (when the gate ran)
     total_runtime_s: float = 0.0  # wall-clock seconds spent in the epoch loop
     per_epoch_s: list[float] = field(default_factory=list)  # wall-clock seconds per completed epoch
+    checkpoint_name: str | None = None  # saved checkpoint filename (carries the run + epoch)
+    checkpoint_is_best: bool = True  # False == final-epoch weights (no held-out set to select on)
 
 
 def _loss_table(train_losses: list[float], test_losses: list[float]) -> list[str]:
@@ -134,6 +136,12 @@ def render_run_report_md(report: LFRunReport) -> str:
         "## Oversampling",
         f"- Target non-interphase fraction: {r.oversample_fraction_target:.3f}",
         f"- Achieved non-interphase fraction: {r.oversample_fraction_achieved:.3f}",
+        "",
+        "## Checkpoint",
+        f"- File: {r.checkpoint_name or 'n/a'}",
+        # Which epoch's weights the file holds. The trainer restores the best test-loss epoch
+        # before saving, so this is usually NOT the final epoch and not any snapshots/ file.
+        f"- Weights: {'best test loss, epoch ' + plateau if r.checkpoint_is_best else 'final epoch ' + str(r.n_epochs_run) + ' (no held-out set to select on)'}",
         "",
         "## Convergence",
         f"- Plateau epoch (best test loss): {plateau}",
