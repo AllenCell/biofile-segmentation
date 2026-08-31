@@ -1098,7 +1098,7 @@ def run_labelfree_training(
     ``request.base_ckpt`` (a released label-free checkpoint, e.g. ``acm_v2`` for cells or
     ``anm`` for nuclei). The architecture, patch size and head are read from the
     checkpoint itself — no hydra ``config.yaml`` required. The trained model is written
-    as ``model.ckpt`` + ``config.yaml`` and drops directly into the label-free
+    as ``<model_name>_epoch<NNN>.ckpt`` + ``config.yaml`` and drops directly into the label-free
     preprocessing inference path.
 
     Args:

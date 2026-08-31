@@ -432,12 +432,28 @@ def _format_model_source(role: str, model_path_or_type: str) -> str:
     return f"{kind} {role} model: {resolved}"
 
 
+def _trt_in_channels(compartment: str, backbone: str | None) -> int | None:
+    """Engine input channels for a segmentation compartment, or None to derive.
+
+    BFS cyto segmentation always evals the 2-channel (nuclei, cyto) composite
+    (``create_composite_image``), and the dino backbones receive the input's
+    own channel count — so a dino cyto engine must be built 2-channel or TRT
+    rejects it at runtime ("Static dimension mismatch", [N,2,384,384] vs
+    [-1,1,384,384]). cpsam always sees 3 channels (cellpose converts), which
+    is compile_model_trt's backbone-derived default — return None for it.
+    """
+    if compartment == "cyto" and backbone is not None and backbone != "sam_vitl":
+        return 2
+    return None
+
+
 def _maybe_compile_model(
     model: Any,
     params: dict[str, Any],
     device_id: int | None = None,
     cache_dir: Path | None = None,
     model_name: str = "cpsam",
+    compartment: str = "nuclei",
 ) -> Any:
     """Apply TensorRT or torch.compile to a Cellpose model if enabled.
 
@@ -464,6 +480,7 @@ def _maybe_compile_model(
                 use_bfloat16=use_bfloat16,
                 batch_size=batch_size,
                 model_name=model_name,
+                in_channels=_trt_in_channels(compartment, getattr(model, "backbone", None)),
             )
 
     # torch.compile fallback (no extra deps)
@@ -2964,6 +2981,7 @@ def run_segmentation(
                     device_id=gpu_device,
                     cache_dir=cyto_trt_cache,
                     model_name=_extract_model_name(cyto_resolved),
+                    compartment="cyto",
                 )
     elif run_cyto and cyto_cp_model is not None:
         logger.info("Using pre-loaded cytoplasm model (batch mode)")
@@ -4794,6 +4812,7 @@ def run_segmentation_batch(
                             device_id=dev,
                             cache_dir=_trt_cache_cyto,
                             model_name=_extract_model_name(cyto_resolved),
+                            compartment="cyto",
                         )
                     q.put(m)
                 cyto_model_pool[key] = q
@@ -5750,6 +5769,7 @@ def preload_segmentation_models(
                         device_id=dev,
                         cache_dir=cyto_trt_cache,
                         model_name=_extract_model_name(cyto_resolved),
+                        compartment="cyto",
                     )
                 q.put(m)
             cyto_pool[key] = q

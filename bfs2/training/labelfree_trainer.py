@@ -5,7 +5,7 @@ Pipeline: collect 3D ``(input, target)`` volume pairs across dataset directories
 split them at the volume level into train/test, then fine-tune the registry-selected
 backbone (a MONAI ``DynUNet`` for ``acm_v2``/``anm``) on random 3D patches with an
 MSE/L1 regression loss, starting from a released checkpoint's weights. The trained
-model is written as ``model.ckpt`` + ``config.yaml`` so it drops directly into the
+model is written as ``<run>_epoch<NNN>.ckpt`` + ``config.yaml`` so it drops directly into the
 label-free preprocessing path (:class:`bfs2.preprocessing.label_free_prediction.LabelFreePredictor`).
 
 Staging (collection + split, :func:`prepare_lf_staging`) is GPU-free and unit-tested;
@@ -317,6 +317,42 @@ def write_training_set_csv(pairs: list[LFSourcePair], path: Path, split: str) ->
         for p in pairs:
             writer.writerow([split, str(p.dataset_dir or ""), p.stem, str(p.input_path), str(p.target_path)])
     return path
+
+
+def build_checkpoint_payload(
+    backbone_state: dict,
+    backbone_cfg: dict,
+    *,
+    roi,
+    overlap: float,
+    sw_batch_size: int,
+    mode: str,
+) -> dict:
+    """Build the checkpoint dict written at the end of a label-free training run.
+
+    Carries the architecture, not just the inference args. Without ``hyper_parameters.backbone``
+    the checkpoint is only loadable NEXT TO its ``config.yaml``: ``read_checkpoint_arch`` raises
+    "no 'hyper_parameters.backbone' architecture config", so ``--init <our own checkpoint>``
+    fails -- a fine-tuned model could not be fine-tuned again or re-scored through the CLI, and
+    a checkpoint copied out on its own was unusable. The released checkpoints we fine-tune FROM
+    carry it, so omitting it made our own output a second-class citizen.
+
+    ``backbone_cfg`` must be the pristine INFERENCE config (no deep-supervision heads), matching
+    the ``backbone_state`` the caller stripped them from, and must hold only primitives:
+    ``read_checkpoint_arch`` loads with ``weights_only=True`` and would refuse an OmegaConf node.
+    """
+    return {
+        "state_dict": backbone_state,
+        "hyper_parameters": {
+            "backbone": backbone_cfg,
+            "inference_args": {
+                "roi_size": list(roi),
+                "overlap": overlap,
+                "sw_batch_size": sw_batch_size,
+                "mode": mode,
+            },
+        },
+    }
 
 
 def prepare_lf_staging(request, output_root: Path) -> LFStagingInfo:
@@ -1235,6 +1271,7 @@ def finetune_labelfree(
         stack_w: torch.Tensor | None = None,
         stack_fg: torch.Tensor | None = None,
         drop_last: bool = False,
+        cnr_keep: list[bool] | None = None,
     ):
         """Yield ``(x, y, w, fg)`` GPU tile batches covering the resident stacks.
 
@@ -1253,6 +1290,12 @@ def finetune_labelfree(
 
         spatial = tuple(stack_in.shape[1:])  # (Z, Y, X)
         coords = tile_starts(spatial, tuple(roi), request.tile_overlap)
+        if cnr_keep:
+            from bfs2.training.labelfree_tile_cnr import filter_tiles
+
+            # Drop attenuated tiles BEFORE the order is built, so the oversample
+            # duplication is computed over the tiles that will actually train.
+            coords, tile_flags = filter_tiles(coords, tile_flags, cnr_keep)
         shuffled = _stack_tile_order(coords, tile_flags, eff_oversample_fraction, rng)
         for chunk in _chunk_coords(shuffled, request.batch_size, drop_last=drop_last):
             xs, ys, ws, fgs = [], [], [], []
@@ -1277,6 +1320,7 @@ def finetune_labelfree(
         stack_w: torch.Tensor | None = None,
         stack_fg: torch.Tensor | None = None,
         drop_last: bool = False,
+        cnr_keep: list[bool] | None = None,
     ):
         """Per-epoch-resampled random crops (legacy ``patch_sampling='random'`` path).
 
@@ -1284,7 +1328,19 @@ def finetune_labelfree(
         (boundary losses require ``patch_sampling='tile'``, enforced at request validation), so
         ``stack_w`` is accepted but ignored. The mask-gate foreground ``stack_fg`` IS sliced (the
         Tversky footprint composes with non-boundary base losses under random sampling too).
+
+        ``cnr_keep`` exists only to keep this signature identical to ``_iter_stack_tiles``
+        (``iter_tiles`` binds to one or the other, so a mismatch is a call-site TypeError).
+        It cannot be honoured here -- the per-tile keep flags are indexed by ``tile_starts``
+        position and this path draws fresh random crops each epoch -- so it RAISES rather
+        than silently training on tiles the gate rejected. Normally unreachable:
+        ``tile_cnr_gate`` with ``patch_sampling='random'`` is refused at request validation.
         """
+        if cnr_keep:
+            raise ValueError(
+                "The per-tile CNR gate requires patch_sampling='tile'; the random sampler has no "
+                "stable tile index to gate. This should have been caught at request validation."
+            )
         spatial = tuple(stack_in.shape[1:])
         coords = _random_tile_starts(spatial, roi, request.patches_per_volume, rng)
         for chunk in _chunk_coords(coords, request.batch_size, drop_last=drop_last):
@@ -1573,17 +1629,53 @@ def finetune_labelfree(
             if not oversample_flags:
                 logger.warning("Oversampling: no oversample tiles found across stacks; training unweighted.")
 
+    # ---- Per-TILE local-CNR gate (independent of the stack gate, which ran before the split) ----
+    # Scores each tile against the background of its OWN z-planes and drops only the attenuated
+    # tiles, so a stack with a clean bottom and an unusable top contributes its clean tiles
+    # instead of being kept or discarded whole. tile_cnr_min <= 0 is a report-only pass.
+    tile_cnr_keep: dict[Path, list[bool]] = {}
+    if getattr(request, "tile_cnr_gate", False):
+        from bfs2.training.labelfree_tile_cnr import apply_tile_cnr_gate, write_tile_cnr_csv
+
+        gate = apply_tile_cnr_gate(staging.train_pairs, request, roi, request.tile_overlap)
+        tile_cnr_keep = gate.flags_by_input_path
+        if gate.rows:
+            tile_cnr_csv = write_tile_cnr_csv(gate.rows, output_root / "tile_cnr_gate.csv")
+            logger.info(
+                "Tile CNR gate (min=%.2f, measure=%s): %d tile(s) across %d stack(s), %d measurable, %d rejected -> %s",
+                float(getattr(request, "tile_cnr_min", 0.0) or 0.0),
+                (getattr(request, "tile_cnr_fl_source", "") or request.fl_source),
+                gate.n_tiles,
+                len(staging.train_pairs),
+                gate.n_measurable,
+                gate.n_rejected,
+                tile_cnr_csv,
+            )
+
     # ---- Per-stack report stats (z-slices / tiles / oversample tiles), built once ----
     from bfs2.preprocessing.label_free_prediction import tile_starts as _tile_starts
     from bfs2.training.labelfree_report import StackStat
 
     stack_stats: list[StackStat] = []
     _stat_rng = np.random.default_rng(request.seed)
+    # Flags AFTER the per-tile CNR filter, keyed by input_path. The crops_per_epoch block below
+    # re-reads them and gates on len(flags) == s.n_tiles, so it must see the same filtered list
+    # the stats loop counted -- otherwise the report silently drops the oversample boost.
+    report_flags: dict[Path, list[bool]] = {}
     for p in staging.train_pairs:
         spatial = _volume_shape(p.input_path)
         coords = _tile_starts(spatial, tuple(roi), request.tile_overlap)
-        n_tiles = len(coords)
         flags = oversample_flags.get(p.input_path, [])
+        # Apply the same tile filter _iter_stack_tiles does, or the report counts tiles the model
+        # never sees: crops_per_epoch / crops_seen_total are what runs are budget-matched on.
+        keep = tile_cnr_keep.get(p.input_path)
+        if keep:
+            from bfs2.training.labelfree_tile_cnr import filter_tiles as _filter_tiles
+
+            coords, filtered = _filter_tiles(coords, flags or None, keep)
+            flags = list(filtered or [])
+        report_flags[p.input_path] = flags
+        n_tiles = len(coords)
         # Tiles actually trained/epoch: derive from the SAME per-stack sampling order the training
         # loop draws -- random crops (max(1, patches_per_volume)) for patch_sampling="random", or the
         # (possibly duplicated) oversampled/permuted tile order for "tile" -- then apply the loop's
@@ -1613,8 +1705,9 @@ def finetune_labelfree(
         _rep_rng = np.random.default_rng(request.seed)
         crops_per_epoch, boosted_over = 0, 0
         for p, s in zip(staging.train_pairs, stack_stats, strict=False):
-            # input_path, not stem (#618): stems collide across plates.
-            flags = oversample_flags.get(p.input_path, [])
+            # input_path, not stem (#618): stems collide across plates. report_flags, not
+            # oversample_flags: these must be the CNR-filtered flags the stats loop counted.
+            flags = report_flags.get(p.input_path, [])
             if flags and len(flags) == s.n_tiles:
                 # Not `order`: that name already holds the list[tuple[int, ...]]
                 # coordinate order from the stack-stats loop above, whereas _bos
@@ -1639,7 +1732,7 @@ def finetune_labelfree(
     plateau_epoch: int | None = None
     best_test_loss = float("inf")
     # Best (lowest test-loss) backbone weights seen so far, kept on CPU. The final saved
-    # model.ckpt is this pre-overfit checkpoint -- not the last epoch -- so early-stop +
+    # The saved checkpoint is this pre-overfit one -- not the last epoch -- so early-stop +
     # snapshots protect against overfitting. None until the first held-out eval (or when
     # there is no test set), in which case the last epoch's weights are saved as before.
     best_backbone_state: dict[str, torch.Tensor] | None = None
@@ -1664,7 +1757,13 @@ def finetune_labelfree(
             stack_w = _load_boundary_weight_cpu(pair, _tgt_spatial) if needs_weight else None
             stack_fg = _load_foreground_cpu(pair, _tgt_spatial) if needs_fg else None
             for x, y, w, fg in iter_tiles(
-                stack_in, stack_tgt, oversample_flags.get(pair.input_path), stack_w, stack_fg, drop_last=drop_partial
+                stack_in,
+                stack_tgt,
+                oversample_flags.get(pair.input_path),
+                stack_w,
+                stack_fg,
+                drop_last=drop_partial,
+                cnr_keep=tile_cnr_keep.get(pair.input_path),
             ):
                 if request.augment:
                     from bfs2.training.labelfree_augment import augment_batch
@@ -1792,7 +1891,7 @@ def finetune_labelfree(
         per_epoch_s.append(time.monotonic() - _epoch_start)
 
         # Track the best (lowest) test-loss epoch (1-based) for the plateau report, and snapshot
-        # its backbone weights to CPU so the final model.ckpt is the best (pre-overfit) checkpoint.
+        # its backbone weights to CPU so the saved checkpoint is the best (pre-overfit) one.
         if test_losses and test_losses[-1] < best_test_loss:
             best_test_loss = test_losses[-1]
             plateau_epoch = epoch + 1
@@ -1832,12 +1931,21 @@ def finetune_labelfree(
             )
             break
 
-    # ---- Write a drop-in model directory (model.ckpt + config.yaml) ----
+    # ---- Write a drop-in model directory (<run>_epoch<NNN>.ckpt + config.yaml) ----
     output_root.mkdir(parents=True, exist_ok=True)
-    ckpt_path = output_root / "model.ckpt"
+    # Name the checkpoint after the run and the epoch whose weights it actually holds, so a
+    # file lifted out of its directory still says where it came from. A generic "model.ckpt"
+    # loses both the arm and the epoch the moment it is copied, and this trainer restores the
+    # BEST test-loss epoch -- rarely the last one -- so the epoch is not guessable from the log.
+    # Discovery accepts any root-level *.ckpt (_find_checkpoint_file), so this stays drop-in.
+    # plateau_epoch and best_backbone_state are set together, so a None plateau means there was
+    # no held-out set to select on and these weights are simply the last epoch's.
+    ckpt_epoch = epochs_completed if plateau_epoch is None else plateau_epoch
+    ckpt_name = f"{output_root.name}_epoch{ckpt_epoch:03d}.ckpt"
+    ckpt_path = output_root / ckpt_name
     # Unwrap DataParallel so the saved keys/inference use the bare backbone (no "module." prefix).
     core = model.module if isinstance(model, torch.nn.DataParallel) else model  # _LFForward wrapper
-    # Restore the best (lowest test-loss) weights so the saved model.ckpt AND the held-out eval
+    # Restore the best (lowest test-loss) weights so the saved checkpoint AND the held-out eval
     # below reflect the pre-overfit checkpoint rather than the last (possibly overfit) epoch.
     if best_backbone_state is not None:
         core.backbone.load_state_dict(best_backbone_state)
@@ -1856,17 +1964,14 @@ def finetune_labelfree(
         if "deep_supervision_heads" not in k
     }
     torch.save(
-        {
-            "state_dict": backbone_state,
-            "hyper_parameters": {
-                "inference_args": {
-                    "roi_size": list(roi),
-                    "overlap": request.overlap,
-                    "sw_batch_size": request.sw_batch_size,
-                    "mode": mode,
-                }
-            },
-        },
+        build_checkpoint_payload(
+            backbone_state,
+            backbone_cfg,
+            roi=roi,
+            overlap=request.overlap,
+            sw_batch_size=request.sw_batch_size,
+            mode=mode,
+        ),
         str(ckpt_path),
     )
     emit_inference_config(
@@ -1923,6 +2028,8 @@ def finetune_labelfree(
         cnr_gate_csv=str(staging.crop_cnr_gate_csv) if getattr(staging, "crop_cnr_gate_csv", None) else None,
         total_runtime_s=float(total_runtime_s),
         per_epoch_s=[float(s) for s in per_epoch_s],
+        checkpoint_name=ckpt_name,
+        checkpoint_is_best=best_backbone_state is not None,
     )
     report_md_path, report_json_path = write_run_report(report, output_root)
 

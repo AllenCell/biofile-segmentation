@@ -1635,6 +1635,9 @@ class BFS2CLI:
         cnr_gate_min_good_fraction: float = 0.3,
         cnr_gate_fl_source: str = "raw",
         cnr_gate_require_both: bool = False,
+        tile_cnr_gate: bool = False,
+        tile_cnr_min: float = 0.0,
+        tile_cnr_fl_source: str = "raw",
         recursive: bool = True,
         gpu: bool = True,
         gpu_device: int = 0,
@@ -1668,7 +1671,7 @@ class BFS2CLI:
         project's processing_parameters.csv. ``fl_source`` picks the raw or preprocessed
         target channel — train one model per source to test whether fluorescence
         z-attenuation is a property of the training data. The trained model directory
-        (``model.ckpt`` + ``config.yaml``) drops straight into the label-free preprocessing path.
+        (``<model_name>_epoch<NNN>.ckpt`` + ``config.yaml``) drops straight into the label-free preprocessing path.
 
         Args:
             project_dirs: Comma-separated BFS project folders (autodiscovery mode).
@@ -1753,6 +1756,18 @@ class BFS2CLI:
                 condition-invariant; recommended), "" = the training fl_source, or a folder name.
             cnr_gate_require_both: Also gate on the other compartment (cell fades first); reject a
                 crop when either compartment's high-z tail fails.
+            tile_cnr_gate: Per-TILE local-CNR gate, independent of the stack gate above (both may
+                be on). Scores each training tile against the background of its OWN z-planes and
+                drops only the attenuated tiles, so a stack with a clean bottom and an unusable
+                top contributes its clean tiles instead of being kept or discarded whole. Writes
+                tile_cnr_gate.csv.
+            tile_cnr_min: Local-CNR floor a tile must clear. NOT comparable to cnr_gate_min -- the
+                stack gate normalises against one whole-volume background (depth-biased ~5x),
+                this one against the tile's own planes, so the scales differ and each needs its
+                own threshold. <= 0 rejects nothing and still writes the CSV (report-only pass
+                for finding the threshold).
+            tile_cnr_fl_source: Fluorescence the tile gate measures on ("raw" = intrinsic, so an
+                upstream correction cannot hide a faded tile; "" = the training fl_source).
             recursive: (suffix mode) search dataset_dirs recursively.
             gpu: Use GPU acceleration.
             gpu_device: GPU device index.
@@ -1959,6 +1974,9 @@ class BFS2CLI:
             cnr_gate_min_good_fraction=cnr_gate_min_good_fraction,
             cnr_gate_fl_source=cnr_gate_fl_source,
             cnr_gate_require_both=cnr_gate_require_both,
+            tile_cnr_gate=tile_cnr_gate,
+            tile_cnr_min=tile_cnr_min,
+            tile_cnr_fl_source=tile_cnr_fl_source,
             recursive=recursive,
             use_gpu=gpu,
             gpu_device=gpu_device,
@@ -2076,6 +2094,9 @@ class BFS2CLI:
         cnr_gate_min_good_fraction: float = 0.3,
         cnr_gate_fl_source: str = "raw",
         cnr_gate_require_both: bool = False,
+        tile_cnr_gate: bool = False,
+        tile_cnr_min: float = 0.0,
+        tile_cnr_fl_source: str = "raw",
         gpu: bool = True,
         seed: int = 0,
     ) -> int:
@@ -2322,6 +2343,9 @@ class BFS2CLI:
             cnr_gate_min_good_fraction=cnr_gate_min_good_fraction,
             cnr_gate_fl_source=cnr_gate_fl_source,
             cnr_gate_require_both=cnr_gate_require_both,
+            tile_cnr_gate=tile_cnr_gate,
+            tile_cnr_min=tile_cnr_min,
+            tile_cnr_fl_source=tile_cnr_fl_source,
             use_gpu=gpu,
             gpu_device=devices[0] if devices else 0,
             seed=seed,

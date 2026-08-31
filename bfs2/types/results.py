@@ -246,7 +246,7 @@ class LabelFreeTrainingResult(BaseResult):
     Result from fine-tuning a label-free (brightfield -> fluorescence) model.
 
     Attributes:
-        model_path: Path to the trained model directory (model.ckpt + config.yaml),
+        model_path: Path to the trained model directory (<model_name>_epoch<NNN>.ckpt + config.yaml),
             drop-in for the label-free preprocessing inference path.
         base_model: Registry architecture key the fine-tune started from.
         base_ckpt: Released checkpoint that supplied the starting weights.

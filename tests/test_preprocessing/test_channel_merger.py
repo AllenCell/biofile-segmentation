@@ -157,13 +157,17 @@ def test_merge_nuclei_channels_reuses_existing_when_not_overwrite(
         method="sum",
     )
     merged_file = next(scene.glob("*_C2_T0001.tif"))
-    original_mtime = merged_file.stat().st_mtime_ns
+    original = tifffile.imread(str(merged_file))
 
     # Tamper with merged content so we can detect rewrite
     tampered = np.full((3, 4, 4), 12345, dtype=np.uint16)
     tifffile.imwrite(str(merged_file), tampered, compression="zlib")
-    tampered_mtime = merged_file.stat().st_mtime_ns
-    assert tampered_mtime != original_mtime
+    # Confirm the tamper landed by CONTENT, not mtime. Two rapid writes can share a single
+    # Windows filesystem timestamp tick, so `st_mtime_ns` inequality is not a valid probe --
+    # it failed deterministically on the Windows runner (`assert <n> != <same n>`) while
+    # passing on Linux. Content is exact on every platform, and this assertion is only
+    # scaffolding: the real check is that the tampered bytes SURVIVE the second call below.
+    assert not np.array_equal(tifffile.imread(str(merged_file)), original)
 
     # Re-run without overwrite — tampered file should remain
     merge_nuclei_channels(

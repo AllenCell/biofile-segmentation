@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -175,42 +175,126 @@ def _scene_num(name: object) -> str:
     return m.group(1) if m else str(name)
 
 
-def load_object_class_lut(predictions_csv, min_confidence: float = 0.0) -> dict[tuple[str, int], str]:
-    """Build ``{(scene_num, object_id): predicted_class}`` from a BFS predictions CSV.
+def _volume_scene_id(name: object) -> str:
+    """Strip a per-object eval ``volume`` back to its predictions ``scene_id``.
 
-    Keyed by scene NUMBER (``S<n>``) + object id so it joins to per-object eval tables whose
-    ``volume`` carries a dataset-dir prefix and a ``_C<n>_T<n>`` suffix the predictions
-    ``scene_id`` lacks. Object ids are scene-local, so the scene key is required. Rows below
-    ``min_confidence`` are dropped when a ``confidence`` column exists. Classes are lower-cased.
+    A ``volume`` is the scene folder name plus the timepoint (and sometimes channel) suffix
+    the eval table carries and ``scene_id`` does not -- e.g.
+    ``004_3500008811_20260623_B2_4_S0_T0001`` -> ``004_3500008811_20260623_B2_4_S0``.
+    """
+    return re.sub(r"(?:_C\d+)?(?:_T\d+)+$", "", str(name))
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectClassLut:
+    """``{(scene_key, object_id): predicted_class}`` plus the lookup order it was built for.
+
+    The builder emits TWO kinds of scene key -- the full ``scene_id`` and, only for tokens
+    owning exactly one scene, the bare ``S<n>`` token. Which order a caller tries them in is
+    therefore not a free choice: token-first collapses every scene of a one-scene-per-file
+    dataset onto ``S0`` and silently mislabels most of the table. That rule lived in the
+    consumer, one module away from the builder that makes it true; :meth:`lookup` is the single
+    place it is now expressed.
+
+    Truthiness and ``len()`` behave like the mapping this replaced, so callers testing
+    ``lut or None`` keep working.
+    """
+
+    entries: Mapping[tuple[str, int], str]
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def __bool__(self) -> bool:
+        return bool(self.entries)
+
+    def lookup(self, volume: object, object_id: int) -> str:
+        """Class for an object in ``volume``, or ``""`` when it is not in the table.
+
+        Full scene id first (recovered from ``volume`` by stripping the trailing
+        ``_C<n>``/``_T<n>``), then the scene-NUMBER token as a fallback for eval tables whose
+        ``volume`` carries a dataset-dir prefix the predictions ``scene_id`` lacks.
+        """
+        oid = int(object_id)
+        hit = self.entries.get((_volume_scene_id(volume), oid))
+        if hit:
+            return hit
+        return self.entries.get((_scene_num(volume), oid), "")
+
+    @classmethod
+    def coerce(cls, value: ObjectClassLut | Mapping[tuple[str, int], str] | None) -> ObjectClassLut:
+        """Accept an existing result or a raw mapping (callers and tests build literals)."""
+        # isinstance against `cls` does not narrow the union for mypy; name the class.
+        if isinstance(value, ObjectClassLut):
+            return value
+        return cls(entries=dict(value) if value else {})
+
+
+def load_object_class_lut(predictions_csv, min_confidence: float = 0.0) -> ObjectClassLut:
+    """Build ``{(scene_key, object_id): predicted_class}`` from a BFS predictions CSV.
+
+    Keyed on the FULL ``scene_id`` plus object id. Object ids are scene-local, so the scene
+    key carries the join; :func:`apply_object_classes` recovers it from a ``volume`` by
+    stripping the trailing ``_C<n>``/``_T<n>`` suffix (:func:`_volume_scene_id`).
+
+    A scene-NUMBER (``S<n>``) key is also emitted, but only for tokens that identify exactly
+    one scene, as a fallback for eval tables whose ``volume`` carries a dataset-dir prefix
+    that the predictions ``scene_id`` lacks. Keying on the token alone is NOT safe in general:
+    one scene per file (each well its own file, every scene named ``S0``) makes every scene
+    collide on ``S0``, and the surviving entry wins -- which silently mislabelled ~85% of the
+    rows of an 18-scene, 8368-object table before this was keyed on the full scene_id.
+
+    Rows below ``min_confidence`` are dropped when a ``confidence`` column exists. Classes
+    are lower-cased.
     """
     import pandas as pd
 
     df = pd.read_csv(predictions_csv)
     if "object_id" not in df.columns or "predicted_class" not in df.columns or "scene_id" not in df.columns:
         logger.warning("Predictions CSV %s lacks scene_id/object_id/predicted_class; ignoring.", predictions_csv)
-        return {}
+        return ObjectClassLut(entries={})
     if min_confidence > 0.0 and "confidence" in df.columns:
         df = df[df["confidence"] >= min_confidence]
-    return {
-        (_scene_num(s), int(o)): str(c).lower()
-        for s, o, c in zip(df["scene_id"], df["object_id"], df["predicted_class"], strict=False)
-    }
+
+    scenes = {str(s) for s in df["scene_id"]}
+    # Only tokens owned by a single scene may serve as a fallback key.
+    token_owners: dict[str, set[str]] = {}
+    for s in scenes:
+        token_owners.setdefault(_scene_num(s), set()).add(s)
+    unique_tokens = {t for t, owners in token_owners.items() if len(owners) == 1}
+    if len(scenes) > 1 and not unique_tokens:
+        logger.debug(
+            "Predictions %s: all %d scenes share one scene-number token; joining on full scene_id only.",
+            predictions_csv,
+            len(scenes),
+        )
+
+    lut: dict[tuple[str, int], str] = {}
+    for s, o, c in zip(df["scene_id"], df["object_id"], df["predicted_class"], strict=False):
+        cls = str(c).lower()
+        lut[(str(s), int(o))] = cls
+        tok = _scene_num(s)
+        if tok in unique_tokens:
+            lut[(tok, int(o))] = cls
+    return ObjectClassLut(entries=lut)
 
 
-def apply_object_classes(df, class_lut: dict[tuple[str, int], str], skip_classes=None):
+def apply_object_classes(df, class_lut: ObjectClassLut | Mapping[tuple[str, int], str], skip_classes=None):
     """Add a ``gt_class`` column to a per-object table and optionally drop skipped classes.
 
-    ``df`` must carry ``volume`` and ``gt_label``; the (scene_num, gt_label) key looks up the
-    class in ``class_lut`` (empty string when absent). When ``skip_classes`` is given, rows in
-    those classes (e.g. ``{"apoptotic"}``) are removed so they are excluded from downstream
-    accuracy / IoU / CNR aggregation. Pure DataFrame transform (no I/O).
+    ``df`` must carry ``volume`` and ``gt_label``. The full scene id recovered from ``volume``
+    (:func:`_volume_scene_id`) is tried first, then the scene-NUMBER token as a fallback for
+    volumes carrying a dataset-dir prefix the predictions ``scene_id`` lacks. Trying the token
+    first would collapse every scene of a one-scene-per-file dataset onto ``S0``. Missing
+    lookups yield an empty string. When ``skip_classes`` is given, rows in those classes (e.g.
+    ``{"apoptotic"}``) are removed so they are excluded from downstream accuracy / IoU / CNR
+    aggregation. Pure DataFrame transform (no I/O).
     """
     if df is None or len(df) == 0:
         return df
     df = df.copy()
-    df["gt_class"] = [
-        class_lut.get((_scene_num(v), int(g)), "") for v, g in zip(df["volume"], df["gt_label"], strict=False)
-    ]
+    lut = ObjectClassLut.coerce(class_lut)
+    df["gt_class"] = [lut.lookup(v, g) for v, g in zip(df["volume"], df["gt_label"], strict=False)]
     if skip_classes:
         skip = {s.lower() for s in skip_classes}
         df = df[~df["gt_class"].isin(skip)].reset_index(drop=True)

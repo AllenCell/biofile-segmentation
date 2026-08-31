@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -41,6 +42,9 @@ from bfs2.training.volumetric_eval import (
     write_volumetric_object_eval_csv,
 )
 from bfs2.utils.logging_setup import get_logger
+
+if TYPE_CHECKING:
+    from bfs2.training.class_filter import ObjectClassLut
 
 logger = get_logger(__name__)
 
@@ -467,7 +471,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     out_max: float | None = None,
     out_max_percentile: float = 99.0,
     out_min_mode_offset_bins: int = 0,
-    class_lut: dict | None = None,
+    class_lut: ObjectClassLut | None = None,
     skip_classes: set[str] | None = None,
     cell_composite: bool = False,
     nuclei_channel_index: int = 1,
@@ -475,7 +479,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     """Synthesize nuclei from brightfield, segment, and benchmark vs ground-truth masks.
 
     Reuses BFS's production label-free inference (``LabelFreePredictor``, pointed at the
-    freshly-trained ``model_dir`` = ``config.yaml`` + ``model.ckpt``) to synthesize the
+    freshly-trained ``model_dir`` = ``config.yaml`` + a ``*.ckpt``) to synthesize the
     nuclei channel from brightfield, then segments it with ``seg_model`` (the project's
     Cellpose nuclei model) exactly as the segment stage would. Predicted objects are matched
     against the existing ground-truth mask (resolved via :func:`resolve_gold_mask_path`);
@@ -494,7 +498,7 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
     import tifffile
     from cellpose import metrics
 
-    from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+    from bfs2.preprocessing.label_free_prediction import LabelFreePredictor, _find_checkpoint_file
     from bfs2.training.labelfree_trainer import _load_volume
 
     if not test_pairs:
@@ -506,9 +510,23 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
         prediction_dir.mkdir(parents=True, exist_ok=True)
 
     model_dir = Path(model_dir)
+    if ckpt_path:
+        resolved_ckpt = Path(ckpt_path)
+    else:
+        # The trainer stamps the run + best epoch into the filename, so there is no fixed name
+        # to hardcode here; reuse the same discovery the preprocessing path uses (it accepts a
+        # stamped name and legacy model.ckpt alike).
+        found = _find_checkpoint_file(model_dir)
+        if found is None:
+            raise FileNotFoundError(
+                f"No model checkpoint found in {model_dir}. Expected a '*.ckpt' written by the "
+                f"label-free trainer (e.g. '{model_dir.name}_epoch090.ckpt'), or pass ckpt_path "
+                f"explicitly."
+            )
+        resolved_ckpt = found
     predictor = LabelFreePredictor(
         config_path=model_dir / "config.yaml",
-        ckpt_path=Path(ckpt_path) if ckpt_path else model_dir / "model.ckpt",
+        ckpt_path=resolved_ckpt,
         device=device,
         roi_size_override=list(roi_size) if roi_size else None,
         overlap=overlap,
@@ -550,11 +568,19 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                 )
 
             pred_fl = LabelFreePredictor.rescale_float_to_uint16(pred_float, eff_out_min, eff_out_max)
+            # Every write below is compressed: a sweep arm emits one prediction + one mask per
+            # held-out stack and these were shipping raw (3.7 GB per arm). Measured on a
+            # 274x621x724 stack: the uint16 prediction 246 -> 158 MB (1.6x) and the int32 mask
+            # 493 -> 1.9 MB (257x, it is mostly-zero label runs), both in ~0.2 s. zlib rather
+            # than zstd -- it beat zstd on the prediction (the file that dominates the total) and
+            # needs no imagecodecs, matching trainer.py's writer.
             if save_predictions:
-                tifffile.imwrite(prediction_dir / f"{pair.stem}_pred_{compartment}.tif", pred_fl)
+                tifffile.imwrite(prediction_dir / f"{pair.stem}_pred_{compartment}.tif", pred_fl, compression="zlib")
             if save_float32_predictions:
                 tifffile.imwrite(
-                    prediction_dir / f"{pair.stem}_pred_{compartment}_float32.tif", pred_float.astype(np.float32)
+                    prediction_dir / f"{pair.stem}_pred_{compartment}_float32.tif",
+                    pred_float.astype(np.float32),
+                    compression="zlib",
                 )
 
             # Cell gold masks were made from a 2-channel composite (real nuclei + real cyto), so
@@ -591,7 +617,9 @@ def run_labelfree_segmentation_eval(  # pragma: no cover - requires torch + cell
                 )
             if save_masks:
                 tifffile.imwrite(
-                    prediction_dir / f"{pair.stem}_pred_{compartment}_masks.tif", pred_masks.astype(np.int32)
+                    prediction_dir / f"{pair.stem}_pred_{compartment}_masks.tif",
+                    pred_masks.astype(np.int32),
+                    compression="zlib",
                 )
             gold_masks = _load_volume(gold_path).astype(np.int32)
             # Intrinsic contrast reference: the real fluorescence target.
@@ -818,8 +846,20 @@ def run_training_seg_eval(
             )
             return
 
+        from bfs2.utils.gpu_scheduler import make_torch_device
+
         device = f"cuda:{request.gpu_device}" if request.use_gpu else "cpu"
-        seg_model = models.CellposeModel(gpu=request.use_gpu, pretrained_model=str(seg_model_path), device=None)
+        # Cellpose ignores torch.cuda.set_device(), so the ambient bind_gpu_device() around
+        # the eval call cannot move a model that already resolved its own device. Passing
+        # device=None let Cellpose pick cuda:0 for EVERY run: on a 2-GPU box two concurrent
+        # fine-tunes both segmented on GPU 0 (~1.55x slower) while GPU 1 sat at 12 W, and a
+        # --gpu-device 1 run put its label-free prediction on GPU 1 and its segmentation on
+        # GPU 0. Pass the torch.device explicitly, as the segment orchestrator does.
+        seg_model = models.CellposeModel(
+            gpu=request.use_gpu,
+            pretrained_model=str(seg_model_path),
+            device=make_torch_device(request.gpu_device, use_gpu=request.use_gpu),
+        )
         condition = request.fl_source  # preserve the actual source label (raw / preprocessed / folder)
 
         # Fixed-gold override: score against a single fl_source's gold masks + intensity reference

@@ -8,6 +8,7 @@ signal at all.
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 
@@ -420,3 +421,108 @@ def test_windows_tests_keep_their_temp_files_inside_a_defender_exclusion():
         assert re.search(rf"(?m)^\s*{re.escape(var)} = \$tempRoot\s*$", body), (
             f"{var} must be redirected too, so tempfile-using libraries follow pytest"
         )
+
+
+@pytest.mark.unit
+def test_verify_gate_hook_mypy_flags_match_ci():
+    """Test that the Stop-hook's mypy invocation matches CI's exactly.
+
+    The hook blocks turn-end; CI blocks merges. If the hook is STRICTER than CI it fails on
+    errors nobody is required to fix, which trains people to ignore it. Bare `mypy bfs2/`
+    enables the PEP-484 implicit-Optional error that CI suppresses -- 245 errors across 59
+    files on a tree CI reports clean (mypy 1.19.1, 2026-08-24). Keep the two in step.
+    """
+    wf = (REPO_ROOT / ".github/workflows/test.yml").read_text(encoding="utf-8")
+    m = re.search(r"Run type checking with mypy\s*\n\s*run:\s*(?P<cmd>.+)", wf)
+    assert m, "could not find CI's mypy step in test.yml"
+    ci_cmd = m.group("cmd").strip()
+
+    # Load the hook and read the argv it ACTUALLY runs. Reconstructing the command from the
+    # MYPY_CI_FLAGS constant would pass even if CHECKS stopped using it (a bare `mypy bfs2/`
+    # entry alongside an untouched constant), which is precisely the drift under test. The
+    # module is import-safe: only assignments and defs at module level, main() is __main__-gated.
+    spec = importlib.util.spec_from_file_location(
+        "bfs2_verify_gate_hook", REPO_ROOT / ".claude/hooks/verify_gate.py"
+    )
+    assert spec and spec.loader, "could not load .claude/hooks/verify_gate.py"
+    hook_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook_mod)
+
+    mypy_argvs = [argv for argv, _name in hook_mod.CHECKS if argv and argv[0] == "mypy"]
+    assert len(mypy_argvs) == 1, f"expected exactly one mypy entry in CHECKS, got {mypy_argvs}"
+    hook_cmd = " ".join(mypy_argvs[0])
+
+    assert hook_cmd == ci_cmd, (
+        f"Stop-hook mypy command drifted from CI.\n  CI  : {ci_cmd}\n  hook: {hook_cmd}\n"
+        f"Update MYPY_CI_FLAGS in .claude/hooks/verify_gate.py to match test.yml."
+    )
+    # The flags must come from the shared constant, not be re-typed inline in CHECKS.
+    assert hook_mod.MYPY_CI_FLAGS, "verify_gate.py no longer declares MYPY_CI_FLAGS"
+    for flag in hook_mod.MYPY_CI_FLAGS:
+        assert flag in mypy_argvs[0], f"CHECKS' mypy entry does not carry MYPY_CI_FLAGS ({flag} missing)"
+
+
+@pytest.mark.unit
+def test_workflow_docs_have_no_broken_internal_anchors():
+    """Test that every #anchor in docs/workflows/** resolves to a generated heading id.
+
+    The HTML generator slugifies headings by collapsing runs of hyphens, so a hand-written
+    slug like `#experiment-3--the-2026-08-sweep` (from `### Experiment 3 — the …`) silently
+    resolves to nothing. Nothing else catches it: the build succeeds, --check passes, and the
+    link is simply dead in the rendered page. Validate against the GENERATED ids rather than
+    re-implementing the slugifier, so this test cannot drift from the generator.
+    """
+    doc_dir = REPO_ROOT / "docs" / "workflows"
+    ids: dict[str, set[str]] = {}
+    for html in doc_dir.rglob("*.html"):
+        ids[html.stem] = set(re.findall(r'id="([^"]+)"', html.read_text(encoding="utf-8")))
+
+    broken: list[str] = []
+    for md in doc_dir.rglob("*.md"):
+        if md.stem not in ids:
+            continue  # markdown with no generated page (e.g. CONTRIBUTING) — nothing to check
+        text = md.read_text(encoding="utf-8")
+        for anchor in sorted(set(re.findall(r"\]\(#([^)]+)\)", text))):
+            if anchor not in ids[md.stem]:
+                broken.append(f"{md.name}#{anchor}")
+        for target, anchor in re.findall(r"\]\(([\w.-]+)\.md#([^)]+)\)", text):
+            if target in ids and anchor not in ids[target]:
+                broken.append(f"{md.name} -> {target}.md#{anchor}")
+
+    assert not broken, "Broken internal anchors in docs/workflows (regenerate HTML first):\n  " + "\n  ".join(broken)
+
+
+def _github_heading_slug(heading: str) -> str:
+    """GitHub's heading slug: lowercase, drop punctuation, spaces to hyphens, runs KEPT."""
+    return re.sub(r"\s", "-", re.sub(r"[^\w\s-]", "", heading.strip().lower()))
+
+
+@pytest.mark.unit
+def test_workflow_doc_anchors_also_resolve_when_github_renders_the_markdown():
+    """Test that every #anchor also resolves in GitHub's renderer, not just the generated page.
+
+    The two sluggers disagree: build_workflow_html.py COLLAPSES runs of hyphens, GitHub does
+    not. So `## Crop budget: ``--tile-overlap`` is ...` becomes
+    `crop-budget-tile-overlap-...` in the published page but `crop-budget---tile-overlap-...`
+    on github.com. A link written for one is dead in the other, and validating against the
+    generated ids alone (the test above) passes happily -- 11 such links shipped that way.
+    Anything the two sluggers disagree about needs an explicit `<a id="...">`, which both honour.
+    """
+    doc_dir = REPO_ROOT / "docs" / "workflows"
+    broken: list[str] = []
+    for md in doc_dir.rglob("*.md"):
+        text = md.read_text(encoding="utf-8")
+        targets = {
+            _github_heading_slug(line.lstrip("#").strip())
+            for line in text.splitlines()
+            if re.match(r"^#{1,6}\s", line)
+        }
+        targets |= set(re.findall(r'<a id="([^"]+)">', text))
+        for anchor in sorted(set(re.findall(r"\]\(#([^)]+)\)", text))):
+            if anchor not in targets:
+                broken.append(f"{md.name}#{anchor}")
+
+    assert not broken, (
+        "Internal anchors that GitHub's markdown renderer cannot resolve (add an explicit "
+        '<a id="..."></a> before the heading):\n  ' + "\n  ".join(broken)
+    )

@@ -21,6 +21,10 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # never executed: this module must not import CuPy-pulling modules at import time
+    from bfs2.training.class_filter import ObjectClassLut
 
 
 def _warm_cublas(device: int) -> None:
@@ -68,7 +72,7 @@ def _run_volume(model, metrics, np, spec, device) -> dict:
     mask_suffix = spec.get("mask_suffix", "_cp_masks.tif")
     reference_image_dir = spec.get("reference_image_dir") or None
     skip_classes = {c.lower() for c in spec.get("eval_skip_classes") or []}
-    class_lut: dict = {}
+    class_lut: ObjectClassLut | None = None
     if skip_classes and spec.get("classification_csv"):
         from bfs2.training.class_filter import load_object_class_lut
 

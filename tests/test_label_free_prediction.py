@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 # The label_free_prediction module imports torch at module level.
@@ -229,6 +230,22 @@ class TestFindCheckpointFile:
         result = _find_checkpoint_file(tmp_path)
         assert result is not None
         assert result.suffix == ".ckpt"
+
+    @pytest.mark.unit
+    def test_finds_trainer_stamped_ckpt_and_not_a_snapshot(self, tmp_path):
+        """A run dir written by the label-free trainer resolves to its stamped root checkpoint.
+
+        The trainer names the file ``<run>_epoch<NNN>.ckpt`` (no more generic model.ckpt) and
+        writes periodic ``snapshots/``. Discovery must return the root file -- the snapshot is a
+        mid-training epoch, not the best-test-loss restore.
+        """
+        from bfs2.preprocessing.label_free_prediction import _find_checkpoint_file
+
+        (tmp_path / "n_l1gb_nogate_epoch090.ckpt").write_bytes(b"best")
+        snaps = tmp_path / "snapshots"
+        snaps.mkdir()
+        (snaps / "model_epoch100_20260824-024710.ckpt").write_bytes(b"snapshot")
+        assert _find_checkpoint_file(tmp_path) == tmp_path / "n_l1gb_nogate_epoch090.ckpt"
 
     @pytest.mark.unit
     def test_finds_last_ckpt_in_checkpoints_dir(self, tmp_path):
@@ -551,3 +568,96 @@ class TestTileStarts:
         # dim0: 0,16 ; dim1: 0,16 ; dim2: 0 -> 2*2*1 = 4 tiles
         assert len(starts) == 4
         assert set(starts) == {(0, 0, 0), (0, 16, 0), (16, 0, 0), (16, 16, 0)}
+
+
+class TestRescaleFloatToUint16Transfers:
+    """Tests for the float32 -> uint16 transfer curves."""
+
+    @staticmethod
+    def _vol():
+        return np.linspace(0.0, 1.0, 11, dtype=np.float32)
+
+    @pytest.mark.unit
+    def test_linear_is_the_default_and_unchanged(self):
+        """Test that the default is the historical linear stretch (the preprocessing path)."""
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = self._vol()
+        out = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0)
+        assert out[0] == 0 and out[-1] == 65535
+        assert abs(int(out[5]) - 32767) <= 1  # midpoint stays the midpoint
+        explicit = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="linear")
+        assert np.array_equal(out, explicit)
+
+    @pytest.mark.unit
+    def test_gamma_below_one_expands_the_dark_end(self):
+        """Test that gamma<1 lifts the low range, which is where the cell signal sits.
+
+        This is the whole point: at a white point high enough to stop clipping interiors, a
+        linear map puts the in-mask median around 12% of the range; a square root moves it to
+        ~35% without touching the endpoints.
+        """
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = np.array([0.12], dtype=np.float32)
+        lin = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0)
+        gam = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="gamma", gamma=0.5)
+        assert gam[0] > lin[0]
+        assert abs(gam[0] / 65535.0 - 0.12**0.5) < 1e-3
+        # Endpoints are fixed points of every curve, so out_min/out_max keep their meaning.
+        ends = np.array([0.0, 1.0], dtype=np.float32)
+        got = LabelFreePredictor.rescale_float_to_uint16(ends, 0.0, 1.0, transfer="gamma", gamma=0.5)
+        assert got[0] == 0 and got[1] == 65535
+
+    @pytest.mark.unit
+    def test_log_expands_the_dark_end_and_fixes_the_endpoints(self):
+        """Test the log curve lifts the low range and preserves 0/65535."""
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = np.array([0.0, 0.12, 1.0], dtype=np.float32)
+        out = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="log", log_k=10.0)
+        assert out[0] == 0 and out[2] == 65535
+        expected = np.log1p(10.0 * 0.12) / np.log1p(10.0)
+        assert abs(out[1] / 65535.0 - expected) < 1e-3
+
+    @pytest.mark.unit
+    def test_curves_are_monotonic_so_ordering_is_preserved(self):
+        """Test that no curve reorders intensities (segmentation depends on the ordering)."""
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = self._vol()
+        for kwargs in ({}, {"transfer": "gamma", "gamma": 0.5}, {"transfer": "log", "log_k": 10.0}):
+            out = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, **kwargs)
+            assert np.all(np.diff(out.astype(np.int64)) >= 0), kwargs
+
+    @pytest.mark.unit
+    def test_clipping_still_applies_outside_the_window(self):
+        """Test that out_min/out_max still clip under a non-linear transfer."""
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = np.array([-5.0, 0.5, 9.0], dtype=np.float32)
+        out = LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="gamma", gamma=0.5)
+        assert out[0] == 0 and out[2] == 65535
+
+    @pytest.mark.unit
+    def test_bad_transfer_arguments_raise_rather_than_silently_going_linear(self):
+        """Test that a bad curve raises: a silent linear fallback would misreport the run."""
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = self._vol()
+        with pytest.raises(ValueError, match="Unknown transfer"):
+            LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="sigmoid")
+        with pytest.raises(ValueError, match="gamma must be"):
+            LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="gamma", gamma=0.0)
+        with pytest.raises(ValueError, match="log_k must be"):
+            LabelFreePredictor.rescale_float_to_uint16(v, 0.0, 1.0, transfer="log", log_k=0.0)
+
+    @pytest.mark.unit
+    def test_degenerate_window_returns_zeros_under_every_transfer(self):
+        """Test that out_max == out_min yields zeros rather than dividing by ~0."""
+        from bfs2.preprocessing.label_free_prediction import LabelFreePredictor
+
+        v = self._vol()
+        for kwargs in ({}, {"transfer": "gamma", "gamma": 0.5}, {"transfer": "log"}):
+            out = LabelFreePredictor.rescale_float_to_uint16(v, 1.0, 1.0, **kwargs)
+            assert out.dtype == np.uint16 and not out.any(), kwargs
