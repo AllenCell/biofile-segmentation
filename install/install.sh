@@ -685,6 +685,31 @@ if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_
     fi
 fi
 
+# centrosome (cp_measure requirement, Linux x86_64 cp314 GIL). Unlike the other
+# Windows-only pre-installs above, this one IS ported to Linux: centrosome's
+# PyPI wheels stop at cp313 on EVERY platform, so 3.14 source-builds it here too
+# (which needs gcc — usually present, but not guaranteed on a minimal image).
+# cp314-only: 3.13 resolves the upstream wheel and cp314t is covered by the
+# free-threaded set below. Empty SHA => skip-with-warning; non-fatal. Mirrors
+# CENTROSOME_SHA256 / _preinstall_centrosome.
+if [ "$ACTUAL_PY_MINOR" = "3.14" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
+    # Host stays here (not in the generated pins) because this URL is rewritten
+    # between derekthirstrup/BFS and AllenCell/biofile-segmentation on mirror sync.
+    centrosome_version="$BFS_CENTROSOME_VERSION"
+    centrosome_release="https://github.com/AllenCell/biofile-segmentation/releases/download/centrosome-wheels-v${centrosome_version}"
+    centrosome_tag="$BFS_CENTROSOME_LINUX_PLATFORM_TAG"
+    centrosome_sha="$(bfs_fork_sha "CENTROSOME_SHA256" "$centrosome_tag")"
+    if [ -z "$centrosome_sha" ]; then
+        echo -e "${YELLOW}  No prebuilt centrosome cp314 wheel pinned for '${centrosome_tag}'; uv will source-build it (needs a C/C++ compiler).${NC}"
+    else
+        centrosome_url="${centrosome_release}/centrosome-${centrosome_version}-cp314-cp314-${centrosome_tag}.whl"
+        echo -e "${BLUE}  Pre-installing centrosome ${centrosome_version} prebuilt cp314 wheel (${centrosome_tag})...${NC}"
+        if ! install_verified_wheel "centrosome_cp314" "$centrosome_url" "$centrosome_sha"; then
+            echo -e "${YELLOW}  WARNING: centrosome cp314 wheel pre-install failed (non-fatal).${NC}"
+        fi
+    fi
+fi
+
 # Free-threaded set: zstandard, duckdb, numcodecs, centrosome (Linux x86_64
 # cp314t). Each carries its own auditwheel platform tag. Empty SHA => skip;
 # each package is non-fatal independently. Mirrors FREETHREADED_WHEELS.

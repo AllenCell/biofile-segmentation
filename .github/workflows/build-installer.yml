@@ -67,31 +67,48 @@ jobs:
         # fork-wheel downloads can verify TLS on end-user machines.
         run: pip install pyinstaller certifi truststore
 
-      - name: Stage prebuilt mahotas wheels for bundling (Windows)
-        # mahotas has no PyPI win_amd64 wheel for cp313/cp314, so the installer
-        # downloads a prebuilt one at runtime — which 404s on end-user machines
-        # because the wheel-release repo isn't public. Bundle the wheels into the
-        # .exe instead. Fetch from this repo's own release with the workflow
-        # token (works for the private personal repo and the AllenCell mirror
-        # alike); non-fatal so a missing release doesn't block the build (the
-        # installer still has its runtime download fallback). Windows-only: the
-        # wheels are win_amd64 and only the Windows installer pre-installs them.
-        if: runner.os == 'Windows'
+      - name: Stage prebuilt dependency wheels for bundling
+        # mahotas and centrosome (both cp_measure deps) have no PyPI wheel at the
+        # ABIs we ship, so the installer downloads a prebuilt one at runtime —
+        # which 404s on end-user machines because the wheel-release repo isn't
+        # public. Bundle the wheels into the installer instead. Fetch from this
+        # repo's own release with the workflow token (works for the private
+        # personal repo and the AllenCell mirror alike); non-fatal per package so
+        # a missing release doesn't block the build (the installer still has its
+        # runtime download fallback).
+        #
+        # Platform split: mahotas only lacks win_amd64 wheels, so it is bundled
+        # on Windows alone. centrosome has NO cp314 wheel on any platform, so the
+        # Linux installer needs the manylinux one too — hence the per-package
+        # runner filter rather than a blanket `if: runner.os == 'Windows'`.
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RUNNER_OS_NAME: ${{ runner.os }}
         run: |
-          MAHOTAS_VERSION=$(python -c "import re,pathlib;print(re.search(r'MAHOTAS_VERSION = \"([^\"]+)\"', pathlib.Path('install/bfs2_installer.py').read_text()).group(1))")
-          echo "Bundling mahotas wheels v${MAHOTAS_VERSION} from ${GITHUB_REPOSITORY}"
+          read_pin() {
+            python -c "import re,pathlib;print(re.search(r'$1 = \"([^\"]+)\"', pathlib.Path('install/bfs2_installer.py').read_text()).group(1))"
+          }
           mkdir -p install/prebuilt_wheels
-          if gh release download "mahotas-wheels-v${MAHOTAS_VERSION}" \
-              --repo "${GITHUB_REPOSITORY}" \
-              --pattern 'mahotas-*.whl' \
-              --dir install/prebuilt_wheels; then
-            ls -lh install/prebuilt_wheels
-          else
-            echo "::warning::mahotas wheel bundling skipped (release mahotas-wheels-v${MAHOTAS_VERSION} not found on ${GITHUB_REPOSITORY}); installer will download at runtime"
-          fi
+          # "<package>:<VERSION_CONSTANT>:<asset glob>:<runner OS, or 'any'>"
+          for entry in \
+              "mahotas:MAHOTAS_VERSION:mahotas-*.whl:Windows" \
+              "centrosome:CENTROSOME_VERSION:centrosome-*win_amd64.whl:Windows" \
+              "centrosome:CENTROSOME_VERSION:centrosome-*manylinux*.whl:Linux"; do
+            IFS=: read -r PKG CONST GLOB WANT_OS <<< "$entry"
+            if [ "$WANT_OS" != "any" ] && [ "$WANT_OS" != "$RUNNER_OS_NAME" ]; then
+              continue
+            fi
+            VER=$(read_pin "$CONST")
+            echo "Bundling ${PKG} wheels v${VER} (${GLOB}) from ${GITHUB_REPOSITORY}"
+            if ! gh release download "${PKG}-wheels-v${VER}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --pattern "${GLOB}" \
+                --dir install/prebuilt_wheels; then
+              echo "::warning::${PKG} wheel bundling skipped (no ${GLOB} in release ${PKG}-wheels-v${VER} on ${GITHUB_REPOSITORY}); installer will download at runtime"
+            fi
+          done
+          ls -lh install/prebuilt_wheels || true
 
       - name: Build installer
         run: python install/build_installer.py --bundle-source --tag "${{ inputs.tag_name }}"

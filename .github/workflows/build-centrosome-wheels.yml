@@ -1,0 +1,234 @@
+name: Build centrosome Wheels
+
+# Builds prebuilt centrosome wheels for the cp314 (GIL) ABI, which PyPI does not
+# cover: centrosome 1.3.3's wheels stop at cp313 on EVERY platform (win_amd64,
+# manylinux, macOS). centrosome is a hard requirement of cp_measure, and
+# cp_measure lives in the `features` extra which is in BASE_INSTALL_EXTRAS — so
+# centrosome is installed on EVERY install. Without a prebuilt wheel a Python
+# 3.14 install source-builds it and dies on a machine with no compiler:
+#     error: Microsoft Visual C++ 14.0 or greater is required.
+# centrosome is UNMODIFIED — we only compile its published source on a runner
+# that already has a toolchain.
+#
+# cp314 (GIL) ONLY:
+#   - 3.13   -> upstream cp313 wheels exist on PyPI, nothing to do.
+#   - 3.14t  -> already covered by build-freethreaded-wheels.yml, published to
+#               the freethreaded-wheels-v1 release and consumed by
+#               FREETHREADED_WHEELS / _preinstall_freethreaded.
+# Do not add a cp314t leg here; it would publish a second copy of that wheel.
+#
+# Manual-only (workflow_dispatch): it never runs on push/PR, so it does not burn
+# Actions minutes automatically. After a run, copy the printed SHA256 values into
+# CENTROSOME_SHA256 in install/bfs2_installer.py AND into the centrosome block in
+# install/install.ps1 (which hardcodes its own SHA) to make installs
+# compiler-free.
+
+on:
+  workflow_dispatch:
+    inputs:
+      centrosome_version:
+        description: "centrosome version to build (must match CENTROSOME_VERSION in bfs2_installer.py)"
+        required: true
+        default: "1.3.3"
+
+# Least privilege at the workflow level; only the publish job needs write.
+permissions:
+  contents: read
+
+env:
+  VER: ${{ inputs.centrosome_version }}
+
+jobs:
+  build-windows:
+    # Pinned to windows-2022, NOT windows-latest: this is the image the cp314t
+    # centrosome wheel in freethreaded-wheels-v1 was produced on, and the latest
+    # image has moved to VS18 / MSVC 14.51 (see the runner-pin rationale in
+    # build-freethreaded-wheels.yml). Keep the two centrosome builds on the same
+    # toolchain.
+    runs-on: windows-2022
+    steps:
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Build cp314 (GIL) wheel from unmodified source
+        shell: bash
+        # $VER comes from the workflow env, never interpolated into the script,
+        # and is shape-validated before use (template-injection guard, same as
+        # build-mahotas-wheels.yml). publish needs: both builds, so an invalid
+        # version fails here.
+        run: |
+          set -eux
+          case "$VER" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Invalid centrosome_version: $VER"; exit 1 ;;
+          esac
+          uv venv --python cpython-3.14 "$RUNNER_TEMP/bvenv"
+          PY="$RUNNER_TEMP/bvenv/Scripts/python.exe"
+          # centrosome's pyproject declares build-system requires = [setuptools,
+          # numpy] and its setup.py imports numpy at module scope; Cython is
+          # optional (it falls back to the pregenerated C/C++). Install the build
+          # deps explicitly and keep the environment otherwise clean.
+          uv pip install --python "$PY" pip "setuptools>=77" wheel build cython "numpy>=2.4"
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          "$PY" -m pip wheel "centrosome==${VER}" --no-deps --no-binary centrosome -w "$GITHUB_WORKSPACE/dist"
+          ls -la "$GITHUB_WORKSPACE/dist"
+
+      - name: Assert the tag is cp314 GIL (not cp314t, not abi3)
+        shell: bash
+        run: |
+          set -eux
+          # `uv venv --python cpython-3.14` can resolve to the free-threaded
+          # interpreter on some images, so gate on the produced tag rather than
+          # trusting the request. "-cp314-cp314-" cannot match "-cp314-cp314t-"
+          # or "-cp314-abi3-".
+          for whl in "$GITHUB_WORKSPACE"/dist/*.whl; do
+            case "$(basename "$whl")" in
+              *-cp314-cp314-win_amd64.whl) echo "  OK cp314 GIL: $(basename "$whl")" ;;
+              *) echo "  NOT a cp314 GIL win_amd64 wheel: $(basename "$whl")"; exit 1 ;;
+            esac
+          done
+
+      - name: Smoke test (import under 3.14)
+        shell: bash
+        run: |
+          set -eux
+          uv venv --python cpython-3.14 "$RUNNER_TEMP/smoke"
+          SMOKE="$RUNNER_TEMP/smoke/Scripts/python.exe"
+          uv pip install --python "$SMOKE" "numpy>=2.4"
+          uv pip install --python "$SMOKE" "$GITHUB_WORKSPACE"/dist/*.whl
+          # centrosome imports `six` at runtime but doesn't declare it as a dep
+          # (upstream packaging quirk) — install it so the smoke import resolves.
+          # Unrelated to the compiled extension, which loads fine.
+          uv pip install --python "$SMOKE" six
+          "$SMOKE" -c "import importlib; importlib.import_module('centrosome.cpmorphology'); print('centrosome.cpmorphology import ok')"
+
+      - name: Print SHA256 (pin in CENTROSOME_SHA256)
+        shell: bash
+        run: sha256sum "$GITHUB_WORKSPACE"/dist/*.whl
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: centrosome-windows
+          path: dist/*.whl
+          if-no-files-found: error
+
+  build-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Install build tooling
+        run: |
+          set -eux
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential
+
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Build cp314 (GIL) wheel from unmodified source
+        run: |
+          set -eux
+          case "$VER" in
+            [0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "Invalid centrosome_version: $VER"; exit 1 ;;
+          esac
+          # ubuntu-24.04 == glibc 2.39 (matches the BFS Docker base). Build the
+          # extension from PyPI source under GIL CPython 3.14, then
+          # auditwheel-repair to a manylinux tag.
+          uv venv --python cpython-3.14 /tmp/bvenv
+          uv pip install --python /tmp/bvenv/bin/python pip "setuptools>=77" wheel build cython auditwheel patchelf
+          # auditwheel shells out to `patchelf` via PATH, but pip's patchelf
+          # package installs the binary into the VENV's bin — which is not on
+          # PATH when the interpreter is invoked by absolute path. Without this
+          # auditwheel dies with "Cannot find required utility `patchelf`", the
+          # `|| cp` below silently keeps the un-repaired linux_x86_64 wheel, and
+          # we publish an asset the installer's pinned manylinux tag can't find.
+          export PATH="/tmp/bvenv/bin:$PATH"
+          mkdir -p /tmp/raw /tmp/dist
+          # centrosome needs numpy at build time; install it first so its
+          # setup.py can import it.
+          uv pip install --python /tmp/bvenv/bin/python "numpy>=2.4"
+          /tmp/bvenv/bin/python -m pip wheel "centrosome==${VER}" --no-deps --no-binary centrosome -w /tmp/raw
+          ls -la /tmp/raw
+          for whl in /tmp/raw/*.whl; do
+            /tmp/bvenv/bin/python -m auditwheel repair "$whl" --plat manylinux_2_39_x86_64 -w /tmp/dist \
+              || cp "$whl" /tmp/dist/   # if already manylinux/uses no external libs
+          done
+          ls -la /tmp/dist
+
+      - name: Assert the tag is cp314 GIL (not cp314t, not abi3)
+        run: |
+          set -eux
+          # auditwheel emits a COMPOUND manylinux tag (e.g.
+          # manylinux_2_34_x86_64.manylinux_2_39_x86_64) regardless of --plat, so
+          # match only the interpreter/ABI segment. The published filename is the
+          # authority for CENTROSOME_LINUX_PLATFORM_TAG — read it off the release,
+          # do not assume --plat.
+          #
+          # Reject a bare linux_x86_64 tag explicitly: the `|| cp` fallback in the
+          # build step keeps the un-repaired wheel when auditwheel fails, and that
+          # name still contains "-cp314-cp314-" — so the ABI check alone would pass
+          # and we would publish an asset no manylinux-tagged pin can resolve.
+          for whl in /tmp/dist/*.whl; do
+            name="$(basename "$whl")"
+            case "$name" in
+              *-cp314-cp314-*manylinux*.whl) echo "  OK cp314 GIL manylinux: $name" ;;
+              *-cp314-cp314-linux_x86_64.whl)
+                echo "  auditwheel repair did not run — wheel is still $name"; exit 1 ;;
+              *) echo "  NOT a cp314 GIL manylinux wheel: $name"; exit 1 ;;
+            esac
+          done
+
+      - name: Smoke test (import under 3.14)
+        run: |
+          set -eux
+          uv venv --python cpython-3.14 /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python "numpy>=2.4"
+          uv pip install --python /tmp/smoke/bin/python /tmp/dist/*.whl
+          # centrosome under-declares its `six` runtime import (upstream quirk).
+          uv pip install --python /tmp/smoke/bin/python six
+          /tmp/smoke/bin/python -c "import importlib; importlib.import_module('centrosome.cpmorphology'); print('centrosome.cpmorphology import ok')"
+
+      - name: Print SHA256 (pin in CENTROSOME_SHA256)
+        run: sha256sum /tmp/dist/*.whl
+
+      - name: Upload wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: centrosome-linux
+          path: /tmp/dist/*.whl
+          if-no-files-found: error
+
+  publish:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built wheels
+        uses: actions/download-artifact@v8
+        with:
+          pattern: centrosome-*
+          path: dist
+          merge-multiple: true
+
+      - name: Print SHA256 for pinning
+        run: sha256sum dist/*.whl
+
+      - name: Publish wheels to release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: centrosome-wheels-v${{ inputs.centrosome_version }}
+          name: centrosome prebuilt wheels v${{ inputs.centrosome_version }}
+          body: |
+            Prebuilt centrosome ${{ inputs.centrosome_version }} cp314 (GIL)
+            wheels for win_amd64 + manylinux — the ABI PyPI does not cover (its
+            centrosome wheels stop at cp313 on every platform). Consumed by the
+            BFS2 installer's `_preinstall_centrosome` step. Pin the SHA256s above
+            into `CENTROSOME_SHA256` in `install/bfs2_installer.py`, set
+            `CENTROSOME_LINUX_PLATFORM_TAG` to the manylinux tag in the published
+            filename, and mirror the win_amd64 SHA into `install/install.ps1`.
+
+            cp314t is NOT published here — it lives in the
+            `freethreaded-wheels-v1` release.
+          files: dist/*.whl
+          fail_on_unmatched_files: true

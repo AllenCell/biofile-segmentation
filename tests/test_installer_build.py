@@ -1524,8 +1524,13 @@ class TestValidateVenvPython:
 
 
 @pytest.mark.unit
-class TestPreinstallMahotas:
-    """Test the mahotas prebuilt-wheel pre-install path."""
+class TestPreinstallMahotasAbiSelection:
+    """Test mahotas ABI/filename selection and SHA verification.
+
+    Distinct from TestPreinstallMahotas below (platform gate, bundled-wheel
+    preference, download failure). The two classes shared a name until this
+    was caught, which silently shadowed these six tests out of collection.
+    """
 
     def test_preinstall_mahotas_skips_when_platform_unsupported(self, tmp_path):
         """Non-Windows-x86_64 platforms return without touching the interpreter."""
@@ -2135,6 +2140,267 @@ class TestPreinstallMahotas:
 
         mock_run.assert_not_called()
         assert any("download failed" in str(c) for c in installer.log.call_args_list)
+
+
+@pytest.mark.unit
+class TestPreinstallPrebuiltWheel:
+    """The generic prebuilt-wheel installer shared by mahotas and centrosome."""
+
+    def _make(self, tmp_path):
+        """Build an installer with logging and uv stubbed out."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        return installer
+
+    def _call(self, installer, tmp_path, **overrides):
+        """Invoke _preinstall_prebuilt_wheel with a centrosome-shaped default set."""
+        kwargs = {
+            "label": "centrosome",
+            "version": "1.3.3",
+            "abi_tag": "cp314",
+            "platform_tag": "win_amd64",
+            "release_url": "https://example.invalid/rel",
+            "expected_sha": "a" * 64,
+            "sha_constant": "CENTROSOME_SHA256",
+        }
+        kwargs.update(overrides)
+        installer._preinstall_prebuilt_wheel(tmp_path, tmp_path, **kwargs)
+
+    def test_prefers_bundled_wheel_and_never_downloads(self, tmp_path):
+        """A bundled wheel short-circuits the download entirely."""
+        installer = self._make(tmp_path)
+        bundled = tmp_path / "centrosome-1.3.3-cp314-cp314-win_amd64.whl"
+        bundled.write_bytes(b"wheel")
+        ok = MagicMock(returncode=0, stderr="")
+
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=bundled),
+            patch.object(inst_mod.urllib.request, "urlopen") as mock_urlopen,
+            patch.object(inst_mod, "_run", return_value=ok) as mock_run,
+        ):
+            self._call(installer, tmp_path)
+
+        mock_urlopen.assert_not_called()
+        assert mock_run.call_args.args[0][-1] == str(bundled)
+        assert any("bundled centrosome wheel" in str(c) for c in installer.log.call_args_list)
+
+    def test_gil_abi_uses_the_abi_tag_as_the_interpreter_tag(self, tmp_path):
+        """cp314 (GIL) => centrosome-<v>-cp314-cp314-<plat>.whl."""
+        installer = self._make(tmp_path)
+        with patch.object(installer, "_find_bundled_prebuilt_wheel") as mock_find:
+            mock_find.return_value = tmp_path / "x.whl"
+            (tmp_path / "x.whl").write_bytes(b"w")
+            with patch.object(inst_mod, "_run", return_value=MagicMock(returncode=0, stderr="")):
+                self._call(installer, tmp_path)
+        assert mock_find.call_args.args[0] == "centrosome-1.3.3-cp314-cp314-win_amd64.whl"
+
+    def test_freethreaded_abi_keeps_cp314_as_the_interpreter_tag(self, tmp_path):
+        """cp314t => <dist>-<v>-cp314-cp314t-<plat>.whl, not cp314t-cp314t."""
+        installer = self._make(tmp_path)
+        with patch.object(installer, "_find_bundled_prebuilt_wheel") as mock_find:
+            mock_find.return_value = tmp_path / "x.whl"
+            (tmp_path / "x.whl").write_bytes(b"w")
+            with patch.object(inst_mod, "_run", return_value=MagicMock(returncode=0, stderr="")):
+                self._call(installer, tmp_path, label="mahotas", version="1.4.18", abi_tag="cp314t")
+        assert mock_find.call_args.args[0] == "mahotas-1.4.18-cp314-cp314t-win_amd64.whl"
+
+    def test_hyphenated_label_is_normalized_to_underscores(self, tmp_path):
+        """PEP 427: the dist part of the filename uses '_', the label keeps '-'."""
+        installer = self._make(tmp_path)
+        with patch.object(installer, "_find_bundled_prebuilt_wheel") as mock_find:
+            mock_find.return_value = tmp_path / "x.whl"
+            (tmp_path / "x.whl").write_bytes(b"w")
+            with patch.object(inst_mod, "_run", return_value=MagicMock(returncode=0, stderr="")):
+                self._call(installer, tmp_path, label="foo-bar", version="1.0")
+        assert mock_find.call_args.args[0] == "foo_bar-1.0-cp314-cp314-win_amd64.whl"
+
+    def test_download_failure_is_non_fatal(self, tmp_path):
+        """An unreachable host logs and falls through so uv can source-build."""
+        installer = self._make(tmp_path)
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=None),
+            patch.object(
+                inst_mod.urllib.request,
+                "urlopen",
+                side_effect=inst_mod.urllib.error.URLError("HTTP Error 404: Not Found"),
+            ),
+            patch.object(inst_mod, "_run") as mock_run,
+        ):
+            self._call(installer, tmp_path)  # must not raise
+
+        mock_run.assert_not_called()
+        assert any("download failed" in str(c) for c in installer.log.call_args_list)
+
+    def test_sha_mismatch_raises_and_names_the_pin_table(self, tmp_path):
+        """A wrong artifact is fatal, and the message says which table to update."""
+        installer = self._make(tmp_path)
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=None),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(b"not-the-wheel")),
+            patch.object(inst_mod, "_run") as mock_run,
+            pytest.raises(RuntimeError, match="centrosome cp314 wheel SHA256 mismatch") as excinfo,
+        ):
+            self._call(installer, tmp_path)
+
+        assert "CENTROSOME_SHA256" in str(excinfo.value)
+        mock_run.assert_not_called()
+
+    def test_installs_and_marks_preinstalled_so_the_resolve_drops_it(self, tmp_path):
+        """A verified wheel is installed and excluded from the main resolve."""
+        installer = self._make(tmp_path)
+        payload = b"real-wheel-bytes"
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=None),
+            patch.object(inst_mod.urllib.request, "urlopen", return_value=io.BytesIO(payload)),
+            patch.object(inst_mod, "_run", return_value=MagicMock(returncode=0, stderr="")) as mock_run,
+        ):
+            self._call(installer, tmp_path, expected_sha=hashlib.sha256(payload).hexdigest())
+
+        assert mock_run.call_count == 1
+        assert any("SHA256 verified" in str(c) for c in installer.log.call_args_list)
+        assert installer._drop_preinstalled_requirements(["centrosome>=1.3", "numpy>=2.4"]) == ["numpy>=2.4"]
+
+    def test_bundled_install_failure_raises(self, tmp_path):
+        """A bundled wheel that fails to install is fatal, not a silent skip."""
+        installer = self._make(tmp_path)
+        bundled = tmp_path / "centrosome-1.3.3-cp314-cp314-win_amd64.whl"
+        bundled.write_bytes(b"wheel")
+        with (
+            patch.object(installer, "_find_bundled_prebuilt_wheel", return_value=bundled),
+            patch.object(inst_mod, "_run", return_value=MagicMock(returncode=1, stderr="boom")),
+            pytest.raises(RuntimeError, match="centrosome cp314 bundled wheel install failed"),
+        ):
+            self._call(installer, tmp_path)
+
+
+@pytest.mark.unit
+class TestPreinstallCentrosome:
+    """centrosome has no cp314 wheel on PyPI for ANY platform (its wheels stop at
+    cp313), so 3.14 installs need a prebuilt one on Windows *and* Linux."""
+
+    def _make(self):
+        """Build an installer with logging and uv stubbed out."""
+        installer = _make_installer()
+        installer.log = MagicMock()
+        installer._uv = "uv"
+        installer._venv_python = lambda _v: "python"  # type: ignore[method-assign]
+        return installer
+
+    def test_skips_on_unsupported_platform(self, tmp_path):
+        """macOS/arm get upstream wheels or ship a compiler — skip entirely."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", False),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
+        ):
+            installer._preinstall_centrosome(tmp_path, tmp_path)
+        mock_pre.assert_not_called()
+
+    def test_skips_on_3_13_which_has_an_upstream_wheel(self, tmp_path):
+        """PyPI ships a cp313 centrosome wheel, so 3.13 needs no pre-install."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.13"),
+            patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
+        ):
+            installer._preinstall_centrosome(tmp_path, tmp_path)
+        mock_pre.assert_not_called()
+
+    def test_skips_on_3_14t_which_the_freethreaded_path_owns(self, tmp_path):
+        """FREETHREADED_WHEELS already installs the cp314t wheel — don't double up."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14t"),
+            patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
+        ):
+            installer._preinstall_centrosome(tmp_path, tmp_path)
+        mock_pre.assert_not_called()
+
+    def test_unpinned_sha_logs_and_falls_through(self, tmp_path):
+        """Empty SHA => warn + let uv source-build, never raise."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "CENTROSOME_SHA256", {"win_amd64": ""}),
+            patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
+        ):
+            installer._preinstall_centrosome(tmp_path, tmp_path)
+        mock_pre.assert_not_called()
+        logged = " ".join(str(c) for c in installer.log.call_args_list)
+        assert "build-centrosome-wheels.yml" in logged
+        assert "CENTROSOME_SHA256" in logged
+
+    def test_windows_uses_the_win_amd64_wheel(self, tmp_path):
+        """Windows selects the cp314 GIL win_amd64 wheel and its pinned SHA."""
+        installer = self._make()
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "CENTROSOME_SHA256", {"win_amd64": "a" * 64}),
+            patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
+        ):
+            installer._preinstall_centrosome(tmp_path, tmp_path)
+        kwargs = mock_pre.call_args.kwargs
+        assert kwargs["label"] == "centrosome"
+        assert kwargs["abi_tag"] == "cp314"
+        assert kwargs["platform_tag"] == "win_amd64"
+        assert kwargs["expected_sha"] == "a" * 64
+
+    def test_linux_uses_the_compound_auditwheel_platform_tag(self, tmp_path):
+        """Linux lacks a cp314 centrosome wheel too, so it is covered as well."""
+        installer = self._make()
+        tag = inst_mod.CENTROSOME_LINUX_PLATFORM_TAG
+        with (
+            patch.object(inst_mod, "IS_WINDOWS", False),
+            patch.object(inst_mod, "IS_LINUX", True),
+            patch.object(inst_mod, "IS_X86_64", True),
+            patch.object(installer, "_detect_venv_python_minor", return_value="3.14"),
+            patch.object(inst_mod, "CENTROSOME_SHA256", {tag: "b" * 64}),
+            patch.object(installer, "_preinstall_prebuilt_wheel") as mock_pre,
+        ):
+            installer._preinstall_centrosome(tmp_path, tmp_path)
+        assert mock_pre.call_args.kwargs["platform_tag"] == tag
+        assert "." in tag, "auditwheel emits a compound manylinux tag; keep it verbatim"
+
+
+@pytest.mark.unit
+class TestCentrosomePinConsistency:
+    """The centrosome version and SHA are duplicated across three artifacts."""
+
+    def test_version_matches_the_freethreaded_pin(self):
+        """cp314 and cp314t must track the same centrosome release."""
+        assert inst_mod.CENTROSOME_VERSION == inst_mod.FREETHREADED_WHEELS["centrosome"]["version"]
+
+    def test_sha_table_covers_both_shipped_platforms(self):
+        """The pin table's keys must match the two platforms the workflow builds."""
+        assert set(inst_mod.CENTROSOME_SHA256) == {"win_amd64", inst_mod.CENTROSOME_LINUX_PLATFORM_TAG}
+
+    def test_release_url_uses_the_public_wheel_host(self):
+        """The compiled .exe is mirrored as-is, so the host must already be public."""
+        assert inst_mod.WHEEL_RELEASE_REPO in inst_mod.CENTROSOME_WHEEL_RELEASE
+        assert f"centrosome-wheels-v{inst_mod.CENTROSOME_VERSION}" in inst_mod.CENTROSOME_WHEEL_RELEASE
+
+    def test_ps1_pins_the_same_centrosome_sha_as_the_installer(self):
+        """install.ps1 hardcodes its own SHA; nothing else stops it drifting."""
+        ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+        assert f'$centrosomeVersion = "{inst_mod.CENTROSOME_VERSION}"' in ps1
+        assert f'$centrosomeSha = "{inst_mod.CENTROSOME_SHA256["win_amd64"]}"' in ps1
+
+    def test_ps1_block_is_gated_on_3_14_not_3_14t(self):
+        """cp314t centrosome comes from the free-threaded loop, not this block."""
+        ps1 = (Path(__file__).resolve().parent.parent / "install" / "install.ps1").read_text(encoding="utf-8-sig")
+        assert '$archAMD64 -and ($actualPyMinor -eq "3.14")' in ps1
 
 
 @pytest.mark.unit
@@ -2786,6 +3052,27 @@ def test_pyproject_declares_the_gpl_qt_binding_override():
     )
 
 
+@pytest.mark.unit
+def test_pyproject_overrides_numcodecs_past_geffs_malformed_marker():
+    """pyproject must lift numcodecs to a version with a cp314 wheel.
+
+    geff 1.3.0.1.2 declares `numcodecs<0.16,>=0.13; python_version >
+    "3.10,<=3.11"`, whose marker is a STRING comparison — "3.14" sorts after
+    "3.10,<=3.11", so the cap wrongly applies on 3.13/3.14 and pins numcodecs
+    0.15.1, the last release with no cp314 wheel. Without the override a Windows
+    3.14 install source-builds it and dies on "Microsoft Visual C++ 14.0 or
+    greater is required".
+    """
+    import tomllib
+
+    pyproject = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    overrides = pyproject.get("tool", {}).get("uv", {}).get("override-dependencies", [])
+    assert any(_dist_name_of(o) == "numcodecs" for o in overrides), (
+        "pyproject's [tool.uv] override-dependencies must pin numcodecs>=0.16.4, "
+        "or geff's malformed marker caps it at 0.15.1 (no cp314 wheel)"
+    )
+
+
 def _dist_name_of(spec: str) -> str:
     """Normalized distribution name from a requirement spec (see _dist_name)."""
     return inst_mod._dist_name(spec)
@@ -2805,6 +3092,7 @@ class TestStepInstallNonBundledPath:
         "_preinstall_pyside6_py314",
         "_preinstall_triton_py314",
         "_preinstall_mahotas",
+        "_preinstall_centrosome",
         "_preinstall_freethreaded",
         "_verify_source_tree",
         "_install_tensorrt_stack",
@@ -2827,6 +3115,22 @@ class TestStepInstallNonBundledPath:
         for name in self._NOOP_METHODS:
             setattr(installer, name, MagicMock())
         return installer
+
+    def test_step_install_bfs2_preinstalls_centrosome_before_the_resolve(self, tmp_path):
+        """centrosome must be pre-installed, and before uv resolves the deps.
+
+        Ordering matters: uv only skips a source build if the wheel is already
+        satisfied when the resolve starts.
+        """
+        installer = self._prep(tmp_path, set())
+        calls: list[str] = []
+        installer._preinstall_centrosome = MagicMock(side_effect=lambda *_a: calls.append("preinstall"))
+        ok = MagicMock(returncode=0, stderr="")
+        with patch.object(inst_mod, "_run", side_effect=lambda *a, **k: calls.append("run") or ok):
+            installer._step_install_bfs2()
+
+        assert "preinstall" in calls, "_preinstall_centrosome was never called"
+        assert calls.index("preinstall") < calls.index("run")
 
     def test_uses_no_deps_and_filtered_deps_when_preinstalled(self, tmp_path):
         """With fork wheels pre-installed: install BFS2 --no-deps, then filtered deps."""

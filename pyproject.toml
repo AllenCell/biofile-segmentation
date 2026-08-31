@@ -407,7 +407,21 @@ Discussions = "https://github.com/AllenCell/biofile-segmentation/discussions"
 # pip has no override mechanism, so that path still resolves nellie's
 # `napari[all]` and pulls PyQt6. The durable fix is upstream: nellie should
 # depend on `napari` rather than `napari[all]`.
-override-dependencies = ["napari[pyside6]>=0.8"]
+# WHEEL-AVAILABILITY OVERRIDE — keeps numcodecs installable on Python 3.14.
+#
+# geff 1.3.0.1.2 declares:
+#     numcodecs<0.16,>=0.13; python_version > "3.10,<=3.11"
+# whose marker is a plain STRING comparison, not a version one — `"3.14" >
+# "3.10,<=3.11"` is True, so the `<0.16` cap wrongly applies on 3.13 and 3.14.
+# numcodecs 0.16.4 is the first release with a cp314 wheel, so the cap forces a
+# source build on Windows 3.14 and fails with
+#     error: Microsoft Visual C++ 14.0 or greater is required.
+# Overriding to >=0.16.4 restores the upstream wheel and aligns the GIL path with
+# the free-threaded one (FREETHREADED_WHEELS already pins numcodecs 0.16.5).
+#
+# Drop this once geff ships a correct marker (upstream: the intended form is
+# `python_version > "3.10" and python_version <= "3.11"`).
+override-dependencies = ["napari[pyside6]>=0.8", "numcodecs>=0.16.4"]
 
 # NOTE: pytest configuration lives in pytest.ini, which takes precedence over
 # pyproject.toml. A [tool.pytest.ini_options] block here is DEAD CONFIG — pytest

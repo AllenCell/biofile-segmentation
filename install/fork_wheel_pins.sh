@@ -20,6 +20,8 @@ BFS_TENSORRT_CP314_RELEASE="https://github.com/derekthirstrup/tensorrt/releases/
 BFS_TENSORRT_CP314_VERSION="10.16.1.11"
 BFS_TORCH_TENSORRT_VERSION="2.12.0"
 BFS_TORCH_TENSORRT_LINUX_PLATFORM_TAG="manylinux_2_38_x86_64.manylinux_2_39_x86_64"
+BFS_CENTROSOME_VERSION="1.3.3"
+BFS_CENTROSOME_LINUX_PLATFORM_TAG="manylinux_2_34_x86_64.manylinux_2_39_x86_64"
 
 # bfs_fork_sha <constant-name> <platform-tag> -> sha256, or empty when the
 # wheel is not published for that platform (callers skip with a warning).
@@ -37,6 +39,8 @@ bfs_fork_sha() {
         "TENSORRT_CP314_SHA256|win_amd64") echo "c08ffcd380af1dbe4938f8f9fd7bd8ea912838bbb8b1542aa7ecac7c7ef9962d" ;;
         "TENSORRT_CP314T_SHA256|linux_x86_64") echo "92e8bc45c178cf158866d94fc48a9b19d0f0eb3387c28a3526de11019615f8c8" ;;
         "TENSORRT_CP314T_SHA256|win_amd64") echo "aafd033abafb79db991b61a6a0b4978291abb2b88d109242c042a4779041e9bb" ;;
+        "CENTROSOME_SHA256|win_amd64") echo "" ;;
+        "CENTROSOME_SHA256|manylinux_2_34_x86_64.manylinux_2_39_x86_64") echo "" ;;
         "TORCH_TENSORRT_SHA256_cp314|manylinux_2_38_x86_64.manylinux_2_39_x86_64") echo "dfd24d0514e0d9cda4235bddc5c8f4656ecf8cd3e16343147c74910b9f345732" ;;
         "TORCH_TENSORRT_SHA256_cp314|win_amd64") echo "32692f14ed24ceb62968c52604f81db3065a713b0d9874841e44a1b282a00198" ;;
         "TORCH_TENSORRT_SHA256_cp314t|manylinux_2_38_x86_64.manylinux_2_39_x86_64") echo "77e4ee4004fb1e6c51363684aa253d9a77c3bf9473ce992acb244db7c4935f0f" ;;
