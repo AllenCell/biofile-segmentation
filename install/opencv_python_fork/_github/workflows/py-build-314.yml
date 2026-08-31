@@ -6,18 +6,24 @@ name: Build opencv-python-headless Python 3.14t Wheel
 # is what makes the wheel actually loadable on Windows free-threaded
 # CPython (where python3.dll is not present, so abi3 wheels fail with
 # "DLL load failed: specified module could not be found").
+#
+# SCOPE: free-threaded 3.14t ONLY, on win_amd64 and manylinux_2_39_x86_64.
+# Do NOT add 3.13 or 3.14 (GIL-enabled) legs -- PyPI's cp37-abi3 wheels
+# already cover those interpreters, and BFS2 installs them from PyPI. Only
+# 3.14t needs a build, because uv rejects abi3 under PEP 703 ("no usable
+# wheels"), which leaves no installable artifact at all.
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "opencv-python upstream tag (defaults to 92 = PyPI 4.13.0.92)"
+        description: "opencv-python upstream tag (defaults to 93 = PyPI 5.0.0.93)"
         required: true
-        default: "92"
+        default: "93"
       package_version:
         description: "PyPI version string this corresponds to (used in wheel filename)"
         required: true
-        default: "4.13.0.92"
+        default: "5.0.0.93"
 
 permissions: {}
 
@@ -31,7 +37,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          # windows-2022, NOT windows-latest. GitHub repointed windows-latest at
+          # the windows-2025-vs2026 image, which ships Visual Studio 2026 only.
+          # scikit-build's generator search tops out at "Visual Studio 17 2022"
+          # (it probes toolsets v144 then v143 and gives up with "could not get a
+          # working generator"), and opencv's own setup.py hardcodes -G "Visual
+          # Studio 17 2022" under CI_BUILD, so neither can drive VS 2026.
+          # windows-2022 is what upstream opencv-python builds its own Windows
+          # wheels on (.github/workflows/build_wheels_windows.yml at tag 93) and
+          # is still published by actions/runner-images.
+          - os: windows-2022
             platform_tag: "win_amd64"
           # Linux build runs on ubuntu-24.04 (glibc 2.39) so auditwheel can tag
           # the repaired wheel manylinux_2_39_x86_64 — matching the BFS Docker
@@ -55,20 +70,36 @@ jobs:
         shell: bash
         run: uv python install "$PYTHON_VERSION"
 
-      # Workaround scikit-build's stale free-threading detection on Windows:
-      # cp314t ships libs/python314t.lib but scikit-build's CMake config asks
-      # the MSVC linker for python314.lib (the GIL-enabled name). Three
-      # belt-and-suspenders fixes applied:
-      #   1. Copy python314t.lib → python314.lib in the uv Python install's
-      #      libs/ dir (where FindPython3 normally points).
-      #   2. Also copy into the venv's libs/ dir if it has one (uv may
-      #      create a self-contained venv that the linker uses instead).
-      #   3. Append the libs dir to the LIB env var so the MSVC linker
-      #      searches it regardless of CMake's link_directories.
-      # The two .lib files export the same C API surface — only GIL handling
-      # differs, and opencv's C++ doesn't call GIL functions directly.
-      # Remove once scikit-build properly respects Py_GIL_DISABLED.
-      - name: Workaround scikit-build python314.lib name on cp314t
+      # Windows free-threaded builds need Py_GIL_DISABLED defined by the BUILD
+      # SYSTEM -- pyconfig.h does not define it here, unlike on Linux. Its own
+      # comment says so: "non-Windows builds do not do this, and so every
+      # effort should be made to avoid defining the variable at all when not
+      # desired." Two things hang off that macro, and getting it wrong breaks
+      # both at once:
+      #   1. The PyObject layout. Free-threaded PyObject has ob_tid/ob_flags/
+      #      ob_mutex ahead of ob_type, so a TU compiled without the macro
+      #      reads ob_type at the GIL-enabled offset. Nothing fails to compile
+      #      or link -- it fails at import, as garbage type pointers. The tell
+      #      is numpy's "RuntimeError: _ARRAY_API is not PyCapsule object"
+      #      followed by "ImportError: numpy._core.multiarray failed to
+      #      import": PyCapsule_CheckExact compares Py_TYPE(op) against
+      #      &PyCapsule_Type and reads the wrong field. Confirmed on a built
+      #      wheel by its import table -- it pulled _Py_Dealloc (the GIL-only
+      #      Py_DECREF path) and no _Py_DecRefShared/_Py_MergeZeroLocalRefcount
+      #      at all, while linking python314t.dll.
+      #   2. The auto-link pragma. Without the macro pyconfig.h emits
+      #      `#pragma comment(lib, "python314.lib")` instead of python314t.lib.
+      #      That is the LNK1104 this build hit, and copying python314t.lib to
+      #      python314.lib "fixes" it -- which is exactly the trap: the link
+      #      then succeeds and ships a mixed-ABI wheel that only fails at
+      #      import. Do NOT reintroduce that copy. With the macro set the
+      #      pragma names python314t.lib on its own, and if the macro ever
+      #      stops being applied the build fails loudly at link instead.
+      #
+      # This is separate from, and additional to, opencv/opencv-python#1051
+      # (which only disables the Limited API) -- so on Windows this fork stays
+      # necessary even after #1051 merges.
+      - name: Resolve the cp314t toolchain Python
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -79,57 +110,24 @@ jobs:
             exit 1
           }
           $pyHome = Split-Path -Parent $pyExe
-          Write-Host "=== uv Python install ==="
           Write-Host "Python exe: $pyExe"
           Write-Host "Python home: $pyHome"
 
-          # Copy lib in the uv Python install's libs dir
+          # Persist it. This step is the ONLY place `uv python find` gives the
+          # toolchain install: the build step runs after `uv venv .venv` in the
+          # same directory, where uv resolves the request to the venv's own
+          # interpreter instead. A venv has no libs/, so deriving
+          # Python3_LIBRARY there yielded .venv\Scripts\libs\python314t.lib and
+          # the build died at the last link step with LNK1181 -- after a full
+          # ~9 minute opencv compile.
+          Add-Content -Path $env:GITHUB_ENV -Value "PY314T_HOME=$pyHome"
+
           $libsDir = Join-Path $pyHome "libs"
-          if (Test-Path $libsDir) {
-            Write-Host ""
-            Write-Host "=== libs dir: $libsDir ==="
-            Write-Host "Contents (before):"
-            Get-ChildItem $libsDir | Format-Table Name, Length
-
-            $sourceLib = Join-Path $libsDir "python314t.lib"
-            $targetLib = Join-Path $libsDir "python314.lib"
-            if (Test-Path $sourceLib) {
-              if (-not (Test-Path $targetLib)) {
-                Copy-Item $sourceLib $targetLib
-                Write-Host "Copied $sourceLib -> $targetLib"
-              } else {
-                Write-Host "python314.lib already exists in $libsDir"
-              }
-            } else {
-              Write-Warning "python314t.lib not found in $libsDir"
-            }
-
-            Write-Host "Contents (after, python31* only):"
-            Get-ChildItem $libsDir | Where-Object { $_.Name -like "python31*.lib" } | Format-Table Name, Length
-
-            # Append to LIB env var (persists across subsequent steps via
-            # GITHUB_ENV file).
-            Add-Content -Path $env:GITHUB_ENV -Value "LIB=$libsDir;$env:LIB"
-            Write-Host "Appended $libsDir to LIB"
-          } else {
-            Write-Warning "No libs/ dir under $pyHome"
+          if (-not (Test-Path (Join-Path $libsDir "python314t.lib"))) {
+            Write-Error "python314t.lib not found in $libsDir"
+            exit 1
           }
-
-          # If a build venv already exists with its own libs/, copy there too.
-          # uv venv may copy Python files into the venv on some platforms.
-          $venvLibsDir = "$env:RUNNER_TEMP\opencv-python-build\.venv\libs"
-          if (Test-Path $venvLibsDir) {
-            Write-Host ""
-            Write-Host "=== venv libs dir: $venvLibsDir ==="
-            $venvSrc = Join-Path $venvLibsDir "python314t.lib"
-            $venvDst = Join-Path $venvLibsDir "python314.lib"
-            if ((Test-Path $venvSrc) -and -not (Test-Path $venvDst)) {
-              Copy-Item $venvSrc $venvDst
-              Write-Host "Copied $venvSrc -> $venvDst"
-            }
-          } else {
-            Write-Host "No venv libs/ dir at $venvLibsDir (expected — venv not created yet at this step)"
-          }
+          Get-ChildItem $libsDir | Where-Object { $_.Name -like "python31*.lib" } | Format-Table Name, Length
 
       - name: Clone opencv-python with submodules
         shell: bash
@@ -146,20 +144,59 @@ jobs:
       # on Py_GIL_DISABLED so free-threaded builds disable the Limited API
       # and produce a real cp314t-tagged binary. opencv-python's setup.py
       # already imports sysconfig, so no other changes needed.
+      #
+      # The pattern is anchored to the cmake_args list entry (12-space indent,
+      # trailing comma). setup.py contains the bare string TWICE: this line,
+      # and a condition around line 117 that tests whether the *caller* put
+      # -DPYTHON3_LIMITED_API=ON in $CMAKE_ARGS, to pick which python-3.*
+      # directory the built module was installed into. An unanchored sed
+      # rewrites that condition too, turning it into
+      # `"...=%s" % (...) in os.environ['CMAKE_ARGS']` -- `%` binds tighter
+      # than `in`, so it silently becomes a different test. Both sites still
+      # resolved correctly by luck (this workflow never puts the flag in
+      # CMAKE_ARGS), but adding it later would flip the glob and the wheel
+      # would be built with no cv2 extension in it. Patch one line only.
+      #
+      # sed does not fail on a non-match, so the counts below are the guard:
+      # without them a setup.py refactor upstream yields a silent abi3 build
+      # discovered 30-40 minutes later at the tag check.
       - name: Patch setup.py to disable Limited API on free-threaded
         shell: bash
         run: |
           set -euo pipefail
           workdir="$RUNNER_TEMP/opencv-python-build"
-          before=$(grep -n 'PYTHON3_LIMITED_API=ON' "$workdir/setup.py" || true)
+          setup="$workdir/setup.py"
+          anchor='^            "-DPYTHON3_LIMITED_API=ON",$'
+          replacement='            "-DPYTHON3_LIMITED_API=%s" % ("OFF" if sysconfig.get_config_var("Py_GIL_DISABLED") else "ON"),'
+
           echo "--- before ---"
-          echo "$before"
-          sed -i.bak \
-              's|"-DPYTHON3_LIMITED_API=ON"|"-DPYTHON3_LIMITED_API=%s" % ("OFF" if sysconfig.get_config_var("Py_GIL_DISABLED") else "ON")|' \
-              "$workdir/setup.py"
-          rm -f "$workdir/setup.py.bak"
+          grep -n 'PYTHON3_LIMITED_API' "$setup" || true
+
+          if ! grep -q '^import sysconfig$' "$setup"; then
+            echo "::error::setup.py no longer imports sysconfig at top level; the patched expression would raise NameError."
+            exit 1
+          fi
+
+          before=$(grep -c "$anchor" "$setup" || true)
+          if [ "$before" -ne 1 ]; then
+            echo "::error::Expected exactly 1 cmake_args PYTHON3_LIMITED_API line in setup.py, found $before. Upstream tag $OPENCV_TAG changed shape -- re-derive the patch before rerunning."
+            exit 1
+          fi
+
+          sed -i "s|$anchor|$replacement|" "$setup"
+
+          after=$(grep -c "$anchor" "$setup" || true)
+          if [ "$after" -ne 0 ]; then
+            echo "::error::Substitution did not apply ($after unpatched line(s) remain)."
+            exit 1
+          fi
+          if ! grep -q 'Py_GIL_DISABLED' "$setup"; then
+            echo "::error::Patched line is missing Py_GIL_DISABLED."
+            exit 1
+          fi
+
           echo "--- after ---"
-          grep -n 'PYTHON3_LIMITED_API' "$workdir/setup.py"
+          grep -n 'PYTHON3_LIMITED_API' "$setup"
 
       - name: Build wheel (Windows)
         if: runner.os == 'Windows'
@@ -171,10 +208,10 @@ jobs:
 
           # Create a cp314t venv with build deps. opencv-python's
           # pyproject.toml pins numpy==2.3.2 and setuptools<70.0.0 for
-          # Python 3.14, and its custom backend at _build_backend/
-          # strictly verifies those exact specs are present. Match them.
-          # numpy 2.3.2 may not have a cp314t wheel on PyPI yet — uv
-          # will source-build it (~5 min) if needed.
+          # Python 3.14 (unchanged between tags 92 and 93), and its custom
+          # backend at _build_backend/ strictly verifies those exact specs
+          # are present. Match them. numpy 2.3.2 now publishes a
+          # cp314t-win_amd64 wheel, so this no longer source-builds numpy.
           # `pip` is required because opencv-python's setup.py imports
           # it; uv venvs don't include pip by default.
           uv venv --python="$env:PYTHON_VERSION" .venv
@@ -187,25 +224,61 @@ jobs:
           $env:ENABLE_HEADLESS = "1"
           $env:ENABLE_CONTRIB = "0"
 
+          # CI_BUILD=1 gates setup.py's `ci_cmake_generator`, which on
+          # Windows is ["-G", "Visual Studio 17 2022", "-DCMAKE_ASM_COMPILER="].
+          # The empty ASM compiler is upstream's own workaround, added for
+          # OpenCV 5: "Windows 2025 CI environment does not provide suitable
+          # assembler or build is broken in OpenCV MLAS" (setup.py). MLAS is
+          # new in OpenCV 5's DNN backend, so without this the 5.0.0.93 build
+          # can die in the assembler where 4.13.0.92 had nothing to assemble.
+          # It also pins the generator to the one upstream tests rather than
+          # whatever CMake picks now that ninja is on PATH -- which is why the
+          # matrix has to stay on windows-2022 (see the note there).
+          #
+          # Safe to set here: everything else under `if is_CI_build:` in
+          # setup.py is branched on linux/darwin or on `not build_headless`,
+          # so on a headless Windows build this changes the generator and
+          # nothing more. Deliberately NOT set on Linux, where the same gate
+          # would also add -DWITH_V4L=ON -DWITH_LAPACK=ON and pull system
+          # libraries into auditwheel's bundle.
+          $env:CI_BUILD = "1"
+
           # Limit parallel jobs to avoid OOM on 7 GB runners.
           $env:CMAKE_BUILD_PARALLEL_LEVEL = "4"
 
           # Override CMake's FindPython3 result to use python314t.lib
-          # directly. The earlier copy-to-python314.lib workaround proved
-          # the lib lookup happens somewhere other than the dir we copied
-          # to. This sets Python3_LIBRARY explicitly so scikit-build's
-          # CMake invocation points at the correct file path with the
-          # correct name.
-          $pyExe = & uv python find "$env:PYTHON_VERSION"
-          $pyHome = Split-Path -Parent $pyExe
+          # directly, so scikit-build's CMake invocation gets the real file
+          # path under the toolchain install rather than whatever FindPython3
+          # infers from the venv.
+          # PY314T_HOME comes from the pre-venv workaround step -- see the note
+          # there for why `uv python find` cannot be re-run here.
+          $pyHome = $env:PY314T_HOME
+          if (-not $pyHome) {
+            Write-Error "PY314T_HOME not set; the workaround step must run first."
+            exit 1
+          }
           $pythonLib = (Join-Path $pyHome "libs\python314t.lib") -replace '\\','/'
           $pythonInclude = (Join-Path $pyHome "Include") -replace '\\','/'
+          if (-not (Test-Path $pythonLib)) {
+            Write-Error "python314t.lib missing at $pythonLib -- CMake would emit an unlinkable path."
+            exit 1
+          }
           Write-Host "Setting Python3_LIBRARY=$pythonLib"
           Write-Host "Setting Python3_INCLUDE_DIR=$pythonInclude"
+
+          # /DPy_GIL_DISABLED=1 is the load-bearing flag -- see the long note on
+          # the "Resolve the cp314t toolchain Python" step. Windows pyconfig.h
+          # leaves the macro to the build system, and without it every TU that
+          # includes Python.h gets the GIL-enabled PyObject layout and the
+          # python314.lib auto-link pragma. Applied to C as well as C++ so a
+          # future .c source that includes Python.h cannot land on the other
+          # side of the ABI. pyconfig.h treats a 0 value as unset, so it has to
+          # be =1, not a bare define.
+          $gilFlag = "/DPy_GIL_DISABLED=1"
           # Both Python3_LIBRARY and the older PYTHON_LIBRARY for compat.
           # CMAKE_ARGS is the scikit-build-respected way to pass extra
           # -D defs through to CMake configure.
-          $env:CMAKE_ARGS = "-DPython3_LIBRARY=$pythonLib -DPython3_LIBRARIES=$pythonLib -DPython3_INCLUDE_DIR=$pythonInclude -DPYTHON_LIBRARY=$pythonLib -DCMAKE_VERBOSE_MAKEFILE=ON"
+          $env:CMAKE_ARGS = "-DPython3_LIBRARY=$pythonLib -DPython3_LIBRARIES=$pythonLib -DPython3_INCLUDE_DIR=$pythonInclude -DPYTHON_LIBRARY=$pythonLib -DCMAKE_CXX_FLAGS=$gilFlag -DCMAKE_C_FLAGS=$gilFlag -DCMAKE_VERBOSE_MAKEFILE=ON"
 
           Write-Host "Starting opencv build — expect 20-40 min..."
           Write-Host "CMAKE_ARGS=$env:CMAKE_ARGS"
@@ -225,8 +298,10 @@ jobs:
 
           # cp314t build venv. Mirror the Windows pins: opencv-python's custom
           # build backend (_build_backend/) strictly verifies numpy==2.3.2 and
-          # setuptools<70.0.0 for Python 3.14, and `pip` must be present because
-          # setup.py imports it (uv venvs omit pip by default).
+          # setuptools<70.0.0 for Python 3.14 (unchanged between tags 92 and
+          # 93), and `pip` must be present because setup.py imports it (uv
+          # venvs omit pip by default). CI_BUILD is intentionally left unset —
+          # see the Windows step for why.
           uv venv --python="$PYTHON_VERSION" .venv
           uv pip install --python .venv/bin/python \
               pip "cython>=3.1,<3.2" "setuptools<70.0.0" wheel build \
@@ -248,43 +323,122 @@ jobs:
           .venv/bin/python -m auditwheel repair dist/opencv_python_headless-*.whl \
               --plat manylinux_2_39_x86_64 -w "$GITHUB_WORKSPACE/dist"
 
+      # Three things must hold before the wheel is worth publishing: it is
+      # cp314t (not abi3), it is the version the release will claim, and it
+      # is for the platform this leg was supposed to produce.
+      #
+      # The version check exists because upstream build numbers are NOT
+      # chronological: tag 93 is 5.0.0.93 but tag 94 is 4.14.0.94. Passing
+      # version=94 with package_version=5.0.0.93 would tag a v5.0.0.93+py314
+      # release holding a 4.14.0.94 wheel, and the installer -- which builds
+      # its download URL from OPENCV_CP314T_VERSION -- would 404 on a release
+      # that visibly exists.
       - name: List built wheel
         shell: bash
         run: |
+          set -euo pipefail
           ls -la "$GITHUB_WORKSPACE/dist/"
-          # Confirm the wheel is actually cp314t-tagged (not abi3)
-          for whl in "$GITHUB_WORKSPACE/dist"/*.whl; do
-            echo "Filename: $(basename "$whl")"
-            case "$(basename "$whl")" in
+          shopt -s nullglob
+          wheels=("$GITHUB_WORKSPACE/dist"/*.whl)
+          if [ "${#wheels[@]}" -eq 0 ]; then
+            echo "::error::No wheel produced."
+            exit 1
+          fi
+          for whl in "${wheels[@]}"; do
+            name="$(basename "$whl")"
+            echo "Filename: $name"
+
+            case "$name" in
               *cp314t*) echo "  ✓ cp314t-tagged" ;;
-              *abi3*)   echo "  ✗ STILL abi3 — patch didn't take" ; exit 1 ;;
-              *)        echo "  ? unknown tag" ;;
+              *abi3*)   echo "::error::$name is still abi3 — the setup.py patch did not take effect."; exit 1 ;;
+              *)        echo "::error::$name has an unrecognised ABI tag; expected cp314t."; exit 1 ;;
+            esac
+
+            case "$name" in
+              opencv_python_headless-"$OPENCV_PACKAGE_VERSION"-*)
+                echo "  ✓ version matches package_version=$OPENCV_PACKAGE_VERSION" ;;
+              *)
+                echo "::error::$name does not carry package_version=$OPENCV_PACKAGE_VERSION. Upstream tag $OPENCV_TAG builds a different version — note that tag 94 is 4.14.0.94, NOT a newer 5.x."
+                exit 1 ;;
+            esac
+
+            case "$name" in
+              *"${{ matrix.platform_tag }}"*)
+                echo "  ✓ platform tag ${{ matrix.platform_tag }}" ;;
+              *)
+                echo "::error::$name is not tagged ${{ matrix.platform_tag }}."
+                exit 1 ;;
             esac
           done
 
-      # Real smoke test: install in a fresh cp314t venv and import cv2.
-      # If the abi3-vs-cp314t fix worked, this load should succeed where
-      # the retagged-abi3 wheel failed with "DLL load failed."
-      - name: Smoke test wheel (import cv2)
-        shell: bash
-        run: |
-          set -euo pipefail
-          smoke_venv="$RUNNER_TEMP/smoke-venv"
-          uv venv --python="$PYTHON_VERSION" "$smoke_venv"
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            uv pip install --python "$smoke_venv/Scripts/python.exe" "$GITHUB_WORKSPACE"/dist/*.whl
-            "$smoke_venv/Scripts/python.exe" -I -c "import cv2; print('cv2 ok, version', cv2.__version__)"
-          else
-            uv pip install --python "$smoke_venv/bin/python" "$GITHUB_WORKSPACE"/dist/*.whl
-            "$smoke_venv/bin/python" -I -c "import cv2; print('cv2 ok, version', cv2.__version__)"
-          fi
-
+      # Uploaded BEFORE the smoke test so a wheel that builds but fails to
+      # import is still available to inspect. The artifact is not what gets
+      # released -- publish-release needs this whole job to succeed -- so a
+      # bad wheel cannot escape this way.
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v4
         with:
           name: opencv-python-headless-${{ matrix.platform_tag }}-cp314t-wheel
           path: dist/*.whl
           if-no-files-found: error
+
+      # Real smoke test: install in a fresh cp314t venv and import cv2.
+      # If the abi3-vs-cp314t fix worked, this load should succeed where
+      # the retagged-abi3 wheel failed with "DLL load failed."
+      #
+      # Run against BOTH the numpy the wheel was built with and the newest
+      # numpy, because those differ (the build backend pins numpy==2.3.2 for
+      # 3.14 and the latest is 2.5.x). Windows failed the newest-numpy import
+      # with "RuntimeError: _ARRAY_API is not PyCapsule object" while Linux
+      # passed it, so which of the two configurations breaks is the whole
+      # diagnosis. Newest-numpy is what BFS2 actually installs, so it is the
+      # one that decides the step; the build-numpy result is reported either
+      # way to tell "wheel is broken" apart from "wheel is numpy-skew-broken".
+      - name: Smoke test wheel (import cv2)
+        shell: bash
+        env:
+          BUILD_NUMPY: "2.3.2"
+        run: |
+          # +e, not -e: Actions already runs this shell with -e, which aborted
+          # the step on the first failing import and skipped the second case --
+          # the comparison between them is the entire point.
+          set +e
+          set -uo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            py_rel="Scripts/python.exe"
+          else
+            py_rel="bin/python"
+          fi
+
+          smoke() {  # $1 = label, $2 = numpy spec ("" for newest)
+            local label="$1" npspec="$2" venv py rc
+            venv="$RUNNER_TEMP/smoke-$label"
+            py="$venv/$py_rel"
+            echo "::group::smoke test ($label${npspec:+, numpy $npspec})"
+            uv venv --python="$PYTHON_VERSION" "$venv"
+            uv pip install --python "$py" "$GITHUB_WORKSPACE"/dist/*.whl ${npspec:+"numpy==$npspec"}
+            "$py" -I -c "import numpy; print('numpy', numpy.__version__, numpy.__file__)"
+            "$py" -I -c "import cv2; print('cv2 ok, version', cv2.__version__)"
+            rc=$?
+            echo "::endgroup::"
+            echo "$label: exit $rc"
+            return $rc
+          }
+
+          smoke newest ""
+          newest_rc=$?
+          smoke buildpin "$BUILD_NUMPY"
+          buildpin_rc=$?
+
+          echo "=== summary: newest numpy=$newest_rc, build numpy $BUILD_NUMPY=$buildpin_rc ==="
+          if [ "$newest_rc" -ne 0 ]; then
+            if [ "$buildpin_rc" -eq 0 ]; then
+              echo "::error::cv2 imports under numpy $BUILD_NUMPY but not under the newest numpy -- the wheel is built against too old a numpy C-API. Raise the build pin."
+            else
+              echo "::error::cv2 fails to import under every numpy tried -- the wheel itself is broken, not the numpy pin."
+            fi
+            exit 1
+          fi
 
   publish-release:
     name: Publish wheels to GitHub Release

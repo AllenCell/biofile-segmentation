@@ -152,13 +152,13 @@ SAMPLE_CORE = {
     "ome-zarr": ">=0.13",
     "ome-types": ">=0.6",
     "zarr": ">=3.1",
-    "opencv-python-headless": ">=4.13",
+    "opencv-python-headless": ">=5",
     "imagecodecs": ">=2026.1",
     "napari[pyside6]": ">=0.7.0",
     "pyside6": ">=6.10,!=6.11.0,!=6.11.1",
     "dask": ">=2026.1",
     "xarray": ">=2026.2",
-    "streamlit": ">=1.54",
+    "streamlit": ">=1.62",
     "magicgui": ">=0.10",
     "vispy": ">=0.16",
     "napari-ome-zarr": ">=0.6",
@@ -582,10 +582,28 @@ class TestForkWheelPins:
 
     @pytest.mark.unit
     def test_resolves_fstring_and_concatenation(self):
-        """WHEEL_RELEASE_REPO is built as "AllenCell" + repo and interpolated."""
-        constants = sync_deps.parse_installer_constants()
+        """The evaluator must handle f-strings and `a + b` concatenation.
 
-        assert constants["WHEEL_RELEASE_REPO"] == "AllenCell/biofile-segmentation"
+        Concatenation is exercised directly rather than through a production
+        constant: the only one that used it (WHEEL_RELEASE_REPO, spelled
+        "AllenCell" + repo to hide it from the sync's URL rewriters) went away
+        when every wheel host moved to the public repo, and a test pinned to a
+        constant that can disappear stops testing the evaluator.
+        """
+        import ast
+
+        node = ast.parse('"AllenCell" + "/biofile-segmentation"', mode="eval").body
+        assert sync_deps._eval_installer_node(node, {}) == "AllenCell/biofile-segmentation"
+
+        node = ast.parse('PREFIX + "/suffix"', mode="eval").body
+        assert sync_deps._eval_installer_node(node, {"PREFIX": "a/b"}) == "a/b/suffix"
+
+        # JoinedStr/FormattedValue: the branch every *_RELEASE constant goes
+        # through. BinOp cases alone leave it uncovered.
+        node = ast.parse('f"{PREFIX}/suffix"', mode="eval").body
+        assert sync_deps._eval_installer_node(node, {"PREFIX": "a/b"}) == "a/b/suffix"
+
+        constants = sync_deps.parse_installer_constants()
         assert constants["TORCH_TENSORRT_WHEEL_RELEASE"].endswith(
             f"torch-tensorrt-wheels-v{constants['TORCH_TENSORRT_VERSION']}"
         )

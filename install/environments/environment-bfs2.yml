@@ -16,7 +16,7 @@ dependencies:
 
   # Core scientific computing
   - numpy>=2.4,<3
-  - pandas>=2.2,<3
+  - pandas>=2.2,<4
   - scipy>=1.17,<2
   - scikit-image>=0.26,<0.27
   - scikit-learn>=1.8,<2
@@ -75,7 +75,7 @@ dependencies:
       # napari behind an extra upstream.
 
       # Image processing
-      - opencv-python-headless>=4.13,<5
+      - opencv-python-headless>=5,<6
 
       # Image I/O (bioio ecosystem)
       - bioio>=3.2

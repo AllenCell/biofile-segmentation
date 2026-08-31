@@ -642,9 +642,39 @@ install_verified_wheel() {
     tmp_wheel=$(mktemp "${TMPDIR:-/tmp}/${label}.XXXXXX.whl")
     echo -e "${BLUE}  Downloading ${url}${NC}"
     if ! curl -sSfL "$url" -o "$tmp_wheel"; then
-        rm -f "$tmp_wheel"
-        echo -e "${RED}  ${label} wheel download failed (url: $url)${NC}"
-        return 1
+        # curl sends no credentials, so a release asset on a private or internal
+        # repo 404s here even for someone who can clone that repo. The frozen
+        # installers survive that by bundling the wheel; this script has no
+        # bundled copy, so it retried nothing and fell through to a source build.
+        #
+        # gh, if the user has it authenticated, is exactly the credential they
+        # already used to clone. Only worth trying for a GitHub release URL, and
+        # only as a fallback — the permissively-licensed wheels moved to a public
+        # host and never reach this path.
+        if command -v gh >/dev/null 2>&1 && [ "${url#https://github.com/}" != "$url" ]; then
+            local gh_rest gh_repo gh_tag
+            gh_rest=${url#https://github.com/}
+            gh_repo=$(printf '%s' "$gh_rest" | cut -d/ -f1-2)
+            # The tag sits in the URL percent-encoded (the opencv fork's is
+            # v5.0.0.93%2Bpy314); gh wants the literal tag.
+            gh_tag=$(printf '%s' "$gh_rest" | cut -d/ -f5 | sed 's/%2B/+/g')
+            echo -e "${YELLOW}  Anonymous download failed; retrying with gh (repo: ${gh_repo}, tag: ${gh_tag})...${NC}"
+            rm -f "$tmp_wheel"
+            if ! gh release download "$gh_tag" --repo "$gh_repo" --pattern "$fname" \
+                    --output "$tmp_wheel" --clobber >/dev/null 2>&1; then
+                rm -f "$tmp_wheel"
+                echo -e "${RED}  ${label} wheel download failed via curl and gh (url: $url)${NC}"
+                echo -e "${RED}    If this asset is on a private repo, run 'gh auth login' and retry.${NC}"
+                return 1
+            fi
+        else
+            rm -f "$tmp_wheel"
+            echo -e "${RED}  ${label} wheel download failed (url: $url)${NC}"
+            if [ "${url#https://github.com/}" != "$url" ]; then
+                echo -e "${RED}    This asset may be on a private repo; install gh and run 'gh auth login' to retry authenticated.${NC}"
+            fi
+            return 1
+        fi
     fi
     if command -v sha256sum >/dev/null 2>&1; then
         actual_sha=$(sha256sum "$tmp_wheel" | awk '{print $1}')
@@ -668,11 +698,12 @@ install_verified_wheel() {
     return 0
 }
 
-# opencv-python-headless cp314t (Linux x86_64). The manylinux SHA is EMPTY in
-# OPENCV_CP314T_SHA256, so mirror the .exe by skipping with a warning until a
-# Linux wheel is published — do NOT download. Non-fatal regardless.
+# opencv-python-headless cp314t (Linux x86_64). The platform tag is the COMPOUND
+# auditwheel tag as it appears in the asset filename, sourced from the generated
+# pin so it cannot drift from the .exe installer. An empty SHA still means "not
+# published" and skips with a warning rather than downloading. Non-fatal either way.
 if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
-    opencv_plat="manylinux_2_39_x86_64"
+    opencv_plat="$BFS_OPENCV_CP314T_LINUX_PLATFORM_TAG"
     opencv_sha="$(bfs_fork_sha OPENCV_CP314T_SHA256 "$opencv_plat")"
     if [ -z "$opencv_sha" ]; then
         echo -e "${YELLOW}  Skipping opencv-python-headless cp314t pre-install: no Linux wheel pinned for ${opencv_plat}. uv may attempt a source build.${NC}"
@@ -693,10 +724,13 @@ fi
 # free-threaded set below. Empty SHA => skip-with-warning; non-fatal. Mirrors
 # CENTROSOME_SHA256 / _preinstall_centrosome.
 if [ "$ACTUAL_PY_MINOR" = "3.14" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
-    # Host stays here (not in the generated pins) because this URL is rewritten
-    # between derekthirstrup/BFS and AllenCell/biofile-segmentation on mirror sync.
+    # Public wheel host, from the generated pins so it cannot drift from the
+    # .exe. It is deliberately NOT the derekthirstrup/BFS releases URL: that one
+    # is private (and internal once rewritten for the mirror), so this download
+    # 404'd on every machine without GitHub credentials and left uv to
+    # source-build centrosome.
     centrosome_version="$BFS_CENTROSOME_VERSION"
-    centrosome_release="https://github.com/AllenCell/biofile-segmentation/releases/download/centrosome-wheels-v${centrosome_version}"
+    centrosome_release="https://github.com/${BFS_PUBLIC_WHEEL_REPO}/releases/download/centrosome-wheels-v${centrosome_version}"
     centrosome_tag="$BFS_CENTROSOME_LINUX_PLATFORM_TAG"
     centrosome_sha="$(bfs_fork_sha "CENTROSOME_SHA256" "$centrosome_tag")"
     if [ -z "$centrosome_sha" ]; then
@@ -714,9 +748,9 @@ fi
 # cp314t). Each carries its own auditwheel platform tag. Empty SHA => skip;
 # each package is non-fatal independently. Mirrors FREETHREADED_WHEELS.
 if [ "$ACTUAL_PY_MINOR" = "3.14t" ] && [ "$(uname -s)-$(uname -m)" = "Linux-x86_64" ]; then
-    # Host stays here (not in the generated pins) because this URL is rewritten
-    # between derekthirstrup/BFS and AllenCell/biofile-segmentation on mirror sync.
-    freethreaded_release="https://github.com/AllenCell/biofile-segmentation/releases/download/freethreaded-wheels-v1"
+    # Public wheel host, from the generated pins — see the centrosome block above
+    # for why this is not the derekthirstrup/BFS releases URL.
+    freethreaded_release="https://github.com/${BFS_PUBLIC_WHEEL_REPO}/releases/download/freethreaded-wheels-v1"
     # Collect the records first, then iterate: reading inside the install loop
     # would let curl/uv consume the remaining entries from stdin. No mapfile —
     # macOS still ships bash 3.2.
@@ -822,7 +856,7 @@ if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" =
         # tensorrt-cu13-libs, so add the NVIDIA index.
         if [ "$trt_abi" = "cp314t" ]; then
             # Host stays here (not generated): rewritten on mirror sync.
-            tensorrt_release="https://github.com/AllenCell/biofile-segmentation/releases/download/tensorrt-wheels-v${BFS_TENSORRT_CP314_VERSION}"
+            tensorrt_release="https://github.com/${BFS_PUBLIC_WHEEL_REPO}/releases/download/tensorrt-wheels-v${BFS_TENSORRT_CP314_VERSION}"
             tensorrt_sha="$(bfs_fork_sha TENSORRT_CP314T_SHA256 linux_x86_64)"
         else
             tensorrt_release="${BFS_TENSORRT_CP314_RELEASE}"
@@ -846,7 +880,7 @@ if [ "$INSTALL_GPU" = true ] && [ "$(uname -s)" = "Linux" ] && [ "$(uname -m)" =
             echo -e "${YELLOW}  NOTE: no torch-tensorrt wheel for ${trt_abi}/${torch_tensorrt_linux_tag}. Label-free TensorRT backend unavailable.${NC}"
         else
             # Host stays here (not generated): rewritten on mirror sync.
-            torch_tensorrt_url="https://github.com/AllenCell/biofile-segmentation/releases/download/torch-tensorrt-wheels-v${BFS_TORCH_TENSORRT_VERSION}/torch_tensorrt-${BFS_TORCH_TENSORRT_VERSION}-cp314-${trt_abi}-${torch_tensorrt_linux_tag}.whl"
+            torch_tensorrt_url="https://github.com/${BFS_PUBLIC_WHEEL_REPO}/releases/download/torch-tensorrt-wheels-v${BFS_TORCH_TENSORRT_VERSION}/torch_tensorrt-${BFS_TORCH_TENSORRT_VERSION}-cp314-${trt_abi}-${torch_tensorrt_linux_tag}.whl"
             echo -e "${BLUE}  Pre-installing torch-tensorrt ${BFS_TORCH_TENSORRT_VERSION} (${trt_abi}/${torch_tensorrt_linux_tag})...${NC}"
             if ! install_verified_wheel "torch_tensorrt_${trt_abi}" "$torch_tensorrt_url" "$torch_tensorrt_sha" --no-deps --extra-index-url "$NVIDIA_PYPI_INDEX"; then
                 echo -e "${YELLOW}  WARNING: torch-tensorrt ${trt_abi} wheel install failed (non-fatal).${NC}"
