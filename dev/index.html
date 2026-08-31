@@ -772,6 +772,12 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#choosing-the-loss-function-read-this-before-anything-fancy">Choosing the loss function (read this before anything fancy)</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#the-per-tile-cnr-gate-loses-for-nuclei-at-min4-and-longer-training-does-not-fix-it">The per-tile CNR gate LOSES for nuclei at min=4 — and longer training does not fix it</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#mask-size-vs-volumetric-accuracy-cellprob_threshold">Mask size vs volumetric accuracy: cellprob_threshold</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#train-it-raw-vs-preprocessed">Train it — raw vs preprocessed</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-nuclei/#training-stability-avoiding-divergence">Training stability &amp; avoiding divergence</a>
@@ -810,11 +816,17 @@
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#choosing-the-loss-function-same-rules-as-nuclei">Choosing the loss function (same rules as nuclei)</a>
     </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#reproducing-this-the-exact-run-parameters">Reproducing this: the exact run parameters</a>
+    </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#train-it-raw-vs-preprocessed">Train it — raw vs preprocessed</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#fine-tune-vs-train-from-scratch">Fine-tune vs train from scratch</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#training-stability-avoiding-divergence">Training stability &amp; avoiding divergence</a>
     </li>
-    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#sharpen-boundaries-without-retraining-the-out_max_percentile-lever">Sharpen boundaries without retraining: the out_max_percentile lever</a>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#the-out_max_percentile-lever-lower-it-dont-raise-it">The out_max_percentile lever — LOWER it, don't raise it</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#the-per-tile-cnr-gate-wins-for-cell-and-it-is-the-new-recommended-default">The per-tile CNR gate WINS for cell — and it is the new recommended default</a>
     </li>
     <li class="toctree-l3"><a class="reference internal" href="workflows/training/labelfree-finetune-cell/#cell-specific-dependency-note">Cell-specific dependency note</a>
     </li>
@@ -3080,5 +3092,5 @@
 
 <!--
 MkDocs version : 1.6.1
-Build Date UTC : 2026-08-31 22:07:33.165463+00:00
+Build Date UTC : 2026-08-31 22:08:37.239278+00:00
 -->
