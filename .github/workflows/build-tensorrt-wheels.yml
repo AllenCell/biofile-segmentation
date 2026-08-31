@@ -238,7 +238,7 @@ jobs:
           python-version: "${{ matrix.pyver }}"
 
       - name: Install CUDA toolkit (headers for compile)
-        uses: Jimver/cuda-toolkit@v0.2.35
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "${{ inputs.cuda_suffix }}.0"
           method: "network"

@@ -298,7 +298,7 @@ jobs:
           echo "PY=$RUNNER_TEMP/bvenv/Scripts/python.exe" >> "$GITHUB_ENV"
 
       - name: Install CUDA Toolkit 13.2
-        uses: Jimver/cuda-toolkit@v0.2.35
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
           cuda: "13.2.0"
           # network install — `method: local` pulls the full ~3GB Windows
