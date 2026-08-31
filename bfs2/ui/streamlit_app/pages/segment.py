@@ -2270,7 +2270,7 @@ def run_segmentation_action(params: dict):
         """Find image files with various extensions."""
         if not directory.exists():
             return []
-        files = []
+        files: list[Path] = []
         # Try multiple patterns for robustness
         for pattern in ["*.tif", "*.tiff", "*.TIF", "*.TIFF"]:
             if recursive:

@@ -15,7 +15,7 @@ import math
 import pickle
 from collections import deque
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -25,30 +25,6 @@ if TYPE_CHECKING:
     from .diagnostics_dump import DiagnosticsCollector
 
 logger = logging.getLogger(__name__)
-
-# Import debug utilities
-try:
-    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
-except ImportError:
-    # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True):
-        pass
-
-    def log_file_io(*args, **kwargs):
-        pass
-
-    def log_array_operation(*args, **kwargs):
-        pass
-
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
 
 
 # Import GPU libraries
@@ -174,11 +150,11 @@ class Nucleus:
             if USE_GPU and isinstance(self.mask, cp.ndarray):
                 coords = cp.where(self.mask > 0)
                 if len(coords[0]) > 0:
-                    return tuple(float(cp.mean(c)) for c in coords)
+                    return (float(cp.mean(coords[0])), float(cp.mean(coords[1])), float(cp.mean(coords[2])))
             else:
                 coords = np.where(self.mask > 0)
                 if len(coords[0]) > 0:
-                    return tuple(float(np.mean(c)) for c in coords)
+                    return (float(np.mean(coords[0])), float(np.mean(coords[1])), float(np.mean(coords[2])))
         except Exception:
             pass
 
@@ -1247,7 +1223,7 @@ class NucleusTracker:
         position_output_dir.mkdir(parents=True, exist_ok=True)
 
         # Build track data dictionary
-        track_data = {"tracks": {}, "next_track_id": self.next_track_id}
+        track_data: dict[str, Any] = {"tracks": {}, "next_track_id": self.next_track_id}
 
         for track_id, nuclei_list in self.tracks.items():
             track_data["tracks"][str(track_id)] = [

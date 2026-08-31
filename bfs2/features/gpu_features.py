@@ -66,7 +66,7 @@ def parse_channel_spec(spec: str) -> list[int]:
     List[int]
         List of channel indices
     """
-    channels = []
+    channels: list[int] = []
     for part in spec.split(","):
         part = part.strip()
         if "-" in part:

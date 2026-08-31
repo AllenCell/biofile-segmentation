@@ -12,6 +12,7 @@ import json
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -3547,7 +3548,7 @@ def export_track_overlay(request: TrackOverlayExportRequest) -> None:
         return
 
     # Parse tracks into a more usable format: {track_id: [(t, z, y, x), ...]}
-    tracks = {}
+    tracks: dict[Any, list[Any]] = {}
     if "tracks" in tracking_data:
         for track in tracking_data["tracks"]:
             tid = track.get("track_id", track.get("id"))
@@ -3976,7 +3977,7 @@ def _generate_cell_count_figure(fig, ax, params: dict, project_root: Path):
         # Count from tracking data
         if "objects" in tracking_data:
             # Count unique labels per timepoint
-            timepoint_counts = {}
+            timepoint_counts: dict[Any, int] = {}
             for obj in tracking_data["objects"]:
                 t = obj.get("timepoint", obj.get("t", 0))
                 timepoint_counts[t] = timepoint_counts.get(t, 0) + 1
@@ -4022,7 +4023,7 @@ def _generate_track_stats_figure(fig, ax, params: dict, project_root: Path):
         return
 
     # Parse tracks
-    tracks = {}
+    tracks: dict[Any, list[Any]] = {}
     if "tracks" in tracking_data:
         for track in tracking_data["tracks"]:
             tid = track.get("track_id", track.get("id"))
@@ -4051,7 +4052,7 @@ def _generate_track_stats_figure(fig, ax, params: dict, project_root: Path):
         return
 
     # Compute metrics for each track
-    computed_metrics = {m: [] for m in metrics}
+    computed_metrics: dict[str, list[Any]] = {m: [] for m in metrics}
 
     for _tid, points in tracks.items():
         points = sorted(points, key=lambda p: p[0])  # Sort by time

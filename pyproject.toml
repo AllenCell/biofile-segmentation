@@ -730,162 +730,22 @@ disable_error_code = [
     "import-untyped",     # Importing untyped modules
 ]
 
-# Stage 13b of the staged mypy re-enable (docs/MASTER_FIX_REGISTER.md §7).
-# These six codes are ENABLED globally, so new code is checked. The existing
-# failures across 44 modules are grandfathered below rather than fixed in one
-# pass, which would be an unreviewable diff.
+# Stage 13b of the staged mypy re-enable is DONE (docs/MASTER_FIX_REGISTER.md
+# §7). `index`, `var-annotated`, `no-redef`, `return-value`, `call-overload`
+# and `call-arg` are enabled globally with NO per-module grandfathering: the
+# 15 [[tool.mypy.overrides]] blocks that used to exempt 44 modules are gone,
+# and `mypy bfs2/ --ignore-missing-imports --no-strict-optional` is clean.
 #
-# Re-measured 2026-08-23 under the flags CI and .pre-commit-config.yaml both
-# pass (`mypy bfs2/ --ignore-missing-imports --no-strict-optional`), with every
-# suppression stripped: 79 failures, and ALL 79 fall inside the blocks below —
-# nothing outside them would fail if these six codes were un-grandfathered.
-# Per code: index 9, var-annotated 24, no-redef 24, return-value 14,
-# call-overload 7, call-arg 1.
+# Do not re-add an override to silence one of those six. They are gated now;
+# a new failure is a new defect, and the whole point of clearing the stage was
+# to stop debt accumulating behind a suppression the way #683's 25 findings
+# accumulated behind a crashed checker (#682).
 #
-# Do NOT compare that 79 against the older 125/128 figures: those were taken
-# with mypy's default strict_optional, which the gate turns off. Measured both
-# ways today the tree is 560 errors (gate flags) vs 1025 (strict) — the flag
-# alone accounts for a 45% difference, so a number is meaningless without it.
-# §7 carries both, and the growth analysis there is strict-vs-strict.
-#
-# This list IS the debt register: delete a module and fix its errors.
-# NOTE a module may appear in only ONE override block — mypy silently falls back
-# to its defaults if two blocks name the same module.
-#
-# Two entries belong to other lanes and should disappear with them:
-#   bfs2.segmentation.steps (17 call-arg) -> C15, lane 04
-#   bfs2.service.app        (7  call-arg) -> C12/C13, lane 01 (#605)
+# The codes still disabled above are stages 13c/13d/13e: 454 errors across 68
+# files with every suppression stripped, under the gate's flags. Counts, both
+# flag sets, and the reproduction procedure are in §7 — a mypy count for this
+# repo is meaningless without the flags it was taken under (--no-strict-optional
+# alone moves the total from 1025 to 560), and it must be MEASURED, not derived
+# (13b cleared 79 and the total fell by 106, because fixing these codes also
+# lets mypy resolve expressions the other codes had given up on).
 
-[[tool.mypy.overrides]]
-# 12 occurrence(s) across 9 module(s)
-module = [
-    "bfs2.classification.classifier",
-    "bfs2.classification.classifier_trainer",
-    "bfs2.features.gpu_features",
-    "bfs2.io.feature_schema",
-    "bfs2.postprocessing.manifest_generator",
-    "bfs2.preprocessing.denoise_cp3_runner",
-    "bfs2.ui.streamlit_app.pages.features",
-    "bfs2.ui.streamlit_app.pages.segment",
-    "bfs2.utils.folder_naming",
-]
-disable_error_code = ["var-annotated"]
-
-[[tool.mypy.overrides]]
-# 17 occurrence(s) across 6 module(s)
-module = [
-    "bfs2.features.gpu_measurements",
-    "bfs2.plugins._fluidization_kernels",
-    "bfs2.preprocessing.intensity_analysis",
-    "bfs2.tracking.auto_tuner",
-    "bfs2.ui.streamlit_app.pages.preprocessing",
-    "bfs2.visualization.track_coloring",
-]
-disable_error_code = ["index"]
-
-[[tool.mypy.overrides]]
-# 7 occurrence(s) across 5 module(s)
-module = [
-    "bfs2.features.cp_measure_gpu.measureobjectsizeshape",
-    "bfs2.features.measurement_pipeline",
-    "bfs2.io.remote_file_utils",
-    "bfs2.plugins.plugin_spheroid_thickness",
-    "bfs2.utils.gpu_scheduler",
-]
-disable_error_code = ["no-redef"]
-
-[[tool.mypy.overrides]]
-# 27 occurrence(s) across 4 module(s)
-module = [
-    "bfs2.api",
-    "bfs2.segmentation.steps",
-    "bfs2.service.app",
-    "bfs2.utils.path_utils",
-]
-disable_error_code = ["call-arg"]
-
-[[tool.mypy.overrides]]
-# 4 occurrence(s) across 4 module(s)
-module = [
-    "bfs2.plugins.plugin_spheroid_fluidization",
-    "bfs2.preprocessing.denoise_parallel",
-    "bfs2.training.labelfree_trainer",
-    "bfs2.utils.performance_tracker",
-]
-disable_error_code = ["call-overload"]
-
-[[tool.mypy.overrides]]
-# 10 occurrence(s) across 4 module(s)
-module = [
-    "bfs2.io.metadata_extractor",
-    "bfs2.postprocessing.omezarr_converter",
-    "bfs2.ui.streamlit_app.pages.load_data",
-    "bfs2.visualization.lineage_tree",
-]
-disable_error_code = ["return-value"]
-
-[[tool.mypy.overrides]]
-# 8 occurrence(s) across 2 module(s)
-module = [
-    "bfs2.preprocessing.raw_extraction",
-    "bfs2.segmentation.orchestrator",
-]
-disable_error_code = ["index", "no-redef"]
-
-[[tool.mypy.overrides]]
-# 10 occurrence(s) across 2 module(s)
-module = [
-    "bfs2.preprocessing.label_free_prediction",
-    "bfs2.ui.streamlit_app.pages.visualize",
-]
-disable_error_code = ["index", "var-annotated"]
-
-[[tool.mypy.overrides]]
-# 5 occurrence(s) across 2 module(s)
-module = [
-    "bfs2.features.cp_measure_gpu.multimask.measureobjectneighbors",
-    "bfs2.preprocessing.denoise",
-]
-disable_error_code = ["no-redef", "return-value"]
-
-[[tool.mypy.overrides]]
-# 3 occurrence(s) across 1 module(s)
-module = [
-    "bfs2.visualization.annotation_widget",
-]
-disable_error_code = ["call-overload", "return-value"]
-
-[[tool.mypy.overrides]]
-# 3 occurrence(s) across 1 module(s)
-module = [
-    "bfs2.features.batch_processor",
-]
-disable_error_code = ["call-overload", "var-annotated"]
-
-[[tool.mypy.overrides]]
-# 4 occurrence(s) across 1 module(s)
-module = [
-    "bfs2.tracking.nucleus_tracker",
-]
-disable_error_code = ["index", "no-redef", "return-value"]
-
-[[tool.mypy.overrides]]
-# 9 occurrence(s) across 1 module(s)
-module = [
-    "bfs2.preprocessing.z_attenuation",
-]
-disable_error_code = ["index", "no-redef", "var-annotated"]
-
-[[tool.mypy.overrides]]
-# 3 occurrence(s) across 1 module(s)
-module = [
-    "bfs2.preprocessing.black_reference",
-]
-disable_error_code = ["no-redef", "var-annotated"]
-
-[[tool.mypy.overrides]]
-# 3 occurrence(s) across 1 module(s)
-module = [
-    "bfs2.segmentation.roi_detection",
-]
-disable_error_code = ["return-value", "var-annotated"]

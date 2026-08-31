@@ -1690,7 +1690,7 @@ def get_zernike_gpu(
         result_cpu = result_matrix.get()
         del proj_gpu, result_matrix
 
-        zernike_indices: list[tuple[int, int]] = []
+        zernike_indices = []
         for n in range(zernike_numbers + 1):
             for m in range(n % 2, n + 1, 2):
                 zernike_indices.append((n, m))

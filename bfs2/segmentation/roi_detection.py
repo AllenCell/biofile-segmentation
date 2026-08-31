@@ -16,6 +16,7 @@ Original source: lines 899-1687
 
 import logging
 from collections import deque
+from typing import Any
 
 import numpy as np
 
@@ -27,6 +28,12 @@ from bfs2.utils.xp import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: ``(z0, z1, y0, y1, x0, x1)`` bounds of a detected ROI.
+RoiBounds = tuple[int, int, int, int, int, int]
+#: What :func:`detect_roi_smart` returns. The shape is chosen by its
+#: ``return_mask`` flag: the bounds alone, or the bounds paired with the mask.
+RoiSmartResult = RoiBounds | None | tuple[RoiBounds | None, np.ndarray | None]
 
 # Global rolling history for temporal smoothing
 _roi_threshold_history: deque = deque(maxlen=5)
@@ -356,7 +363,7 @@ def calculate_robust_threshold(
     >>> thr, method, info = calculate_robust_threshold(vol)
     >>> print(f"Threshold: {thr} via {method}")
     """
-    debug_info = {}
+    debug_info: dict[str, Any] = {}
 
     # Validate the user-supplied percentile *before* entering the try/except
     # block below. The except clause is a generic safety net for numerical /
@@ -851,7 +858,7 @@ def _compute_robust_threshold_cp(
     import cupy as cp
     from skimage.filters import threshold_otsu
 
-    debug_info = {}
+    debug_info: dict[str, Any] = {}
 
     try:
         # Sample ~2% of voxels for efficiency (on GPU)
@@ -1955,7 +1962,7 @@ def detect_roi_gpu(
     br_subtracted: bool = False,
     roi_percentile_value: float | None = None,
     return_mask: bool = False,
-) -> tuple[int, int, int, int, int, int] | None | tuple[tuple[int, int, int, int, int, int] | None, np.ndarray | None]:
+) -> RoiSmartResult:
     """
     GPU-accelerated ROI detection using CuPy with 3D connected components.
 
@@ -2975,7 +2982,7 @@ def detect_roi_smart(
     ...     print(f"ROI detected: {roi}")
     """
 
-    def _cpu_ret():
+    def _cpu_ret() -> RoiSmartResult:
         """CPU connected-components result, paired with a None mask if requested."""
         roi_cpu = detect_roi_connected_components(
             volume,
@@ -3007,6 +3014,11 @@ def detect_roi_smart(
                 roi_percentile_value=roi_percentile_value,
                 return_mask=return_mask,
             )
+            # detect_roi_gpu mirrors this function's return_mask contract, so the
+            # unpack is well-defined in both branches -- but only the declaration
+            # says so.
+            roi_gpu: RoiBounds | None
+            mask_gpu: np.ndarray | None
             roi_gpu, mask_gpu = gpu_result if return_mask else (gpu_result, None)
             if roi_gpu is None:
                 logger.info("GPU ROI returned None; falling back to CPU ROI detection")

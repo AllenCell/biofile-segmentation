@@ -988,7 +988,7 @@ def _extract_microscope_info(bio: BioImage, file_type: str) -> dict[str, float |
     dict
         {'na': Optional[float], 'mag': Optional[float]}
     """
-    info = {"na": None, "mag": None}
+    info: dict[str, float | None] = {"na": None, "mag": None}
 
     # NA/magnification extraction per format is not implemented; callers
     # currently only need this stub so the metadata struct stays populated.

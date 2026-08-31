@@ -3209,7 +3209,10 @@ def _release_gpu_memory(gpu_xp: ModuleType | None = None) -> None:
     """
     try:
         if gpu_xp is None:
-            import cupy as gpu_xp  # noqa: PLC0415
+            # get_array_module, not a bare `import cupy`: same module, and it
+            # raises ImportError without CuPy, which the handler below already
+            # turns into the documented no-op.
+            gpu_xp = get_array_module("gpu")
         pool = gpu_xp.get_default_memory_pool()
         pool.free_all_blocks()
     except Exception as exc:
@@ -4911,7 +4914,7 @@ def _batch_process(
             ex = ProcessPoolExecutor(max_workers=workers)
             try:
                 futs = []
-                fut_to_path: dict[Future[Any], str] = {}
+                fut_to_path = {}
                 for a in args_list:
                     fut = ex.submit(_process_file_mp, a)
                     futs.append(fut)

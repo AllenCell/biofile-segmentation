@@ -4315,7 +4315,7 @@ def _export_overlay_tifs_from_results(
     mask_shape = results.get("mask_shape")
     if mask_shape is None:
         # Fall back to a bounding volume that contains the shell at every frame.
-        maxidx = [1, 1, 1]
+        maxidx: list[float] = [1.0, 1.0, 1.0]
         for s in sphere_per_time:
             R = float(s.get("radius", float("nan")))
             if not np.isfinite(R) or R <= 0:

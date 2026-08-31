@@ -614,30 +614,32 @@ def join_paths(*parts: str | Path) -> str:
     if not parts:
         return ""
 
-    # Filter out empty parts
-    parts = [str(p) for p in parts if p]
-    if not parts:
+    # Filter out empty parts. A NEW name, not `parts`: rebinding the vararg
+    # leaves its declared `str | Path` in force, so every `.replace(a, b)`
+    # below resolved to Path.replace (one argument) instead of str.replace.
+    str_parts = [str(p) for p in parts if p]
+    if not str_parts:
         return ""
 
     # Check if first part is URL
-    if is_url_path(parts[0]):
-        base = parts[0].rstrip("/")
-        rest = "/".join(p.strip("/\\").replace("\\", "/") for p in parts[1:])
+    if is_url_path(str_parts[0]):
+        base = str_parts[0].rstrip("/")
+        rest = "/".join(p.strip("/\\").replace("\\", "/") for p in str_parts[1:])
         return f"{base}/{rest}" if rest else base
 
     # Check if first part is UNC or Windows path
-    if is_windows_path(parts[0]) or is_unc_path(parts[0]):
+    if is_windows_path(str_parts[0]) or is_unc_path(str_parts[0]):
         if is_windows():
             # Use native Path joining on Windows
-            return str(Path(parts[0]).joinpath(*parts[1:]))
+            return str(Path(str_parts[0]).joinpath(*str_parts[1:]))
         else:
             # On non-Windows, normalize to forward slashes
-            base = parts[0].replace("\\", "/").rstrip("/")
-            rest = "/".join(p.strip("/\\").replace("\\", "/") for p in parts[1:])
+            base = str_parts[0].replace("\\", "/").rstrip("/")
+            rest = "/".join(p.strip("/\\").replace("\\", "/") for p in str_parts[1:])
             return f"{base}/{rest}" if rest else base
 
     # Standard path joining
-    return str(Path(parts[0]).joinpath(*parts[1:]))
+    return str(Path(str_parts[0]).joinpath(*str_parts[1:]))
 
 
 def path_relative_to(path: str | Path, base: str | Path) -> str:

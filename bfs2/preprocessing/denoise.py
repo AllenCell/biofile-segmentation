@@ -27,43 +27,12 @@ import pandas as pd
 
 from bfs2.utils.channel_naming import parse_channel_index
 
+from ..utils.debug_utils import log_step, log_subprocess
+
 if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
 logger = logging.getLogger(__name__)
-
-# Import debug utilities
-try:
-    from ..utils.debug_utils import (
-        PerformanceTimer,
-        log_array_operation,
-        log_file_io,
-        log_step,
-        log_subprocess,
-    )
-except ImportError:
-    # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True):
-        pass
-
-    def log_file_io(*args, **kwargs):
-        pass
-
-    def log_array_operation(*args, **kwargs):
-        pass
-
-    def log_subprocess(*args, **kwargs):
-        pass
-
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
 
 
 def _venv_python(venv_dir: Path) -> Path | None:
@@ -571,7 +540,7 @@ def parse_channel_selection(channels_str: str) -> list[int | str]:
         # Return "all" string - runner script will detect actual channel count
         return ["all"]
 
-    out = []
+    out: list[int | str] = []
     for part in channels_str.split(","):
         s = part.strip()
         if s:
@@ -1168,7 +1137,6 @@ def run_denoise_subprocess(
         return 1, [f"Subprocess error: {e}"]
 
 
-
 def _normalize_cuda_visible_devices(value):
     """Normalize the denoise_cuda_visible_devices param to an override or None.
 
@@ -1179,6 +1147,7 @@ def _normalize_cuda_visible_devices(value):
     if value is None or str(value).strip() == "":
         return None
     return str(value).strip()
+
 
 def denoise_cp3(
     raw_path: str,

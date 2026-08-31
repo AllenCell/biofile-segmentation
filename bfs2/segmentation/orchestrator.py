@@ -33,6 +33,8 @@ from bfs2.utils.gpu_scheduler import (
     warmup_torch_device,
 )
 
+from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_step
+
 if TYPE_CHECKING:
     from bfs2.utils.batch_logger import BatchProcessingLogger
 
@@ -543,31 +545,6 @@ def shutdown_postprocess_executor():
             _postprocess_executor.shutdown(wait=True)
             _postprocess_executor = None
             _pending_postprocess_futures = []
-
-
-# Import debug utilities
-try:
-    from ..utils.debug_utils import PerformanceTimer, log_array_operation, log_file_io, log_step
-except ImportError:
-    # Fallback if debug_utils not available
-    def log_step(msg, debug_mode=True):
-        pass
-
-    def log_file_io(*args, **kwargs):
-        pass
-
-    def log_array_operation(*args, **kwargs):
-        pass
-
-    class PerformanceTimer:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
 
 
 def _borrow_model_from_pool(
@@ -1503,7 +1480,7 @@ def harmonize_nuclei_cell_masks_fast(
         # Each nucleus is assigned to its PRIMARY cell (max overlap), not every overlapping cell
 
         # Step 1: Determine PRIMARY cell for each nucleus (max overlap) — O(N) over labels
-        nuc_to_primary_cell: dict[int, tuple[int, int]] = {}  # nuc_id -> (cell_id, overlap)
+        nuc_to_primary_cell = {}  # nuc_id -> (cell_id, overlap)
         for (nuc_id, cyto_id), overlap in overlap_counts.items():
             if nuc_id not in nuc_to_primary_cell:
                 nuc_to_primary_cell[nuc_id] = (cyto_id, overlap)
@@ -1513,7 +1490,7 @@ def harmonize_nuclei_cell_masks_fast(
                     nuc_to_primary_cell[nuc_id] = (cyto_id, overlap)
 
         # Step 2: Count merged fragments — O(N) over labels
-        primary_cell_to_nuclei: dict[int, list[int]] = {}
+        primary_cell_to_nuclei = {}
         for nuc_id, (cell_id, _) in nuc_to_primary_cell.items():
             if cell_id not in primary_cell_to_nuclei:
                 primary_cell_to_nuclei[cell_id] = []
@@ -4720,11 +4697,12 @@ def run_segmentation_batch(
     # Each slot gets its own CellposeModel instance (thread-safe borrow/return).
     from queue import Queue
 
+    nuclei_model_pool: dict[int, Queue]
     if preloaded_nuclei_pool is not None:
         nuclei_model_pool = preloaded_nuclei_pool
         logger.info("Using preloaded nuclei model pool")
     else:
-        nuclei_model_pool: dict[int, Queue] = {}
+        nuclei_model_pool = {}
         if run_nuclei:
             nuclei_resolved, nuclei_is_custom = _resolve_model_path(nuclei_model)
             _assert_builtin_model_available("nuclei", nuclei_model, nuclei_is_custom)
@@ -4758,11 +4736,12 @@ def run_segmentation_batch(
                 nuclei_model_pool[key] = q
             logger.info("Nuclei model pool loaded")
 
+    cyto_model_pool: dict[int, Queue]
     if preloaded_cyto_pool is not None:
         cyto_model_pool = preloaded_cyto_pool
         logger.info("Using preloaded cyto model pool")
     else:
-        cyto_model_pool: dict[int, Queue] = {}
+        cyto_model_pool = {}
         if run_cyto:
             cyto_resolved, cyto_is_custom = _resolve_model_path(cyto_model)
             _assert_builtin_model_available("cell", cyto_model, cyto_is_custom)
@@ -4949,11 +4928,13 @@ def run_segmentation_batch(
                         f.cancel()
                     raise StopProcessing("Processing stopped by user request")
     else:
-        for key, nuc, cyt in paired_items:
+        # tp_key, not key: `key` already holds the int model-pool key from the
+        # _model_key(dev) loops above, while these are (scene, timepoint) pairs.
+        for tp_key, nuc, cyt in paired_items:
             if is_stop_requested():
                 logger.info("[STOP] Stop requested — stopping after current timepoint")
                 raise StopProcessing("Processing stopped by user request")
-            success, filename, error_msg = _process_single_timepoint(key[1], nuc, cyt)
+            success, filename, error_msg = _process_single_timepoint(tp_key[1], nuc, cyt)
             if success:
                 processed_count += 1
                 logger.info(f"[{processed_count}/{total_tps}] Successfully processed: {filename}")

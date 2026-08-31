@@ -1453,7 +1453,7 @@ class ClassifierTrainer:
         # Get feature ranking by importance
         ranked_features = importance_df["feature"].tolist()
 
-        results = {
+        results: dict[str, list[float]] = {
             "n_features": [],
             "cv_accuracy_mean": [],
             "cv_accuracy_std": [],

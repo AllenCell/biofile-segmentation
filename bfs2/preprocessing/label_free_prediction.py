@@ -826,8 +826,8 @@ def discover_models(model_dir: Path, variant: str = "") -> dict[str, LabelFreeCo
             logger.debug(f"Cannot access path (symlink or permission issue): {p}")
             return False
 
-    models = {}
-    fallback_models = {}
+    models: dict[str, LabelFreeConfig] = {}
+    fallback_models: dict[str, LabelFreeConfig] = {}
     if not _safe_exists(model_dir):
         return models
 

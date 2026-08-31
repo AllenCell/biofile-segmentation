@@ -277,7 +277,7 @@ def scan_preprocessing_directories(project_root: Path) -> list[tuple[str, str]]:
 
     Structure: preprocessed/{preprocessing_type}/{scene_folders}/
     """
-    preproc_dirs = []
+    preproc_dirs: list[tuple[str, str]] = []
 
     # Check preprocessed folder
     preprocessed_root = project_root / "preprocessed"
@@ -423,7 +423,7 @@ def scan_segmentation_outputs(project_root: Path) -> list[tuple[str, str, str]]:
 
                 # Group masks by channel index to distinguish nuclei vs cell
                 # Look for patterns like _C0_, _C1_, etc. in filenames
-                channel_masks = {}
+                channel_masks: dict[str, list[Path]] = {}
                 for mask_file in mask_files:
                     parsed_idx = parse_channel_index(mask_file.name)
                     if parsed_idx is not None:

@@ -43,9 +43,16 @@ import os
 import sys
 import threading
 import time
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, as_completed, wait
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    Future,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    as_completed,
+    wait,
+)
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -593,8 +600,8 @@ def parse_channels(arg: str) -> list[int]:
         if "-" in s:
             # Range: "a-b"
             a, b = s.split("-", 1)
-            a, b = int(a), int(b)
-            for x in range(min(a, b), max(a, b) + 1):
+            lo, hi = int(a), int(b)
+            for x in range(min(lo, hi), max(lo, hi) + 1):
                 if x not in seen:
                     out.append(x)
                     seen.add(x)
@@ -875,7 +882,7 @@ def run_feature_extraction(args) -> None:
             timepoints_to_process = None  # Unbounded, will iterate until FileNotFoundError
 
     # Skip-if-exists: filter out timepoints that already have features
-    skip_timepoints = getattr(args, "skip_timepoints", set())
+    skip_timepoints: set[int] = getattr(args, "skip_timepoints", set())
     if skip_timepoints and timepoints_to_process is not None:
         original_count = len(timepoints_to_process)
         timepoints_to_process = [tp for tp in timepoints_to_process if tp not in skip_timepoints]
@@ -904,7 +911,7 @@ def run_feature_extraction(args) -> None:
     effective_workers = min(args.workers, max(1, n_tp))
     ctx = mp.get_context("spawn")
     with ProcessPoolExecutor(max_workers=effective_workers, mp_context=ctx) as pool:
-        pending = set()
+        pending: set[Future[Any]] = set()
 
         # Get mask_type for column naming (before submit function is defined)
         mask_type_param = getattr(args, "mask_type", "nuclei")
@@ -2361,7 +2368,6 @@ def _read_scene_csvs(scene_csvs: list[tuple[int, Path]]) -> list[pd.DataFrame]:
     return dfs
 
 
-
 def _resolve_timepoint_range(params: dict) -> tuple[int, int | None]:
     """Resolve (t_start, t_stop) reading the registered CSV keys first.
 
@@ -2395,6 +2401,7 @@ def _resolve_timepoint_range(params: dict) -> tuple[int, int | None]:
         return t_start, int(t_stop_raw)
     except (TypeError, ValueError):
         return t_start, None
+
 
 def run_feature_extraction_pipeline(
     masks_dir: Path,
