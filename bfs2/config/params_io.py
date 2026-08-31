@@ -451,6 +451,61 @@ def get_param(params: dict[str, str], name: str, default: Any) -> Any:
         return default
 
 
+def dual_nuclei_configured(params: dict[str, str]) -> bool:
+    """True when dual nuclei mode is enabled with two distinct nuclei channels."""
+    if not get_param(params, "nuclei_merge_enabled", False):
+        return False
+    primary = get_param(params, "nuclei_channel_index", -1)
+    secondary = get_param(params, "nuclei_channel_index_secondary", -1)
+    if not isinstance(primary, int) or primary < 0:
+        return False
+    return isinstance(secondary, int) and secondary >= 0 and secondary != primary
+
+
+def resolve_merged_nuclei_channel_index(params: dict[str, str]) -> int | None:
+    """Return the synthetic merged nuclei channel index, or None when not applicable.
+
+    In dual nuclei mode preprocessing sums both nuclei channels into a synthetic
+    channel. Segmentation and tracking must run on that channel — a single pass
+    over the merged signal — rather than on ``nuclei_channel_index`` (which stays
+    pointed at the primary channel for per-channel intensity features and
+    classification).
+
+    Returns None when dual nuclei mode is not configured, so a stale value can
+    never misroute a single-nuclei run.
+
+    Otherwise the index is derived as the first virtual slot above the real
+    channels, skipping the two slots label-free prediction claims
+    (``channel_count`` and ``channel_count + 1``) when it is enabled, so the two
+    virtual-channel schemes cannot land on the same index. Deriving (rather than
+    requiring the recorded value) is what lets ``bfs batch`` route segmentation to
+    the merged channel, since it runs each stage in a separate pass and never
+    carries preprocessing's result into the segment stage.
+
+    An index recorded by a previous run in ``merged_nuclei_channel_index`` wins
+    over the derived one — that keeps re-runs on the channel whose merged TIFFs
+    already exist — but ONLY while it still sits at or above the derived bound. A
+    recorded index below it names a real (or label-free-reserved) channel, which
+    happens when the channel layout grew after the value was written; honoring it
+    would make the merge treat that channel's existing TIFFs as already-merged
+    output and segment unrelated signal as nuclei.
+    """
+    if not dual_nuclei_configured(params):
+        return None
+    primary = get_param(params, "nuclei_channel_index", -1)
+    secondary = get_param(params, "nuclei_channel_index_secondary", -1)
+    channel_count = get_param(params, "channel_count", 0)
+    merged = max(
+        channel_count + (2 if get_param(params, "label_free_enabled", False) else 0),
+        primary + 1,
+        secondary + 1,
+    )
+    recorded = get_param(params, "merged_nuclei_channel_index", -1)
+    if isinstance(recorded, int) and recorded >= merged:
+        return recorded
+    return merged
+
+
 def update_params_in_csv(
     csv_path: Path,
     updates: dict[str, str],

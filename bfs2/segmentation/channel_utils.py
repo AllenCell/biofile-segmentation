@@ -16,6 +16,31 @@ import numpy as np
 logger = logging.getLogger(__name__)
 
 
+def nuclei_mask_stem(input_stem: str, params: dict) -> str:
+    """Mask filename stem to write for a nuclei input file.
+
+    Dual nuclei mode segments the synthetic *merged* channel but names the
+    resulting mask after the **primary** nuclei channel, so every downstream
+    stage (tracking, features, classification) keeps resolving nuclei masks
+    through ``nuclei_channel_index`` exactly as in a single-nuclei run. Only one
+    mask stack is needed downstream, so the merged channel's own index never
+    appears in the segmentation output.
+
+    Returns ``input_stem`` unchanged outside dual nuclei mode, and for any stem
+    that does not carry the merged channel's token (e.g. a cytoplasm input).
+    """
+    from bfs2.config.params_io import get_param, resolve_merged_nuclei_channel_index
+    from bfs2.utils.channel_naming import parse_channel_index, replace_channel_index
+
+    merged = resolve_merged_nuclei_channel_index(params)
+    if merged is None or parse_channel_index(input_stem) != merged:
+        return input_stem
+    primary = get_param(params, "nuclei_channel_index", -1)
+    if not isinstance(primary, int) or primary < 0:
+        return input_stem
+    return replace_channel_index(input_stem, primary)
+
+
 def channel_token(index: int) -> str:
     """Return the BFS filename channel token for a channel index (e.g. ``"_C1_"``).
 

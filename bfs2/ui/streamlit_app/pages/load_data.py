@@ -21,6 +21,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+from bfs2.config.params_io import resolve_merged_nuclei_channel_index
 from bfs2.io.metadata_extractor import get_zarr_parent_if_resolution_level, is_zarr_directory
 from bfs2.utils.path_utils import is_url_path, safe_is_dir, safe_path_exists
 from bfs2.utils.scene_selection import coerce_bool_series
@@ -2862,7 +2863,19 @@ def render_processing_params(meta: dict, params: dict, file_path: str = ""):
         set_state("nuclei_ch_idx_secondary", nuclei_ch2)
 
         if nuclei_ch != -1 and nuclei_ch2 != -1:
-            merged_idx = int(get_param(params, "channel_count", _n_ch))
+            # Resolve through the shared helper so Load Data, Preprocessing and
+            # Segment all name the same merged channel. Resolve against the
+            # pending widget selections — `params` may not carry them yet on this
+            # rerun, and the merge flag is only set a few lines below.
+            merged_idx = resolve_merged_nuclei_channel_index(
+                {
+                    **params,
+                    "nuclei_merge_enabled": "True",
+                    "nuclei_channel_index": str(nuclei_ch),
+                    "nuclei_channel_index_secondary": str(nuclei_ch2),
+                    "channel_count": str(get_param(params, "channel_count", _n_ch)),
+                }
+            )
             st.info(
                 f"Dual nuclei mode active: C{nuclei_ch} + C{nuclei_ch2} will be "
                 f"preprocessed independently and merged into C{merged_idx} "

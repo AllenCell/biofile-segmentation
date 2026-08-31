@@ -49,7 +49,7 @@ from .api import (
     run_tracking,
     run_training,
 )
-from .config.params_io import deserialize_mask_sets
+from .config.params_io import deserialize_mask_sets, resolve_merged_nuclei_channel_index
 from .config.stages import (
     DEFAULT_BATCH_STAGES,
     DEFAULT_WORKFLOW_STAGES,
@@ -4242,6 +4242,13 @@ class BFS2CLI:
             if not result.success:
                 print(f"  Preprocessing failed: {result.error_message}")
                 return False
+            # getattr: the result is only ever read for this optional report, so a
+            # caller passing a lighter stand-in must not break the run.
+            _summary = getattr(result, "summary_metrics", None) or {}
+            _merged_idx = _summary.get("merged_nuclei_channel_index")
+            if _merged_idx is not None:
+                _merge_method = _summary.get("nuclei_merge_method", "sum")
+                print(f"  Dual nuclei merge complete: merged channel C{int(_merged_idx)} (method={_merge_method})")
             print("  Preprocessing complete")
 
         # Run segmentation if in stages
@@ -4340,7 +4347,14 @@ class BFS2CLI:
             if using_lf_nuclei:
                 nuclei_idx_raw = optional_param("lf_nuclei_channel_index")
             else:
-                nuclei_idx_raw = optional_param("nuclei_channel_index")
+                # Dual nuclei mode: segment the synthetic merged channel in one
+                # pass, matching the Streamlit segment page.
+                merged_nuclei_idx = resolve_merged_nuclei_channel_index(params)
+                if merged_nuclei_idx is not None:
+                    nuclei_idx_raw = str(merged_nuclei_idx)
+                    print(f"  Dual nuclei mode: segmenting merged channel C{merged_nuclei_idx}")
+                else:
+                    nuclei_idx_raw = optional_param("nuclei_channel_index")
 
             if nuclei_idx_raw is None:
                 raise ValueError(
