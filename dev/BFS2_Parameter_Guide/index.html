@@ -2902,7 +2902,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 <p>Parameters are grouped by pipeline stage in the tables below.</p>
 <!-- BEGIN GENERATED PARAMS -->
 
-<p><em>Total parameters: <strong>726</strong> — io: 21, preprocessing: 87, denoise: 49, segment: 202, track: 74, features: 91, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 4, pipeline: 14, plugins: 1, postprocess: 50, state: 1</em></p>
+<p><em>Total parameters: <strong>723</strong> — io: 21, preprocessing: 87, denoise: 50, segment: 199, track: 74, features: 90, analytics: 3, visualization: 69, classification: 22, debug: 3, general: 1, load_data: 34, metadata: 5, pipeline: 13, plugins: 1, postprocess: 50, state: 1</em></p>
 <h2 id="io-input-selection">I/O &amp; Input Selection<a class="headerlink" href="#io-input-selection" title="Permanent link">&para;</a></h2>
 <p><em>21 parameter(s) in stage <code>io</code>.</em></p>
 <table>
@@ -3470,7 +3470,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="denoising-cellpose-3">Denoising (Cellpose 3)<a class="headerlink" href="#denoising-cellpose-3" title="Permanent link">&para;</a></h2>
-<p><em>49 parameter(s) in stage <code>denoise</code>.</em></p>
+<p><em>50 parameter(s) in stage <code>denoise</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -3646,6 +3646,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Denoise subprocess CUDA_VISIBLE_DEVICES override (empty = derive from gpu_device)</td>
 </tr>
 <tr>
+<td><code>denoise_recast_use_tile_levels</code></td>
+<td><code>False</code></td>
+<td>Optimize-contrast recast from sidecar tile-norm levels (floor/ceiling) instead of mode/P99.99</td>
+</tr>
+<tr>
 <td><code>cp3_python</code></td>
 <td><code>_(empty)_</code></td>
 <td>Cellpose 3 Python executable path (takes priority)</td>
@@ -3728,7 +3733,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="segmentation-cellpose-4">Segmentation (Cellpose 4)<a class="headerlink" href="#segmentation-cellpose-4" title="Permanent link">&para;</a></h2>
-<p><em>202 parameter(s) in stage <code>segment</code>.</em></p>
+<p><em>199 parameter(s) in stage <code>segment</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -4172,11 +4177,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>seg_multi_roi_max_components</code></td>
 <td><code>5</code></td>
 <td>Maximum ROI components</td>
-</tr>
-<tr>
-<td><code>seg_multi_roi_min_gap_vox</code></td>
-<td><code>50</code></td>
-<td>Minimum gap between ROIs (voxels)</td>
 </tr>
 <tr>
 <td><code>seg_multi_roi_open_radius</code></td>
@@ -4664,16 +4664,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td>Use cropped data for segmentation</td>
 </tr>
 <tr>
-<td><code>seg_save_individual_slices</code></td>
-<td><code>False</code></td>
-<td>Save individual 2D slices</td>
-</tr>
-<tr>
-<td><code>seg_save_3d_masks</code></td>
-<td><code>True</code></td>
-<td>Save 3D mask volumes</td>
-</tr>
-<tr>
 <td><code>seg_use_gpu_filtering</code></td>
 <td><code>True</code></td>
 <td>Use GPU for mask filtering</td>
@@ -5134,7 +5124,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="feature-extraction">Feature Extraction<a class="headerlink" href="#feature-extraction" title="Permanent link">&para;</a></h2>
-<p><em>91 parameter(s) in stage <code>features</code>.</em></p>
+<p><em>90 parameter(s) in stage <code>features</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -5493,11 +5483,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>cp_neighbor_mask_pattern</code></td>
 <td><code>_(empty)_</code></td>
 <td>Glob pattern for neighbor mask files</td>
-</tr>
-<tr>
-<td><code>feat_mask_type</code></td>
-<td><code>nuclei</code></td>
-<td>Mask compartment type: nuclei, cytoplasm, cell</td>
 </tr>
 <tr>
 <td><code>feat_compartment_encoding</code></td>
@@ -6340,7 +6325,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="metadata">Metadata<a class="headerlink" href="#metadata" title="Permanent link">&para;</a></h2>
-<p><em>4 parameter(s) in stage <code>metadata</code>.</em></p>
+<p><em>5 parameter(s) in stage <code>metadata</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6354,6 +6339,11 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>voxel_xy_um</code></td>
 <td><code>_(empty)_</code></td>
 <td>XY pixel size in micrometers</td>
+</tr>
+<tr>
+<td><code>frame_interval_min</code></td>
+<td><code>_(empty)_</code></td>
+<td>Minutes per frame (time axis for exports/metrics; blank = label frames by index)</td>
 </tr>
 <tr>
 <td><code>voxel_z_um</code></td>
@@ -6373,7 +6363,7 @@ about isn't here, it isn't in the pipeline yet.</p>
 </tbody>
 </table>
 <h2 id="pipeline">Pipeline<a class="headerlink" href="#pipeline" title="Permanent link">&para;</a></h2>
-<p><em>14 parameter(s) in stage <code>pipeline</code>.</em></p>
+<p><em>13 parameter(s) in stage <code>pipeline</code>.</em></p>
 <table>
 <thead>
 <tr>
@@ -6442,11 +6432,6 @@ about isn't here, it isn't in the pipeline yet.</p>
 <td><code>pipeline_continue_from</code></td>
 <td><code>beginning</code></td>
 <td>Resume from stage: beginning, last_completed, or stage name</td>
-</tr>
-<tr>
-<td><code>pipeline_checkpoints</code></td>
-<td><code>True</code></td>
-<td>Save state after each stage</td>
 </tr>
 <tr>
 <td><code>pipeline_selected_scenes</code></td>

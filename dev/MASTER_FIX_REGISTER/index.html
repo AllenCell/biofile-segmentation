@@ -3728,16 +3728,16 @@ shared workflow file, merge them into one lane.</p>
 <td>High</td>
 <td><strong>CONFIRMED</strong></td>
 <td><code>pyproject.toml:438</code></td>
-<td>mypy configured to a near-no-op: 18 error codes disabled, <code>disallow_untyped_defs = false</code></td>
-<td>Staged re-enable of <strong>all 18</strong> codes — see §4 phase 13. <code>call-arg</code> is 27 errors in 4 files, not 29 in 6.</td>
+<td>mypy configured to a near-no-op: <strong>8</strong> error codes disabled, all global (13a removed four of the original 18, 13b cleared six more and deleted every per-module override), <code>disallow_untyped_defs = false</code></td>
+<td>Staged re-enable — see <strong>§7</strong>. Stages 13a and 13b are done (10 of 18 codes now gated, no grandfathering); 13c/13d/13e remain. mypy is BLOCKING in CI as of #691.</td>
 </tr>
 <tr>
 <td>C17</td>
 <td>Medium</td>
 <td><strong>CONFIRMED</strong></td>
 <td><code>pyproject.toml:438</code></td>
-<td><strong>887</strong> mypy errors suppressed by configuration (<strong>94</strong> files, 14 codes) — was reported as 612/78</td>
-<td>Same action as C26; this is the measurement, C26 is the cause. Full staged plan in §4 phase 13.</td>
+<td><strong>454</strong> mypy errors suppressed by configuration (8 codes, 68 files) after stage 13b, measured under the flags CI actually passes; it was 560 before 13b, and is <strong>1025 / 120 files</strong> under mypy's stricter defaults. Against the strict-flag baselines (887/94 at <code>b515f91f</code>, 612/78 before that) the debt had been GROWING</td>
+<td>Same action as C26; this is the measurement, C26 is the cause. Both flag sets and the per-stage split are in <strong>§7</strong> — a count without its flags is meaningless here.</td>
 </tr>
 <tr>
 <td>C29</td>
@@ -4566,11 +4566,11 @@ shared workflow file, merge them into one lane.</p>
 <tbody>
 <tr>
 <td>C28</td>
-<td>Medium</td>
-<td>not probed</td>
-<td><code>.pre-commit-config.yaml:38</code></td>
-<td>Pre-commit runs neither the type checker nor tests (both hooks commented out)</td>
-<td>Re-enable the mypy hook once phase 13a-13b is green.</td>
+<td>Low</td>
+<td><strong>PARTIALLY RESOLVED</strong> (2026-08-23)</td>
+<td><code>.pre-commit-config.yaml:55</code></td>
+<td>The mypy hook is <strong>enabled</strong> — a <code>local</code>/<code>system</code> hook with <code>pass_filenames: false</code>. Only <code>pytest-check</code> is still commented out (lines 65-67)</td>
+<td>Remaining: decide whether pre-commit should run tests at all. A full-package mypy run already costs minutes, so pytest there may not be wanted.</td>
 </tr>
 </tbody>
 </table>
@@ -5025,14 +5025,51 @@ C18, C19, C21, C22, C23, C27, C31, C32, N01). Implementing their original wordin
 churn, unreviewable, or a regression.</p>
 <hr />
 <h2 id="7-mypy-re-enablement-lane-02-staged">7. Mypy re-enablement (lane 02, staged)<a class="headerlink" href="#7-mypy-re-enablement-lane-02-staged" title="Permanent link">&para;</a></h2>
-<p>The project disables <strong>18</strong> mypy error codes. Measured at <code>b515f91f</code>: <strong>887 errors across 14
-codes in 94 files</strong>. Re-enabling a code means either fixing every site or scoping the enable.</p>
+<p>The project disables <strong>8</strong> mypy error codes, all globally (<code>[tool.mypy] disable_error_code</code>).
+Stage 13a removed four of the original 18; stage 13b cleared the other six and deleted all 15
+<code>[[tool.mypy.overrides]]</code> blocks with them, so <strong>there is no per-module grandfathering left</strong> —
+every remaining suppression is repo-wide and visible in one list.</p>
+<p><strong>Re-measured 2026-08-23</strong>, every suppression stripped. Two numbers, because the flags matter:</p>
+<table>
+<thead>
+<tr>
+<th>Measurement</th>
+<th>Command</th>
+<th style="text-align: right;">Before 13b</th>
+<th style="text-align: right;"><strong>After 13b (#695)</strong></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Gate</strong> — what CI and <code>.pre-commit-config.yaml</code> actually run</td>
+<td><code>mypy bfs2/ --ignore-missing-imports --no-strict-optional</code></td>
+<td style="text-align: right;">560 errors, 81 files</td>
+<td style="text-align: right;"><strong>454 errors, 68 files</strong></td>
+</tr>
+<tr>
+<td><strong>Strict</strong> — mypy's defaults</td>
+<td><code>mypy bfs2/</code></td>
+<td style="text-align: right;">1025 errors, 120 files</td>
+<td style="text-align: right;">not re-measured</td>
+</tr>
+</tbody>
+</table>
+<p>The strict column is the <em>before</em> state throughout this section: it is what the growth analysis
+and the per-stage <code>Now (strict)</code> column below are keyed to, and re-taking it post-13b would
+break that comparison. Every <em>current</em> number here is a Gate number.</p>
+<p><code>--no-strict-optional</code> alone hides <strong>465 errors (45%)</strong>. Never quote a mypy count for this
+repo without the flags it was taken under. The <code>b515f91f</code> baseline of <strong>887 / 94 files</strong> and its
+predecessor <strong>612 / 78</strong> were strict-flag measurements, so the growth column below is
+strict-vs-strict and comparable; the <em>Gate</em> column is what a stage actually has to clear to be
+un-grandfathered.</p>
 <table>
 <thead>
 <tr>
 <th>Stage</th>
 <th>Codes</th>
-<th>Errors</th>
+<th style="text-align: right;">Base (strict)</th>
+<th style="text-align: right;">Now (strict)</th>
+<th style="text-align: right;"><strong>Now (gate)</strong></th>
 <th>Recommendation</th>
 </tr>
 </thead>
@@ -5040,39 +5077,83 @@ codes in 94 files</strong>. Re-enabling a code means either fixing every site or
 <tr>
 <td>13a</td>
 <td><code>no-any-return</code>, <code>truthy-function</code>, <code>valid-type</code>, <code>list-item</code></td>
-<td>~4</td>
-<td>Fix all — free, do it today</td>
+<td style="text-align: right;">~4</td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td>DONE — clean under both flag sets, and deliberately absent from the disable list</td>
 </tr>
 <tr>
 <td>13b</td>
-<td><code>call-overload</code> 9, <code>return-value</code> 18, <code>no-redef</code> 24, <code>var-annotated</code> 24, <code>index</code> 26, <code>call-arg</code> 27</td>
-<td>128</td>
-<td>Fix all; <code>call-arg</code> proves C12/C13/C15 fixed and stops recurrence</td>
+<td><code>index</code>, <code>var-annotated</code>, <code>no-redef</code>, <code>return-value</code>, <code>call-overload</code>, <code>call-arg</code></td>
+<td style="text-align: right;">128</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;"><strong>0</strong></td>
+<td><strong>DONE</strong> (#695). All 79 fixed, all 15 override blocks deleted; these six are now gated</td>
 </tr>
 <tr>
 <td>13c</td>
-<td><code>union-attr</code> 65, <code>operator</code> 90, <code>misc</code> 94</td>
-<td>249</td>
-<td>Fix all, one code per PR</td>
+<td><code>union-attr</code> 21, <code>operator</code> 32, <code>misc</code> 28</td>
+<td style="text-align: right;">249</td>
+<td style="text-align: right;">204</td>
+<td style="text-align: right;"><strong>81</strong></td>
+<td>One code per PR. <code>misc</code> nearly halved as a side effect of 13b</td>
 </tr>
 <tr>
 <td>13d</td>
 <td><code>attr-defined</code></td>
-<td>102</td>
-<td><strong>Per-module override</strong>, not global — ~76 are dynamic numpy/cupy attributes</td>
+<td style="text-align: right;">102</td>
+<td style="text-align: right;">127</td>
+<td style="text-align: right;"><strong>108</strong></td>
+<td><strong>Per-module override</strong>, not global — most are dynamic numpy/cupy attributes</td>
 </tr>
 <tr>
 <td>13e</td>
-<td><code>assignment</code> 167, <code>arg-type</code> 237</td>
-<td>404</td>
+<td><code>assignment</code> 83, <code>arg-type</code> 177</td>
+<td style="text-align: right;">404</td>
+<td style="text-align: right;">585</td>
+<td style="text-align: right;"><strong>260</strong></td>
 <td><strong>Do not do as one PR.</strong> Scope per package; heavily numpy-driven</td>
 </tr>
 </tbody>
 </table>
+<p>Stage 13b was <code>index</code> 9, <code>var-annotated</code> 24, <code>no-redef</code> 24, <code>return-value</code> 14, <code>call-overload</code> 7,
+<code>call-arg</code> 1 = 79, all now zero. Remaining Gate debt is 81 + 108 + 260 = 449, plus 5
+<code>import-untyped</code> = <strong>454</strong>.</p>
+<p>That is <strong>not</strong> 560 − 79. Subtracting would have given 481; the tree actually measures 454,
+because the other codes moved too — annotating a container or de-shadowing a name lets mypy
+resolve expressions it previously gave up on. Most moved down (<code>misc</code> 52 → 28, <code>assignment</code>
+102 → 83, <code>operator</code> 35 → 32, <code>union-attr</code> 25 → 21), but <strong><code>attr-defined</code> rose 83 → 108</strong>: with
+concrete types in place mypy can finally see attribute accesses that were hiding behind
+<code>object</code>. Those 25 are newly <em>visible</em>, not newly <em>introduced</em> — which is the same lesson as the
+strict/gate split above. <strong>Re-measure; do not compute.</strong></p>
+<p><strong>What 13b actually found.</strong> Four of the 79 were wrong code or a wrong contract, not annotation
+noise: <code>create_annotation_widgets</code> declared a 3-tuple and returns 8; <code>parse_ome_sizes</code> declared
+its DimensionOrder string as an int; <code>join_paths</code> rebound its <code>str | Path</code> vararg to <code>list[str]</code>,
+so every <code>.replace(a, b)</code> in it resolved to one-argument <code>Path.replace</code> (this is the
+<code>path_utils.py</code> "false positive" the old note below predicted — it was real); and seven modules
+wrapped a first-party import in an <code>except ImportError</code> that shadowed <code>PerformanceTimer</code> with a
+no-op. The rest were shadowed names and un-annotated empty containers.</p>
+<p><code>call-arg</code> fell <strong>27 → 1</strong> as predicted once C12/C13/C15 landed. Under strict flags the other
+five are near-flat (<code>index</code> +2, <code>return-value</code> +3, the rest unchanged) — this stage is not
+drifting.</p>
+<p><strong>The growth is in the three ungated numpy-heavy codes</strong> (strict-vs-strict): <code>arg-type</code> +124,
+<code>assignment</code> +57, <code>attr-defined</code> +25 = <strong>+206</strong>, against −88 across the codes that shrank. Those
+three are where a dtype or shape mismatch hides, and they grew <em>while nothing was checking them</em>
+— the same dynamic that let #683's 25 findings accumulate behind a crashed checker (#682), two of
+which were real defects. The growth is the signal here, not the total.</p>
+<p><strong>Reproducing the measurement.</strong> Copy <code>pyproject.toml</code>, empty <code>disable_error_code</code>, strip every
+<code>[[tool.mypy.overrides]]</code> block, then run <code>mypy bfs2/ --config-file &lt;copy&gt;</code> <strong>with the same flags
+you intend to quote</strong> — add <code>--ignore-missing-imports --no-strict-optional</code> for the <em>Gate</em> row,
+omit them for <em>Strict</em>. <strong>Verify the output ends in a <code>Found N errors</code> line before trusting it</strong>:
+reading a partially-written run is how an earlier attempt reported 99/23 and concluded the debt
+had collapsed. It had not.</p>
+<p><strong>This procedure removes configuration suppressions only.</strong> The 79 inline <code># type: ignore</code>
+comments in <code>bfs2/</code> (70 of them code-qualified) are invisible to it and are not counted anywhere
+above — they are a separate, smaller debt.</p>
 <p><code>annotation-unchecked</code> and <code>import-untyped</code> are <strong>not</strong> diagnostic about our code and stay off.</p>
-<p>Re-enable <code>call-arg</code> before the security work (lane 01) so that lane lands on a tree where mypy
-actually checks call sites. <code>path_utils.py:590</code> will still emit a false-positive <code>call-arg</code> —
-narrow it with a targeted <code># type: ignore[call-arg]</code> and a comment.</p>
+<p><code>call-arg</code> is enabled, so lane 01's security work lands on a tree where mypy checks call sites.
+The predicted <code>path_utils.py</code> false positive was not one — see above — and needed no
+<code># type: ignore</code>. Stage 13b added <strong>zero</strong> new inline suppressions.</p>
 <hr />
 <h2 id="8-intake-folding-in-other-reviews">8. Intake — folding in other reviews<a class="headerlink" href="#8-intake-folding-in-other-reviews" title="Permanent link">&para;</a></h2>
 <p>ID namespaces are reserved so parallel reviews never collide. <strong>Existing IDs never renumber</strong> —
@@ -5135,8 +5216,8 @@ corroboration — do not create a second entry.</p>
 <tr>
 <td>02</td>
 <td><code>fix/tooling-config</code></td>
-<td>◐ partial (C29 + mypy 13a)</td>
-<td>#608</td>
+<td>◐ partial (C29; mypy 13a/13b/13c done)</td>
+<td>#608, #691, #695, #698</td>
 <td>—</td>
 </tr>
 <tr>
@@ -5317,7 +5398,7 @@ corroboration — do not create a second entry.</p>
 <tr>
 <td>28</td>
 <td><code>fix/precommit-hooks</code></td>
-<td>☐ not started</td>
+<td>◐ partial (mypy hook enabled; only pytest-check left)</td>
 <td>—</td>
 <td>—</td>
 </tr>
