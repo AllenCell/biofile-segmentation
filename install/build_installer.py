@@ -69,6 +69,7 @@ def patch_installer_constants(version: str, repo_url: str, branch: str) -> str:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
     base_deps = pyproject["project"].get("dependencies", [])
     optional_deps = pyproject["project"].get("optional-dependencies", {})
+    override_deps = pyproject.get("tool", {}).get("uv", {}).get("override-dependencies", [])
     source = (INSTALLER_DIR / "bfs2_installer.py").read_text()
     source = source.replace('BFS2_VERSION = "__VERSION__"', f'BFS2_VERSION = "{version}"')
     source = re.sub(
@@ -89,6 +90,14 @@ def patch_installer_constants(version: str, repo_url: str, branch: str) -> str:
     source = re.sub(
         r"BFS2_OPTIONAL_DEPS = \{.*\}  # __OPTIONAL_DEPS__",
         f"BFS2_OPTIONAL_DEPS = {repr(optional_deps)}",
+        source,
+    )
+    # The installer resolves its dependency list in the install directory, which
+    # has no pyproject.toml, so uv never reads [tool.uv] override-dependencies
+    # there. Carry it into the bundle so the licensing override still applies.
+    source = re.sub(
+        r"BFS2_OVERRIDE_DEPS = \[.*\]  # __OVERRIDE_DEPS__",
+        f"BFS2_OVERRIDE_DEPS = {repr(override_deps)}",
         source,
     )
     return source
