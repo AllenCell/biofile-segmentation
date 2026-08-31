@@ -1019,6 +1019,7 @@ def _compute_sizeshape_3d_gpu(
     spacing: tuple | None = None,
     timing_logs: bool = False,
     timing_prefix: str = "",
+    include_moments: bool = False,
 ) -> dict:
     """Compute 3D size/shape metrics fully on GPU."""
 
@@ -1051,14 +1052,13 @@ def _compute_sizeshape_3d_gpu(
 
     t0 = time.perf_counter()
     Z, H, W = masks_gpu.shape
-    fg_flat = fg.ravel()
-    flat_idx = cp.flatnonzero(fg_flat).astype(cp.int64, copy=False)
-    labels_fg = masks_gpu.ravel()[flat_idx]
-    hw = H * W
-    z_idx = flat_idx // hw
-    rem = flat_idx % hw
-    y_idx = rem // W
-    x_idx = rem % W
+    # Per-plane accumulation. The previous version built cp.flatnonzero over the
+    # whole volume plus four per-voxel int64 coordinate arrays -- about 7.5 GB of
+    # live temporaries on a 483 M-voxel stack, and flatnonzero alone needs a
+    # full-volume int64 scratch (3.9 GB), which is what exhausted a 48 GB card
+    # (#654). Nothing downstream needs per-voxel coordinates: every consumer is a
+    # per-label reduction, so they are accumulated a plane at a time and the
+    # working set becomes one image instead of one volume.
 
     zmin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
     zmax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
@@ -1067,16 +1067,49 @@ def _compute_sizeshape_3d_gpu(
     xmin_all = cp.full(max_label + 1, cp.inf, dtype=cp.float32)
     xmax_all = cp.full(max_label + 1, -cp.inf, dtype=cp.float32)
 
-    zf = z_idx.astype(cp.float32)
-    yf = y_idx.astype(cp.float32)
-    xf = x_idx.astype(cp.float32)
+    # Extents and coordinate sums in ONE pass over z, so no per-voxel coordinate
+    # array for the volume is ever created. cp.minimum.at/maximum.at are also
+    # scatter-reduce kernels that serialise on duplicate indices; over a plane
+    # they operate on ~500 k entries rather than 105 M.
+    sum_z_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    sum_y_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    sum_x_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    # Second moments accumulate in the same pass; computing them later would
+    # mean rebuilding the coordinates this loop exists to avoid.
+    sum_zz_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    sum_yy_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    sum_xx_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    sum_zy_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    sum_zx_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    sum_yx_all = cp.zeros(max_label + 1, dtype=cp.float64)
+    y_row = cp.arange(H, dtype=cp.float32).reshape(H, 1)
+    x_col = cp.arange(W, dtype=cp.float32).reshape(1, W)
+    for z in range(Z):
+        plane = masks_gpu[z]
+        sel = plane > 0
+        if not bool(sel.any()):
+            continue
+        lab_p = plane[sel]
+        yf_p = cp.broadcast_to(y_row, plane.shape)[sel]
+        xf_p = cp.broadcast_to(x_col, plane.shape)[sel]
+        zf_p = cp.full(lab_p.shape, float(z), dtype=cp.float32)
 
-    cp.minimum.at(zmin_all, labels_fg, zf)
-    cp.maximum.at(zmax_all, labels_fg, zf)
-    cp.minimum.at(ymin_all, labels_fg, yf)
-    cp.maximum.at(ymax_all, labels_fg, yf)
-    cp.minimum.at(xmin_all, labels_fg, xf)
-    cp.maximum.at(xmax_all, labels_fg, xf)
+        cp.minimum.at(zmin_all, lab_p, zf_p)
+        cp.maximum.at(zmax_all, lab_p, zf_p)
+        cp.minimum.at(ymin_all, lab_p, yf_p)
+        cp.maximum.at(ymax_all, lab_p, yf_p)
+        cp.minimum.at(xmin_all, lab_p, xf_p)
+        cp.maximum.at(xmax_all, lab_p, xf_p)
+
+        sum_z_all += cp.bincount(lab_p, weights=zf_p, minlength=max_label + 1)
+        sum_y_all += cp.bincount(lab_p, weights=yf_p, minlength=max_label + 1)
+        sum_x_all += cp.bincount(lab_p, weights=xf_p, minlength=max_label + 1)
+        sum_zz_all += cp.bincount(lab_p, weights=zf_p * zf_p, minlength=max_label + 1)
+        sum_yy_all += cp.bincount(lab_p, weights=yf_p * yf_p, minlength=max_label + 1)
+        sum_xx_all += cp.bincount(lab_p, weights=xf_p * xf_p, minlength=max_label + 1)
+        sum_zy_all += cp.bincount(lab_p, weights=zf_p * yf_p, minlength=max_label + 1)
+        sum_zx_all += cp.bincount(lab_p, weights=zf_p * xf_p, minlength=max_label + 1)
+        sum_yx_all += cp.bincount(lab_p, weights=yf_p * xf_p, minlength=max_label + 1)
 
     zmin = zmin_all[unique_labels].astype(cp.float64)
     zmax = zmax_all[unique_labels].astype(cp.float64)
@@ -1094,22 +1127,12 @@ def _compute_sizeshape_3d_gpu(
     _log("bbox_and_extent", t0)
 
     t0 = time.perf_counter()
-    # First-order moments (centroid)
-    sum_z_all = cp.bincount(labels_fg, weights=zf, minlength=max_label + 1).astype(cp.float64)
-    sum_y_all = cp.bincount(labels_fg, weights=yf, minlength=max_label + 1).astype(cp.float64)
-    sum_x_all = cp.bincount(labels_fg, weights=xf, minlength=max_label + 1).astype(cp.float64)
-
+    # Centroids from the sums accumulated in the pass above.
     centroid_z = sum_z_all[unique_labels] / cp.maximum(volume, 1.0)
     centroid_y = sum_y_all[unique_labels] / cp.maximum(volume, 1.0)
     centroid_x = sum_x_all[unique_labels] / cp.maximum(volume, 1.0)
 
     # Second-order central moments for axis lengths
-    sum_zz_all = cp.bincount(labels_fg, weights=zf * zf, minlength=max_label + 1).astype(cp.float64)
-    sum_yy_all = cp.bincount(labels_fg, weights=yf * yf, minlength=max_label + 1).astype(cp.float64)
-    sum_xx_all = cp.bincount(labels_fg, weights=xf * xf, minlength=max_label + 1).astype(cp.float64)
-    sum_zy_all = cp.bincount(labels_fg, weights=zf * yf, minlength=max_label + 1).astype(cp.float64)
-    sum_zx_all = cp.bincount(labels_fg, weights=zf * xf, minlength=max_label + 1).astype(cp.float64)
-    sum_yx_all = cp.bincount(labels_fg, weights=yf * xf, minlength=max_label + 1).astype(cp.float64)
 
     ex2 = sum_xx_all[unique_labels] / cp.maximum(volume, 1.0)
     ey2 = sum_yy_all[unique_labels] / cp.maximum(volume, 1.0)
@@ -1174,6 +1197,21 @@ def _compute_sizeshape_3d_gpu(
     sphericity = cp.where(surface_area > 0, sphericity_num / surface_area, 0.0)
     _log("derived_metrics", t0)
 
+    if include_moments:
+        # The 192 moment/inertia features cp_measure's CPU path returns and the
+        # GPU path historically did not (#654). Gated because they roughly
+        # triple the size/shape cost and most analyses never read them; with the
+        # gate on, the two paths emit the same feature set.
+        t_mom = time.perf_counter()
+        from bfs2.features.cp_measure_gpu.sizeshape_moments import compute_moments_3d
+
+        moment_features = compute_moments_3d(
+            masks_gpu, (zmin_all, ymin_all, xmin_all), unique_labels, max_label, cp
+        )
+        _log("moments", t_mom, f"features={len(moment_features)}")
+    else:
+        moment_features = {}
+
     results = {
         F_VOLUME: volume,
         F_BBOX_VOLUME: bbox_volume,
@@ -1207,6 +1245,8 @@ def _compute_sizeshape_3d_gpu(
         results["Center_Y_um"] = centroid_y * sy
         results["Center_Z_um"] = centroid_z * sz
 
+    results.update(moment_features)
+
     _log("total_gpu_3d", t_total, f"objects={nobjects}")
     return results
 
@@ -1220,6 +1260,7 @@ def get_sizeshape_gpu(
     use_gpu: bool | None = None,
     timing_label: str | None = None,
     timing_logs: bool = False,
+    include_moments: bool = False,
 ) -> dict:
     """
     GPU-accelerated size and shape measurements.
@@ -1302,6 +1343,7 @@ def get_sizeshape_gpu(
                 spacing=spacing,
                 timing_logs=timing_logs,
                 timing_prefix=timing_prefix,
+                include_moments=include_moments,
             )
             if not calculate_advanced:
                 results_3d.pop(F_SOLIDITY, None)

@@ -34,24 +34,65 @@ from __future__ import annotations
 
 import argparse
 import csv
+import hashlib
 import json
+import os
 import sys
 from pathlib import Path
 
+#: Bytes read from each end of every paired file when fingerprinting.
+_DIGEST_CHUNK = 64 * 1024
 
-def eval_fingerprint(
-    *, model_path: str, image_dir: str, masks_dir: str, args, n_stacks: int
-) -> dict[str, object]:
-    """Canonical description of what a stored eval result was produced FROM.
 
-    Resume keyed on filename alone would reuse a stale AP whenever anything that
-    changes the numbers changed: a retrained checkpoint at the same path, a
-    different image condition, other suffixes, a different anisotropy. These are
-    paper figures -- silently publishing a previous run's AP is far worse than
-    paying for the re-run.
+def pairs_digest(pairs, *, images_only: bool = False) -> str:
+    """Content digest over every paired image and ground-truth mask.
 
-    The model file's size and mtime are included so a checkpoint overwritten in
-    place (exactly what a re-run of ``bfs train`` does) invalidates the result.
+    Directory paths alone do not change when the files inside them do, and this
+    project regularly re-runs preprocessing and re-segments ground truth into
+    the same trees. Without this, regenerated images or masks would silently
+    reuse the previous run's predictions and AP.
+
+    ``images_only`` covers what a PREDICTION depends on. Ground truth belongs to
+    scoring, so a re-segmented mask must re-score without re-inferring -- but a
+    regenerated IMAGE invalidates the saved masks themselves, and the image
+    directory path does not change when the pixels inside it do.
+    """
+    h = hashlib.sha1()
+    # Sort on the full paths, not the stem: recursive collection can yield the
+    # same stem from different directories, and the digest must not depend on
+    # which of them the walk happened to reach first.
+    for pair in sorted(pairs, key=lambda p: (str(p.mask_path), [str(x) for x in (p.image_paths or [])])):
+        paths = list(pair.image_paths or []) if images_only else [*(pair.image_paths or []), pair.mask_path]
+        for path in paths:
+            if path is None:
+                continue
+            h.update(str(path).encode("utf-8", "replace"))
+            try:
+                st = Path(path).stat()
+                h.update(f"{st.st_size}:{st.st_mtime_ns}".encode())
+                # Head and tail bytes as well as the stat: a file restored from
+                # backup or copied with preserved metadata keeps its size and
+                # mtime, and reusing a prediction against different pixels would
+                # be invisible. Bounded so this stays trivial next to inference:
+                # 128 KB per file, versus minutes of GPU per stack.
+                with Path(path).open("rb") as fh:
+                    h.update(fh.read(_DIGEST_CHUNK))
+                    if st.st_size > 2 * _DIGEST_CHUNK:
+                        fh.seek(-_DIGEST_CHUNK, os.SEEK_END)
+                        h.update(fh.read(_DIGEST_CHUNK))
+            except OSError:
+                h.update(b"?")  # unreadable: force a mismatch rather than assume
+    return h.hexdigest()
+
+
+#: Fields that determine the PREDICTED MASKS. A change here means the saved
+#: predictions are wrong and inference must run again.
+#: Fields outside this set only affect how those masks are SCORED, which is
+#: cheap to redo -- re-running inference for them wastes minutes per stack.
+def inference_fingerprint(*, model_path: str, image_dir: str, masks_dir: str, args, n_stacks: int = 0, pairs=None):
+    """What the CONTENT of a saved prediction depends on.
+
+    Stack selection is excluded on purpose -- see selection_fingerprint.
     """
     stat = None
     try:
@@ -63,7 +104,14 @@ def eval_fingerprint(
         "model_size": getattr(stat, "st_size", None),
         "model_mtime_ns": getattr(stat, "st_mtime_ns", None),
         "image_dir": str(image_dir),
-        "masks_dir": str(masks_dir),
+        # Image CONTENT, not just the directory: preprocessing is regularly
+        # re-run into the same tree, and a path-only key let regenerated images
+        # reuse predictions made from the previous pixels.
+        "images_digest": pairs_digest(pairs, images_only=True) if pairs is not None else None,
+        # NOT masks_dir: a prediction is model(image), so ground truth cannot
+        # change one voxel of it. It lives in selection_fingerprint, where a GT
+        # swap correctly forces a RE-SCORE of the saved masks rather than hours
+        # of identical re-inference.
         "mask_suffix": args.mask_suffix,
         "image_suffix": args.image_suffix,
         "nuclei_suffix": args.nuclei_suffix,
@@ -71,9 +119,155 @@ def eval_fingerprint(
         "channel": args.channel,
         "compartment": args.compartment,
         "anisotropy": args.anisotropy,
+    }
+
+
+def selection_fingerprint(*, args, n_stacks: int, pairs=None, masks_dir: str = ""):
+    """Which stacks this combination covers.
+
+    Deliberately NOT part of mask validity: a prediction for one stack is
+    unaffected by how many other stacks the run evaluates. Keeping these here
+    lets a 25-stack run inherit the 8 masks an n=8 preview already computed
+    instead of deleting them and re-inferring.
+    """
+    return {
         "eval_max_volumes": args.eval_max_volumes,
         "n_stacks": n_stacks,
+        # Which ground truth the predictions are scored against: swapping it
+        # changes every metric while leaving the predictions themselves valid.
+        "masks_dir": str(masks_dir),
+        "pairs_digest": pairs_digest(pairs) if pairs is not None else None,
     }
+
+
+#: Per-volume output directories written next to each other by an eval run. All
+#: three describe the SAME predictions, so they are superseded together.
+_VOLUME_OUTPUT_DIRS = ("eval_masks", "iou_masks", "cnr_masks")
+
+
+def move_masks_aside(model_out: Path) -> list[Path]:
+    """Move untrusted per-volume outputs out of the way, returning where they went.
+
+    Never deletes: three schema changes each destroyed hours of finished work
+    that way. But leaving them in place is not safe either -- re-inference only
+    overwrites the stacks the CURRENT run covers, so a 10-stack run after a
+    25-stack one left 15 masks built from different inputs in a directory every
+    consumer globs, and two models' outputs would be read as one condition.
+
+    iou_masks/ and cnr_masks/ are derived from the very same predictions, so
+    moving only eval_masks/ would leave those describing masks that are no
+    longer there.
+    """
+    moved = []
+    for name in _VOLUME_OUTPUT_DIRS:
+        d = model_out / name
+        if not d.is_dir() or not any(d.iterdir()):
+            continue
+        n = 0
+        while (aside := model_out / f"{name}_superseded_{n}").exists():
+            n += 1
+        d.rename(aside)
+        moved.append(aside)
+    return moved
+
+
+def scoring_fingerprint(*, args):
+    """What only affects the metrics computed FROM the predictions.
+
+    Changing these must re-score, never re-infer: applying a size filter or a
+    minimum bin count does not alter a single predicted voxel.
+    """
+    return {
+        "min_pred_size": getattr(args, "min_pred_size", 0),
+        "eval_min_bin_n": getattr(args, "eval_min_bin_n", 0),
+        # Bin width changes the accuracy-vs-CNR curves and nothing else, so it is
+        # a scoring input: leaving it out meant a re-run at a different width was
+        # judged already-complete and silently kept the old figures.
+        "cnr_bin_width": float(getattr(args, "cnr_bin_width", 0.0) or 0.0),
+    }
+
+
+def eval_fingerprint(*, model_path: str, image_dir: str, masks_dir: str, args, n_stacks: int, pairs=None):
+    """Full sidecar record: inference identity plus scoring parameters."""
+    return {
+        # v3 splits inference from scoring so a scoring-only change reuses the
+        # saved masks instead of recomputing them.
+        "schema": 3,
+        "inference": inference_fingerprint(
+            model_path=model_path,
+            image_dir=image_dir,
+            masks_dir=masks_dir,
+            args=args,
+            pairs=pairs,
+        ),
+        "selection": selection_fingerprint(args=args, n_stacks=n_stacks, pairs=pairs, masks_dir=masks_dir),
+        "scoring": scoring_fingerprint(args=args),
+    }
+
+
+def _legacy_inference(stored: dict) -> dict:
+    """Inference part of a pre-v3 sidecar (a flat dict with no sections)."""
+    return {
+        k: v
+        for k, v in stored.items()
+        if k not in ("schema", "min_pred_size", "eval_min_bin_n", "eval_max_volumes", "n_stacks", "pairs_digest")
+    }
+
+
+def inference_agrees(stored: dict, current: dict) -> bool:
+    """Whether the SAVED PREDICTIONS are still valid for the current inputs.
+
+    Only the keys the stored record carries are compared, so a field added to
+    the schema later reads as "not checked" rather than "changed" -- demanding
+    it would discard predictions that are perfectly good and cost minutes per
+    stack to recreate.
+    """
+    stored_inf = stored.get("inference") if "inference" in stored else _legacy_inference(stored)
+    # Selection keys used to live in this section. A record written before they
+    # moved must not read as an inference change -- that interpretation deleted
+    # a whole preview's masks twice.
+    # masks_dir moved here too: ground truth cannot change a prediction, so a
+    # record written while it still lived in this section must not force hours
+    # of identical re-inference just to score against a better reference.
+    moved = ("eval_max_volumes", "n_stacks", "pairs_digest", "masks_dir")
+    stored_inf = {k: v for k, v in stored_inf.items() if k not in moved}
+    if not stored_inf:
+        # Nothing comparable left: a record carrying only selection keys would
+        # otherwise vacuously "agree" and license reusing masks of unknown origin.
+        return False
+    current_inf = current.get("inference", current)
+    return all(stored_inf[k] == current_inf.get(k) for k in stored_inf)
+
+
+def selection_agrees(stored: dict, current: dict) -> bool:
+    """Whether the stored METRICS cover the same stack set as this run."""
+    stored_sel = stored.get("selection")
+    if stored_sel is None:
+        # Pre-split record: the selection keys sat either at top level (flat v1/v2)
+        # or inside `inference` (v3 before the split). Look in both, or an old
+        # n=8 result would be accepted as a finished n=25 evaluation.
+        flat = {**stored, **stored.get("inference", {})}
+        stored_sel = {k: flat[k] for k in ("eval_max_volumes", "n_stacks", "pairs_digest") if k in flat}
+    current_sel = current.get("selection", {})
+    if not stored_sel:
+        # Nothing comparable was recorded, so coverage is unknown. all() over an
+        # empty dict is True, which would have accepted an old n=8 result as a
+        # finished n=25 evaluation.
+        return False
+    return all(stored_sel[k] == current_sel.get(k) for k in stored_sel)
+
+
+def scoring_agrees(stored: dict, current: dict) -> bool:
+    """Whether the stored METRICS were computed with the current scoring settings."""
+    stored_sc = (
+        stored.get("scoring")
+        if "scoring" in stored
+        else {k: stored[k] for k in ("min_pred_size", "eval_min_bin_n") if k in stored}
+    )
+    current_sc = current.get("scoring", {})
+    if not stored_sc:
+        return not any(current_sc.values())  # pre-filter record: only matches "no filtering"
+    return all(stored_sc[k] == current_sc.get(k) for k in stored_sc)
 
 
 def completed_volume_ap(
@@ -100,7 +294,11 @@ def completed_volume_ap(
             stored = json.loads(sidecar.read_text())
         except (OSError, ValueError):
             return None
-        if stored != fingerprint:
+        if not (
+            inference_agrees(stored, fingerprint)
+            and selection_agrees(stored, fingerprint)
+            and scoring_agrees(stored, fingerprint)
+        ):
             return None
     try:
         with done_csv.open(newline="") as fh:
@@ -165,6 +363,19 @@ def main(argv: list[str]) -> int:
     )
     ap.add_argument("--classification-csv", default="", help="BFS predictions.csv (scene_id,object_id,predicted_class)")
     ap.add_argument("--class-min-confidence", type=float, default=0.0)
+    ap.add_argument(
+        "--min-pred-size",
+        type=int,
+        default=0,
+        help="drop predicted objects smaller than N voxels before scoring "
+        "(match the project's seg_cell_min_size; GT was filtered with it)",
+    )
+    ap.add_argument(
+        "--cnr-bin-width",
+        type=float,
+        default=0.0,
+        help="fixed CNR bin width for accuracy-vs-CNR figures (e.g. 0.5); 0 = 10 bins over the range",
+    )
     ap.add_argument("--eval-min-bin-n", type=int, default=0, help="drop accuracy/IoU bins with fewer than N objects")
     ap.add_argument(
         "--intrinsic-cnr-from",
@@ -174,6 +385,12 @@ def main(argv: list[str]) -> int:
         "comparable across conditions. Empty/absent label disables it.",
     )
     args = ap.parse_args(argv)
+    # Parse-time, like plot_eval_comparison: a negative bin width makes the
+    # binning nonsensical rather than disabled, and both read as "off" at a
+    # glance. Zero stays valid for both (filter off / default bin count).
+    for flag, value in (("--min-pred-size", args.min_pred_size), ("--cnr-bin-width", args.cnr_bin_width)):
+        if value < 0:
+            ap.error(f"{flag} must be >= 0, got {value}")
 
     # Allow running from anywhere: ensure the repo root (parent of scripts/) is importable.
     repo_root = str(Path(__file__).resolve().parents[1])
@@ -202,11 +419,22 @@ def main(argv: list[str]) -> int:
     cond_dirs = dict(conditions)
     reference_image_dir = cond_dirs.get(args.intrinsic_cnr_from) if args.intrinsic_cnr_from else None
     if args.intrinsic_cnr_from and reference_image_dir is None:
-        print(
-            f"WARNING: --intrinsic-cnr-from '{args.intrinsic_cnr_from}' not in conditions "
-            f"{list(cond_dirs)}; intrinsic_cnr will equal per-condition cnr.",
-            flush=True,
-        )
+        # Accept a PATH as well as a condition label. Resolving only against the
+        # conditions in THIS invocation meant that evaluating one condition at a
+        # time silently dropped the reference: intrinsic_cnr collapsed onto the
+        # per-condition cnr, and the raw-vs-preprocessed CNR curves stopped being
+        # comparable -- the whole point of referencing them to a common image.
+        as_path = Path(args.intrinsic_cnr_from)
+        if as_path.is_dir():
+            reference_image_dir = str(as_path)
+        else:
+            raise SystemExit(
+                f"--intrinsic-cnr-from {args.intrinsic_cnr_from!r} is neither one of this run's "
+                f"conditions {list(cond_dirs)} nor an existing directory. Pass every condition "
+                f"in one invocation, or give the reference image directory as a path. "
+                f"Continuing would silently make intrinsic_cnr equal the per-condition cnr and "
+                f"the cross-condition CNR comparison invalid."
+            )
     elif reference_image_dir:
         print(f"intrinsic CNR referenced to '{args.intrinsic_cnr_from}' images: {reference_image_dir}", flush=True)
 
@@ -255,9 +483,16 @@ def main(argv: list[str]) -> int:
             # mid-combination leaves no file and is redone rather than half-trusted.
             done_csv = model_out / "eval_metrics.csv"
             fingerprint = eval_fingerprint(
-                model_path=model_path, image_dir=image_dir,
-                masks_dir=args.masks_dir, args=args, n_stacks=len(pairs),
+                model_path=model_path,
+                image_dir=image_dir,
+                masks_dir=args.masks_dir,
+                args=args,
+                n_stacks=len(pairs),
+                pairs=pairs,
             )
+            # Decide resume BEFORE touching anything: completed_volume_ap reads
+            # the sidecar as it stands, so writing one first would make the
+            # fingerprint match itself and mask a genuine input change.
             vol_ap = completed_volume_ap(done_csv, fingerprint, force=args.force)
             if vol_ap is not None:
                 print(f"  -> SKIP {name}/{cond}: already evaluated ({done_csv})", flush=True)
@@ -265,6 +500,52 @@ def main(argv: list[str]) -> int:
                 row.update({f"ap_{k}": v for k, v in vol_ap.items()})
                 summary.append(row)
                 continue
+
+            # This combination will run. Per-stack reuse of saved predictions is
+            # only sound if everything already here came from these exact inputs,
+            # so drop anything whose provenance does not check out: a recorded
+            # fingerprint that differs (model or images changed), or none at all
+            # (predictions from before fingerprinting, of unknown origin).
+            sidecar = model_out / "eval_inputs.json"
+            try:
+                recorded = json.loads(sidecar.read_text())
+            except (OSError, ValueError):
+                recorded = None
+            # Saved predictions survive a SCORING-only change. Applying a size
+            # filter or a bin-count minimum does not alter one predicted voxel,
+            # so re-inferring for them would waste minutes per stack -- the
+            # metrics simply get recomputed from the masks already on disk.
+            reusable = recorded is not None and inference_agrees(recorded, fingerprint)
+            # This combination is about to run, so any previous completion marker
+            # is stale regardless of which branch below applies. Clearing it
+            # before the new sidecar is written stops a run interrupted part-way
+            # from later being read as complete under the new fingerprint.
+            done_csv.unlink(missing_ok=True)
+            if reusable and args.force:
+                # --force means recompute from scratch. Re-inference only rewrites
+                # the stacks THIS run covers, so anything left over would sit
+                # beside the new outputs in a directory consumers glob.
+                aside = move_masks_aside(model_out)
+                extra = f"; previous outputs kept as {', '.join(a.name for a in aside)}" if aside else ""
+                print(f"  -> {name}/{cond}: --force, re-inferring everything{extra}", flush=True)
+            elif reusable and not scoring_agrees(recorded, fingerprint):
+                print(f"  -> {name}/{cond}: scoring changed; re-scoring saved masks (no inference)", flush=True)
+            elif not reusable:
+                # Untrusted masks are MOVED ASIDE, never deleted. A fingerprint
+                # that cannot be matched means "do not trust these", not "destroy
+                # them" -- three separate schema changes each wiped hours of
+                # finished work before this.
+                #
+                # Leaving them in place was not safe either: re-inference only
+                # overwrites the stacks THIS run covers, so a 10-stack run after a
+                # 25-stack one left 15 masks from different inputs in the same
+                # directory, and every consumer globs eval_masks/*.tif. Two models'
+                # outputs would be read as one condition with nothing to show it.
+                why = "inputs changed" if recorded is not None else "provenance unknown"
+                aside = move_masks_aside(model_out)
+                moved = f"; previous outputs kept as {', '.join(a.name for a in aside)}" if aside else ""
+                print(f"  -> {name}/{cond}: re-inferring ({why}){moved}", flush=True)
+            sidecar.write_text(json.dumps(fingerprint, indent=2, sort_keys=True))
 
             staging = StagingInfo(
                 train_dir=model_out,
@@ -285,6 +566,11 @@ def main(argv: list[str]) -> int:
                 classification_csv=args.classification_csv,
                 class_min_confidence=args.class_min_confidence,
                 eval_min_bin_n=args.eval_min_bin_n,
+                eval_min_pred_size=args.min_pred_size,
+                eval_cnr_bin_width=args.cnr_bin_width,
+                # --force means recompute from scratch; reusing a saved mask would
+                # make it a no-op for exactly the case it exists to handle.
+                eval_reuse_saved_masks=reusable and not args.force,
                 output_dir=model_out,
                 compartment=args.compartment,
                 mask_suffix=args.mask_suffix,
@@ -304,9 +590,6 @@ def main(argv: list[str]) -> int:
             print(f"  -> eval model {name} on {cond} ({len(pairs)} stacks, GPUs {devices})", flush=True)
             vol_ap, csv_path, _ = _volumetric_eval(None, model_path, request, staging, model_out, devices)
             write_eval_metrics_csv({"volume": vol_ap}, model_out / "eval_metrics.csv")
-            # Written AFTER the metrics, so an interrupted combination leaves no
-            # sidecar and is re-run rather than resumed against unknown inputs.
-            (model_out / "eval_inputs.json").write_text(json.dumps(fingerprint, indent=2, sort_keys=True))
             plot_eval_metrics({"volume": vol_ap}, model_out / "eval_metrics.png")
             row = {"condition": cond, "model": name, "n_stacks": len(pairs)}
             row.update({f"ap_{k}": v for k, v in vol_ap.items()})

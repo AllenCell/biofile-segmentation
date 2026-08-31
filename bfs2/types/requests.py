@@ -577,6 +577,19 @@ class TrainingRequest(BaseRequest):
     # Drop accuracy/IoU-vs-covariate bins with fewer than this many objects (suppresses a
     # noisy sparse tail, e.g. the few brightest nuclei). 0 = keep all bins.
     eval_min_bin_n: int = 0
+    #: Drop predicted objects below this many voxels before scoring. Ground truth
+    #: comes from the segmentation stage, which applies ``seg_cell_min_size``;
+    #: scoring unfiltered predictions against filtered GT counts every speck as a
+    #: false positive. 0 disables.
+    eval_min_pred_size: int = 0
+    #: Fixed CNR bin width for the accuracy-vs-CNR figures; 0 = 10 bins over the
+    #: full range, which is too coarse where the curve actually bends.
+    eval_cnr_bin_width: float = 0.0
+    #: Whether saved eval masks may be reused instead of re-running inference.
+    #: Only the caller knows the recorded input fingerprint matched; a mask being
+    #: present on disk is not evidence of provenance, since these directories are
+    #: deliberately never cleared on a mismatch.
+    eval_reuse_saved_masks: bool = False
     # Global slice sampling across all FOVs (cuts training time; single source of truth
     # recorded to training_set.csv). total_slices<=0 keeps all slices that pass filters.
     total_slices: int = 0  # global training-slice budget across all volumes
@@ -652,7 +665,10 @@ class TrainingRequest(BaseRequest):
             raise ValueError(f"num_workers must be >= 0, got {self.num_workers!r}")
         if self.batch_size < 1:
             raise ValueError(f"batch_size must be >= 1, got {self.batch_size!r}")
-        for name in ("eval_batch_size", "eval_max_slices", "eval_max_volumes"):
+        # A negative bin width makes the CNR binning nonsensical rather than
+        # disabled, and a negative size filter silently keeps everything; both
+        # read as "off" at a glance, so reject them instead.
+        for name in ("eval_batch_size", "eval_max_slices", "eval_max_volumes", "eval_min_pred_size", "eval_cnr_bin_width"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must be >= 0, got {getattr(self, name)!r}")
         # Coerce eval_gpu_devices entries to non-negative ints, dropping invalid/duplicate ids.
@@ -1206,6 +1222,12 @@ class FeatureRequest(BaseRequest):
     # Individual measurement enable flags (from UI checkboxes)
     cp_enable_intensity: bool = False
     cp_enable_sizeshape: bool = False
+    #: 3D image moments, inertia tensor and eigenvalues (192 extra features).
+    #: OFF by default: they roughly triple the size/shape cost, and most analyses
+    #: never touch them. Turning it on is what makes the GPU path emit the same
+    #: feature set as the CPU fallback -- with it off the two still differ, which
+    #: is issue #654.
+    cp_enable_sizeshape_moments: bool = False
     cp_enable_texture: bool = False
     cp_enable_granularity: bool = False
     cp_enable_neighbors: bool = False

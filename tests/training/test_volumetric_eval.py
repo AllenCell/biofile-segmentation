@@ -410,3 +410,180 @@ def test_plot_recall_vs_iou_by_class_all_tiny_classes_returns_none(tmp_path):
 def test_plot_recall_vs_iou_by_class_empty_returns_none(tmp_path):
     """Empty input returns None rather than raising."""
     assert plot_recall_vs_iou_by_class(pd.DataFrame(), tmp_path / "r.png") is None
+
+
+@pytest.mark.unit
+def test_fixed_width_bins_share_an_absolute_grid_across_frames():
+    """Test that bin centres depend on the width alone, not each frame's minimum.
+
+    Anchoring the grid at a frame's own lowest value gave every condition and
+    laser power its own bin centres, so curves overlaid on one axis were being
+    compared at slightly different CNR values -- invisible in the figure, and
+    exactly the kind of mismatch that makes two conditions look offset.
+    """
+    pd = pytest.importorskip("pandas")
+
+    def frame(offset):
+        vals = [offset + 0.05 * i for i in range(200)]
+        return pd.DataFrame(
+            {"cnr": vals, "matched": [True] * 200, "best_iou": [0.8] * 200},
+        )
+
+    a = accuracy_by_bins(frame(0.30), "cnr", min_n=1, bin_width=0.5)
+    b = accuracy_by_bins(frame(0.85), "cnr", min_n=1, bin_width=0.5)
+
+    grid = [round(x, 6) for x in a["bin_center"].tolist()]
+    assert grid == [round(0.25 + 0.5 * i, 6) for i in range(len(grid))], "centres must sit on absolute half-CNR steps"
+    shared = set(grid) & {round(x, 6) for x in b["bin_center"].tolist()}
+    assert shared, "two frames with different minima must land on the same grid"
+
+
+@pytest.mark.unit
+def test_local_object_cnr_uses_the_background_of_the_objects_own_planes():
+    """Test that each object is scored against nearby background, not the whole volume.
+
+    Scattered and out-of-focus light comes from fluorescence beyond the focal
+    plane, so haze is largest where the most tissue lies beyond it. A single
+    volume-wide background therefore overstates contrast at one end of a thick
+    stack and understates it at the other.
+    """
+    from bfs2.training.volumetric_eval import local_object_cnr
+
+    gt = np.zeros((8, 40, 40), dtype=np.int32)
+    img = np.zeros(gt.shape, dtype=np.float32)
+    rng = np.random.default_rng(0)
+
+    # Plane 1: hazy background (high mean and SD). Plane 6: quiet background.
+    img[0:3] = rng.normal(100.0, 20.0, size=img[0:3].shape)
+    img[5:8] = rng.normal(10.0, 2.0, size=img[5:8].shape)
+    gt[1, 5:15, 5:15] = 1
+    img[1, 5:15, 5:15] = 200.0
+    gt[6, 5:15, 5:15] = 2
+    img[6, 5:15, 5:15] = 30.0
+
+    cnr = local_object_cnr(img, gt, min_bg_voxels=500, span_object=True)
+
+    # Object 1 sits on 200 over a 100+-20 background -> about 5 SD.
+    # Object 2 sits on 30 over a 10+-2 background -> about 10 SD, despite being
+    # five times dimmer in absolute counts.
+    assert cnr[1] == pytest.approx(5.0, abs=1.5)
+    assert cnr[2] == pytest.approx(10.0, abs=2.5)
+    assert cnr[2] > cnr[1], "the dimmer object in quiet background must score HIGHER"
+
+
+@pytest.mark.unit
+def test_object_z_extent_finds_first_and_last_plane_per_label():
+    """Test the plane range each object spans, which sets its background window."""
+    from bfs2.training.volumetric_eval import object_z_extent
+
+    gt = np.zeros((10, 4, 4), dtype=np.int32)
+    gt[2:5, 0:2, 0:2] = 1
+    gt[7, 2:4, 2:4] = 2
+
+    z_min, z_max, any_z = object_z_extent(gt, n_labels=2)
+
+    assert (int(z_min[1]), int(z_max[1])) == (2, 4)
+    assert (int(z_min[2]), int(z_max[2])) == (7, 7)
+    # Index 0 is the background label, which is present on every plane; the
+    # caller skips it rather than the extent function pretending it is absent.
+    assert bool(any_z[1]) and bool(any_z[2])
+
+
+@pytest.mark.unit
+def test_local_object_cnr_widens_the_window_when_a_plane_is_too_sparse():
+    """Test that a thin background sample borrows neighbouring planes.
+
+    A standard deviation from a handful of voxels is noise; widening is
+    preferable to returning a confident-looking bad number.
+    """
+    from bfs2.training.volumetric_eval import local_object_cnr
+
+    gt = np.zeros((9, 12, 12), dtype=np.int32)
+    img = np.full(gt.shape, 5.0, dtype=np.float32)
+    rng = np.random.default_rng(1)
+    img += rng.normal(0.0, 1.0, size=img.shape)
+    gt[4] = 1                      # this plane is ENTIRELY object: no background at all
+    img[4] = 50.0
+
+    cnr = local_object_cnr(img, gt, min_bg_voxels=200, span_object=True)
+
+    assert 1 in cnr, "an object whose own plane has no background must still be scored"
+    assert cnr[1] > 10
+
+
+@pytest.mark.unit
+def test_per_object_eval_reports_local_cnr_alongside_the_global_one():
+    """Test that both CNR measures land in the per-object table.
+
+    Global CNR is depth-biased: the haze it measures against comes from
+    fluorescence beyond the focal plane, so it swings with where an object sits
+    rather than with how detectable it is. Both are emitted so a figure can be
+    built on either and the difference inspected.
+    """
+    # Planes large enough that each holds the 20k background voxels the default
+    # window wants; a smaller volume makes it widen across the whole stack and
+    # average the hazy planes together with the quiet ones, which is the correct
+    # behaviour but not what this test is about.
+    gt = np.zeros((6, 160, 160), dtype=np.int32)
+    img = np.zeros(gt.shape, dtype=np.float32)
+    rng = np.random.default_rng(3)
+    img[0:3] = rng.normal(120.0, 25.0, size=img[0:3].shape)   # hazy near the coverslip
+    img[3:6] = rng.normal(12.0, 2.5, size=img[3:6].shape)      # quiet further in
+    gt[1, 20:40, 20:40] = 1
+    img[1, 20:40, 20:40] = 260.0
+    gt[4, 20:40, 20:40] = 2
+    img[4, 20:40, 20:40] = 40.0
+
+    df = per_object_eval(gt, gt, img, iou_threshold=0.5, volume="v", voxel_z_um=0.5)
+
+    assert "local_cnr" in df.columns and "cnr" in df.columns
+    local = dict(zip(df["gt_label"], df["local_cnr"], strict=True))
+    glob = dict(zip(df["gt_label"], df["cnr"], strict=True))
+    # Object 2 is five times dimmer but sits in quiet background, so it is the
+    # more detectable of the two -- which only the local measure reflects.
+    assert local[2] > local[1]
+    assert glob[2] < glob[1]
+
+
+@pytest.mark.unit
+def test_match_objects_3d_handles_empty_and_non_integer_masks():
+    """Test the guards before bincount.
+
+    bincount needs non-negative integers. A float mask would raise deep inside
+    the overlap computation, and an empty volume would fail on max() -- both far
+    from the actual cause.
+    """
+    from bfs2.training.volumetric_eval import match_objects_3d
+
+    empty = np.zeros((0, 4, 4), dtype=np.int32)
+    assert match_objects_3d(empty, empty, iou_threshold=0.5).empty
+
+    gt = np.zeros((2, 4, 4), dtype=np.float32)
+    gt[0, 0:2, 0:2] = 1.0
+    pred = gt.copy()
+    df = match_objects_3d(gt, pred, iou_threshold=0.5)
+    assert len(df) == 1 and bool(df["matched"].iloc[0]), "a float mask must be cast, not rejected"
+
+    with pytest.raises(ValueError, match="non-negative"):
+        match_objects_3d(np.full((2, 2, 2), -1, dtype=np.int32), np.zeros((2, 2, 2), dtype=np.int32))
+
+
+@pytest.mark.unit
+def test_match_objects_3d_falls_back_when_the_bincount_table_would_be_large():
+    """Test the byte-budgeted guard on the overlap table.
+
+    The fast path allocates an (n_gt+1)*(n_pred+1) intp table. Budgeting entries
+    rather than bytes hid that 200 M entries is 1.6 GB; the fallback keeps the
+    result identical when the table would be too big.
+    """
+    from bfs2.training.volumetric_eval import match_objects_3d
+
+    gt = np.zeros((2, 6, 6), dtype=np.int64)
+    pred = np.zeros_like(gt)
+    gt[0, 0:3, 0:3] = 1
+    pred[0, 0:3, 0:3] = 2_000_000          # forces a huge stride -> fallback path
+    df = match_objects_3d(gt, pred, iou_threshold=0.5)
+
+    assert len(df) == 1
+    assert df["best_iou"].iloc[0] == pytest.approx(1.0)
+    assert int(df["best_pred_label"].iloc[0]) == 2_000_000
