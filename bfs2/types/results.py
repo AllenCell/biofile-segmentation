@@ -30,6 +30,7 @@ __all__ = [
     "DiagnosticReportResult",
     "PluginsResult",
     "NullModelResult",
+    "VisualizationExportResult",
     "PipelineResult",
 ]
 
@@ -484,6 +485,35 @@ class PluginsResult(BaseResult):
                 "manifests_written": [str(p) for p in self.manifests_written],
                 "artifacts": self.artifacts.to_dict() if self.artifacts else None,
                 "summary_metrics": self.summary_metrics,
+            }
+        )
+        return result
+
+
+@dataclass
+class VisualizationExportResult(BaseResult):
+    """
+    Result from a Visualize-page export.
+
+    Attributes:
+        export_type: The Export Type label that was run
+        output_dir: Directory the export wrote into
+        output_files: Files created or changed by this run. Empty means the
+            exporter produced nothing, which is a failure however quietly the
+            exporter returned -- several return early when they find no input.
+    """
+
+    export_type: str = ""
+    output_dir: Path | None = None
+    output_files: list[Path] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        result = super().to_dict()
+        result.update(
+            {
+                "export_type": self.export_type,
+                "output_dir": str(self.output_dir) if self.output_dir else None,
+                "output_files": [str(p) for p in self.output_files],
             }
         )
         return result

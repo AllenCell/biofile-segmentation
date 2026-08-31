@@ -9,12 +9,26 @@ from __future__ import annotations
 
 import glob
 import json
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import streamlit as st
+
+from bfs2.types.requests import (
+    MONTAGE_TYPES,
+    PROJECTION_TYPES,
+    FeatureHeatmapExportRequest,
+    MaxProjectionExportRequest,
+    MontageExportRequest,
+    TimepointSeriesExportRequest,
+    TrackOverlayExportRequest,
+    VisualizationExportRequest,
+    ZStackMovieExportRequest,
+)
+from bfs2.types.results import VisualizationExportResult
 
 from ..params import get_param, get_params, set_param
 from ..perf_helpers import dir_mtime_token, quick_preview_bounds
@@ -25,6 +39,19 @@ from ..state_manager import sm
 # stream one frame at a time, but without a ceiling a long time series can
 # still exhaust RAM building the frame list.
 MAX_EXPORT_FRAMES = 600
+
+#: Export Type label -> the typed request its exporter takes. This is the one
+#: list of exports: the picker's options and run_export's dispatch both read it.
+#: Dispatch to the exporter stays an if/elif on module globals so a caller can
+#: still substitute a single function.
+EXPORT_REQUEST_TYPES: dict[str, type[VisualizationExportRequest]] = {
+    "Max Projection": MaxProjectionExportRequest,
+    "Z-Stack Movie": ZStackMovieExportRequest,
+    "Track Overlay Video": TrackOverlayExportRequest,
+    "Feature Heatmap": FeatureHeatmapExportRequest,
+    "Montage": MontageExportRequest,
+    "Timepoint Series": TimepointSeriesExportRequest,
+}
 
 # Conditional imports for optional dependencies
 try:
@@ -556,12 +583,35 @@ def scan_image_directories(project_root: Path) -> list[tuple[str, str]]:
 # ==================== MAIN RENDER FUNCTION ====================
 
 
+def resolve_project_root(raw: object) -> Path:
+    """Resolve the session's project_root into the absolute path every tab globs.
+
+    The sidebar's Project Root is a free-text input, so the session value can be
+    blank -- and ``Path("").resolve()`` is the process CWD, the very fallback the
+    typed export requests refuse. Reject a blank value here instead of quietly
+    pointing the page at whatever directory the app was started from.
+    """
+    text = str(raw or "").strip()
+    if not text:
+        raise ValueError(
+            "Project Root is empty. Set it in the sidebar before using this page; an empty "
+            "value would read and write in the directory the app was started from."
+        )
+    return Path(text).resolve()
+
+
 def render_visualize_page():
     """Render the Visualization page."""
     st.subheader("Visualization")
 
     params = get_params()
-    project_root = Path(get_state("project_root", "project"))
+    # Resolve here, once: every tab globs the project tree, and the export
+    # requests refuse a relative project_root rather than fall back to the CWD.
+    try:
+        project_root = resolve_project_root(get_state("project_root", "project"))
+    except ValueError as e:
+        st.error(str(e))
+        return
 
     # Create tabs
     tabs = st.tabs(["Napari Viewer", "Quick Preview", "Export", "Figures"])
@@ -1327,14 +1377,9 @@ def render_export_tab(params: dict, project_root: Path):
         st.warning("No data available for export")
         return
 
-    export_type_options = [
-        "Max Projection",
-        "Z-Stack Movie",
-        "Track Overlay Video",
-        "Feature Heatmap",
-        "Montage",
-        "Timepoint Series",
-    ]
+    # Offer exactly the exports that have a typed request, so the picker cannot
+    # list an option run_export would refuse.
+    export_type_options = list(EXPORT_REQUEST_TYPES)
     sm.selectbox(
         "Export Type",
         "export_type",
@@ -1628,7 +1673,9 @@ def render_max_projection_options(params: dict):
     col1, col2 = st.columns(2)
 
     with col1:
-        proj_type_options = ["max", "mean", "sum", "std"]
+        # Offer exactly the reductions MaxProjectionExportRequest accepts, so the
+        # widget and the validator cannot drift apart.
+        proj_type_options = list(PROJECTION_TYPES)
         sm.selectbox(
             "Projection Type",
             "proj_type",
@@ -1823,7 +1870,9 @@ def render_montage_options(params: dict):
         )
 
     with col2:
-        montage_type_options = ["timepoints", "z_slices", "channels", "cells"]
+        # Offer exactly the panel sources MontageExportRequest accepts, so the
+        # widget and the validator cannot drift apart.
+        montage_type_options = list(MONTAGE_TYPES)
         sm.selectbox(
             "Montage Type",
             "montage_type",
@@ -2768,17 +2817,6 @@ def find_image_files(
     return sorted(tiff_files, key=timepoint_of)
 
 
-def get_scale_factor(scale_str: str) -> float:
-    """Convert '2x' to 2.0, '0.5x' to 0.5, etc."""
-    if not scale_str:
-        return 1.0
-    scale_str = str(scale_str).lower().replace("x", "").strip()
-    try:
-        return float(scale_str)
-    except ValueError:
-        return 1.0
-
-
 def normalize_image(data: np.ndarray, percentile_low: float = 1, percentile_high: float = 99) -> np.ndarray:
     """Normalize to 0-255 range using percentile clipping."""
     import numpy as np
@@ -2840,14 +2878,69 @@ def get_distinct_colors(n: int) -> list:
 
 def run_export(
     export_type: str, export_format: str, export_path: str, export_name: str, params: dict, project_root: Path
-):
+) -> VisualizationExportResult:
     """Run visualization export."""
-    with st.spinner(f"Exporting {export_type}..."):
-        try:
-            export_dir = Path(export_path)
-            export_dir.mkdir(parents=True, exist_ok=True)
+    started_at = datetime.now()
 
-            output_file = export_dir / f"{export_name}.{export_format.lower()}"
+    def _result(
+        request: VisualizationExportRequest | None,
+        *,
+        error_message: str | None = None,
+        output_files: list[Path] | None = None,
+    ) -> VisualizationExportResult:
+        completed_at = datetime.now()
+        return VisualizationExportResult(
+            analysis_id=request.analysis_id if request else "",
+            run_id=request.run_id if request else "",
+            success=error_message is None,
+            error_message=error_message,
+            export_type=export_type,
+            output_dir=Path(request.output_dir) if request else None,
+            output_files=output_files or [],
+            started_at=started_at.isoformat(),
+            completed_at=completed_at.isoformat(),
+            duration_seconds=(completed_at - started_at).total_seconds(),
+        )
+
+    with st.spinner(f"Exporting {export_type}..."):
+        request: VisualizationExportRequest | None = None
+        try:
+            request_type = EXPORT_REQUEST_TYPES.get(export_type)
+            if request_type is None:
+                message = f"Unknown export type: {export_type}. Choose one of: {', '.join(EXPORT_REQUEST_TYPES)}."
+                st.error(message)
+                return _result(None, error_message=message)
+
+            # File Name must be ONE path component. The destination below and
+            # the success glob further down derive the name independently, and
+            # they only agree while that holds: "sub/out" puts output_dir at
+            # <Export Directory>/sub while the glob still looks for "sub/out*"
+            # inside it, so the export writes its file and is then reported as
+            # "produced no output". "../out" additionally lands outside the
+            # Export Directory the user chose. Path().name is the platform's
+            # own answer -- it catches "\" on Windows, where it is a separator,
+            # and leaves it alone on Linux, where it is a legal filename byte.
+            if Path(export_name).name != export_name:
+                message = (
+                    f"File Name is {export_name!r}, but it must be a plain file name with no "
+                    f"directory part -- the export writes it inside the Export Directory. Move the "
+                    f"directory part into Export Directory and set File Name to a plain name such as "
+                    f"{Path(export_name).name or 'max_projection'!r}."
+                )
+                st.error(message)
+                return _result(None, error_message=message)
+
+            # Range and format validation happens here, at construction, so a
+            # bad CSV value cannot reach the exporter's arithmetic at all.
+            request = request_type.from_params(
+                params, Path(export_path) / f"{export_name}.{export_format.lower()}", project_root
+            )
+            # Create the directory the request resolved, not the raw text: a
+            # relative Export Directory is anchored to project_root, so making
+            # the raw path would create an empty directory beside the CWD and
+            # leave the exporter writing into one that does not exist.
+            export_dir = request.output_dir
+            export_dir.mkdir(parents=True, exist_ok=True)
 
             # Snapshot what is already on disk. Anything present now predates this
             # run and cannot count as evidence that it succeeded.
@@ -2861,31 +2954,42 @@ def run_export(
                 snap = {}
                 # glob.escape: `[` and `?` in a user-supplied name are wildcards
                 # and would silently change which files this matches.
-                for f in export_dir.glob(f"{glob.escape(export_name)}*"):
-                    try:
-                        st = f.stat()
-                    except OSError:
-                        continue
-                    snap[str(f)] = (st.st_mtime_ns, st.st_size)
+                for match in export_dir.glob(f"{glob.escape(export_name)}*"):
+                    # Timepoint Series writes its frames INTO <export_name>/, and
+                    # rewriting existing frames does not change that directory's
+                    # own mtime -- so a repeat export would look like it produced
+                    # nothing unless the frames themselves are compared. Files
+                    # only: a directory is not an output, and its mtime changes
+                    # for reasons that are not this export writing anything.
+                    for f in match.rglob("*") if match.is_dir() else (match,):
+                        if not f.is_file():
+                            continue
+                        try:
+                            stat_result = f.stat()
+                        except OSError:
+                            continue
+                        snap[str(f)] = (stat_result.st_mtime_ns, stat_result.st_size)
                 return snap
 
             before = _snapshot()
 
             if export_type == "Max Projection":
-                export_max_projection(output_file, params, project_root)
+                export_max_projection(request)
             elif export_type == "Z-Stack Movie":
-                export_zstack_movie(output_file, params, project_root)
+                export_zstack_movie(request)
             elif export_type == "Track Overlay Video":
-                export_track_overlay(output_file, params, project_root)
+                export_track_overlay(request)
             elif export_type == "Feature Heatmap":
-                export_feature_heatmap(output_file, params, project_root)
+                export_feature_heatmap(request)
             elif export_type == "Montage":
-                export_montage(output_file, params, project_root)
+                export_montage(request)
             elif export_type == "Timepoint Series":
-                export_timepoint_series(output_file, params, project_root)
+                export_timepoint_series(request)
             else:
-                st.error(f"Unknown export type: {export_type}")
-                return
+                # EXPORT_REQUEST_TYPES gained a key without a branch here.
+                raise ValueError(
+                    f"No exporter is wired for export type {export_type!r}. Add a dispatch branch for it in run_export."
+                )
 
             # Only claim success for a file written DURING this run. Checking
             # mere existence is not enough: several exporters return quietly
@@ -2896,14 +3000,22 @@ def run_export(
             produced = sorted(Path(path) for path, meta in after.items() if before.get(path) != meta)
             if produced:
                 st.success(f"Exported to: {produced[0]}")
-            else:
-                st.error(
-                    f"Export produced no output for {export_type}. "
-                    f"Check that the required input data exists under {project_root}."
-                )
+                return _result(request, output_files=produced)
+            message = (
+                f"Export produced no output for {export_type}. "
+                f"Check that the required input data exists under {project_root}."
+            )
+            st.error(message)
+            return _result(request, error_message=message)
 
         except Exception as e:
-            st.error(f"Export error: {e}")
+            # Name the export and its destination: the result object is the only
+            # record a non-UI caller gets, and "Export error: <text>" alone does
+            # not say which export failed or where it was writing.
+            destination = request.output_file if request else Path(export_path) / export_name
+            message = f"Export error for {export_type} writing to {destination}: {e}"
+            st.error(message)
+            return _result(request, error_message=message)
 
 
 def _write_projection_image(output_file: Path, array: np.ndarray) -> None:
@@ -2962,7 +3074,7 @@ def _write_projection_image(output_file: Path, array: np.ndarray) -> None:
     iio.imwrite(str(output_file), scaled.astype(np.uint16))
 
 
-def export_max_projection(output_file: Path, params: dict, project_root: Path) -> None:
+def export_max_projection(request: MaxProjectionExportRequest) -> None:
     """Export a Z projection.
 
     Honours ``proj_type`` (max/mean/sum/std) and ``proj_z_range``. Both are
@@ -2975,17 +3087,20 @@ def export_max_projection(output_file: Path, params: dict, project_root: Path) -
         If no source image is found, so the caller does not report success for
         an export that wrote nothing.
     """
-    import re
-
     import numpy as np
     import tifffile
 
+    output_file = request.output_file
     # A plain glob of `preprocessed/` found nothing under the real layout,
     # which nests scene folders (`<stem>_S<n>/`) and can nest deeper still for
     # crop outputs. find_image_files handles both.
-    tiff_files = find_image_files(project_root, "preprocessed")
+    tiff_files = find_image_files(request.project_root, "preprocessed")
     if not tiff_files:
-        raise FileNotFoundError(f"No preprocessed images found under {project_root / 'preprocessed'}")
+        raise FileNotFoundError(
+            f"No preprocessed images found under {request.project_root / 'preprocessed'}. "
+            f"Run preprocessing for this project, or set Project Root to a project that has a "
+            f"preprocessed/ directory."
+        )
 
     data = tifffile.imread(str(tiff_files[0]))
     if data.ndim < 3:
@@ -2994,33 +3109,22 @@ def export_max_projection(output_file: Path, params: dict, project_root: Path) -
 
     z_axis = -3 if data.ndim > 3 else 0
 
-    z_range = str(params.get("proj_z_range", "") or "").strip()
-    if z_range:
-        match = re.match(r"^\s*(\d+)\s*-\s*(\d+)\s*$", z_range)
-        if not match:
-            raise ValueError(f"proj_z_range must look like '10-50', got {z_range!r}")
-        start, end = int(match.group(1)), int(match.group(2))
-        if start > end:
-            raise ValueError(f"proj_z_range start {start} is after end {end}")
+    if request.proj_z_range is not None:
+        # Format and ordering were validated at construction; only the check
+        # against this stack's depth needs the data.
+        start, end = request.proj_z_range
         z_count = data.shape[z_axis]
         if start >= z_count:
             raise ValueError(
-                f"proj_z_range {z_range!r} selects no Z slices: the stack has {z_count} (use indices 0-{z_count - 1})"
+                f"proj_z_range {start}-{end} selects no Z slices: the stack has {z_count} (use indices 0-{z_count - 1})"
             )
         # An empty selection would export zeros for sum and NaNs for mean/std.
         data = np.take(data, range(start, min(end + 1, z_count)), axis=z_axis)
 
-    projections = {
-        "max": np.max,
-        "mean": np.mean,
-        "sum": np.sum,
-        "std": np.std,
-    }
-    proj_type = str(params.get("proj_type", "max") or "max").lower()
-    if proj_type not in projections:
-        raise ValueError(f"Unknown proj_type {proj_type!r}. Valid: {', '.join(sorted(projections))}")
-
-    projected = projections[proj_type](data, axis=z_axis)
+    # proj_type is one of PROJECTION_TYPES, each the name of the numpy
+    # reduction to apply -- validated at construction.
+    proj_type = request.proj_type
+    projected = getattr(np, proj_type)(data, axis=z_axis)
     # mean/std/sum promote to float64; keep the source dtype for max so the
     # output matches what the previous behaviour produced.
     if proj_type == "max":
@@ -3043,7 +3147,7 @@ def export_max_projection(output_file: Path, params: dict, project_root: Path) -
     _write_projection_image(output_file, projected)
 
 
-def export_zstack_movie(output_file: Path, params: dict, project_root: Path):
+def export_zstack_movie(request: ZStackMovieExportRequest) -> None:
     """Export Z-stack as movie.
 
     Parameters used: zstack_fps, zstack_bounce, zstack_loops, export_scale
@@ -3055,14 +3159,14 @@ def export_zstack_movie(output_file: Path, params: dict, project_root: Path):
         st.error("imageio not installed. Install with: pip install imageio[ffmpeg]")
         return
 
-    # Get parameters
-    fps = get_param(params, "zstack_fps", 10)
-    bounce = get_param(params, "zstack_bounce", False)
-    loops = get_param(params, "zstack_loops", 0)
-    scale_factor = get_scale_factor(get_param(params, "export_scale", "1x"))
+    output_file = request.output_file
+    fps = request.zstack_fps
+    bounce = request.zstack_bounce
+    loops = request.zstack_loops
+    scale_factor = request.export_scale
 
     # Find 3D data
-    tiff_files = find_image_files(project_root, "preprocessed")
+    tiff_files = find_image_files(request.project_root, "preprocessed")
     if not tiff_files:
         st.error("No preprocessed images found.")
         return
@@ -3120,7 +3224,7 @@ def export_zstack_movie(output_file: Path, params: dict, project_root: Path):
         iio.imwrite(str(output_file), frames, fps=fps)
 
 
-def export_track_overlay(output_file: Path, params: dict, project_root: Path):
+def export_track_overlay(request: TrackOverlayExportRequest) -> None:
     """Export track overlay video.
 
     Parameters used: track_fps, track_tail, track_color_by, track_show_ids
@@ -3132,18 +3236,18 @@ def export_track_overlay(output_file: Path, params: dict, project_root: Path):
         st.error("imageio not installed. Install with: pip install imageio[ffmpeg]")
         return
 
-    # Get parameters
-    fps = get_param(params, "track_fps", 10)
-    tail_length = get_param(params, "track_tail", 10)
+    output_file = request.output_file
+    fps = request.track_fps
+    tail_length = request.track_tail
 
     # Load tracking data
-    tracking_data = load_tracking_data(project_root)
+    tracking_data = load_tracking_data(request.project_root)
     if not tracking_data:
         st.error("No tracking data found. Run tracking first.")
         return
 
     # Load images
-    image_files = find_image_files(project_root, "preprocessed")
+    image_files = find_image_files(request.project_root, "preprocessed")
     if not image_files:
         st.error("No preprocessed images found.")
         return
@@ -3250,7 +3354,7 @@ def export_track_overlay(output_file: Path, params: dict, project_root: Path):
         iio.imwrite(str(output_file), frames, fps=fps)
 
 
-def export_feature_heatmap(output_file: Path, params: dict, project_root: Path):
+def export_feature_heatmap(request: FeatureHeatmapExportRequest) -> None:
     """Export feature heatmap.
 
     Parameters used: heatmap_feature, heatmap_cmap, heatmap_normalize
@@ -3259,13 +3363,13 @@ def export_feature_heatmap(output_file: Path, params: dict, project_root: Path):
     import numpy as np
     import tifffile
 
-    # Get parameters
-    feature_name = get_param(params, "heatmap_feature", "")
-    cmap_name = get_param(params, "heatmap_cmap", "viridis")
-    normalize = get_param(params, "heatmap_normalize", True)
+    output_file = request.output_file
+    feature_name = request.heatmap_feature
+    cmap_name = request.heatmap_cmap
+    normalize = request.heatmap_normalize
 
     # Load feature data
-    features_df = load_feature_data(project_root)
+    features_df = load_feature_data(request.project_root)
     if features_df is None:
         st.error("No feature data found. Run feature extraction first.")
         return
@@ -3297,10 +3401,10 @@ def export_feature_heatmap(output_file: Path, params: dict, project_root: Path):
             return
 
     # Find segmentation mask
-    mask_files = find_image_files(project_root, "segmented")
+    mask_files = find_image_files(request.project_root, "segmented")
     if not mask_files:
         # Try tracked
-        mask_files = find_image_files(project_root, "tracked")
+        mask_files = find_image_files(request.project_root, "tracked")
     if not mask_files:
         st.error("No segmentation masks found.")
         return
@@ -3342,7 +3446,7 @@ def export_feature_heatmap(output_file: Path, params: dict, project_root: Path):
         iio.imwrite(str(output_file), colored_uint8)
 
 
-def export_montage(output_file: Path, params: dict, project_root: Path):
+def export_montage(request: MontageExportRequest) -> None:
     """Export montage image.
 
     Parameters used: montage_cols, montage_spacing, montage_type
@@ -3350,27 +3454,13 @@ def export_montage(output_file: Path, params: dict, project_root: Path):
     import numpy as np
     import tifffile
 
-    # Get parameters
-    n_cols = get_param(params, "montage_cols", 4)
-    spacing = get_param(params, "montage_spacing", 5)
-    montage_type = get_param(params, "montage_type", "timepoints")
-
-    # get_param truncates ("0.5" -> 0), so a mistyped CSV value reaches the grid
-    # math as 0 or negative and raises ZeroDivisionError / builds a bad canvas.
-    if n_cols < 1:
-        st.error(
-            f"montage_cols is {n_cols}, but it must be 1 or greater. "
-            "Set montage_cols to a positive whole number of columns in "
-            "configs/processing_parameters.csv."
-        )
-        return
-    if spacing < 0:
-        st.error(
-            f"montage_spacing is {spacing}, but it must be 0 or greater. "
-            "Set montage_spacing to the gap in pixels between panels (0 for "
-            "no gap) in configs/processing_parameters.csv."
-        )
-        return
+    output_file = request.output_file
+    project_root = request.project_root
+    # Ranges were enforced when the request was built, so the grid arithmetic
+    # below cannot divide by zero or size a negative canvas.
+    n_cols = request.montage_cols
+    spacing = request.montage_spacing
+    montage_type = request.montage_type
 
     # Collect panels based on montage_type
     panels = []
@@ -3455,7 +3545,7 @@ def export_montage(output_file: Path, params: dict, project_root: Path):
     elif montage_type == "cells":
         st.warning("Cell montage requires cell crops - using timepoints instead.")
         # Fall back to timepoints
-        return export_montage(output_file, {**params, "montage_type": "timepoints"}, project_root)
+        return export_montage(replace(request, montage_type="timepoints"))
 
     if not panels:
         st.error("No panels to create montage.")
@@ -3496,36 +3586,20 @@ def export_montage(output_file: Path, params: dict, project_root: Path):
         iio.imwrite(str(output_file), montage)
 
 
-def export_timepoint_series(output_file: Path, params: dict, project_root: Path):
+def export_timepoint_series(request: TimepointSeriesExportRequest) -> None:
     """Export timepoint series as individual files.
 
     Parameters used: series_step, series_num
     """
     import tifffile
 
-    # Get parameters
-    step = get_param(params, "series_step", 1)
-    num_frames = get_param(params, "series_num", 0)  # 0 = all
-
-    # get_param truncates ("0.5" -> 0), so guard before these reach range().
-    if step < 1:
-        st.error(
-            f"series_step is {step}, but it must be 1 or greater. "
-            "Set series_step to the number of timepoints to advance between "
-            "exported frames (1 for every frame) in "
-            "configs/processing_parameters.csv."
-        )
-        return
-    if num_frames < 0:
-        st.error(
-            f"series_num is {num_frames}, but it must be 0 or greater. "
-            "Set series_num to how many frames to export, or 0 to export all, "
-            "in configs/processing_parameters.csv."
-        )
-        return
+    output_file = request.output_file
+    # Enforced at construction, so step is a usable range() stride here.
+    step = request.series_step
+    num_frames = request.series_num  # 0 = all
 
     # Find images
-    image_files = find_image_files(project_root, "preprocessed")
+    image_files = find_image_files(request.project_root, "preprocessed")
     if not image_files:
         st.error("No preprocessed images found.")
         return

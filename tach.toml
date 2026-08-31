@@ -32,7 +32,12 @@ depends_on = []
 
 [[modules]]
 path = "bfs2.types"
-depends_on = ["bfs2.utils"]
+# bfs2.config: the export requests' from_params classmethods coerce CSV cells
+# through bfs2.config.params_io (get_param / get_scale_factor / parse_z_range),
+# which is the single coercion boundary for the visualization exports. The
+# imports are function-local -- bfs2.config lazily reaches bfs2.io, and nothing
+# under bfs2.config imports bfs2.types, so this adds no cycle.
+depends_on = ["bfs2.utils", "bfs2.config"]
 
 [[modules]]
 path = "bfs2.utils"
